@@ -260,7 +260,7 @@ class _Records:
                 dst: il.Def | None = il.Def(inst.dst.name, cls)
             else:
                 dst = None
-            out.append(il.Call(self._value(inst.fn), args, dst))
+            out.append(il.Call(self._value(inst.fn), args, dst, cc=inst.cc))
             if self._symbols:
                 self._note(inst.fn)
 
@@ -657,7 +657,8 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                     caty = ca.ty
                     cak = KL if caty is ty_l else (KW if caty is ty_w else (KD if caty is ty_d else KS))
                     insb.append(QbeIns(_OARG, cak, R, ar, R))
-                insb.append(QbeIns(_OCALL, k, r, fn_ref, R))
+                a1 = INT(inst.cc) if inst.cc != 0 else R
+                insb.append(QbeIns(_OCALL, k, r, fn_ref, a1))
                 if inst.dst is not None:
                     _qbe_set_cls(tmps, r, k)
                 if want_comments and symbols and type(inst.fn) is Const:

@@ -30,6 +30,8 @@ from ..ops import is_parbh
 from ..ops import is_ret
 from ..ops import is_retbh
 from ..types import CALL
+from ..types import CC_DEFAULT
+from ..types import CC_PRESERVE_GPR
 from ..types import CON_Z
 from ..types import FD
 from ..types import FEND
@@ -42,7 +44,9 @@ from ..types import KS
 from ..types import KW
 from ..types import KX
 from ..types import RCALL
+from ..types import RINT
 from ..types import RTMP
+from ..types import RTYPE
 from ..types import SLOT
 from ..types import TMP
 from ..types import Blk
@@ -63,9 +67,16 @@ from ..util import emiti
 from ..util import get_con
 from ..util import idup
 from ..util import new_tmp
+from .types import FP
+from .types import IP0
+from .types import IP1
+from .types import LR
+from .types import NFPS
+from .types import NGPS
 from .types import R0
 from .types import R8
 from .types import R9
+from .types import R18
 from .types import SP
 from .types import V0
 
@@ -167,14 +178,25 @@ class _Params:
 # layout of call's second argument (RCall)
 #
 #         13
-#  29   14 |    9    5   2  0
-#  |0.00|x|x|xxxx|xxxx|xxx|xx|                  range
-#        | |    |    |   |  ` gp regs returned (0..2)
-#        | |    |    |   ` fp regs returned    (0..4)
-#        | |    |    ` gp regs passed          (0..8)
-#        | |     ` fp regs passed              (0..8)
-#        | ` indirect result register x8 used  (0..1)
-#        ` env pointer passed in x9            (0..1)
+#  29 17 15 14 |    9    5   2  0
+#  |0..|cc|x|x|xxxx|xxxx|xxx|xx|                range
+#       |  | |    |    |   |  ` gp regs returned (0..2)
+#       |  | |    |    |   ` fp regs returned    (0..4)
+#       |  | |    |    ` gp regs passed          (0..8)
+#       |  | |     ` fp regs passed              (0..8)
+#       |  | ` indirect result register x8 used  (0..1)
+#       |  ` env pointer passed in x9            (0..1)
+#       ` calling convention (0=default, 1=preserve_gpr, 2=preserve_all)
+
+
+_ARM64_RGLOB_MASK = (1 << FP) | (1 << SP) | (1 << IP1) | (1 << R18)
+_ARM64_GPR_RSAVE_MASK = 0
+for _r in (*range(R0, R0 + 16), IP0, IP1, R18, LR):
+    _ARM64_GPR_RSAVE_MASK |= 1 << _r
+_ARM64_FPR_RSAVE_MASK = 0
+for _r in (*range(V0, V0 + 8), *range(V0 + 16, V0 + 31)):
+    _ARM64_FPR_RSAVE_MASK |= 1 << _r
+_ARM64_RSAVE_MASK = _ARM64_GPR_RSAVE_MASK | _ARM64_FPR_RSAVE_MASK
 
 
 def arm64_retregs(r: Ref, p: list[int] | None) -> int:
@@ -209,6 +231,33 @@ def arm64_argregs(r: Ref, p: list[int] | None) -> int:
     for n in range(nfp):
         b |= 1 << (V0 + n)
     return b | (x8 << R8) | (x9 << R9)
+
+
+def arm64_callclobber(r: Ref, p: list[int] | None) -> int:
+    check(rtype(r) == RCALL)
+    cc = (ref_val(r) >> 15) & 3
+    if cc == CC_DEFAULT:
+        if p is not None:
+            p[0] = NGPS
+            p[1] = NFPS
+        return _ARM64_RSAVE_MASK
+
+    ret_m = arm64_retregs(r, None)
+    arg_m = arm64_argregs(r, None)
+    # `IP0` (x16, call target / veneer scratch) and `LR` (x30, overwritten by `bl`/`blr`) are always clobbered.
+    # `IP1` and `R18` are already in `rglob` (counted in `b.r`), so exclude `_ARM64_RGLOB_MASK` from `gmask`.
+    gmask = (((ret_m | arg_m) & _ARM64_GPR_RSAVE_MASK) | (1 << IP0) | (1 << LR)) & ~_ARM64_RGLOB_MASK
+    if cc == CC_PRESERVE_GPR:
+        fmask = _ARM64_FPR_RSAVE_MASK
+        nf = NFPS
+    else:
+        fmask = (ret_m | arg_m) & _ARM64_FPR_RSAVE_MASK
+        nf = fmask.bit_count()
+
+    if p is not None:
+        p[0] = gmask.bit_count()
+        p[1] = nf
+    return gmask | fmask
 
 
 class _Arm64Abi:
@@ -464,7 +513,9 @@ class _Arm64Abi:
             emit(self._ctx, O.add, KL, TMP(SP), TMP(SP), rstk)
 
         cr = _Class()
-        if not req(ic.arg1, R):
+        has_struct_ret = rtype(ic.arg1) == RTYPE
+        cc = ref_val(ic.arg1) if rtype(ic.arg1) == RINT else CC_DEFAULT
+        if has_struct_ret:
             self._typclass(cr, self._ctx.typ[ref_val(ic.arg1)], _GPREG, _FPREG)
             self._stkblob(ic.to, cr, fn, ilp)
             cty |= (cr.nfp << 2) | cr.ngp
@@ -479,6 +530,7 @@ class _Arm64Abi:
                     r = TMP(cr.reg[n])
                     emit(self._ctx, O.copy, cr.cls[n], tmp[n], r, R)
         else:
+            check(req(ic.arg1, R) or rtype(ic.arg1) == RINT)
             if kbase(ic.cls) == 0:
                 emit(self._ctx, O.copy, ic.cls, ic.to, TMP(R0), R)
                 cty |= 1
@@ -486,6 +538,7 @@ class _Arm64Abi:
                 emit(self._ctx, O.copy, ic.cls, ic.to, TMP(V0), R)
                 cty |= 1 << 2
 
+        cty |= (cc & 3) << 15
         emit(self._ctx, O.call, 0, R, ic.arg0, CALL(cty))
 
         if cty & (1 << 13):

@@ -190,6 +190,7 @@ class _Spill:
         '_u_pm',
         '_rsave_lo',
         '_rsave_hi',
+        '_mc',
         '_call_position',
     )
 
@@ -222,6 +223,7 @@ class _Spill:
             rsave_mask |= 1 << rs
         self._rsave_lo: int = rsave_mask & 0xFFFFFFFF
         self._rsave_hi: int = rsave_mask >> 32
+        self._mc: list[int] = [0, 0]
         self._call_position: int = -1  # only call-boundary limits use the local tie breaker
 
     def _slot(self, t: int) -> Ref:
@@ -438,14 +440,21 @@ class _Spill:
                 b.ins[i - 1].op == O.call or
                 (b.ins[i - 1].op == O.coldmap and ref_type(b.ins[i - 1].arg1) == RCALL)
         ):
-            v.r &= ~nn(t_.retregs)(b.ins[i - 1].arg1, None)
+            call_ins = b.ins[i - 1]
+            v.r &= ~nn(t_.retregs)(call_ins.arg1, None)
             self._call_position = i - 1
-            self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
+            if call_ins.op == O.call and t_.callclobber is not None:
+                mc = self._mc
+                cmask = t_.callclobber(call_ins.arg1, mc)
+                self._limit2(v, mc[0], mc[1], None)
+                r_lo = cmask & 0xFFFFFFFF
+                r_hi = cmask >> 32
+            else:
+                self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
+                r_lo = self._rsave_lo
+                r_hi = self._rsave_hi
             self._call_position = -1
-
-            r_lo = self._rsave_lo
-            r_hi = self._rsave_hi
-            v.r |= nn(t_.argregs)(b.ins[i - 1].arg1, None)
+            v.r |= nn(t_.argregs)(call_ins.arg1, None)
         else:
             self._limit2(v, 0, 0, None)
             r_lo = v.r & 0xFFFFFFFF

@@ -31,6 +31,8 @@ from ...llpy import emit_inline
 from ...llpy.lib.mappings import set_iter_step_inline as _ll_set_iter_step_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir import Ty
+from ...mir.nodes import CC_DEFAULT
+from ...mir.nodes import CC_PRESERVE_ALL
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
@@ -1266,10 +1268,12 @@ class LoopLowering:
             # flushing the frame, and leave cleanly via `guards.leave(state)` (which unlocks locks & flushes) only if
             # an event, monitoring, or invalidated dep requires handover.
             leave_lbl = guards.leave(state)
+            use_pm = assets.can_resolve_helper('pm_all_ll_check_periodic_no_python')
             went = check.not_none(b.call(
-                assets.helper('ll_check_periodic_no_python'),
+                assets.helper('pm_all_ll_check_periodic_no_python' if use_pm else 'll_check_periodic_no_python'),
                 [(Ty.L, mir.tstate), (Ty.L, mir.frame)],
                 ty=Ty.L,
+                cc=CC_PRESERVE_ALL if use_pm else CC_DEFAULT,
             ))
             go_on = mir.cont(cold=True)
             b.jnz(b.cmp('ceql', went, 2, ty=Ty.W), leave_lbl, go_on)
@@ -1284,10 +1288,12 @@ class LoopLowering:
         made = callouts.call_out_aside(instr, state)
 
         # 0: the pending work raised; 2: monitoring now wants this frame's events; 1: go on
+        use_pm = assets.can_resolve_helper('pm_all_ll_check_periodic')
         went = check.not_none(b.call(
-            assets.helper('ll_check_periodic'),
+            assets.helper('pm_all_ll_check_periodic' if use_pm else 'll_check_periodic'),
             [(Ty.L, mir.tstate), (Ty.L, mir.frame)],
             ty=Ty.L,
+            cc=CC_PRESERVE_ALL if use_pm else CC_DEFAULT,
         ))
         checked, hand_over, go_on = mir.cont(cold=True), mir.cont(cold=True), mir.cont(cold=True)
         b.jnz_nonnull(went, checked, self._exc.raised(instr, state))

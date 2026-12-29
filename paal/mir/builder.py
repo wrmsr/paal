@@ -4,6 +4,7 @@ imperatively (``b.load(addr)``, ``b.call(fn, [...])``) while still producing the
 """
 import typing as ta
 
+from .nodes import CC_DEFAULT
 from .nodes import Add
 from .nodes import Alloc
 from .nodes import And
@@ -331,10 +332,11 @@ class FunctionBuilder:
             args: ta.Sequence[tuple[Ty, Value | int]],
             *,
             ty: Ty | None = Ty.L,
+            cc: int = CC_DEFAULT,
     ) -> Temp | None:
         d = self.tmp() if ty is not None else None
         self._emit(Call(
-            d, ty, self._as_value(fn), tuple(Arg(t, self._as_value(v)) for t, v in args),
+            d, ty, self._as_value(fn), tuple(Arg(t, self._as_value(v)) for t, v in args), cc=cc,
         ))
         return d
 

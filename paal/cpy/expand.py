@@ -32,6 +32,9 @@ instead of six or seven, two branches on the hot path instead of four; what runs
 """
 import typing as ta
 
+from ..mir.nodes import CC_DEFAULT
+from ..mir.nodes import CC_PRESERVE_ALL
+from ..mir.nodes import CC_PRESERVE_GPR
 from ..mir.nodes import Add
 from ..mir.nodes import And
 from ..mir.nodes import Arg
@@ -258,9 +261,29 @@ class Expander:
     def copy(self, dst: Temp, src: Value) -> None:
         self.emit(Copy(dst, Ty.L, src))
 
-    def call(self, sym: str, args: ta.Sequence[Value], dst: Temp | None = None) -> None:
+    def call(
+            self,
+            sym: str,
+            args: ta.Sequence[Value],
+            dst: Temp | None = None,
+            *,
+            cc: int = CC_DEFAULT,
+    ) -> None:
         ty = Ty.L if dst is not None else None
-        self.emit(Call(dst, ty, Const(self._syms[sym]), tuple(Arg(Ty.L, x) for x in args)))
+        self.emit(Call(dst, ty, Const(self._syms[sym]), tuple(Arg(Ty.L, x) for x in args), cc=cc))
+
+    def call_preserved(
+            self,
+            pm_sym: str,
+            fallback_sym: str,
+            cc: int,
+            args: ta.Sequence[Value],
+            dst: Temp | None = None,
+    ) -> None:
+        if pm_sym in self._syms or hasattr(self._syms, '__missing__'):
+            self.call(pm_sym, args, dst, cc=cc)
+        else:
+            self.call(fallback_sym, args, dst)
 
     # structured control flow
 
@@ -453,7 +476,7 @@ class Expander:
             closing=False,
             fast=lambda: self.store(self.bin(Add, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed'),
             # another thread's: the shared add
-            slow=lambda: self.call('Py_IncRef', [obj]),
+            slow=lambda: self.call_preserved('pm_all_Py_IncRef', 'Py_IncRef', CC_PRESERVE_ALL, [obj]),
         )
 
     def decref(self, obj: Value, tid: Value) -> None:
@@ -472,7 +495,9 @@ class Expander:
             # another thread's (the shared decrement), or the last local reference (the merge, which may deallocate -
             # fast-paths float/int freelist recycling via `tstate->freelists` without __tls_get_addr)
             slow=(
-                (lambda: self.call('ll_decref_fast', [tstate, obj, tid]))
+                (lambda: self.call_preserved(
+                    'pm_gpr_ll_decref_fast', 'll_decref_fast', CC_PRESERVE_GPR, [tstate, obj, tid],
+                ))
                 if tstate is not None else
                 (lambda: self.call('Py_DecRef', [obj]))
             ),
@@ -656,7 +681,9 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
 
         def cold() -> Value:  # another thread's: the shared add and re-check
             d = e.tmp()
-            e.call('rt_try_incref_compare', [src, obj], d)
+            e.call_preserved(
+                'pm_all_rt_try_incref_compare', 'rt_try_incref_compare', CC_PRESERVE_ALL, [src, obj], d,
+            )
             return d
 
         def not_owned() -> Value:
@@ -699,7 +726,13 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
     e.jmp(cont)
     e.open(cold, cold=True)
     d = e.tmp()
-    e.call('rt_try_incref_compare_strong', [src, obj, owner_arg], d)
+    e.call_preserved(
+        'pm_all_rt_try_incref_compare_strong',
+        'rt_try_incref_compare_strong',
+        CC_PRESERVE_ALL,
+        [src, obj, owner_arg],
+        d,
+    )
     cold_lbl = e.cur.label
     e.jmp(cont)
     e.open(cont, cold=hot)
@@ -734,7 +767,13 @@ def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str)
     e.jmp(ok)
     e.open(cold, cold=True)
     d = e.tmp()
-    e.call('rt_try_incref_compare_strong', [src, obj, owner_arg], d)
+    e.call_preserved(
+        'pm_all_rt_try_incref_compare_strong',
+        'rt_try_incref_compare_strong',
+        CC_PRESERVE_ALL,
+        [src, obj, owner_arg],
+        d,
+    )
     e.jnz(e.cmp('cnel', d, 0), ok, miss)
 
 

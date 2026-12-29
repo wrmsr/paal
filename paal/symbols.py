@@ -57,6 +57,7 @@ def cpython_symbol_addr(name: str) -> int:
 
 
 _RESOLVE_STUB: ta.Callable[[str, ta.Mapping[str, int]], int | None] | None = None
+_RESOLVE_PRESERVE: ta.Callable[[str, ta.Mapping[str, int]], int | None] | None = None
 
 
 def _get_resolve_stub() -> ta.Callable[[str, ta.Mapping[str, int]], int | None]:
@@ -70,6 +71,17 @@ def _get_resolve_stub() -> ta.Callable[[str, ta.Mapping[str, int]], int | None]:
     return fn
 
 
+def _get_resolve_preserve() -> ta.Callable[[str, ta.Mapping[str, int]], int | None]:
+    global _RESOLVE_PRESERVE
+    fn = _RESOLVE_PRESERVE
+    if fn is None:
+        from .llpy.preserve import resolve_preserve_wrapper  # noqa: PLC0415
+
+        _RESOLVE_PRESERVE = resolve_preserve_wrapper
+        fn = resolve_preserve_wrapper
+    return fn
+
+
 class SymbolTable(dict[str, int]):
     """
     A helper-address map that falls back to `ctypes.pythonapi` for any symbol not in the `_rt` table.
@@ -79,7 +91,9 @@ class SymbolTable(dict[str, int]):
     """
 
     def __missing__(self, name: str) -> int:
-        addr = _get_resolve_stub()(name, self)
+        addr = _get_resolve_preserve()(name, self)
+        if addr is None:
+            addr = _get_resolve_stub()(name, self)
         if addr is None:
             addr = cpython_symbol_addr(name)
         self[name] = addr

@@ -49,6 +49,7 @@ from .types import KX
 from .types import NFIELD
 from .types import NINS
 from .types import RCON
+from .types import RINT
 from .types import RTMP
 from .types import RTYPE
 from .types import SEXT
@@ -526,8 +527,12 @@ class Builder:
         self._args(rec.args)
         a1 = R
         if k == KC:
+            if rec.cc != 0:
+                self.err('preserve calling conventions do not support struct returns')
             k = KL
             a1 = TYPE(ty)
+        elif rec.cc != 0:
+            a1 = INT(rec.cc)
 
         if k >= KSB:
             k = KW
@@ -834,7 +839,7 @@ class Builder:
 
                     if k == -2:  # Ke
                         self.err(f'invalid instruction type in {optab[i.op].name}')
-                    if rtype(rr) == RTYPE:
+                    if rtype(rr) == RTYPE or (i.op == O.call and n == 1 and rtype(rr) == RINT):
                         continue
                     if rtype(rr) != -1 and k == KX:
                         self.err(f'no {"second" if n == 1 else "first"} operand expected in {optab[i.op].name}')

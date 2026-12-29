@@ -522,7 +522,11 @@ class _Rega:
                 (b.ins[i - 1].op == O.coldmap and ref_type(b.ins[i - 1].arg1) == RCALL)
         ):
             call = b.ins[i - 1]
-            clobber = self._rsave_mask & ~nn(t_.retregs)(call.arg1, None)
+            call_clob = (
+                t_.callclobber(call.arg1, None) & ~t_.rglob
+                if (call.op == O.call and t_.callclobber is not None) else self._rsave_mask
+            )
+            clobber = call_clob & ~nn(t_.retregs)(call.arg1, None)
             if clobber & (m.rmask_lo | (m.rmask_hi << 32)):
                 # Evict live values in the original order, reserving each vacated register as we go.
                 for rs in t_.rsave:
@@ -1415,7 +1419,8 @@ class _Rega:
             rf = -1
             if op == call:
                 rs = nn(t_.argregs)(a1, None) | rglob
-                free = (cur.rmask_lo | (cur.rmask_hi << 32)) & self._rsave_mask & ~rs
+                call_clob = (t_.callclobber(a1, None) & ~rglob) if t_.callclobber is not None else self._rsave_mask
+                free = (cur.rmask_lo | (cur.rmask_hi << 32)) & call_clob & ~rs
                 while free:
                     self._rfree(cur, (free & -free).bit_length() - 1)
                     free &= free - 1

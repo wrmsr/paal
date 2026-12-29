@@ -727,13 +727,17 @@ class CachingSymbolTable(SymbolTable):
         self._read_only = read_only
 
     def __missing__(self, name: str) -> int:
-        addr = ensure_cached_ll_stub(
-            self._store,
-            name,
-            self,
-            target=self._target,
-            read_only=self._read_only,
-        )
+        from ...llpy.preserve import resolve_preserve_wrapper  # noqa: PLC0415
+
+        addr = resolve_preserve_wrapper(name, self, arch=self._target.arch)
+        if addr is None:
+            addr = ensure_cached_ll_stub(
+                self._store,
+                name,
+                self,
+                target=self._target,
+                read_only=self._read_only,
+            )
         if addr is None:
             try:
                 addr = cpython_symbol_addr(name)

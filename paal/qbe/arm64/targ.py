@@ -47,6 +47,7 @@ def _arm64_memargs(op: int) -> int:
 def _arm64_common() -> dict:
     from .abi import arm64_abi
     from .abi import arm64_argregs
+    from .abi import arm64_callclobber
     from .abi import arm64_retregs
     from .asmemit import arm64_asmemitfn
     from .emit import arm64_emitfn
@@ -64,6 +65,7 @@ def _arm64_common() -> dict:
         nrsave=(NGPS, NFPS),
         retregs=arm64_retregs,
         argregs=arm64_argregs,
+        callclobber=arm64_callclobber,
         memargs=_arm64_memargs,
         isel=arm64_isel,
         abi1=arm64_abi,

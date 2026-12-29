@@ -167,6 +167,7 @@ class _SparseLive:
     cold_sites: list[ColdSite] = dc.field() | dc.field_options(repr_fn='short')
     retregs: ta.Callable[[Ref, list[int] | None], int]
     argregs: ta.Callable[[Ref, list[int] | None], int]
+    callclobber: ta.Callable[[Ref, list[int] | None], int] | None
     use_r: list[int] = dc.field() | dc.field_options(repr_fn='short')
     kill_r: list[int] = dc.field() | dc.field_options(repr_fn='short')
     gen_r: list[int] = dc.field() | dc.field_options(repr_fn='short')
@@ -503,6 +504,7 @@ class _SparseLive:
         cold_sites = self.cold_sites
         retregs = self.retregs
         argregs = self.argregs
+        callclobber = self.callclobber
         m2 = self.m2
         nrsave0 = self.nrsave0
         nrsave1 = self.nrsave1
@@ -553,16 +555,23 @@ class _SparseLive:
                 continue
 
             if i.op == call and ref_type(a1) == RCALL:
+                if callclobber is not None:
+                    callclobber(a1, m2)
+                    nc0 = m2[0]
+                    nc1 = m2[1]
+                else:
+                    nc0 = nrsave0
+                    nc1 = nrsave1
                 lr &= ~retregs(a1, m2)
-                c0 += nrsave0 - m2[0]
-                c1 += nrsave1 - m2[1]
+                c0 += nc0 - m2[0]
+                c1 += nc1 - m2[1]
                 if c0 > nl0:
                     nl0 = c0
                 if c1 > nl1:
                     nl1 = c1
                 lr |= argregs(a1, m2)
-                c0 += m2[0] - nrsave0
-                c1 += m2[1] - nrsave1
+                c0 += m2[0] - nc0
+                c1 += m2[1] - nc1
 
             v = i.to
             if v != 0:
@@ -736,6 +745,7 @@ def _fill_live_sparse(ctx: Context, f: Fn, *, loops_only: bool) -> None:
         cold_sites=f.cold_sites,
         retregs=nn(t_.retregs),
         argregs=nn(t_.argregs),
+        callclobber=t_.callclobber,
         use_r=[0] * nblk,
         kill_r=[0] * nblk,
         gen_r=gen_r,
@@ -810,6 +820,7 @@ class _DenseLive:
     cold_sites: list[ColdSite] = dc.field() | dc.field_options(repr_fn='short')
     retregs: ta.Callable[[Ref, list[int] | None], int]
     argregs: ta.Callable[[Ref, list[int] | None], int]
+    callclobber: ta.Callable[[Ref, list[int] | None], int] | None
     use_r: list[int] = dc.field() | dc.field_options(repr_fn='short')
     kill_r: list[int] = dc.field() | dc.field_options(repr_fn='short')
     gen_r: list[int] = dc.field() | dc.field_options(repr_fn='short')
@@ -1178,6 +1189,7 @@ class _DenseLive:
         cold_sites = self.cold_sites
         retregs = self.retregs
         argregs = self.argregs
+        callclobber = self.callclobber
         m2 = self.m2
         nrsave0 = self.nrsave0
         nrsave1 = self.nrsave1
@@ -1234,18 +1246,25 @@ class _DenseLive:
                 continue
 
             if i.op == call and ref_type(a1) == RCALL:
+                if callclobber is not None:
+                    callclobber(a1, m2)
+                    nc0 = m2[0]
+                    nc1 = m2[1]
+                else:
+                    nc0 = nrsave0
+                    nc1 = nrsave1
                 lr &= ~retregs(a1, m2)
                 # caller-save registers are used by the callee, in that sense, right in the middle of the call, they
                 # are live:
-                c0 += nrsave0 - m2[0]
-                c1 += nrsave1 - m2[1]
+                c0 += nc0 - m2[0]
+                c1 += nc1 - m2[1]
                 if c0 > nl0:
                     nl0 = c0
                 if c1 > nl1:
                     nl1 = c1
                 lr |= argregs(a1, m2)
-                c0 += m2[0] - nrsave0
-                c1 += m2[1] - nrsave1
+                c0 += m2[0] - nc0
+                c1 += m2[1] - nc1
 
             v = i.to
             if v != 0:  # not req(i.to, R)
@@ -1502,6 +1521,7 @@ def fill_live(ctx: Context, f: Fn, *, loops_only: bool = False) -> None:
         cold_sites=f.cold_sites,
         retregs=nn(t_.retregs),
         argregs=nn(t_.argregs),
+        callclobber=t_.callclobber,
         use_r=[0] * nblk,
         kill_r=[0] * nblk,
         gen_r=gen_r,

@@ -970,6 +970,15 @@ class Blk:
 
 
 ##
+# Calling conventions for `O.call` (encoded in `RINT` pre-ABI, then target `RCALL` bits post-ABI).
+
+
+CC_DEFAULT = 0
+CC_PRESERVE_GPR = 1
+CC_PRESERVE_ALL = 2
+
+
+##
 # Target descriptor (qbe struct Target). Function-pointer fields hold callables.
 
 
@@ -991,6 +1000,7 @@ class Target:
     nrsave: tuple[int, int] = (0, 0)
     retregs: ta.Callable[[Ref, list[int] | None], int] | None = None
     argregs: ta.Callable[[Ref, list[int] | None], int] | None = None
+    callclobber: ta.Callable[[Ref, list[int] | None], int] | None = None
     memargs: ta.Callable[[int], int] | None = None
     abi0: ta.Callable[[Context, Fn], None] | None = None
     abi1: ta.Callable[[Context, Fn], bool | None] | None = None

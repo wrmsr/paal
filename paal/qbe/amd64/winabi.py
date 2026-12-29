@@ -24,6 +24,7 @@ from ..types import KL
 from ..types import KW
 from ..types import RCALL
 from ..types import RTMP
+from ..types import RTYPE
 from ..types import SLOT
 from ..types import TMP
 from ..types import Blk
@@ -396,7 +397,7 @@ class _Amd64WinabiAbi:
 
         # Ocall's two arguments are the function to be called in 0, and, if the function returns a non-basic type, then
         # arg[1] is a reference to the type of the return.
-        il_has_struct_return = not req(call_instr.arg1, R)
+        il_has_struct_return = rtype(call_instr.arg1) == RTYPE
         is_struct_return = False
         if il_has_struct_return:
             ret_type = self._ctx.typ[ref_val(call_instr.arg1)]

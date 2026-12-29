@@ -4,6 +4,8 @@ import typing as ta
 from ... import _rt
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.layout import object_layout
+from ...mir.nodes import CC_DEFAULT
+from ...mir.nodes import CC_PRESERVE_GPR
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
@@ -105,10 +107,12 @@ def emit_close_if_nofin(
         b.store(b.add(sz, 1), b.add(fl, _LL['freelist_size_offset']), ty=Ty.L)
         b.jmp(cont)
         b.block(call_nofin, cold=True)
+    use_pm = assets.can_resolve_helper('pm_gpr_ll_close_sr_if_nofin')
     need_leave = check.not_none(b.call(
-        assets.helper('ll_close_sr_if_nofin'),
+        assets.helper('pm_gpr_ll_close_sr_if_nofin' if use_pm else 'll_close_sr_if_nofin'),
         [(Ty.L, ref), (Ty.L, mir.tstate), (Ty.L, b.tid)],
         ty=Ty.W,
+        cc=CC_PRESERVE_GPR if use_pm else CC_DEFAULT,
     ))
     b.jnz(need_leave, slow, cont)
 

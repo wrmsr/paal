@@ -34,6 +34,7 @@ from ..types import KS
 from ..types import KW
 from ..types import RCALL
 from ..types import RTMP
+from ..types import RTYPE
 from ..types import SLOT
 from ..types import TMP
 from ..types import Blk
@@ -45,7 +46,6 @@ from ..types import Typ
 from ..types import kbase
 from ..types import kwide
 from ..types import ref_val
-from ..types import req
 from ..types import rtype
 from ..util import Context
 from ..util import die
@@ -413,7 +413,8 @@ class _Rv64Abi:
         ca = [_Class() for _ in range(i1 - i0)]
         cr = _Class()
 
-        if not req(ic.arg1, R):
+        has_struct_ret = rtype(ic.arg1) == RTYPE
+        if has_struct_ret:
             self._typclass(cr, self._ctx.typ[ref_val(ic.arg1)], True, _GPREG, _FPREG)
 
         cty = self._argsclass(ins, i0, i1, ca, bool(cr.class_ & _CPTR))
@@ -440,7 +441,7 @@ class _Rv64Abi:
         if stk:
             emit(self._ctx, O.salloc, KL, R, get_con(-stk, fn), R)
 
-        if not req(ic.arg1, R):
+        if has_struct_ret:
             self._stkblob(ic.to, nn(cr.type), fn, ilp)
             cty |= (cr.nfp << 2) | cr.ngp
             if cr.class_ & _CPTR:

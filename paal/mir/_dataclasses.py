@@ -535,28 +535,30 @@ def _process_dataclass__d7f3e3f758219185bcbce5016d5d3fa4d3abef2d():
 
 
 @_register(
-    installer_sha1='98429a0369ba9fd39be6cc43af1c2140801d59fc',
+    installer_sha1='cf05aa9673cf654ea73a9e017e811809a5671329',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
             " False, False), ((('dst', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
             ", (('ty', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('fn', True, "
             "True, None, True, False, None, False, None), 'instance', 'missing', False), (('args', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, Fa"
-            "lse), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "ue, False, None, False, None), 'instance', 'missing', False), (('cc', True, True, None, True, False, None,"
+            " False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), Fal"
+            "se, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.mir.nodes', 'Call'),
     ),
 )
-def _process_dataclass__98429a0369ba9fd39be6cc43af1c2140801d59fc():
+def _process_dataclass__cf05aa9673cf654ea73a9e017e811809a5671329():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__cc__ = __dc_gen__spec__.fields[4].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -573,13 +575,14 @@ def _process_dataclass__98429a0369ba9fd39be6cc43af1c2140801d59fc():
                     self.dst == other.dst and
                     self.ty == other.ty and
                     self.fn == other.fn and
-                    self.args == other.args
+                    self.args == other.args and
+                    self.cc == other.cc
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('dst', 'ty', 'fn', 'args'))
+        __dc_gen__frozen_field_names__ = frozenset(('dst', 'ty', 'fn', 'args', 'cc'))
 
         def __setattr__(
             self,
@@ -608,6 +611,7 @@ def _process_dataclass__98429a0369ba9fd39be6cc43af1c2140801d59fc():
                 self.ty,
                 self.fn,
                 self.args,
+                self.cc,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -618,11 +622,13 @@ def _process_dataclass__98429a0369ba9fd39be6cc43af1c2140801d59fc():
             ty,
             fn,
             args,
+            cc=__dc_gen__init__default__cc__,
         ):
             __dc_gen__object_setattr__(self, 'dst', dst)
             __dc_gen__object_setattr__(self, 'ty', ty)
             __dc_gen__object_setattr__(self, 'fn', fn)
             __dc_gen__object_setattr__(self, 'args', args)
+            __dc_gen__object_setattr__(self, 'cc', cc)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -635,6 +641,7 @@ def _process_dataclass__98429a0369ba9fd39be6cc43af1c2140801d59fc():
                 'ty',
                 'fn',
                 'args',
+                'cc',
             ),
             return_type=None,
         )
@@ -646,7 +653,8 @@ def _process_dataclass__98429a0369ba9fd39be6cc43af1c2140801d59fc():
                 f"dst={self.dst!r}, "
                 f"ty={self.ty!r}, "
                 f"fn={self.fn!r}, "
-                f"args={self.args!r}"
+                f"args={self.args!r}, "
+                f"cc={self.cc!r}"
                 ")"
             )
 

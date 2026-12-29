@@ -1186,28 +1186,29 @@ def _process_dataclass__0859fecc05a369e80145e96c0a919a05a401276f():
 
 
 @_register(
-    installer_sha1='abb3104d4b3b935f40b721344a2c1afc42e20319',
+    installer_sha1='93c0cfc25c65df079230040a214061e4583ae954',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
             " False, False), ((('loc', True, False, None, False, True, None, False, None), 'instance', 'value', False),"
             " (('fn', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('args', True,"
             " True, None, True, False, None, False, None), 'instance', 'value', False), (('dst', True, True, None, True"
-            ", False, None, True, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False),"
-            " ((('dst', 'dst', (('__dc_gen__inline__dst__name__', 'name', 'None'), ('__dc_gen__inline__dst__cls__', 'cl"
-            "s', 'None')), ('dst', (('name', False, '__dc_gen__inline__dst__name__', None), ('cls', False, '__dc_gen__i"
-            "nline__dst__cls__', None)), None), ('__dc_gen__has_inline__dst__', '__dc_gen__inline__dst__name__', '__dc_"
-            "gen__inline__dst__cls__'), (('__dc_gen__inline__dst__name__', '__dc_gen__inline__dst__cls__'), '__dc_gen__"
-            "has_inline__dst__'), None, True, '__dc_gen__has_inline__dst__', True),), ('loc', 'fn', 'args', '__dc_gen__"
-            "has_inline__dst__', '__dc_gen__inline__dst__name__', '__dc_gen__inline__dst__cls__'), False, False), (), ("
-            "False,), (False,), (None,), (None,)))"
+            ", False, None, True, None), 'instance', 'value', False), (('cc', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((('dst', 'dst', "
+            "(('__dc_gen__inline__dst__name__', 'name', 'None'), ('__dc_gen__inline__dst__cls__', 'cls', 'None')), ('ds"
+            "t', (('name', False, '__dc_gen__inline__dst__name__', None), ('cls', False, '__dc_gen__inline__dst__cls__'"
+            ", None)), None), ('__dc_gen__has_inline__dst__', '__dc_gen__inline__dst__name__', '__dc_gen__inline__dst__"
+            "cls__'), (('__dc_gen__inline__dst__name__', '__dc_gen__inline__dst__cls__'), '__dc_gen__has_inline__dst__'"
+            "), None, True, '__dc_gen__has_inline__dst__', True),), ('loc', 'fn', 'args', '__dc_gen__has_inline__dst__'"
+            ", '__dc_gen__inline__dst__name__', '__dc_gen__inline__dst__cls__', 'cc'), False, False), (), (False,), (Fa"
+            "lse,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.il', 'Call'),
     ),
 )
-def _process_dataclass__abb3104d4b3b935f40b721344a2c1afc42e20319():
+def _process_dataclass__93c0cfc25c65df079230040a214061e4583ae954():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1215,6 +1216,7 @@ def _process_dataclass__abb3104d4b3b935f40b721344a2c1afc42e20319():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__args__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__cc__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__dst__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__default__loc__ = __dc_gen__spec__.fields[0].default
         __dc_gen__inline__cls__dst__ = __dc_gen__ctx__['paal.utils.dataclasses.inline.planning.InlinePlans']['dst'].cls_locals['dst']
@@ -1238,13 +1240,14 @@ def _process_dataclass__abb3104d4b3b935f40b721344a2c1afc42e20319():
                     self.args == other.args and
                     self.__dc_gen__has_inline__dst__ == other.__dc_gen__has_inline__dst__ and
                     self.__dc_gen__inline__dst__name__ == other.__dc_gen__inline__dst__name__ and
-                    self.__dc_gen__inline__dst__cls__ == other.__dc_gen__inline__dst__cls__
+                    self.__dc_gen__inline__dst__cls__ == other.__dc_gen__inline__dst__cls__ and
+                    self.cc == other.cc
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('loc', 'fn', 'args', 'dst', '__dc_gen__has_inline__dst__', '__dc_gen__inline__dst__name__', '__dc_gen__inline__dst__cls__'))
+        __dc_gen__frozen_field_names__ = frozenset(('loc', 'fn', 'args', 'dst', 'cc', '__dc_gen__has_inline__dst__', '__dc_gen__inline__dst__name__', '__dc_gen__inline__dst__cls__'))
 
         def __setattr__(
             self,
@@ -1272,6 +1275,7 @@ def _process_dataclass__abb3104d4b3b935f40b721344a2c1afc42e20319():
                 self.fn,
                 self.args,
                 ((self.__dc_gen__inline__dst__name__, self.__dc_gen__inline__dst__cls__) if self.__dc_gen__has_inline__dst__ else None),
+                self.cc,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -1281,6 +1285,7 @@ def _process_dataclass__abb3104d4b3b935f40b721344a2c1afc42e20319():
             fn,
             args=__dc_gen__init__default__args__,
             dst=__dc_gen__init__default__dst__,
+            cc=__dc_gen__init__default__cc__,
             *,
             loc=__dc_gen__init__default__loc__,
         ):
@@ -1297,6 +1302,7 @@ def _process_dataclass__abb3104d4b3b935f40b721344a2c1afc42e20319():
                 __dc_gen__object_setattr__(self, '__dc_gen__has_inline__dst__', True)
                 __dc_gen__object_setattr__(self, '__dc_gen__inline__dst__name__', dst.name)
                 __dc_gen__object_setattr__(self, '__dc_gen__inline__dst__cls__', dst.cls)
+            __dc_gen__object_setattr__(self, 'cc', cc)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -1309,6 +1315,7 @@ def _process_dataclass__abb3104d4b3b935f40b721344a2c1afc42e20319():
                 'fn',
                 'args',
                 'dst',
+                'cc',
             ),
             return_type=None,
         )
@@ -1335,6 +1342,7 @@ def _process_dataclass__abb3104d4b3b935f40b721344a2c1afc42e20319():
                 self.__dc_gen__has_inline__dst__,
                 self.__dc_gen__inline__dst__name__,
                 self.__dc_gen__inline__dst__cls__,
+                self.cc,
             )
 
         __dc_gen__set_cls_attr__(__class__, '__getstate__', __getstate__, 'skip', set_qualname=True)
@@ -1349,6 +1357,7 @@ def _process_dataclass__abb3104d4b3b935f40b721344a2c1afc42e20319():
             __dc_gen__object_setattr__(self, '__dc_gen__has_inline__dst__', state[3])
             __dc_gen__object_setattr__(self, '__dc_gen__inline__dst__name__', state[4])
             __dc_gen__object_setattr__(self, '__dc_gen__inline__dst__cls__', state[5])
+            __dc_gen__object_setattr__(self, 'cc', state[6])
 
         __dc_gen__set_cls_attr__(__class__, '__setstate__', __setstate__, 'skip', set_qualname=True)
 
@@ -1358,7 +1367,8 @@ def _process_dataclass__abb3104d4b3b935f40b721344a2c1afc42e20319():
                 f"{self.__class__.__qualname__}("
                 f"fn={self.fn!r}, "
                 f"args={self.args!r}, "
-                f"dst={self.dst!r}"
+                f"dst={self.dst!r}, "
+                f"cc={self.cc!r}"
                 ")"
             )
 
@@ -4334,7 +4344,7 @@ def _process_dataclass__5f45be0dadd3ab0ce11b392c5a140502124b40d0():
 
 
 @_register(
-    installer_sha1='60856acd8f7146f8414bd3681f16465447d3340e',
+    installer_sha1='9dc6f372cb8b573b17147fda09c7fe71cf00903e',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, 'auto', False, False, False, Fal"
@@ -4342,51 +4352,52 @@ def _process_dataclass__5f45be0dadd3ab0ce11b392c5a140502124b40d0():
             "ort'), (('mem', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('col"
             "d_sites', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('retregs',"
             " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('argregs', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', False), (('use_r', True, True, None, True,"
-            " False, None, False, None), 'instance', 'missing', 'short'), (('kill_r', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'missing', 'short'), (('gen_r', True, True, None, True, False, None, False, "
-            "None), 'instance', 'missing', 'short'), (('in_r', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'missing', 'short'), (('out_r', True, True, None, True, False, None, False, None), 'instance', 'mis"
-            "sing', 'short'), (('use_w', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
-            "rt'), (('kill_w', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('g"
-            "en_w', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('in_w', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('out_w', True, True, None"
-            ", True, False, None, False, None), 'instance', 'missing', 'short'), (('zero_blk', True, True, None, True, "
-            "False, None, False, None), 'instance', 'missing', 'short'), (('has_phi', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'missing', 'short'), (('phidef_r', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'missing', 'short'), (('phidef_w', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'missing', 'short'), (('phiarg_r', True, True, None, True, False, None, False, None), 'insta"
-            "nce', 'missing', 'short'), (('phiarg_w', True, True, None, True, False, None, False, None), 'instance', 'm"
-            "issing', 'short'), (('stamp', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
-            "hort'), (('seen1', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('"
-            "seen2', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('f_w', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('over_state', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', 'short'), (('over_stamp', True, True, None,"
-            " True, False, None, False, None), 'instance', 'missing', 'short'), (('m2', True, True, None, True, False, "
-            "None, False, None), 'instance', 'missing', 'short'), (('nlv', True, True, None, True, False, None, False, "
-            "None), 'instance', 'missing', 'short'), (('rglob', True, True, None, True, False, False, False, None), 'in"
-            "stance', 'missing', False), (('freg', True, True, None, True, False, False, False, None), 'instance', 'mis"
-            "sing', False), (('nblk', True, True, None, True, False, 'i32', False, None), 'instance', 'missing', False)"
-            ", (('nw', True, True, None, True, False, 'i32', False, None), 'instance', 'missing', False), (('nrglob', T"
-            "rue, True, None, True, False, 'i32', False, None), 'instance', 'missing', False), (('nrsave0', True, True,"
-            " None, True, False, 'i32', False, None), 'instance', 'missing', False), (('nrsave1', True, True, None, Tru"
-            "e, False, 'i32', False, None), 'instance', 'missing', False), (('has_f', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((),"
-            " (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('callclobber', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', False), (('use_r', True, True, None, True, False,"
+            " None, False, None), 'instance', 'missing', 'short'), (('kill_r', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'missing', 'short'), (('gen_r', True, True, None, True, False, None, False, None), "
+            "'instance', 'missing', 'short'), (('in_r', True, True, None, True, False, None, False, None), 'instance', "
+            "'missing', 'short'), (('out_r', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "'short'), (('use_w', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), ("
+            "('kill_w', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('gen_w', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('in_w', True, True, "
+            "None, True, False, None, False, None), 'instance', 'missing', 'short'), (('out_w', True, True, None, True,"
+            " False, None, False, None), 'instance', 'missing', 'short'), (('zero_blk', True, True, None, True, False, "
+            "None, False, None), 'instance', 'missing', 'short'), (('has_phi', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'missing', 'short'), (('phidef_r', True, True, None, True, False, None, False, None"
+            "), 'instance', 'missing', 'short'), (('phidef_w', True, True, None, True, False, None, False, None), 'inst"
+            "ance', 'missing', 'short'), (('phiarg_r', True, True, None, True, False, None, False, None), 'instance', '"
+            "missing', 'short'), (('phiarg_w', True, True, None, True, False, None, False, None), 'instance', 'missing'"
+            ", 'short'), (('stamp', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
+            " (('seen1', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('seen2',"
+            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('f_w', True, True, "
+            "None, True, False, None, False, None), 'instance', 'missing', 'short'), (('over_state', True, True, None, "
+            "True, False, None, False, None), 'instance', 'missing', 'short'), (('over_stamp', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', 'short'), (('m2', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'missing', 'short'), (('nlv', True, True, None, True, False, None, False, None), "
+            "'instance', 'missing', 'short'), (('rglob', True, True, None, True, False, False, False, None), 'instance'"
+            ", 'missing', False), (('freg', True, True, None, True, False, False, False, None), 'instance', 'missing', "
+            "False), (('nblk', True, True, None, True, False, 'i32', False, None), 'instance', 'missing', False), (('nw"
+            "', True, True, None, True, False, 'i32', False, None), 'instance', 'missing', False), (('nrglob', True, Tr"
+            "ue, None, True, False, 'i32', False, None), 'instance', 'missing', False), (('nrsave0', True, True, None, "
+            "True, False, 'i32', False, None), 'instance', 'missing', False), (('nrsave1', True, True, None, True, Fals"
+            "e, 'i32', False, None), 'instance', 'missing', False), (('has_f', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), Fa"
+            "lse, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.live', '_DenseLive'),
     ),
 )
-def _process_dataclass__60856acd8f7146f8414bd3681f16465447d3340e():
+def _process_dataclass__9dc6f372cb8b573b17147fda09c7fe71cf00903e():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__has_f__ = __dc_gen__spec__.fields[36].default
+        __dc_gen__init__default__has_f__ = __dc_gen__spec__.fields[37].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
         __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
@@ -4404,6 +4415,7 @@ def _process_dataclass__60856acd8f7146f8414bd3681f16465447d3340e():
                     self.cold_sites == other.cold_sites and
                     self.retregs == other.retregs and
                     self.argregs == other.argregs and
+                    self.callclobber == other.callclobber and
                     self.use_r == other.use_r and
                     self.kill_r == other.kill_r and
                     self.gen_r == other.gen_r and
@@ -4450,6 +4462,7 @@ def _process_dataclass__60856acd8f7146f8414bd3681f16465447d3340e():
             cold_sites,
             retregs,
             argregs,
+            callclobber,
             use_r,
             kill_r,
             gen_r,
@@ -4488,6 +4501,7 @@ def _process_dataclass__60856acd8f7146f8414bd3681f16465447d3340e():
             self.cold_sites = cold_sites
             self.retregs = retregs
             self.argregs = argregs
+            self.callclobber = callclobber
             self.use_r = use_r
             self.kill_r = kill_r
             self.gen_r = gen_r
@@ -4533,6 +4547,7 @@ def _process_dataclass__60856acd8f7146f8414bd3681f16465447d3340e():
                 'cold_sites',
                 'retregs',
                 'argregs',
+                'callclobber',
                 'use_r',
                 'kill_r',
                 'gen_r',
@@ -4580,6 +4595,7 @@ def _process_dataclass__60856acd8f7146f8414bd3681f16465447d3340e():
                 parts.append(f"cold_sites={s}")
             parts.append(f"retregs={self.retregs!r}")
             parts.append(f"argregs={self.argregs!r}")
+            parts.append(f"callclobber={self.callclobber!r}")
             if (s := __dc_gen__short_repr__(self.use_r)) is not None:
                 parts.append(f"use_r={s}")
             if (s := __dc_gen__short_repr__(self.kill_r)) is not None:
@@ -4648,7 +4664,7 @@ def _process_dataclass__60856acd8f7146f8414bd3681f16465447d3340e():
 
 
 @_register(
-    installer_sha1='dfbff15bf651e84d5873d49d3fe2987412e6e0b7',
+    installer_sha1='5897e6976cb3011427736bc507342cf2aac5ba2d',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, 'auto', False, False, False, Fal"
@@ -4656,48 +4672,49 @@ def _process_dataclass__60856acd8f7146f8414bd3681f16465447d3340e():
             "ort'), (('mem', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('col"
             "d_sites', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('retregs',"
             " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('argregs', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', False), (('use_r', True, True, None, True,"
-            " False, None, False, None), 'instance', 'missing', 'short'), (('kill_r', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'missing', 'short'), (('gen_r', True, True, None, True, False, None, False, "
-            "None), 'instance', 'missing', 'short'), (('in_r', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'missing', 'short'), (('out_r', True, True, None, True, False, None, False, None), 'instance', 'mis"
-            "sing', 'short'), (('use_s', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
-            "rt'), (('kill_s', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('g"
-            "en_s', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('out_s', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('has_phi', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', 'short'), (('phidef_r', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'missing', 'short'), (('phidef_s', True, True, None, True, False"
-            ", None, False, None), 'instance', 'missing', 'short'), (('phiarg_r', True, True, None, True, False, None, "
-            "False, None), 'instance', 'missing', 'short'), (('phiarg_s', True, True, None, True, False, None, False, N"
-            "one), 'instance', 'missing', 'short'), (('stamp', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'missing', 'short'), (('seen1', True, True, None, True, False, None, False, None), 'instance', 'mis"
-            "sing', 'short'), (('seen2', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
-            "rt'), (('f_set', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ov"
-            "er_state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('over_sta"
-            "mp', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('m2', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('nlv', True, True, None, True"
-            ", False, None, False, None), 'instance', 'missing', 'short'), (('rglob', True, True, None, True, False, Fa"
-            "lse, False, None), 'instance', 'missing', False), (('freg', True, True, None, True, False, False, False, N"
-            "one), 'instance', 'missing', False), (('nblk', True, True, None, True, False, 'i32', False, None), 'instan"
-            "ce', 'missing', False), (('nrglob', True, True, None, True, False, 'i32', False, None), 'instance', 'missi"
-            "ng', False), (('nrsave0', True, True, None, True, False, 'i32', False, None), 'instance', 'missing', False"
-            "), (('nrsave1', True, True, None, True, False, 'i32', False, None), 'instance', 'missing', False), (('has_"
-            "f', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), ()"
-            ", ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('callclobber', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', False), (('use_r', True, True, None, True, False,"
+            " None, False, None), 'instance', 'missing', 'short'), (('kill_r', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'missing', 'short'), (('gen_r', True, True, None, True, False, None, False, None), "
+            "'instance', 'missing', 'short'), (('in_r', True, True, None, True, False, None, False, None), 'instance', "
+            "'missing', 'short'), (('out_r', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "'short'), (('use_s', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), ("
+            "('kill_s', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('gen_s', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('out_s', True, True,"
+            " None, True, False, None, False, None), 'instance', 'missing', 'short'), (('has_phi', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', 'short'), (('phidef_r', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'missing', 'short'), (('phidef_s', True, True, None, True, False, None,"
+            " False, None), 'instance', 'missing', 'short'), (('phiarg_r', True, True, None, True, False, None, False, "
+            "None), 'instance', 'missing', 'short'), (('phiarg_s', True, True, None, True, False, None, False, None), '"
+            "instance', 'missing', 'short'), (('stamp', True, True, None, True, False, None, False, None), 'instance', "
+            "'missing', 'short'), (('seen1', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "'short'), (('seen2', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), ("
+            "('f_set', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('over_stat"
+            "e', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('over_stamp', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('m2', True, True, None"
+            ", True, False, None, False, None), 'instance', 'missing', 'short'), (('nlv', True, True, None, True, False"
+            ", None, False, None), 'instance', 'missing', 'short'), (('rglob', True, True, None, True, False, False, Fa"
+            "lse, None), 'instance', 'missing', False), (('freg', True, True, None, True, False, False, False, None), '"
+            "instance', 'missing', False), (('nblk', True, True, None, True, False, 'i32', False, None), 'instance', 'm"
+            "issing', False), (('nrglob', True, True, None, True, False, 'i32', False, None), 'instance', 'missing', Fa"
+            "lse), (('nrsave0', True, True, None, True, False, 'i32', False, None), 'instance', 'missing', False), (('n"
+            "rsave1', True, True, None, True, False, 'i32', False, None), 'instance', 'missing', False), (('has_f', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set"
+            "_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.live', '_SparseLive'),
     ),
 )
-def _process_dataclass__dfbff15bf651e84d5873d49d3fe2987412e6e0b7():
+def _process_dataclass__5897e6976cb3011427736bc507342cf2aac5ba2d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__has_f__ = __dc_gen__spec__.fields[33].default
+        __dc_gen__init__default__has_f__ = __dc_gen__spec__.fields[34].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
         __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
@@ -4715,6 +4732,7 @@ def _process_dataclass__dfbff15bf651e84d5873d49d3fe2987412e6e0b7():
                     self.cold_sites == other.cold_sites and
                     self.retregs == other.retregs and
                     self.argregs == other.argregs and
+                    self.callclobber == other.callclobber and
                     self.use_r == other.use_r and
                     self.kill_r == other.kill_r and
                     self.gen_r == other.gen_r and
@@ -4758,6 +4776,7 @@ def _process_dataclass__dfbff15bf651e84d5873d49d3fe2987412e6e0b7():
             cold_sites,
             retregs,
             argregs,
+            callclobber,
             use_r,
             kill_r,
             gen_r,
@@ -4793,6 +4812,7 @@ def _process_dataclass__dfbff15bf651e84d5873d49d3fe2987412e6e0b7():
             self.cold_sites = cold_sites
             self.retregs = retregs
             self.argregs = argregs
+            self.callclobber = callclobber
             self.use_r = use_r
             self.kill_r = kill_r
             self.gen_r = gen_r
@@ -4835,6 +4855,7 @@ def _process_dataclass__dfbff15bf651e84d5873d49d3fe2987412e6e0b7():
                 'cold_sites',
                 'retregs',
                 'argregs',
+                'callclobber',
                 'use_r',
                 'kill_r',
                 'gen_r',
@@ -4879,6 +4900,7 @@ def _process_dataclass__dfbff15bf651e84d5873d49d3fe2987412e6e0b7():
                 parts.append(f"cold_sites={s}")
             parts.append(f"retregs={self.retregs!r}")
             parts.append(f"argregs={self.argregs!r}")
+            parts.append(f"callclobber={self.callclobber!r}")
             if (s := __dc_gen__short_repr__(self.use_r)) is not None:
                 parts.append(f"use_r={s}")
             if (s := __dc_gen__short_repr__(self.kill_r)) is not None:
@@ -8865,7 +8887,7 @@ def _process_dataclass__706829be0ab53ce02367ecaec9f14ab47002f47a():
 
 
 @_register(
-    installer_sha1='c188fa4286b646d3e34dd24d09859f9ed6a6acea',
+    installer_sha1='102b4feceec70e7a9c8f813db868839fcb4980dd',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -8881,46 +8903,48 @@ def _process_dataclass__706829be0ab53ce02367ecaec9f14ab47002f47a():
             " True, None, True, False, None, False, None), 'instance', 'value', False), (('nrsave', True, True, None, T"
             "rue, False, None, False, None), 'instance', 'value', False), (('retregs', True, True, None, True, False, N"
             "one, False, None), 'instance', 'value', False), (('argregs', True, True, None, True, False, None, False, N"
-            "one), 'instance', 'value', False), (('memargs', True, True, None, True, False, None, False, None), 'instan"
-            "ce', 'value', False), (('abi0', True, True, None, True, False, None, False, None), 'instance', 'value', Fa"
-            "lse), (('abi1', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('isel', "
-            "True, True, None, True, False, None, False, None), 'instance', 'value', False), (('emitfn', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'value', False), (('emitfin', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'value', False), (('asmemitfn', True, True, None, True, False, None, F"
-            "alse, None), 'instance', 'value', False), (('asloc', True, True, None, True, False, None, False, None), 'i"
-            "nstance', 'value', False), (('assym', True, True, None, True, False, None, False, None), 'instance', 'valu"
-            "e', False), (('cansel', True, True, None, True, False, None, False, None), 'instance', 'value', False), (("
-            "'lse', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,),"
-            " (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "one), 'instance', 'value', False), (('callclobber', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'value', False), (('memargs', True, True, None, True, False, None, False, None), 'instance', 'val"
+            "ue', False), (('abi0', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('"
+            "abi1', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('isel', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'value', False), (('emitfn', True, True, None, True,"
+            " False, None, False, None), 'instance', 'value', False), (('emitfin', True, True, None, True, False, None,"
+            " False, None), 'instance', 'value', False), (('asmemitfn', True, True, None, True, False, None, False, Non"
+            "e), 'instance', 'value', False), (('asloc', True, True, None, True, False, None, False, None), 'instance',"
+            " 'value', False), (('assym', True, True, None, True, False, None, False, None), 'instance', 'value', False"
+            "), (('cansel', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('lse', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('ad"
+            "d',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.types', 'Target'),
     ),
 )
-def _process_dataclass__c188fa4286b646d3e34dd24d09859f9ed6a6acea():
+def _process_dataclass__102b4feceec70e7a9c8f813db868839fcb4980dd():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__abi0__ = __dc_gen__spec__.fields[15].default
-        __dc_gen__init__default__abi1__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__abi0__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__abi1__ = __dc_gen__spec__.fields[17].default
         __dc_gen__init__default__apple__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__argregs__ = __dc_gen__spec__.fields[13].default
-        __dc_gen__init__default__asloc__ = __dc_gen__spec__.fields[21].default
-        __dc_gen__init__default__asmemitfn__ = __dc_gen__spec__.fields[20].default
-        __dc_gen__init__default__assym__ = __dc_gen__spec__.fields[22].default
-        __dc_gen__init__default__cansel__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__asloc__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__asmemitfn__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__assym__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__callclobber__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__cansel__ = __dc_gen__spec__.fields[24].default
         __dc_gen__init__default__coldcall_clobber__ = __dc_gen__spec__.fields[9].default
-        __dc_gen__init__default__emitfin__ = __dc_gen__spec__.fields[19].default
-        __dc_gen__init__default__emitfn__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__emitfin__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__emitfn__ = __dc_gen__spec__.fields[19].default
         __dc_gen__init__default__fpr0__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__gpr0__ = __dc_gen__spec__.fields[3].default
-        __dc_gen__init__default__isel__ = __dc_gen__spec__.fields[17].default
-        __dc_gen__init__default__lse__ = __dc_gen__spec__.fields[24].default
-        __dc_gen__init__default__memargs__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__isel__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__lse__ = __dc_gen__spec__.fields[25].default
+        __dc_gen__init__default__memargs__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__default__nfpr__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__ngpr__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__nrglob__ = __dc_gen__spec__.fields[8].default
@@ -8956,6 +8980,7 @@ def _process_dataclass__c188fa4286b646d3e34dd24d09859f9ed6a6acea():
                     self.nrsave == other.nrsave and
                     self.retregs == other.retregs and
                     self.argregs == other.argregs and
+                    self.callclobber == other.callclobber and
                     self.memargs == other.memargs and
                     self.abi0 == other.abi0 and
                     self.abi1 == other.abi1 and
@@ -8972,7 +8997,7 @@ def _process_dataclass__c188fa4286b646d3e34dd24d09859f9ed6a6acea():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('name', 'apple', 'windows', 'gpr0', 'ngpr', 'fpr0', 'nfpr', 'rglob', 'nrglob', 'coldcall_clobber', 'rsave', 'nrsave', 'retregs', 'argregs', 'memargs', 'abi0', 'abi1', 'isel', 'emitfn', 'emitfin', 'asmemitfn', 'asloc', 'assym', 'cansel', 'lse'))
+        __dc_gen__frozen_field_names__ = frozenset(('name', 'apple', 'windows', 'gpr0', 'ngpr', 'fpr0', 'nfpr', 'rglob', 'nrglob', 'coldcall_clobber', 'rsave', 'nrsave', 'retregs', 'argregs', 'callclobber', 'memargs', 'abi0', 'abi1', 'isel', 'emitfn', 'emitfin', 'asmemitfn', 'asloc', 'assym', 'cansel', 'lse'))
 
         def __setattr__(
             self,
@@ -9011,6 +9036,7 @@ def _process_dataclass__c188fa4286b646d3e34dd24d09859f9ed6a6acea():
                 self.nrsave,
                 self.retregs,
                 self.argregs,
+                self.callclobber,
                 self.memargs,
                 self.abi0,
                 self.abi1,
@@ -9042,6 +9068,7 @@ def _process_dataclass__c188fa4286b646d3e34dd24d09859f9ed6a6acea():
             nrsave=__dc_gen__init__default__nrsave__,
             retregs=__dc_gen__init__default__retregs__,
             argregs=__dc_gen__init__default__argregs__,
+            callclobber=__dc_gen__init__default__callclobber__,
             memargs=__dc_gen__init__default__memargs__,
             abi0=__dc_gen__init__default__abi0__,
             abi1=__dc_gen__init__default__abi1__,
@@ -9068,6 +9095,7 @@ def _process_dataclass__c188fa4286b646d3e34dd24d09859f9ed6a6acea():
             __dc_gen__object_setattr__(self, 'nrsave', nrsave)
             __dc_gen__object_setattr__(self, 'retregs', retregs)
             __dc_gen__object_setattr__(self, 'argregs', argregs)
+            __dc_gen__object_setattr__(self, 'callclobber', callclobber)
             __dc_gen__object_setattr__(self, 'memargs', memargs)
             __dc_gen__object_setattr__(self, 'abi0', abi0)
             __dc_gen__object_setattr__(self, 'abi1', abi1)
@@ -9101,6 +9129,7 @@ def _process_dataclass__c188fa4286b646d3e34dd24d09859f9ed6a6acea():
                 'nrsave',
                 'retregs',
                 'argregs',
+                'callclobber',
                 'memargs',
                 'abi0',
                 'abi1',
@@ -9134,6 +9163,7 @@ def _process_dataclass__c188fa4286b646d3e34dd24d09859f9ed6a6acea():
                 f"nrsave={self.nrsave!r}, "
                 f"retregs={self.retregs!r}, "
                 f"argregs={self.argregs!r}, "
+                f"callclobber={self.callclobber!r}, "
                 f"memargs={self.memargs!r}, "
                 f"abi0={self.abi0!r}, "
                 f"abi1={self.abi1!r}, "

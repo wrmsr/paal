@@ -804,7 +804,7 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
             elif isinstance(inst, MirCall):
                 args = tuple(_qbe_il.Arg(_CLS[a.ty], get_val(a.val)) for a in inst.args)
                 dst = _qbe_il.Def(inst.dst.name, _CLS[check.not_none(inst.ty)]) if inst.dst is not None else None
-                out.append(_qbe_il.Call(get_val(inst.fn), args, dst))
+                out.append(_qbe_il.Call(get_val(inst.fn), args, dst, cc=inst.cc))
             elif isinstance(inst, ColdCall):
                 h_t = cold_target(inst.handler, inst.handler_sym, inst.handler_off, inst.handler_indirect)
                 c_t = cold_target(inst.ctx, inst.ctx_sym, inst.ctx_off, inst.ctx_indirect)

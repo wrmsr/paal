@@ -12,6 +12,8 @@ from ...bytecode.decoding import DecodedInstr
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.layout import object_layout
 from ...mir import Ty
+from ...mir.nodes import CC_DEFAULT
+from ...mir.nodes import CC_PRESERVE_ALL
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import ScalarConst
 from ...mir.nodes import Value as MirValue
@@ -771,8 +773,14 @@ class CalleeResumer:
         mir.active_callee = None
         outermost = ac.chain[0]
         periodic_sym = 'll_check_periodic_no_python' if deopt_on_pending else 'll_check_periodic'
+        pm_sym = f'pm_all_{periodic_sym}'
+        use_pm = assets.can_resolve_helper(pm_sym)
         went = check.not_none(b.call(
-            assets.helper(periodic_sym), [(Ty.L, mir.tstate), (Ty.L, ac.ck_frame)], ty=Ty.L))
+            assets.helper(pm_sym if use_pm else periodic_sym),
+            [(Ty.L, mir.tstate), (Ty.L, ac.ck_frame)],
+            ty=Ty.L,
+            cc=CC_PRESERVE_ALL if use_pm else CC_DEFAULT,
+        ))
         checked, raised_lbl, hand_over, go_on = (
             mir.cont(cold=True), mir.cont(cold=True), mir.cont(cold=True), mir.cont(cold=True))
         b.jnz_nonnull(went, checked, raised_lbl)

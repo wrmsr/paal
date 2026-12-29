@@ -870,10 +870,12 @@ def warm_compiler(
                     from ...cpy.layout import bytearray_layout as _bytearray_layout  # noqa: PLC0415
                     from ...cpy.layout import lru_cache_layout as _lru_cache_layout  # noqa: PLC0415
                     from ...cpy.layout import object_layout as _object_layout  # noqa: PLC0415
+                    from ...llpy.preserve import warm_preserve as _warm_preserve  # noqa: PLC0415
                     from ...llpy.stubs import ensure_loaded as _ensure_ll_loaded  # noqa: PLC0415
                     from ...mir.asan import asan_addrs as _asan_addrs  # noqa: PLC0415
                     from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
                     from ...mir.tsan import tsan_addrs as _tsan_addrs  # noqa: PLC0415
+                    from ...symbols import _get_resolve_preserve  # noqa: PLC0415
                     from ...symbols import _get_resolve_stub  # noqa: PLC0415
                     from ..ir.verifyrules import default_verify_op_matcher as _default_verify_op_matcher  # noqa: E501, PLC0415
                     from ..lifting.calls import _ensure_abc_setup  # noqa: PLC0415
@@ -913,10 +915,12 @@ def warm_compiler(
                     arch = get_native_target().arch
                     if arch in ('amd64', 'arm64'):
                         _ensure_backend_loaded(arch)
+                    _warm_preserve(arch)
                     _object_layout()
                     _array_layout()
                     _bytearray_layout()
                     _lru_cache_layout()
+                    _get_resolve_preserve()
                     _get_resolve_stub()
                     _asan_addrs()
                     _tsan_addrs()

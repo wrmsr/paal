@@ -19,6 +19,7 @@ from .emit import amd64_winabi_emitfn
 from .sysv import AMD64_SYSV_RSAVE
 from .sysv import amd64_sysv_abi
 from .sysv import amd64_sysv_argregs
+from .sysv import amd64_sysv_callclobber
 from .sysv import amd64_sysv_retregs
 from .types import NFPR
 from .types import NFPS
@@ -100,6 +101,7 @@ def t_amd64_sysv() -> Target:
             nrsave=(NGPS_SYSV, NFPS),
             retregs=amd64_sysv_retregs,
             argregs=amd64_sysv_argregs,
+            callclobber=amd64_sysv_callclobber,
             emitfn=amd64_sysv_emitfn,
             asmemitfn=amd64_sysv_asmemitfn,
             **_amd64_common(),
@@ -128,6 +130,7 @@ def t_amd64_apple() -> Target:
             nrsave=(NGPS_SYSV, NFPS),
             retregs=amd64_sysv_retregs,
             argregs=amd64_sysv_argregs,
+            callclobber=amd64_sysv_callclobber,
             emitfn=amd64_sysv_emitfn,
             asmemitfn=amd64_sysv_asmemitfn,
             **_amd64_common(),

@@ -313,8 +313,8 @@ def test_il_def_fields_are_inlined():
     assert phi.dst == d
     assert hash(ins_s) == hash((O.add, (il.Int(1), il.Int(2)), d))
     assert hash(ins_n) == hash((O.storel, (il.Int(1), il.Temp('p')), None))
-    assert hash(call_s) == hash((il.Global('f'), (), d))
-    assert hash(call_n) == hash((il.Global('f'), (), None))
+    assert hash(call_s) == hash((il.Global('f'), (), d, 0))
+    assert hash(call_n) == hash((il.Global('f'), (), None, 0))
     assert hash(phi) == hash((d, (('start', il.Int(1)),)))
     for rec in (ins_s, ins_n, call_s, call_n, phi):
         assert pickle.loads(pickle.dumps(rec)) == rec  # noqa: S301

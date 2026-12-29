@@ -528,9 +528,11 @@ class Call(Record):
     fn: Operand
     args: tuple[CallArg, ...] = ()
     dst: Def | None = dc.field(default=None) | dc.field_options(inline=True)
+    cc: int = 0
 
     def render(self) -> str:
-        s = f'call {self.fn.render()}({", ".join(a.render() for a in self.args)})'
+        cc_s = 'preserve_gpr ' if self.cc == 1 else ('preserve_all ' if self.cc == 2 else '')
+        s = f'call {cc_s}{self.fn.render()}({", ".join(a.render() for a in self.args)})'
         return f'{self.dst.render()} {s}' if self.dst is not None else s
 
 

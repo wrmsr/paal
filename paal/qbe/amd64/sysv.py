@@ -26,6 +26,8 @@ from ..ops import is_arg
 from ..ops import is_par
 from ..ops import is_ret
 from ..types import CALL
+from ..types import CC_DEFAULT
+from ..types import CC_PRESERVE_GPR
 from ..types import CON_Z
 from ..types import FD
 from ..types import FEND
@@ -38,6 +40,7 @@ from ..types import KL
 from ..types import KW
 from ..types import KX
 from ..types import RCALL
+from ..types import RINT
 from ..types import RTMP
 from ..types import RTYPE
 from ..types import SLOT
@@ -59,6 +62,8 @@ from ..util import emiti
 from ..util import get_con
 from ..util import idup
 from ..util import new_tmp
+from .types import NFPS
+from .types import NGPS_SYSV
 from .types import R8
 from .types import R9
 from .types import R10
@@ -156,13 +161,23 @@ AMD64_SYSV_RCLOB = (
 
 # layout of call's second argument (RCall)
 #
-#  29     12    8    4  3  0
-#  |0...00|x|xxxx|xxxx|xx|xx|                  range
-#          |    |    |  |  ` gp regs returned (0..2)
-#          |    |    |  ` sse regs returned   (0..2)
-#          |    |    ` gp regs passed         (0..6)
-#          |    ` sse regs passed             (0..8)
-#          ` 1 if rax is used to pass data    (0..1)
+#  29  15 13 12    8    4  3  0
+#  |0..0|cc|x|xxxx|xxxx|xx|xx|                  range
+#        |  |    |    |  |  ` gp regs returned (0..2)
+#        |  |    |    |  ` sse regs returned   (0..2)
+#        |  |    |    ` gp regs passed         (0..6)
+#        |  |    ` sse regs passed             (0..8)
+#        |  ` 1 if rax is used to pass data    (0..1)
+#        ` calling convention (0=default, 1=preserve_gpr, 2=preserve_all)
+
+
+_AMD64_SYSV_GPR_RSAVE_MASK = 0
+for _r in AMD64_SYSV_RSAVE[:NGPS_SYSV]:
+    _AMD64_SYSV_GPR_RSAVE_MASK |= 1 << _r
+_AMD64_SYSV_FPR_RSAVE_MASK = 0
+for _r in AMD64_SYSV_RSAVE[NGPS_SYSV:]:
+    _AMD64_SYSV_FPR_RSAVE_MASK |= 1 << _r
+_AMD64_SYSV_RSAVE_MASK = _AMD64_SYSV_GPR_RSAVE_MASK | _AMD64_SYSV_FPR_RSAVE_MASK
 
 
 def amd64_sysv_retregs(r: Ref, p: list[int] | None) -> int:
@@ -202,6 +217,37 @@ def amd64_sysv_argregs(r: Ref, p: list[int] | None) -> int:
         p[1] = nf
 
     return b | ((1 << RAX) if ra else 0)
+
+
+def amd64_sysv_callclobber(r: Ref, p: list[int] | None) -> int:
+    check(rtype(r) == RCALL)
+    cc = (ref_val(r) >> 13) & 3
+    if cc == CC_DEFAULT:
+        if p is not None:
+            p[0] = NGPS_SYSV
+            p[1] = NFPS
+        return _AMD64_SYSV_RSAVE_MASK
+
+    ret_m = amd64_sysv_retregs(r, None)
+    arg_m = amd64_sysv_argregs(r, None)
+    ret_g = ret_m & _AMD64_SYSV_GPR_RSAVE_MASK
+    arg_g = arg_m & _AMD64_SYSV_GPR_RSAVE_MASK
+    gmask = ret_g | arg_g
+    # Keep at least one non-arg GPR clobbered (thus free at `O.call`) for indirect `call *%reg`.
+    if not (gmask & ~arg_g):
+        gmask |= (1 << RAX) if not (arg_g & (1 << RAX)) else (1 << R11)
+
+    if cc == CC_PRESERVE_GPR:
+        fmask = _AMD64_SYSV_FPR_RSAVE_MASK
+        nf = NFPS
+    else:
+        fmask = (ret_m | arg_m) & _AMD64_SYSV_FPR_RSAVE_MASK
+        nf = fmask.bit_count()
+
+    if p is not None:
+        p[0] = gmask.bit_count()
+        p[1] = nf
+    return gmask | fmask
 
 
 ##
@@ -423,11 +469,13 @@ class _Amd64SysvAbi:
         ac = [_AClass() for _ in range(i1 - i0)]
         aret = _AClass()
 
-        if not req(ic.arg1, R):
-            check(rtype(ic.arg1) == RTYPE)
+        has_struct_ret = rtype(ic.arg1) == RTYPE
+        cc = ref_val(ic.arg1) if rtype(ic.arg1) == RINT else CC_DEFAULT
+        if has_struct_ret:
             self._typclass(aret, self._ctx.typ[ref_val(ic.arg1)])
             ca, env = self._argsclass(ins, i0, i1, ac, O.arg, aret)
         else:
+            check(req(ic.arg1, R) or rtype(ic.arg1) == RINT)
             ca, env = self._argsclass(ins, i0, i1, ac, O.arg, None)
 
         stk = 0
@@ -445,7 +493,7 @@ class _Amd64SysvAbi:
             emit(self._ctx, O.salloc, KL, R, r, R)
 
         ra: Ins | None = None
-        if not req(ic.arg1, R):
+        if has_struct_ret:
             if aret.inmem:
                 # get the return location from eax it saves one callee-save reg
                 r1 = new_tmp(self._ctx, 'abi', KL, fn)
@@ -480,6 +528,7 @@ class _Amd64SysvAbi:
                 emit(self._ctx, O.copy, ic.cls, ic.to, TMP(XMM0), R)
                 ca += 1 << 2
 
+        ca |= (cc & 3) << 13
         emit(self._ctx, O.call, ic.cls, R, ic.arg0, CALL(ca))
 
         if not req(R, env):

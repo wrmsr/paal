@@ -302,6 +302,11 @@ class Arg:
     val: Value
 
 
+CC_DEFAULT = 0
+CC_PRESERVE_GPR = 1
+CC_PRESERVE_ALL = 2
+
+
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_options(no_gc=True)
 class Call(Inst):
@@ -311,6 +316,7 @@ class Call(Inst):
     ty: Ty | None
     fn: Value
     args: tuple[Arg, ...]
+    cc: int = CC_DEFAULT
 
 
 @dc.dataclass(frozen=True, slots=True)

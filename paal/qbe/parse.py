@@ -95,6 +95,8 @@ TEOF = NOP + 52
 TCOLDMAP = NOP + 53
 TCOLDEXIT = NOP + 54
 TSPARSE = NOP + 55
+TPRESERVE_GPR = NOP + 56
+TPRESERVE_ALL = NOP + 57
 
 
 def _build_kwmap() -> ta.Mapping[str, int]:
@@ -116,6 +118,8 @@ def _build_kwmap() -> ta.Mapping[str, int]:
         'coldmap': TCOLDMAP,
         'coldexit': TCOLDEXIT,
         'sparse': TSPARSE,
+        'preserve_gpr': TPRESERVE_GPR,
+        'preserve_all': TPRESERVE_ALL,
         'export': TEXPORT,
         'thread': TTHREAD,
         'extern': TEXTERN,
@@ -671,9 +675,17 @@ class Parser:
             self.err('label, instruction or jump expected')
 
         if op == TCALL:
+            cc = 0
+            nxt = self._peek()
+            if nxt == TPRESERVE_GPR:
+                self._next()
+                cc = 1
+            elif nxt == TPRESERVE_ALL:
+                self._next()
+                cc = 2
             if (fn := self._ref()) is None:
                 self.err('invalid call target')
-            sink(il.Call(fn, tuple(self._args()), dst, loc=loc))
+            sink(il.Call(fn, tuple(self._args()), dst, cc=cc, loc=loc))
             self.expect(TNL)
             return False
 

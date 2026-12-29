@@ -167,6 +167,15 @@ def _setup_helpers(
     else:
         helpers = SymbolTable(_rt.get_helper_addrs())
 
+    if not is_native:
+        # Cross-arch compilation: assign deterministic placeholder non-colliding addresses for preserve wrappers
+        # so they are recorded as `HelperSlot` entries without emitting native `CodeMemory` for the foreign arch.
+        from ...llpy.preserve import PRESERVE_WRAPPERS  # noqa: PLC0415
+
+        pm_base = 0x7FFF_EE10_0000
+        for pi, pname in enumerate(PRESERVE_WRAPPERS):
+            helpers[pname] = pm_base + pi * 0x1000
+
     if direct_entries:
         if is_native:
             entries = entry_stubs(helpers, tgt)
