@@ -26,6 +26,13 @@ pytest-xdist==3.9.0
 ##
 
 
+pycparser==3.12
+pcpp==1.30
+
+
+##
+
+
 # Intentionally excludes cext/mypyc extras
 omcore==0.0.78
 omdev==0.0.78
