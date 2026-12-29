@@ -23,6 +23,7 @@
 
 #include "cpython/longintrepr.h"              // PyLongObject layout + _PyLong_SIGN_MASK/_NON_SIZE_BITS
 #include "cpython/sentinelobject.h"           // PySentinel_Type
+#include "internal/pycore_context.h"          // _pycontexttokenobject
 #include "internal/pycore_critical_section.h" // PyCriticalSection
 #include "internal/pycore_dict.h"             // PyDictValues, PyDictKeysObject, PyDictKeyEntry, PyDictUnicodeEntry
 #include "internal/pycore_frame.h"            // PyFrameObject::f_frame
@@ -692,6 +693,11 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("object_size", sizeof(PyObject));
     RT_LL("tuple_basicsize", static_cast<size_t>(PyTuple_Type.tp_basicsize));
     RT_LL("list_basicsize", static_cast<size_t>(PyList_Type.tp_basicsize));
+    RT_LL("dict_basicsize", static_cast<size_t>(PyDict_Type.tp_basicsize));
+    RT_LL("unicode_basicsize", static_cast<size_t>(PyUnicode_Type.tp_basicsize));
+    RT_LL("bytes_basicsize", static_cast<size_t>(PyBytes_Type.tp_basicsize));
+    RT_LL("int_basicsize", static_cast<size_t>(PyLong_Type.tp_basicsize));
+    RT_LL("float_basicsize", static_cast<size_t>(PyFloat_Type.tp_basicsize));
     RT_LL("type_flags_offset", offsetof(PyTypeObject, tp_flags));
     RT_LL("type_as_number_offset", offsetof(PyTypeObject, tp_as_number));
     RT_LL("type_as_sequence_offset", offsetof(PyTypeObject, tp_as_sequence));
@@ -832,9 +838,25 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("gen_weakreflist_offset", offsetof(PyGenObject, gi_weakreflist));
     RT_LL("gen_name_offset", offsetof(PyGenObject, gi_name));
     RT_LL("gen_qualname_offset", offsetof(PyGenObject, gi_qualname));
+    RT_LL("gen_origin_offset", offsetof(PyGenObject, gi_origin_or_finalizer));
     RT_LL("gen_frame_state_offset", offsetof(PyGenObject, gi_frame_state));
     RT_LL("gen_iframe_offset", offsetof(PyGenObject, gi_iframe));
     RT_LL("gen_exc_state_offset", offsetof(PyGenObject, gi_exc_state));
+    RT_LL("cell_type_addr", reinterpret_cast<uintptr_t>(&PyCell_Type));
+    RT_LL("context_token_type_addr", reinterpret_cast<uintptr_t>(&PyContextToken_Type));
+    RT_LL("token_ctx_offset", offsetof(_pycontexttokenobject, tok_ctx));
+    RT_LL("token_var_offset", offsetof(_pycontexttokenobject, tok_var));
+    RT_LL("token_oldval_offset", offsetof(_pycontexttokenobject, tok_oldval));
+    RT_LL("function_name_offset", offsetof(PyFunctionObject, func_name));
+    RT_LL("function_doc_offset", offsetof(PyFunctionObject, func_doc));
+    RT_LL("function_dict_offset", offsetof(PyFunctionObject, func_dict));
+    RT_LL("function_weakreflist_offset", offsetof(PyFunctionObject, func_weakreflist));
+    RT_LL("function_module_offset", offsetof(PyFunctionObject, func_module));
+    RT_LL("function_annotations_offset", offsetof(PyFunctionObject, func_annotations));
+    RT_LL("function_annotate_offset", offsetof(PyFunctionObject, func_annotate));
+    RT_LL("function_typeparams_offset", offsetof(PyFunctionObject, func_typeparams));
+    RT_LL("interp_active_func_watchers_offset", offsetof(PyInterpreterState, active_func_watchers));
+    RT_LL("paal_func_watcher_mask_addr", paal_func_watcher_mask_addr());
     RT_LL("frame_cleared", static_cast<uint8_t>(FRAME_CLEARED));
     RT_LL("setentry_size", sizeof(setentry));
     RT_LL("setentry_key_offset", offsetof(setentry, key));

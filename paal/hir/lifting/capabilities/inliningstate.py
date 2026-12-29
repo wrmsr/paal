@@ -19,7 +19,7 @@ from ..plans import CallPlans
 class InliningConfig:
     """Localized tuning knobs for CFG-level function splicing and call-out profitability."""
 
-    max_bound_params: int = 16
+    max_bound_params: int = 24
     max_inline_depth: int = 4
     max_inline_depth_virtual: int = 5
     virtual_arg_extra_depth_instrs: int = 40

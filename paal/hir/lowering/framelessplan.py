@@ -1262,6 +1262,7 @@ def unboxed_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...
                     not op.unboxed_sig and
                     not op.ret_ub_sig and
                     not op.ctor and
+                    not op.is_generator and
                     not op.observed and
                     0 <= len(call_args) <= FRAMELESS_MAX_ARGS and
                     op.state_addr and

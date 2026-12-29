@@ -1851,3 +1851,226 @@ def test_foreign_owner_release_fused_slow_path_and_frame_visibility() -> None:
         foreign_objs.clear()
         del owner_fin, owner_wr_cb, owner_wr_nocb, owner_wr_target
         gc.collect()
+
+
+def test_close_unique_if_nofin_coro_func_subtypes_wrapper_token_zip_soundness() -> None:
+    """
+    Soundness & zero-leak coverage for expanded `ll_close_sr_if_nofin` / `ll_close_unique_if_nofin` /
+    `ll_close_subtype_if_nofin` / `ll_close_extra_if_nofin` / `ll_close_func_if_nofin`:
+    - Fast quiet release without leaks for finished coroutines, closures (unique tuple of cells + GC-merged
+      captures), `method-wrapper`, `dict` subclasses (inline values + managed dict + GC-merged values), `str`
+      subclasses directly and inside `list`/`tuple`, `_contextvars.Token`, `zip`, 1-level nested `list`/`tuple`,
+      and GC-merged (`ob_tid == 0`) non-dying objects.
+    - Adversarial frame-visibility checks proving finalizers/weakrefs STILL see flushed caller locals for:
+      nested aliased `(x, [x, x])`, `list` holding `_Spy` after safe tail elements, `dict` subclass holding `_Spy`
+      in key/value/attr, `str` subclass with `__del__`, closure capturing `_Spy` / aliased cells / weakref,
+      `method-wrapper` on `_Spy`, `Token` holding `_Spy`, `zip` holding `_Spy`, and finished coroutine with
+      weakref callback.
+    """
+
+    import contextvars  # noqa: PLC0415
+
+    observed_locals: list[int] = []
+
+    class _Spy:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def __del__(self) -> None:
+            f = sys._getframe(1)
+            observed_locals.append(int(f.f_locals.get('acc', -999)))
+
+    class _StrSub(str):
+        __slots__ = ()
+
+    class _StrSubFin(str):
+        __slots__ = ()
+
+        def __del__(self) -> None:
+            f = sys._getframe(1)
+            observed_locals.append(int(f.f_locals.get('acc', -999)))
+
+    class _DictSub(dict):
+        def __init__(self, ctx: ta.Any, data: dict[ta.Any, ta.Any]) -> None:
+            super().__init__(data)
+            self.ctx = ctx
+
+    class _Box:
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+        def get(self) -> int:
+            return self.v
+
+    cvar: contextvars.ContextVar[ta.Any] = contextvars.ContextVar('_test_close_cvar', default=None)
+
+    async def _done_coro(x: int) -> int:
+        return x + 1
+
+    def _run_coro_sync(c: ta.Any) -> int:
+        try:
+            c.send(None)
+        except StopIteration as exc:
+            return int(exc.value)
+        raise AssertionError('coroutine did not finish')
+
+    def exercise_safe(n: int, shared_box: _Box, shared_dict: dict[str, int]) -> int:
+        acc = 0
+        for i in range(n):
+            c = _done_coro(i)
+            acc += _run_coro_sync(c)
+            del c
+
+            def _clos(k: int, _d: int = i) -> int:
+                return shared_box.v + shared_dict['k'] + k + _d
+
+            acc += _clos(1)
+            del _clos
+
+            mw = shared_box.__repr__
+            m = shared_box.get
+            cf = shared_dict.get
+            acc += 1 if (mw is not None and m is not None and cf is not None) else 0
+            del mw, m, cf
+
+            ds = _DictSub(shared_box, {'a': shared_box, 'b': i})
+            ss = _StrSub(f'v{i}')
+            lst = [ss, _StrSub('x'), (i, shared_box), {'m': shared_box}, shared_box]
+            tup = ([i, i + 1], _StrSub('t'), shared_box)
+            acc += len(ds) + len(ss) + len(lst) + len(tup)
+            del ds, ss, lst, tup
+
+            tok = cvar.set(shared_box)
+            cvar.reset(tok)
+            del tok
+
+            z = zip([i, i + 1], (shared_box, i))
+            p0, _ = next(z)
+            acc += p0
+            del z
+        return acc
+
+    def drop_box(box: list[ta.Any], n: int) -> int:
+        acc = 0
+        for i in range(n):
+            acc += i + 1
+            box[0] = None
+        return acc
+
+    shared_box = _Box(7)
+    shared_dict = {'k': 3}
+    gc.collect()  # Merge refcounts (`ob_tid == 0`) on `shared_box` and `shared_dict`.
+
+    with hir_session():
+        drive(exercise_safe, [(3, shared_box, shared_dict), (4, shared_box, shared_dict)])
+
+        def run_safe_batch() -> None:
+            for _ in range(30):
+                assert exercise_safe(3, shared_box, shared_dict) > 0
+
+        # Settle all inner helpers (`_done_coro`, `_run_coro_sync`, `_clos`, `_DictSub.__init__`) past tier-2
+        # before `_count_leaked` snapshots compile counts.
+        from ...testing import wait_jit_idle  # noqa: PLC0415
+
+        for _ in range(4):
+            run_safe_batch()
+            assert wait_jit_idle()
+
+        n_leaked, sample = _count_leaked((_DictSub, _StrSub, _Box), run_safe_batch)
+        assert n_leaked == 0, f'expanded close safe batch leaked: {n_leaked} {sample}'
+
+        drive(drop_box, [([None], 3), ([(1, 2)], 3)])
+        wr_refs: list[ta.Any] = []
+
+        def wr_cb(_ref: ta.Any) -> None:
+            f = sys._getframe(1)
+            observed_locals.append(int(f.f_locals.get('acc', -999)))
+
+        def _mk_cases() -> list[tuple[str, ta.Callable[[], ta.Any]]]:
+            def _tuple_aliased_nested() -> ta.Any:
+                x = _Spy(1)
+                return (x, [x, x])
+
+            def _list_spy_with_safe_tail() -> ta.Any:
+                return [_Spy(2), _StrSub('safe'), (1, 2), shared_box]
+
+            def _list_nested_tuple_spy() -> ta.Any:
+                return [(_Spy(3),), _StrSub('tail')]
+
+            def _dictsub_val_spy() -> ta.Any:
+                return _DictSub(shared_box, {'s': _Spy(4)})
+
+            def _dictsub_attr_spy() -> ta.Any:
+                return _DictSub(_Spy(5), {'a': 1})
+
+            def _strsub_fin() -> ta.Any:
+                return [_StrSubFin('boom'), _StrSub('ok')]
+
+            def _func_closure_spy() -> ta.Any:
+                s = _Spy(6)
+
+                def _f() -> ta.Any:
+                    return s
+
+                return _f
+
+            def _func_aliased_cells_spy() -> ta.Any:
+                s = _Spy(7)
+                t = s
+
+                def _f() -> tuple[ta.Any, ta.Any]:
+                    return s, t
+
+                return _f
+
+            def _func_weakref_cb() -> ta.Any:
+                def _f() -> int:
+                    return 1
+
+                wr_refs.append(weakref.ref(_f, wr_cb))
+                return _f
+
+            def _mw_spy() -> ta.Any:
+                return _Spy(8).__repr__
+
+            def _token_spy() -> ta.Any:
+                t1 = cvar.set(_Spy(9))
+                t2 = cvar.set(None)
+                cvar.reset(t2)
+                cvar.reset(t1)
+                return t2
+
+            def _zip_spy() -> ta.Any:
+                z = zip([_Spy(10)], [1])
+                next(z)
+                return z
+
+            def _coro_weakref_cb() -> ta.Any:
+                c = _done_coro(1)
+                _run_coro_sync(c)
+                wr_refs.append(weakref.ref(c, wr_cb))
+                return c
+
+            return [
+                ('tuple_aliased_nested', _tuple_aliased_nested),
+                ('list_spy_with_safe_tail', _list_spy_with_safe_tail),
+                ('list_nested_tuple_spy', _list_nested_tuple_spy),
+                ('dictsub_val_spy', _dictsub_val_spy),
+                ('dictsub_attr_spy', _dictsub_attr_spy),
+                ('strsub_fin', _strsub_fin),
+                ('func_closure_spy', _func_closure_spy),
+                ('func_aliased_cells_spy', _func_aliased_cells_spy),
+                ('func_weakref_cb', _func_weakref_cb),
+                ('mw_spy', _mw_spy),
+                ('token_spy', _token_spy),
+                ('zip_spy', _zip_spy),
+                ('coro_weakref_cb', _coro_weakref_cb),
+            ]
+
+        for label, mk in _mk_cases():
+            observed_locals.clear()
+            box = [mk()]
+            res = drop_box(box, 1)
+            assert res == 1
+            assert observed_locals == [1], f'{label}: frame local acc not visible on release: {observed_locals}'
+            wr_refs.clear()

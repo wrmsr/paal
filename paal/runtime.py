@@ -217,22 +217,142 @@ def _settle_and_dicts(store: CodeDictStore, taken: tuple[ta.Any, ...]) -> tuple[
     return _dicts_of(store, CompileRequest(taken[0], taken[1], taken[2], taken[3]))
 
 
+_CLEAN_BATCH_MAX_HITS = 64
+_CLEAN_BATCH_BUDGET_S = 0.15
+
+
 class _SlotDispatcher:
     """
-    Reusable per-worker callable (allocated once on `paal-clean`) so multi-worker `paal-jit-k` threads dispatch the
-    entire `_compile_one` pipeline onto `paal-scratch` with zero temporary compiler-object allocations on `paal-jit-k`.
+    Reusable per-worker callable (allocated once on `paal-clean`) so multi-worker `paal-jit-k` threads dispatch
+    cold compiles onto `paal-scratch` with zero temporary compiler-object allocations on `paal-jit-k`, while
+    fast-path Vault cache hits drain directly on `paal-clean` in bounded batches without per-function thread
+    ping-pongs (eliminating the 1-vCPU / saturated-host futex preemption cliff).
     """
 
-    __slots__ = ('_rt', '_stage', 'taken')
+    __slots__ = (
+        '_rt',
+        '_stage',
+        'taken',
+        'req_dicts',
+        'vault_checked',
+        'batch_last_is_self',
+    )
 
     def __init__(self, runtime: JitRuntime, stage: WorkerTextStage | None) -> None:
         self._rt = runtime
         self._stage = stage
         self.taken: tuple[ta.Any, ...] | None = None
+        self.req_dicts: tuple[dict, dict] | None = None
+        self.vault_checked: bool = False
+        self.batch_last_is_self: bool = False
+
+    def try_clean_batch(self) -> bool:
+        """
+        Run on `paal-clean`. Resolves `req_dicts` for `self.taken`; when the active engine implements
+        `try_load_clean` (Vault), drains up to `_CLEAN_BATCH_MAX_HITS` consecutive cache hits directly on `paal-clean`
+        before returning. Returns `True` if a compile miss remains in `self.taken`/`self.req_dicts` for
+        `ScratchRunner`, or `False` if the entire batch completed on `paal-clean`.
+        """
+
+        cur = self.taken
+        self.taken = None
+        self.req_dicts = None
+        self.vault_checked = False
+        if cur is None:
+            return False
+
+        rt = self._rt
+        cur_is_self = bool(cur[5])
+        self.batch_last_is_self = cur_is_self
+        _rt.settle_noted_types()
+        eng = rt._serving()  # noqa: SLF001
+        try_load_clean = getattr(eng, 'try_load_clean', None)
+        if try_load_clean is None:
+            self.taken = cur
+            self.req_dicts = _dicts_of(rt.code_dicts, CompileRequest(cur[0], cur[1], cur[2], cur[3]))
+            return True
+
+        batch_t0 = time.monotonic()
+        hits_done = 0
+        while True:
+            code: types.CodeType = cur[0]
+            is_tier_up = bool(cur[4])
+            if rt._stop_event.is_set():  # noqa: SLF001
+                if is_tier_up:
+                    try:
+                        _rt.finish_compile_request(code)
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+                return False
+
+            req_dicts = _dicts_of(rt.code_dicts, CompileRequest(cur[0], cur[1], cur[2], cur[3]))
+            if is_instrumented(code) and not rt.compiles_under_monitoring(code):
+                ready = _rt.get_code_state(code)['state'] == 'READY'
+                rt.engine_failed(
+                    code,
+                    CompileFailure(
+                        reason='instrumented',
+                        detail='tracing/profiling/monitoring is active; refusing',
+                        instructions=(),
+                    ),
+                    keep_code=ready,
+                )
+                handled = True
+            else:
+                _WORKER_TLS.compiling_self = cur_is_self
+                try:
+                    handled = bool(try_load_clean(rt, code, req_dicts))
+                except Exception:  # noqa: BLE001
+                    try:
+                        rt._record_internal_failure(code)  # noqa: SLF001
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+                    handled = True
+                finally:
+                    _WORKER_TLS.compiling_self = False
+
+            if not handled:
+                self.taken = cur
+                self.req_dicts = req_dicts
+                self.vault_checked = True
+                return True
+
+            if is_tier_up:
+                try:
+                    _rt.finish_compile_request(code)
+                except Exception:  # noqa: BLE001, S110
+                    pass
+
+            hits_done += 1
+            if (
+                rt._stop_event.is_set() or  # noqa: SLF001
+                hits_done >= _CLEAN_BATCH_MAX_HITS or
+                (time.monotonic() - batch_t0) >= _CLEAN_BATCH_BUDGET_S
+            ):
+                return False
+
+            nxt = _rt.take_compile_request_for_worker()
+            if nxt is None:
+                return False
+            nxt_is_self = bool(nxt[5])
+            with rt._lock:  # noqa: SLF001
+                rt._compiles += 1  # noqa: SLF001
+                if cur_is_self != nxt_is_self:
+                    if nxt_is_self:
+                        rt._user_busy -= 1  # noqa: SLF001
+                    else:
+                        rt._user_busy += 1  # noqa: SLF001
+            cur = nxt
+            cur_is_self = nxt_is_self
+            self.batch_last_is_self = cur_is_self
 
     def __call__(self) -> None:
         taken = self.taken
+        req_dicts = self.req_dicts
+        vault_checked = self.vault_checked
         self.taken = None
+        self.req_dicts = None
+        self.vault_checked = False
         if taken is None:
             return
         stage = self._stage
@@ -240,8 +360,8 @@ class _SlotDispatcher:
             set_text_stage(stage)
         code: types.CodeType = taken[0]
         _WORKER_TLS.compiling_self = bool(taken[5])
+        _WORKER_TLS.vault_checked = code if vault_checked else None
         try:
-            req_dicts = self._rt.run_clean(lambda: _settle_and_dicts(self._rt.code_dicts, taken))
             self._rt._compile_one(code, req_dicts)  # noqa: SLF001
         except Exception:  # noqa: BLE001
             try:
@@ -250,6 +370,7 @@ class _SlotDispatcher:
                 pass
         finally:
             _WORKER_TLS.compiling_self = False
+            _WORKER_TLS.vault_checked = None
             if stage is not None:
                 set_text_stage(None)
 
@@ -373,6 +494,11 @@ class JitRuntime:
 
         return bool(getattr(_WORKER_TLS, 'compiling_self', False))
 
+    def is_vault_checked(self, code: types.CodeType) -> bool:
+        """Whether `try_load_clean` already checked the Vault cache for `code` on this dispatch."""
+
+        return getattr(_WORKER_TLS, 'vault_checked', None) is code
+
     @property
     def is_stopping(self) -> bool:
         """True on a background compile/scratch thread once `shutdown()` has signaled it to exit."""
@@ -475,9 +601,6 @@ class JitRuntime:
             return commit(res) if commit is not None else res
         stage: WorkerTextStage | None = getattr(_WORKER_TLS, 'stage', None)
         if stage is not None:
-            if not stage.alive:
-                self.run_clean(stage.ensure_started)
-
             def _with_stage() -> R:
                 set_text_stage(stage)
                 try:
@@ -510,7 +633,9 @@ class JitRuntime:
         last_reclaim_compiles = 0
         _WORKER_TLS.in_worker = True
         _WORKER_TLS.scratch = runner
-        stage: WorkerTextStage | None = self.run_clean(WorkerTextStage) if worker else None
+        stage: WorkerTextStage | None = (
+            self.run_clean(lambda: WorkerTextStage(run_clean=self.run_clean)) if worker else None
+        )
         _WORKER_TLS.stage = stage
         dispatcher: _SlotDispatcher | None = (
             self.run_clean(lambda: _SlotDispatcher(self, stage)) if self._clean_runner is not None else None
@@ -538,17 +663,21 @@ class JitRuntime:
                     pass  # (as below: nothing this loop does may end the thread for want of memory)
 
                 try:
-                    # (the types the running code noted since the last look, docs/63: held weakly from here on)
+                    # (the types the running code noted since the last look, docs/63: held weakly from here on;
+                    # multi-worker slots settle inside `_SlotDispatcher.try_clean_batch` while busy)
                     if self._clean_runner is None:
                         _rt.settle_noted_types()
-                    elif first and idle <= 1 and self._clean_runner.alive:
-                        self.run_clean(_rt.settle_noted_types)
                     taken = _rt.take_compile_request_for_worker()
                 except MemoryError:
                     pass  # (as below: an allocation failing here is no reason for compiles to stop for good)
 
                 if taken is None:
                     idle += 1
+                    if first and idle == 1 and self._clean_runner is not None and self._clean_runner.alive:
+                        try:
+                            self.run_clean(_rt.settle_noted_types)
+                        except MemoryError:
+                            pass
                     if first and self.hookless_session.is_active() and _rt.pending_swaps() > 0:
                         now = time.monotonic()
                         if idle == 1 or self.hookless_session.swap_due(swapped_at, now):
@@ -598,13 +727,26 @@ class JitRuntime:
 
                 try:
                     if dispatcher is not None:
-                        if stage is not None and not stage.alive:
-                            self.run_clean(stage.ensure_started)
                         dispatcher.taken = taken
+                        dispatcher.batch_last_is_self = is_self
                         try:
-                            runner.run(dispatcher)
+                            need_scratch = self.run_clean(dispatcher.try_clean_batch)
+                            is_self = dispatcher.batch_last_is_self
+                            if need_scratch:
+                                miss_taken = dispatcher.taken
+                                if miss_taken is not None:
+                                    code = miss_taken[0]
+                                    is_tier_up = bool(miss_taken[4])
+                                    runner.run(dispatcher)
+                                else:
+                                    is_tier_up = False
+                            else:
+                                is_tier_up = False
                         finally:
+                            is_self = dispatcher.batch_last_is_self
                             dispatcher.taken = None
+                            dispatcher.req_dicts = None
+                            dispatcher.vault_checked = False
                     else:
                         _WORKER_TLS.compiling_self = is_self
                         try:

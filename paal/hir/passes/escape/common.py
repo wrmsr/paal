@@ -623,6 +623,7 @@ def is_pending_safe_call(
             is_fl = (
                 (op.unboxed_sig != 0 and op.rep is Rep.INT) or
                 (
+                    not op.is_generator and
                     0 <= nparams <= FRAMELESS_MAX_ARGS and
                     _rt.state_frameless_status(op.state_addr) != -1
                 )

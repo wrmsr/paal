@@ -2115,3 +2115,211 @@ def test_s5_compact_straight_line_and_loop_store_field_gating() -> None:
             for arch in ('amd64', 'arm64'):
                 gen = generate(fn.__code__, made, target=Target(arch, 'linux'))
                 assert len(gen.machine) > 0, (fn.__name__, arch)
+
+
+def test_getattr_hook_specialization_and_soundness() -> None:
+    """
+    Classes defining `__getattr__` without overriding `__getattribute__` (`slot_tp_getattr_hook` with
+    `object.__getattribute__`) specialize present inline/slot/method/class-value/own-value reads and
+    polymorphic `ll_getattr_site` caches, while ALWAYS preserving `__getattr__` fallback on absent slots
+    (never using a direct `AttributeError` landing), preserving `__getattr__` after `@property` `AttributeError`,
+    never bypassing custom `__getattribute__`, and invalidating immediately if `__getattribute__` is added later.
+    """
+
+    from ... import _rt  # noqa: PLC0415
+
+    class HookBox:
+        TAG = 77
+
+        def __init__(self, x: int | None = 1) -> None:
+            self.ga_calls = 0
+            if x is not None:
+                self.x = x
+
+        def compute(self, d: int) -> int:
+            return self.x + d
+
+        @property
+        def maybe_prop(self) -> int:
+            if self.x < 0:
+                raise AttributeError('maybe_prop')
+            return self.x * 10
+
+        def __getattr__(self, name: str) -> object:
+            self.ga_calls += 1
+            if name == 'x':
+                return 'from_getattr_x'
+            if name == 'maybe_prop':
+                return 'from_getattr_prop'
+            raise AttributeError(name)
+
+    class SlottedHook:
+        __slots__ = ('a', 'ga_calls')
+
+        def __init__(self, a: int | None = 1) -> None:
+            self.ga_calls = 0
+            if a is not None:
+                self.a = a
+
+        def __getattr__(self, name: str) -> object:
+            self.ga_calls += 1
+            if name == 'a':
+                return 'from_slot_getattr'
+            raise AttributeError(name)
+
+    class CustomGetAttribute:
+        def __init__(self, x: int) -> None:
+            object.__setattr__(self, 'x', x)
+            object.__setattr__(self, 'ga_hits', 0)
+
+        def __getattribute__(self, name: str) -> object:
+            if name == 'x':
+                hits = object.__getattribute__(self, 'ga_hits')
+                object.__setattr__(self, 'ga_hits', hits + 1)
+                return object.__getattribute__(self, 'x') + 1000
+            return object.__getattribute__(self, name)
+
+    # Extra plain classes so polymorphic `read_poly_x` exercises `ll_getattr_site` (> 4 types).
+    class P1:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    class P2:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    class P3:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    class P4:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    def read_hook_x(o: HookBox) -> object:
+        return o.x
+
+    def read_hook_x_caught(o: HookBox) -> object:
+        try:
+            return o.x
+        except AttributeError:
+            return 'caught'
+
+    def read_hook_missing_caught(o: HookBox) -> object:
+        try:
+            return o.no_such_attr
+        except AttributeError:
+            return 'caught'
+
+    def read_hook_method_and_tag(o: HookBox, d: int) -> int:
+        return o.compute(d) + o.TAG
+
+    def read_hook_prop(o: HookBox) -> object:
+        return o.maybe_prop
+
+    def read_slot_caught(o: SlottedHook) -> object:
+        try:
+            return o.a
+        except AttributeError:
+            return 'caught'
+
+    def read_poly_x(o: object) -> object:
+        return o.x  # type: ignore[attr-defined]
+
+    def read_custom_ga(o: CustomGetAttribute) -> object:
+        return o.x
+
+    h1 = HookBox(5)
+    h_absent = HookBox(None)
+    s1 = SlottedHook(9)
+    s_absent = SlottedHook(None)
+    c1 = CustomGetAttribute(7)
+
+    assert _rt.has_generic_getattr(HookBox) is False
+    assert _rt.plan_instance_attr(HookBox, 'x') is not None
+    assert _rt.plan_instance_method(HookBox, 'compute') is not None
+    assert _rt.plan_class_value(HookBox, 'TAG') is not None
+    assert _rt.plan_slot_attr(SlottedHook, 'a') is not None
+    assert _rt.plan_instance_attr(CustomGetAttribute, 'x') is None
+
+    with hir_session(direct_entries=True):
+        drive(read_hook_x, [(h1,)])
+        drive(read_hook_x_caught, [(h1,)])
+        drive(read_hook_missing_caught, [(h1,)])
+        drive(read_hook_method_and_tag, [(h1, 3)])
+        drive(read_hook_prop, [(h1,)])
+        drive(read_slot_caught, [(s1,)])
+        drive(read_poly_x, [(P1(1),), (P2(2),), (P3(3),), (P4(4),), (h1,), (c1,)])
+        drive(read_custom_ga, [(c1,)])
+
+        # 1. Present attributes emit LoadField (with NO AttributeError landing on HookBox/SlottedHook!).
+        g_hx = graph_of(read_hook_x)
+        g_hxc = graph_of(read_hook_x_caught)
+        g_sc = graph_of(read_slot_caught)
+        g_hm = graph_of(read_hook_method_and_tag)
+        assert 'LoadField' in g_hx, g_hx
+        lf_hxc = [ln for ln in g_hxc.splitlines() if 'LoadField' in ln]
+        lf_sc = [ln for ln in g_sc.splitlines() if 'LoadField' in ln]
+        assert lf_hxc and all('land' not in ln for ln in lf_hxc), g_hxc
+        assert lf_sc and all('land' not in ln for ln in lf_sc), g_sc
+        assert 'GuardUnshadowed' in g_hm, g_hm
+
+        # 2. Present reads hit fast path with 0 deopts and 0 `__getattr__` calls.
+        d_before = get_code_state(read_hook_x)['deopts']
+        ga_before = h1.ga_calls
+        assert [read_hook_x(h1) for _ in range(20)] == [5] * 20
+        assert get_code_state(read_hook_x)['deopts'] == d_before
+        assert h1.ga_calls == ga_before
+        assert read_hook_method_and_tag(h1, 3) == 5 + 3 + 77
+
+        # 3. Absent inline/slot attrs MUST invoke `__getattr__`, NEVER jump directly to `except AttributeError:`!
+        assert read_hook_x(h_absent) == 'from_getattr_x'
+        assert read_hook_x_caught(h_absent) == 'from_getattr_x'
+        assert read_slot_caught(s_absent) == 'from_slot_getattr'
+        assert read_hook_missing_caught(h1) == 'caught'
+
+        # 4. `@property` raising `AttributeError` on `__getattr__` class MUST still run `__getattr__`!
+        assert read_hook_prop(HookBox(4)) == 40
+        assert read_hook_prop(HookBox(-1)) == 'from_getattr_prop'
+
+        # 5. Polymorphic `ll_getattr_site`: fast path for HookBox present, `__getattr__` on absent, custom GA intact.
+        assert read_poly_x(h1) == 5
+        assert read_poly_x(h_absent) == 'from_getattr_x'
+        c_hits_before = object.__getattribute__(c1, 'ga_hits')
+        assert read_poly_x(c1) == 1007
+        assert read_custom_ga(c1) == 1007
+        assert object.__getattribute__(c1, 'ga_hits') == c_hits_before + 2
+
+        # 6. Dynamically adding `__getattribute__` to HookBox invalidates compiled fast path immediately!
+        def dynamic_getattribute(self: HookBox, name: str) -> object:
+            if name == 'x':
+                return 'intercepted'
+            return object.__getattribute__(self, name)
+
+        HookBox.__getattribute__ = dynamic_getattribute  # type: ignore[method-assign, assignment]
+        try:
+            assert _rt.plan_instance_attr(HookBox, 'x') is None
+            assert read_hook_x(h1) == 'intercepted'
+            assert read_poly_x(h1) == 'intercepted'
+        finally:
+            del HookBox.__getattribute__
+        assert read_hook_x(h1) == 5
+
+    # 7. Vault validation: `FieldPlanCheck(require_generic_getattr=True)` fails closed if class gains `__getattr__`.
+    from ..vault.refs import ResolveContext  # noqa: PLC0415
+    from ..vault.refs import SingletonRef  # noqa: PLC0415
+    from ..vault.validation import FieldPlanCheck  # noqa: PLC0415
+    from ..vault.validation import ValidationError  # noqa: PLC0415
+    from ..vault.validation import validate_record  # noqa: PLC0415
+
+    plan_x = _rt.plan_instance_attr(HookBox, 'x')
+    assert plan_x is not None
+    vctx = ResolveContext(read_hook_x.__code__)
+    ref_hb = SingletonRef('__test_hookbox__')
+    vctx.cache[ref_hb] = HookBox
+    validate_record(FieldPlanCheck(ref_hb, 'x', 'instance', plan_x[1], plan_x[2], require_generic_getattr=False), vctx)
+    with pytest.raises(ValidationError, match='PyObject_GenericGetAttr'):
+        validate_record(
+            FieldPlanCheck(ref_hb, 'x', 'instance', plan_x[1], plan_x[2], require_generic_getattr=True),
+            vctx,
+        )

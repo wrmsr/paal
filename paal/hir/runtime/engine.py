@@ -522,9 +522,31 @@ class HirEngine:
     ) -> _CompilePrep | None:
         tier = plan.tier
         # the code object's profile: made with its first compile, kept with every one after
-        store = prev.get('profile') if prev is not None else None
-        if not isinstance(store, ProfileStore):
-            store = runtime.run_clean(new_profile_store)
+        store_raw = prev.get('profile') if prev is not None else None
+        need_store = not isinstance(store_raw, ProfileStore)
+        need_miss = tier.speculates and not plan.settled and not plan.reprofile
+
+        def _stopping() -> bool:
+            return runtime.is_stopping
+
+        if _stopping():
+            return None
+        warm_compiler(
+            direct_entries=self.direct_entries and tier.speculates,
+            run_scratch=runtime.run_scratch,
+            run_clean=runtime.run_clean,
+            check_stop=_stopping,
+        )
+        if _stopping():
+            return None
+
+        def _prep_clean() -> tuple[ProfileStore, ProfileStore | None]:
+            warm_code_attrs(code)
+            st = new_profile_store() if need_store else ta.cast(ProfileStore, store_raw)
+            ms = new_profile_store() if need_miss else None
+            return st, ms
+
+        store, miss_store = runtime.run_clean(_prep_clean)
 
         recording = _build_recording(plan, tier, store)
 
@@ -541,11 +563,6 @@ class HirEngine:
                     hinted = True
                     self.hints['taken'] = self.hints.get('taken', 0) + 1
 
-        miss_store = (
-            runtime.run_clean(new_profile_store)
-            if (tier.speculates and not plan.settled and not plan.reprofile) else
-            None
-        )
         base_made = Inputs(
             tier=tier,
             profile=EmptyProfile(),
@@ -571,21 +588,6 @@ class HirEngine:
                     raw = store.read_bytes(pname, off)
                     if raw is not None:
                         pre_snaps[(off << 2) | kind_bit] = raw
-
-        def _stopping() -> bool:
-            return runtime.is_stopping
-
-        if _stopping():
-            return None
-        warm_compiler(
-            direct_entries=self.direct_entries and tier.speculates,
-            run_scratch=runtime.run_scratch,
-            run_clean=runtime.run_clean,
-            check_stop=_stopping,
-        )
-        if _stopping():
-            return None
-        runtime.run_clean(lambda: warm_code_attrs(code))
 
         return _CompilePrep(
             store=store,
@@ -704,45 +706,23 @@ class HirEngine:
         eff_dicts = dicts if tier.speculates else None
 
         is_self = runtime.compiling_self
-        status, payload = runtime.run_scratch(
-            lambda: self._run_scratch_compile(runtime, code, eff_dicts, tier, prep, is_self=is_self),
-            commit=_commit_compile_result,
-        )
-        if status == 'unsupported':
-            u_reason, u_detail = payload
-            if u_reason == 'shutdown':
-                return
-            runtime.run_clean(lambda: self.refused.__setitem__(u_reason, self.refused.get(u_reason, 0) + 1))
-            self._cannot(runtime, code, eff_dicts, prev, plan, prep.hinted, u_reason, u_detail)
-            return
 
-        if status == 'error':
-            exc_name, tb_str = payload
-            # A compile that failed for no reason it should have - this engine's bug - is kept to be looked at
-            # (`errors`, and under `refused` by its type), and the function goes where a refused one goes.
-            reason = f'error: {exc_name}'
-
-            def _record_err() -> None:
+        def _commit_and_finish(raw: tuple[str, ta.Any]) -> tuple[str, ta.Any]:
+            st, pl = _commit_compile_result(raw)
+            if st == 'unsupported':
+                u_reason, u_detail = pl
+                if u_reason != 'shutdown':
+                    self.refused[u_reason] = self.refused.get(u_reason, 0) + 1
+                return st, (u_reason, u_detail)
+            if st == 'error':
+                exc_name, tb_str = pl
+                reason = f'error: {exc_name}'
                 self.refused[reason] = self.refused.get(reason, 0) + 1
                 self.errors.append(HirError(code.co_qualname, str(tb_str)))
                 del self.errors[:-MAX_ERRORS_KEPT]
+                return st, (exc_name, tb_str)
 
-            runtime.run_clean(_record_err)
-            self._cannot(
-                runtime,
-                code,
-                eff_dicts,
-                prev,
-                plan,
-                prep.hinted,
-                'internal_error',
-                tb_str,
-            )
-            return
-
-        clean: _CleanCompileData = payload
-
-        def _finish_on_clean() -> tuple[bool, list[types.CodeType]]:
+            clean: _CleanCompileData = pl
             self._populate_compile_md(code, clean.md, prev, plan, prep, clean)
             self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
             if tier.speculates:
@@ -756,10 +736,35 @@ class HirEngine:
             again = self._compute_reenter_again(clean.md, plan, tier, clean.waited_for)
             self._attach_compiled_code(code, clean.mem, clean.md, prev, plan, tier, again, runtime)
             if not tier.speculates:
-                return False, []
-            return self._update_wait_queues(code, clean.md, prev, plan, tier, clean, runtime)
+                return 'ok', (False, [])
+            return 'ok', self._update_wait_queues(code, clean.md, prev, plan, tier, clean, runtime)
 
-        wake_self, to_wake = runtime.run_clean(_finish_on_clean)
+        status, payload = runtime.run_scratch(
+            lambda: self._run_scratch_compile(runtime, code, eff_dicts, tier, prep, is_self=is_self),
+            commit=_commit_and_finish,
+        )
+        if status == 'unsupported':
+            u_reason, u_detail = payload
+            if u_reason == 'shutdown':
+                return
+            self._cannot(runtime, code, eff_dicts, prev, plan, prep.hinted, u_reason, u_detail)
+            return
+
+        if status == 'error':
+            _exc_name, tb_str = payload
+            self._cannot(
+                runtime,
+                code,
+                eff_dicts,
+                prev,
+                plan,
+                prep.hinted,
+                'internal_error',
+                tb_str,
+            )
+            return
+
+        wake_self, to_wake = payload
         if wake_self:
             _rt.request_tier_up(code)
 

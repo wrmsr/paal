@@ -356,6 +356,12 @@ def test_scratch_runner_lifecycle_deferred_and_retirement() -> None:
     assert bool(runner.alive) is True
     assert runner.run(lambda: 7) == 7
 
+    # Returning `None` with no error or deferred callbacks skips the second drop wakeup (`_needs_drop` is False).
+    assert runner.run(lambda: None) is None
+    assert bool(runner._needs_drop) is False  # noqa: SLF001
+    assert runner.run(lambda: {'k': 1}, commit=clone_clean) == {'k': 1}
+    assert bool(runner._needs_drop) is True  # noqa: SLF001
+
     # Explicit retirement stops the scratch thread; subsequent `run` lazily respawns a new one.
     first_tid = seen_scratch[0][1]
     assert runner.retire() is True
@@ -879,3 +885,186 @@ def test_zero_scratch_segment_leaks_and_zero_freelist_contamination(mode: str) -
     )
     assert out['live_scratch_after_idle'] == [], f'paal-scratch did not retire when idle: {out}'
     assert out['threading_scratch'] == [], f'paal-scratch should not spawn threading.Thread: {out}'
+
+
+def test_vault_schema_dataclasses_are_non_gc_and_pins_adopt_clean() -> None:
+    from ..hir.vault.artifact import CachedArtifact
+    from ..hir.vault.artifact import HelperSlot
+    from ..hir.vault.artifact import PatchSlot
+    from ..hir.vault.keys import VariantSpec
+    from ..hir.vault.refs import ModuleRef
+    from ..hir.vault.refs import ObjRef
+    from ..hir.vault.validation import RuntimeSetupCheck
+    from ..hir.vault.validation import ValidationRecord
+
+    have_gc = 1 << 14
+    for cls in (
+        VariantSpec,
+        PatchSlot,
+        HelperSlot,
+        CachedArtifact,
+        ObjRef,
+        ModuleRef,
+        ValidationRecord,
+        RuntimeSetupCheck,
+    ):
+        assert not (cls.__flags__ & have_gc), f'{cls.__name__} must be no_gc=True'
+
+    # `pins` containing a `CleanAdoptable` (`GlobalCacheCells`) must be adopted cleanly.
+    k = (777_111, 888_222)
+    cells = GlobalCacheCells((k,), alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
+    orig_addr = cells.addr(k)
+    pin_obj = _UnhandledGcObj(3)
+    md = clone_clean_metadata({'pins': [cells, pin_obj]})
+    adopted_cells = ta.cast(GlobalCacheCells, md['pins'][0])
+    assert adopted_cells is not cells
+    assert adopted_cells.addr(k) == orig_addr
+    assert not cells.watchable
+    assert md['pins'][1] is pin_obj
+    del cells
+    gc.collect()
+    assert adopted_cells.addr(k) == orig_addr
+
+
+_PRELOAD_CLEAN_DRIVER = r"""
+import ctypes as ct
+import gc
+import importlib
+import json
+import os
+import sys
+import threading
+import time
+import paal
+import paal.runtime as prt
+from paal import _rt
+from paal.hir.lowering.deps import DepSet
+from paal.hir.lowering.sitewords import SiteWords
+from paal.hir.vault.engine import preload_modules
+
+cache_dir, mod_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, mod_dir)
+mod = importlib.import_module('_paal_preload_clean_mod')
+
+if phase == 'warm':
+    paal.install(engine='hir', vault=paal.VaultConfig(cache_dir=cache_dir, use_bundled=False))
+    for _ in range(5):
+        for _ in range(200):
+            mod.f1(10)
+            mod.f2(10)
+            mod.f3([1, 2, 3, 4])
+            mod.f4(3, 5)
+        while not prt._RUNTIME.is_idle():
+            time.sleep(0.01)
+    eng = prt._RUNTIME._serving()
+    saved = eng.stats.saved
+    paal.shutdown()
+    print(json.dumps({'phase': 'warm', 'saved': saved}))
+else:
+    SEG_MASK = ~((1 << 25) - 1)
+    def seg_tid(obj):
+        return ct.c_uint64.from_address((id(obj) & SEG_MASK) + 16).value
+
+    paal.install(
+        engine='hir',
+        compile_workers=2,
+        vault=paal.VaultConfig(
+            cache_dir=cache_dir,
+            use_bundled=False,
+            preload_workers=4,
+            read_only=True,
+        ),
+    )
+    eng = prt._RUNTIME._serving()
+    res = preload_modules(eng, ('_paal_preload_clean_mod',), runtime=prt._RUNTIME, workers=4)
+    _rt.set_thread_disabled(True)
+    try:
+        gc.collect()
+        gc.collect()
+        site_words = [o for o in gc.get_objects() if isinstance(o, SiteWords)]
+        bad_deps = [
+            type(o._keep).__name__
+            for o in gc.get_objects()
+            if isinstance(o, DepSet) and type(o._keep) is not tuple
+        ]
+        abandoned = []
+        for co in prt._RUNTIME.compiled_codes():
+            md = prt._RUNTIME.get_compiled_metadata(co)
+            if md is not None and seg_tid(md) == 0:
+                abandoned.append(co.co_qualname)
+        print(json.dumps({
+            'phase': 'load',
+            'loaded': res['loaded'],
+            'site_words': len(site_words),
+            'bad_deps': bad_deps,
+            'abandoned_md': abandoned,
+        }))
+    finally:
+        _rt.set_thread_disabled(False)
+        paal.shutdown()
+"""
+
+_PRELOAD_CLEAN_MOD_SRC = """
+K = 7
+
+
+class Box:
+    def __init__(self, x):
+        self.x = x
+
+
+def f1(n):
+    s = 0
+    for i in range(n):
+        s += i + K
+    return s
+
+
+def f2(n):
+    b = Box(n)
+    return b.x * 3 + f1(n)
+
+
+def f3(xs):
+    return sum(x + K for x in xs)
+
+
+def f4(a, b):
+    return (a + b) * K
+"""
+
+
+def test_preload_workers_zero_sitewords_and_zero_pinned_segments() -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    import os  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory() as td:
+        cache_dir = os.path.join(td, 'vault')
+        mod_dir = os.path.join(td, 'mods')
+        os.makedirs(mod_dir, exist_ok=True)
+        with open(os.path.join(mod_dir, '_paal_preload_clean_mod.py'), 'w', encoding='utf-8') as f:
+            f.write(_PRELOAD_CLEAN_MOD_SRC)
+        timeout = 180 if _SAN else 60
+        r1 = subprocess.run(  # noqa: S603
+            [sys.executable, '-W', 'ignore', '-c', _PRELOAD_CLEAN_DRIVER, cache_dir, mod_dir, 'warm'],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        assert r1.returncode == 0, (r1.returncode, r1.stdout[-500:], r1.stderr[-1500:])
+        r2 = subprocess.run(  # noqa: S603
+            [sys.executable, '-W', 'ignore', '-c', _PRELOAD_CLEAN_DRIVER, cache_dir, mod_dir, 'load'],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        assert r2.returncode == 0, (r2.returncode, r2.stdout[-500:], r2.stderr[-1500:])
+        out = json.loads(r2.stdout.strip().splitlines()[-1])
+        assert out['loaded'] >= 4, out
+        assert out['site_words'] == 0, out
+        assert out['bad_deps'] == [], out
+        assert out['abandoned_md'] == [], out

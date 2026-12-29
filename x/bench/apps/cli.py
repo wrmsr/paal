@@ -173,6 +173,8 @@ def _cmd_warmup(args: argparse.Namespace) -> int:
     ])
     if args.cpu_mask is not None:
         forwarded.extend(['--cpu-mask', args.cpu_mask])
+    if args.preload_workers is not None:
+        forwarded.extend(['--preload-workers', str(args.preload_workers)])
     for flag, attr in (
         ('--hookless', 'hookless'),
         ('--no-direct-entries', 'no_direct_entries'),
@@ -182,6 +184,8 @@ def _cmd_warmup(args: argparse.Namespace) -> int:
         ('--no-preload', 'no_preload'),
         ('--require-preload', 'require_preload'),
         ('--adaptive-self', 'adaptive_self'),
+        ('--reloc-worker', 'reloc_worker'),
+        ('--no-worker-preload', 'no_worker_preload'),
     ):
         if getattr(args, attr):
             forwarded.append(flag)
@@ -222,6 +226,8 @@ def _cmd_paired(args: argparse.Namespace) -> int:
         forwarded.extend(['--workers', str(args.workers)])
     if args.cpu_mask is not None:
         forwarded.extend(['--cpu-mask', args.cpu_mask])
+    if args.preload_workers is not None:
+        forwarded.extend(['--preload-workers', str(args.preload_workers)])
     for flag, attr in (
         ('--no-sampler', 'no_sampler'),
         ('--hookless', 'hookless'),
@@ -232,6 +238,8 @@ def _cmd_paired(args: argparse.Namespace) -> int:
         ('--no-preload', 'no_preload'),
         ('--require-preload', 'require_preload'),
         ('--adaptive-self', 'adaptive_self'),
+        ('--reloc-worker', 'reloc_worker'),
+        ('--no-worker-preload', 'no_worker_preload'),
     ):
         if getattr(args, attr):
             forwarded.append(flag)

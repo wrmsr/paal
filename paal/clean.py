@@ -80,6 +80,22 @@ def is_scratch_thread() -> bool:
     return bool(getattr(_SCRATCH_TLS, 'active', False))
 
 
+def enter_scratch_thread() -> None:
+    """Mark the current ephemeral worker thread as a scratch thread (paired with `exit_scratch_thread`)."""
+
+    _SCRATCH_TLS.active = True
+    _SCRATCH_TLS.deferred = []
+
+
+def exit_scratch_thread(*, wait_ms: int = 50) -> None:
+    """Clear scratch TLS and drain/disable CPython freelists before an ephemeral scratch thread exits."""
+
+    _SCRATCH_TLS.active = False
+    _SCRATCH_TLS.deferred = None
+    _SCRATCH_TLS.caches = None
+    _rt.drain_thread_freelists(True, wait_ms)
+
+
 def get_scratch_cache(name: str) -> dict[ta.Any, ta.Any] | None:
     """
     Return a thread-local ephemeral cache dict scoped to the current `paal-scratch` thread's lifetime (cleared on
@@ -264,12 +280,19 @@ def clone_clean_metadata(
             if not v:
                 out[k] = ()
             elif type(v) is tuple:
-                # Force a fresh tuple allocation on the clean thread (`tuple(existing_tuple)` is a no-op in CPython).
-                out[k] = tuple(x for x in v)
+                # Force a fresh tuple allocation on the clean thread (`tuple(existing_tuple)` is a no-op in CPython)
+                # and adopt any scratch-owned `CleanAdoptable` keepalives (e.g. `GlobalCacheCells`) stored in `pins`.
+                out[k] = tuple(
+                    x.adopt_clean() if not isinstance(x, type) and hasattr(x, 'adopt_clean') else x
+                    for x in v
+                )
             else:
                 if k == 'pins':
                     pins_was_list = True
-                out[k] = list(v)
+                out[k] = [
+                    x.adopt_clean() if not isinstance(x, type) and hasattr(x, 'adopt_clean') else x
+                    for x in v
+                ]
         else:
             out[k] = clone_clean(v)
 
@@ -326,6 +349,7 @@ class ScratchRunner:
         '_err',
         '_deferred',
         '_run_clean',
+        '_needs_drop',
     )
 
     def __init__(
@@ -349,6 +373,7 @@ class ScratchRunner:
         self._err: BaseException | None = None
         self._deferred: list[tuple[ta.Callable[..., None], tuple[ta.Any, ...]]] | None = None
         self._run_clean = run_clean
+        self._needs_drop = False
 
     @property
     def alive(self) -> bool:
@@ -390,8 +415,15 @@ class ScratchRunner:
                 finally:
                     _SCRATCH_TLS.active = False
                     _SCRATCH_TLS.deferred = None
-                    self._deferred = deferred or None
-                    hold = (res, self._err, deferred)
+                    if res is None and self._err is None and not deferred:
+                        _SCRATCH_TLS.caches = None
+                        self._deferred = None
+                        hold = None
+                        self._needs_drop = False
+                    else:
+                        self._deferred = deferred or None
+                        hold = (res, self._err, deferred)
+                        self._needs_drop = True
                     fn = None
                     res = None
                     del deferred
@@ -486,11 +518,12 @@ class ScratchRunner:
             return ta.cast('T', res)
         finally:
             # Drop caller references first (refcount remains >= 1 via `paal-scratch`'s `hold`), then wake
-            # `paal-scratch` with `_fn = None` so `hold = None` frees all scratch objects on `paal-scratch`.
+            # `paal-scratch` with `_fn = None` so `hold = None` frees all scratch objects on `paal-scratch` (skipped
+            # when `paal-scratch` returned `None` with no error or deferred callbacks).
             res = None
             err = None
             deferred = None
-            if self._alive:
+            if self._alive and self._needs_drop:
                 self._fn = None
                 self._req_lock.release()
                 self._wait_done()
@@ -512,6 +545,7 @@ class ScratchRunner:
         self._res = None
         self._err = None
         self._deferred = None
+        self._needs_drop = False
         self._req_lock = _thread.allocate_lock()
         self._req_lock.acquire()
         self._done_lock = _thread.allocate_lock()

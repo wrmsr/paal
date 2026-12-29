@@ -32,6 +32,7 @@
 #include "codestate.hh"
 #include "eval.hh"
 #include "noted_types.hh"
+#include "plans.hh"
 #include "raii.hh"
 #include "reclaim.hh"
 #include "registry.hh"
@@ -2064,6 +2065,8 @@ rt_exec(PyObject *module)
     if (PyModule_AddObjectRef(module, "ProfileStore", reinterpret_cast<PyObject *>(state->profile_store_type)) < 0) {
         return -1;
     }
+
+    init_plans();
 
     return 0;
 }

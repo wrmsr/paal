@@ -93,6 +93,8 @@ def _v_inline_keys_preseed(ctx: ResolveContext, rec: InlineKeysPreseed) -> None:
 
 
 def _fp_instance(ctx: ResolveContext, rec: FieldPlanCheck, tcls: type, iname: str) -> None:
+    if rec.require_generic_getattr and not _rt.has_generic_getattr(tcls):
+        raise ValidationError(f'{tcls} no longer has generic PyObject_GenericGetAttr for {iname!r}')
     planned = _rt.plan_instance_attr(tcls, iname)
     if planned is None:
         raise ValidationError(f'plan_instance_attr({tcls}, {iname!r}) returned None')
@@ -120,6 +122,8 @@ def _fp_instance(ctx: ResolveContext, rec: FieldPlanCheck, tcls: type, iname: st
 
 
 def _fp_slot(_ctx: ResolveContext, rec: FieldPlanCheck, tcls: type, iname: str) -> None:
+    if rec.require_generic_getattr and not _rt.has_generic_getattr(tcls):
+        raise ValidationError(f'{tcls} no longer has generic PyObject_GenericGetAttr for slot {iname!r}')
     ps_slot = _rt.plan_slot_attr(tcls, iname)
     if (
             ps_slot is None or

@@ -27,6 +27,8 @@ from ...asm.linking import Amd64Linker
 from ...asm.linking import link_module
 from ...asm.modules import Module
 from ...asm.sections import SectionKind
+from ...config import CONFIG_ENV_VAR
+from ...config import DebugConfig
 from ...qbe import driver as _qbe_driver
 from ...qbe import il as _qbe_il
 from ...qbe import util as _qbe_util
@@ -187,32 +189,52 @@ def assemble_il_text_relocatable(
 class RelocWorkerClient:
     """Persistent subprocess client for one compile thread (mirroring `WorkerTextStage`)."""
 
-    def __init__(self, *, preload_cache_dir: str | None = None) -> None:
+    def __init__(
+            self,
+            *,
+            preload_cache_dir: str | None = None,
+            use_bundled: bool = False,
+            bundled_dir: str | None = None,
+            run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
+    ) -> None:
         super().__init__()
 
         self._preload_cache_dir = preload_cache_dir
+        self._use_bundled = bool(use_bundled)
+        self._bundled_dir = bundled_dir
+        self._run_clean = run_clean
         self._proc: subprocess.Popen[bytes] | None = None
         self.starts = 0
         self.calls = 0
         self.fallbacks = 0
+        pickle.dumps(None, protocol=pickle.HIGHEST_PROTOCOL)
 
     def _start(self) -> subprocess.Popen[bytes]:
         env = dict(os.environ)
+        env[CONFIG_ENV_VAR] = 'false'
         env['PYTHONPATH'] = os.pathsep.join(p for p in sys.path if p) + (
             os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else ''
         )
-        worker_mod = f'{__name__.rpartition(".")[0]}.worker'
+        worker_mod = f'{(__package__ or __name__.rpartition(".")[0])}.worker'
         cmd = [sys.executable, '-m', worker_mod]
+        if self._use_bundled:
+            cmd.append('--use-bundled')
+        if self._bundled_dir:
+            cmd.extend(['--bundled-dir', self._bundled_dir])
         if self._preload_cache_dir:
             cmd.append(self._preload_cache_dir)
         self.starts += 1
-        return subprocess.Popen(
+        return subprocess.Popen(  # noqa: S603
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=None,
             env=env,
         )
+
+    def ensure_started(self) -> None:
+        if self._proc is None or self._proc.poll() is not None:
+            self._proc = self._start()
 
     def _exchange(
             self,
@@ -222,8 +244,13 @@ class RelocWorkerClient:
     ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
         try:
             if self._proc is None or self._proc.poll() is not None:
-                self._proc = self._start()
+                if self._run_clean is not None:
+                    self._run_clean(self.ensure_started)
+                else:
+                    self.ensure_started()
             proc = self._proc
+            if proc is None:
+                raise OSError('reloc worker failed to start')
             _write_msg(ta.cast(ta.BinaryIO, proc.stdin), msg)
             reply = _read_msg(ta.cast(ta.BinaryIO, proc.stdout))
         except (OSError, EOFError, pickle.PickleError):
@@ -314,23 +341,53 @@ class RelocWorkerPool:
     threads so at most `N` (peak concurrency) subprocesses are ever spawned instead of leaking one per scratch thread.
     """
 
-    def __init__(self, *, preload_cache_dir: str | None = None) -> None:
+    def __init__(
+            self,
+            *,
+            preload_cache_dir: str | None = None,
+            use_bundled: bool = False,
+            bundled_dir: str | None = None,
+    ) -> None:
         super().__init__()
 
         self._preload_cache_dir = preload_cache_dir
+        self._use_bundled = bool(use_bundled)
+        self._bundled_dir = bundled_dir
+        self._run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None
         self._lock = threading.Lock()
         self._clients: list[RelocWorkerClient] = []
         self._idle: list[RelocWorkerClient] = []
         self._closed = False
         self._finalizer = weakref.finalize(self, _close_clients, self._lock, self._clients, self._idle)
 
+    def set_run_clean(
+            self,
+            run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None,
+    ) -> None:
+        self._run_clean = run_clean
+
+    def _make_client(self) -> RelocWorkerClient:
+        rc = self._run_clean
+
+        def _alloc() -> RelocWorkerClient:
+            return RelocWorkerClient(
+                preload_cache_dir=self._preload_cache_dir,
+                use_bundled=self._use_bundled,
+                bundled_dir=self._bundled_dir,
+                run_clean=rc,
+            )
+
+        return rc(_alloc) if rc is not None else _alloc()
+
     @contextlib.contextmanager
     def lease(self) -> ta.Iterator[RelocWorkerClient]:
+        cli: RelocWorkerClient | None = None
         with self._lock:
             if self._idle:
                 cli = self._idle.pop()
-            else:
-                cli = RelocWorkerClient(preload_cache_dir=self._preload_cache_dir)
+        if cli is None:
+            cli = self._make_client()
+            with self._lock:
                 self._clients.append(cli)
         try:
             yield cli
@@ -350,7 +407,8 @@ class RelocWorkerPool:
                 return self._idle[-1]
             if self._clients:
                 return self._clients[0]
-            cli = RelocWorkerClient(preload_cache_dir=self._preload_cache_dir)
+        cli = self._make_client()
+        with self._lock:
             self._clients.append(cli)
             self._idle.append(cli)
             return cli
@@ -361,35 +419,70 @@ class RelocWorkerPool:
         self._finalizer()
 
 
-def create_worker_pool(*, preload_cache_dir: str | None = None) -> RelocWorkerPool:
-    return RelocWorkerPool(preload_cache_dir=preload_cache_dir)
+def create_worker_pool(
+        *,
+        preload_cache_dir: str | None = None,
+        use_bundled: bool = False,
+        bundled_dir: str | None = None,
+) -> RelocWorkerPool:
+    return RelocWorkerPool(
+        preload_cache_dir=preload_cache_dir,
+        use_bundled=use_bundled,
+        bundled_dir=bundled_dir,
+    )
 
 
 ##
-# Worker subprocess entrypoint (`python -m paal.hir.vault.worker [preload_cache_dir]`)
+# Worker subprocess entrypoint (`python -m paal.hir.vault.worker [--use-bundled] [--bundled-dir DIR] [preload_dir]`)
 
 
-def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: str | None = None) -> None:
+def worker_main(
+        stdin: ta.BinaryIO,
+        stdout: ta.BinaryIO,
+        *,
+        preload_cache_dir: str | None = None,
+        use_bundled: bool = False,
+        bundled_dir: str | None = None,
+) -> None:
     installed_jit = False
-    if preload_cache_dir and os.path.isdir(preload_cache_dir):
+    has_cache_dir = bool(preload_cache_dir and os.path.isdir(preload_cache_dir))
+    if has_cache_dir or use_bundled:
         try:
-            from ... import install
-            from ...qbe import build as _build  # noqa: F401, PLC0415
-            from ...qbe.amd64 import isel as _amd64_isel  # noqa: F401, PLC0415
-            from ...qbe.amd64 import targ as _amd64_targ  # noqa: F401, PLC0415
-            from ...qbe.arm64 import isel as _arm64_isel  # noqa: F401, PLC0415
-            from ...qbe.arm64 import targ as _arm64_targ  # noqa: F401, PLC0415
+            from ... import install  # noqa: PLC0415
+            from ..runtime.compiling import warm_compiler  # noqa: PLC0415
             from .engine import CacheConfig  # noqa: PLC0415
             from .engine import preload_modules  # noqa: PLC0415
             from .engine import register_engine  # noqa: PLC0415
 
-            cfg = CacheConfig(cache_dir=preload_cache_dir, read_only=True)
+            cfg = CacheConfig(
+                cache_dir=preload_cache_dir if has_cache_dir else None,
+                use_bundled=use_bundled,
+                bundled_dir=bundled_dir,
+                read_only=True,
+            )
             eng = register_engine(cfg, name='hir-reloc-worker')
-            if eng.store.list_code_keys():
-                install(engine='hir-reloc-worker', threshold=10**9, compile_workers=0)
+            if eng.router.list_code_keys():
+                warm_compiler(direct_entries=False)
+                install(
+                    engine='hir-reloc-worker',
+                    threshold=10**9,
+                    compile_workers=0,
+                    debug=DebugConfig(sync=True),
+                )
                 installed_jit = True
-                root_pkg = __name__.partition('.')[0]
-                preload_modules(eng, (f'{root_pkg}.qbe', f'{root_pkg}.asm'), workers=1, warm_dataclasses=True)
+                root_pkg = (__package__ or __name__).partition('.')[0]
+                preload_modules(
+                    eng,
+                    (
+                        f'{root_pkg}.qbe',
+                        f'{root_pkg}.asm',
+                        f'{root_pkg}.utils.collections.ints',
+                        f'{root_pkg}.utils.dataclasses',
+                    ),
+                    workers=1,
+                    warm_dataclasses=True,
+                    bootstrap_vault=True,
+                )
         except Exception:  # noqa: BLE001
             installed_jit = False
 
@@ -425,9 +518,28 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
                 _write_msg(stdout, ('error', f'{type(e).__name__}: {e}'))
     finally:
         if installed_jit:
-            from ...api import uninstall  # noqa: PLC0415
+            from ...api import shutdown  # noqa: PLC0415
 
-            uninstall()
+            shutdown()
+
+
+def _parse_worker_argv(argv: ta.Sequence[str]) -> tuple[str | None, bool, str | None]:
+    preload_dir: str | None = None
+    use_bundled = False
+    bundled_dir: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == '--use-bundled':
+            use_bundled = True
+            i += 1
+        elif arg == '--bundled-dir' and i + 1 < len(argv):
+            bundled_dir = argv[i + 1]
+            i += 2
+        else:
+            preload_dir = arg
+            i += 1
+    return preload_dir, use_bundled, bundled_dir
 
 
 if __name__ == '__main__':
@@ -436,5 +548,11 @@ if __name__ == '__main__':
         _signal.pthread_sigmask(_signal.SIG_SETMASK, ())
     _out = sys.stdout.buffer
     sys.stdout = sys.stderr
-    _preload = sys.argv[1] if len(sys.argv) > 1 else None
-    worker_main(sys.stdin.buffer, _out, preload_cache_dir=_preload)
+    _preload, _use_bundled, _bundled_dir = _parse_worker_argv(sys.argv[1:])
+    worker_main(
+        sys.stdin.buffer,
+        _out,
+        preload_cache_dir=_preload,
+        use_bundled=_use_bundled,
+        bundled_dir=_bundled_dir,
+    )

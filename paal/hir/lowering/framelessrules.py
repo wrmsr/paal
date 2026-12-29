@@ -308,6 +308,8 @@ def _fa_call_known(ctx: FramelessAllowCtx, op: CallKnown) -> bool:
 
 
 def _fa_call_bound(ctx: FramelessAllowCtx, op: CallBound) -> bool:
+    if op.is_generator:
+        return False
     nparams = len(op.args) - 1
     if not (0 <= nparams <= FRAMELESS_MAX_ARGS):
         return False

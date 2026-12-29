@@ -346,3 +346,148 @@ def test_m9_semantics_edge_cases_and_refs(monkeypatch) -> None:
         finally:
             ns['big_kw_fn'].__kwdefaults__.update(old_kw)
         assert ns['call_big_defaults'](1) == orig
+
+
+_CORO_BOUND_SOURCE = """
+async def big_coro(a: int, b: int = 10, *, c: int = 20, d: int = 30) -> int:
+    acc = a + b
+    for i in range(6):
+        acc += i
+    if acc < 0:
+        acc = -acc
+    return acc + c * 2 + d * 3
+
+
+async def call_coro_kw(x: int, y: int) -> int:
+    return await big_coro(d=y, a=x)
+
+
+async def call_coro_pos_defaults(x: int) -> int:
+    return await big_coro(x)
+
+
+def make_closure_coro(bias: int):
+    async def closure_coro(a: int, *, k: int = 5) -> int:
+        def inner() -> int:
+            return a + bias + k
+
+        return inner() + 1
+
+    return closure_coro
+
+
+clos_coro = make_closure_coro(100)
+
+
+async def call_closure_coro(x: int) -> int:
+    return await clos_coro(a=x, k=7)
+
+
+def big_gen(a: int, b: int = 2, *, step: int = 3):
+    for i in range(4):
+        yield a + b + i * step
+
+
+def call_gen_kw(x: int) -> int:
+    return sum(big_gen(step=4, a=x))
+
+
+def wide17(
+        p0: int,
+        p1: int = 1,
+        *,
+        k0: int = 2,
+        k1: int = 3,
+        k2: int = 4,
+        k3: int = 5,
+        k4: int = 6,
+        k5: int = 7,
+        k6: int = 8,
+        k7: int = 9,
+        k8: int = 10,
+        k9: int = 11,
+        k10: int = 12,
+        k11: int = 13,
+        k12: int = 14,
+        k13: int = 15,
+        k14: int = 16,
+) -> int:
+    # Intentionally large (> _MAX_INLINE_INSTRS_WRAPPER) so call_wide17 exercises CallBound 17 (max_bound_params=24).
+    acc = p0 + p1
+    if acc < 0:
+        acc = -acc
+    for i in range(4):
+        acc += i
+    t0 = k0 + k1 + k2 + k3
+    t1 = k4 + k5 + k6 + k7
+    t2 = k8 + k9 + k10 + k11
+    t3 = k12 + k13 + k14
+    if t0 > 1000:
+        t0 -= 1
+    if t1 > 1000:
+        t1 -= 1
+    if t2 > 1000:
+        t2 -= 1
+    if t3 > 1000:
+        t3 -= 1
+    for j in range(3):
+        acc += j
+    for k in range(2):
+        acc += k
+    return acc + t0 + t1 + t2 + t3 - 10
+
+
+def call_wide17(x: int) -> int:
+    return wide17(x, k14=100, k0=20, k7=70)
+"""
+
+
+def test_call_bound_coroutines_generators_and_wide_params() -> None:
+    import asyncio  # noqa: PLC0415
+
+    ns: dict[str, ta.Any] = {}
+    exec(compile(_CORO_BOUND_SOURCE, '<coro-bound-test>', 'exec'), ns)  # noqa: S102
+    big_coro = ns['big_coro']
+    call_coro_kw = ns['call_coro_kw']
+    call_coro_pos_defaults = ns['call_coro_pos_defaults']
+    call_closure_coro = ns['call_closure_coro']
+    call_gen_kw = ns['call_gen_kw']
+    call_wide17 = ns['call_wide17']
+
+    def run_coro(fn, *args):
+        return asyncio.run(fn(*args))
+
+    with hir_session(direct_entries=True):
+        # Compile callee coroutine first so `fast_gen_entry` is active (exercises `make_gen_direct_borrowed`).
+        drive(lambda x, y: run_coro(big_coro, x, y), [(1, 2), (3, 4)], until=big_coro)
+        drive(lambda x, y: run_coro(call_coro_kw, x, y), [(1, 2), (3, 4)], until=call_coro_kw)
+        drive(lambda x: run_coro(call_coro_pos_defaults, x), [(1,), (2,)], until=call_coro_pos_defaults)
+        drive(lambda x: run_coro(call_closure_coro, x), [(1,), (2,)], until=call_closure_coro)
+        drive(call_gen_kw, [(1,), (2,)])
+        drive(call_wide17, [(1,), (2,)])
+
+        g_ckw = graph_of(call_coro_kw)
+        g_cpos = graph_of(call_coro_pos_defaults)
+        g_cclos = graph_of(call_closure_coro)
+        g_gkw = graph_of(call_gen_kw)
+        g_w17 = graph_of(call_wide17)
+        assert 'CallBound 4' in g_ckw and ' gen' in g_ckw, g_ckw
+        assert 'CallBound 4' in g_cpos and ' gen' in g_cpos, g_cpos
+        assert 'CallBound 2' in g_cclos and ' gen' in g_cclos, g_cclos
+        assert 'CallBound 3' in g_gkw and ' gen' in g_gkw, g_gkw
+        assert 'CallBound 17' in g_w17, g_w17
+
+        assert run_coro(call_coro_kw, 5, 7) == (5 + 10 + 15 + 20 * 2 + 7 * 3)
+        assert run_coro(call_coro_pos_defaults, 5) == (5 + 10 + 15 + 20 * 2 + 30 * 3)
+        assert run_coro(call_closure_coro, 5) == (5 + 100 + 7 + 1)
+        assert call_gen_kw(5) == sum(5 + 2 + i * 4 for i in range(4))
+        assert call_wide17(10) == (10 + 1 + 20 + 3 + 4 + 5 + 6 + 7 + 8 + 70 + 10 + 11 + 12 + 13 + 14 + 15 + 100)
+
+        # Mutating `__kwdefaults__` on a coroutine invalidates `CallBound` immediately!
+        old_c = big_coro.__kwdefaults__['c']
+        big_coro.__kwdefaults__['c'] = 500
+        try:
+            assert run_coro(call_coro_kw, 5, 7) == (5 + 10 + 15 + 500 * 2 + 7 * 3)
+        finally:
+            big_coro.__kwdefaults__['c'] = old_c
+        assert run_coro(call_coro_kw, 5, 7) == (5 + 10 + 15 + 20 * 2 + 7 * 3)

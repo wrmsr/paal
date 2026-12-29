@@ -26,6 +26,7 @@ from ... import _rt
 from ...asm.arm64.fields import Arm64RelocationKind
 from ...asm.linking import Arm64Linker
 from ...asm.relocations import Relocation
+from ...clean import EMPTY_DICT
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.layout import object_layout
 from ...mir.asan import asan_addrs
@@ -386,6 +387,7 @@ def _alloc_runtime_parts(
 
             if not deps.is_valid():
                 raise LoadError('DepSet invalidated during registration')
+            deps.finalize()
         except Exception:
             deps.release()
             raise
@@ -518,9 +520,10 @@ def _materialize_secondary_part(
 
     p_off = -(-prev_total // 16) * 16
     p_end = p_off + part.pt_offset + len(p_pt_buf)
-    p_keep = tuple(x for x in (p_body_cells, p_site_words, p_deps, p_deopt_rw) if x is not None)
+    p_sw_keep = p_site_words.detach()
+    p_keep = tuple(x for x in (p_body_cells, p_sw_keep, p_deps, p_deopt_rw) if x is not None)
     return _MaterializedPart(
-        site_words=p_site_words,
+        site_words=None,
         body_cells=p_body_cells,
         deps=p_deps,
         deopt_rw=p_deopt_rw,
@@ -562,7 +565,7 @@ def _build_loaded_metadata(
         deopt_table_bytes: int,
         profile_store: ProfileStore | None,
         body_cells: GlobalCacheCells | None,
-        site_words: SiteWords | None,
+        site_words: _rt.RawWords | tuple[_rt.RawWords, ...] | None,
         deopt_rw: _rt.RawWords | None,
         deps: DepSet | None,
         pins: tuple[object, ...],
@@ -597,10 +600,10 @@ def _build_loaded_metadata(
         'reprofile_attr_sites': (),
         'hints': None,
         'profile': store,
-        'callee_profiles': {},
-        'callee_big_ints': {},
-        'callee_despecialized': {},
-        'callee_managed_dict': {},
+        'callee_profiles': EMPTY_DICT,
+        'callee_big_ints': EMPTY_DICT,
+        'callee_despecialized': EMPTY_DICT,
+        'callee_managed_dict': EMPTY_DICT,
         'site_plans': None,
         'frame_guards': hm.frame_guards,
         'site_leaves': hm.site_leaves,
@@ -769,6 +772,15 @@ def materialize_artifact(
         pins_list.extend(extra_pins)
         if record_tuple_cells:
             pins_list.extend(record_tuple_cells)
+        if len(pins_list) > 1:
+            seen_pins: set[int] = set()
+            uniq_pins: list[object] = []
+            for p_obj in pins_list:
+                pid = id(p_obj)
+                if pid not in seen_pins:
+                    seen_pins.add(pid)
+                    uniq_pins.append(p_obj)
+            pins_list = uniq_pins
 
         # 8. Allocate executable `CodeMemory`, patch `arm64` relocs if needed, write image, make executable.
         mem = _rt.CodeMemory(total_size, pool='optimized')
@@ -800,7 +812,7 @@ def materialize_artifact(
             deopt_table_bytes=deopt_table_bytes,
             profile_store=profile_store,
             body_cells=body_cells,
-            site_words=site_words,
+            site_words=site_words.detach(),
             deopt_rw=deopt_rw,
             deps=deps,
             pins=tuple(pins_list),

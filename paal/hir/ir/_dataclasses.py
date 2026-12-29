@@ -3172,7 +3172,7 @@ def _process_dataclass__3ad9e96839ceff828d8861f5055a4a0e887b2b2f():
 
 
 @_register(
-    installer_sha1='0f02d5b4ce15971667cca640cf6a12db4fa27ff5',
+    installer_sha1='933f4a02b9556b1044e862669d9940f97e39359b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3193,18 +3193,19 @@ def _process_dataclass__3ad9e96839ceff828d8861f5055a4a0e887b2b2f():
             ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('window_size', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('state"
             "_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('ctor', True, T"
-            "rue, None, True, True, None, False, None), 'instance', 'value', False), (('unboxed_sig', True, True, None,"
-            " True, True, None, False, None), 'instance', 'value', False), (('ret_ub_sig', True, True, None, True, True"
-            ", None, False, None), 'instance', 'value', False), (('ret_shape', True, True, None, True, True, None, Fals"
-            "e, None), 'instance', 'value', 'short')), False), ((False,), (), ('none',), (False, False), ((), (), False"
-            ", False), (), (False,), (False,), (None,), (None,)))"
+            "rue, None, True, True, None, False, None), 'instance', 'value', False), (('is_generator', True, True, None"
+            ", True, True, None, False, None), 'instance', 'value', False), (('unboxed_sig', True, True, None, True, Tr"
+            "ue, None, False, None), 'instance', 'value', False), (('ret_ub_sig', True, True, None, True, True, None, F"
+            "alse, None), 'instance', 'value', False), (('ret_shape', True, True, None, True, True, None, False, None),"
+            " 'instance', 'value', 'short')), False), ((False,), (), ('none',), (False, False), ((), (), False, False),"
+            " (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallBound'),
     ),
 )
-def _process_dataclass__0f02d5b4ce15971667cca640cf6a12db4fa27ff5():
+def _process_dataclass__933f4a02b9556b1044e862669d9940f97e39359b():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3212,16 +3213,17 @@ def _process_dataclass__0f02d5b4ce15971667cca640cf6a12db4fa27ff5():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__ctor__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__is_generator__ = __dc_gen__spec__.fields[20].default
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
         __dc_gen__init__default__python_call__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__ret_shape__ = __dc_gen__spec__.fields[22].default
-        __dc_gen__init__default__ret_ub_sig__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__ret_shape__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__ret_ub_sig__ = __dc_gen__spec__.fields[22].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__unboxed_sig__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__unboxed_sig__ = __dc_gen__spec__.fields[21].default
         __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
@@ -3245,6 +3247,7 @@ def _process_dataclass__0f02d5b4ce15971667cca640cf6a12db4fa27ff5():
             window_size,
             state_addr,
             ctor=__dc_gen__init__default__ctor__,
+            is_generator=__dc_gen__init__default__is_generator__,
             unboxed_sig=__dc_gen__init__default__unboxed_sig__,
             ret_ub_sig=__dc_gen__init__default__ret_ub_sig__,
             ret_shape=__dc_gen__init__default__ret_shape__,
@@ -3262,6 +3265,7 @@ def _process_dataclass__0f02d5b4ce15971667cca640cf6a12db4fa27ff5():
             self.window_size = window_size
             self.state_addr = state_addr
             self.ctor = ctor
+            self.is_generator = is_generator
             self.unboxed_sig = unboxed_sig
             self.ret_ub_sig = ret_ub_sig
             self.ret_shape = ret_shape
@@ -3286,6 +3290,7 @@ def _process_dataclass__0f02d5b4ce15971667cca640cf6a12db4fa27ff5():
                 'window_size',
                 'state_addr',
                 'ctor',
+                'is_generator',
                 'unboxed_sig',
                 'ret_ub_sig',
                 'ret_shape',
@@ -3312,6 +3317,7 @@ def _process_dataclass__0f02d5b4ce15971667cca640cf6a12db4fa27ff5():
             parts.append(f"window_size={self.window_size!r}")
             parts.append(f"state_addr={self.state_addr!r}")
             parts.append(f"ctor={self.ctor!r}")
+            parts.append(f"is_generator={self.is_generator!r}")
             parts.append(f"unboxed_sig={self.unboxed_sig!r}")
             parts.append(f"ret_ub_sig={self.ret_ub_sig!r}")
             if (s := __dc_gen__short_repr__(self.ret_shape)) is not None:

@@ -500,7 +500,7 @@ class CallLowering:
         for k, a in enumerate(op.args):
             b.store(mir.val(a), b.add(mir.scratch, 8 * k), ty=Ty.L)
 
-        if assets.has_helper(CALL_BOUND):
+        if assets.has_helper(CALL_BOUND) and not op.is_generator:
             return check.not_none(b.call(
                 assets.helper(CALL_BOUND),
                 [
@@ -658,6 +658,7 @@ class CallLowering:
 
         can_try_fl = (
             mir.direct_entries and
+            not op.is_generator and
             not op.observed and
             0 <= nparams <= FRAMELESS_MAX_ARGS and
             (fl is not None or state.callee is not None or not self._frames.has_held_from(len(state.stack) - n_in)) and

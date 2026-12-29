@@ -73,11 +73,13 @@ from .validation import ValueEqualCheck
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class PatchSlot:
     """Base class for one 64-bit word in a function's `.rodata` patch table (`$__pt`)."""
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class HelperSlot(PatchSlot):
     """`_rt.get_helper_addrs()[name] + addend` (includes direct-entry stubs and `LeafCallTable` entries)."""
 
@@ -86,6 +88,7 @@ class HelperSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class RuntimeAddrSlot(PatchSlot):
     """Process-wide runtime static address (e.g. `deopt_sentinel`, `oom_message`, `obj_layout:*`, `small_int`)."""
 
@@ -95,6 +98,7 @@ class RuntimeAddrSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ObjAddrSlot(PatchSlot):
     """`(id(resolve(ref)) + addend) | tag_or`."""
 
@@ -104,6 +108,7 @@ class ObjAddrSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class FloatBitsSlot(PatchSlot):
     """Address of `ob_fval` inside a pinned Process-2 float object constructed from exact IEEE-754 `bits`."""
 
@@ -111,6 +116,7 @@ class FloatBitsSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CStrSlot(PatchSlot):
     """Address of a pinned NUL-terminated UTF-8 C string buffer constructed via `paal.llpy.compiler._pin_cstr`."""
 
@@ -118,6 +124,7 @@ class CStrSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CodeStateSlot(PatchSlot):
     """`_rt.code_state_addr(resolve(code_ref))`."""
 
@@ -125,6 +132,7 @@ class CodeStateSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class TypeVersionSlot(PatchSlot):
     """32-bit `_rt.type_version(resolve(cls_ref))` stored in low 32 bits of the patch slot."""
 
@@ -132,6 +140,7 @@ class TypeVersionSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class KeysVersionSlot(PatchSlot):
     """32-bit `dk_version` of `cls_ref`'s shared keys (verified unshadowed for `attr`)."""
 
@@ -140,6 +149,7 @@ class KeysVersionSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class FuncVersionSlot(PatchSlot):
     """32-bit `PyFunctionObject.func_version` of `func_ref`."""
 
@@ -147,6 +157,7 @@ class FuncVersionSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CTargetSlot(PatchSlot):
     """Extracted C function field (`'meth'`, `'self'`, or `'cls'`) of `callable_ref`."""
 
@@ -156,6 +167,7 @@ class CTargetSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class GetSetSlot(PatchSlot):
     """Extracted C getset descriptor field (`'getter'` or `'closure'`) of `(cls_ref, attr)`."""
 
@@ -165,6 +177,7 @@ class GetSetSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ImmutableVectorcallSlot(PatchSlot):
     """`_rt.immutable_vectorcall(resolve(callable_ref))`."""
 
@@ -172,6 +185,7 @@ class ImmutableVectorcallSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class SiteWordsSlot(PatchSlot):
     """Address of freshly allocated `SiteWords` allocation `alloc_index` + `addend`."""
 
@@ -180,6 +194,7 @@ class SiteWordsSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class SubtypeTableSlot(PatchSlot):
     """Address of freshly populated `SubtypeTableSpec` table `table_index`."""
 
@@ -187,6 +202,7 @@ class SubtypeTableSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class BodyCellSlot(PatchSlot):
     """Address of freshly allocated `GlobalCacheCells` slot `cell_index` + `addend`."""
 
@@ -195,6 +211,7 @@ class BodyCellSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class DepSetSlot(PatchSlot):
     """Address of freshly allocated `DepSet` (`PaalDepBlock`) + `addend`."""
 
@@ -202,6 +219,7 @@ class DepSetSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class RecordFieldSlot(PatchSlot):
     """
     Address/version derived from freshly replanned `RecordSpec` at `record_index`:
@@ -213,11 +231,13 @@ class RecordFieldSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class DeoptTableSlot(PatchSlot):
     """Address of the part's freshly materialized `_rt.RawWords` HIR deopt mini-VM table."""
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class RawU64Slot(PatchSlot):
     """Process-independent 64-bit immediate word stored in a `DeoptTableSpec.const_slots` entry."""
 
@@ -229,12 +249,14 @@ class RawU64Slot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class SiteWordsSpec:
     count: int
     initial: int
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class SubtypeTableSpec:
     base_ref: ObjRef
     attr: str
@@ -247,6 +269,7 @@ class SubtypeTableSpec:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class BodyCellSpec:
     globals_ref: ObjRef
     builtins_ref: ObjRef
@@ -256,6 +279,7 @@ class BodyCellSpec:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class DepGlobalSpec:
     globals_ref: ObjRef
     builtins_ref: ObjRef
@@ -264,17 +288,20 @@ class DepGlobalSpec:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class DepTypeSpec:
     cls_ref: ObjRef
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class DepFuncSpec:
     func_ref: ObjRef
     own: bool
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class RecordSpec:
     cls_ref: ObjRef
     kind: str
@@ -282,6 +309,7 @@ class RecordSpec:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class Arm64RelocSpec:
     offset: int
     kind: str
@@ -289,6 +317,7 @@ class Arm64RelocSpec:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class DeoptTableSpec:
     """Relocatable HIR deopt mini-VM table (`consts[]` resolved via `PatchSlot`, `sites`/`locs`/`code` verbatim)."""
 
@@ -301,6 +330,7 @@ class DeoptTableSpec:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class HirMetadataSpec:
     """`HirEngine` metadata fields restored verbatim onto the attached code state."""
 
@@ -331,6 +361,7 @@ class HirMetadataSpec:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class FramelessPart:
     """Relocatable secondary register-passing `fast_frameless_entry` body bundled inside a `CachedArtifact`."""
 
@@ -348,6 +379,7 @@ class FramelessPart:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CachedArtifact:
     """Complete relocatable, self-validating compiled HIR artifact for one code variant."""
 

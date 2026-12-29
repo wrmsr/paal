@@ -5,6 +5,7 @@ guard in a compiled artifact, zeroed atomically by CPython's dict/type/function 
 import types
 
 from ... import _rt
+from ...clean import is_scratch_thread
 
 
 ##
@@ -29,7 +30,7 @@ class DepSet:
 
         self._addr: int = 0
         self._release = _rt.deps_release
-        self._keep: list[object] | tuple[object, ...] = []
+        self._keep: list[object] | tuple[object, ...] = ()
         self._globals: set[tuple[int, int, str, int]] | None = None
         self._types: set[tuple[int, int]] | None = None
         self._funcs: set[int] | None = None
@@ -136,8 +137,11 @@ class DepSet:
                     seen.add(oid)
                     uniq.append(obj)
 
-            # Mutate the clean-heap list in place instead of allocating a new tuple on the compiler thread's heap.
-            self._keep[:] = uniq
+            if is_scratch_thread():
+                # Mutate the scratch list in place instead of allocating a new tuple on the compiler thread's heap.
+                self._keep[:] = uniq
+            else:
+                self._keep = tuple(uniq) if uniq else ()
 
     def adopt_clean(self) -> DepSet:
         """Move ownership of this C watcher block into a fresh `DepSet` allocated on the current (clean) thread."""

@@ -634,7 +634,10 @@ class AttributeRules:
         if attr:
             graph.pin(attr)
 
-        landing = self._branches.landing(instr, state) if not field.has_default else None
+        landing = (
+            self._branches.landing(instr, state)
+            if (not field.has_default and _rt.has_generic_getattr(cls)) else None
+        )
         return graph.emit(LoadField(
             args=[owner],
             offset=field.offset,

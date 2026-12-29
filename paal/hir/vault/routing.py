@@ -536,6 +536,63 @@ class VaultRouter:
             return None
         return ws.save_ll_stub(name, data, cpu_caps=cpu_caps)
 
+    def read_stores_for_code_fast(
+            self,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+    ) -> tuple[PackStore, ...] | None:
+        """
+        Lock-safe fast lookup of readable stores for `code` that never allocates new `PackStore`s. Returns `None` if
+        any store does not exist yet or has not yet completed its initial clean-heap scan (`is_scanned`).
+        """
+
+        out: list[PackStore] = []
+        seen: set[str] = set()
+
+        def _add_ready(st: PackStore | None) -> bool:
+            if st is None:
+                return True
+            if st.pack_dir in seen:
+                return True
+            if not st.is_scanned:
+                return False
+            seen.add(st.pack_dir)
+            out.append(st)
+            return True
+
+        if self._fixed_store is not None:
+            if not _add_ready(self._fixed_store):
+                return None
+        else:
+            base_dir = resolve_root_package_dir(code, dicts)
+            if base_dir is not None:
+                pack_dir = pycache_vault_dir(base_dir)
+                with self._lock:
+                    st = self._stores.get(pack_dir)
+                if st is None or not _add_ready(st):
+                    return None
+
+        if not _add_ready(self._shared_store):
+            return None
+        if not _add_ready(self._fallback_store):
+            return None
+        if not _add_ready(self._bundled_store):
+            return None
+        return tuple(out)
+
+    def warm_read_stores_for_code(
+            self,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+    ) -> tuple[PackStore, ...]:
+        """Resolve readable stores for `code` on the clean thread and ensure every store has completed its scan."""
+
+        stores = self.read_stores_for_code(code, dicts)
+        for st in stores:
+            if not st.is_scanned:
+                st.refresh()
+        return stores
+
     def read_stores_for_code(
             self,
             code: types.CodeType,
@@ -663,6 +720,22 @@ class VaultRouter:
         self._paal_pycache_store()
         with self._lock:
             return list(self._stores.values())
+
+    def needs_warm_readers(self) -> bool:
+        """Whether any active store still needs an initial clean-heap `refresh()`."""
+
+        if self._bundled_store is not None and not self._bundled_store.is_scanned:
+            return True
+        if self._shared_store is not None and not self._shared_store.is_scanned:
+            return True
+        if self._fallback_store is not None and not self._fallback_store.is_scanned:
+            return True
+        if self._fixed_store is None and self._stubs_store is None:
+            return True
+        if self._stubs_store is not None and not self._stubs_store.is_scanned:
+            return True
+        with self._lock:
+            return any(not s.is_scanned for s in self._stores.values())
 
     def warm_readers(self) -> None:
         """Warm/refresh open readers on the clean thread so scratch compiles never allocate `PackReader`s."""

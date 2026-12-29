@@ -173,6 +173,9 @@ def sample_workloads(
 ) -> dict[str, ta.Any]:
     """Run SIGPROF sampling over `units` for `duration_s` and return categorized sample counts."""
 
+    if duration_s <= 0:
+        return {}
+
     from x import pyperfprof  # noqa: PLC0415
 
     lib = ct.CDLL(pyperfprof.build_sampler())

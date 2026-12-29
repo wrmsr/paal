@@ -120,11 +120,13 @@ class ValidationError(Exception):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ValidationRecord:
     """Base class for load-time validation records."""
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class RuntimeSetupCheck(ValidationRecord):
     """Ensure process-wide C runtime shortcut state is initialized (`'abc'` or `'partial'`)."""
 
@@ -132,6 +134,7 @@ class RuntimeSetupCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class TypeCheck(ValidationRecord):
     """Verify `cls_ref` resolves to a `type` with a non-zero version tag (and immutability/ctor-alloc if required)."""
 
@@ -141,6 +144,7 @@ class TypeCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class InlineKeysPreseed(ValidationRecord):
     """Pre-seed an uninstantiated heap type's `_ht_cached_keys` before `FieldPlanCheck` / `StorePlanCheck`."""
 
@@ -149,6 +153,7 @@ class InlineKeysPreseed(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class FieldPlanCheck(ValidationRecord):
     """Verify `LoadField` / `LoadMember` / `LoadTupleItem` / `GuardFieldIs` layout offsets match Process 2."""
 
@@ -161,9 +166,11 @@ class FieldPlanCheck(ValidationRecord):
     has_default: bool = False
     default: ObjRef | None = None
     member_kind: str = ''
+    require_generic_getattr: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class StorePlanCheck(ValidationRecord):
     """Verify `StoreField` / `StoreMember` target slot/inline-value/member offset matches Process 2."""
 
@@ -176,6 +183,7 @@ class StorePlanCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class DeletePlanCheck(ValidationRecord):
     """Verify `DeleteField` inline-value offsets match Process 2."""
 
@@ -187,6 +195,7 @@ class DeletePlanCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class UnshadowedCheck(ValidationRecord):
     """Verify `GuardUnshadowed`: `attr` is absent from `cls`'s shared keys and `valid_offset` matches."""
 
@@ -196,6 +205,7 @@ class UnshadowedCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class NoDictCheck(ValidationRecord):
     """Verify `GuardNoDict`: lazy-dict offset on `cls` matches."""
 
@@ -205,6 +215,7 @@ class NoDictCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class GetSetCheck(ValidationRecord):
     """Verify `LoadGetSet`: `_rt.plan_getset_attr(cls, attr)` succeeds."""
 
@@ -213,6 +224,7 @@ class GetSetCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class FuncCheck(ValidationRecord):
     """Verify a spliced or bound function's code digest, defaults, kwdefaults, vectorcall, and version."""
 
@@ -227,6 +239,7 @@ class FuncCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class GlobalValueCheck(ValidationRecord):
     """Verify `name` in `(globals, builtins)` currently binds to `expected`."""
 
@@ -237,6 +250,7 @@ class GlobalValueCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CellValueCheck(ValidationRecord):
     """Verify `cell.cell_contents is expected`."""
 
@@ -245,6 +259,7 @@ class CellValueCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CTargetCheck(ValidationRecord):
     """Verify `CallC.target`: C callable still has the exact `PyMethodDef` flags and calling shape."""
 
@@ -255,6 +270,7 @@ class CTargetCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class LruCacheCheck(ValidationRecord):
     """Verify `CallLruCache.wrapper` is still an unbounded, untyped `functools._lru_cache_wrapper`."""
 
@@ -262,6 +278,7 @@ class LruCacheCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class RecordCtorCheck(ValidationRecord):
     """Verify `CallRecord`: class still plans as the exact same NamedTuple/dataclass record constructor."""
 
@@ -274,6 +291,7 @@ class RecordCtorCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ImmortalCheck(ValidationRecord):
     """Verify `obj` is immortal in Process 2 (required whenever `legalize` elided refcounts on it)."""
 
@@ -281,6 +299,7 @@ class ImmortalCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ImmutableVectorcallCheck(ValidationRecord):
     """Verify `_rt.immutable_vectorcall(obj)` is non-zero in Process 2."""
 
@@ -288,6 +307,7 @@ class ImmutableVectorcallCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ValueEqualCheck(ValidationRecord):
     """
     Verify `resolve(target)` matches `expected` with exact type and value/bits (for `PrimitiveRef` values such as
@@ -300,6 +320,7 @@ class ValueEqualCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ClassAttrCheck(ValidationRecord):
     """
     Verify a class-level MRO attribute/method/property/dunder/ctor/super lookup baked behind a type-version guard

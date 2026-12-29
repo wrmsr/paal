@@ -69,12 +69,20 @@ def _install_jit(
                 raise RuntimeError(f'cold warmup expects an empty cache dir, got non-empty {cache_dir!r}')
             if cfg.mode == 'restart' and not os.listdir(cache_dir):
                 raise RuntimeError(f'restart warmup expects a populated cache dir, got empty {cache_dir!r}')
+        eff_preload_workers = (
+            eng_opts.preload_workers
+            if eng_opts.preload_workers is not None else
+            min(4, max(1, len(worker_mask) if worker_mask else eng_opts.compile_workers))
+        )
         vault = paal.VaultConfig(
             cache_dir=os.path.abspath(cache_dir) if cache_dir is not None else None,
             use_bundled=eng_opts.use_bundled,
             preload_self=eng_opts.preload_self,
+            preload_workers=eff_preload_workers,
             read_only=(cfg.mode in ('ro', 'restart')) or eng_opts.read_only_vault,
             adaptive_self=eng_opts.adaptive_self,
+            use_reloc_worker=eng_opts.use_reloc_worker,
+            worker_preload_cache=eng_opts.worker_preload_cache,
         )
 
     if cfg.mode != 'ceval' and worker_mask:
@@ -303,6 +311,9 @@ def build_arg_parser(parser: argparse.ArgumentParser | None = None) -> argparse.
     p.add_argument('--no-preload', action='store_true', default=False)
     p.add_argument('--require-preload', action='store_true', default=False)
     p.add_argument('--adaptive-self', action='store_true', default=False)
+    p.add_argument('--reloc-worker', action='store_true', default=False)
+    p.add_argument('--no-worker-preload', action='store_true', default=False)
+    p.add_argument('--preload-workers', type=int, default=None)
     return p
 
 
@@ -335,6 +346,9 @@ def config_from_args(args: argparse.Namespace) -> WarmupConfig:
             preload_self=not args.no_preload,
             require_preload=args.require_preload,
             adaptive_self=args.adaptive_self,
+            use_reloc_worker=args.reloc_worker,
+            worker_preload_cache=not args.no_worker_preload,
+            preload_workers=args.preload_workers,
         ),
     )
 

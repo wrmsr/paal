@@ -294,6 +294,50 @@ def materialize_stub_bundle(
     return _entries.Stubs(mem, *(mem.addr + s for s in starts))
 
 
+def try_load_cached_entry_stubs(
+        store: PackStore | VaultRouter | None,
+        *,
+        target: Target | None = None,
+        read_only: bool = False,
+) -> _entries.Stubs | None:
+    """
+    Fast clean-heap lookup/load of cached direct-entry stubs without ever compiling stubs via QBE on cache miss.
+    Returns live `Stubs` if already installed or loaded from disk cache, else `None`.
+    """
+
+    if _entries._STUBS:  # noqa: SLF001
+        try:
+            return _entries._STUBS[0]  # noqa: SLF001
+        except IndexError:
+            pass
+
+    ps = _resolve_stub_store(store)
+    if ps is None:
+        return None
+    lay = _entries.layout()
+    if lay.code_extra_index >= (1 << 63):
+        return None
+    tgt = target or get_native_target()
+    eff_caps = tgt.effective_cpu_caps
+    with _entries._STUBS_LOCK:  # noqa: SLF001
+        if _entries._STUBS:  # noqa: SLF001
+            return _entries._STUBS[0]  # noqa: SLF001
+        raw = ps.load_entry_stubs(lay.code_extra_index, cpu_caps=eff_caps)
+        if raw is None:
+            return None
+        eff_ro = read_only or ps.stubs_read_only
+        helpers: SymbolTable = CachingSymbolTable(
+            _rt.get_helper_addrs(), store=ps, target=tgt, read_only=eff_ro,
+        )
+        try:
+            bundle = decode_stub_bundle(raw)
+            st_hit = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
+        except LoadError:
+            return None
+        _entries._STUBS.append(st_hit)  # noqa: SLF001
+        return st_hit
+
+
 def ensure_cached_entry_stubs(
         store: PackStore | VaultRouter | None,
         *,
@@ -312,6 +356,12 @@ def ensure_cached_entry_stubs(
     When `run_clean` is provided, `Stubs` materialization and global `_STUBS` / `PackStore` publication run on the
     clean coordinator thread so ephemeral scratch threads never pin mimalloc segments.
     """
+
+    if _entries._STUBS:  # noqa: SLF001
+        try:
+            return _entries._STUBS[0], False  # noqa: SLF001
+        except IndexError:
+            pass
 
     tgt = target or get_native_target()
     eff_caps = tgt.effective_cpu_caps

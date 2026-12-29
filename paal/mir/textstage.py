@@ -137,10 +137,15 @@ def read_message(f: ta.BinaryIO) -> object:
 
 
 class WorkerTextStage:
-    """The text stage in a subprocess of this interpreter, started on first use."""
+    """The text stage in a subprocess of this interpreter, started lazily on first use."""
 
-    def __init__(self) -> None:
+    def __init__(
+            self,
+            *,
+            run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
+    ) -> None:
         self._proc: subprocess.Popen | None = None
+        self._run_clean = run_clean
         self.starts = 0          # worker processes started (observability, tests)
         self.fallbacks = 0       # requests served in-process after a worker failure
         # Warm CPython `_pickle`'s one-shot static kwarg tuple on this clean thread so `paal-scratch` never initializes
@@ -174,8 +179,13 @@ class WorkerTextStage:
     ) -> TextStageResult:
         try:
             if self._proc is None or self._proc.poll() is not None:
-                self._proc = self._start()
+                if self._run_clean is not None:
+                    self._run_clean(self.ensure_started)
+                else:
+                    self.ensure_started()
             proc = self._proc
+            if proc is None:
+                raise OSError('text-stage worker failed to start')
             write_message(ta.cast(ta.BinaryIO, proc.stdin), (il, arch, comments, want_asm, fast))
             reply = read_message(ta.cast(ta.BinaryIO, proc.stdout))
         except (OSError, EOFError, pickle.PickleError):

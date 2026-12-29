@@ -199,6 +199,7 @@ def _validate_field_read_common(
         owner_cls: type | None,
         *,
         err_prefix: str,
+        require_generic_getattr: bool = False,
 ) -> None:  # noqa: C901
     attr_name = attr or cold_attr
     is_own_value = False
@@ -257,6 +258,7 @@ def _validate_field_read_common(
                     valid_offset,
                     has_default=has_default,
                     default=def_ref,
+                    require_generic_getattr=require_generic_getattr,
                 ))
                 return
 
@@ -267,7 +269,14 @@ def _validate_field_read_common(
         else:
             ps = _rt.plan_slot_attr(owner_cls, iname)
             if ps is not None and ps[1] == offset:
-                ctx.add_val(FieldPlanCheck(cls_ref, cname, 'slot', offset, 0))
+                ctx.add_val(FieldPlanCheck(
+                    cls_ref,
+                    cname,
+                    'slot',
+                    offset,
+                    0,
+                    require_generic_getattr=require_generic_getattr,
+                ))
                 return
 
     raise UncacheableError(f'{err_prefix}_plan_mismatch', f'{owner_cls}.{attr_name!r} +{offset}/{valid_offset}')
@@ -318,6 +327,7 @@ def _record_load_field_validation(
         def_ref,
         owner_cls,
         err_prefix='load_field',
+        require_generic_getattr=op.landing is not None,
     )
 
 

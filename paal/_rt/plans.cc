@@ -4,6 +4,7 @@
 
 #include "python.hh"
 
+#include <atomic>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -46,6 +47,86 @@ is_inline_managed_heap(PyTypeObject *tp)
 {
     constexpr unsigned long required = Py_TPFLAGS_HEAPTYPE | Py_TPFLAGS_INLINE_VALUES | Py_TPFLAGS_MANAGED_DICT;
     return (tp->tp_flags & required) == required;
+}
+
+
+// CPython's `slot_tp_getattr_hook` (Objects/typeobject.c, static there) and `object.__dict__["__getattribute__"]`.
+// Both are populated once during `_rt` module exec so runtime planners (including lock-free frameless
+// `plan_attr_site`) can recognize `__getattr__`-only classes (`tp_getattro == slot_tp_getattr_hook` with
+// unmodified `object.__getattribute__`) without executing any Python code or touching private symbols.
+static std::atomic<getattrofunc> getattr_hook_fn{nullptr};
+static std::atomic<PyObject *> object_getattribute_descr{nullptr};
+
+
+void
+init_plans(void)
+{
+    if (
+        getattr_hook_fn.load(std::memory_order_acquire) != nullptr &&
+        object_getattribute_descr.load(std::memory_order_acquire) != nullptr
+    ) {
+        return;
+    }
+    PyObject *obj_ga = _PyType_LookupRef(&PyBaseObject_Type, &_Py_ID(__getattribute__));
+    if (obj_ga != nullptr) {
+        // Immortal `wrapper_descriptor` owned by `object.__dict__` for the lifetime of the interpreter.
+        object_getattribute_descr.store(obj_ga, std::memory_order_release);
+        Py_DECREF(obj_ga);
+    }
+    else {
+        PyErr_Clear();
+    }
+    PyObject *ns = PyDict_New();
+    if (ns == nullptr) {
+        PyErr_Clear();
+        return;
+    }
+    PyObject *dummy = _PyType_LookupRef(&PyBaseObject_Type, &_Py_ID(__repr__));
+    if (dummy == nullptr || PyDict_SetItemString(ns, "__getattr__", dummy) < 0) {
+        Py_XDECREF(dummy);
+        Py_DECREF(ns);
+        PyErr_Clear();
+        return;
+    }
+    Py_DECREF(dummy);
+    PyObject *probe = PyObject_CallFunction(
+        reinterpret_cast<PyObject *>(&PyType_Type), "s(O)O", "_rt_ga_probe", &PyBaseObject_Type, ns);
+    Py_DECREF(ns);
+    if (probe == nullptr) {
+        PyErr_Clear();
+        return;
+    }
+    getattrofunc fn = reinterpret_cast<PyTypeObject *>(probe)->tp_getattro;
+    Py_DECREF(probe);
+    if (fn != nullptr && fn != PyObject_GenericGetAttr) {
+        getattr_hook_fn.store(fn, std::memory_order_release);
+    }
+}
+
+
+// True when `tp` performs standard `PyObject_GenericGetAttr` lookup first (either directly, or via
+// `slot_tp_getattr_hook` with unmodified `object.__getattribute__` where `__getattr__` runs ONLY after
+// `PyObject_GenericGetAttr` raises `AttributeError`). Callers MUST assign and re-verify `tp->tp_version_tag`
+// around this check so concurrent `__getattribute__` mutation invalidates any resulting plan.
+static inline bool
+is_generic_or_getattr_hook(PyTypeObject *tp)
+{
+    if (tp->tp_getattro == PyObject_GenericGetAttr) {
+        return true;
+    }
+    getattrofunc hook = getattr_hook_fn.load(std::memory_order_relaxed);
+    PyObject *obj_ga = object_getattribute_descr.load(std::memory_order_relaxed);
+    if (hook == nullptr || obj_ga == nullptr || tp->tp_getattro != hook || tp->tp_getattr != nullptr) {
+        return false;
+    }
+    PyObject *ga = _PyType_LookupRef(tp, &_Py_ID(__getattribute__));
+    if (ga == nullptr) {
+        PyErr_Clear();
+        return false;
+    }
+    bool ok = (ga == obj_ga);
+    Py_DECREF(ga);
+    return ok;
 }
 
 
@@ -434,13 +515,12 @@ py_plan_instance_attr(PyObject *module, PyObject *args)
     PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
     if (
         !PyUnicode_CheckExact(name) ||
-        type->tp_getattro != PyObject_GenericGetAttr ||
         !is_inline_managed_heap(type)
     ) {
         Py_RETURN_NONE;
     }
     unsigned int version = assign_type_version(type);
-    if (version == 0) {
+    if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
     PyObject *cls_attr = _PyType_LookupRef(type, name);
@@ -604,13 +684,12 @@ py_plan_class_value(PyObject *module, PyObject *args)
     );
     if (
         !PyUnicode_CheckExact(name) ||
-        type->tp_getattro != PyObject_GenericGetAttr ||
         (!no_dict && !is_inline_managed_heap(type))
     ) {
         Py_RETURN_NONE;
     }
     unsigned int version = assign_type_version(type);
-    if (version == 0) {
+    if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
     PyObject *value = _PyType_LookupRef(type, name);
@@ -697,13 +776,12 @@ py_plan_instance_method(PyObject *module, PyObject *args)
     PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
     if (
         !PyUnicode_CheckExact(name) ||
-        type->tp_getattro != PyObject_GenericGetAttr ||
         !is_inline_managed_heap(type)
     ) {
         Py_RETURN_NONE;
     }
     unsigned int version = assign_type_version(type);
-    if (version == 0) {
+    if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
     PyObject *func = _PyType_LookupRef(type, name);
@@ -774,11 +852,11 @@ py_plan_slot_attr(PyObject *module, PyObject *args)
         return nullptr;
     }
     PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
-    if (!PyUnicode_CheckExact(name) || type->tp_getattro != PyObject_GenericGetAttr) {
+    if (!PyUnicode_CheckExact(name)) {
         Py_RETURN_NONE;
     }
     unsigned int version = assign_type_version(type);
-    if (version == 0) {
+    if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
     PyObject *descr = _PyType_LookupRef(type, name);
@@ -822,11 +900,11 @@ py_plan_member_attr(PyObject *module, PyObject *args)
         return nullptr;
     }
     PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
-    if (!PyUnicode_CheckExact(name) || type->tp_getattro != PyObject_GenericGetAttr) {
+    if (!PyUnicode_CheckExact(name)) {
         Py_RETURN_NONE;
     }
     unsigned int version = assign_type_version(type);
-    if (version == 0) {
+    if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
     PyObject *descr = _PyType_LookupRef(type, name);
@@ -1028,13 +1106,12 @@ py_plan_own_value(PyObject *module, PyObject *args)
     if (
         !PyUnicode_CheckExact(name) ||
         instance_dict_getter == nullptr ||
-        type->tp_getattro != PyObject_GenericGetAttr ||
         !is_inline_managed_heap(type)
     ) {
         Py_RETURN_NONE;
     }
     unsigned int version = assign_type_version(type);
-    if (version == 0) {
+    if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
     PyObject *descr = _PyType_LookupRef(type, &_Py_ID(__dict__));
@@ -1325,11 +1402,11 @@ plan_attr_site(PyTypeObject *tp, PyObject *name, uint64_t *out_w1, uint64_t *out
 {
     *out_w1 = 0;
     *out_w2 = 0;
-    if (!PyUnicode_CheckExact(name) || tp->tp_getattro != PyObject_GenericGetAttr) {
+    if (!PyUnicode_CheckExact(name)) {
         return 0;
     }
     unsigned int ver = assign_type_version(tp);
-    if (ver == 0) {
+    if (ver == 0 || !is_generic_or_getattr_hook(tp)) {
         return 0;
     }
     PyObject *descr = _PyType_LookupRef(tp, name);

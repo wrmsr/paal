@@ -714,7 +714,8 @@ def call_bound(
     code = func.__code__
     if (code.co_flags & (CO_VARARGS | CO_VARKEYWORDS | CO_OPTIMIZED)) != CO_OPTIMIZED:
         return False
-    if code.co_flags & CO_GENERATOR_FLAGS:
+    is_gen = bool(code.co_flags & CO_GENERATOR_FLAGS)
+    if is_gen and ctor_cls is not None:
         return False
     total_params = code.co_argcount + code.co_kwonlyargcount
     if total_params > policy.inlining.max_bound_params:
@@ -757,6 +758,7 @@ def call_bound(
     then = scopes.after(instr)
     fl_keep_locals = (
         ctor_cls is None and
+        not is_gen and
         not policy.observed and
         scopes.inline is None and
         policy.speculates and
@@ -779,17 +781,20 @@ def call_bound(
     func_const = graph.emit_at(Const(obj=func, type=fixed_type(func)))
     win_entries = st.stack[len(st.stack) - window:]
     call_state = frames.frame_state(instr, next_instr=then)
-    bound_args, ub_sig, ub_rep, ub_type, ret_ub_sig, ret_shape = _try_unboxed_bound_args(
-        graph,
-        scopes,
-        policy,
-        state_addr,
-        bound_args,
-        total_params,
-        call_state,
-        ctor_cls,
-        then,
-    )
+    if is_gen:
+        ub_sig, ub_rep, ub_type, ret_ub_sig, ret_shape = 0, Rep.REF, None, 0, None
+    else:
+        bound_args, ub_sig, ub_rep, ub_type, ret_ub_sig, ret_shape = _try_unboxed_bound_args(
+            graph,
+            scopes,
+            policy,
+            state_addr,
+            bound_args,
+            total_params,
+            call_state,
+            ctor_cls,
+            then,
+        )
 
     result = graph.emit_at(CallBound(
         args=[func_const, *bound_args],
@@ -799,6 +804,7 @@ def call_bound(
         window_size=window,
         state_addr=state_addr,
         ctor=ctor_cls is not None,
+        is_generator=is_gen,
         unboxed_sig=ub_sig,
         ret_ub_sig=ret_ub_sig,
         ret_shape=ret_shape,

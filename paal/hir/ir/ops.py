@@ -2803,11 +2803,12 @@ class CallBound(Call):
     window_size: int
     state_addr: int
     ctor: bool = False
+    is_generator: bool = False
     unboxed_sig: int = 0
     ret_ub_sig: int = 0
     ret_shape: UnboxedRetShape | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
-    SCRATCH = 18
+    SCRATCH = 26
     MEETS = True
 
     @property
@@ -2816,7 +2817,8 @@ class CallBound(Call):
 
     def attrs(self) -> str:
         ub = f' ub={self.unboxed_sig:#x}' if self.unboxed_sig else ''
-        return f'{len(self.args) - 1} @{self.instr.offset}' + (' ctor' if self.ctor else '') + ub
+        gen = ' gen' if self.is_generator else ''
+        return f'{len(self.args) - 1} @{self.instr.offset}' + (' ctor' if self.ctor else '') + gen + ub
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

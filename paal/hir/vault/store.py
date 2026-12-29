@@ -234,6 +234,10 @@ class PackStore:
         return self._read_only
 
     @property
+    def is_scanned(self) -> bool:
+        return self._scanned
+
+    @property
     def pending_count(self) -> int:
         with self._lock:
             return len(self._pending)

@@ -512,6 +512,7 @@ static TypeWatch *type_watch = nullptr;
 static int func_watcher_id = -1;
 static int func_watch_init = 0;
 static FuncWatch *func_watch = nullptr;
+static uint8_t paal_func_watcher_mask = 0;
 
 
 static int
@@ -620,6 +621,9 @@ func_watch_available(void)
         if (interp->active_func_watchers != 0xFF) {
             id = PyFunction_AddWatcher(func_watcher);
         }
+        if (id >= 0 && id < 8) {
+            _Py_atomic_store_uint8_release(&paal_func_watcher_mask, static_cast<uint8_t>(1U << id));
+        }
         _Py_atomic_store_int_release(&func_watcher_id, id);
         _Py_atomic_store_int_release(&func_watch_init, 1);
     }
@@ -631,6 +635,13 @@ func_watch_available(void)
         delete fw;
     }
     return _Py_atomic_load_int_acquire(&func_watcher_id) >= 0;
+}
+
+
+uintptr_t
+paal_func_watcher_mask_addr()
+{
+    return reinterpret_cast<uintptr_t>(&paal_func_watcher_mask);
 }
 
 

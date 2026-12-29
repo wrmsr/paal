@@ -58,6 +58,9 @@ class EngineOptions:
     require_preload: bool = False
     read_only_vault: bool = False
     adaptive_self: bool = False
+    use_reloc_worker: bool = False
+    worker_preload_cache: bool = True
+    preload_workers: int | None = None
 
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)

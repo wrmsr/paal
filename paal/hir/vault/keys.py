@@ -169,6 +169,7 @@ def code_key_hex(code: types.CodeType) -> str:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class VariantSpec:
     """Compile-mode dimensions that alter generated machine code independently of Python assumptions."""
 

@@ -226,16 +226,19 @@ SINGLETON_BY_NAME, SINGLETON_BY_ID = _build_singletons()
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ObjRef:
     """Base class for all symbolic object references."""
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CodeSelfRef(ObjRef):
     """The compiled `types.CodeType` object itself."""
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CodeConstRef(ObjRef):
     """Element inside `code.co_consts` indexed by tuple path (supports nested tuples in `co_consts`)."""
 
@@ -243,6 +246,7 @@ class CodeConstRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CodeNameRef(ObjRef):
     """Interned name string `code.co_names[index]`."""
 
@@ -250,6 +254,7 @@ class CodeNameRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class SingletonRef(ObjRef):
     """Well-known CPython immortal/builtin singleton."""
 
@@ -257,16 +262,19 @@ class SingletonRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class OwnGlobalsDictRef(ObjRef):
     """The `globals` dict handed to `compile_one` for the compiled function."""
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class OwnBuiltinsDictRef(ObjRef):
     """The `builtins` dict handed to `compile_one` for the compiled function."""
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class OwnGlobalAttrRef(ObjRef):
     """Entry `name` looked up in `own_globals` (or `own_builtins` when `from_builtins=True`)."""
 
@@ -275,6 +283,7 @@ class OwnGlobalAttrRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ModuleRef(ObjRef):
     """Module `sys.modules[module_name]`."""
 
@@ -282,6 +291,7 @@ class ModuleRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ModuleDictRef(ObjRef):
     """Module dictionary `sys.modules[module_name].__dict__`."""
 
@@ -289,6 +299,7 @@ class ModuleDictRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ModuleAttrRef(ObjRef):
     """Raw dictionary entry `sys.modules[module].__dict__[name]`."""
 
@@ -297,6 +308,7 @@ class ModuleAttrRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class QualnameRef(ObjRef):
     """
     Walk dot-separated `qualname` from `sys.modules[module].__dict__` via raw `__dict__` access only.
@@ -310,6 +322,7 @@ class QualnameRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class TypeAttrRef(ObjRef):
     """
     Raw attribute `cls.__dict__[attr]` (or along MRO when `mro_index >= 0`), optionally unwrapped
@@ -322,6 +335,7 @@ class TypeAttrRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ObjTypeRef(ObjRef):
     """Exact `type(resolve(inner))`."""
 
@@ -329,6 +343,7 @@ class ObjTypeRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class FuncCodeRef(ObjRef):
     """`func.__code__`, verified against `expected_digest` when non-empty."""
 
@@ -337,6 +352,7 @@ class FuncCodeRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class FuncDefaultsRef(ObjRef):
     """`func.__defaults__` tuple object."""
 
@@ -344,6 +360,7 @@ class FuncDefaultsRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class FuncKwDefaultsRef(ObjRef):
     """`func.__kwdefaults__` dict object."""
 
@@ -351,6 +368,7 @@ class FuncKwDefaultsRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class FuncClosureCellRef(ObjRef):
     """`func.__closure__[index]` cell object."""
 
@@ -359,6 +377,7 @@ class FuncClosureCellRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CellContentsRef(ObjRef):
     """`cell.cell_contents` of a resolved cell."""
 
@@ -366,6 +385,7 @@ class CellContentsRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class TupleItemRef(ObjRef):
     """`tuple_obj[index]` of a resolved exact tuple."""
 
@@ -374,6 +394,7 @@ class TupleItemRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class DictItemRef(ObjRef):
     """`dict_obj[key]` of a resolved exact dict (string key)."""
 
@@ -382,6 +403,7 @@ class DictItemRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class InstanceSlotAttrRef(ObjRef):
     """`object.__getattribute__(resolve(owner), attr)` when `owner` is a known object with safe raw dict/slot."""
 
@@ -390,6 +412,7 @@ class InstanceSlotAttrRef(ObjRef):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class PrimitiveRef(ObjRef):
     """
     Value-reconstructed immutable primitive (`int`, `float`, `str`, `bytes`, `tuple` of primitives/refs).

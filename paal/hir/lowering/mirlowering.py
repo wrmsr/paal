@@ -1130,7 +1130,8 @@ class Lowerer:
                     )
                 ) or
                 (
-                    isinstance(op, CallBound) and (
+                    isinstance(op, CallBound) and
+                    not op.is_generator and (
                         (op.unboxed_sig and op.rep is Rep.INT) or
                         (mir.direct_entries and not op.observed)
                     )

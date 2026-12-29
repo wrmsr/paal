@@ -142,12 +142,20 @@ def run_worker(cfg: PairedConfig, *, arm_mode: ta.Literal['py', 'jit']) -> None:
                 set_affinity(worker_mask)
             vault: paal.VaultConfig | None = None
             if eng_opts.use_vault:
+                eff_preload_workers = (
+                    eng_opts.preload_workers
+                    if eng_opts.preload_workers is not None else
+                    min(4, max(1, len(worker_mask) if worker_mask else eng_opts.compile_workers))
+                )
                 vault = paal.VaultConfig(
                     cache_dir=os.path.abspath(cfg.cache_dir) if cfg.cache_dir is not None else None,
                     use_bundled=eng_opts.use_bundled,
                     preload_self=eng_opts.preload_self,
+                    preload_workers=eff_preload_workers,
                     read_only=True,
                     adaptive_self=eng_opts.adaptive_self,
+                    use_reloc_worker=eng_opts.use_reloc_worker,
+                    worker_preload_cache=eng_opts.worker_preload_cache,
                 )
             paal.install(
                 threshold=eng_opts.threshold,
@@ -408,6 +416,9 @@ def build_arg_parser(parser: argparse.ArgumentParser | None = None) -> argparse.
     p.add_argument('--no-preload', action='store_true', default=False)
     p.add_argument('--require-preload', action='store_true', default=False)
     p.add_argument('--adaptive-self', action='store_true', default=False)
+    p.add_argument('--reloc-worker', action='store_true', default=False)
+    p.add_argument('--no-worker-preload', action='store_true', default=False)
+    p.add_argument('--preload-workers', type=int, default=None)
     p.add_argument('--worker-arm', choices=['py', 'jit'], default=None, help=argparse.SUPPRESS)
     return p
 
@@ -443,6 +454,9 @@ def config_from_args(args: argparse.Namespace) -> PairedConfig:
             require_preload=args.require_preload,
             read_only_vault=True,
             adaptive_self=args.adaptive_self,
+            use_reloc_worker=args.reloc_worker,
+            worker_preload_cache=not args.no_worker_preload,
+            preload_workers=args.preload_workers,
         ),
     )
 

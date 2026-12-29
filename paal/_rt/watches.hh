@@ -45,5 +45,8 @@ struct AbcSgaState {
 uintptr_t
 abc_sga_state_addr();
 
+uintptr_t
+paal_func_watcher_mask_addr();
+
 
 }  // namespace rt
