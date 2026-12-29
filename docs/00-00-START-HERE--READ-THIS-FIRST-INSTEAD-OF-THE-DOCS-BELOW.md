@@ -1,17 +1,17 @@
 # START HERE. READ THIS FIRST - INSTEAD OF THE DOCS BELOW IT.
 
 **If you are an agent beginning a session on paal: this is the document to read, whole, before anything else.**
-It compacts docs **00 through 121** (plus the pre-doc-100 structural cleanups: `paal/ll` -> `paal/llpy`, modular
+It compacts docs **00 through 137** (plus the pre-doc-100 structural cleanups: `paal/ll` -> `paal/llpy`, modular
 `paal/_rt/`, `python -m paal` CLI, `paal/viz/` split) — the full dev log through December 2026 — into one place: what
 paal is for, what it is compared with, how the code got to where it is, where it is going, and what was tried and
 dropped and why.
-Updated on 2026-12-19 at commit `1d941ad` (covering through `docs/121-concurrent-cycle-collection.md`).
+Updated on 2026-12-29 at commit `7dcb54bb` (covering through `docs/137-compiler-costs-cold-code-and-qbe-analyses.md`).
 
-**Do not read docs 00-121 through.** They are kept as the historical record; look one up when this document cites it
+**Do not read docs 00-137 through.** They are kept as the historical record; look one up when this document cites it
 and you need the detail (the index is section 8). Three things are *not* replaced by this document and are worth their
 context:
 
-- **Any latest dev docs not summarized in this document (currently anything numbered 122 and above).** They are newer
+- **Any latest dev docs not summarized in this document (currently anything numbered 138 and above).** They are newer
   than this compaction — **read them after this, in order**, before making changes so you do not miss recent work,
   invariants, or owner rulings.
 - **`docs/73-hir-assessment-and-design.md`**, sections 4 to 9: the design of record for `paal/hir`. Read it before
@@ -87,6 +87,34 @@ passes, opt-in live self-acceleration (`self_accel=True`), interactive single-th
 (`DebugConfig(sync=True)`), lifetime-segregated executable code pools + `MAP_JIT` + Design A zero-STW reclamation +
 opt-in eviction (`docs/118`), modernized 3.15t `paal/utils/{reflect,inject,marshal}/`, a coverage-guided differential
 JIT fuzzer (`paal/tests/fuzz/`), and walled-off concurrent cycle collection (`paal/gc/`, `paal/_rt/gc.cc`).
+
+Where it stands as of docs/122–137, on **CPython 3.15.3t** (`memory_model='strict'` default, zero `ST_HEAD_ADDR`,
+ratios `< 1.00x` mean faster than `ceval`; PGO+LTO amd64 Zen 2 unless noted):
+
+| benchmark / metric | interpreter (`ceval`) | `hir direct` (default) | `hir no hook` | notes & source |
+| --- | --- | --- | --- | --- |
+| `bench_real` 18 default apps (`hirbench`) | 1.000x | **0.485x** (2.06x) | **0.522x** (1.91x) | 7-app hookless `-13.5%`, `btreemap` 0.27x, `goyaml` 0.32x, `jq` 0.41x, `http_ping` 0.58x (docs/131–132, 134) |
+| `pyperformance` (119 ex-gc/startup) | 1.000x | **0.658x** / **0.648x** | 0.693x (base) | 60s / 180s settled after Wave 1 (`Exp 1–7c`); Waves 2–3 cut 42-bench set `-15.7%` (`0.475x -> 0.409x`: `scimark_sor` `0.0035x` under `strict`, `btree` `0.40x`, `meteor_contest`/`nqueens` `0.81x`, `sqlglot_v2_optimize` `0.91x`, docs/134) |
+| `game` / `glue2` / `numeric` (`hirbench`) | 1.000x | **0.157x / 0.216x / 0.025x** | **0.172x / 0.222x / 0.026x** | `nbody` `-31.5%` under `strict`, `await_chain` `0.32x` direct / `0.35x` hookless (docs/132) |
+| `x/sha256.py` (unmodified, 160 KB) | 393 ms | **62.2 ms (0.158x, 6.32x)** | — | `0` deopts; narrow `big_ints` + `IntMask` + parallel loop unpack (docs/125) |
+| Portable wheel Vault prepack (`amd64`, v11) | 1.000x | **3.57x QBE / 3.40x stdlib** CPU | — | `2.46x / 2.55x` wall incl. install (`441` artifacts, `6.43 MiB` zstd `.pvpack`, `0` late compiles after user idle, Xeon VM, docs/135–136) |
+| `paal/qbe`+`asm` (`bench_qbe` 43 cases, plain) | — | **-21.8% `amd64` / -26.2% `arm64`** | — | `19.65 -> 15.37 s` / `21.61 -> 15.94 s`; `arm64` `.text` `0.83x` of `amd64` (docs/124, 132) |
+| Cold startup (`import paal; paal.install()`) | — | **47.3 ms** (`11` mods) | — | Down from `1,102.5 ms` (`511` mods, `23.3x`); `python_startup` `958 -> 53.9 ms` (`17.8x`, docs/123, 127) |
+
+By docs/137, `paal/_rt` sits at 17 `.cc` + 16 `.hh` modules (`27.4k` L; `arena.{cc,hh}` retired to `x/`, `helpers.cc`
+still at **11 `RT_HELPER`** / **30** `get_helper_addrs`, `rt_lock` migrated to detaching `PyMutex`, lock-free
+`_co_instrumentation_version` monitoring, live mutable-global cells, fast `call_ex`/`call_kw_py`/`call_map_ctor`,
+inline-values `VirtualRecord` in `deopt_vm.cc`, and folded Clang ASan+UBSan support), while `paal/llpy` grew to **387**
+registered native stubs + **206** `@mir_inline` templates across 20 library modules. `paal/hir` (`204` IR ops, `26` AOT
+matchers, `18` AOT `_dataclasses.py` packages across `paal/`, `97.2%` startup AOT hit rate) decomposed its god-contexts
+into Guice-ready downward-only `Abstract` capability DAGs (`docs/133`, `136` GC-disabled weakref proofs), landed
+default `memory_model='strict'` with `ObjectLock` hoisting (`docs/130`, `134`), zero-overhead caught exceptions, native
+hookless generators, unboxed float/multi-return `[UB]` ABI (`L1-Part B`), expanded `<genexpr>` fusion, and redesigned
+`paal/hir/vault` around v11 `.pvpack` LSM packfiles, 3-layer storage (portable wheel-bundled + `__pycache__/__paal__` +
+opt-in shared), first-class `cpu_caps` (incl. ARMv8.1 LSE `casalb`), `ScalarConst` provenance, and programmatic hot-set
+bundling + two-pass pre-settling (`docs/126`, `135`, `136`). Post-`137` (`6072c580..7dcb54bb`) also began landing
+QBE `analyses.py`, direct MIR `Phi`s & lazy allocs, fused release slow paths, sparse coldmap register saving, and
+realistic Django/FastAPI app benchmarks (`x/bench/apps/`).
 
 There are **two engines** in the tree (the old `paal/baseline` engine was deleted in docs/91):
 
@@ -199,6 +227,13 @@ What follows for generated code and the runtime, each learned at least once the 
   zero overhead on non-sanitizer builds. Scratch-thread mimalloc segment pinning is strictly prevented via
   `paal/clean.py` (`ScratchRunner`), `paal/bytecode/codeattrs.py`, and non-GC C++ `RawWords`/`ProfileStore`
   (`paal/_rt/words.cc`, docs/105, 108).
+- **Zero `ST_HEAD_ADDR`, default `memory_model='strict'`, detaching `rt_lock`, & folded UBSan (docs/127, 128-ubsan,
+  130, 134):** `ST_HEAD_ADDR` was deleted completely from `_rt`, `llpy`, and lowering (`docs/127`); default
+  `memory_model='strict'` enforces cross-object linearizability via `OpTraits.HEAP_FREE` while `ObjectLock` (`ob_mutex`
+  try-lock + `managed_dict == NULL`) restores `strict`-sound loop hoisting (`docs/130`, `134`); `UnpackList` uses QSBR
+  lock-free reads (`docs/132`); `rt_lock` uses detaching `PyMutex` so contended waiters never block STW (`docs/127`);
+  and **UBSan** (`-fsanitize=undefined -DPAAL_UBSAN=1`, `_Py_NO_SANITIZE_FUNCTION` on C++->JIT indirect calls) is folded
+  into the Clang ASan+UBSan+assertions build (`docs/128-ubsan`).
 
 ### 2.5 One CPython, pinned
 
@@ -251,6 +286,17 @@ compiles fast (docs/00: "make compiler development feel like Python development"
     runtime build step (transparent JIT fallback).
   - **Walled-off concurrent cycle GC (`paal/gc/` + `paal/_rt/gc.cc`, docs/121):** Strictly C-extension only (zero
     CPython patches, zero hidden `libpython` symbols, never imported eagerly by `paal`).
+- **Post-docs/121 runtime, capability DAGs, lazy startup, & portable Vault (docs/122–137):**
+  - `paal/_rt` retired `arena.{cc,hh}` to `x/` (now 17 `.cc` + 16 `.hh`, `27.4k` L), keeping `helpers.cc` at **11
+    `RT_HELPER`** / **30** `get_helper_addrs` (`<= 30`), while `paal/llpy/` grew to **387** registered stubs + **206**
+    `@mir_inline` templates across 20 library modules.
+  - `paal` cold import & `install()` became lazy via PEP 810 `lazy` imports, static `EngineCapabilities`, and `97.2%`
+    AOT-generated dataclasses across 18 packages (`47.3 ms`, `11` modules vs `1,102.5 ms` / `511` modules, `docs/123`),
+    with `paal.utils.dataclasses` adding compact $O(1)$ reprs (`repr_fn='or_none'|'short'`, `docs/122`), infix `|` +
+    mypy plugin (`docs/123`), and `dc.Packed` (`docs/127`).
+  - `paal/hir` decomposed its god-contexts into Guice-ready downward-only `Abstract` capability DAGs (`docs/133`), and
+    `paal/hir/vault` evolved into a 3-layer v11 `.pvpack` LSM store supporting portable wheel-bundled baseline compiler
+    packs (`paal/hir/vault/bundle.py`, `docs/126`, `135`, `136`).
 
 ### 2.7 What "correct" means here
 
@@ -309,6 +355,13 @@ A checklist to verify every plan against. Each has a concrete reason above or in
 | **Acyclic compiler DAGs & 4 KB self-accel cap**: downward-only shared context objects (`_LowerContext`, `LiftContext`, `PeaContext`) with zero `dispose()` cycle-breaking hacks (verified with GC disabled in `test_lifetime.py`); keep hot compiler passes below `DEFAULT_SELF_MAX_BYTECODE = 4096` | docs/113, 116–117, 120 |
 | **Sanitizers & `# cpy:` discipline**: keep `paal/llpy/lib/*.py` annotated with `# cpy:` (`test_llpy_lib_cpy_annotations`), never pass `obj + off` to `mutex_trylock`/`mutex_unlock`, keep `RT_HELPER`/`get_helper_addrs <= 30`, and run TSan/ASan from isolated `.venv-{tsan,asan}` + `/tmp/paal-{tsan,asan}-run` overlays | docs/107, 108, 110 |
 | **Code reclamation & sync debug modes**: Stage 2 background reaping (`reclaim_code=False`) and Stage 3 eviction (`max_code_bytes=0`) stay OFF by default (`CodeReclaimConfig`), and `CodeReclaimConfig` is mutually exclusive with `DebugConfig(sync=True)` | docs/118, 120 |
+| **Zero `ST_HEAD_ADDR` & default `memory_model='strict'`**: `ST_HEAD_ADDR` is deleted permanently; cross-object linearizability is enforced by default (`OpTraits.HEAP_FREE` allowlist; `'relaxed'` opt-in); `strict`-sound loop hoisting uses non-blocking `ObjectLock` (`ob_mutex` try-lock + `managed_dict == NULL`) | docs/127, 130, 134 |
+| **Detaching locks, FT 3.15t invariants, & Clang UBSan**: `rt_lock` is a detaching `PyMutex` (never hold non-detaching locks across `Py_BEGIN_CRITICAL_SECTION`/`Py_CLEAR`/STW); wrap `co_tlbc` reads in `Py_BEGIN_CRITICAL_SECTION(co)`; defer exact `PySet_Type` in `paal/gc` (PEP 649 unlocked `SET_ADD`); annotate C++->JIT & type-erased indirect calls with `_Py_NO_SANITIZE_FUNCTION`; never pass `nullptr` to `memcpy`/`memcmp` even for `len == 0` | docs/127, 128-ubsan |
+| **Architecture obliviousness above QBE & `cpu_caps`**: Zero `amd64`/`arm64` conditionals in `paal/hir`, `paal/rote`, or `paal/mir`; thread opaque 64-bit `cpu_caps` through `Target` into QBE/Vault only (`baseline_cpu_caps`: ARMv8.0 on `linux/arm64`, LSE on `darwin/arm64`, `0` on `amd64`) | docs/134, 135 |
+| **Self-accel-first compiler representation**: Keep `paal/qbe` hot loops on unboxed `array.array` / `SparseBitIntSet` (boxed `PyInt`/`set[int]` regressed Tier-2 self-accel +48%); benchmark compiler changes both plain and self-accelerated, and honor `tls_self_no_enqueue` / preloaded-compiler queue discipline (`adaptive_self=False` default) | docs/134, 136, 137 |
+| **HIR capability DAGs, lazy startup, & iterative QBE**: Keep lifting/lowering/PEA collaborators downward-only over narrow `Abstract` capabilities (136 GC-disabled weakrefs, zero `dispose()` hacks); keep `import paal`/`install()` lazy (`paal.autoload` skips subinterpreters); keep QBE passes iterative under `recursionlimit=1000` | docs/123, 128-ext, 133 |
+| **Vault portability, provenance, & non-interference**: Track `ScalarConst` provenance before address matching; record & validate all class-level MRO assumptions (`ClassAttrCheck`); use raw `os.open`/`os.read`/`os.write` (never `builtins.open`) on background Vault paths; snapshot live dicts/mappingproxies (`dict.copy()`) and use atomic `.get(..., _MISSING)` | docs/126, 127, 135, 136 |
+| **Cleanroom external fuzzing & compact IR reprs**: External GPL fuzzers (`fusil`, `lafleur`) stay strictly black-box outside the repo; IR/graph/container dataclasses use `repr_fn='short'`/`'or_none'` so `repr()` stays $O(1)$ and never invokes user `__repr__` | docs/122, 128-ext |
 
 
 ## 4. Other systems, briefly
@@ -685,6 +738,163 @@ ahead of `baseline` (78).
 | `paal/tests` | shared end-to-end JIT suite + coverage-guided differential JIT fuzzer (`paal/tests/fuzz/`) | 29,260 |
 | `x/` | measuring, profiling, `asmbench`, `selfcompile`, and `qemu-aarch64` (`x/a64/`) tooling | — |
 
+### 5.19 Stress hardening, QBE/asm overhaul, narrow `big_ints`, LSM Vault, and UBSan (docs 122–128)
+
+- **Compact dataclass reprs (docs/122):** Extended `paal.utils.dataclasses` with `repr_fn='or_none'` (inlined) and
+  `'short'` (`short_repr`), applied across 61 core IR/compiler/runtime modules (plus bounded `Cls<len=N>` on
+  `utils/collections`) and migrated high-impact `NamedTuple`s to frozen slotted dataclasses, eliminating multi-MB DAG
+  repr blowups and arbitrary user `__repr__` calls.
+- **10-hour stress, soak, fuzz, sanitizer, & benchmark session (docs/123):** Exercised full pytest, 111-module soaks,
+  `1.35M` malformed bytecodes, `1.1M` fuzz deopts, 3-layer TSan, 4-layer ASan, and `qemu-aarch64` (`826+` passed, `0`
+  ARM64 bugs), landing 23 fixes: sound cycle-aware memoization in QBE `copy.py:_dwl` (`12.6M -> 744` calls), hookless
+  eager swap on attach + `wait_jit_idle()` flush (`richards` `4.04x` faster, real leaves `13x -> 2.6x`), `sympy`
+  compile fixes 4A–4C (per-candidate `_single_tmp_live` `7.09x`, lean `first_tier_passes()`, `DEFAULT_MAX_BYTECODE_BYTES
+  = 12288`, Smith's-rule queue priority, size-scaled thresholds, large-code storm dampening), `paal/_rt/gc.cc`
+  single-STW `abandoned_os_list` walking + `AbandonedPolicy` (deleting unsafe cross-STW `Py_INCREF` in
+  `abandoned_sweep_visit_cb`), 4-layer startup speedup (`import paal; paal.install()` `1,102.5 -> 47.3 ms` / `511 ->
+  11` mods, `97.2%` AOT dataclasses, infix `|` + mypy plugin, lazy `install()`, `python_startup` `958 -> 53.9 ms`),
+  `richards_super` `96 KB` frameless cap, `raytrace` periodic `BackEdge` storm exclusion, `safe_base_code_unit()`
+  fixing malformed-bytecode `SIGSEGV`s, PEA critical-edge/`Resumed`/`dom_sig` fixes, `BackEdge(observed=True)` stack
+  preservation, and free-threaded Vault dict-iteration snapshots.
+- **QBE & `asm` correctness, codegen, and compile speed (docs/124):** Fixed in-memory linker data-section relocations,
+  modulo-$2^{64}$ alias offsets, reassociated 32-bit immediates, 32-bit `jnz` GVN width, double-rounded `i64->f32`,
+  `rv64` shifts/spills, memory-cycle parallel moves, ARM64 `x30` leaf frames, external symbol offsets, C aggregate ABI
+  across `amd64`/`arm64`/`rv64`, and guard-page-safe `load_aggregate()`. Added direct compare-branch fusion and
+  guarded-update flag reuse (`-6.8%` `amd64` / `-5.9%` `arm64` opt bytes; `-1.5%` to `-3.1%` 64B cache lines on core 4
+  `real`), and sped up QBE compilation **`-21.8%` `amd64` / `-26.2%` `arm64`** (`54,000` QBE fuzzer + `12,280` C-interop
+  ABI checks).
+- **Narrow `big_ints`, `ClassMethodDescriptorType`, & parallel loop unpacks (docs/125):** Added `IntMask` +
+  `ll_int_and_u59` + `infer_profile_big_ints` (breaking bitwise contagion from a single wide shift), recognized
+  `ClassMethodDescriptorType` (`int.from_bytes` -> `BytesSliceToInt`), added loop symbolic scanning for parallel
+  tuple-unpack rotations (`STORE_FAST_STORE_FAST`), gated Tier-1 `str.join` guards, and fixed inline `range(...)` comp
+  virtualization — cutting unmodified `x/sha256.py` (160 KB) **`4.49x`** (`279.5 -> 62.2 ms`, `0.158x` / **`6.32x`**
+  vs ceval, `0` deopts).
+- **HIR Vault LSM `.pvpack` & `__pycache__/__paal__` (docs/126):** Replaced 1-file-per-function caches with immutable
+  self-indexed `zstd` `.pvpack` v10 LSM packfiles routed to `<root_pkg>/__pycache__/__paal__/10/` (CPython `.pyc`
+  semantics), lock-free `os.pread` readers, non-blocking `flock` compaction with live `.py`/`.pyc` dead-code GC, fast
+  `scandir`/stamped epochs (`4.7x–74.5x`), `VaultConfig` / `python -m paal --vault`, and `python -m paal.hir.vault
+  {info,compact,clean}` CLI.
+- **20-hour stress session, cleanroom fuzzer upgrade, & `ST_HEAD_ADDR` deletion (docs/127):** Upgraded
+  `paal/tests/fuzz/` with 16 targeted AST transforms (`asttransforms.py`), adaptive decaying-score mutations, PAAL
+  introspection scoring, multi-factor corpus scheduling, long-lived session fuzzing (`session.py`), and `dc.Packed` /
+  `ByteArrayNew` / `BytesNew` profiles. Ran `14.9M+` malformed bytecodes, `2.7M+` deopts, and `1,600+` soak
+  module-runs (incl. quintuple combo & full 111-module 2 MiB code-reclaim soaks), fixing 15 real bugs: Vault
+  `ClassAttrCheck` cross-process MRO validation, `AnalyzeIntRanges` spliced `Resumed` `dead_edges` silent wrong-code,
+  `paal/_rt/gc.cc` deferring exact `PySet_Type` (PEP 649 unlocked `SET_ADD` UAF), detaching `PyMutex rt_lock` fixing
+  STW deadlocks, `py_get_bytecode_copies` `co_tlbc` locking, `rote` atomic `tp_version_tag`, `SWAP 0`/`COPY 0` negative
+  stack slots, raw `os.open` in Vault (avoiding mocked `builtins.open`), multi-worker Vault scratch-leak & dict-TOCTOU
+  fixes, float-freelist release hints (`-9%` `nbody`), and **complete removal of `ST_HEAD_ADDR`** (also retired
+  `paal/_rt/arena.{cc,hh}` to `x/` in `fd1b7aba`).
+- **External black-box fuzzing & folded UBSan support (docs/128-ext, 128-ubsan):** Black-box `fusil` (445 sessions) &
+  `lafleur` (833 mutations / 175 corpus scripts) caught QBE `RecursionError` under `recursionlimit=1000` (converted
+  `cfg`, `gcm`, `copy`, `load` to iterative), Tier-1 & `read_only` Vault stub reuse gaps, `StormReviewer` local-class
+  churn (`max_opt_compiles=12` + same-local sibling cascade), and `paal.autoload` subinterpreter noise; added cleanroom
+  `deep_cfg_ssa`/`local_class_storm`/`hostile_protocols` profiles and aggressive GC/monitoring chaos. Separately folded
+  Clang 18 UBSan (`-fsanitize=undefined -DPAAL_UBSAN=1`, `_Py_NO_SANITIZE_FUNCTION` on C++->JIT & type-erased indirect
+  calls) into the ASan+UBSan+assertions build, catching and fixing a real `len==0` NULL `memcpy` UB in `codememory.cc`.
+
+### 5.20 User-app profiling, audit & `memory_model='strict'`, S1–S6 & M1–M6 waves, and HIR capability DAGs (docs 129–133)
+
+- **User-app profiling & initial high-ROI wins (docs/129):** Native SIGPROF (`ipsampler.so`), 64B cache-line, `[FL]`,
+  PEA, and `ll_close_sr_if_nofin` audits across 18 `real` & 99 `pyperformance` apps traced the `docs/114` slowdown to
+  92–100% rejection of uniquely-owned containers into `rt::hir_deopt_vm`. Landed Win #1 (`ll_close_unique_if_nofin`,
+  slashing `deopt_vm` 73–87%, `genshi_text` `-39%`, `fannkuch` `-21%`, `json_stream` `-11%` insns), Win #2 (split-table
+  managed-dict stores + spliced-callee reprofile wakeups, `sql_render` deopts `21,443 -> 0`), and Win #3 (inlining
+  hookless-hot monitoring checks `-390` cache lines on `http_ping` + `GuardUnshadowed` elision), and laid out the
+  S1–S6 / M1–M6 roadmap.
+- **Audit fixes, zero-day catches, fuzzer oracles, & `memory_model='strict'` (docs/130):** Expanded `paal/tests/fuzz/`
+  with compositional synthetic profiles (`synthgen.py`), whole-module refcount/pass-bisection/`--depth-sweep` oracles,
+  and an isolated `_testcapi.set_nomemory` OOM harness (`oom.py`). Fixed all 12 confirmed audit bugs (`HIR-B1..B5`,
+  `RT-B1..B9`) plus 2 zero-days (PEA nested `VirtualTuple` UAF, spliced `VirtualEmptyDict` detached materialization),
+  and resolved `HIR-B1c` via configurable `memory_model: Literal['strict', 'relaxed'] = 'strict'` (`OpTraits.HEAP_FREE`
+  allowlist, Vault variant isolation).
+- **Roadmap S1–S5 (docs/131):** S1 widened `[FL]` allowlist (`LoadStack`, `TO_BOOL`, `CallBuiltin`, `Generic:LOAD_ATTR`)
+  + `__contains__` splicing; S2 folded PEA `BuildTuple@Contains` + added inline-values (`__dict__`) `VirtualRecord` in
+  `deopt_vm.cc`/Vault; S4 extended `ll_close_unique_if_nofin` (deferred-RC, no-cb weakrefs, iterators, subclasses,
+  unique managed dicts, cap 32); S3 sped up `call_ex`/`call_kw_py`/`call_map_ctor` + `ll_load_method_cached`; S5
+  tightened `COMPACT_MAX_{BLOCKS,OPS}` and gated straight-line `__init__` `StoreField` expansion — cutting `real` code
+  size **`-6.0%`**, `http_ping` **`-7.8%`** (`-446` lines), `btreemap` **`-10.0%`**, `goyaml` `-4.5%`, `game:ray_nt`
+  **`-34.1%`**, and fixing 3 unmasked PEA bugs (`pre_init_vids`, `_detect_new_rebound_local`, exact-frame `Box*`).
+- **Roadmap S6 & M1–M6 (docs/132):** S6 added lock-free `_co_instrumentation_version` monitoring (`hookless` 7-app
+  **`-13.5%`**, `sql_render` `-47.5%`, `abc_checks` `-76.6%`); M1 added QSBR lock-free `UnpackList` + loop/block
+  `ArrayBuf('list')` locking (`nbody` **`-31.5%`** under `strict`); M2 accelerated generators/coroutines + hookless
+  `gen_resume` tier-up (`await_chain` `-67.1%` hookless to `0.35x`, `json_stream` hookless `-11.6%`); M3 widened PEA
+  across spliced constructors & `Resumed` cuts; M4 added zero-overhead caught control-flow exceptions (`cbor` `-8.2%`,
+  `try_except` `-14.1%`); M5 polished `arm64` (`fl_state` 64-bit packing, relaxed probes, `Arm64MemReg`, 32-bit
+  `stp`/`ldp`/`ldpsw`, `madd`/`msub`); M6 added acyclic tuple GC untracking, per-thread freelists, direct unique
+  `_Py_Dealloc`, and lazy scratch-safe encoder tables (`jq` `-10.0%` hookless, `deltablue` `-7.8%` GC objs). 111-module
+  soaks and Clang 18 ASan+UBSan+assertions caught and fixed `PopExcept` `EXTENDED_ARG` resume, `_Py_Instrument` sync on
+  mid-function deopt, and `VirtualBoundMethod` double-close.
+- **HIR capability decomposition & Vault config records (docs/133):** Deleted 4 god-context/interface files (`5,760 L`:
+  `pea/context.py`, `lowering/context.py`, `lifting/lifter/context.py`, `lifting/rules.py`), replacing them with narrow
+  downward-only `Abstract` capability DAGs (`paal/hir/lifting/capabilities/`, 10 lowering capabilities, 4 PEA
+  capabilities), `LowerHooks` composition (deleting `RelocatingLowerer` subclassing), `LiftScopeStack.enter_callee` +
+  `GraphMark` (deleting 17-field `LifterSnapshot`), and frozen config records (`Lowerer` `24->8`, `Lifter` `26->6`,
+  `lift` `24->4`, `VaultRouter` `14->1`), expanding GC-disabled weakref proofs from `47 -> 136`.
+
+### 5.21 `pyperformance` waves 1–3, portable wheel Vault + `cpu_caps`, pre-settling, and compiler costs (docs 134–137)
+
+- **`pyperformance` profiling & Waves 1–3 (docs/134):** Added `x/ipsampler.c` + `x/pyperfprof.py` across 118
+  sub-benchmarks (`0.676x` base / `0.661x` 180s settled) and landed three waves:
+  - *Wave 1 (`Exp 1–7c`, 119-bench `0.676x -> 0.658x` / `0.648x` settled):* `__slots__` class-value planning, frameless
+    soft-vs-hard deopt (`ptr(1)` vs `NULL`), `<genexpr>` `take_hints`/`BoolOf`/list-contains, hot-block refcount
+    counting + `COMPACT_MAX_{BLOCKS,OPS}=160/400`, 2-digit `id()` dict keys + `log2 < 32` dicts + 3-probe sets +
+    small-int `ll_contains_list_int`, `identity_ctor` + `Item` pure leaf + 3.15 constant slice, frameless `len`/non-ABC
+    `IsSubclass`, and fixing false `observed=True` poisoning (`ForIter` `site_leaves` + split-dict iter + handler-only
+    `Release(check_frame=False)`) & inner-loop `_MAX_NUMBER_LOCALS` priority (`btree` `0.63x`, `sympy_str` `0.68x`,
+    `regex_compile` `0.73x`, `scimark_fft` `0.78x`, `hexiom` `0.80x`, `comprehensions` `0.81x`).
+  - *Wave 2:* `L4p1` `sys.monitoring` hook bypass (`coverage` `-48%` deopts), `M3` live-updated mutable-global cells
+    (`wn.live_refs` / `GlobalCell::ref`), `M1+M7b` `ObjectLock` + range-index `VirtualTuple` box elision (**`scimark_sor`
+    `7.11 ms -> 500 us` = `0.0035x` under `strict`, `14.2x` faster!**), `M2` ARMv8.1 LSE `casalb` strictly inside
+    `paal/{asm,qbe}/arm64/`, and `L3` self-accel-first QBE `sink_cold_spills`/`_reuse_slots_wide`/`_seed_copy_hints`
+    (`-8.2%` Tier-2 self-accel).
+  - *Wave 3 (`-15.7%` cumulative across 42-bench set `0.475x -> 0.409x`):* `M5` `frozenset`/set ops (`meteor_contest`
+    `-18.4%` to `0.81x`), `M4` polymorphic `ATTR_CLASS` + overflowed dicts (`sqlglot_v2_optimize` `0.91x`, `btree`
+    `0.40x`), `M6` `tuple`/`set`/`list`/`min`/`max` `<genexpr>` fusion (`nqueens` `-17.4%` to `0.81x`), `L1-Part B`
+    cross-call unboxed `f64` & multi-return (`MULTI_TUPLE`/`MULTI_RECORD`) `[UB]` ABI (`L1-Part A` excluded), plus
+    fixing a pre-existing `ll_set_and_len` TSan mutex paren bug.
+- **Portable wheel-bundled Vault, `cpu_caps`, & 3-layer storage (docs/135):** Bumped Vault to `CACHE_FORMAT_VERSION =
+  11` with first-class 64-bit `cpu_caps` (`paal/targets.py`: `baseline_cpu_caps`, `CPU_CAP_ARM64_LSE`, mixed-caps
+  compaction, highest-caps ranking), relocatable `bool_ref` (removing `bool_delta`), canonical human-readable
+  `epoch_manifest()` (`mtime`-immune stamped wheels, `sys.version`-banner-independent), 3-layer Vault routing (`Layer 1`
+  read-only bundled + `Layer 2` `__pycache__/__paal__/11/` + `Layer 3` opt-in `shared_cache_dir`), `qualname`-filtered
+  boot preload, and programmatic hot-set discovery & wheel bundling (`paal/hir/vault/bundle.py`, `make bundle-vault`,
+  `make package`, `docker/wheel/Dockerfile`).
+- **Self-accel prepack settling & Vault-loading-Vault (docs/136):** Added `ScalarConst` provenance through MIR/Vault
+  (recovering `rega` and 29 mapped-immediate artifacts, lifting bundled share `64.55% -> 87.46%` -> `90.8%` with 95%
+  call-count tail), two-pass pre-settling (`Wave A`/`B` + cumulative deopts), fixed despecialized root `CallKnown`
+  frameless trap (`28,745 -> 0` deopts in `dom`), trained read-side Vault loading against two-layer stores (`8,461 -> 5`
+  startup deopts), enforced `tls_self_no_enqueue` preloaded-compiler queue discipline (`adaptive_self=False` default,
+  `0` late compiles after user idle), optimized `_Rega._seed`, `SparseBitIntSet._ior_sub_merge`, `_from_tree`, `_mask`,
+  and 512-slot minimum portable subtype tables -> **`3.57x` QBE / `3.40x` stdlib compile CPU** (`2.46x / 2.55x` wall
+  incl. install) in a `6.43 MiB` pack (`441` artifacts).
+- **Compiler CPU, post-deopt-VM cold code, & QBE analyses (docs/137 + `6072c580..7dcb54bb`):** Measured 21.7x block /
+  14.7x op expansion across HIR->MIR->CPY->QBE (`48.8%` QBE passes on preloaded stdlib, `43.8%` cold text led by
+  release slow paths `28.1%` and `CheckBreaker` `17.0%`), cross-function `ins_memo` (`-29.3%` emit+finish), dead-only
+  `mem.promote` & `231/480` unchanged `fill_cfg` calls, and designed explicit QBE `Analyses`, lazy entry allocs, direct
+  MIR `Phi`s, fused release slow paths (`-5.1%` text), and observed-register sparse coldmap trampolines (`-1.9%` text)
+  — followed immediately by commits `6072c580..7dcb54bb` landing `paal/qbe/analyses.py`, direct phis & lazy allocs,
+  fused release slow paths, sparse coldmap reg saving, `ScalarConst` expansion, and `x/bench/apps/` (Django/FastAPI).
+
+### 5.22 The tree today (as of docs/137)
+
+| package | what it is | lines (tests) |
+| --- | --- | --- |
+| `paal/_rt` | modular C++20 runtime (17 `.cc`, 16 `.hh`; `arena` retired to `x/`): hooks, calls, `CodeMemory` pools, `reclaim`, `PaalStructMeta`, `deopt_vm` (inline-values), `gc` (single-STW `abandoned_os_list`), `words`, detaching `PyMutex rt_lock`, live global cells, `_co_instrumentation_version`, 11 `RT_HELPER`s (30 `get_helper_addrs` total) | 27,448 |
+| `paal/pyops`, `paal/opinfo` | CPython 3.15.3t bytecode DSL extracted; opcode recipes over values | 9,174; 9,226 (397) |
+| `paal/bytecode`, `paal/sites` | decoding (malformed oparg validation), `codeattrs`, `monitoring`, exception tables, shared site planners (`ClassMethodDescriptorType`) | 741 (318); 1,682 |
+| `paal/cpy` | CPython 3.15t object protocol as MIR macros (`framesink.py`, refcounts, stackrefs) | 4,866 (1,063) |
+| `paal/mir` | target-independent MIR builder (`ScalarConst`, direct `Phi`), peepholes, TSan/ASan passes, `cpu_caps` QBE driver | 6,217 (1,548) |
+| `paal/qbe`, `paal/asm` | iterative pure-Python QBE SSA backend (`analyses.py`, `O.coldmap` sparse trampolines, ARMv8.1 LSE `casalb`, M5 `arm64`, aggregate ABI) & fast `amd64`/`arm64`/`rv64` assembler | 42,069 (7,569); 20,216 (2,787) |
+| **`paal/llpy`** | pure-Python AST->MIR compiler (20 lib modules, `# cpy:` audited), **387** native stubs + **206** `@mir_inline` templates | 26,396 (1,657) |
+| **`paal/hir`** | **default optimizing JIT engine** (280 non-test files, incl. `vault` 31,721 L & `matching` 10,348 L): `Abstract` capability DAGs (136 GC-disabled weakrefs), **204** ops, 26 AOT matchers, 15-pass opt / 4-pass Tier-1 pipelines, `memory_model='strict'` + `ObjectLock`, widened `[FL]`/`[UB]` (float + multi-return), CFG-wide PEA, v11 3-layer `.pvpack` Vault + `bundle.py` | 179,509 (57,062) |
+| `paal/rote` | independent template-style baseline engine (0 imports of `paal/hir`, TSan-clean `tp_version_tag`) | 6,639 (3,764) |
+| `paal/viz` | opt-in JIT trace recorder & zero-dep static HTML inspector (`viz.{html,css,mjs}`) | 2,468 (262) |
+| `paal/gc` | strictly walled-off concurrent cycle collector (`paal/_rt/gc.cc`; `abandoned_os_list` + `AbandonedPolicy`, exact `set` deferred) | 1,325 (1,383) |
+| `paal/tools`, `paal/utils` | `bench`/`bench_real`/`bench_pyperf`/`soak`; `pygen`, AOT `dataclasses` (18 packages, compact reprs, infix `|` + mypy plugin, `inline`/`Soa`/`Packed`), `collections`, 3.15t `reflect`/`inject`/`marshal` | 14,245 (2,003); 49,546 (17,588) |
+| `paal/tests` | shared end-to-end JIT suite + expanded adaptive/session/OOM differential JIT fuzzer (`paal/tests/fuzz/`) | 39,258 |
+| `x/` | measuring, `ipsampler.c`, `pyperfprof.py`, `bench/apps/` (Django/FastAPI), `asmbench`, `selfcompile`, `qemu-aarch64` (`x/a64/`) | — |
+
 
 ## 6. Where it stands and where it is going
 
@@ -737,6 +947,25 @@ now substantially implemented:
     `operand_types`, `receivers`), non-GC C++ `ProfileStore`/`RawWords`, acyclic downward-only DAGs (`LiftContext`,
     `_LowerContext`, `PeaContext`; 0 functions `>= 8 KB`, zero `dispose()` cycle hacks), `InstallConfig` /
     `CodeReclaimConfig` / `DebugConfig(sync=True)`, and opt-in `self_accel=True`.
+- **Post-docs/121 additions to `paal/hir` (docs/122–137):**
+  - **Capability DAGs & Hygiene:** Decomposed all god-contexts into narrow downward-only `Abstract` capabilities
+    (`lifting/capabilities/`, 10 lowering capabilities, 4 PEA capabilities), `LowerHooks` composition,
+    `LiftScopeStack.enter_callee` + `GraphMark`, and frozen config records (`136` GC-disabled weakref proofs, `204` IR
+    ops, lean 4-pass `first_tier_passes()`, `DEFAULT_MAX_BYTECODE_BYTES = 12288`, `StormPolicy.max_opt_compiles = 12`
+    + local-class sibling cascade).
+  - **Soundness & Execution Wins:** Default `memory_model='strict'` (`OpTraits.HEAP_FREE`) with `ObjectLock` loop
+    hoisting + `VirtualTuple` range-index box elision, QSBR `UnpackList` + loop-hoisted `ArrayBuf('list')` locking,
+    widened `[FL]` allowlist (`96 KB` cap, soft-vs-hard deopt), `[UB]` unboxed `f64` & `MULTI_TUPLE`/`MULTI_RECORD`
+    returns (`L1-Part B`), inline-values `VirtualRecord` in `deopt_vm` + `BuildTuple@Contains` + wider PEA across
+    spliced constructors/`Resumed` cuts, zero-overhead caught exceptions, lock-free `_co_instrumentation_version`
+    monitoring, native hookless generators, live mutable-global cells, expanded `<genexpr>` fusion (`tuple`/`set`/
+    `list`/`min`/`max`), `IntMask` narrow `big_ints`, and `ClassMethodDescriptorType` planning.
+  - **Portable 3-Layer LSM Vault (`paal/hir/vault/`, v11):** `.pvpack` `zstd` LSM packfiles routed to
+    `<root_pkg>/__pycache__/__paal__/11/` with non-blocking `flock` compaction & live `.py`/`.pyc` GC, 3-layer storage
+    (wheel-bundled R/O + local `__pycache__` + opt-in `shared_cache_dir`), first-class `cpu_caps` (ARMv8.1 LSE
+    `casalb`), `ScalarConst` provenance, relocatable `bool_ref`, `ClassAttrCheck` MRO validation, canonical
+    `epoch_manifest()`, and `bundle.py` hot-set discovery + two-pass pre-settling (`adaptive_self=False` default when
+    preloaded).
 
 ### 6.2 What hardware profiling showed is left (docs/97, 99)
 
@@ -786,6 +1015,18 @@ touching any 3.15 upgrade phase.~~ This has been completed and the current cpyth
   parked.
 - **`astvm` default exclusion (`docs/112`):** Excluded from default `bench_real` sweep (~19 min QBE compile time on
   13 KB AST dispatchers); still runnable directly via `bench real astvm`.
+- **Portable Vault & `self_accel` defaults (`docs/126`, `135`, `136`):** Both `vault=None` and `self_accel=False` stay
+  opt-in by default (`adaptive_self=False` when `preload_self=True` loads bundled compiler code); enabling bundled Vault
+  + self-accel by default is the owner's call.
+- **`L1-Part A` escaping unboxed fields / in-place unique float overwrite (`docs/134`):** `L1-Part B` (return-value
+  scalar replacement) landed; escaping object layout changes and unique-float in-place mutation remain parked under the
+  heap-neutral policy pending owner decision.
+- **Cross-OS / cross-arch wheel bundling (`docs/135` §7.1):** Native CI runners vs fail-closed same-OS layout-hash
+  check vs `TargetLayouts` injection (currently built natively per target platform).
+- **`self_accel` under `_testcapi.set_nomemory()` (`docs/127`) & `coverage` L4 Part 2 (`docs/134`):** Self-compiled
+  compiler code hitting injected OOM during boxing triggers PAAL's fatal OOM guard rather than Python `MemoryError`;
+  `coverage` Part 1 hook bypass landed while full JIT-speed inline `LINE`/`BRANCH` monitoring (L4 Part 2) remains
+  unbuilt.
 
 ### 6.5 Current frontiers (post-docs/121)
 
@@ -807,6 +1048,20 @@ touching any 3.15 upgrade phase.~~ This has been completed and the current cpyth
    `sys.monitoring`/`observed` (`coverage` regression), gate 48–128 KB secondary frameless builds on runtime call
    hotness (`richards`/`raytrace`), fuse `<genexpr>` into `any`/`all`/`''.join`/`tuple`, and attack `deltablue` /
    `crypto_pyaes` / `astvm` QBE compile time.
+6. **Compiler throughput & post-deopt-VM cold code (`docs/137`):** Complete and validate the post-`137` QBE `Analyses`,
+   lazy allocs, direct MIR `Phi`s, fused release slow paths, and observed-register sparse coldmap trampolines; then
+   evaluate preserve-most private calling conventions for hot returning helpers, compact `CheckBreaker`/exception-pad
+   descriptors, batch-owned cross-function `ins_memo`, wider SSA producer promises, and native MIR->QBE pass timing
+   decoupled from `Builder` record reading.
+7. **Producer-consumer generator pipeline fusion & pooled coroutines (`docs/134` L2):** Generalize `<genexpr>` fusion
+   to `for x in gen(args):` producer-consumer chains (`genshi_xml`/`genshi_text`/`sqlglot_v2`) and defer coroutine GC
+   tracking until first suspension (`async_tree_*`, `fastapi_http`).
+8. **Remaining `pyperformance` & real-app hot spots (`docs/127`, `134`):** Evaluate `L1-Part A` / binary-dunder `[UB]`
+   dispatch (`float`, `chaos`, `raytrace`), read-only list lock elision (`crypto_pyaes`), general Python `__new__`
+   splicing (`dc.Packed` `[FL]` on `bench_dc_next`), and realistic Django/FastAPI profiling (`x/bench/apps/`).
+9. **Real Apple Silicon (`arm64` M4) verification & portable wheel CI (`docs/132`, `134`, `135`):** Verify ARMv8.1 LSE
+   `casalb`, M5 codegen, `MAP_JIT`, and `darwin/arm64` bundled wheels on real M4 hardware alongside `paal/gc` Layers
+   4a/4b/3.
 
 
 ## 7. What was tried and dropped, and what it taught
@@ -885,6 +1140,32 @@ stop and re-read it.
 22. **Heap types in `llpy` `emit_inline(..., exact=...)` (docs/104).** Refused on the owner's ruling: heap types allow
     `__class__` mutation and can die; `exact` accepts only static `Py_TPFLAGS_IMMUTABLETYPE` types (excluding
     `ModuleType`).
+23. **Boxed Python `int` bitmasks & `set[int]` in QBE `spill`/`stack`/`rega` (docs/134, 137).** Sped up `base_parse`
+    `2.8x` under ceval, **but regressed Tier-2 self-accel by `+48%`** (`968.9 -> 1,430.5 ms`; `stack` `4.77x` slower,
+    `rega` `1.81x`). **Rule: keep hot compiler passes on unboxed `array.array` / `SparseBitIntSet` loops and always
+    benchmark both plain and self-accel.**
+24. **Degrading despecialized `LOAD_GLOBAL` to `ReadGlobal` (docs/134).** Regressed `go` `1.26x`, `chameleon` `1.20x`,
+    and `deltablue` `1.17x` from mutation deopt storms. **Rule: use live-updated mutable-global cells (`wn.live_refs` /
+    `GlobalCell::ref`), not invalidating `ReadGlobal`.**
+25. **Raising `_nl_scan_list` cap `32 -> 256` in `ll_close_unique_if_nofin` & lock-free QSBR `ll_dict_iter_step`
+    (docs/134).** The `256` cap regressed `genshi_xml` `1.39x` from $O(n)$ pre-scan overhead; lock-free QSBR dict
+    iteration segfaulted on multithreaded `dask` under concurrent resize. **Rule: cap `list` scans at `32` (raise only
+    `set`/`frozenset`) and keep `mutex_trylock` on shared dicts.**
+26. **Single-threaded `ST_HEAD_ADDR` fast paths & `paal/_rt/arena.{cc,hh}` (docs/127, `fd1b7aba`).** TSan caught live
+    `ST_HEAD_ADDR` races against `add_threadstate`; deleting it completely made `hirbench real` slightly *faster*
+    (`0.496x` direct, `0.537x` hookless). `arena.{cc,hh}` was moved to `x/` in favor of `PaalStructMeta` / `dc.Packed`.
+    **Rule: never reintroduce single-threaded global switches.**
+27. **`CHECK_BREAKER_DIRECT_LEAVE`, `ISINSTANCE_COMPACT_GATE`, & `super()` splice bonus in `richards_super`
+    (docs/123, 131).** `CHECK_BREAKER_DIRECT_LEAVE` regressed `goyaml` `+20.7%` (5 ms switch ticks caused storms);
+    `super()` splice bonus pushed `Task.runTask` past `max_blocks=128`, stripping `[FL]` and regressing `richards_super`
+    `1.55x`.
+28. **Predecessor worklist in QBE `live.py` & cross-STW `Py_INCREF` in `gc.cc:abandoned_sweep_visit_cb` (docs/123, 124,
+    137).** The liveness worklist lost `3.73 vs 3.49 s` on `arm64`; `abandoned_sweep_visit_cb` broke CPython's
+    `ensure_shared_on_resize` assertion on live C-local lists and was replaced with single-STW `abandoned_os_list`
+    walking + `AbandonedPolicy`.
+29. **Eager live self-compilation (`self_threshold=1000`) after `preload_self=True` (docs/135, 136).** Turned `hirbench`
+    cold-to-settled from `93.4 s` (`bundled_only`) into `172.1 s` (`bundled_sa`) and added `195` late compiles on CBOR.
+    **Rule: disable ordinary self-enqueue once compiler artifacts preload (`adaptive_self=False` default).**
 
 ### 7.2 Measuring
 
@@ -911,6 +1192,17 @@ stop and re-read it.
     `os.path.realpath(paal.__file__).startswith(worktree_root)`.
 11. **Check `.venv` vs `.venv-pgo` (`CONFIG_ARGS`) before quoting ratios.** This host keeps both plain `3.15.3t`
     (`.venv`) and PGO+LTO `3.15.3t-pgo-lto` (`.venv-pgo`); always verify `CONFIG_ARGS` and state the exact build.
+12. **Big-app settle caps vs steady-state throughput (docs/123, 127, 134).** Default 60 s `bench_pyperf` settle caps
+    under `-j 6/-j 8` leave large apps (`regex_compile`, `docutils`, `sphinx`, `sqlglot_v2`, `sympy`, `dask`) in
+    `still_compiling`; verify big apps with `--settle-timeout 180` or `-j 1`, and use `x/pyperfprof.py` (`x/ipsampler.c`)
+    for real 2000 Hz SIGPROF attribution.
+13. **Separate user-idle vs full-idle, and prepack selection vs runtime installs (docs/136, 137).** A user-only queue
+    barrier hides queued self-compiles; track `captured_share`, `bundled_share`, `last_preload`, and `deopt_sites`
+    separately, and use paired/same-process controls on noisy VMs.
+14. **Decouple `Builder` record reading from MIR->QBE pass timing & never execute saved IL fixtures (docs/136, 137).**
+    `bench_qbe` times IL record construction (`11.5%` preloaded CPU on the 5 cases) whereas production compiles call
+    `build_qbe_fn` directly, and the 5 legacy `jitcases` have zero `ColdMap` sites. Saved IL embeds process-local call
+    addresses and must only be compiled, never executed.
 
 ### 7.3 Soundness: bug classes that recur
 
@@ -999,6 +1291,47 @@ stop and re-read it.
       (`QSBR_OFFLINE`) whenever idle.
     - Apply the heap-edge rule for `list`/`set` (`LIST_APPEND`/`SET_ADD` mutate unlocked while stack-only); disable
       per-thread `unique_id` on reclaimed heap types, code objects, and dicts inside STW before `tp_clear`/`Py_DECREF`.
+14. **Free-threaded locking, monitoring, & PEP 649 traps (docs/127, 130, 132, 134):**
+    - `rt_lock` must be a detaching `PyMutex` (holding non-detaching `PyThread_type_lock` across
+      `PyUnstable_Code_SetExtra` / `Py_CLEAR` deadlocks with `_PyEval_StopTheWorld`).
+    - CPython 3.15t PEP 649 publishes `__conditional_annotations__` as a module exact `PySet_Type` mutated by unlocked
+      `SET_ADD` (`set_table_resize` frees `oldtable` via `PyMem_Free` without QSBR) -> defer exact `PySet_Type` to STW
+      #2 in `paal/gc`.
+    - Mid-function deopt into `_PyEval_EvalFrameDefault(..., throwflag=0)` bypasses `RESUME`'s `_MAYBE_INSTRUMENT` ->
+      check `_co_instrumentation_version` and call `_Py_Instrument` in `frame_ensure_thread_bytecode` and `yield from`
+      parent resumes.
+    - `py_get_bytecode_copies` must hold `Py_BEGIN_CRITICAL_SECTION(co)` (`create_tlbc_lock_held` publishes
+      `tlbc->entries[idx]` non-atomically); `ll_set_and_len` mutex check must parenthesize `(sa_tp == SET_TYPE_ADDR and
+      not ...)`; `_sre` (`re.Pattern.{match,search,fullmatch}`) polls `PyErr_CheckSignals()` every 4096 steps so it
+      must never be in `PURE_C_SPECS`.
+15. **HIR pass, PEA, & lowering soundness traps (docs/123, 127, 130–132, 134):**
+    - `AnalyzeIntRanges` (and `FoldConstants`) must exempt active `CalleeFrame.resumed` blocks (`callee.chain()`) from
+      `dead_edges`, or spliced deopt returns get folded away.
+    - PEA: isolate critical-edge materializations (`edge_out_state`), escape surviving operands of folded
+      `DictLookupTuple2`/`Tuple2Eq`, cascade non-dominating `MatRequest`s on aborted `ResumedCut`, abort virtual args
+      exposed across non-cut `Resumed`, include `vid` in `_dom_vr_cache`'s `dom_sig`, couple nested `slot.vid` on
+      un-duped captures, track `pre_init_vids` for `init_rewind_clean`, enforce `rel_blks`/`vid_mats` mutual exclusion
+      + `has_irred_back` pruning, and keep exact-frame `Box*` alive in `commitliveness.py`.
+    - `BackEdge(observed=True)` must call `ctx.forget(keep_stack=True)`; `PopExcept.next_offset` must use
+      `then.resume_offset` (not skipping `EXTENDED_ARG`); `VirtualBoundMethod` cleanup must exclude `state.drops`
+      (`drop_ids`); `LoadStack` is not unconditionally non-null; `HoistInvariants` `entry_facts` must verify
+      `_paths_clobber_free` across side arms; `OptimizeRefcounts` must never treat `borrowed` srcs as owned kills;
+      `ll_getattr_site_frameless` must separate transient (`ptr(1)`) soft deopts from hard (`NULL`) misses.
+16. **Vault & free-threaded relocation traps (docs/123, 127, 135, 136):**
+    - Record and validate all class-level MRO assumptions (`ClassAttrCheck`) across processes; preserve `ScalarConst`
+      provenance before matching mapped addresses; exclude `>= 64 GiB` anonymous ASan/TSan shadow mappings in
+      `/proc/self/maps`; use raw `os.open`/`os.read`/`os.write` (never `builtins.open`) on background Vault paths;
+      snapshot live dicts/mappingproxies (`dict.copy()`) and use atomic `.get(..., _MISSING)`; route `warm_vault`/
+      `store_for_code`/`ensure_cached_entry_stubs` through `run_clean`; and despecialized root `CallKnown` must disallow
+      frameless callers so unloaded optional entries don't storm.
+17. **QBE / `asm`, malformed bytecode, & UBSan traps (docs/123, 124, 127, 128):**
+    - Keep QBE CFG/GCM/copy/load traversals iterative under `recursionlimit=1000`; compute alias offsets modulo
+      $2^{64}$; normalize reassociated 32-bit immediates; respect 32-bit `jnz` width in GVN; handle memory cycles in
+      parallel moves & `x30` in ARM64 leaf frames; emit in-bounds narrow `load_aggregate()` loads (no guard-page
+      over-reads); reject negative `StackSlot` opargs (`SWAP 0/1`, `COPY 0`) and guard `safe_base_code_unit()` on raw
+      instrumented/executor opcodes; annotate C++->JIT & type-erased calls with `_Py_NO_SANITIZE_FUNCTION` for Clang
+      UBSan; never pass `nullptr` to `memcpy`/`memcmp` even for `len == 0`; and note `UBSAN_OPTIONS` shares
+      `sanitizer_common`'s `log_path` with `ASAN_OPTIONS`.
 
 ### 7.4 Working
 
@@ -1053,13 +1386,43 @@ stop and re-read it.
 | `paal-scratch` / `paal-pool` | clean-heap isolation threads keeping compiler transient churn out of CPython's mimalloc GC segments |
 | `MarkBitmap` / `paal/gc` | 2-level 32B-stride out-of-line mark table & walled-off concurrent cycle collector (`paal/_rt/gc.cc`) |
 | the fuzzer | coverage-guided multi-engine differential JIT fuzzer (`paal/tests/fuzz/`) |
+| `memory_model` | `'strict'` (default, cross-object linearizability via `HEAP_FREE`) vs `'relaxed'` opt-in (`docs/130`) |
+| `ObjectLock` | non-blocking `ob_mutex` try-lock + `managed_dict == NULL` enabling `strict`-sound loop hoisting (`docs/134`) |
+| `IntMask` | unboxed `Rep.INT` mask op breaking `big_ints` bitwise contagion (`ll_int_and_u59`, `docs/125`) |
+| `dc.Packed` | pure-Python packed AoS dataclass storage (`paal/utils/dataclasses/packed/`, `docs/127`) |
+| `.pvpack` / 3-layer Vault | v11 `zstd` LSM packfiles across Layer 1 bundled + Layer 2 `__pycache__/__paal__/11/` + Layer 3 opt-in shared (`docs/126`, `135`) |
+| `cpu_caps` / LSE (`casalb`) | opaque 64-bit `Target` ISA capability bitmask (`CPU_CAP_ARM64_LSE`, ARMv8.1 `casalb`, `docs/134`, `135`) |
+| `ScalarConst` / `ClassAttrCheck` | MIR integer provenance preventing address collisions & Vault cross-process MRO validation (`docs/127`, `136`) |
+| `LowerHooks` / `LiftScopeStack` | composable Vault lowering hooks & scoped callee context manager from HIR capability DAG split (`docs/133`) |
+| `UNBOXED_RET_FLOAT` / `MULTI` | `[UB]` ABI extensions for unboxed `f64` and `MULTI_TUPLE`/`MULTI_RECORD` out-buffer returns (`docs/134`) |
+| `BundleConfig` / `adaptive_self` | programmatic hot-set wheel bundler + two-pass pre-settling & preloaded-compiler queue policy (`docs/135`, `136`) |
+| `Analyses` (QBE) | per-`Fn` CFG/dom/use invalidation tracker replacing ad-hoc driver rebuilds (`paal/qbe/analyses.py`, `docs/137`) |
+| `session fuzzing` / `oom` | long-lived stateful polluter fuzzing & isolated `_testcapi.set_nomemory` fault-injection harness (`docs/127`, `130`) |
+| `UBSan` (`_Py_NO_SANITIZE_FUNCTION`) | Clang 18 UndefinedBehaviorSanitizer folded into ASan+UBSan+assertions build (`docs/128-ubsan`) |
 
 ### 8.2 Which document for what
 
 | if you need | read |
 | --- | --- |
-| **Anything newer than this summary (not compacted here)** | **122+ (read next, in order!)** |
-| **concurrent cycle collection (`paal/gc/`, `gc.cc`, Layers 0–2 done, Layers 3–4 design)** | **121** |
+| **Anything newer than this summary (not compacted here)** | **138+ (read next, in order!)** |
+| **compiler CPU, post-deopt-VM cold code, QBE `Analyses`, lazy allocs & direct MIR `Phi`s** | **137** |
+| self-accel prepack settling, `ScalarConst`, Vault-loading-Vault, `adaptive_self`, QBE pass polish | 136 |
+| portable wheel-bundled Vault v11, first-class `cpu_caps`, relocatable `bool_ref`, 3-layer storage, `bundle.py` | 135 |
+| `pyperformance` SIGPROF (`x/pyperfprof.py`) & Waves 1–3 (`ObjectLock`, LSE `casalb`, `L1-Part B`, `M3`–`M6`, `L3`, `L4p1`) | 134 |
+| HIR capability DAG decomposition (`lifting/capabilities/`, `LowerHooks`, `136` weakrefs) & Vault config records | 133 |
+| roadmap S6 & M1–M6 (`_co_instrumentation_version`, QSBR `UnpackList`, hookless gens, M4 exceptions, M5 `arm64`, M6 GC/RC) | 132 |
+| roadmap S1–S5 (`[FL]` widening, PEA inline-values `VirtualRecord` & `BuildTuple@Contains`, S4 close, S3 calls/attrs, S5 footprint) | 131 |
+| audit fixes (`HIR-B1..B5`, `RT-B1..B9`), synth/OOM/pass-bisection fuzzer, & default `memory_model='strict'` | 130 |
+| user-app SIGPROF profiling, `ll_close_unique_if_nofin`, split-table stores, hookless cache lines, & S1–S6/M1–M6 roadmap | 129 |
+| folded Clang 18 UBSan support (`-fsanitize=undefined`, `_Py_NO_SANITIZE_FUNCTION`, `CodeMemory.write` UB fix) | 128-ubsan |
+| external black-box fuzzing (`fusil`/`lafleur`), iterative QBE passes, Tier-1 Vault stubs, `StormReviewer` bounds | 128-external |
+| 20-hour stress session, adaptive/session fuzzer, `ClassAttrCheck`, `gc.cc` PEP 649 set fix, `PyMutex rt_lock`, `ST_HEAD_ADDR` deletion | 127 |
+| HIR Vault LSM `.pvpack` v10, `__pycache__/__paal__` routing, live `.py`/`.pyc` GC, `VaultConfig`, `vault` CLI | 126 |
+| narrow `big_ints` (`IntMask`), `ClassMethodDescriptorType` (`int.from_bytes`), parallel loop tuple-unpack phis (`sha256` 6.32x) | 125 |
+| QBE & `asm` correctness (aggregate ABI, parallel moves, linker), codegen (`-6.8%` bytes), & compile speed (`-22%`/`-26%`) | 124 |
+| 10-hour stress session, `copy.py:_dwl`, hookless swaps, `sympy` 4A–4C, `gc.cc` `abandoned_os_list`, 23x faster lazy startup | 123 |
+| compact $O(1)$ dataclass reprs (`repr_fn='or_none'|'short'`) across 61 IR/compiler/runtime modules | 122 |
+| concurrent cycle collection (`paal/gc/`, `gc.cc`, Layers 0–2 done, Layers 3–4 design) | 121 |
 | sync `DebugConfig`, acyclic collaborator DAGs, runtime global cleanup, 0 fns >= 8 KB | 120 |
 | native Python 3.15t `paal/utils/{reflect,inject,marshal}/` modernization | 119 |
 | `CodeMemory` lifetime pools, `MAP_JIT`, Design A zero-STW reclamation, opt-in eviction | 118 |
@@ -1121,11 +1484,17 @@ make fix && make check                                     # ruff fix, then flak
 make fgc                                                   # fix + gen (dataclasses, 26 matchers, manifests, .gitattributes) + check
 make clang-tidy                                            # C++20 static checks on paal/_rt/*.cc
 ./python -m paal.tests.fuzz run --jobs 4 --seconds 45      # coverage-guided differential JIT fuzzer (--modes, --threads, --vault)
+./python -m paal.tests.fuzz session --jobs 4 --seconds 60  # long-lived stateful polluter session fuzzing
+./python -m paal.tests.fuzz oom --jobs 8                   # isolated _testcapi.set_nomemory OOM fault-injection harness
 ./python -m paal.gc.bench --section collect                # concurrent cycle collector benchmarks (paal/gc/)
 ./python x/asmbench.py --repeat 3                          # paal/asm encode/decode/text benchmarks
+./python x/pyperfprof.py profile ...                       # 2000 Hz SIGPROF + HIR structural pyperformance diagnostics
+./python -m paal.hir.vault info --epoch-manifest           # inspect v11 Vault packs, cpu_caps, and portable epoch manifest
+./python -m paal.hir.vault bundle --workers 6              # discover compiler hot set & build portable baseline .pvpack
+make bundle-vault                                          # build local portable wheel bundle into paal/hir/vault/bundled/11/
 # Note: use .venv-pgo/bin/python (CPython 3.15.3t PGO+LTO) for benchmark ratios against ceval when .venv is plain -O3.
 ```
 
-*Maintaining this document*: this is a compaction covering docs **00 through 121**.
-Do not edit new history into it piecemeal; read any newer docs (**122+**) not yet summarized here in order after this,
+*Maintaining this document*: this is a compaction covering docs **00 through 137**.
+Do not edit new history into it piecemeal; read any newer docs (**138+**) not yet summarized here in order after this,
 and when those grow long enough, compact again and update the boundary here and in `README.md`.
