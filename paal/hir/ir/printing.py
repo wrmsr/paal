@@ -70,7 +70,8 @@ def _term(term: Term | None) -> str:
 
     if isinstance(term, ForIter):
         kind = f' {term.kind}' if term.kind is not None else ''
-        return f'for_iter{kind} exhausted {term.exhausted.name} body {term.body.name}{_state(term.state)}'
+        viter = f' viter {_value(term.viter)}' if term.viter is not None else ''
+        return f'for_iter{kind}{viter} exhausted {term.exhausted.name} body {term.body.name}{_state(term.state)}'
 
     if isinstance(term, Yield):
         return f'yield{_state(term.state)}'

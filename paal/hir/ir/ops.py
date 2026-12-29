@@ -3248,6 +3248,20 @@ class MakeGen1(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
+class MakeFunction(Op):
+    """
+    MAKE_FUNCTION (`args = [code_const]`): allocates `PyFunction_New(code, frame->f_funcobj->func_globals)`
+    directly without syncing the frame or forcing `MaterializeLocal` / `GuardNoFrameObject`. Runs no Python.
+    """
+
+    rep: Rep | None = Rep.REF
+    type: type | None = types.FunctionType
+
+    ARG_REPS = (Rep.REF,)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
 class SetFuncAttr(Op):
     """SET_FUNCTION_ATTRIBUTE (args=[func, attr]): installs `attr` into `func` by `oparg`, stealing `attr` if owned."""
 
@@ -3484,6 +3498,28 @@ class VirtualEmptyDict(Op):
     type: type | None = dict
 
     ARG_REPS = ()
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class VirtualFunc(Op):
+    """
+    Compile-time virtual local function / genexpr (`args = [code_const, cell_0, ..., cell_{k-1}]`): emits zero
+    hot-path instructions; consumed directly by local closure splicing or `<genexpr>` fusion without allocating a
+    `PyFunctionObject` or closure tuple, and materialized via `PyFunction_New` (+ `PyFunction_SetClosure`) only on
+    escape or cold leave/push paths.
+    """
+
+    rep: Rep | None = Rep.REF
+    type: type | None = types.FunctionType
+
+    SCRATCH = 8
+
+    def attrs(self) -> str:
+        co = self.args[0].obj if self.args and isinstance(self.args[0], Const) else None
+        nm = getattr(co, 'co_name', '?')
+        nc = max(0, len(self.args) - 1)
+        return f'{nm}({nc})' if nc else str(nm)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

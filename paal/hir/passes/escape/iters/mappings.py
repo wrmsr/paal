@@ -14,6 +14,7 @@ from ....ir.ops import Op
 from ....ir.ops import VirtualBoundMethod
 from ....ir.ops import VirtualDictIter
 from ....ir.ops import VirtualEmptyDict
+from ....ir.ops import VirtualFunc
 from ....ir.ops import VirtualSetIter
 from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
@@ -111,7 +112,7 @@ def _try_virtualize_direct_container_iter(
         return False
 
     c_val = gi.args[0]
-    if c_val.rep is not Rep.REF or isinstance(c_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+    if c_val.rep is not Rep.REF or isinstance(c_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)):
         return False
 
     steal_next, steal_idx = find_steal_kill_after(def_block, i_def, c_val)
@@ -165,7 +166,7 @@ def _try_virtualize_dict_view_iter(
         return False
 
     d_val = call_op.args[1]
-    if d_val.rep is not Rep.REF or isinstance(d_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+    if d_val.rep is not Rep.REF or isinstance(d_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)):
         return False
 
     del_ops: set[Op] = {call_op}

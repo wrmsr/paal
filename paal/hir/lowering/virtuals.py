@@ -2,6 +2,7 @@
 import typing as ta
 
 from ... import _rt
+from ...cpy.layout import object_layout
 from ...llpy.compiler import emit_inline
 from ...llpy.lib.mappings import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
@@ -19,6 +20,7 @@ from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualFunc
 from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
@@ -44,6 +46,7 @@ if ta.TYPE_CHECKING:
 
 
 _LL = _rt.get_ll_layout()
+_OBJ = object_layout()
 
 VirtualComposite: ta.TypeAlias = (
     VirtualTuple |
@@ -51,6 +54,7 @@ VirtualComposite: ta.TypeAlias = (
     VirtualDict |
     VirtualEmptyDict |
     VirtualBoundMethod |
+    VirtualFunc |
     VirtualRecord
 )
 
@@ -387,6 +391,41 @@ def materialize_virtual(
         ok = mir.cont(cold=cold)
         b.jnz_nonnull(made, ok, mir.oom())
         b.block(ok, cold=cold)
+        return b.sr_steal(made)
+
+    if isinstance(v, VirtualFunc):
+        func_obj = (
+            mir.fl_state.func
+            if mir.fl_state is not None
+            else b.sr_as_obj_borrow(b.load(b.add(mir.frame, _OBJ.frame_funcobj_offset), ty=Ty.L))
+        )
+        globs = b.load(b.add(func_obj, _OBJ.function_globals_offset), ty=Ty.L)
+        made = check.not_none(b.call(
+            assets.helper('PyFunction_New'),
+            [(Ty.L, mir.obj(v.args[0])), (Ty.L, globs)],
+            ty=Ty.L,
+        ))
+        ok = mir.cont(cold=cold)
+        b.jnz_nonnull(made, ok, mir.oom())
+        b.block(ok, cold=cold)
+        if len(v.args) > 1:
+            scratch = mir.scratch
+            c_srs = [_value_to_sr(mir, assets, mat, a) for a in v.args[1:]]
+            for i, sr in enumerate(c_srs):
+                b.store(sr, b.add(scratch, 8 * i), ty=Ty.L)
+            tup = check.not_none(b.call(
+                assets.helper('ll_make_tuple_steal'),
+                [(Ty.L, scratch), (Ty.L, MirConst(len(c_srs))), (Ty.L, mir.tstate), (Ty.L, b.tid)],
+                ty=Ty.L,
+            ))
+            ok_t = mir.cont(cold=cold)
+            b.jnz_nonnull(tup, ok_t, mir.oom())
+            b.block(ok_t, cold=cold)
+            b.call(
+                assets.helper('ll_set_function_attribute'),
+                [(Ty.L, made), (Ty.W, MirConst(8)), (Ty.L, tup)],
+                ty=None,
+            )
         return b.sr_steal(made)
 
     if virt_cache is not None and v in virt_cache:

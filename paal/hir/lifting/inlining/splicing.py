@@ -29,6 +29,7 @@ from ...ir.ops import LoadField
 from ...ir.ops import Null
 from ...ir.ops import Resumed
 from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
 from ...ir.reps import Rep
 from ...ir.states import FrameState
@@ -339,7 +340,7 @@ def _collect_splice_arg_vals(
         n_stack_args = req.nparams - (1 if has_bound else 0)
         for at in range(args_end - n_stack_args, args_end):
             entry = caller.stack[at]
-            if entry.local is not None and entry.value.rep not in NUMBERS:
+            if (entry.local is not None and entry.value.rep not in NUMBERS) or isinstance(entry.value, VirtualFunc):
                 caller.stack[at] = entry = frames.boxed(entry)
             arg_vals.append(entry.value)
 

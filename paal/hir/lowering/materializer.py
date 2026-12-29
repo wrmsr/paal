@@ -24,6 +24,7 @@ from ..ir.ops import Null
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualFunc
 from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
@@ -90,7 +91,15 @@ class ValueMaterializer(Abstract):
     @abc.abstractmethod
     def materialize_virtual(
             self,
-            v: VirtualTuple | VirtualList | VirtualDict | VirtualEmptyDict | VirtualBoundMethod | VirtualRecord,
+            v: (
+                VirtualTuple |
+                VirtualList |
+                VirtualDict |
+                VirtualEmptyDict |
+                VirtualBoundMethod |
+                VirtualFunc |
+                VirtualRecord
+            ),
     ) -> MirValue:
         raise NotImplementedError
 
@@ -297,7 +306,15 @@ class StandardValueMaterializer(ValueMaterializer):
 
     def materialize_virtual(
             self,
-            v: VirtualTuple | VirtualList | VirtualDict | VirtualEmptyDict | VirtualBoundMethod | VirtualRecord,
+            v: (
+                VirtualTuple |
+                VirtualList |
+                VirtualDict |
+                VirtualEmptyDict |
+                VirtualBoundMethod |
+                VirtualFunc |
+                VirtualRecord
+            ),
     ) -> MirValue:
         return virtuals.materialize_virtual(self._mir, self._assets, self, v)
 

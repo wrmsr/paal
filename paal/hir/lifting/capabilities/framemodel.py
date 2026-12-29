@@ -21,11 +21,14 @@ from ...ir.ops import BuildTuple
 from ...ir.ops import Const
 from ...ir.ops import Dup
 from ...ir.ops import GuardType
+from ...ir.ops import MakeFunction
 from ...ir.ops import MaterializeLocal
 from ...ir.ops import Null
+from ...ir.ops import SetFuncAttr
 from ...ir.ops import VirtualBoundMethod
 from ...ir.ops import VirtualDict
 from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
 from ...ir.reps import Rep
 from ...ir.states import CalleeFrame
@@ -399,6 +402,17 @@ class StandardFrameStateModel(FrameStateModel):
                 block=block,
             )
             return Entry(made_d, owned=True)
+
+        if isinstance(v, VirtualFunc):
+            fn = self._graph.emit_at(MakeFunction(args=[v.args[0]]), block=block)
+            if len(v.args) > 1:
+                cells = [self.boxed(Entry(a, owned=False), block=block, state=st) for a in v.args[1:]]
+                tup = self._graph.emit_at(
+                    BuildTuple(args=[e.value for e in cells], owned=tuple(e.owned for e in cells)),
+                    block=block,
+                )
+                self._graph.emit_at(SetFuncAttr(args=[fn, tup], oparg=8, owned=True), block=block)
+            return Entry(fn, owned=True)
 
         if isinstance(v, VirtualTuple):
             if not v.args:

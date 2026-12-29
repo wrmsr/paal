@@ -476,10 +476,15 @@ def _check_frameless(
                     return False, ()
 
             elif isinstance(term, ForIter):
-                if (
-                    term.state.callee is not None or
-                    len(term.state.stack) < 2 or
-                    type(term.state.stack[-2].value) not in VIRTUAL_LOOP_ITER_SET
+                if not (
+                    term.state.callee is None and
+                    (
+                        (term.viter is not None and type(term.viter) in VIRTUAL_LOOP_ITER_SET) or
+                        (
+                            len(term.state.stack) >= 2 and
+                            type(term.state.stack[-2].value) in VIRTUAL_LOOP_ITER_SET
+                        )
+                    )
                 ):
                     return False, ()
 

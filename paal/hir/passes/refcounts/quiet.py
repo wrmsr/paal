@@ -74,13 +74,18 @@ def _is_clean_for_iter(term: ta.Any) -> bool:
     return (
         isinstance(term, ForIter) and
         term.state.callee is None and
-        len(term.state.stack) >= 2 and
         (
-            isinstance(term.state.stack[-2].value, VirtualRangeIter) or
-            type(term.state.stack[-2].value) in VIRTUAL_REF_ITER_OPS or
+            (term.viter is not None and type(term.viter) in VIRTUAL_REF_ITER_OPS) or
             (
-                isinstance(it_l := term.state.stack[-2].value, GetIter) and
-                it_l.kind in (range, list, tuple, str, bytes)
+                len(term.state.stack) >= 2 and
+                (
+                    isinstance(term.state.stack[-2].value, VirtualRangeIter) or
+                    type(term.state.stack[-2].value) in VIRTUAL_REF_ITER_OPS or
+                    (
+                        isinstance(it_l := term.state.stack[-2].value, GetIter) and
+                        it_l.kind in (range, list, tuple, str, bytes)
+                    )
+                )
             )
         )
     )

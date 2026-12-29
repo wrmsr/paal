@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_core' (fingerprint=9a655600d14baea0)."""
+"""Prebuilt compiled matcher for 'lower_core' (fingerprint=cceeda3e938b46bf)."""
 import typing as ta
 
 from ..ir.ops import BoolNot as _T_BoolNot
@@ -59,6 +59,7 @@ from ..ir.ops import VirtualDict as _T_VirtualDict
 from ..ir.ops import VirtualDictIter as _T_VirtualDictIter
 from ..ir.ops import VirtualEmptyDict as _T_VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter as _T_VirtualEnumIter
+from ..ir.ops import VirtualFunc as _T_VirtualFunc
 from ..ir.ops import VirtualList as _T_VirtualList
 from ..ir.ops import VirtualRangeIter as _T_VirtualRangeIter
 from ..ir.ops import VirtualRecord as _T_VirtualRecord
@@ -129,7 +130,7 @@ from .corerules import _lower_virtual_tuple_iter as _h__lower_virtual_tuple_iter
 
 MATCHER_NAME: str = 'lower_core'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '9a655600d14baea002890a7431bb8b51d95955091cb8c7284b3068a96687259c'
+FINGERPRINT: str = 'cceeda3e938b46bf341b6ab6765c15a222277128569b20dc1c7a2c78b8e0b39a'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_lower_load_local',
@@ -245,6 +246,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_VirtualDict: _h__lower_virtual_noop,
     _T_VirtualEmptyDict: _h__lower_virtual_noop,
     _T_VirtualBoundMethod: _h__lower_virtual_noop,
+    _T_VirtualFunc: _h__lower_virtual_noop,
     _T_VirtualRecord: _h__lower_virtual_noop,
     _T_VirtualSeqIter: _h__lower_virtual_seq_iter,
     _T_VirtualEnumIter: _h__lower_virtual_enum_iter,

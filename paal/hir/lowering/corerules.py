@@ -71,6 +71,7 @@ from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualFunc
 from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
@@ -765,6 +766,7 @@ def _lower_virtual_noop(
             VirtualDict |
             VirtualEmptyDict |
             VirtualBoundMethod |
+            VirtualFunc |
             VirtualRecord
         ),
 ) -> LowerResult:

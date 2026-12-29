@@ -25,6 +25,7 @@ from ...ir.ops import IntCompareObj
 from ...ir.ops import IntMask
 from ...ir.ops import IntUnary
 from ...ir.ops import LoadLocal
+from ...ir.ops import MakeFunction
 from ...ir.ops import MakeGen1
 from ...ir.ops import SetFuncAttr
 from ...ir.ops import UnboxIntIndex
@@ -310,6 +311,25 @@ class IntLowering:
         self._guards.must(b.cmp('cnel', gen, 0, ty=Ty.W), check.not_none(op.state))
         return b.sr_steal(gen)
 
+    def make_function(self, op: MakeFunction) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        func_obj = (
+            mir.fl_state.func
+            if mir.fl_state is not None
+            else b.sr_as_obj_borrow(b.load(b.add(mir.frame, OBJ.frame_funcobj_offset), ty=Ty.L))
+        )
+        globs = b.load(b.add(func_obj, OBJ.function_globals_offset), ty=Ty.L)
+        made = check.not_none(b.call(
+            self._assets.helper('PyFunction_New'),
+            [(Ty.L, mir.obj(op.args[0])), (Ty.L, globs)],
+            ty=Ty.L,
+        ))
+        ok = mir.cont()
+        b.jnz_nonnull(made, ok, mir.oom())
+        b.block(ok)
+        return b.sr_steal(made)
+
     def set_func_attr(self, op: SetFuncAttr) -> MirValue | None:
         mir = self._mir
         b = mir.b
@@ -435,6 +455,11 @@ def _int_compare_obj(lo: Lowerer, op: IntCompareObj) -> MirValue | None:
 @lowers(MakeGen1)
 def _make_gen1(lo: Lowerer, op: MakeGen1) -> MirValue | None:
     return lo.builtins.ints.make_gen1(op)
+
+
+@lowers(MakeFunction)
+def _make_function(lo: Lowerer, op: MakeFunction) -> MirValue | None:
+    return lo.builtins.ints.make_function(op)
 
 
 @lowers(SetFuncAttr)

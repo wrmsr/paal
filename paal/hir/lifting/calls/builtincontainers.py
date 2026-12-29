@@ -39,6 +39,7 @@ from ...ir.ops import StoreMember
 from ...ir.ops import UnboxInt
 from ...ir.ops import VirtualBoundMethod
 from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
 from ...ir.reps import Rep
 from ...ir.values import Value
@@ -374,7 +375,7 @@ class BuiltinContainerEmitters:
             frames.known_type(st.stack[-2].value) not in (set, frozenset) or
             st.stack[-1].value.rep is not Rep.REF or
             st.stack[-1].local is not None or
-            isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+            isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
             frames.known_type(st.stack[-1].value) not in (None, set, frozenset)
         ):
             return False
@@ -400,7 +401,7 @@ class BuiltinContainerEmitters:
             frames.known_type(st.stack[-2].value) not in (set, frozenset) or
             st.stack[-1].value.rep is not Rep.REF or
             st.stack[-1].local is not None or
-            isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+            isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
             frames.known_type(st.stack[-1].value) not in (None, set, frozenset)
         ):
             return False
@@ -429,7 +430,7 @@ class BuiltinContainerEmitters:
             recv_kt not in (set, frozenset) or
             st.stack[-1].value.rep is not Rep.REF or
             st.stack[-1].local is not None or
-            isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+            isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
             frames.known_type(st.stack[-1].value) not in (None, set, frozenset)
         ):
             return False
@@ -490,7 +491,7 @@ class BuiltinContainerEmitters:
         if (
             key_e.value.rep is not Rep.REF or
             key_e.local is not None or
-            isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc))
         ):
             key_e = st.stack[-1] = frames.as_object(key_e)
 
@@ -540,8 +541,8 @@ class BuiltinContainerEmitters:
             if (
                 k0_v.rep is Rep.REF and
                 k1_v.rep is Rep.REF and
-                not isinstance(k0_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
-                not isinstance(k1_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                not isinstance(k0_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) and
+                not isinstance(k1_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) and
                 (k0_cls is None or is_pure_key_cls(k0_cls)) and
                 (k1_cls is None or is_pure_key_cls(k1_cls))
             ):
@@ -563,7 +564,7 @@ class BuiltinContainerEmitters:
                 self._effects.release(instr, [e.value for e in (recv, def_e) if e.owned and e.value.rep is Rep.REF])
                 return True
 
-        if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+        if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)):
             return False
 
         use_int_key = key_e.value.rep is Rep.INT
@@ -599,7 +600,7 @@ class BuiltinContainerEmitters:
         key_e = st.stack[-n_in + 2]
         if recv.value.rep is not Rep.REF or recv.local is not None or frames.known_type(recv.value) is not dict:
             return False
-        if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+        if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)):
             return False
         if not self._allow_pure_call_key(instr, key_e):
             return False
@@ -746,10 +747,10 @@ class BuiltinContainerEmitters:
         if (
             obj_e.value.rep is not Rep.REF or
             obj_e.local is not None or
-            isinstance(obj_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+            isinstance(obj_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
             name_e.value.rep is not Rep.REF or
             name_e.local is not None or
-            isinstance(name_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            isinstance(name_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc))
         ):
             return False
 
@@ -784,10 +785,14 @@ class BuiltinContainerEmitters:
                     if len(lv.args) <= 8 and all(a.rep not in NUMBERS for a in lv.args):
                         saw_ex_args = True
 
-                elif rel == 1 and lv.rep is Rep.REF and not isinstance(lv, (VirtualEmptyDict, VirtualBoundMethod)):
+                elif rel == 1 and lv.rep is Rep.REF and not isinstance(
+                    lv, (VirtualEmptyDict, VirtualBoundMethod, VirtualFunc),
+                ):
                     saw_ex_args = True
 
-                elif lv.rep is not Rep.REF or isinstance(lv, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+                elif lv.rep is not Rep.REF or isinstance(
+                    lv, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc),
+                ):
                     break
 
                 rel += 1
@@ -923,7 +928,7 @@ class BuiltinContainerEmitters:
         if guard_callee is not None and guard_callee[0].owned:
             rel_inputs.append(guard_callee[0].value)
 
-        if val_e.value.rep is not Rep.REF or isinstance(val_e.value, (VirtualTuple, VirtualEmptyDict)):
+        if val_e.value.rep is not Rep.REF or isinstance(val_e.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             st.stack[-1] = val_e = frames.as_object(val_e)
 
         steal = val_e.owned and val_e.value is not owner.value

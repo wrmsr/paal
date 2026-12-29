@@ -19,6 +19,7 @@ from ..ir.ops import StoreField
 from ..ir.ops import StoreMember
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualFunc
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
@@ -294,7 +295,7 @@ class AttributeStoreRules:
         if (
             value.local is not None or
             value.value.rep is not Rep.REF or
-            isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+            isinstance(value.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
         ):
             st.stack[-2] = value = frames.as_object(value)
 
@@ -377,7 +378,7 @@ class AttributeStoreRules:
             if (
                 value.local is not None or
                 value.value.rep is not Rep.REF or
-                isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+                isinstance(value.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
             ):
                 st.stack[-2] = value = frames.as_object(value)
 
@@ -509,7 +510,7 @@ class AttributeStoreRules:
                 if (
                     value.local is not None or
                     value.value.rep is not Rep.REF or
-                    isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+                    isinstance(value.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
                 ):
                     st.stack[-2] = frames.as_object(value)
 
@@ -549,7 +550,7 @@ class AttributeStoreRules:
         if value.local is not None:
             return False
 
-        if value.value.rep is not Rep.REF or isinstance(value.value, (VirtualTuple, VirtualEmptyDict)):
+        if value.value.rep is not Rep.REF or isinstance(value.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             # (a machine number or virtual *args/**kwargs is given its object here: made by a call that runs
             # nothing, and the body's own to give up once it is stored)
             st.stack[-2] = value = frames.as_object(value)

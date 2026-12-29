@@ -60,6 +60,7 @@ from .ops import StructUnpackByteArray
 from .ops import StructUnpackBytes
 from .ops import TupleSplice
 from .ops import VirtualDict
+from .ops import VirtualFunc
 from .ops import VirtualList
 from .ops import VirtualRangeIter
 from .ops import VirtualSeqIter
@@ -196,6 +197,12 @@ def _v_virtual_seq_iter(op: VirtualSeqIter) -> None:
     want = (Rep.REF, Rep.INT, Rep.INT) if op.sliced else (Rep.REF,)
     if len(op.args) != len(want) or any(a.rep is not r for a, r in zip(op.args, want)):
         raise VerifyError(f'{_what(op)} takes {want}, has {[a.rep for a in op.args]}')
+
+
+@_rb.on()
+def _v_virtual_func(op: VirtualFunc) -> None:
+    if not op.args or any(a.rep is not Rep.REF for a in op.args):
+        raise VerifyError(f'{_what(op)} takes >= 1 REF arguments')
 
 
 @_rb.on()

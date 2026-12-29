@@ -18,6 +18,7 @@ from ....ir.ops import Op
 from ....ir.ops import StoreListSlice
 from ....ir.ops import VirtualBoundMethod
 from ....ir.ops import VirtualEmptyDict
+from ....ir.ops import VirtualFunc
 from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
 from ....ir.values import Value
@@ -146,7 +147,7 @@ class MapCtorFusion(FusionRule):
                 ent.local is not None or
                 ent.dup or
                 ent.value.rep is not Rep.REF or
-                isinstance(ent.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                isinstance(ent.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc))
             ):
                 return None
 

@@ -809,12 +809,17 @@ def is_frame_safe_loop(body: set[Block]) -> tuple[bool, list[BackEdge]]:
         if isinstance(term, ForIter):
             if (
                 term.state.callee is None and
-                len(term.state.stack) >= 2 and
                 (
-                    isinstance(term.state.stack[-2].value, VIRTUAL_ITERS) or
+                    (term.viter is not None and isinstance(term.viter, VIRTUAL_ITERS)) or
                     (
-                        isinstance(it := term.state.stack[-2].value, GetIter) and
-                        it.kind in (range, list, tuple, str, bytes)
+                        len(term.state.stack) >= 2 and
+                        (
+                            isinstance(term.state.stack[-2].value, VIRTUAL_ITERS) or
+                            (
+                                isinstance(it := term.state.stack[-2].value, GetIter) and
+                                it.kind in (range, list, tuple, str, bytes)
+                            )
+                        )
                     )
                 )
             ):
@@ -961,12 +966,17 @@ def is_non_clobbering_loop(
         if isinstance(term, ForIter):
             if (
                 term.state.callee is None and
-                len(term.state.stack) >= 2 and
                 (
-                    isinstance(term.state.stack[-2].value, VIRTUAL_ITERS) or
+                    (term.viter is not None and isinstance(term.viter, VIRTUAL_ITERS)) or
                     (
-                        isinstance(it := term.state.stack[-2].value, GetIter) and
-                        it.kind in (range, list, tuple, str, bytes)
+                        len(term.state.stack) >= 2 and
+                        (
+                            isinstance(term.state.stack[-2].value, VIRTUAL_ITERS) or
+                            (
+                                isinstance(it := term.state.stack[-2].value, GetIter) and
+                                it.kind in (range, list, tuple, str, bytes)
+                            )
+                        )
                     )
                 )
             ):

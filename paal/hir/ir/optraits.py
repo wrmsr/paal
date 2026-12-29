@@ -160,12 +160,14 @@ _HEAP_FREE_SET: frozenset[type[Op]] = frozenset((
     _ops.BuildEmptySet,
     _ops.ByteArrayNew,
     _ops.MakeBoundMethod,
+    _ops.MakeFunction,
     _ops.MakeGen1,
     _ops.VirtualBoundMethod,
     _ops.VirtualDict,
     _ops.VirtualDictIter,
     _ops.VirtualEmptyDict,
     _ops.VirtualEnumIter,
+    _ops.VirtualFunc,
     _ops.VirtualList,
     _ops.VirtualRangeIter,
     _ops.VirtualRecord,
@@ -187,6 +189,7 @@ _NEVER_NONE_SET: frozenset[type[Op]] = frozenset((
     _ops.BuildEmptySet,
     _ops.AllocInstance,
     _ops.MakeBoundMethod,
+    _ops.MakeFunction,
     _ops.IntToStr,
     _ops.StrConcat,
     _ops.StrRepeat,
@@ -206,6 +209,7 @@ _NEVER_NONE_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualDict,
     _ops.VirtualEmptyDict,
     _ops.VirtualBoundMethod,
+    _ops.VirtualFunc,
     _ops.VirtualRecord,
     _ops.VirtualSeqIter,
     _ops.VirtualTupleIter,
@@ -254,6 +258,7 @@ _DEAD_PURE_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualDict,
     _ops.VirtualEmptyDict,
     _ops.VirtualBoundMethod,
+    _ops.VirtualFunc,
     _ops.VirtualRecord,
     _ops.EnumIdx,
     _ops.RangeIdx,
@@ -289,6 +294,7 @@ _VIRTUAL_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualDict,
     _ops.VirtualEmptyDict,
     _ops.VirtualBoundMethod,
+    _ops.VirtualFunc,
     _ops.VirtualRecord,
     _ops.VirtualSeqIter,
     _ops.VirtualTupleIter,
@@ -313,6 +319,7 @@ _VIRTUAL_VALUE_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualDict,
     _ops.VirtualEmptyDict,
     _ops.VirtualBoundMethod,
+    _ops.VirtualFunc,
     _ops.VirtualRecord,
 ))
 
@@ -382,6 +389,7 @@ _DEFINITELY_NON_NULL_SET: frozenset[type[Op]] = frozenset((
     _ops.BuildEmptyDict,
     _ops.BuildEmptySet,
     _ops.AllocInstance,
+    _ops.MakeFunction,
     _ops.Item,
     _ops.LoadField,
     _ops.ExtractOut,
@@ -512,6 +520,7 @@ _FRESH_OWNED_SET: frozenset[type[Op]] = frozenset((
     _ops.LoadStack,
     _ops.LoadTupleItem,
     _ops.MakeBoundMethod,
+    _ops.MakeFunction,
     _ops.MakeGen1,
     _ops.ReadGlobal,
     _ops.Resumed,
@@ -547,6 +556,7 @@ _FRESH_UNIQUE_ALLOC_SET: frozenset[type[Op]] = frozenset((
     _ops.BuildEmptyDict,
     _ops.BuildEmptySet,
     _ops.MakeBoundMethod,
+    _ops.MakeFunction,
 ))
 
 # Ops whose REF definition is guaranteed non-null.
@@ -585,6 +595,7 @@ _NON_NULL_DEF_SET: frozenset[type[Op]] = frozenset((
     _ops.LoadGetSet,
     _ops.LoadTupleItem,
     _ops.MakeBoundMethod,
+    _ops.MakeFunction,
     _ops.ReadGlobal,
     _ops.Resumed,
     _ops.SetBinop,
@@ -841,6 +852,7 @@ _BORROWING_ARGS_SET: frozenset[type[Op]] = frozenset((
     _ops.UnpackList,
     _ops.ResolveMethod,
     _ops.MakeBoundMethod,
+    _ops.MakeFunction,
     _ops.MakeGen1,
     _ops.IsInstanceKnown,
     _ops.IsSubclassKnown,
@@ -997,6 +1009,7 @@ VIRTUAL_STATIC_VALUE_OPS: frozenset[type[Op]] = frozenset((
     _ops.VirtualDict,
     _ops.VirtualEmptyDict,
     _ops.VirtualBoundMethod,
+    _ops.VirtualFunc,
     _ops.VirtualRecord,
 ))
 
@@ -1030,6 +1043,7 @@ NO_RELEASE_STATIC_OPS: frozenset[type[Op]] = frozenset((
     _ops.VirtualList,
     _ops.VirtualDict,
     _ops.VirtualEmptyDict,
+    _ops.VirtualFunc,
     _ops.VirtualRecord,
 ))
 
@@ -1079,6 +1093,7 @@ VirtualValue: ta.TypeAlias = (
     _ops.VirtualDict |
     _ops.VirtualEmptyDict |
     _ops.VirtualBoundMethod |
+    _ops.VirtualFunc |
     _ops.VirtualRecord
 )
 

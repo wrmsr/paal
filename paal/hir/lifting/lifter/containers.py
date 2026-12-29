@@ -38,6 +38,7 @@ from ...ir.ops import SetFuncAttr
 from ...ir.ops import StrConcat
 from ...ir.ops import VirtualDict
 from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
 from ...ir.reps import Rep
 from ...ir.values import Value
@@ -412,6 +413,44 @@ class ContainerAndOpLifter:
 
         return self.make_container_fallback(instr)
 
+    @staticmethod
+    def _is_virtualizable_code(co: types.CodeType) -> bool:
+        return is_plain_code(co) or (
+            (co.co_flags & 0x2AF) == 0x23 and
+            co.co_argcount == 1 and
+            co.co_kwonlyargcount == 0 and
+            not has_cellvars(co) and
+            len(code_bytes(co)) >= 4
+        )
+
+    def _can_virtualize_closure_tuple(self, nxt: DecodedInstr) -> bool:
+        scopes = self._scopes
+        if scopes.inline is not None or not (scopes.code.co_flags & 0x0001):
+            return False
+        if nxt.opinfo.name != 'LOAD_CONST':
+            return False
+        co = scopes.code.co_consts[nxt.oparg]
+        if type(co) is not types.CodeType or not self._is_virtualizable_code(co):
+            return False
+        site = scopes.site(nxt)
+        if site is None or site[1] + 2 >= len(site[0].instrs):
+            return False
+        mk, sfa = site[0].instrs[site[1] + 1:site[1] + 3]
+        return mk.opinfo.name == 'MAKE_FUNCTION' and (sfa.opinfo.name, sfa.oparg) == ('SET_FUNCTION_ATTRIBUTE', 8)
+
+    def _can_virtualize_call_ex_args(self, nxt: DecodedInstr) -> bool:
+        if nxt.opinfo.name != 'BUILD_MAP' or not self._frames.can_elide_empty_kwargs(nxt):
+            return False
+        site = self._scopes.site(nxt)
+        if site is None or site[1] + 3 >= len(site[0].instrs):
+            return False
+        if self._scopes.inline is None:
+            merge = site[0].instrs[site[1] + 2]
+            seen_kw = self._scopes.profile.read(EmptyDicts, merge.offset)
+            if seen_kw is not None and (seen_kw & 2):
+                return False
+        return True
+
     def build_tuple(self, instr: DecodedInstr) -> bool:
         graph = self._graph
         policy = self._policy
@@ -431,7 +470,9 @@ class ContainerAndOpLifter:
                     (
                         (nxt.opinfo.name == 'BINARY_OP' and nxt.oparg == SUBSCR) or
                         nxt.opinfo.name == 'STORE_SUBSCR' or
-                        (nxt.opinfo.name == 'UNPACK_SEQUENCE' and nxt.oparg == n)
+                        (nxt.opinfo.name == 'UNPACK_SEQUENCE' and nxt.oparg == n) or
+                        self._can_virtualize_call_ex_args(nxt) or
+                        self._can_virtualize_closure_tuple(nxt)
                     )
             ):
                 elems = st.stack[len(st.stack) - n:]
@@ -566,7 +607,30 @@ class ContainerAndOpLifter:
 
     def make_function(self, instr: DecodedInstr) -> None:
         st = self._frames.state
-        code_top = st.stack[-1].value if st.stack else None
+        policy = self._policy
+        code_entry = st.stack[-1] if st.stack else None
+        code_top = code_entry.value if code_entry is not None else None
+        if (
+                self._scopes.inline is None and
+                not policy.observed and
+                not policy.is_recording and
+                bool(self._scopes.code.co_flags & 0x0001) and
+                code_entry is not None and
+                not code_entry.owned and
+                isinstance(code_top, Const) and
+                type(code_top.obj) is types.CodeType and
+                self._is_virtualizable_code(code_top.obj)
+        ):
+            co = code_top.obj
+            st.stack.pop()
+            vf = self._graph.emit(VirtualFunc(args=[code_top]))
+            st.stack.append(Entry(vf, owned=False))
+            if is_plain_code(co):
+                self._inlining_state.local_funcs[vf] = (co, None)
+            else:
+                self._inlining_state.local_genexprs[vf] = (co, None)
+            return
+
         self._leaves.as_itself(instr)
         if (
                 self._scopes.inline is None and
@@ -724,6 +788,36 @@ class ContainerAndOpLifter:
         if func.value.rep is not Rep.REF or func.local is not None:
             return False
         orig_attr = st.stack[-2].value
+        if isinstance(func.value, VirtualFunc):
+            old_vf = func.value
+            if (
+                    instr.oparg == 8 and
+                    len(old_vf.args) == 1 and
+                    isinstance(orig_attr, VirtualTuple) and
+                    all(a.rep is Rep.REF and type(a) not in _VIRTUAL_STACK_OPS for a in orig_attr.args)
+            ):
+                new_vf = self._graph.emit(VirtualFunc(args=[old_vf.args[0], *orig_attr.args]))
+                if old_vf in ist.local_funcs:
+                    co_f = ist.local_funcs.pop(old_vf)[0]
+                    ist.local_funcs[new_vf] = (co_f, tuple(orig_attr.args))
+                if old_vf in ist.local_genexprs:
+                    co_g = ist.local_genexprs.pop(old_vf)[0]
+                    ist.local_genexprs[new_vf] = (co_g, tuple(orig_attr.args))
+                del st.stack[-2:]
+                st.stack.append(Entry(new_vf, owned=False))
+                return True
+
+            func = frames.boxed(func)
+            st.stack[-1] = func
+            if old_vf in ist.local_funcs:
+                co_f = ist.local_funcs.pop(old_vf)[0]
+                if instr.oparg == 8 and isinstance(orig_attr, (VirtualTuple, BuildTuple)):
+                    ist.local_funcs[func.value] = (co_f, None)
+            if old_vf in ist.local_genexprs:
+                co_g = ist.local_genexprs.pop(old_vf)[0]
+                if instr.oparg == 8 and isinstance(orig_attr, (VirtualTuple, BuildTuple)):
+                    ist.local_genexprs[func.value] = (co_g, None)
+
         attr = frames.boxed(st.stack[-2])
         self._graph.emit(SetFuncAttr(
             args=[func.value, attr.value],

@@ -58,6 +58,7 @@ from ...ir.ops import LoadField
 from ...ir.ops import LoadLocal
 from ...ir.ops import LoadMember
 from ...ir.ops import MakeBoundMethod
+from ...ir.ops import MakeFunction
 from ...ir.ops import MakeGen1
 from ...ir.ops import MaterializeLocal
 from ...ir.ops import Null
@@ -615,6 +616,7 @@ _NON_INVARIANT_HEAP_FREE_OPS = (
     BuildEmptySet,
     ByteArrayNew,
     MakeBoundMethod,
+    MakeFunction,
     MakeGen1,
 )
 

@@ -2387,25 +2387,23 @@ def _process_dataclass__21c632dec05f98983006282e0b3264b531480a42():
 
 
 @_register(
-    installer_sha1='373007c86814ec90e9f13ef3ca5fd857880c55dc',
+    installer_sha1='e9d1f48c8cb6554fae29e323766a26d14e85df9c',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
             "e, False, False), ((('decoded', True, True, None, True, False, None, False, None), 'instance', 'missing', "
             "'short'), (('for_lbl', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
             "('body_lbl', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body_ord"
-            "er', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('is_range', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('seq_cls', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', False), (('need_guard_ver', True, True, None, "
-            "True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (Fa"
-            "lse, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "er', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('stages', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set"
+            "_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.inlining.genexpr', '_GenexprPlan'),
     ),
 )
-def _process_dataclass__373007c86814ec90e9f13ef3ca5fd857880c55dc():
+def _process_dataclass__e9d1f48c8cb6554fae29e323766a26d14e85df9c():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2428,9 +2426,7 @@ def _process_dataclass__373007c86814ec90e9f13ef3ca5fd857880c55dc():
                     self.for_lbl == other.for_lbl and
                     self.body_lbl == other.body_lbl and
                     self.body_order == other.body_order and
-                    self.is_range == other.is_range and
-                    self.seq_cls == other.seq_cls and
-                    self.need_guard_ver == other.need_guard_ver
+                    self.stages == other.stages
                 )
             return NotImplemented
 
@@ -2444,17 +2440,13 @@ def _process_dataclass__373007c86814ec90e9f13ef3ca5fd857880c55dc():
             for_lbl,
             body_lbl,
             body_order,
-            is_range,
-            seq_cls,
-            need_guard_ver,
+            stages,
         ):
             self.decoded = decoded
             self.for_lbl = for_lbl
             self.body_lbl = body_lbl
             self.body_order = body_order
-            self.is_range = is_range
-            self.seq_cls = seq_cls
-            self.need_guard_ver = need_guard_ver
+            self.stages = stages
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -2467,9 +2459,7 @@ def _process_dataclass__373007c86814ec90e9f13ef3ca5fd857880c55dc():
                 'for_lbl',
                 'body_lbl',
                 'body_order',
-                'is_range',
-                'seq_cls',
-                'need_guard_ver',
+                'stages',
             ),
             return_type=None,
         )
@@ -2483,12 +2473,121 @@ def _process_dataclass__373007c86814ec90e9f13ef3ca5fd857880c55dc():
             parts.append(f"body_lbl={self.body_lbl!r}")
             if (s := __dc_gen__short_repr__(self.body_order)) is not None:
                 parts.append(f"body_order={s}")
-            parts.append(f"is_range={self.is_range!r}")
-            parts.append(f"seq_cls={self.seq_cls!r}")
-            parts.append(f"need_guard_ver={self.need_guard_ver!r}")
+            parts.append(f"stages={self.stages!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='ab811cf12ff0203519a54855ebcffa972d6df855',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False, False), ((('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('src_val', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('seq"
+            "_cls', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('need_guard_ver',"
+            " True, True, None, True, False, None, False, None), 'instance', 'value', False), (('elems', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'value', False), (('dict_mode', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'value', False), (('dict_frozen', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.lifting.inlining.genexpr', '_StageSpec'),
+    ),
+)
+def _process_dataclass__ab811cf12ff0203519a54855ebcffa972d6df855():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__dict_frozen__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__dict_mode__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__elems__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__need_guard_ver__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__seq_cls__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.kind == other.kind and
+                    self.src_val == other.src_val and
+                    self.seq_cls == other.seq_cls and
+                    self.need_guard_ver == other.need_guard_ver and
+                    self.elems == other.elems and
+                    self.dict_mode == other.dict_mode and
+                    self.dict_frozen == other.dict_frozen
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
+
+        def __init__(
+            self,
+            kind,
+            src_val,
+            seq_cls=__dc_gen__init__default__seq_cls__,
+            need_guard_ver=__dc_gen__init__default__need_guard_ver__,
+            elems=__dc_gen__init__default__elems__,
+            dict_mode=__dc_gen__init__default__dict_mode__,
+            dict_frozen=__dc_gen__init__default__dict_frozen__,
+        ):
+            self.kind = kind
+            self.src_val = src_val
+            self.seq_cls = seq_cls
+            self.need_guard_ver = need_guard_ver
+            self.elems = elems
+            self.dict_mode = dict_mode
+            self.dict_frozen = dict_frozen
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'kind',
+                'src_val',
+                'seq_cls',
+                'need_guard_ver',
+                'elems',
+                'dict_mode',
+                'dict_frozen',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"kind={self.kind!r}, "
+                f"src_val={self.src_val!r}, "
+                f"seq_cls={self.seq_cls!r}, "
+                f"need_guard_ver={self.need_guard_ver!r}, "
+                f"elems={self.elems!r}, "
+                f"dict_mode={self.dict_mode!r}, "
+                f"dict_frozen={self.dict_frozen!r}"
                 ")"
             )
 

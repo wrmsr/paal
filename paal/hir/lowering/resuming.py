@@ -29,6 +29,7 @@ from ..ir.ops import Release
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualFunc
 from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualTuple
@@ -362,7 +363,7 @@ class CalleeResumer:
             ref = mat.materialize_virtual(v)
             return ref, ref
 
-        if isinstance(v, (VirtualBoundMethod, VirtualRecord, VirtualList, VirtualDict)):
+        if isinstance(v, (VirtualBoundMethod, VirtualFunc, VirtualRecord, VirtualList, VirtualDict)):
             ref = mat.materialize_virtual(v)
             return ref, ref
 

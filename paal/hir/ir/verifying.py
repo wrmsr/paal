@@ -44,6 +44,7 @@ from .ops import SwapLocal
 from .ops import UnboxFloat
 from .ops import UnboxInt
 from .ops import VirtualDict
+from .ops import VirtualDictIter
 from .ops import VirtualList
 from .ops import VirtualRecord
 from .ops import VirtualTuple
@@ -129,7 +130,10 @@ def _verify_term(b: Block, term: Term) -> None:
     if isinstance(term, ForIter):
         if term.state is None:
             raise VerifyError(f'{b.name}\'s terminator has no frame state')
-        if term.state.callee is None:
+        if term.viter is not None:
+            if not isinstance(term.viter, VirtualDictIter):
+                raise VerifyError(f'{b.name}\'s explicit FOR_ITER viter must be VirtualDictIter')
+        elif term.state.callee is None:
             _check_exact(term.state, f'{b.name}\'s FOR_ITER', pending=True)
         elif len(term.state.callee.stack) < 2 or term.state.callee.stack[-2].value.rep is not Rep.REF:
             raise VerifyError(f'{b.name}\'s in-body FOR_ITER has no REF iterator')

@@ -28,6 +28,7 @@ from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualFunc
 from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
@@ -321,6 +322,14 @@ class DeoptEmitter:
 
         if isinstance(v, VirtualBoundMethod):
             return prog.mat_bound_method(self.hir_val(prog, v.args[0]), self.hir_val(prog, v.args[1]))
+
+        if isinstance(v, VirtualFunc):
+            v_fobj = prog.val(self._mir.fl_state.func) if self._mir.fl_state is not None else VREF_NONE
+            return prog.mat_func(
+                self.hir_val(prog, v.args[0]),
+                v_fobj,
+                [self.hir_val(prog, c) for c in v.args[1:]],
+            )
 
         if virt_cache is not None and v in virt_cache:
             return prog.sr_op(virt_cache[v], SR_SUB_DUP)

@@ -126,14 +126,19 @@ def _vi_dict(ctx: VirtualIterLowerCtx, vdi: VirtualDictIter) -> None:
     term = ctx.term
     vi = mir.viter
     mir.note(term.instr)
+    next_slot = (
+        check.not_none(vi.dict_val_home)
+        if term.viter is not None else
+        lo.addr.stack_slot(term.instr.stack_depth)
+    )
     lo.loops.for_iter_virtual_dict(
         vdi.mode,
         mir.obj(vdi.args[0]),
         vi.dict_pos[vdi],
         vi.dict_used[vdi],
         vi.dict_rem[vdi],
-        lo.addr.stack_slot(term.instr.stack_depth),
-        vi.dict_val_home if vdi.mode == 2 else None,
+        next_slot,
+        vi.dict_val_home if (term.viter is None and vdi.mode == 2) else None,
         mir.label(term.body),
         mir.label(term.exhausted),
         lo.guards.leave(term.state),
@@ -253,6 +258,12 @@ def _t_for_iter(ctx: TermLowerCtx, term: ForIter) -> None:
     if term.state.callee is not None:
         lo.resuming.for_iter_callee(term)
         return
+
+    if term.viter is not None:
+        vfn = default_viter_lower_matcher().table.get(type(term.viter))
+        if vfn is not None:
+            vfn(VirtualIterLowerCtx(lo, term), term.viter)
+            return
 
     if len(term.state.stack) >= 2:
         viter = term.state.stack[-2].value

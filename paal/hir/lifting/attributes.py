@@ -40,6 +40,7 @@ from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
 from ..ir.ops import TypeOf
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualFunc
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
@@ -158,9 +159,21 @@ class AttributeRules:
             st.stack.append(owner)
             return True
 
+        if (
+                isinstance(owner.value, VirtualEmptyDict) and
+                (instr.oparg & 1) and
+                name in ('values', 'keys', 'items') and
+                not self._policy.observed
+        ):
+            method = getattr(dict, name)
+            graph.pin(method)
+            st.stack[-1] = Entry(graph.emit(Const(obj=method, type=type(method))))
+            st.stack.append(owner)
+            return True
+
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
-        if isinstance(owner.value, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(owner.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             owner = st.stack[-1] = frames.as_object(owner)
 
         v = owner.value

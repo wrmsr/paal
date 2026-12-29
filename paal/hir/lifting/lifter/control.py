@@ -353,14 +353,12 @@ class ControlLifter:
                     self._scopes.inline is None and
                     self._recorder is None and
                     ins.opinfo.name == 'CALL' and
-                    ins.oparg == 0 and
-                    idx_i + 1 < len(instrs_body) and
-                    instrs_body[idx_i + 1].opinfo.name == 'CALL' and
-                    instrs_body[idx_i + 1].oparg == 1 and
-                    self._splicer.try_fuse_genexpr(ins, instrs_body[idx_i + 1], lift_instr=lift_instr)
+                    ins.oparg <= 4
             ):
-                idx_i += 2
-                continue
+                nxt_idx = self._try_fuse_body_genexpr(instrs_body, idx_i, lift_instr)
+                if nxt_idx is not None:
+                    idx_i = nxt_idx
+                    continue
 
             lift_instr(ins)
             idx_i += 1
@@ -372,6 +370,95 @@ class ControlLifter:
         if fn is None:
             fn = self._control_fallback
         graph.cur.term = check.not_none(check.not_none(fn)((self, block, lift_instr), last))
+
+    @staticmethod
+    def _genexpr_prefix_start(instrs: ta.Sequence[DecodedInstr], call0_idx: int) -> int:
+        if (
+                call0_idx >= 2 and
+                instrs[call0_idx - 2].opinfo.name == 'CALL' and
+                instrs[call0_idx - 2].oparg == 0 and
+                instrs[call0_idx - 1].opinfo.name == 'CALL' and
+                1 <= instrs[call0_idx - 1].oparg <= 4
+        ):
+            return call0_idx - 2
+        if (
+                call0_idx >= 1 and
+                instrs[call0_idx - 1].opinfo.name == 'CALL' and
+                instrs[call0_idx - 1].oparg <= 4
+        ):
+            return call0_idx - 1
+        return call0_idx
+
+    @staticmethod
+    def _find_next2_call_idx(instrs_body: ta.Sequence[DecodedInstr], call0_idx: int) -> int | None:
+        after_call0_depth = instrs_body[call0_idx].stack_depth - 1
+        limit = min(len(instrs_body), call0_idx + 10)
+        for j in range(call0_idx + 1, limit):
+            d_ins = instrs_body[j]
+            if d_ins.stack_depth < after_call0_depth:
+                return None
+            if (
+                    j > call0_idx + 1 and
+                    d_ins.opinfo.name == 'CALL' and
+                    d_ins.oparg == 2 and
+                    d_ins.stack_depth == after_call0_depth + 1
+            ):
+                return j
+            if d_ins.opinfo.control != 'next' or d_ins.opinfo.name in ('SWAP', 'COPY'):
+                return None
+        return None
+
+    def _try_fuse_body_genexpr(
+            self,
+            instrs_body: ta.Sequence[DecodedInstr],
+            idx_i: int,
+            lift_instr: LiftInstrFn,
+    ) -> int | None:
+        ins = instrs_body[idx_i]
+        n = len(instrs_body)
+        # Try longest elidable source prefix first: `CALL 0; CALL k; CALL 0` (2), `CALL k; CALL 0` (1), `CALL 0` (0).
+        for prefix_len in (2, 1, 0):
+            call0_idx = idx_i + prefix_len
+            if call0_idx >= n:
+                continue
+            call0_ins = instrs_body[call0_idx]
+            if call0_ins.opinfo.name != 'CALL' or call0_ins.oparg != 0:
+                continue
+            if prefix_len == 2:
+                mid = instrs_body[idx_i + 1]
+                if ins.oparg != 0 or mid.opinfo.name != 'CALL' or not (1 <= mid.oparg <= 4):
+                    continue
+            elif prefix_len == 0 and ins.oparg != 0:
+                continue
+
+            prefix_instrs = instrs_body[idx_i:call0_idx]
+            if (
+                    call0_idx + 1 < n and
+                    instrs_body[call0_idx + 1].opinfo.name == 'CALL' and
+                    instrs_body[call0_idx + 1].oparg == 1 and
+                    self._splicer.try_fuse_genexpr(
+                        ins,
+                        instrs_body[call0_idx + 1],
+                        prefix_instrs=prefix_instrs,
+                        lift_instr=lift_instr,
+                    )
+            ):
+                return call0_idx + 2
+
+            call2_idx = self._find_next2_call_idx(instrs_body, call0_idx)
+            if (
+                    call2_idx is not None and
+                    self._splicer.try_fuse_genexpr(
+                        ins,
+                        instrs_body[call2_idx],
+                        prefix_instrs=prefix_instrs,
+                        default_instrs=tuple(instrs_body[call0_idx + 1:call2_idx]),
+                        lift_instr=lift_instr,
+                    )
+            ):
+                return call2_idx + 1
+
+        return None
 
     def _lift_await_block(self, block: DecodedBlock, end_lbl: str, lift_instr: LiftInstrFn) -> None:
         cfg = self._cfg
@@ -407,17 +494,24 @@ class ControlLifter:
             lift_instr: LiftInstrFn,
     ) -> None:
         graph = self._graph
-        for ins in block.instrs[:-2]:
+        call0_idx = len(block.instrs) - 2
+        first_idx = self._genexpr_prefix_start(block.instrs, call0_idx)
+        for ins in block.instrs[:first_idx]:
             lift_instr(ins)
         aa_reducer, aa_ex_lbl, aa_short_lbl = aa_info
-        if self._splicer.try_fuse_any_all_genexpr(
-                block.instrs[-2],
-                aa_reducer,
-                aa_ex_lbl,
-                aa_short_lbl,
-                lift_instr=lift_instr,
-        ):
-            return
+        for pos in range(first_idx, call0_idx + 1):
+            if self._splicer.try_fuse_any_all_genexpr(
+                    block.instrs[pos],
+                    block.instrs[call0_idx],
+                    aa_reducer,
+                    aa_ex_lbl,
+                    aa_short_lbl,
+                    prefix_instrs=block.instrs[pos:call0_idx],
+                    lift_instr=lift_instr,
+            ):
+                return
+            if pos < call0_idx:
+                lift_instr(block.instrs[pos])
         lift_instr(block.instrs[-2])
         lift_instr(block.instrs[-1])
         graph.cur.term = Jump(
@@ -431,16 +525,23 @@ class ControlLifter:
             lift_instr: LiftInstrFn,
     ) -> None:
         graph = self._graph
-        for ins in block.instrs[:-2]:
+        call0_idx = len(block.instrs) - 2
+        first_idx = self._genexpr_prefix_start(block.instrs, call0_idx)
+        for ins in block.instrs[:first_idx]:
             lift_instr(ins)
         cg_reducer, cg_ex_lbl = cg_info
-        if self._splicer.try_fuse_container_genexpr(
-                block.instrs[-2],
-                cg_reducer,
-                cg_ex_lbl,
-                lift_instr=lift_instr,
-        ):
-            return
+        for pos in range(first_idx, call0_idx + 1):
+            if self._splicer.try_fuse_container_genexpr(
+                    block.instrs[pos],
+                    block.instrs[call0_idx],
+                    cg_reducer,
+                    cg_ex_lbl,
+                    prefix_instrs=block.instrs[pos:call0_idx],
+                    lift_instr=lift_instr,
+            ):
+                return
+            if pos < call0_idx:
+                lift_instr(block.instrs[pos])
         lift_instr(block.instrs[-2])
         lift_instr(block.instrs[-1])
         graph.cur.term = Jump(

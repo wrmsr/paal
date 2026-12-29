@@ -24,6 +24,7 @@ from ....ir.ops import SwapLocal
 from ....ir.ops import UnboxInt
 from ....ir.ops import VirtualBoundMethod
 from ....ir.ops import VirtualEmptyDict
+from ....ir.ops import VirtualFunc
 from ....ir.ops import VirtualRangeIter
 from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
@@ -241,7 +242,7 @@ def _try_virtualize_range_iter(
             ent.local is not None or
             ent.dup or
             arg_v.rep is not Rep.REF or
-            isinstance(arg_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            isinstance(arg_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc))
         ):
             return False
 

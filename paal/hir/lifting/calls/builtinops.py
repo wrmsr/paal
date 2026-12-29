@@ -56,6 +56,7 @@ from ...ir.ops import TypeOf
 from ...ir.ops import UnboxInt
 from ...ir.ops import VirtualBoundMethod
 from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
 from ...ir.ops import WeakrefGet
 from ...ir.ops import WeakrefNew
@@ -382,7 +383,7 @@ class BuiltinOpEmitters:
         if (
             b_e.value.rep is not Rep.REF or
             b_e.local is not None or
-            isinstance(b_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            isinstance(b_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc))
         ):
             return False
 
@@ -514,7 +515,7 @@ class BuiltinOpEmitters:
                 return True
             return False
 
-        if v.rep is not Rep.REF or isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+        if v.rep is not Rep.REF or isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)):
             return False
 
         known = frames.known_type(v)
@@ -672,7 +673,7 @@ class BuiltinOpEmitters:
         frames = self._frames
         st = frames.state
         arg = st.stack[-1]
-        if isinstance(arg.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+        if isinstance(arg.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)):
             arg = st.stack[-1] = frames.as_object(arg)
 
         ref = self._graph.emit(WeakrefNew(
@@ -865,9 +866,9 @@ class BuiltinOpEmitters:
             return False
 
         ensure_abc_setup()
-        if isinstance(st.stack[-2].value, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(st.stack[-2].value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             st.stack[-2] = frames.as_object(st.stack[-2])
-        if isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             st.stack[-1] = frames.as_object(st.stack[-1])
 
         if not policy.observed:
@@ -950,9 +951,9 @@ class BuiltinOpEmitters:
         scopes = self._scopes
         effects = self._effects
         st = frames.state
-        if isinstance(st.stack[-2].value, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(st.stack[-2].value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             st.stack[-2] = frames.as_object(st.stack[-2])
-        if isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             st.stack[-1] = frames.as_object(st.stack[-1])
 
         if scopes.inline is not None:

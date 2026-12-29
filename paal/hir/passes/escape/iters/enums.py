@@ -17,6 +17,7 @@ from ....ir.ops import Op
 from ....ir.ops import VirtualBoundMethod
 from ....ir.ops import VirtualEmptyDict
 from ....ir.ops import VirtualEnumIter
+from ....ir.ops import VirtualFunc
 from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
 from ....ir.values import Value
@@ -80,7 +81,7 @@ def _try_virtualize_enum_iter(graph: Graph, order: list[Block], def_block: Block
         seq_ent.local is not None or
         seq_ent.dup or
         seq.rep is not Rep.REF or
-        isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc))
     ):
         return False
 

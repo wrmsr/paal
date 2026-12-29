@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=171c3b26d4dd56ed)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=3d227637a837a150)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -50,6 +50,7 @@ from .ops import StructUnpackByteArray as _T_StructUnpackByteArray
 from .ops import StructUnpackBytes as _T_StructUnpackBytes
 from .ops import TupleSplice as _T_TupleSplice
 from .ops import VirtualDict as _T_VirtualDict
+from .ops import VirtualFunc as _T_VirtualFunc
 from .ops import VirtualList as _T_VirtualList
 from .ops import VirtualRangeIter as _T_VirtualRangeIter
 from .ops import VirtualSeqIter as _T_VirtualSeqIter
@@ -90,6 +91,7 @@ from .verifyrules import _v_struct_pack as _h__v_struct_pack
 from .verifyrules import _v_struct_unpack as _h__v_struct_unpack
 from .verifyrules import _v_tuple_splice as _h__v_tuple_splice
 from .verifyrules import _v_virtual_dict as _h__v_virtual_dict
+from .verifyrules import _v_virtual_func as _h__v_virtual_func
 from .verifyrules import _v_virtual_list as _h__v_virtual_list
 from .verifyrules import _v_virtual_range_iter as _h__v_virtual_range_iter
 from .verifyrules import _v_virtual_seq_iter as _h__v_virtual_seq_iter
@@ -101,7 +103,7 @@ from .verifyrules import _v_virtual_tuple_iter as _h__v_virtual_tuple_iter
 
 MATCHER_NAME: str = 'verify_ops'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '171c3b26d4dd56edaddf1663cd5fd3f13f3cbc35cb9d6a3db8b739ae7d17dd3d'
+FINGERPRINT: str = '3d227637a837a150873de4efadff5fca6c6257dfe2bca49d4fa7cd05b99812f1'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',
@@ -113,6 +115,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_int_binary',
     '_v_int_abs',
     '_v_virtual_seq_iter',
+    '_v_virtual_func',
     '_v_virtual_tuple_iter',
     '_v_int_to_float',
     '_v_virtual_range_iter',
@@ -158,6 +161,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IntBinary: _h__v_int_binary,
     _T_IntAbs: _h__v_int_abs,
     _T_VirtualSeqIter: _h__v_virtual_seq_iter,
+    _T_VirtualFunc: _h__v_virtual_func,
     _T_VirtualTupleIter: _h__v_virtual_tuple_iter,
     _T_IntToFloat: _h__v_int_to_float,
     _T_VirtualRangeIter: _h__v_virtual_range_iter,

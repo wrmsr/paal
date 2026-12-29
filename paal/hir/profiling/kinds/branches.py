@@ -14,6 +14,7 @@ from ...ir.ops import Const
 from ...ir.ops import ConstBool
 from ...ir.ops import VirtualBoundMethod
 from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
 from ...ir.reps import Rep
 from ...ir.values import Value
@@ -70,7 +71,10 @@ class Branches(Probe[tuple[int, int, int, int]]):
             slot = b.copy(words + off)
             b.store(b.add(b.load(slot, ty=Ty.L, atomic='relaxed'), 1), slot, ty=Ty.L, atomic='relaxed')
 
-        elif v.rep in (Rep.INT, Rep.FLOAT) or isinstance(v, (VirtualBoundMethod, VirtualEmptyDict, VirtualTuple)):
+        elif (
+                v.rep in (Rep.INT, Rep.FLOAT) or
+                isinstance(v, (VirtualBoundMethod, VirtualEmptyDict, VirtualFunc, VirtualTuple))
+        ):
             slot = b.copy(words + 24)
             b.store(b.add(b.load(slot, ty=Ty.L, atomic='relaxed'), 1), slot, ty=Ty.L, atomic='relaxed')
 

@@ -76,11 +76,13 @@ class Splicer:
 
     def try_fuse_any_all_genexpr(
             self,
+            first_ins: DecodedInstr,
             call0_ins: DecodedInstr,
             reducer: object,
             ex_lbl: str,
             short_lbl: str,
             *,
+            prefix_instrs: ta.Sequence[DecodedInstr] = (),
             lift_instr: LiftInstrFn,
     ) -> bool:
         return _try_fuse_any_all_genexpr(
@@ -93,19 +95,23 @@ class Splicer:
             self._cfg,
             self._inlining_state,
             self._joins,
+            first_ins,
             call0_ins,
             reducer,
             ex_lbl,
             short_lbl,
+            prefix_instrs=prefix_instrs,
             lift_instr=lift_instr,
         )
 
     def try_fuse_container_genexpr(
             self,
+            first_ins: DecodedInstr,
             call0_ins: DecodedInstr,
             reducer: object,
             ex_lbl: str,
             *,
+            prefix_instrs: ta.Sequence[DecodedInstr] = (),
             lift_instr: LiftInstrFn,
     ) -> bool:
         return _try_fuse_container_genexpr(
@@ -118,17 +124,21 @@ class Splicer:
             self._cfg,
             self._inlining_state,
             self._joins,
+            first_ins,
             call0_ins,
             reducer,
             ex_lbl,
+            prefix_instrs=prefix_instrs,
             lift_instr=lift_instr,
         )
 
     def try_fuse_genexpr(
             self,
-            call0_ins: DecodedInstr,
-            call1_ins: DecodedInstr,
+            first_ins: DecodedInstr,
+            release_ins: DecodedInstr,
             *,
+            prefix_instrs: ta.Sequence[DecodedInstr] = (),
+            default_instrs: tuple[DecodedInstr, ...] = (),
             lift_instr: LiftInstrFn,
     ) -> bool:
         return _try_fuse_genexpr(
@@ -141,8 +151,10 @@ class Splicer:
             self._cfg,
             self._inlining_state,
             self._joins,
-            call0_ins,
-            call1_ins,
+            first_ins,
+            release_ins,
+            prefix_instrs=prefix_instrs,
+            default_instrs=default_instrs,
             lift_instr=lift_instr,
         )
 

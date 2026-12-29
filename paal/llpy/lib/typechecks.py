@@ -626,11 +626,75 @@ def ll_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
     return 0
 
 
+# cpy: Modules/_abc.c:_abc__abc_subclasscheck_impl, Objects/abstract.c:PyObject_IsSubclass
+@mir_fn
+def _ll_abc_subclass(derived: ptr, cls: ptr) -> i32:
+    counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
+    asked_at: u64 = u64(0)
+    key: u64 = u64(0)
+    if counter != NULL:
+        known: i32 = _abc_lookup(derived, cls, counter)
+        if known >= 0:
+            return known
+        asked_at = atomic_load_u64_acquire(counter)
+        key = _abc_key(derived, cls)
+        if key == u64(0):
+            cpy.PyUnstable_Type_AssignVersionTag(derived)
+            cpy.PyUnstable_Type_AssignVersionTag(cls)
+            key = _abc_key(derived, cls)
+
+    r_sub: i32 = cpy.PyObject_IsSubclass(derived, cls)
+    if r_sub >= 0 and key != u64(0) and _abc_key(derived, cls) == key:
+        if stub_call(_ll_plain_class_version, derived) == u32(key >> u64(32)):
+            stub_call(_ll_abc_remember, key, counter, asked_at, r_sub)
+
+    return r_sub
+
+
 # cpy: Objects/abstract.c:PyObject_IsSubclass, Objects/abstract.c:abstract_issubclass
 # cpy: Objects/typeobject.c:PyType_IsSubtype
 @mir_fn
 def ll_issubclass(derived: ptr, cls: ptr) -> i32:
     is_tp: bool_ = _is_type_obj(derived)
+    if is_tp and PyObj(cls).ob_type == ptr(TUPLE_TYPE_ADDR):
+        tup = PyTuple(cls)
+        n: i64 = tup.ob_size
+        i: i64 = 0
+        while i < n:
+            item: ptr = tup.ob_item[i]
+            if PyObj(item).ob_type == ptr(TYPE_TYPE_ADDR):
+                if derived == item or cpy.PyType_IsSubtype(derived, item) != 0:
+                    return 1
+
+            elif stub_call(_ll_abc_is_or_probe, item) != 0:
+                r_abc: i32 = stub_call(_ll_abc_subclass, derived, item)
+                if r_abc != 0:
+                    return r_abc
+
+            else:
+                origin: ptr = stub_call(_ll_sga_unwrap, item)
+                handled: bool_ = False
+                if origin != NULL:
+                    r_sga: i32 = -2
+                    if PyObj(origin).ob_type == ptr(TYPE_TYPE_ADDR):
+                        r_sga = 1 if (derived == origin or cpy.PyType_IsSubtype(derived, origin) != 0) else 0
+                    elif stub_call(_ll_abc_is_or_probe, origin) != 0:
+                        r_sga = stub_call(_ll_abc_subclass, derived, origin)
+                    cpy.Py_DecRef(origin)
+                    if r_sga != -2:
+                        if r_sga != 0:
+                            return r_sga
+                        handled = True
+
+                if not handled:
+                    r_gen: i32 = cpy.PyObject_IsSubclass(derived, item)
+                    if r_gen != 0:
+                        return r_gen
+
+            i += 1
+
+        return 0
+
     unwrapped: ptr = stub_call(_ll_sga_unwrap, cls) if is_tp else NULL
     target: ptr = unwrapped if unwrapped != NULL else cls
     if is_tp:
@@ -640,29 +704,10 @@ def ll_issubclass(derived: ptr, cls: ptr) -> i32:
             return r_t
 
         if stub_call(_ll_abc_is_or_probe, target) != 0:
-            counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
-            if counter != NULL:
-                known: i32 = _abc_lookup(derived, target, counter)
-                if known >= 0:
-                    if unwrapped != NULL:
-                        cpy.Py_DecRef(unwrapped)
-                    return known
-
-                asked_at: u64 = atomic_load_u64_acquire(counter)
-                key: u64 = _abc_key(derived, target)
-                if key == u64(0):
-                    cpy.PyUnstable_Type_AssignVersionTag(derived)
-                    cpy.PyUnstable_Type_AssignVersionTag(target)
-                    key = _abc_key(derived, target)
-
-                r_sub: i32 = cpy.PyObject_IsSubclass(derived, target)
-                if r_sub >= 0 and key != u64(0) and _abc_key(derived, target) == key:
-                    if stub_call(_ll_plain_class_version, derived) == u32(key >> u64(32)):
-                        stub_call(_ll_abc_remember, key, counter, asked_at, r_sub)
-
-                if unwrapped != NULL:
-                    cpy.Py_DecRef(unwrapped)
-                return r_sub
+            r_sub: i32 = stub_call(_ll_abc_subclass, derived, target)
+            if unwrapped != NULL:
+                cpy.Py_DecRef(unwrapped)
+            return r_sub
 
     if unwrapped != NULL:
         cpy.Py_DecRef(unwrapped)

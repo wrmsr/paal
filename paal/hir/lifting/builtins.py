@@ -71,6 +71,7 @@ from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualFunc
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
@@ -580,7 +581,7 @@ class BuiltinRules:
         if v.rep is not Rep.REF or top.local is not None:
             return False
 
-        if isinstance(v, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             top = st.stack[-1] = frames.as_object(top)
             v = top.value
 
@@ -680,7 +681,7 @@ class BuiltinRules:
             len(index.value.args) == 2 and
             (instr.handler is None or reraise_only or cold_handler) and
             all(
-                a.rep is Rep.REF and not isinstance(a, (VirtualTuple, VirtualEmptyDict))
+                a.rep is Rep.REF and not isinstance(a, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
                 for a in index.value.args
             )
         ):
@@ -703,7 +704,7 @@ class BuiltinRules:
                     self._effects.release(instr, [container.value] if container.owned else [])
                     return True
 
-        if isinstance(index.value, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(index.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             index = st.stack[-1] = frames.as_object(index)
         use_int_key = index.value.rep is Rep.INT
         if not use_int_key and (index.value.rep is not Rep.REF or index.local is not None):
@@ -883,7 +884,7 @@ class BuiltinRules:
             getattr(idx_cls, '__index__', None) is int.__index__ and
             index.value.rep is Rep.REF and
             index.local is None and
-            not isinstance(index.value, (VirtualTuple, VirtualEmptyDict))
+            not isinstance(index.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
         ):
             if not self._exactly(container.value, kind, state) or not self._exactly(index.value, idx_cls, state):
                 return False
@@ -893,7 +894,7 @@ class BuiltinRules:
             idx_cls is None and
             index.value.rep is Rep.REF and
             index.local is None and
-            not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
+            not isinstance(index.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)) and
             (ot_raw := scopes.profile.read(OperandTypes, instr.offset)) is not None and
             len(ot_raw) >= 2 and
             ot_raw[1].types == 2 and
@@ -972,7 +973,7 @@ class BuiltinRules:
                 (idx_cls, iver)
                 if idx_cls is not None and
                 index.value.rep is Rep.REF and
-                not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
+                not isinstance(index.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)) and
                 frames.known_type(index.value) is None and
                 (iver := _rt.type_version(idx_cls))
                 else None
@@ -1184,7 +1185,7 @@ class BuiltinRules:
         needle, haystack = st.stack[-2], st.stack[-1]
         if haystack.value.rep is not Rep.REF or haystack.local is not None:
             return False
-        if isinstance(haystack.value, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(haystack.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             haystack = st.stack[-1] = frames.as_object(haystack)
 
         seen = scopes.profile.operand_types(instr.offset) or (None, None)
@@ -1208,7 +1209,7 @@ class BuiltinRules:
                 if nt is not None and
                 needle.value.rep is Rep.REF and
                 needle.local is None and
-                not isinstance(needle.value, (VirtualTuple, VirtualEmptyDict)) and
+                not isinstance(needle.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)) and
                 frames.known_type(needle.value) is None and
                 (nver := _rt.type_version(nt))
                 else None
@@ -1232,7 +1233,7 @@ class BuiltinRules:
 
         if needle.value.rep is not Rep.REF or needle.local is not None:
             return False
-        if isinstance(needle.value, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(needle.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             needle = st.stack[-2] = frames.as_object(needle)
         seen_c_raw = scopes.profile.read(OperandTypes, instr.offset)
         if seen_c_raw is not None and len(seen_c_raw) >= 1 and seen_c_raw[0].impure_tuple:
@@ -1450,7 +1451,7 @@ class BuiltinRules:
         if (
             value.local is not None or
             value.value.rep is not Rep.REF or
-            isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+            isinstance(value.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
         ):
             st.stack[-3] = value = frames.as_object(value)
 
@@ -1459,7 +1460,7 @@ class BuiltinRules:
             (
                 index.local is not None or
                 index.value.rep is not Rep.REF or
-                isinstance(index.value, (VirtualTuple, VirtualEmptyDict))
+                isinstance(index.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
             )
         ):
             st.stack[-1] = index = frames.as_object(index)
@@ -1503,7 +1504,7 @@ class BuiltinRules:
             (
                 val_num and
                 value.local is None and
-                not isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+                not isinstance(value.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
             )
         ):
             return False
@@ -1576,7 +1577,7 @@ class BuiltinRules:
         if (
             value.local is not None or
             value.value.rep is not Rep.REF or
-            isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+            isinstance(value.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
         ):
             st.stack[-3] = value = frames.as_object(value)
 
@@ -1613,7 +1614,7 @@ class BuiltinRules:
         value, container, index = st.stack[-3], st.stack[-2], st.stack[-1]
         if container.value.rep is not Rep.REF or container.local is not None:
             return False
-        if isinstance(container.value, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(container.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             return False
         if scopes.inline is not None and value.local is not None:
             return False
@@ -1636,7 +1637,7 @@ class BuiltinRules:
                 (idx_cls, iver)
                 if idx_cls is not None and
                 index.value.rep is Rep.REF and
-                not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
+                not isinstance(index.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)) and
                 frames.known_type(index.value) is None and
                 (iver := _rt.type_version(idx_cls))
                 else None

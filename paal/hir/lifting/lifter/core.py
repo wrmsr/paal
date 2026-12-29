@@ -17,7 +17,9 @@ Collaborator dependency DAG (strictly acyclic - zero back-edges, zero `dispose()
   Layer 9: `Lifter` (passes `self.lift_instr` at call time only; never stored on any collaborator)
 """
 import sys
+import typing as ta
 
+from .... import _rt
 from ....bytecode.decoding import DecodedInstr
 from ....sites.handlers import HandlerLandingInfo
 from ....utils import check
@@ -75,6 +77,7 @@ from ..tracking import UNBOUND
 from ..tracking import Local
 from ..tracking import NotInlinedError
 from ..tracking import State
+from ..tracking import TypeFact
 from .arith import ArithLifter
 from .arrays import ArrayTypeInferrer
 from .containers import ContainerAndOpLifter
@@ -632,22 +635,29 @@ class Lifter:
             )
 
         graph_em.cur = start if start is not None else cfg.blocks[entry_label]
-        nargs = (
-            code.co_argcount +
-            code.co_kwonlyargcount +
-            bool(code.co_flags & _CO_VARARGS) +
-            bool(code.co_flags & _CO_VARKEYWORDS)
-        )
+        nargs_fixed = code.co_argcount + code.co_kwonlyargcount
+        has_varargs = bool(code.co_flags & _CO_VARARGS)
+        has_varkw = bool(code.co_flags & _CO_VARKEYWORDS)
+        nargs = nargs_fixed + has_varargs + has_varkw
+        varargs_idx = nargs_fixed if has_varargs else -1
+        varkw_idx = (nargs_fixed + has_varargs) if has_varkw else -1
         locals_: list[Local] = []
+        entry_types: dict[ta.Any, TypeFact] = {}
         for index in range(policy.nlocalsplus):
             if index < nargs:
-                locals_.append(graph_em.emit(LoadLocal(index=index)))
+                lv = graph_em.emit(LoadLocal(index=index))
+                locals_.append(lv)
+                if not policy.observed:
+                    if index == varargs_idx and (tver := _rt.type_version(tuple)):
+                        entry_types[lv] = TypeFact(tuple, tver)
+                    elif index == varkw_idx and (dver := _rt.type_version(dict)):
+                        entry_types[lv] = TypeFact(dict, dver)
             elif index < code.co_nlocals:
                 locals_.append(UNBOUND)
             else:
                 locals_.append(None)
 
-        entered = State([], locals_, {}, {})
+        entered = State([], locals_, {}, {}, entry_types)
         if start is not None:
             start.term = Jump(target=self._joins.edge(start, entry_label, entered, two_way=False))
         else:

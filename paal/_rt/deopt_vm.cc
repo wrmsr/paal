@@ -142,6 +142,7 @@ static constexpr uint8_t OP_MAT_DICT = 32;
 static constexpr uint8_t OP_MAT_BOUND_METHOD = 33;
 static constexpr uint8_t OP_MAT_RECORD_ALLOC = 34;
 static constexpr uint8_t OP_MAT_RECORD_CTOR = 35;
+static constexpr uint8_t OP_MAT_FUNC = 36;
 
 static constexpr uint8_t OP_XCLOSE = 40;
 static constexpr uint8_t OP_XCLOSE_MANY = 41;
@@ -987,6 +988,48 @@ hir_deopt_vm(
                     deopt_oom();
                 }
                 temps[dst] = PyStackRef_FromPyObjectSteal(m).bits;
+                break;
+            }
+
+            case OP_MAT_FUNC: {
+                uint16_t dst = rd_u16(pc);
+                uint16_t v_code = rd_u16(pc);
+                uint16_t v_fobj = rd_u16(pc);
+                uint16_t n_cells = rd_u16(pc);
+                PyObject *code_obj = PyStackRef_AsPyObjectBorrow(
+                    _PyStackRef{static_cast<uintptr_t>(eval_val(v_code))});
+                PyObject *globals = nullptr;
+                if (v_fobj != VREF_NONE) {
+                    auto *fobj = reinterpret_cast<PyObject *>(static_cast<uintptr_t>(eval_val(v_fobj)));
+                    globals = PyFunction_GET_GLOBALS(fobj);
+                }
+                else if (frame != nullptr && frame->f_globals != nullptr) {
+                    globals = frame->f_globals;
+                }
+                else {
+                    globals = PyFunction_GET_GLOBALS(PyStackRef_AsPyObjectBorrow(frame->f_funcobj));
+                }
+                PyObject *fn = PyFunction_New(code_obj, globals);
+                if (fn == nullptr) {
+                    deopt_oom();
+                }
+                if (n_cells > 0) {
+                    PyObject *closure = PyTuple_New(static_cast<Py_ssize_t>(n_cells));
+                    if (closure == nullptr) {
+                        deopt_oom();
+                    }
+                    for (uint16_t i = 0; i < n_cells; i++) {
+                        uint16_t vc = rd_u16(pc);
+                        PyObject *cell = Py_NewRef(
+                            PyStackRef_AsPyObjectBorrow(_PyStackRef{static_cast<uintptr_t>(eval_val(vc))}));
+                        PyTuple_SET_ITEM(closure, static_cast<Py_ssize_t>(i), cell);
+                    }
+                    if (PyFunction_SetClosure(fn, closure) < 0) {
+                        deopt_oom();
+                    }
+                    Py_DECREF(closure);
+                }
+                temps[dst] = PyStackRef_FromPyObjectSteal(fn).bits;
                 break;
             }
 

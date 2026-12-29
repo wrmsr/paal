@@ -104,6 +104,7 @@ OP_MAT_DICT: int = 32
 OP_MAT_BOUND_METHOD: int = 33
 OP_MAT_RECORD_ALLOC: int = 34
 OP_MAT_RECORD_CTOR: int = 35
+OP_MAT_FUNC: int = 36
 
 OP_XCLOSE: int = 40
 OP_XCLOSE_MANY: int = 41
@@ -495,6 +496,24 @@ class SiteProgram:
         self._u16(dst)
         self._u16(v_func)
         self._u16(v_self)
+        return vref_temp(dst)
+
+    def mat_func(
+            self,
+            v_code: int,
+            v_fobj: int,
+            cells: ta.Sequence[int],
+            *,
+            dst_tmp: int | None = None,
+    ) -> int:
+        dst = self.alloc_tmp() if dst_tmp is None else dst_tmp
+        self._u8(OP_MAT_FUNC)
+        self._u16(dst)
+        self._u16(v_code)
+        self._u16(v_fobj)
+        self._u16(len(cells))
+        for vc in cells:
+            self._u16(vc)
         return vref_temp(dst)
 
     def mat_record_alloc(

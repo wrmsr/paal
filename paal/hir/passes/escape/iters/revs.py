@@ -15,6 +15,7 @@ from ....ir.ops import Null
 from ....ir.ops import Op
 from ....ir.ops import VirtualBoundMethod
 from ....ir.ops import VirtualEmptyDict
+from ....ir.ops import VirtualFunc
 from ....ir.ops import VirtualSeqIter
 from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
@@ -80,7 +81,7 @@ def _try_virtualize_reversed_iter(graph: Graph, order: list[Block], def_block: B
         seq_ent.local is not None or
         seq_ent.dup or
         seq.rep is not Rep.REF or
-        isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc))
     ):
         return False
 

@@ -8,6 +8,7 @@ from ..ir.ops import GuardIs
 from ..ir.ops import IsTypeVersion
 from ..ir.ops import Null
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualFunc
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.values import Phi
@@ -81,7 +82,7 @@ class SpecialAttrRules:
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
 
-        if isinstance(owner.value, (VirtualTuple, VirtualEmptyDict)):
+        if isinstance(owner.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             owner = st.stack[-1] = frames.as_object(owner)
 
         name = _SPECIAL_NAMES[instr.oparg]

@@ -841,6 +841,13 @@ class MirState(MirEmitter):
                     vi.set_used[op] = b.alloc8(8)
                     vi.set_rem[op] = b.alloc8(8)
 
+            if (
+                    isinstance(block.term, ForIter) and
+                    isinstance(block.term.viter, VirtualDictIter) and
+                    vi.dict_val_home is None
+            ):
+                vi.dict_val_home = b.alloc8(8)
+
     def alloc_scratch_and_callee_homes(self, order: list[Block]) -> None:
         b = self._b
         # Reserve upper-bound sizes lazily and materialize only requested homes into block 0 in deterministic

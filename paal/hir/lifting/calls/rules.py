@@ -55,6 +55,7 @@ from ...ir.ops import UnboxFloat
 from ...ir.ops import UnboxInt
 from ...ir.ops import VirtualBoundMethod
 from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
 from ...ir.ops import is_s59_int
 from ...ir.ops import unpack_unboxed_sig_full
@@ -495,13 +496,13 @@ class CallRules:
         x_e = st.stack[-1]
         if not (
             lst_e.value.rep is Rep.REF and
-            not isinstance(lst_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+            not isinstance(lst_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) and
             frames.known_type(lst_e.value) in (None, list, tuple) and
             (
                 x_e.value.rep is Rep.INT or
                 (
                     x_e.value.rep is Rep.REF and
-                    not isinstance(x_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                    not isinstance(x_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) and
                     frames.known_type(x_e.value) in (None, int)
                 )
             )

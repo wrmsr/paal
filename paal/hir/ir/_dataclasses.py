@@ -285,7 +285,7 @@ def _process_dataclass__f33fec1cbae16fe9cfd680d58a35ea6e54bacbee():
 
 
 @_register(
-    installer_sha1='61cc0b09a803dd026b1f66d33af99ad24782af8d',
+    installer_sha1='46a7d365a7642de6c0b514ebfb5fc00f1978bf4d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -295,15 +295,16 @@ def _process_dataclass__f33fec1cbae16fe9cfd680d58a35ea6e54bacbee():
             ", True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('exhausted_at', True, Tru"
             "e, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('body_at', True, True, None, T"
             "rue, True, None, False, None), 'instance', 'missing', 'short'), (('kind', True, True, None, True, True, No"
-            "ne, False, None), 'instance', 'value', 'or_none')), False), ((False,), (), ('none',), (False, False), ((),"
-            " (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "ne, False, None), 'instance', 'value', 'or_none'), (('viter', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'value', 'or_none')), False), ((False,), (), ('none',), (False, False), ((), (), False, "
+            "False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'ForIter'),
     ),
 )
-def _process_dataclass__61cc0b09a803dd026b1f66d33af99ad24782af8d():
+def _process_dataclass__46a7d365a7642de6c0b514ebfb5fc00f1978bf4d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -311,6 +312,7 @@ def _process_dataclass__61cc0b09a803dd026b1f66d33af99ad24782af8d():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__viter__ = __dc_gen__spec__.fields[7].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
         __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
@@ -325,6 +327,7 @@ def _process_dataclass__61cc0b09a803dd026b1f66d33af99ad24782af8d():
             exhausted_at,
             body_at,
             kind=__dc_gen__init__default__kind__,
+            viter=__dc_gen__init__default__viter__,
         ):
             self.instr = instr
             self.state = state
@@ -333,6 +336,7 @@ def _process_dataclass__61cc0b09a803dd026b1f66d33af99ad24782af8d():
             self.exhausted_at = exhausted_at
             self.body_at = body_at
             self.kind = kind
+            self.viter = viter
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -348,6 +352,7 @@ def _process_dataclass__61cc0b09a803dd026b1f66d33af99ad24782af8d():
                 'exhausted_at',
                 'body_at',
                 'kind',
+                'viter',
             ),
             return_type=None,
         )
@@ -369,6 +374,8 @@ def _process_dataclass__61cc0b09a803dd026b1f66d33af99ad24782af8d():
                 parts.append(f"body_at={s}")
             if (v := self.kind) is not None:
                 parts.append(f"kind={v!r}")
+            if (v := self.viter) is not None:
+                parts.append(f"viter={v!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -1948,6 +1955,7 @@ def _process_dataclass__19ffaec779d0aaece1cf5fd6ae4762bf66b0eeba():
         ('paal.hir.ir.ops', 'ListReversePrefix'),
         ('paal.hir.ir.ops', 'ListToTuple'),
         ('paal.hir.ir.ops', 'LoadClass'),
+        ('paal.hir.ir.ops', 'MakeFunction'),
         ('paal.hir.ir.ops', 'Null'),
         ('paal.hir.ir.ops', 'Op'),
         ('paal.hir.ir.ops', 'RangeIdx'),
@@ -1964,6 +1972,7 @@ def _process_dataclass__19ffaec779d0aaece1cf5fd6ae4762bf66b0eeba():
         ('paal.hir.ir.ops', 'TypeOf'),
         ('paal.hir.ir.ops', 'UnboxNumber'),
         ('paal.hir.ir.ops', 'VirtualEmptyDict'),
+        ('paal.hir.ir.ops', 'VirtualFunc'),
         ('paal.hir.ir.ops', 'VirtualRangeIter'),
         ('paal.hir.ir.ops', 'VirtualTuple'),
         ('paal.hir.ir.ops', 'WeakrefGet'),

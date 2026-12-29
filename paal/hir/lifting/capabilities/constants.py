@@ -13,6 +13,7 @@ from ...ir.ops import Const
 from ...ir.ops import Dup
 from ...ir.ops import VirtualBoundMethod
 from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
 from ...ir.reps import Rep
 from ...ir.values import Phi
@@ -52,6 +53,7 @@ _VIRTUAL_STACK_OPS = frozenset({
     VirtualTuple,
     VirtualEmptyDict,
     VirtualBoundMethod,
+    VirtualFunc,
 })
 
 _VIRTUAL_CONTAINER_OPS = frozenset({

@@ -3,6 +3,8 @@ import ctypes as ct
 import gc
 import struct
 import sys
+import types
+import typing as ta
 
 import pytest
 
@@ -643,3 +645,97 @@ def test_check_breaker_vm_pending_outcomes_and_exception_pads() -> None:
                     assert out == [None] * len(sig_items), (mode, out)
             finally:
                 signal.signal(signal.SIGALRM, prev)
+
+
+def test_deopt_vm_mat_func_and_closure_refcounts() -> None:
+    """Direct unit test for `OP_MAT_FUNC` (with and without closure cells) and refcount stability."""
+
+    arch = _native_arch()
+    if arch is None:
+        pytest.skip('native execution only on amd64/arm64')
+
+    def _template_outer(a: int, b: int) -> types.FunctionType:
+        return ta.cast(types.FunctionType, lambda x: x + a + b)
+
+    lam_with_cells = _template_outer(10, 20)
+    lam_code = lam_with_cells.__code__
+    assert lam_with_cells.__closure__ is not None
+    cell_a, cell_b = lam_with_cells.__closure__
+    plain_code = (lambda x: x * 3).__code__
+
+    vm_addr = _deopt_vm_addr()
+    dt = DeoptTableBuilder()
+
+    b = FunctionBuilder(
+        'deopt_mat_func',
+        ret=Ty.L,
+        params=[(Ty.L, 'fobj'), (Ty.L, 'ca'), (Ty.L, 'cb')],
+    )
+    b.block('start')
+    p_fobj, p_ca, p_cb = b.param('fobj'), b.param('ca'), b.param('cb')
+
+    prog = dt.new_site()
+    vfobj = prog.val(p_fobj)
+    vca = prog.val(p_ca)
+    vcb = prog.val(p_cb)
+
+    t_plain = prog.mat_func(prog.const_addr(id(plain_code)), vfobj, [])
+    t_closed = prog.mat_func(prog.const_addr(id(lam_code)), vfobj, [vca, vcb])
+    t_tup = prog.mat_tuple([t_plain, t_closed])
+    prog.xclose(t_plain)
+    prog.xclose(t_closed)
+    prog.ret(prog.sr_op(t_tup, SR_SUB_AS_OBJ_STEAL))
+
+    sid, svals = dt.finish_site(prog)
+    rw = dt.allocate_raw_words()
+    b.cold_exit(sid, vm_addr, rw.addr, svals)
+
+    smaps: dict[int, tuple[StackMapLoc, ...]] = {}
+    code = assemble(b.fn, arch, stackmaps_out=smaps)
+    dt.patch_locs(smaps)
+
+    mem = _rt.CodeMemory(len(code))
+    mem.write(0, code)
+    mem.make_executable()
+    fn = ct.PYFUNCTYPE(ct.c_uint64, ct.c_uint64, ct.c_uint64, ct.c_uint64)(mem.addr)
+
+    fobj_id = id(_template_outer)
+    ca_id = id(cell_a)
+    cb_id = id(cell_b)
+
+    res = _steal_pyobj(fn(fobj_id, ca_id, cb_id))
+    assert isinstance(res, tuple) and len(res) == 2
+    f_plain, f_closed = res
+    assert callable(f_plain) and callable(f_closed)
+    assert f_plain.__code__ is plain_code
+    assert f_plain.__globals__ is _template_outer.__globals__
+    assert f_plain.__closure__ is None
+    assert f_plain(7) == 21
+    assert f_closed.__code__ is lam_code
+    assert f_closed.__globals__ is _template_outer.__globals__
+    assert f_closed.__closure__ == (cell_a, cell_b)
+    assert f_closed(5) == 35
+    del res, f_plain, f_closed
+
+    gc.collect()
+    rc_before = (
+        sys.getrefcount(_template_outer),
+        sys.getrefcount(cell_a),
+        sys.getrefcount(cell_b),
+        sys.getrefcount(plain_code),
+        sys.getrefcount(lam_code),
+    )
+    for _ in range(32):
+        r2 = _steal_pyobj(fn(fobj_id, ca_id, cb_id))
+        assert isinstance(r2, tuple)
+        assert r2[0](2) == 6 and r2[1](3) == 33
+        del r2
+    gc.collect()
+    rc_after = (
+        sys.getrefcount(_template_outer),
+        sys.getrefcount(cell_a),
+        sys.getrefcount(cell_b),
+        sys.getrefcount(plain_code),
+        sys.getrefcount(lam_code),
+    )
+    assert rc_after == rc_before, (rc_before, rc_after)

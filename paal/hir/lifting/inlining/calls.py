@@ -33,6 +33,7 @@ from ...ir.ops import UnboxInt
 from ...ir.ops import VirtualBoundMethod
 from ...ir.ops import VirtualDict
 from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
 from ...ir.optraits import VIRTUAL_STATIC_VALUE_OPS
 from ...ir.reps import Rep
@@ -184,7 +185,7 @@ def _splice_profiled_call(
     """
 
     if (
-        isinstance(callee, (Const, Null, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+        isinstance(callee, (Const, Null, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
         callee.rep is not Rep.REF
     ):
         return False
@@ -377,7 +378,7 @@ def _splice_local_code(
         arg_vals: list[Value] = []
         for at in range(len(caller.stack) - nparams, len(caller.stack)):
             entry = caller.stack[at]
-            if entry.local is not None and entry.value.rep not in NUMBERS:
+            if (entry.local is not None and entry.value.rep not in NUMBERS) or isinstance(entry.value, VirtualFunc):
                 caller.stack[at] = entry = frames.boxed(entry)
             arg_vals.append(entry.value)
 
@@ -819,7 +820,7 @@ def call_bound(
         if (
             e.owned and
             e.value.rep is Rep.REF and
-            not isinstance(e.value, (VirtualTuple, VirtualEmptyDict))
+            not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
         )
     ])
     if scopes.inline is None:
@@ -1365,7 +1366,7 @@ def _call_ex_virtual_known(
 
     if (
         func_v.rep is Rep.REF and
-        not isinstance(func_v, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualBoundMethod))
+        not isinstance(func_v, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualBoundMethod, VirtualFunc))
     ):
         cal_ex = scopes.profile.read(Callees, instr.offset)
         if cal_ex is not None and cal_ex.kind == 'function' and type(cal_ex.func) is types.FunctionType:
@@ -1399,7 +1400,7 @@ def _call_ex_virtual_vec(
 
     is_vbm = isinstance(func_v, VirtualBoundMethod)
     if not is_vbm and (
-        isinstance(func_v, (VirtualTuple, VirtualEmptyDict, VirtualDict)) or
+        isinstance(func_v, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualFunc)) or
         func_v.rep is not Rep.REF or
         st.stack[-4].local is not None
     ):
@@ -1439,7 +1440,7 @@ def _call_ex_virtual_vec(
         if (
             e.owned and
             e.value.rep is Rep.REF and
-            not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualBoundMethod))
+            not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualBoundMethod, VirtualFunc))
         )
     )
     effects.release(instr, to_release)
@@ -1519,8 +1520,8 @@ def _call_ex_bound_or_generic(
     if isinstance(func_v, VirtualBoundMethod):
         if (
             not isinstance(recv_v, Null) or
-            isinstance(args_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
-            isinstance(kw_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            isinstance(args_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
+            isinstance(kw_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc))
         ):
             return False
 
@@ -1640,7 +1641,7 @@ def call_ex(
 
     if (
         isinstance(kw_v, (Null, VirtualEmptyDict)) and
-        not isinstance(args_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+        not isinstance(args_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) and
         args_v.rep is Rep.REF and
         isinstance(recv_v, Null) and
         _call_ex_varargs_forward(scopes, frames, splicer, instr, func_v, args_v, lift_instr=lift_instr)

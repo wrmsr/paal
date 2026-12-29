@@ -115,15 +115,22 @@ class ForIter(Term):
     # what the loop has been seen made over - the profile's finding at its GET_ITER: 'list', 'tuple', 'range',
     # 'generator'; None where it says nothing, or more than one thing (lowering.loops)
     kind: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    # Optional explicit virtual iterator (e.g. `VirtualDictIter` in a fused `<genexpr>` loop) whose yielded
+    # item is read via `DictIterVal` rather than `frame->stackpointer`.
+    viter: Value | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
 
     def successors(self) -> ta.Sequence[Block]:
         return (self.exhausted, self.body)
 
     def operands(self) -> ta.Sequence[Value]:
+        if self.viter is not None:
+            return (*self.state.values(), self.viter)
         return tuple(self.state.values())
 
     def replace_operands(self, repl: ta.Mapping[Value, Value]) -> None:
         self.state = self.state.replaced(repl)
+        if self.viter is not None:
+            self.viter = repl.get(self.viter, self.viter)
 
     def retarget(self, old: Block, new: Block) -> None:
         if self.exhausted is old:

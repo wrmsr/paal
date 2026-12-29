@@ -25,6 +25,7 @@ from ...ir.ops import StoreField
 from ...ir.ops import StoreLocal
 from ...ir.ops import SwapLocal
 from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
 from ...ir.reps import Rep
 from ...ir.values import Phi
@@ -365,7 +366,7 @@ class LocalsLifter:
         if (
                 val.local is not None or
                 val.value.rep is not Rep.REF or
-                isinstance(val.value, (VirtualTuple, VirtualEmptyDict))
+                isinstance(val.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
         ):
             st.stack[-1] = val = frames.as_object(val)
 

@@ -13,6 +13,8 @@ Tests for M8:
 import types
 import typing as ta
 
+import pytest
+
 from ... import api
 from .. import testing
 from ..testing import check
@@ -417,3 +419,265 @@ def test_m8_semantics_edge_cases_and_refs(monkeypatch) -> None:
         finally:
             del ns['SubAbcMeta'].__instancecheck__
         assert ns['check_sub_abc'](42) is False
+
+
+def test_explicit_pos_with_varkw_forwarding():
+    """
+    `build_tuple` virtualizes `f(a, ..., **kw)` when `no_keywords` can elide empty/fresh `**kw` (both inside spliced
+    callees and in root `**kw` functions), preserving exact deopt materialization, exception/side-effect semantics,
+    unboxed-arg fallback, and refcount soundness.
+    """
+
+    src = """
+class Box:
+    __slots__ = ('v', 'seen')
+    def __init__(self, v):
+        self.v = v
+        self.seen = 0
+
+class Boom:
+    @property
+    def v(self):
+        raise LookupError('boom')
+
+def leaf(o, off=0):
+    return o.v + off
+
+def fwd1(o, **kw):
+    return leaf(o, **kw)
+
+def fwd2(o, **kw):
+    return fwd1(o, **kw)
+
+def fwd3(o, **kw):
+    return fwd2(o, **kw)
+
+def sum_fwd3(data):
+    s = 0
+    for o in data:
+        s += fwd3(o)
+    return s
+
+def kfwd1(o, **kw):
+    return leaf(o, **kw)
+
+def kfwd2(o, **kw):
+    return kfwd1(o, **kw)
+
+def call_kfwd2_kw(o):
+    return kfwd2(o, off=3)
+
+def pair_leaf(o, x, off=0):
+    return o.v + x + off
+
+def root_fwd(o, x, **kw):
+    return pair_leaf(o, x, **kw)
+
+def big_callee(a, b=0, c=0, d=0, e=0, f=0, g=0, h=0, off=0):
+    r = a + b + c + d + e + f + g + h + off
+    r = r + 1 - 1
+    r = r + 2 - 2
+    r = r + 3 - 3
+    r = r + 4 - 4
+    r = r + 5 - 5
+    r = r + 6 - 6
+    r = r + 7 - 7
+    r = r + 8 - 8
+    r = r + 9 - 9
+    r = r + 10 - 10
+    return r
+
+def fwd_int_unspliced(x, **kw):
+    a = x + 1
+    return big_callee(a, **kw)
+
+def call_fwd_int(x):
+    return fwd_int_unspliced(x)
+
+def fwd_owned(o, **kw):
+    return leaf(o, **kw) + (o.v if hasattr(o, 'v') else 0)
+
+def mut_fwd(o, **kw):
+    o.seen += 1
+    return leaf(o, **kw)
+
+def call_mut_fwd(o):
+    return mut_fwd(o)
+
+def take_dict(d, extra=0):
+    return len(d) + extra
+
+def self_kw(**kw):
+    return take_dict(kw, **kw)
+
+def call_self_kw():
+    return self_kw()
+"""
+    ns: dict[str, ta.Any] = {}
+    exec(compile(src, '<test_pos_varkw_fwd>', 'exec'), ns)
+    box_cls = ns['Box']
+    boom_cls = ns['Boom']
+    data = [box_cls(i % 13) for i in range(64)]
+
+    drive_cases: list[tuple[str, list[ta.Any]]] = [
+        ('leaf', [(box_cls(1),)]),
+        ('fwd1', [(box_cls(1),)]),
+        ('fwd2', [(box_cls(1),)]),
+        ('fwd3', [(box_cls(1),)]),
+        ('sum_fwd3', [(data,)]),
+        ('kfwd1', [(box_cls(1),)]),
+        ('kfwd2', [(box_cls(1),)]),
+        ('call_kfwd2_kw', [(box_cls(1),)]),
+        ('pair_leaf', [(box_cls(2), 5)]),
+        ('root_fwd', [(box_cls(2), 5)]),
+        ('big_callee', [(10,)]),
+        ('fwd_int_unspliced', [(10,)]),
+        ('call_fwd_int', [(10,)]),
+        ('mut_fwd', [lambda: (box_cls(3),)]),
+        ('call_mut_fwd', [lambda: (box_cls(3),)]),
+        ('take_dict', [({},)]),
+        ('self_kw', [()]),
+        ('call_self_kw', [()]),
+    ]
+
+    with hir_session():
+        for name, args in drive_cases:
+            drive(ns[name], args)
+
+        # 3-layer explicit positional + **kw forwarding collapses with zero BuildTuple / CallEx / GuardEmptyDict!
+        g3 = graph_of(ns['sum_fwd3'])
+        assert 'BuildTuple' not in g3 and 'CallEx' not in g3 and 'GuardEmptyDict' not in g3, g3
+        assert 'LoadField' in g3, g3
+
+        # Fresh non-empty **kw forwarding through 2 layers collapses with zero BuildTuple / BuildDict / CallEx!
+        g3k = graph_of(ns['call_kfwd2_kw'])
+        assert 'BuildTuple' not in g3k and 'BuildDict' not in g3k and 'CallEx' not in g3k, g3k
+        assert 'LoadField' in g3k, g3k
+
+        # Root **kw function also avoids BuildTuple on empty **kw, guarding via GuardEmptyDict!
+        gr = graph_of(ns['root_fwd'])
+        assert 'BuildTuple' not in gr and 'GuardEmptyDict' in gr, gr
+
+        # Runtime checks: non-empty kw deopt, invalid kwarg TypeError, Boom property exception, global rebind.
+        assert ns['sum_fwd3'](data) == sum(o.v for o in data)
+        assert ns['call_kfwd2_kw'](box_cls(4)) == 7
+        assert ns['root_fwd'](box_cls(2), 5) == 7
+        assert ns['root_fwd'](box_cls(2), 5, off=9) == 16
+        assert ns['call_fwd_int'](10) == 11
+        assert ns['fwd_int_unspliced'](10, off=4) == 15
+        assert ns['self_kw']() == 0
+        assert ns['self_kw'](extra=7) == 8
+        assert ns['call_self_kw']() == 0
+
+        with pytest.raises(TypeError):
+            ns['fwd3'](box_cls(1), bad_kw=1)
+
+        with pytest.raises(TypeError):
+            ns['root_fwd'](box_cls(1), 2, bad_kw=1)
+
+        b_ok = box_cls(4)
+        assert ns['call_mut_fwd'](b_ok) == 4 and b_ok.seen == 1
+        with pytest.raises(LookupError, match='boom'):
+            ns['sum_fwd3']([box_cls(1), boom_cls()])
+
+        # Global rebind invalidates spliced leaf cleanly.
+        orig_leaf = ns['leaf']
+        ns['leaf'] = lambda o, off=0: -o.v + off
+        try:
+            assert ns['sum_fwd3'](data) == -sum(o.v for o in data)
+            assert ns['call_kfwd2_kw'](box_cls(4)) == -1
+        finally:
+            ns['leaf'] = orig_leaf
+        assert ns['sum_fwd3'](data) == sum(o.v for o in data)
+
+    # Full differential + forced-leave + observed-mode + Tier-1 verification via `check`.
+    check(ns['sum_fwd3'], [(data,)], [([box_cls(1), boom_cls()],)])
+    check(ns['call_kfwd2_kw'], [(box_cls(4),)], [(boom_cls(),)])
+    check(ns['root_fwd'], [(box_cls(2), 5)], [(boom_cls(), 1)])
+    check(ns['call_fwd_int'], [(10,), (20,)], [(10**30,)])
+    check(ns['call_mut_fwd'], [lambda: (box_cls(3),)], [lambda: (boom_cls(),)])
+    check(ns['call_self_kw'], [()], [])
+    check(ns['self_kw'], [()], [])
+
+
+def test_issubclass_tuple_abc_caching_and_invalidation():
+    """
+    `ll_issubclass` unpacks tuple targets so ABC / `_SpecialGenericAlias` members populate the ABC cache on fallback,
+    eliminating repeated cold fallbacks and deopts on `issubclass(cls, (Sequence, list, ...))` while preserving
+    custom-metaclass semantics, left-to-right short-circuiting, and `register()` invalidation.
+    """
+
+    src = """
+import abc
+import collections.abc
+import typing as ta
+
+class Plain:
+    pass
+
+class RegTarget:
+    pass
+
+class MyAbc(abc.ABC):
+    @abc.abstractmethod
+    def marker(self):
+        raise NotImplementedError
+
+SEQ_TUP = (collections.abc.Sequence, list, tuple, set, frozenset)
+SGA_TUP = (ta.Sequence, list, tuple)
+ABC_TUP = (MyAbc, int)
+
+def check_seq(c):
+    return issubclass(c, SEQ_TUP)
+
+def check_sga(c):
+    return issubclass(c, SGA_TUP)
+
+def check_abc_helper(c):
+    return issubclass(c, ABC_TUP)
+
+def call_check_abc(c):
+    return check_abc_helper(c)
+"""
+    ns: dict[str, ta.Any] = {}
+    exec(compile(src, '<test_issubclass_tuple_abc>', 'exec'), ns)
+    plain_cls = ns['Plain']
+    reg_target = ns['RegTarget']
+    my_abc = ns['MyAbc']
+
+    with hir_session():
+        drive(ns['check_seq'], [(int,), (list,), (plain_cls,)])
+        drive(ns['check_sga'], [(int,), (list,), (plain_cls,)])
+        drive(ns['check_abc_helper'], [(reg_target,), (int,)])
+        drive(ns['call_check_abc'], [(reg_target,), (int,)])
+
+        assert 'IsSubclassKnown' in graph_of(ns['call_check_abc'])
+        # Warm once so tuple ABC entries are populated, then verify zero further deopts.
+        assert ns['check_seq'](plain_cls) is False
+        assert ns['check_seq'](int) is False
+        assert ns['check_seq'](list) is True
+        assert ns['check_sga'](plain_cls) is False
+        assert ns['call_check_abc'](reg_target) is False
+
+        before_seq = (api.get_code_state(ns['check_seq']) or {}).get('deopts', 0)
+        before_abc = (api.get_code_state(ns['call_check_abc']) or {}).get('deopts', 0)
+        for _ in range(30):
+            assert ns['check_seq'](int) is False
+            assert ns['check_seq'](plain_cls) is False
+            assert ns['check_seq'](list) is True
+            assert ns['check_sga'](plain_cls) is False
+            assert ns['call_check_abc'](reg_target) is False
+            assert ns['call_check_abc'](int) is True
+        after_seq = (api.get_code_state(ns['check_seq']) or {}).get('deopts', 0)
+        after_abc = (api.get_code_state(ns['call_check_abc']) or {}).get('deopts', 0)
+        assert after_seq == before_seq, f'unexpected deopts on check_seq: {after_seq - before_seq}'
+        assert after_abc == before_abc, f'unexpected deopts on call_check_abc: {after_abc - before_abc}'
+
+        # Dynamic ABC.register invalidates cached negative tuple answer cleanly.
+        my_abc.register(reg_target)
+        assert ns['call_check_abc'](reg_target) is True
+        assert ns['check_abc_helper'](reg_target) is True
+
+    check(ns['check_seq'], [(int,), (list,), (plain_cls,)], [(str,), (dict,), (42,)])
+    check(ns['check_sga'], [(int,), (list,), (plain_cls,)], [(str,), (42,)])
+    check(ns['call_check_abc'], [(reg_target,), (int,)], [(plain_cls,), (42,)])

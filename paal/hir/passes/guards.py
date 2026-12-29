@@ -272,10 +272,12 @@ def is_shared_heap_op(op: Op) -> bool:
 def is_shared_heap_for_iter(term: ForIter) -> bool:
     """True unless `term` iterates a provably immutable sequence/range/frozendict/frozenset."""
 
-    if term.state.callee is not None or len(term.state.stack) < 2:
+    if term.viter is not None:
+        it = term.viter
+    elif term.state.callee is not None or len(term.state.stack) < 2:
         return True
-
-    it = term.state.stack[-2].value
+    else:
+        it = term.state.stack[-2].value
     if isinstance(it, (VirtualRangeIter, VirtualTupleIter)):
         return False
     if isinstance(it, (VirtualSeqIter, VirtualEnumIter)):

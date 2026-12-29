@@ -714,6 +714,9 @@ def test_wave5_typechecks_and_calls_stubs() -> None:
     import collections.abc  # noqa: PLC0415
     import typing as ta  # noqa: PLC0415
 
+    from ...hir.lifting.calls.builtinops import ensure_abc_setup  # noqa: PLC0415
+
+    ensure_abc_setup()
     reg = ensure_loaded()
     syms = SymbolTable(_rt.get_helper_addrs())
 
@@ -773,6 +776,55 @@ def test_wave5_typechecks_and_calls_stubs() -> None:
     assert issub_rem(SubPlain, (int, Plain)) == 1
     assert issub_rem(Plain, (int, str)) == 0
     assert issub_rem(42, int) == -1  # non-type returns -1
+
+    # Tuple containing ABCs / SGAs populates the ABC cache on fallback so subsequent remembered checks resolve.
+    class FreshUnrelated:
+        pass
+
+    class FreshAbc(abc.ABC):
+        @abc.abstractmethod
+        def ping(self) -> int:
+            raise NotImplementedError
+
+    class FreshCustomMeta(type):
+        def __subclasscheck__(cls, subclass: type) -> bool:
+            return subclass is Plain
+
+    class FreshCustom(metaclass=FreshCustomMeta):
+        pass
+
+    seq_tup = (collections.abc.Sequence, list, tuple, set, frozenset)
+    assert issub(FreshUnrelated, seq_tup) == 0
+    assert issub_rem(FreshUnrelated, seq_tup) == 0
+
+    sga_tup = (ta.Sequence, set)
+    assert issub(FreshUnrelated, sga_tup) == 0
+    assert issub_rem(FreshUnrelated, sga_tup) == 0
+
+    # Mixed tuple with custom metaclass + ABC still caches the ABC member without breaking custom metaclass semantics.
+    mixed_tup = (FreshAbc, FreshCustom)
+    assert issub(FreshUnrelated, mixed_tup) == 0
+    assert issub_rem(FreshUnrelated, (FreshAbc,)) == 0
+    assert issub_rem(FreshUnrelated, mixed_tup) == -1
+    assert issub(Plain, mixed_tup) == 1
+
+    # Positive registration invalidates the cached negative tuple answer immediately.
+    abc_tup = (FreshAbc, int)
+    assert issub(FreshUnrelated, abc_tup) == 0
+    assert issub_rem(FreshUnrelated, abc_tup) == 0
+    FreshAbc.register(FreshUnrelated)
+    assert issub_rem(FreshUnrelated, abc_tup) == -1
+    assert issub(FreshUnrelated, abc_tup) == 1
+    assert issub_rem(FreshUnrelated, abc_tup) == 1
+
+    # Left-to-right short-circuiting avoids invalid later tuple entries; false prefix still raises on bad entry.
+    assert issub(list, (collections.abc.Sequence, 123)) == 1
+    assert issub(FreshUnrelated, ()) == 0
+    assert issub(42, ()) == 0
+    with pytest.raises(TypeError):
+        issub(int, (FreshAbc, 123))
+    with pytest.raises(TypeError):
+        issub(42, (int,))
 
 
 def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
