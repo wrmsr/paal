@@ -24,9 +24,6 @@ from ..utils import check
 from .asan import asan_addrs
 from .asan import instrument_asan
 from .nodes import Function
-from .render import build_qbe_fn
-from .render import render_function
-from .render import render_records
 from .textstage import TextStageResult
 from .textstage import assemble_asm
 from .textstage import current_text_stage
@@ -34,6 +31,9 @@ from .textstage import module_code
 from .textstage import run_text_stage_in_process
 from .tsan import instrument_tsan
 from .tsan import tsan_addrs
+lazy from .render import build_qbe_fn
+lazy from .render import render_function
+lazy from .render import render_records
 
 
 if ta.TYPE_CHECKING:
@@ -209,6 +209,8 @@ def _ensure_backend_loaded(arch: str) -> None:
         from ..qbe import driver as _qbe_driver  # noqa: F401, PLC0415
         from ..qbe import util as _qbe_util  # noqa: F401, PLC0415
         from ..qbe.asmemit import AsmOut  # noqa: PLC0415
+        # Materialize lazy `mir.render` imports on the clean thread so scratch compiles never allocate module objects.
+        _ = (build_qbe_fn, render_function, render_records)
         _qbe_target(arch)
         if arch == 'arm64':
             # Pre-populate both baseline and LSE arm64 Target objects on the clean thread so scratch compiles
@@ -397,6 +399,29 @@ def assemble(
     asm_text = want_asm or via_text or d.asm_text
     comments = bool(fn.meta.get('comments'))
     stage = current_text_stage()
+    if (
+        stage is not None and
+        hasattr(stage, 'run_mir') and
+        not (via_text or d.il_text or (dump_level & PAAL_DUMP_IL))
+    ):
+        res_mir = stage.run_mir(
+            fn,
+            arch,
+            comments=comments,
+            want_asm=asm_text,
+            fast=fast,
+            cpu_caps=cpu_caps,
+        )
+        if res_mir is not None:
+            if stackmaps_out is not None and res_mir.stackmaps:
+                from ..qbe.lite.types import StackMapLoc  # noqa: PLC0415
+                for sid, locs_t in res_mir.stackmaps.items():
+                    stackmaps_out[sid] = tuple(StackMapLoc(k, v, c) for k, v, c in locs_t)
+            if want_asm and (res_asm := res_mir.asm) is not None:
+                dump(res_asm)
+            return res_mir.data
+        stage = None
+
     if stage is None and not (via_text or d.il_text):
         if dump_level & PAAL_DUMP_IL:
             records = render_records(fn)

@@ -4,8 +4,8 @@ import typing as ta
 from ....utils import dataclasses as dc
 from ...amd64.relocationkinds import Amd64RelocationKind
 from ...arches import Arch
-from ...arm64.fields import Arm64RelocationKind
-from ...relocations import RelocationKind
+from ...arm64.lite.fields import Arm64RelocationKind
+from ...lite.relocations import RelocationKind
 from . import consts
 
 

@@ -5,13 +5,10 @@ Fail-closed is a core design rule: anything asm does not positively recognize ra
 here are deliberately semantic - callers can distinguish 'your operands cannot encode' from 'these bytes are not a
 supported instruction' from 'this object file is outside the supported subset'.
 """
+from .lite.errors import AsmError
 
 
 ##
-
-
-class AsmError(Exception):
-    """Base for all asm errors."""
 
 
 class UnsupportedFeatureError(AsmError):
@@ -31,10 +28,6 @@ class DecodingError(AsmError):
 
 class LabelError(AsmError):
     """Raised on label misuse: rebinding, resolving a label never bound, ..."""
-
-
-class RelocationError(AsmError):
-    """Raised on relocation construction or resolution failures."""
 
 
 class SymbolError(AsmError):

@@ -11,9 +11,9 @@ import typing as ta
 
 from .amd64 import targ as amd64_targ
 from .arm64 import targ as arm64_targ
-from .check import QbeParseError
 from .check import nn
 from .driver import Driver
+from .lite.check import QbeParseError
 from .rv64 import targ as rv64_targ
 from .types import Target
 from .util import Context

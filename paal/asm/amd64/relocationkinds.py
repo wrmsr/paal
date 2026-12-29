@@ -1,5 +1,5 @@
 """The amd64 relocation concepts; object-format writers map these onto concrete ELF/Mach-O relocation types."""
-from ..relocations import RelocationKind
+from ..lite.relocations import RelocationKind
 
 
 ##

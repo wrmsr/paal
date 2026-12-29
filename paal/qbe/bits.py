@@ -30,13 +30,6 @@ def lo32(x: int) -> int:
     return x & MASK32
 
 
-def wrap64(x: int) -> int:
-    """Reinterpret the low 64 bits of x as a signed 64-bit integer."""
-
-    x &= MASK64
-    return x - (1 << 64) if x >> 63 else x
-
-
 def wrap32(x: int) -> int:
     """Reinterpret the low 32 bits of x as a signed 32-bit integer."""
 

@@ -14,8 +14,8 @@ from ....utils import dataclasses as dc
 from ...arches import Arch
 from ...bits import align_up
 from ...bits import fits_sint
-from ...errors import RelocationError
 from ...errors import UnsupportedFeatureError
+from ...lite.errors import RelocationError
 from ...modules import Module
 from ...sections import SectionKind
 from ...symbols import CommonSymbolDef

@@ -17,7 +17,7 @@ from .. import parse
 from ..amd64.targ import t_amd64_sysv
 from ..asmemit import forget_ins_memos
 from ..asmemit import ins_memo
-from ..check import QbeParseError
+from ..lite.check import QbeParseError
 from ..types import Addr
 from ..types import Alias
 from ..types import Blk

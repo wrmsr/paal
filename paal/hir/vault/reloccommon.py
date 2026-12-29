@@ -9,7 +9,7 @@ from ... import _rt
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.layout import object_layout
 from ...mir.asan import asan_addrs
-from ...qbe.bits import wrap64
+from ...qbe.lite.bits import wrap64
 from ...utils import dataclasses as dc
 from ..lowering import resuming as _resuming
 from ..lowering.entries import layout as entry_layout

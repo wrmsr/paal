@@ -3,6 +3,7 @@ Disk caching for `paal`'s 6 process-wide direct-entry & generator-resume stubs (
 pure-Python `paal/llpy` native stubs (`STUBS`), stored as `ENTRY_STUBS` / `LL_STUB` entries inside LSM `.pvpack`
 files (in `paal/__pycache__/__paal__/<ver>/` or an explicit `PackStore`).
 """
+import contextlib
 import ctypes as ct
 import json
 import struct
@@ -180,6 +181,7 @@ def build_relocatable_stubs(
         target: Target,
         *,
         epoch: str | None = None,
+        worker: ta.Any = None,
 ) -> CachedStubBundle:
     """Build all 6 process-wide entry & generator stubs in relocatable `$__pt` form via `entries.build_stub_mirs`."""
 
@@ -203,7 +205,9 @@ def build_relocatable_stubs(
         try:
             rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, extra_imms)
             try:
-                text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), target.arch, cpu_caps=eff_caps)
+                text, pt_off, relocs = _assemble_relocatable(
+                    rw_fn, len(slots), target.arch, cpu_caps=eff_caps, worker=worker,
+                )
             finally:
                 rw_fn.dispose()
         finally:
@@ -346,6 +350,7 @@ def ensure_cached_entry_stubs(
         disable_hook: bool = False,
         run_scratch: ta.Callable[..., ta.Any] | None = None,
         run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
+        worker: ta.Any = None,
 ) -> tuple[Stubs, bool]:
     """
     Populate `paal.hir.lowering.entries._STUBS` from the vault pack store if present (or build relocatable stubs and
@@ -386,7 +391,7 @@ def ensure_cached_entry_stubs(
 
             eff_ro = read_only or ps.stubs_read_only
             helpers: SymbolTable = CachingSymbolTable(
-                _rt.get_helper_addrs(), store=ps, target=tgt, read_only=eff_ro,
+                _rt.get_helper_addrs(), store=ps, target=tgt, read_only=eff_ro, worker=worker,
             )
 
             raw = ps.load_entry_stubs(lay.code_extra_index, cpu_caps=eff_caps)
@@ -406,11 +411,15 @@ def ensure_cached_entry_stubs(
             # Cache miss: build relocatable stubs once (on scratch if available), buffer into pack store, and install!
             if run_scratch is not None:
                 def _build_encoded() -> bytes:
-                    return encode_stub_bundle(build_relocatable_stubs(helpers, tgt, epoch=ps.epoch))
+                    return encode_stub_bundle(
+                        build_relocatable_stubs(helpers, tgt, epoch=ps.epoch, worker=worker),
+                    )
 
                 encoded_raw: bytes = run_scratch(_build_encoded)
             else:
-                encoded_raw = encode_stub_bundle(build_relocatable_stubs(helpers, tgt, epoch=ps.epoch))
+                encoded_raw = encode_stub_bundle(
+                    build_relocatable_stubs(helpers, tgt, epoch=ps.epoch, worker=worker),
+                )
 
             def _install_miss() -> Stubs:
                 bundle = decode_stub_bundle(encoded_raw)
@@ -554,6 +563,7 @@ def _build_ll_stub_part(
         *,
         cpu_caps: int = 0,
         stub_resolver: ta.Callable[[types.FunctionType], int],
+        worker: ta.Any = None,
 ) -> CachedStubPart:
     from ...llpy.compiler import compile_ast  # noqa: PLC0415
     from .reloc import _assemble_relocatable  # noqa: PLC0415
@@ -604,7 +614,9 @@ def _build_ll_stub_part(
 
         rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, frozenset())
         try:
-            text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), arch, cpu_caps=cpu_caps)
+            text, pt_off, relocs = _assemble_relocatable(
+                rw_fn, len(slots), arch, cpu_caps=cpu_caps, worker=worker,
+            )
         finally:
             rw_fn.dispose()
     finally:
@@ -693,6 +705,7 @@ def ensure_cached_ll_stub(
         *,
         target: Target | None = None,
         read_only: bool = False,
+        worker: ta.Any = None,
 ) -> int | None:
     """
     Resolve a `paal/llpy` stub through the vault pack store (`EntryKind.LL_STUB`), materializing directly into
@@ -793,7 +806,7 @@ def ensure_cached_ll_stub(
                     sub_name = f'_ll_{sub_fn.__name__}'
                     reg.register(sub_name, sub_fn)
 
-            addr = ensure_cached_ll_stub(ps, sub_name, helpers, target=tgt, read_only=eff_ro)
+            addr = ensure_cached_ll_stub(ps, sub_name, helpers, target=tgt, read_only=eff_ro, worker=worker)
             if addr is None:
                 addr = reg.resolve_addr(sub_name, helpers, arch=arch)
             if addr is None:
@@ -803,7 +816,7 @@ def ensure_cached_ll_stub(
 
         try:
             part = _build_ll_stub_part(
-                name, fn, spec, helpers, arch, cpu_caps=eff_caps, stub_resolver=_resolve_sub,
+                name, fn, spec, helpers, arch, cpu_caps=eff_caps, stub_resolver=_resolve_sub, worker=worker,
             )
             if not eff_ro:
                 ps.save_ll_stub(
@@ -843,11 +856,13 @@ def ensure_cached_preserve_stub(
         *,
         target: Target | None = None,
         read_only: bool = False,
+        worker: ta.Any = None,
 ) -> int | None:
     """
     Resolve a preserve-most wrapper (`pm_all_*` / `pm_gpr_*`) through the vault pack store (`EntryKind.LL_STUB`) so
     warm Vault restarts (`lazy_compiler=True`) materialize preserve wrappers with zero `paal.asm` or `paal.mir`
-    imports; on cache miss, assembles a relocatable wrapper and persists it to the vault store.
+    imports; on cache miss, assembles a relocatable wrapper (via `worker` when supplied) and persists it to the
+    vault store.
     """
 
     tgt = target or get_native_target()
@@ -868,12 +883,35 @@ def ensure_cached_preserve_stub(
             return addr_hit
 
     from ...llpy.preserve import PRESERVE_WRAPPERS  # noqa: PLC0415
-    from ...llpy.preserve import assemble_preserve_wrapper_relocatable  # noqa: PLC0415
-    from ...llpy.preserve import resolve_preserve_wrapper  # noqa: PLC0415
 
     spec = PRESERVE_WRAPPERS.get(name)
     if spec is None:
         return None
+
+    wres: tuple[bytes, int] | None = None
+    if worker is not None:
+        cm = worker.lease() if hasattr(worker, 'lease') else contextlib.nullcontext(worker)
+        with cm as cli:
+            if hasattr(cli, 'run_preserve'):
+                wres = cli.run_preserve(arch, spec.cc, spec.n_gargs, spec.n_fargs, spec.has_fp_ret)
+
+    if wres is not None:
+        text, pt_off = wres
+        part = CachedStubPart(
+            name=name,
+            text=text,
+            pt_offset=pt_off,
+            patch_slots=(HelperSlot(spec.target),),
+            arm64_relocs=(),
+        )
+        mem = _materialize_ll_part(part, helpers, arch)
+        if ps is not None and not eff_ro:
+            ps.save_ll_stub(name, _encode_ll_stub(ps.epoch, arch, part, cpu_caps=eff_caps), cpu_caps=eff_caps)
+        return _store_vault_ll_mem(key, mem).addr
+
+    from ...llpy.preserve import assemble_preserve_wrapper_relocatable  # noqa: PLC0415
+    from ...llpy.preserve import resolve_preserve_wrapper  # noqa: PLC0415
+
     if ps is None or eff_ro:
         return resolve_preserve_wrapper(name, helpers, arch=arch)
 
@@ -906,12 +944,14 @@ class CachingSymbolTable(SymbolTable):
             store: PackStore | VaultRouter | None,
             target: Target | None = None,
             read_only: bool = False,
+            worker: ta.Any = None,
     ) -> None:
         super().__init__(initial)
 
         self._store = _resolve_stub_store(store)
         self._target = target or get_native_target()
         self._read_only = read_only
+        self._worker = worker
 
     def __missing__(self, name: str) -> int:
         # Resolve plain CPython / libc C-API symbols directly via `dlsym` first so Vault artifact loading never
@@ -932,6 +972,7 @@ class CachingSymbolTable(SymbolTable):
                 self,
                 target=self._target,
                 read_only=self._read_only,
+                worker=self._worker,
             )
         else:
             addr = ensure_cached_ll_stub(
@@ -940,6 +981,7 @@ class CachingSymbolTable(SymbolTable):
                 self,
                 target=self._target,
                 read_only=self._read_only,
+                worker=self._worker,
             )
         if addr is None:
             try:

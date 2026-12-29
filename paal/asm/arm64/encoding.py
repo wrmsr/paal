@@ -24,7 +24,6 @@ from ..relocations import SymbolRefModifier
 from .fields import AddSubImmField
 from .fields import AdrpField
 from .fields import Arm64OperandField
-from .fields import Arm64RelocationKind
 from .fields import BarrierField
 from .fields import BitHighField
 from .fields import BranchField
@@ -45,6 +44,7 @@ from .fields import ShiftAmountField
 from .immediates import encode_logical_immediate
 from .immediates import movz_chunk
 from .instructions import Arm64Instruction
+from .lite.fields import Arm64RelocationKind
 from .operands import Arm64Barrier
 from .operands import Arm64BtiKind
 from .operands import Arm64Condition

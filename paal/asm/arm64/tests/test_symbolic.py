@@ -11,8 +11,8 @@ from ...relocations import SymbolRefModifier
 from ...tests.tools.llvmmc import assemble_object
 from ...tests.tools.llvmmc import object_section_bytes
 from ..encoding import encode_arm64_instruction
-from ..fields import Arm64RelocationKind
 from ..instructions import Arm64Instruction
+from ..lite.fields import Arm64RelocationKind
 from ..operands import Arm64MemOffset
 from ..printing import format_arm64_instruction
 from ..registers import Arm64Registers as R  # noqa: N817

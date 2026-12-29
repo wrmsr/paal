@@ -63,6 +63,14 @@ class ScalarConst(Const):
     __slots__ = ()
 
 
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, cache_hash=True)
+class GlobalSym(Value):
+    """A symbolic global address reference (e.g. Vault's `$__pt` patch-table symbol), rendered ``$name``."""
+
+    name: str
+
+
 ##
 # instructions (a body element; may define a result Temp)
 

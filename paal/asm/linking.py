@@ -14,16 +14,16 @@ import typing as ta
 from ..utils import dataclasses as dc
 from ..utils.abstract import Abstract
 from .amd64.relocationkinds import Amd64RelocationKind
-from .arm64.fields import Arm64RelocationKind
+from .arm64.lite.fields import Arm64RelocationKind
+from .arm64.lite.linking import apply_arm64_relocation
 from .bits import align_up
 from .bits import fits_sint
 from .bits import fits_uint
 from .bits import sign_extend
-from .errors import RelocationError
 from .fragments import Fragment
+from .lite.errors import RelocationError
 from .modules import Module
 from .relocations import Relocation
-from .relocations import RelocationKind
 from .sections import SectionKind
 from .symbols import SectionSymbolDef
 
@@ -34,7 +34,6 @@ from .symbols import SectionSymbolDef
 _PACK_I32_INTO = struct.Struct('<i').pack_into
 _PACK_U32_INTO = struct.Struct('<I').pack_into
 _PACK_U64_INTO = struct.Struct('<Q').pack_into
-_UNPACK_U32_FROM = struct.Struct('<I').unpack_from
 
 _AMD_PC32 = Amd64RelocationKind.PC32
 _AMD_PLT32 = Amd64RelocationKind.PLT32
@@ -42,18 +41,7 @@ _AMD_ABS64 = Amd64RelocationKind.ABS64
 _AMD_ABS32 = Amd64RelocationKind.ABS32
 _AMD_ABS32S = Amd64RelocationKind.ABS32S
 
-_ARM_CALL26 = Arm64RelocationKind.CALL26
-_ARM_JUMP26 = Arm64RelocationKind.JUMP26
-_ARM_ADR_PAGE21 = Arm64RelocationKind.ADR_PAGE21
-_ARM_ADD_LO12 = Arm64RelocationKind.ADD_LO12
 _ARM_ABS64 = Arm64RelocationKind.ABS64
-_ARM_LDST_SCALES: ta.Mapping[RelocationKind, int] = frozendict({
-    Arm64RelocationKind.LDST8_LO12: 1,
-    Arm64RelocationKind.LDST16_LO12: 2,
-    Arm64RelocationKind.LDST32_LO12: 4,
-    Arm64RelocationKind.LDST64_LO12: 8,
-    Arm64RelocationKind.LDST128_LO12: 16,
-})
 
 
 class Linker(Abstract):
@@ -208,35 +196,11 @@ class Amd64Linker(Linker):
 
 class Arm64Linker(Linker):
     def apply(self, buf: bytearray, reloc: Relocation, *, symbol_addr: int, field_addr: int) -> None:
-        k = reloc.kind
-        off = reloc.offset
-        if k is _ARM_CALL26 or k is _ARM_JUMP26:
-            delta = symbol_addr + reloc.addend - field_addr
-            if (delta & 3) != 0 or not (-0x8000000 <= delta < 0x8000000):
-                raise ValueError('branch target out of range')
-            word = _UNPACK_U32_FROM(buf, off)[0]
-            _PACK_U32_INTO(buf, off, (word & 0xfc000000) | ((delta >> 2) & 0x03ffffff))
-        elif k is _ARM_ADR_PAGE21:
-            imm = ((symbol_addr + reloc.addend) >> 12) - (field_addr >> 12)
-            if not (-0x100000 <= imm < 0x100000):
-                raise ValueError('adrp page offset out of range')
-            field = imm & 0x1fffff
-            word = _UNPACK_U32_FROM(buf, off)[0]
-            _PACK_U32_INTO(
-                buf,
-                off,
-                (word & 0x9f00001f) | ((field & 0b11) << 29) | ((field >> 2) << 5),
-            )
-        elif k is _ARM_ADD_LO12:
-            word = _UNPACK_U32_FROM(buf, off)[0]
-            _PACK_U32_INTO(buf, off, (word & 0xffc003ff) | (((symbol_addr + reloc.addend) & 0xfff) << 10))
-        elif (scale := _ARM_LDST_SCALES.get(k)) is not None:
-            lo12 = (symbol_addr + reloc.addend) & 0xfff
-            if lo12 % scale != 0:
-                raise ValueError('ldst lo12 offset misaligned')
-            word = _UNPACK_U32_FROM(buf, off)[0]
-            _PACK_U32_INTO(buf, off, (word & 0xffc003ff) | ((lo12 // scale) << 10))
-        elif k is _ARM_ABS64:
-            _PACK_U64_INTO(buf, off, (symbol_addr + reloc.addend) & 0xffffffffffffffff)
-        else:
-            raise RelocationError(f'arm64 in-memory linker cannot apply {k}')
+        apply_arm64_relocation(
+            buf,
+            reloc.offset,
+            reloc.kind,
+            reloc.addend,
+            symbol_addr,
+            field_addr,
+        )

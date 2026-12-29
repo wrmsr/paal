@@ -14,16 +14,10 @@ import typing as ta
 from ..utils import dataclasses as dc
 from ..utils.enum import Enum
 from .labels import Label
+from .lite.relocations import RelocationKind
 
 
 RelocationTarget: ta.TypeAlias = str | Label
-
-
-##
-
-
-class RelocationKind(Enum):
-    """Empty shared base; each arch defines its own member-bearing subclass."""
 
 
 ##

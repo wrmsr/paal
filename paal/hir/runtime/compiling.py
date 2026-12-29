@@ -21,7 +21,7 @@ from ...cpy.pipeline import legalize
 from ...marks import marks_of
 from ...mir.backend import assemble
 from ...mir.backend import comments_enabled
-from ...qbe.check import QbeDieError
+from ...qbe.lite.check import QbeDieError
 from ...sites.attributes import plan_super_attrs
 from ...sites.caches import GlobalCacheCells
 from ...sites.caches import RecordCtor

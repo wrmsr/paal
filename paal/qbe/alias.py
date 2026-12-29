@@ -7,10 +7,10 @@ tracking, answers may/must-alias queries, and records per-slot store masks for t
 import typing as ta
 
 from .bits import MASK64
-from .bits import wrap64
 from .check import check
 from .check import die
 from .check import nn
+from .lite.bits import wrap64
 from .ops import NOP
 from .ops import J
 from .ops import O

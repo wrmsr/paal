@@ -112,6 +112,7 @@ class LiveHelpersCache:
             direct_entries: bool,
             store: ta.Any = None,
             read_only: bool = False,
+            worker: ta.Any = None,
     ) -> SymbolTable:
         store_key = (getattr(store, 'cache_key', '') or getattr(store, 'epoch_dir', '')) if store is not None else ''
         key = (tgt.arch, tgt.effective_cpu_caps, direct_entries, store_key, bool(read_only))
@@ -123,7 +124,13 @@ class LiveHelpersCache:
             cached = self._cache.get(key)
             if cached is not None:
                 return cached
-            helpers = _build_live_helpers(tgt, direct_entries=direct_entries, store=store, read_only=read_only)
+            helpers = _build_live_helpers(
+                tgt,
+                direct_entries=direct_entries,
+                store=store,
+                read_only=read_only,
+                worker=worker,
+            )
             self._cache[key] = helpers
             return helpers
 
@@ -138,12 +145,19 @@ def _build_live_helpers(
         direct_entries: bool,
         store: ta.Any = None,
         read_only: bool = False,
+        worker: ta.Any = None,
 ) -> SymbolTable:
     helpers: SymbolTable
     if store is not None:
         from .stubs_cache import CachingSymbolTable  # noqa: PLC0415
 
-        helpers = CachingSymbolTable(_rt.get_helper_addrs(), store=store, target=tgt, read_only=read_only)
+        helpers = CachingSymbolTable(
+            _rt.get_helper_addrs(),
+            store=store,
+            target=tgt,
+            read_only=read_only,
+            worker=worker,
+        )
     else:
         helpers = SymbolTable(_rt.get_helper_addrs())
 
@@ -248,17 +262,21 @@ def patch_arm64_raw(
 ) -> bytes:
     """Apply `Arm64Linker` relocations targeting `'__pt'` at `base_addr + pt_offset`."""
 
-    from ...asm.arm64.fields import Arm64RelocationKind  # noqa: PLC0415
-    from ...asm.linking import Arm64Linker  # noqa: PLC0415
-    from ...asm.relocations import Relocation  # noqa: PLC0415
+    from ...asm.arm64.lite.fields import Arm64RelocationKind  # noqa: PLC0415
+    from ...asm.arm64.lite.linking import apply_arm64_relocation  # noqa: PLC0415
 
     buf = bytearray(text_bytes)
-    linker = Arm64Linker()
     pt_sym_addr = base_addr + pt_offset
     for rspec in arm64_relocs:
         kind = Arm64RelocationKind(rspec.kind)
-        reloc = Relocation(offset=rspec.offset, kind=kind, target='__pt', addend=rspec.addend)
-        linker.apply(buf, reloc, symbol_addr=pt_sym_addr, field_addr=base_addr + rspec.offset)
+        apply_arm64_relocation(
+            buf,
+            rspec.offset,
+            kind,
+            rspec.addend,
+            pt_sym_addr,
+            base_addr + rspec.offset,
+        )
 
     return bytes(buf)
 
@@ -655,6 +673,7 @@ def materialize_artifact(
         cache_store: ta.Any = None,
         read_only: bool = False,
         helpers_cache: LiveHelpersCache | None = None,
+        worker: ta.Any = None,
 ) -> LoadedCode:
     """Validate and materialize `artifact` for `code` into executable `_rt.CodeMemory` + metadata."""
 
@@ -689,6 +708,7 @@ def materialize_artifact(
                 direct_entries=artifact.variant.direct_entries,
                 store=cache_store,
                 read_only=read_only,
+                worker=worker,
             )
         else:
             helpers = _build_live_helpers(
@@ -696,6 +716,7 @@ def materialize_artifact(
                 direct_entries=artifact.variant.direct_entries,
                 store=cache_store,
                 read_only=read_only,
+                worker=worker,
             )
 
         # 2-4. Allocate fresh `SiteWords`, subtype tables, `body_cells`, and `DepSet` watchers for the normal body.

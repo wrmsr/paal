@@ -14,7 +14,7 @@ from ... import _rt
 from ...bytecode.decoding import UnsupportedError
 from ...cpy.pipeline import legalize
 from ...mir.nodes import Function as MirFunction
-from ...qbe.check import QbeDieError
+from ...qbe.lite.check import QbeDieError
 from ...qbe.lite.types import StackMapLoc
 from ...symbols import SymbolTable
 from ...targets import Target
@@ -157,13 +157,20 @@ def _setup_helpers(
         direct_entries: bool,
         cache_store: ta.Any,
         read_only: bool,
+        reloc_worker: ta.Any = None,
 ) -> SymbolTable:
     is_native = target is None or target.arch == get_native_target().arch
     helpers: SymbolTable
     if cache_store is not None and is_native:
         from .stubs_cache import CachingSymbolTable  # noqa: PLC0415
 
-        helpers = CachingSymbolTable(_rt.get_helper_addrs(), store=cache_store, target=tgt, read_only=read_only)
+        helpers = CachingSymbolTable(
+            _rt.get_helper_addrs(),
+            store=cache_store,
+            target=tgt,
+            read_only=read_only,
+            worker=reloc_worker,
+        )
     else:
         helpers = SymbolTable(_rt.get_helper_addrs())
 
@@ -454,6 +461,7 @@ def compile_relocatable(
             direct_entries=direct_entries,
             cache_store=cache_store,
             read_only=read_only,
+            reloc_worker=reloc_worker,
         )
         own_g = made.dicts[0] if made.dicts is not None else None
         own_b = made.dicts[1] if made.dicts is not None else None

@@ -553,6 +553,16 @@ class HirEngine:
 
     # One compile
 
+    def _want_inproc_backend(self) -> bool:
+        """Whether this engine compiles MIR through the in-process QBE+ASM backend."""
+
+        return True
+
+    def _scratch_text_stage(self, runtime: JitRuntime) -> ta.Any:
+        """Optional thread-local `mir.textstage` override active while `_run_scratch_compile` executes."""
+
+        return None
+
     def _prepare_compile(
             self,
             runtime: JitRuntime,
@@ -583,6 +593,7 @@ class HirEngine:
             run_scratch=runtime.run_scratch,
             run_clean=runtime.run_clean,
             check_stop=_stopping,
+            include_backend=self._want_inproc_backend(),
         )
         if _stopping():
             return None
@@ -688,6 +699,16 @@ class HirEngine:
             if enable_self:
                 _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
                 _rt.set_thread_disabled(False)
+            stage_override = self._scratch_text_stage(runtime)
+            prev_stage: ta.Any = None
+            set_stage_fn: ta.Callable[[ta.Any], None] | None = None
+            if stage_override is not None:
+                from ...mir.textstage import current_text_stage as _cur_stage  # noqa: PLC0415
+                from ...mir.textstage import set_text_stage as _set_stage  # noqa: PLC0415
+
+                prev_stage = _cur_stage()
+                _set_stage(stage_override)
+                set_stage_fn = _set_stage
             try:
                 from .compiling import plan_sites  # noqa: PLC0415
 
@@ -736,6 +757,8 @@ class HirEngine:
                             return 'unsupported', (e.reason, e.detail)
                         cur_made = dc.replace(cur_made, despecialize=frozenset(given_up) | {e.site})
             finally:
+                if set_stage_fn is not None:
+                    set_stage_fn(prev_stage)
                 if enable_self:
                     _rt.set_thread_disabled(True)
                     _rt.set_thread_self_accel(False)

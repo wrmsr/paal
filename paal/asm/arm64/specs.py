@@ -16,7 +16,6 @@ from ...utils import dataclasses as dc
 from .fields import AddSubImmField
 from .fields import AdrpField
 from .fields import Arm64OperandField
-from .fields import Arm64RelocationKind
 from .fields import BarrierField
 from .fields import BitHighField
 from .fields import BranchField
@@ -35,6 +34,7 @@ from .fields import RegField
 from .fields import RegShiftField
 from .fields import ShiftAmountField
 from .immediates import move_wide_preferred
+from .lite.fields import Arm64RelocationKind
 from .operands import Arm64Condition
 from .operands import Arm64MemOffset
 from .operands import Arm64MemPostIndex

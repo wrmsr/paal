@@ -7,7 +7,7 @@ is one renderer and the text always parses back to the exact same records.
 import typing as ta
 
 from ..qbe import il
-from ..qbe.bits import wrap64
+from ..qbe.lite.bits import wrap64
 from ..qbe.ops import J
 from ..qbe.ops import O
 from ..qbe.types import CADDR

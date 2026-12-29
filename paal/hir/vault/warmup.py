@@ -76,9 +76,12 @@ def warm_vault_compiler(
                 from . import compact as _compact  # noqa: F401, PLC0415
                 from . import reloc as _reloc  # noqa: F401, PLC0415
                 from . import reloccommon as _reloccommon  # noqa: F401, PLC0415
+                from . import worker as _worker  # noqa: PLC0415
                 from .analyzerules import default_analyze_op_matcher  # noqa: PLC0415
                 from .flowtypes import default_flow_type_matcher  # noqa: PLC0415
 
+                # Materialize worker.py's lightweight lazy imports on `paal-clean` (zero non-lite backend imports).
+                _ = (_worker.MirFunction, _worker.TextStageResult, _worker.QbeDieError, _worker.StackMapLoc)
                 default_flow_type_matcher()
                 default_analyze_op_matcher()
             if include_backend and not _WARMED_BACKEND.is_set():
@@ -86,9 +89,11 @@ def warm_vault_compiler(
                 from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
                 from ...symbols import _get_resolve_preserve  # noqa: PLC0415
                 from ...targets import get_native_target  # noqa: PLC0415
+                from .mirrewrite import _warm_inproc_backend  # noqa: PLC0415
 
                 arch = get_native_target().arch
                 _ensure_backend_loaded(arch)
+                _warm_inproc_backend(arch)
                 _warm_preserve(arch)
                 _get_resolve_preserve()
 

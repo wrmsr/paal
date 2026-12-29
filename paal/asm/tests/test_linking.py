@@ -2,13 +2,13 @@
 import pytest
 
 from ..amd64.relocationkinds import Amd64RelocationKind as K  # noqa: N817
-from ..arm64.fields import Arm64RelocationKind
-from ..errors import RelocationError
+from ..arm64.lite.fields import Arm64RelocationKind
 from ..fragments import Fragment
 from ..linking import Amd64Linker
 from ..linking import Arm64Linker
 from ..linking import link_module
 from ..linking import resolve_fragment
+from ..lite.errors import RelocationError
 from ..modules import Module
 from ..relocations import Relocation
 from ..sections import SectionKind

@@ -10,9 +10,9 @@ from ....amd64.operands import rip
 from ....amd64.relocationkinds import Amd64RelocationKind
 from ....arches import Arch
 from ....arm64.assembler import Arm64Assembler
-from ....arm64.fields import Arm64RelocationKind
+from ....arm64.lite.fields import Arm64RelocationKind
 from ....arm64.operands import Arm64MemOffset
-from ....errors import RelocationError
+from ....lite.errors import RelocationError
 from ....modules import Module
 from ....relocations import Relocation
 from ....relocations import SymbolRef

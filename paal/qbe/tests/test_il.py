@@ -18,9 +18,9 @@ from .. import parse
 from .. import util
 from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
-from ..check import QbeParseError
 from ..check import nn
 from ..driver import Driver
+from ..lite.check import QbeParseError
 from ..ops import O
 from ..util import Context
 from . import harness

@@ -12,10 +12,10 @@ from .bits import MASK64
 from .bits import lo32
 from .bits import lo64
 from .bits import wrap32
-from .bits import wrap64
 from .check import check
 from .check import die
 from .check import err
+from .lite.bits import wrap64
 from .ops import OCMPD
 from .ops import OCMPD1
 from .ops import OCMPL

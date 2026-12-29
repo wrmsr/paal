@@ -16,11 +16,11 @@ import typing as ta
 
 from . import il
 from .bits import MASK64
-from .bits import wrap64
 from .build import Builder
-from .check import QbeParseError
 from .check import check
 from .check import nn
+from .lite.bits import wrap64
+from .lite.check import QbeParseError
 from .ops import NOP
 from .ops import O
 from .ops import is_pub_op

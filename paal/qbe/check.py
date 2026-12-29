@@ -6,31 +6,16 @@ conditions; ``err`` for fatal user-facing errors (e.g. malformed IL), which carr
 """
 import typing as ta
 
+from .lite.check import QbeCheckError
+from .lite.check import QbeDieError
+from .lite.check import QbeParseError
+
 
 if ta.TYPE_CHECKING:
     from .util import Context
 
 
 T = ta.TypeVar('T')
-
-
-##
-
-
-class QbeError(Exception):
-    pass
-
-
-class QbeCheckError(QbeError):
-    pass
-
-
-class QbeDieError(QbeError):
-    pass
-
-
-class QbeParseError(QbeError):
-    pass
 
 
 ##

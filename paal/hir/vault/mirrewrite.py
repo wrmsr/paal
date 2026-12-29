@@ -3,11 +3,6 @@ import contextlib
 import struct
 import typing as ta
 
-from ...asm.arches import Arch
-from ...asm.bits import align_up
-from ...asm.linking import Amd64Linker
-from ...asm.linking import link_module
-from ...asm.sections import SectionKind
 from ...cpy.builder import FrameFunctionBuilder
 from ...mir.asan import asan_addrs
 from ...mir.asan import instrument_asan
@@ -27,6 +22,7 @@ from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Conv
 from ...mir.nodes import Copy
 from ...mir.nodes import Function as MirFunction
+from ...mir.nodes import GlobalSym
 from ...mir.nodes import Inst
 from ...mir.nodes import Jmp
 from ...mir.nodes import Jnz
@@ -39,17 +35,8 @@ from ...mir.nodes import Store
 from ...mir.nodes import Temp
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
-from ...mir.render import block_name
-from ...mir.render import comment_text
-from ...mir.render import layout as mir_layout
-from ...qbe import driver as _qbe_driver
-from ...qbe import il as _qbe_il
-from ...qbe import util as _qbe_util
-from ...qbe.asmemit import AsmOut
-from ...qbe.asmemit import set_ins_memos
-from ...qbe.bits import wrap64
+from ...qbe.lite.bits import wrap64
 from ...qbe.lite.types import StackMapLoc
-from ...qbe.ops import O
 from ...sites.caches import GlobalCacheCells
 from ...targets import CPU_CAP_ARM64_LSE
 from ...utils import check
@@ -95,6 +82,20 @@ from .reloccommon import UncacheableError
 from .reloccommon import _Analysis
 from .reloccommon import _in_mapped_memory
 from .reloccommon import _read_proc_maps
+lazy from ...asm.arches import Arch
+lazy from ...asm.bits import align_up
+lazy from ...asm.linking import Amd64Linker
+lazy from ...asm.linking import link_module
+lazy from ...asm.sections import SectionKind
+lazy from ...mir.render import block_name
+lazy from ...mir.render import comment_text
+lazy from ...mir.render import layout as mir_layout
+lazy from ...qbe import driver as _qbe_driver
+lazy from ...qbe import il as _qbe_il
+lazy from ...qbe import util as _qbe_util
+lazy from ...qbe.asmemit import AsmOut
+lazy from ...qbe.asmemit import set_ins_memos
+lazy from ...qbe.ops import O
 
 
 ##
@@ -112,11 +113,7 @@ class RelocConst(MirConst):
     is_u32: bool = False
 
 
-@dc.dataclass(frozen=True, slots=True)
-class _PatchSym(MirValue):
-    """Internal MIR value rendered as QBE `il.Global('__pt')`."""
-
-    name: str = _PT_SYM
+_PT_SYM_VAL = GlobalSym(_PT_SYM)
 
 
 ##
@@ -319,10 +316,10 @@ class _PatchTableRewriter:
         off = idx * 8
         addr_val: MirValue
         if off == 0:
-            addr_val = _PatchSym()
+            addr_val = _PT_SYM_VAL
         else:
             p = self.new_tmp('pta')
-            out_insts.append(Add(p, Ty.L, _PatchSym(), MirConst(off)))
+            out_insts.append(Add(p, Ty.L, _PT_SYM_VAL, MirConst(off)))
             addr_val = p
 
         d = dst if dst is not None else self.new_tmp('ptv')
@@ -590,10 +587,10 @@ def _collect_packed_shape_temps(
     for blk in fn.blocks:
         addr_slot: dict[str, int] = {}
         for inst in blk.insts:
-            if isinstance(inst, Add) and isinstance(inst.lhs, _PatchSym) and type(inst.rhs) is MirConst:
+            if isinstance(inst, Add) and isinstance(inst.lhs, GlobalSym) and type(inst.rhs) is MirConst:
                 addr_slot[inst.dst.name] = inst.rhs.value // 8
             elif isinstance(inst, Load):
-                sidx = 0 if isinstance(inst.addr, _PatchSym) else (
+                sidx = 0 if isinstance(inst.addr, GlobalSym) else (
                     addr_slot.get(inst.addr.name, -1) if isinstance(inst.addr, Temp) else -1
                 )
                 if sidx in push_callee_slots:
@@ -641,7 +638,7 @@ def _audit_surviving_constants(
             if isinstance(inst, Copy):
                 check_val(inst.src, f'{blk.label}:Copy')
             elif isinstance(inst, (Bin, Cmp)):
-                if not isinstance(inst.lhs, _PatchSym):
+                if not isinstance(inst.lhs, GlobalSym):
                     check_val(inst.lhs, f'{blk.label}:{type(inst).__name__}.lhs')
                     check_val(inst.rhs, f'{blk.label}:{type(inst).__name__}.rhs')
             elif isinstance(inst, Load):
@@ -693,20 +690,62 @@ def _audit_surviving_constants(
 # Render rewritten MIR to QBE IL records + compile/link with QBE & ASM
 
 
-_CLS: ta.Mapping[Ty, _qbe_il.Cls] = frozendict({
-    Ty.W: _qbe_il.Cls.W,
-    Ty.L: _qbe_il.Cls.L,
-    Ty.S: _qbe_il.Cls.S,
-    Ty.D: _qbe_il.Cls.D,
-})
+_QBE_TABLES: tuple[ta.Mapping[Ty, ta.Any], ta.Mapping[Ty, ta.Any], ta.Mapping[Ty, ta.Any]] | None = None
+_ASM_ARCHES_CACHE: ta.Mapping[str, ta.Any] | None = None
 
-_LOAD_OPS: ta.Mapping[Ty, O] = frozendict({ty: _qbe_il.MNEMONICS[f'load{ty.value}'] for ty in Ty})
-_STORE_OPS: ta.Mapping[Ty, O] = frozendict({ty: _qbe_il.MNEMONICS[f'store{ty.value}'] for ty in Ty})
 
-_ASM_ARCHES: ta.Mapping[str, Arch] = frozendict({
-    'arm64': Arch.ARM64,
-    'amd64': Arch.AMD64,
-})
+def _get_qbe_tables() -> tuple[ta.Mapping[Ty, ta.Any], ta.Mapping[Ty, ta.Any], ta.Mapping[Ty, ta.Any]]:
+    global _QBE_TABLES
+    t = _QBE_TABLES
+    if t is None:
+        cls_map = frozendict({
+            Ty.W: _qbe_il.Cls.W,
+            Ty.L: _qbe_il.Cls.L,
+            Ty.S: _qbe_il.Cls.S,
+            Ty.D: _qbe_il.Cls.D,
+        })
+        load_ops = frozendict({ty: _qbe_il.MNEMONICS[f'load{ty.value}'] for ty in Ty})
+        store_ops = frozendict({ty: _qbe_il.MNEMONICS[f'store{ty.value}'] for ty in Ty})
+        t = (cls_map, load_ops, store_ops)
+        _QBE_TABLES = t
+    return t
+
+
+def _get_asm_arches() -> ta.Mapping[str, ta.Any]:
+    global _ASM_ARCHES_CACHE
+    m = _ASM_ARCHES_CACHE
+    if m is None:
+        m = frozendict({
+            'arm64': Arch.ARM64,
+            'amd64': Arch.AMD64,
+        })
+        _ASM_ARCHES_CACHE = m
+    return m
+
+
+def _warm_inproc_backend(arch: str) -> None:
+    """Eagerly resolve lazy backend imports on `paal-clean` before any in-process relocatable compile."""
+
+    _ = (
+        Arch,
+        align_up,
+        Amd64Linker,
+        link_module,
+        SectionKind,
+        block_name,
+        comment_text,
+        mir_layout,
+        _qbe_driver,
+        _qbe_il,
+        _qbe_util,
+        AsmOut,
+        set_ins_memos,
+        O,
+    )
+    _get_qbe_tables()
+    _get_asm_arches()
+    if arch in ('amd64', 'arm64'):
+        _make_qbe_target(arch)
 
 
 def _make_qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
@@ -726,8 +765,9 @@ def _make_qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
 
 
 def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]:
-    """Render `fn` (containing `_PatchSym`) plus `.rodata` `$__pt` data definition to QBE IL records."""
+    """Render `fn` (containing `GlobalSym`) plus `.rodata` `$__pt` data definition to QBE IL records."""
 
+    cls_map, load_ops, store_ops = _get_qbe_tables()
     cold = {b.label for b in fn.blocks if b.cold}
     out: list[_qbe_il.Record] = []
     temps: dict[str, _qbe_il.Temp] = {}
@@ -746,8 +786,8 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
             if t is None:
                 t = temps[v.name] = _qbe_il.Temp(v.name)
             return t
-        if isinstance(v, _PatchSym):
-            return pt_global
+        if isinstance(v, GlobalSym):
+            return pt_global if v.name == _PT_SYM else _qbe_il.Global(v.name)
         if isinstance(v, MirConst):
             return get_int(v.value)
         raise TypeError(v)
@@ -760,8 +800,8 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
             return _qbe_il.ColdTarget(_qbe_il.SymRef(sym, off), indirect=indirect)
         return _qbe_il.ColdTarget(get_int(addr), indirect=False)
 
-    params = tuple(_qbe_il.Param(_CLS[p.ty], p.temp.name) for p in fn.params)
-    out.append(_qbe_il.FuncBegin(fn.name, _CLS[fn.ret] if fn.ret is not None else None, params))
+    params = tuple(_qbe_il.Param(cls_map[p.ty], p.temp.name) for p in fn.params)
+    out.append(_qbe_il.FuncBegin(fn.name, cls_map[fn.ret] if fn.ret is not None else None, params))
     for blk in mir_layout(fn):
         term = check.not_none(blk.term)
         out.append(_qbe_il.Label(bname(blk.label)))
@@ -771,23 +811,23 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
             elif isinstance(inst, Macro):
                 raise TypeError(f'unexpanded macro {type(inst).__name__}')
             elif isinstance(inst, Copy):
-                out.append(_qbe_il.Ins(O.copy, (get_val(inst.src),), _qbe_il.Def(inst.dst.name, _CLS[inst.ty])))
+                out.append(_qbe_il.Ins(O.copy, (get_val(inst.src),), _qbe_il.Def(inst.dst.name, cls_map[inst.ty])))
             elif isinstance(inst, MirPhi):
                 out.append(_qbe_il.Phi(
-                    _qbe_il.Def(inst.dst.name, _CLS[inst.ty]),
+                    _qbe_il.Def(inst.dst.name, cls_map[inst.ty]),
                     tuple((bname(lbl), get_val(v)) for lbl, v in inst.incoming),
                 ))
             elif isinstance(inst, (Bin, Cmp)):
                 out.append(_qbe_il.Ins(
                     _qbe_il.MNEMONICS[inst.op],
                     (get_val(inst.lhs), get_val(inst.rhs)),
-                    _qbe_il.Def(inst.dst.name, _CLS[inst.ty]),
+                    _qbe_il.Def(inst.dst.name, cls_map[inst.ty]),
                 ))
             elif isinstance(inst, Load):
-                op = _qbe_il.MNEMONICS[inst.op] if inst.op is not None else _LOAD_OPS[inst.ty]
-                out.append(_qbe_il.Ins(op, (get_val(inst.addr),), _qbe_il.Def(inst.dst.name, _CLS[inst.ty])))
+                op = _qbe_il.MNEMONICS[inst.op] if inst.op is not None else load_ops[inst.ty]
+                out.append(_qbe_il.Ins(op, (get_val(inst.addr),), _qbe_il.Def(inst.dst.name, cls_map[inst.ty])))
             elif isinstance(inst, Store):
-                op = _qbe_il.MNEMONICS[inst.op] if inst.op is not None else _STORE_OPS[inst.ty]
+                op = _qbe_il.MNEMONICS[inst.op] if inst.op is not None else store_ops[inst.ty]
                 out.append(_qbe_il.Ins(op, (get_val(inst.val), get_val(inst.addr))))
             elif isinstance(inst, CasB):
                 out.append(_qbe_il.Ins(
@@ -801,11 +841,11 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
                 out.append(_qbe_il.Ins(
                     _qbe_il.MNEMONICS[inst.op],
                     (get_val(inst.src),),
-                    _qbe_il.Def(inst.dst.name, _CLS[inst.ty]),
+                    _qbe_il.Def(inst.dst.name, cls_map[inst.ty]),
                 ))
             elif isinstance(inst, MirCall):
-                args = tuple(_qbe_il.Arg(_CLS[a.ty], get_val(a.val)) for a in inst.args)
-                dst = _qbe_il.Def(inst.dst.name, _CLS[check.not_none(inst.ty)]) if inst.dst is not None else None
+                args = tuple(_qbe_il.Arg(cls_map[a.ty], get_val(a.val)) for a in inst.args)
+                dst = _qbe_il.Def(inst.dst.name, cls_map[check.not_none(inst.ty)]) if inst.dst is not None else None
                 out.append(_qbe_il.Call(get_val(inst.fn), args, dst, cc=inst.cc))
             elif isinstance(inst, ColdCall):
                 h_t = cold_target(inst.handler, inst.handler_sym, inst.handler_off, inst.handler_indirect)
@@ -871,22 +911,29 @@ def _assemble_relocatable(
     Compile `fn` + `$__pt` through QBE & ASM into `(text_bytes, pt_offset, arm64_relocs)`.
     - On `amd64`: links at `base=0`, returning 100% PIC `text_bytes` (padded up to `pt_offset`), `arm64_relocs=()`.
     - On `arm64`: returns raw `.text` (padded up to `pt_offset`) + `Arm64RelocSpec`s targeting `'__pt'`.
-    When `worker` (a `RelocWorkerClient` or `RelocWorkerPool`) is supplied, QBE+ASM runs in an isolated subprocess
-    (falling back in-process on any pipe error).
+    When `worker` (a `RelocWorkerClient` or `RelocWorkerPool`) is supplied, MIR rendering + QBE + ASM all run in an
+    isolated subprocess (falling back in-process on any pipe error).
     """
 
-    records = _render_reloc_records(fn, n_slots)
     if worker is not None:
         cm = worker.lease() if hasattr(worker, 'lease') else contextlib.nullcontext(worker)
         with cm as cli:
-            if hasattr(cli, 'run_records'):
+            if hasattr(cli, 'run_mir_reloc'):
+                wres = cli.run_mir_reloc(fn, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
+            elif hasattr(cli, 'run_records'):
+                records = _render_reloc_records(fn, n_slots)
                 wres = cli.run_records(records, fn.name, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
             else:
+                records = _render_reloc_records(fn, n_slots)
                 il_text = _qbe_il.render(records)
                 wres = cli.run(il_text, fn.name, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
         if wres is not None:
             return wres
+        rc = getattr(worker, '_run_clean', None)
+        if rc is not None:
+            rc(lambda: _warm_inproc_backend(arch))
 
+    records = _render_reloc_records(fn, n_slots)
     ctx = _qbe_util.Context()
     _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
     ctx.options['ssa_input'] = True
@@ -896,7 +943,7 @@ def _assemble_relocatable(
     memos = active_ins_memos()
     if memos is not None:
         set_ins_memos(ctx, memos)
-    out = AsmOut(_ASM_ARCHES[arch])
+    out = AsmOut(_get_asm_arches()[arch])
     _qbe_driver.Driver(ctx, None, asm=out).build(records, '<paal-cache>')
     mod = out.finish(ctx)
     if stackmaps_out is not None:

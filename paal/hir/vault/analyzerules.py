@@ -10,7 +10,7 @@ from ...opinfo.intrinsics import LeafCallTable
 from ...opinfo.intrinsics import Oparg
 from ...opinfo.intrinsics import OpargHi
 from ...opinfo.intrinsics import OpargLo
-from ...qbe.bits import wrap64
+from ...qbe.lite.bits import wrap64
 from ...utils import check
 from ..ir.ops import UNBOXED_MULTI_RECORD
 from ..ir.ops import UNBOXED_RET_MULTI

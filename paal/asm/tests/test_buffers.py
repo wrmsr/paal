@@ -6,8 +6,8 @@ from ..buffers import CodeBuffer
 from ..buffers import RelaxableItem
 from ..errors import LabelError
 from ..labels import Label
+from ..lite.relocations import RelocationKind
 from ..relocations import Relocation
-from ..relocations import RelocationKind
 
 
 class DummyRelocationKind(RelocationKind):

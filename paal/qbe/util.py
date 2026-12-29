@@ -16,10 +16,10 @@ read before it is written again, so nothing else gets to see the shared object.
 import typing as ta
 
 from ..utils import dataclasses as dc
-from .bits import wrap64
 from .check import check
 from .check import die
 from .check import err
+from .lite.bits import wrap64
 from .ops import NOP
 from .ops import OCMPD
 from .ops import OCMPD1

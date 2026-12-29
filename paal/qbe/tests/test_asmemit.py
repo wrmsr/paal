@@ -15,12 +15,12 @@ import pytest
 
 from ...asm.arches import Arch
 from ...asm.dialects import AsmDialect
-from ...asm.errors import RelocationError
 from ...asm.errors import UnsupportedFeatureError
 from ...asm.linking import Amd64Linker
 from ...asm.linking import Arm64Linker
 from ...asm.linking import Linker
 from ...asm.linking import link_module
+from ...asm.lite.errors import RelocationError
 from ...asm.relocations import Relocation
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
@@ -354,6 +354,7 @@ def test_rcon_tag2_packing_boundary_constants_and_text_identity(target: str) -> 
     Verify RCON `tag 2` integer key packing across signed/unsigned 32-bit, 36-bit, 42-bit, and 64-bit constant
     boundaries, negative numbers, slots, and memory operands on both amd64 and arm64.
     """
+
     il = """
 export function l $consts(l %x, l %p) {
 @start
@@ -417,6 +418,7 @@ def test_cross_function_ins_memo_reuse_bit_identical(arch: str) -> None:
     FP, calls, mixed `cpu_caps`) must yield bit-identical code and stackmaps in both compilation orders and clean up
     properly on exit/exception.
     """
+
     from ...mir.backend import active_ins_memos  # noqa: PLC0415
     from ...mir.backend import qbe_to_code  # noqa: PLC0415
     from ...mir.backend import reuse_ins_memos  # noqa: PLC0415

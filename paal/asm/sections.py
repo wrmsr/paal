@@ -11,8 +11,8 @@ import typing as ta
 from ..utils import check
 from ..utils.enum import Enum
 from .bits import align_up
-from .errors import RelocationError
 from .labels import Label
+from .lite.errors import RelocationError
 from .relocations import Relocation
 
 

@@ -18,9 +18,9 @@ from ..asm.arches import Arch
 from ..asm.assembling import AssemblerBase
 from ..asm.errors import UnsupportedFeatureError
 from ..asm.labels import Label
+from ..asm.lite.relocations import RelocationKind
 from ..asm.modules import Module
 from ..asm.relocations import Relocation
-from ..asm.relocations import RelocationKind
 from ..asm.sections import Section
 from ..asm.sections import SectionKind
 from ..asm.symbols import SectionSymbolDef
@@ -100,7 +100,7 @@ def _abs_kind(arch: Arch, size: int) -> RelocationKind:
             return Amd64RelocationKind.ABS32
 
     elif arch is Arch.ARM64:
-        from ..asm.arm64.fields import Arm64RelocationKind  # noqa: PLC0415
+        from ..asm.arm64.lite.fields import Arm64RelocationKind  # noqa: PLC0415
         if size == 8:
             return Arm64RelocationKind.ABS64
 

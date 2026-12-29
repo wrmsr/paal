@@ -5,9 +5,9 @@ import pytest
 from ..errors import SymbolError
 from ..fragments import Fragment
 from ..labels import Label
+from ..lite.relocations import RelocationKind
 from ..modules import Module
 from ..relocations import Relocation
-from ..relocations import RelocationKind
 from ..sections import Section
 from ..sections import SectionKind
 from ..symbols import CommonSymbolDef

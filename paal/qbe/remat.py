@@ -1,8 +1,8 @@
 """Rebuild cheap addresses and integer constants after global scheduling, before selection (docs/67)."""
 import array
 
-from .bits import wrap64
 from .cfg import loopiter
+from .lite.bits import wrap64
 from .load import loadsz
 from .load import storesz
 from .ops import O

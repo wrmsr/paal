@@ -10,8 +10,10 @@ Verifies:
    `hir.lowering.entries`, `hir.runtime.compiling`, `hir.vault.reloc`, `hir.vault.analyzerules`,
    `hir.matching.codegen`, `hir.matching.tree`, `hir.matching.fusions`) completely unloaded from `sys.modules`.
 4. First Vault cache miss under `lazy_compiler=True` + `use_reloc_worker=True` transparently loads and warms the
-   front-end compiler on demand, compiles and caches the new function, and still keeps `paal.qbe` / `paal.asm`
-   unloaded in the parent process.
+   front-end compiler on demand, routes Tier-1, optimizing compiles, and cold stubs through the worker subprocess,
+   and keeps all non-lite `paal.qbe.*` / `paal.asm.*` (plus `paal.mir.render`) completely unloaded in the parent
+   process (allowing only `paal.qbe` / `paal.qbe.lite.*` and `paal.asm` / `paal.asm.lite.*` / `paal.asm.<arch>.lite.*`).
+5. Warm ARM64 relocation patching (`patch_arm64_raw`) loads only `paal.asm.lite.*` and `paal.asm.arm64.lite.*`.
 """
 import json
 import os
@@ -155,6 +157,8 @@ try:
     loaded_heavy = sorted(
         m for m in sys.modules
         if any(m == p or m.startswith(p + '.') for p in heavy_prefixes)
+        and m not in ('paal.asm', 'paal.asm.arm64', 'paal.asm.amd64')
+        and not m.startswith(('paal.asm.lite', 'paal.asm.arm64.lite', 'paal.asm.amd64.lite'))
     )
     print(json.dumps({
         'stats': eng.stats.snapshot(),
@@ -205,7 +209,11 @@ try:
     eng.flush(compact=False)
     backend_mods = sorted(
         m for m in sys.modules
-        if m == 'paal.qbe' or m.startswith('paal.qbe.') or m == 'paal.asm' or m.startswith('paal.asm.')
+        if (
+            m == 'paal.qbe' or m.startswith('paal.qbe.') or
+            m == 'paal.asm' or m.startswith('paal.asm.') or
+            m == 'paal.mir.render'
+        )
     )
     print(json.dumps({
         'stats': eng.stats.snapshot(),
@@ -215,6 +223,104 @@ try:
 finally:
     paal.shutdown()
 """
+
+
+_EMPTY_VAULT_COLD_MISS_DRIVER = r"""
+import json, sys, time
+import paal
+from paal import runtime as prt
+
+cache_dir = sys.argv[1]
+src_path = sys.argv[2]
+ns = {'__name__': 'lazy_vault_mod', '__file__': src_path}
+with open(src_path, 'r', encoding='utf-8') as f:
+    src = f.read()
+exec(compile(src, src_path, 'exec'), ns)
+
+paal.install(
+    engine='hir',
+    threshold=5,
+    compile_workers=1,
+    self_accel=True,
+    direct_entries=True,
+    vault=paal.VaultConfig(
+        cache_dir=cache_dir,
+        use_bundled=False,
+        preload_self=True,
+        use_reloc_worker=True,
+        worker_preload_cache=False,
+        read_only=False,
+    ),
+)
+try:
+    box = ns['Box'](7)
+    for _ in range(4):
+        for _ in range(30):
+            assert ns['compute_a'](12) == sum((i * 3) ^ 12 for i in range(12))
+            assert ns['compute_b'](box, 6) == 48
+            assert ns['cold_new_fn'](10) == 1 + sum(i * i for i in range(1, 11))
+        deadline = time.monotonic() + 60.0
+        while not prt._RUNTIME.is_idle() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert prt._RUNTIME.is_idle()
+    eng = prt._RUNTIME._engine
+    eng.flush(compact=False)
+    backend_mods = sorted(
+        m for m in sys.modules
+        if (
+            m == 'paal.qbe' or m.startswith('paal.qbe.') or
+            m == 'paal.asm' or m.startswith('paal.asm.') or
+            m == 'paal.mir.render'
+        )
+    )
+    print(json.dumps({
+        'stats': eng.stats.snapshot(),
+        'compiler_loaded': eng._compiler_loaded,
+        'backend_mods': backend_mods,
+    }))
+finally:
+    paal.shutdown()
+"""
+
+
+_ARM64_PATCH_LITE_DRIVER = r"""
+import json, struct, sys
+from paal.hir.vault.artifact import Arm64RelocSpec
+from paal.hir.vault.loader import patch_arm64_raw
+
+# Exercise abs64, adr_page21, add_lo12, ldst64_lo12, and call26 patching.
+buf = bytearray(24)
+struct.pack_into('<I', buf, 0, 0x90000000)   # adrp x0, #0
+struct.pack_into('<I', buf, 4, 0x91000000)   # add x0, x0, #0
+struct.pack_into('<I', buf, 8, 0xf9400000)   # ldr x0, [x0, #0]
+struct.pack_into('<I', buf, 12, 0x94000000)  # bl #0
+relocs = (
+    Arm64RelocSpec(0, 'adr_page21', 0),
+    Arm64RelocSpec(4, 'add_lo12', 16),
+    Arm64RelocSpec(8, 'ldst64_lo12', 24),
+    Arm64RelocSpec(12, 'call26', 0),
+    Arm64RelocSpec(16, 'abs64', 8),
+)
+patched = patch_arm64_raw(bytes(buf), base_addr=0x10000, pt_offset=0x2000, arm64_relocs=relocs)
+assert struct.unpack_from('<Q', patched, 16)[0] == 0x12008
+assert ((struct.unpack_from('<I', patched, 4)[0] >> 10) & 0xfff) == 16
+assert ((struct.unpack_from('<I', patched, 8)[0] >> 10) & 0xfff) == 3
+
+backend_mods = sorted(
+    m for m in sys.modules
+    if m == 'paal.qbe' or m.startswith('paal.qbe.') or m == 'paal.asm' or m.startswith('paal.asm.')
+)
+print(json.dumps({'backend_mods': backend_mods}))
+"""
+
+
+def _non_lite_backend_mods(mods: list[str]) -> list[str]:
+    allowed_exact = {'paal.qbe', 'paal.asm', 'paal.asm.amd64', 'paal.asm.arm64'}
+    allowed_prefixes = ('paal.qbe.lite', 'paal.asm.lite', 'paal.asm.amd64.lite', 'paal.asm.arm64.lite')
+    return [
+        m for m in mods
+        if m not in allowed_exact and not any(m == p or m.startswith(p + '.') for p in allowed_prefixes)
+    ]
 
 
 ##
@@ -314,3 +420,55 @@ def test_warm_vault_restart_keeps_compiler_unloaded_and_misses_load_lazily() -> 
         mdata = json.loads(miss.stdout.strip().splitlines()[-1])
         assert mdata['compiler_loaded'] is True, mdata
         assert mdata['stats']['saved'] >= 1, mdata
+        assert mdata['stats']['uncacheable'] == 0, mdata
+        assert mdata['stats']['load_failures'] == 0, mdata
+        leaked = _non_lite_backend_mods(mdata['backend_mods'])
+        assert leaked == [], f'non-lite backend modules loaded in parent on worker miss: {leaked}'
+
+
+@pytest.mark.skipif(not native_backend(), reason='requires native backend')
+@pytest.mark.skipif(_SAN, reason='slow subprocess test under sanitizers')
+def test_empty_vault_cold_miss_with_worker_keeps_non_lite_backends_unloaded() -> None:
+    """Even on a brand-new empty Vault (cold entry stubs + cold ll/pm stubs), worker mode loads no non-lite backend."""
+
+    with tempfile.TemporaryDirectory(prefix='paal_lazy_empty_') as tmp:
+        cache_dir = os.path.join(tmp, 'vault')
+        src_path = os.path.join(tmp, 'lazy_vault_mod.py')
+        with open(src_path, 'w', encoding='utf-8') as f:
+            f.write(_WORKLOAD_SRC)
+
+        proc = subprocess.run(
+            [sys.executable, '-c', _EMPTY_VAULT_COLD_MISS_DRIVER, cache_dir, src_path],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert proc.returncode == 0, f'empty vault miss failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}'
+        data = json.loads(proc.stdout.strip().splitlines()[-1])
+        assert data['compiler_loaded'] is True, data
+        assert data['stats']['saved'] >= 2, data
+        assert data['stats']['uncacheable'] == 0, data
+        assert data['stats']['load_failures'] == 0, data
+        leaked = _non_lite_backend_mods(data['backend_mods'])
+        assert leaked == [], f'non-lite backend modules loaded in parent on cold empty Vault: {leaked}'
+
+
+def test_arm64_patch_raw_only_imports_asm_lite() -> None:
+    """`patch_arm64_raw` (warm ARM64 Vault load path) imports only `paal.asm.lite.*` and `paal.asm.arm64.lite.*`."""
+
+    proc = subprocess.run(
+        [sys.executable, '-c', _ARM64_PATCH_LITE_DRIVER],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, f'arm64 patch lite failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}'
+    data = json.loads(proc.stdout.strip().splitlines()[-1])
+    mods = data['backend_mods']
+    assert 'paal.asm.arm64.lite.linking' in mods, mods
+    assert 'paal.asm.arm64.lite.fields' in mods, mods
+    leaked = _non_lite_backend_mods(mods)
+    assert leaked == [], f'non-lite asm/qbe modules loaded by patch_arm64_raw: {leaked}'
+    assert not any(m == 'paal.qbe' or m.startswith('paal.qbe.') for m in mods), mods

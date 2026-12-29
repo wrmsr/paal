@@ -518,6 +518,19 @@ class CachingHirEngine(HirEngine):
             return Target(arch=native.arch, platform=native.platform, cpu_caps=self.config.target_cpu_caps)
         return native
 
+    def _want_inproc_backend(self) -> bool:
+        return self._worker_pool is None
+
+    def _scratch_text_stage(self, runtime: JitRuntime) -> ta.Any:
+        if self._worker_pool is None:
+            return None
+        from .worker import RelocPoolTextStage  # noqa: PLC0415
+
+        return RelocPoolTextStage(
+            self._worker_pool,
+            on_fallback=lambda: self._ensure_compiler_loaded(runtime, include_backend=True),
+        )
+
     def _make_helpers(self, target: Target) -> SymbolTable:
         eff_tgt = self._target() if self.config.target_cpu_caps is not None else target
         return CachingSymbolTable(
@@ -525,6 +538,7 @@ class CachingHirEngine(HirEngine):
             store=self.router,
             target=eff_tgt,
             read_only=self.config.read_only,
+            worker=self._worker_pool,
         )
 
     def _module_allowed(self, dicts: tuple[dict, dict] | None) -> bool:
@@ -636,6 +650,7 @@ class CachingHirEngine(HirEngine):
                 read_only=self.config.read_only,
                 run_scratch=runtime.run_scratch if runtime is not None else None,
                 run_clean=clean_cb,
+                worker=self._worker_pool,
             )
             known_stub = st_obj.known
         else:
@@ -685,6 +700,7 @@ class CachingHirEngine(HirEngine):
                     cache_store=self.router,
                     read_only=self.config.read_only,
                     helpers_cache=self.helpers_cache,
+                    worker=self._worker_pool,
                 )
             except LoadError as e:
                 last_err = str(e)
@@ -832,7 +848,9 @@ class CachingHirEngine(HirEngine):
                 if self._try_compile_from_cached_profile(runtime, code, dicts):
                     return
 
-        self._ensure_compiler_loaded(runtime, include_backend=True)
+        if self._worker_pool is not None:
+            self._worker_pool.set_run_clean(runtime.run_clean)
+        self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
         super().compile_one(runtime, code, dicts)
 
     def _try_compile_from_cached_profile(
@@ -890,13 +908,15 @@ class CachingHirEngine(HirEngine):
             self._module_allowed(dicts)
         )
 
+        if self._worker_pool is not None:
+            self._worker_pool.set_run_clean(runtime.run_clean)
         if can_cache_plan and self.config.single_pass:
             self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
             if self._compile_and_cache_single_pass(runtime, code, dicts, prev, plan):
                 return
 
-        # Ensure compiler + in-process backend are warmed on the clean thread before standard HirEngine compilation.
-        self._ensure_compiler_loaded(runtime, include_backend=True)
+        # Ensure compiler (and in-process backend when no worker pool) are warmed cleanly before HirEngine compilation.
+        self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
         if self.router.needs_warm_readers():
             runtime.run_clean(self.router.warm_readers)
 
@@ -907,6 +927,7 @@ class CachingHirEngine(HirEngine):
                 read_only=self.config.read_only,
                 run_scratch=runtime.run_scratch,
                 run_clean=runtime.run_clean,
+                worker=self._worker_pool,
             )
 
         # Standard HirEngine compilation (tier-1, recording, or fallback when single-pass refused/uncacheable).
@@ -1090,6 +1111,7 @@ class CachingHirEngine(HirEngine):
                 cache_store=self.router,
                 read_only=self.config.read_only,
                 helpers_cache=self.helpers_cache,
+                worker=self._worker_pool,
             )
         except LoadError as e:
             return 'load_error', str(e).split(':', 1)[0]
@@ -1238,6 +1260,7 @@ class CachingHirEngine(HirEngine):
                 read_only=self.config.read_only,
                 run_scratch=runtime.run_scratch if runtime is not None else None,
                 run_clean=runtime.run_clean if runtime is not None else None,
+                worker=self._worker_pool,
             )
 
         spliced = SplicedSites(plan.quiet)
@@ -1688,11 +1711,24 @@ def preload_modules(
                 engine.router,
                 target=tgt,
                 read_only=engine.config.read_only,
+                worker=engine._worker_pool,  # noqa: SLF001
             )
             stubs_from_cache = stubs_from_cache or hit_stubs
-            engine.helpers_cache.get(tgt, direct_entries=True, store=engine.router, read_only=engine.config.read_only)
+            engine.helpers_cache.get(
+                tgt,
+                direct_entries=True,
+                store=engine.router,
+                read_only=engine.config.read_only,
+                worker=engine._worker_pool,  # noqa: SLF001
+            )
         else:
-            engine.helpers_cache.get(tgt, direct_entries=False, store=engine.router, read_only=engine.config.read_only)
+            engine.helpers_cache.get(
+                tgt,
+                direct_entries=False,
+                store=engine.router,
+                read_only=engine.config.read_only,
+                worker=engine._worker_pool,  # noqa: SLF001
+            )
 
         pairs = collect_module_codes(module_prefixes, warm_dataclasses=warm_dataclasses)
         info_by_pack_dir: dict[str, tuple[set[str], set[str] | None]] = {}

@@ -12,10 +12,10 @@ from ..bits import MASK32
 from ..bits import MASK64
 from ..bits import fits_symbol_offset
 from ..bits import wrap32
-from ..bits import wrap64
 from ..check import check
 from ..check import err
 from ..check import nn
+from ..lite.bits import wrap64
 from ..load import loadsz
 from ..load import storesz
 from ..ops import JJF

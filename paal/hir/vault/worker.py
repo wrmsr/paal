@@ -25,12 +25,15 @@ from ...config import CONFIG_ENV_VAR
 from ...config import DebugConfig
 from ...targets import CPU_CAP_ARM64_LSE
 from .artifact import Arm64RelocSpec
+lazy from ...mir.nodes import Function as MirFunction
+lazy from ...mir.textstage import TextStageResult
+lazy from ...qbe.lite.check import QbeDieError
+lazy from ...qbe.lite.types import StackMapLoc
 
 
 if ta.TYPE_CHECKING:
     from ...asm.modules import Module
     from ...qbe import il as _qbe_il
-    from ...qbe.lite.types import StackMapLoc
 
 
 ##
@@ -174,6 +177,69 @@ def assemble_records_relocatable(
     return _finish_reloc_module(mod, fn_name, n_slots, arch, out.stackmaps.get(fn_name))
 
 
+def assemble_mir_relocatable(
+        fn: MirFunction,
+        n_slots: int,
+        arch: str,
+        *,
+        cpu_caps: int | None = None,
+        ins_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
+) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
+    """
+    Render rewritten relocatable `MirFunction` to QBE IL records and compile through QBE+ASM inside the worker,
+    returning `(text_bytes, pt_offset, arm64_reloc_tuples, stackmap_tuples)`.
+    """
+
+    from .mirrewrite import _render_reloc_records  # noqa: PLC0415
+
+    records = _render_reloc_records(fn, n_slots)
+    return assemble_records_relocatable(
+        records, fn.name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=ins_memos,
+    )
+
+
+def assemble_mir_plain(
+        fn: MirFunction,
+        arch: str,
+        *,
+        comments: bool = False,
+        want_asm: bool = False,
+        fast: bool = False,
+        cpu_caps: int | None = None,
+        ins_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
+) -> tuple[bytes, str | None, _SmapTuple]:
+    """Compile a non-relocatable `MirFunction` directly through QBE+ASM inside the worker (no IL text round-trip)."""
+
+    from ...mir.backend import function_to_asm  # noqa: PLC0415
+    from ...mir.backend import function_to_code  # noqa: PLC0415
+    from ...mir.backend import reuse_ins_memos  # noqa: PLC0415
+    from ...mir.textstage import assemble_asm  # noqa: PLC0415
+
+    smaps: dict[int, tuple[StackMapLoc, ...]] = {}
+    cm = reuse_ins_memos(ins_memos) if ins_memos is not None else contextlib.nullcontext()
+    with cm:
+        if want_asm:
+            asm_text = function_to_asm(
+                fn,
+                arch,
+                comments=comments,
+                fast=fast,
+                cpu_caps=cpu_caps,
+                stackmaps_out=smaps,
+            )
+            res = assemble_asm(asm_text, arch, want_asm=True)
+            return res.data, res.asm, _pack_stackmaps(smaps)
+
+        data = function_to_code(
+            fn,
+            arch,
+            fast=fast,
+            cpu_caps=cpu_caps,
+            stackmaps_out=smaps,
+        )
+        return data, None, _pack_stackmaps(smaps)
+
+
 def assemble_il_text_relocatable(
         il_text: str,
         fn_name: str,
@@ -257,12 +323,7 @@ class RelocWorkerClient:
         if self._proc is None or self._proc.poll() is not None:
             self._proc = self._start()
 
-    def _exchange(
-            self,
-            msg: object,
-            *,
-            stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
-    ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
+    def _raw_exchange(self, msg: object) -> tuple[ta.Any, ...] | None:
         try:
             if self._proc is None or self._proc.poll() is not None:
                 if self._run_clean is not None:
@@ -279,18 +340,34 @@ class RelocWorkerClient:
             self.close()
             return None
 
-        if not isinstance(reply, tuple) or not reply or reply[0] not in ('ok', 'error'):
+        if not isinstance(reply, tuple) or not reply:
             self.fallbacks += 1
             self.close()
             return None
 
-        if reply[0] == 'error':
+        tag = reply[0]
+        if tag == 'qbe_die':
+            raise QbeDieError(reply[1])
+        if tag == 'error':
             raise RuntimeError(f'reloc worker error: {reply[1]}')
+        return reply
+
+    def _exchange(
+            self,
+            msg: object,
+            *,
+            stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
+    ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
+        reply = self._raw_exchange(msg)
+        if reply is None or reply[0] != 'ok':
+            if reply is not None:
+                self.fallbacks += 1
+                self.close()
+            return None
+
         self.calls += 1
         text_bytes, pt_off, reloc_tuples = reply[1], reply[2], reply[3]
         if stackmaps_out is not None and len(reply) >= 5:
-            from ...qbe.lite.types import StackMapLoc  # noqa: PLC0415
-
             for sid, locs in reply[4]:
                 stackmaps_out[sid] = tuple(StackMapLoc(k, v, c) for k, v, c in locs)
         return text_bytes, pt_off, tuple(Arm64RelocSpec(o, k, a) for o, k, a in reloc_tuples)
@@ -328,6 +405,97 @@ class RelocWorkerClient:
         """
 
         return self._exchange(('records', records, fn_name, n_slots, arch, cpu_caps), stackmaps_out=stackmaps_out)
+
+    def run_mir_reloc(
+            self,
+            fn: MirFunction,
+            n_slots: int,
+            arch: str,
+            *,
+            cpu_caps: int | None = None,
+            stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
+    ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
+        """
+        Send a rewritten relocatable `MirFunction` payload `(name, ret, params, blocks)` directly to the worker
+        subprocess so the parent never imports `mir.render`, `qbe`, or `asm`.
+        """
+
+        payload = (fn.name, fn.ret, fn.params, fn.blocks)
+        return self._exchange(('reloc_mir', payload, n_slots, arch, cpu_caps), stackmaps_out=stackmaps_out)
+
+    def run_mir_plain(
+            self,
+            fn: MirFunction,
+            arch: str,
+            *,
+            comments: bool = False,
+            want_asm: bool = False,
+            fast: bool = False,
+            cpu_caps: int | None = None,
+    ) -> TextStageResult | None:
+        """
+        Send a non-relocatable `MirFunction` payload `(name, ret, params, blocks)` directly to the worker subprocess
+        for Tier-1 / fallback compilation without importing `mir.render`, `qbe`, or `asm` in the parent.
+        """
+
+        syms = dict(fn.meta['symbols']) if comments and fn.meta.get('symbols') else None
+        payload = (fn.name, fn.ret, fn.params, fn.blocks, syms)
+        reply = self._raw_exchange(('plain_mir', payload, arch, comments, want_asm, fast, cpu_caps))
+        if reply is None or reply[0] != 'ok_plain':
+            if reply is not None:
+                self.fallbacks += 1
+                self.close()
+            return None
+
+        self.calls += 1
+        data: bytes = reply[1]
+        asm_text: str | None = reply[2]
+        smaps: dict[int, tuple[tuple[int, int, int], ...]] | None = dict(reply[3]) if reply[3] else None
+        return TextStageResult(data, asm_text, smaps)
+
+    def run_il_plain(
+            self,
+            il_text: str,
+            arch: str,
+            *,
+            comments: bool = False,
+            want_asm: bool = False,
+            fast: bool = False,
+    ) -> TextStageResult | None:
+        """Send non-relocatable QBE IL text to the worker subprocess (`via_text` / `dump_il` paths)."""
+
+        reply = self._raw_exchange(('plain_il', il_text, arch, comments, want_asm, fast))
+        if reply is None or reply[0] != 'ok_plain':
+            if reply is not None:
+                self.fallbacks += 1
+                self.close()
+            return None
+
+        self.calls += 1
+        data: bytes = reply[1]
+        asm_text: str | None = reply[2]
+        smaps: dict[int, tuple[tuple[int, int, int], ...]] | None = dict(reply[3]) if reply[3] else None
+        return TextStageResult(data, asm_text, smaps)
+
+    def run_preserve(
+            self,
+            arch: str,
+            cc: int,
+            n_gargs: int,
+            n_fargs: int,
+            has_fp_ret: bool,
+    ) -> tuple[bytes, int] | None:
+        """Assemble a relocatable preserve wrapper in the worker subprocess without importing `paal.asm` in parent."""
+
+        reply = self._raw_exchange(('preserve', arch, cc, n_gargs, n_fargs, has_fp_ret))
+        if reply is None or reply[0] != 'ok_preserve':
+            if reply is not None:
+                self.fallbacks += 1
+                self.close()
+            return None
+
+        self.calls += 1
+        return reply[1], reply[2]
 
     def close(self) -> None:
         proc, self._proc = self._proc, None
@@ -442,6 +610,78 @@ class RelocWorkerPool:
         self._finalizer()
 
 
+class RelocPoolTextStage:
+    """
+    `mir.backend.assemble` text/MIR stage adapter backed by `RelocWorkerPool`.
+
+    Routes non-relocatable compiles (Tier-1 `ENTRY`, recording, reprofiling, uncacheable fallbacks) through the same
+    already-running reloc worker subprocess by sending `MirFunction` directly, keeping `mir.render`, `qbe`, and `asm`
+    completely unloaded in the parent process. On pipe failure, invokes `on_fallback` (to warm in-process backend
+    cleanly) and falls back in-process.
+    """
+
+    def __init__(
+            self,
+            pool: RelocWorkerPool,
+            *,
+            on_fallback: ta.Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__()
+
+        self._pool = pool
+        self._on_fallback = on_fallback
+
+    def run_mir(
+            self,
+            fn: MirFunction,
+            arch: str,
+            *,
+            comments: bool = False,
+            want_asm: bool = False,
+            fast: bool = False,
+            cpu_caps: int | None = None,
+    ) -> TextStageResult | None:
+        with self._pool.lease() as cli:
+            res = cli.run_mir_plain(
+                fn,
+                arch,
+                comments=comments,
+                want_asm=want_asm,
+                fast=fast,
+                cpu_caps=cpu_caps,
+            )
+        if res is not None:
+            return res
+        if self._on_fallback is not None:
+            self._on_fallback()
+        return None
+
+    def run(
+            self,
+            il_text: str,
+            arch: str,
+            *,
+            comments: bool = False,
+            want_asm: bool = False,
+            fast: bool = False,
+    ) -> TextStageResult:
+        with self._pool.lease() as cli:
+            res = cli.run_il_plain(
+                il_text,
+                arch,
+                comments=comments,
+                want_asm=want_asm,
+                fast=fast,
+            )
+        if res is not None:
+            return res
+        if self._on_fallback is not None:
+            self._on_fallback()
+        from ...mir.textstage import run_text_stage_in_process  # noqa: PLC0415
+
+        return run_text_stage_in_process(il_text, arch, comments=comments, want_asm=want_asm, fast=fast)
+
+
 def create_worker_pool(
         *,
         preload_cache_dir: str | None = None,
@@ -497,6 +737,7 @@ def worker_main(
                 preload_modules(
                     eng,
                     (
+                        f'{root_pkg}.mir',
                         f'{root_pkg}.qbe',
                         f'{root_pkg}.asm',
                         f'{root_pkg}.utils.collections.ints',
@@ -518,7 +759,77 @@ def worker_main(
                 break
 
             try:
-                if isinstance(req, tuple) and len(req) in (5, 6) and req[0] == 'records':
+                if isinstance(req, tuple) and req and req[0] == 'reloc_mir':
+                    name, ret, params, blocks = req[1]
+                    n_slots = ta.cast(int, req[2])
+                    arch = ta.cast(str, req[3])
+                    cpu_caps = ta.cast('int | None', req[4]) if len(req) >= 5 else None
+                    mir_fn = MirFunction(name, ret, params, blocks)
+                    try:
+                        text_bytes, pt_off, relocs, smaps = assemble_mir_relocatable(
+                            mir_fn, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
+                        )
+                    finally:
+                        mir_fn.dispose()
+                    _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
+                elif isinstance(req, tuple) and req and req[0] == 'plain_mir':
+                    name, ret, params, blocks, syms = req[1]
+                    arch = ta.cast(str, req[2])
+                    comments = bool(req[3])
+                    want_asm = bool(req[4])
+                    fast = bool(req[5])
+                    cpu_caps = ta.cast('int | None', req[6]) if len(req) >= 7 else None
+                    meta: dict[str, ta.Any] = {}
+                    if comments:
+                        meta['comments'] = True
+                        if syms is not None:
+                            meta['symbols'] = syms
+                    mir_fn = MirFunction(name, ret, params, blocks, meta=meta)
+                    try:
+                        data, asm_text, smaps = assemble_mir_plain(
+                            mir_fn,
+                            arch,
+                            comments=comments,
+                            want_asm=want_asm,
+                            fast=fast,
+                            cpu_caps=cpu_caps,
+                            ins_memos=worker_memos,
+                        )
+                    finally:
+                        mir_fn.dispose()
+                    _write_msg(stdout, ('ok_plain', data, asm_text, smaps))
+                elif isinstance(req, tuple) and req and req[0] == 'plain_il':
+                    from ...mir.backend import reuse_ins_memos  # noqa: PLC0415
+                    from ...mir.textstage import run_text_stage_in_process  # noqa: PLC0415
+
+                    il_text = ta.cast(str, req[1])
+                    arch = ta.cast(str, req[2])
+                    comments = bool(req[3])
+                    want_asm = bool(req[4])
+                    fast = bool(req[5])
+                    with reuse_ins_memos(worker_memos):
+                        res = run_text_stage_in_process(
+                            il_text, arch, comments=comments, want_asm=want_asm, fast=fast,
+                        )
+                    smaps_t: _SmapTuple = tuple(res.stackmaps.items()) if res.stackmaps else ()
+                    _write_msg(stdout, ('ok_plain', res.data, res.asm, smaps_t))
+                elif isinstance(req, tuple) and req and req[0] == 'preserve':
+                    from ...llpy.preserve import assemble_preserve_wrapper_relocatable  # noqa: PLC0415
+
+                    arch = ta.cast(str, req[1])
+                    cc = ta.cast(int, req[2])
+                    n_gargs = ta.cast(int, req[3])
+                    n_fargs = ta.cast(int, req[4])
+                    has_fp_ret = bool(req[5])
+                    text_bytes, pt_off = assemble_preserve_wrapper_relocatable(
+                        arch=arch,
+                        cc=cc,
+                        n_gargs=n_gargs,
+                        n_fargs=n_fargs,
+                        has_fp_ret=has_fp_ret,
+                    )
+                    _write_msg(stdout, ('ok_preserve', text_bytes, pt_off))
+                elif isinstance(req, tuple) and len(req) in (5, 6) and req[0] == 'records':
                     records = ta.cast('ta.Sequence[_qbe_il.Record]', req[1])
                     fn_name = ta.cast(str, req[2])
                     n_slots = ta.cast(int, req[3])
@@ -527,6 +838,7 @@ def worker_main(
                     text_bytes, pt_off, relocs, smaps = assemble_records_relocatable(
                         records, fn_name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
                     )
+                    _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
                 else:
                     req_t = ta.cast('tuple[ta.Any, ...]', req)
                     il_text = ta.cast(str, req_t[0])
@@ -537,7 +849,9 @@ def worker_main(
                     text_bytes, pt_off, relocs, smaps = assemble_il_text_relocatable(
                         il_text, fn_name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
                     )
-                _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
+                    _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
+            except QbeDieError as e:
+                _write_msg(stdout, ('qbe_die', str(e)))
             except Exception as e:  # noqa: BLE001
                 _write_msg(stdout, ('error', f'{type(e).__name__}: {e}'))
     finally:

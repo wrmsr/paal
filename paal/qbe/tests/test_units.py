@@ -11,6 +11,7 @@ from .. import load
 from .. import ops
 from .. import types
 from .. import util
+from ..lite.bits import wrap64
 from ..ops import J
 from ..ops import O
 from ..types import CON_Z
@@ -50,8 +51,8 @@ def test_load_slice_masks():
 def test_bits():
     assert bits.wrap32(0xFFFFFFFF) == -1
     assert bits.wrap32(0x7FFFFFFF) == 0x7FFFFFFF
-    assert bits.wrap64((1 << 64) - 1) == -1
-    assert bits.wrap64(1 << 63) == -(1 << 63)
+    assert wrap64((1 << 64) - 1) == -1
+    assert wrap64(1 << 63) == -(1 << 63)
     assert bits.popcnt(0xF0F0) == 8
     assert bits.firstbit(0x8000) == 15
     assert bits.firstbit(1) == 0
@@ -131,7 +132,7 @@ def test_symbol_values_are_inlined_without_sharing_mutable_payloads():
 
 
 def test_emission_buffer_grows_without_invalidating_saved_positions():
-    from ..check import QbeDieError
+    from ..lite.check import QbeDieError
 
     ctx = util.Context()
     assert ctx.get_ins() == []
@@ -183,7 +184,7 @@ def test_fold_single_preserves_nan_bits_and_rounds_long_once():
     zero = types.Con(type=types.CBITS)
 
     def folded(op, value):
-        left = types.Con(type=types.CBITS, bits=bits.wrap64(value))
+        left = types.Con(type=types.CBITS, bits=wrap64(value))
         foldflt(ctx, result, op, False, left, zero)
         return result.bits
 

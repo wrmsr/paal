@@ -22,7 +22,8 @@ from ...asm.amd64.registers import Amd64Registers
 from ...asm.amd64.relocationkinds import Amd64RelocationKind
 from ...asm.arm64.decoding import decode_arm64_instruction
 from ...asm.arm64.encoding import encode_arm64
-from ...asm.arm64.fields import Arm64RelocationKind
+from ...asm.arm64.lite.fields import Arm64RelocationKind
+from ...asm.arm64.lite.linking import apply_arm64_relocation
 from ...asm.arm64.registers import Arm64Registers
 from ...asm.linking import Amd64Linker
 from ...asm.linking import Arm64Linker
@@ -593,6 +594,7 @@ def test_paal_asm_uses_struct_ops_and_frameless_linkers() -> None:
             memory_rm_bytes,
             decode_rm_fast,
             Amd64Linker.apply,
+            apply_arm64_relocation,
             Arm64Linker.apply,
         ):
             drive(run_once, [()], until=target)
@@ -602,14 +604,17 @@ def test_paal_asm_uses_struct_ops_and_frameless_linkers() -> None:
         assert 'StructPack' in graph_of(memory_rm_bytes)
         assert 'StructUnpackBytes' in graph_of(decode_rm_fast)
         assert 'StructPackInto' in graph_of(Amd64Linker.apply)
-        assert 'StructUnpackByteArray' in graph_of(Arm64Linker.apply)
-        assert 'StructPackInto' in graph_of(Arm64Linker.apply)
+        assert 'StructUnpackByteArray' in graph_of(apply_arm64_relocation)
+        assert 'StructPackInto' in graph_of(apply_arm64_relocation)
 
         md_amd = get_compiled_metadata(Amd64Linker.apply) or {}
+        md_arm_rel = get_compiled_metadata(apply_arm64_relocation) or {}
         md_arm = get_compiled_metadata(Arm64Linker.apply) or {}
         assert md_amd.get('frameless_offset') is not None, md_amd
+        assert md_arm_rel.get('frameless_offset') is not None, md_arm_rel
         assert md_arm.get('frameless_offset') is not None, md_arm
         assert _rt.get_code_state(Amd64Linker.apply.__code__)['deopts'] == 0
+        assert _rt.get_code_state(apply_arm64_relocation.__code__)['deopts'] == 0
         assert _rt.get_code_state(Arm64Linker.apply.__code__)['deopts'] == 0
 
 

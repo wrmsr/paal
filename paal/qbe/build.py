@@ -15,9 +15,9 @@ import typing as ta
 
 from . import cfg
 from . import il
-from .bits import wrap64
 from .check import err
 from .check import nn
+from .lite.bits import wrap64
 from .ops import NPUBOP
 from .ops import J
 from .ops import O

@@ -8,10 +8,10 @@ Symbols referenced by relocations but never defined become undefined (external) 
 import typing as ta
 
 from ..utils import check
-from .errors import RelocationError
 from .errors import SymbolError
 from .fragments import Fragment
 from .labels import Label
+from .lite.errors import RelocationError
 from .relocations import Relocation
 from .sections import Section
 from .sections import SectionKind
