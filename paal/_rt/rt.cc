@@ -664,6 +664,7 @@ py_get_code_state(PyObject *module, PyObject *arg)
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
     uint64_t counter = 0;
     uint64_t native_calls = 0;
+    uint64_t tier_up_at = 0;
     uint64_t deopts = 0;
     CodeStatus status = CODE_COUNTING;
     uintptr_t entry_addr = 0;
@@ -681,6 +682,7 @@ py_get_code_state(PyObject *module, PyObject *arg)
         CodeState *code_state = find_code_state(state, code);
         counter = code_state != nullptr ? _Py_atomic_load_uint64_relaxed(&code_state->counter) : 0;
         native_calls = code_state != nullptr ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) : 0;
+        tier_up_at = code_state != nullptr ? _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) : 0;
         deopts = code_state != nullptr ? _Py_atomic_load_uint64_relaxed(&code_state->deopts) : 0;
         status = code_state != nullptr
             ? static_cast<CodeStatus>(cs_status(code_state)) : CODE_COUNTING;
@@ -715,9 +717,10 @@ py_get_code_state(PyObject *module, PyObject *arg)
         }
     }
     return Py_BuildValue(
-        "{s:K,s:K,s:K,s:K,s:O,s:O,s:s,s:O,s:n,s:O,s:O,s:n,s:n}",
+        "{s:K,s:K,s:K,s:K,s:K,s:O,s:O,s:s,s:O,s:n,s:O,s:O,s:n,s:n}",
         "counter", static_cast<unsigned long long>(counter),
         "native_calls", static_cast<unsigned long long>(native_calls),
+        "tier_up_at", static_cast<unsigned long long>(tier_up_at),
         "deopts", static_cast<unsigned long long>(deopts),
         "entry", static_cast<unsigned long long>(entry_addr),
         "direct", has_direct ? Py_True : Py_False,

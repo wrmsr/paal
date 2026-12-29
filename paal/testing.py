@@ -107,16 +107,34 @@ def settle_jit(
     calls. (A function that deopts by design never settles in this sense: leave it out of `fns`.)
     """
 
-    from . import get_code_state  # noqa: PLC0415
     from .runtime import _RUNTIME  # noqa: PLC0415
 
     watched = list(fns)
-    for _ in range(passes):
+    for pass_idx in range(passes):
         compiles = _RUNTIME.compiles
         deopts = [get_code_state(f)['deopts'] for f in watched]
+        # Track every compiled code object with an armed `tier_up_at` before calling `run()`: a driver (`run` itself)
+        # or helper sitting at tier='first' (e.g. nc=7 with tier_up_at=8) has a tier-up ticking down that would fire
+        # during the caller's measured `run()`, pinning its new plan's objects and causing spurious refcount drift.
+        armed = [
+            (code, st['native_calls'])
+            for code in _RUNTIME.compiled_codes()
+            if (st := _rt.get_code_state(code))['tier_up_at'] > 0
+        ]
         run()
+        rem_passes = max(1, passes - 1 - pass_idx)
+        pending_tier_up = any(
+            (delta := (st1 := _rt.get_code_state(code))['native_calls'] - nc0) > 0 and
+            (tier_up_at := st1['tier_up_at']) > 0 and
+            (tier_up_at - st1['native_calls']) <= delta * rem_passes
+            for code, nc0 in armed
+        )
         wait_jit_idle(timeout=timeout)
-        if _RUNTIME.compiles == compiles and [get_code_state(f)['deopts'] for f in watched] == deopts:
+        if (
+                not pending_tier_up and
+                _RUNTIME.compiles == compiles and
+                [get_code_state(f)['deopts'] for f in watched] == deopts
+        ):
             return True
     return False
 
