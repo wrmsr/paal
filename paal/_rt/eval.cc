@@ -468,9 +468,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
             _PyEval_FrameClearAndPop(tstate, frame);
             return nullptr;
         }
-        if (__builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
-            entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&entry_code_state->entry));
-        }
+        entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&entry_code_state->entry));
     }
     if (enqueue_first) {
         bool is_self = tls_self;

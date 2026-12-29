@@ -1289,6 +1289,11 @@ class _Rega:
         cur_reg = cur.reg
         tmp = self._tmp
         rglob = self._ctx.T.rglob
+        forbid = 0 if site.is_ret else self._ctx.T.coldcall_clobber
+        forbid_lo = forbid & _U32_MASK
+        forbid_hi = forbid >> 32
+        saved_flo = cur.rmask_lo & forbid_lo
+        saved_fhi = cur.rmask_hi & forbid_hi
         live_regs = 0
         pinned_tids: set[int] = set()
 
@@ -1315,40 +1320,54 @@ class _Rega:
                         )
                         return
 
-        for vi in range(nvals):
-            vr = svals[vi]
-            rt = ref_type(vr)
-            if rt in (RCON, RSLOT):
-                continue
-            if rt == RTMP:
-                vt = ref_val(vr)
-                if vt == 0:
+        if forbid:
+            cur.rmask_lo = (cur.rmask_lo & _U32_MASK) | forbid_lo
+            cur.rmask_hi = (cur.rmask_hi & _U32_MASK) | forbid_hi
+        try:
+            for vi in range(nvals):
+                vr = svals[vi]
+                rt = ref_type(vr)
+                if rt in (RCON, RSLOT):
                     continue
-                if vt < TMP0:
-                    live_regs |= 1 << vt
-                    continue
-                t_obj = tmp[vt]
-                site.val_cls[vi] = t_obj.cls
-                r = cur_reg[vt]
-                if r != -1:
-                    svals[vi] = TMP(r)
-                    live_regs |= 1 << r
-                    pinned_tids.add(vt)
-                    continue
-
-                if has_earlier and t_obj.slot != -1:
-                    svals[vi] = SLOT(t_obj.slot)
-                    continue
-
-                r_p = _sfind(sts, srs, pred_end.off, pred_end.n, vt) if pred_end is not None else -1
-                if r_p != -1 and not ((rglob >> r_p) & 1):
-                    busy = ((cur.rmask_lo >> r_p) & 1) if r_p < 32 else ((cur.rmask_hi >> (r_p - 32)) & 1)
-                    if not busy:
-                        self._radd(cur, vt, r_p)
-                        svals[vi] = TMP(r_p)
-                        live_regs |= 1 << r_p
+                if rt == RTMP:
+                    vt = ref_val(vr)
+                    if vt == 0:
+                        continue
+                    if vt < TMP0:
+                        check(not ((forbid >> vt) & 1))
+                        live_regs |= 1 << vt
+                        continue
+                    t_obj = tmp[vt]
+                    site.val_cls[vi] = t_obj.cls
+                    r = cur_reg[vt]
+                    if r != -1:
+                        check(not ((forbid >> r) & 1))
+                        svals[vi] = TMP(r)
+                        live_regs |= 1 << r
                         pinned_tids.add(vt)
-                    elif not site.is_ret and t_obj.slot != -1:
+                        continue
+
+                    if has_earlier and t_obj.slot != -1:
+                        svals[vi] = SLOT(t_obj.slot)
+                        continue
+
+                    r_p = _sfind(sts, srs, pred_end.off, pred_end.n, vt) if pred_end is not None else -1
+                    if r_p != -1 and not (((rglob | forbid) >> r_p) & 1):
+                        busy = ((cur.rmask_lo >> r_p) & 1) if r_p < 32 else ((cur.rmask_hi >> (r_p - 32)) & 1)
+                        if not busy:
+                            self._radd(cur, vt, r_p)
+                            svals[vi] = TMP(r_p)
+                            live_regs |= 1 << r_p
+                            pinned_tids.add(vt)
+                        elif not site.is_ret and t_obj.slot != -1:
+                            svals[vi] = SLOT(t_obj.slot)
+                        else:
+                            _ensure_free_reg(t_obj.cls)
+                            r_new = ref_val(self._ralloctry(cur, vt, False))
+                            svals[vi] = TMP(r_new)
+                            live_regs |= 1 << r_new
+                            pinned_tids.add(vt)
+                    elif t_obj.slot != -1:
                         svals[vi] = SLOT(t_obj.slot)
                     else:
                         _ensure_free_reg(t_obj.cls)
@@ -1356,14 +1375,10 @@ class _Rega:
                         svals[vi] = TMP(r_new)
                         live_regs |= 1 << r_new
                         pinned_tids.add(vt)
-                elif t_obj.slot != -1:
-                    svals[vi] = SLOT(t_obj.slot)
-                else:
-                    _ensure_free_reg(t_obj.cls)
-                    r_new = ref_val(self._ralloctry(cur, vt, False))
-                    svals[vi] = TMP(r_new)
-                    live_regs |= 1 << r_new
-                    pinned_tids.add(vt)
+        finally:
+            if forbid:
+                cur.rmask_lo = ((cur.rmask_lo & _U32_MASK) & (_U32_MASK ^ forbid_lo)) | saved_flo
+                cur.rmask_hi = ((cur.rmask_hi & _U32_MASK) & (_U32_MASK ^ forbid_hi)) | saved_fhi
 
         site.live_regs = live_regs
 

@@ -8865,7 +8865,7 @@ def _process_dataclass__706829be0ab53ce02367ecaec9f14ab47002f47a():
 
 
 @_register(
-    installer_sha1='d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba',
+    installer_sha1='c188fa4286b646d3e34dd24d09859f9ed6a6acea',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -8876,56 +8876,58 @@ def _process_dataclass__706829be0ab53ce02367ecaec9f14ab47002f47a():
             "None, False, None), 'instance', 'value', False), (('fpr0', True, True, None, True, False, None, False, Non"
             "e), 'instance', 'value', False), (('nfpr', True, True, None, True, False, None, False, None), 'instance', "
             "'value', False), (('rglob', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
-            ", (('nrglob', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('rsave', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'value', False), (('nrsave', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'value', False), (('retregs', True, True, None, True, Fals"
-            "e, None, False, None), 'instance', 'value', False), (('argregs', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'value', False), (('memargs', True, True, None, True, False, None, False, None), 'in"
-            "stance', 'value', False), (('abi0', True, True, None, True, False, None, False, None), 'instance', 'value'"
-            ", False), (('abi1', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('ise"
-            "l', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('emitfn', True, True"
-            ", None, True, False, None, False, None), 'instance', 'value', False), (('emitfin', True, True, None, True,"
-            " False, None, False, None), 'instance', 'value', False), (('asmemitfn', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'value', False), (('asloc', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'value', False), (('assym', True, True, None, True, False, None, False, None), 'instance', '"
-            "value', False), (('cansel', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
-            ", (('lse', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((Fals"
-            "e,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", (('nrglob', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('coldcall_"
+            "clobber', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('rsave', True,"
+            " True, None, True, False, None, False, None), 'instance', 'value', False), (('nrsave', True, True, None, T"
+            "rue, False, None, False, None), 'instance', 'value', False), (('retregs', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'value', False), (('argregs', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'value', False), (('memargs', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', False), (('abi0', True, True, None, True, False, None, False, None), 'instance', 'value', Fa"
+            "lse), (('abi1', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('isel', "
+            "True, True, None, True, False, None, False, None), 'instance', 'value', False), (('emitfn', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'value', False), (('emitfin', True, True, None, True, Fal"
+            "se, None, False, None), 'instance', 'value', False), (('asmemitfn', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'value', False), (('asloc', True, True, None, True, False, None, False, None), 'i"
+            "nstance', 'value', False), (('assym', True, True, None, True, False, None, False, None), 'instance', 'valu"
+            "e', False), (('cansel', True, True, None, True, False, None, False, None), 'instance', 'value', False), (("
+            "'lse', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,),"
+            " (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.types', 'Target'),
     ),
 )
-def _process_dataclass__d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba():
+def _process_dataclass__c188fa4286b646d3e34dd24d09859f9ed6a6acea():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__abi0__ = __dc_gen__spec__.fields[14].default
-        __dc_gen__init__default__abi1__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__abi0__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__abi1__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__apple__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__argregs__ = __dc_gen__spec__.fields[12].default
-        __dc_gen__init__default__asloc__ = __dc_gen__spec__.fields[20].default
-        __dc_gen__init__default__asmemitfn__ = __dc_gen__spec__.fields[19].default
-        __dc_gen__init__default__assym__ = __dc_gen__spec__.fields[21].default
-        __dc_gen__init__default__cansel__ = __dc_gen__spec__.fields[22].default
-        __dc_gen__init__default__emitfin__ = __dc_gen__spec__.fields[18].default
-        __dc_gen__init__default__emitfn__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__argregs__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__asloc__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__asmemitfn__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__assym__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__cansel__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__coldcall_clobber__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__emitfin__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__emitfn__ = __dc_gen__spec__.fields[18].default
         __dc_gen__init__default__fpr0__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__gpr0__ = __dc_gen__spec__.fields[3].default
-        __dc_gen__init__default__isel__ = __dc_gen__spec__.fields[16].default
-        __dc_gen__init__default__lse__ = __dc_gen__spec__.fields[23].default
-        __dc_gen__init__default__memargs__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__isel__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__lse__ = __dc_gen__spec__.fields[24].default
+        __dc_gen__init__default__memargs__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__nfpr__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__ngpr__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__nrglob__ = __dc_gen__spec__.fields[8].default
-        __dc_gen__init__default__nrsave__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__retregs__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__nrsave__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__retregs__ = __dc_gen__spec__.fields[12].default
         __dc_gen__init__default__rglob__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__rsave__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__rsave__ = __dc_gen__spec__.fields[10].default
         __dc_gen__init__default__windows__ = __dc_gen__spec__.fields[2].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
@@ -8949,6 +8951,7 @@ def _process_dataclass__d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba():
                     self.nfpr == other.nfpr and
                     self.rglob == other.rglob and
                     self.nrglob == other.nrglob and
+                    self.coldcall_clobber == other.coldcall_clobber and
                     self.rsave == other.rsave and
                     self.nrsave == other.nrsave and
                     self.retregs == other.retregs and
@@ -8969,7 +8972,7 @@ def _process_dataclass__d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('name', 'apple', 'windows', 'gpr0', 'ngpr', 'fpr0', 'nfpr', 'rglob', 'nrglob', 'rsave', 'nrsave', 'retregs', 'argregs', 'memargs', 'abi0', 'abi1', 'isel', 'emitfn', 'emitfin', 'asmemitfn', 'asloc', 'assym', 'cansel', 'lse'))
+        __dc_gen__frozen_field_names__ = frozenset(('name', 'apple', 'windows', 'gpr0', 'ngpr', 'fpr0', 'nfpr', 'rglob', 'nrglob', 'coldcall_clobber', 'rsave', 'nrsave', 'retregs', 'argregs', 'memargs', 'abi0', 'abi1', 'isel', 'emitfn', 'emitfin', 'asmemitfn', 'asloc', 'assym', 'cansel', 'lse'))
 
         def __setattr__(
             self,
@@ -9003,6 +9006,7 @@ def _process_dataclass__d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba():
                 self.nfpr,
                 self.rglob,
                 self.nrglob,
+                self.coldcall_clobber,
                 self.rsave,
                 self.nrsave,
                 self.retregs,
@@ -9033,6 +9037,7 @@ def _process_dataclass__d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba():
             nfpr=__dc_gen__init__default__nfpr__,
             rglob=__dc_gen__init__default__rglob__,
             nrglob=__dc_gen__init__default__nrglob__,
+            coldcall_clobber=__dc_gen__init__default__coldcall_clobber__,
             rsave=__dc_gen__init__default__rsave__,
             nrsave=__dc_gen__init__default__nrsave__,
             retregs=__dc_gen__init__default__retregs__,
@@ -9058,6 +9063,7 @@ def _process_dataclass__d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba():
             __dc_gen__object_setattr__(self, 'nfpr', nfpr)
             __dc_gen__object_setattr__(self, 'rglob', rglob)
             __dc_gen__object_setattr__(self, 'nrglob', nrglob)
+            __dc_gen__object_setattr__(self, 'coldcall_clobber', coldcall_clobber)
             __dc_gen__object_setattr__(self, 'rsave', rsave)
             __dc_gen__object_setattr__(self, 'nrsave', nrsave)
             __dc_gen__object_setattr__(self, 'retregs', retregs)
@@ -9090,6 +9096,7 @@ def _process_dataclass__d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba():
                 'nfpr',
                 'rglob',
                 'nrglob',
+                'coldcall_clobber',
                 'rsave',
                 'nrsave',
                 'retregs',
@@ -9122,6 +9129,7 @@ def _process_dataclass__d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba():
                 f"nfpr={self.nfpr!r}, "
                 f"rglob={self.rglob!r}, "
                 f"nrglob={self.nrglob!r}, "
+                f"coldcall_clobber={self.coldcall_clobber!r}, "
                 f"rsave={self.rsave!r}, "
                 f"nrsave={self.nrsave!r}, "
                 f"retregs={self.retregs!r}, "

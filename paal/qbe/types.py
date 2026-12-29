@@ -985,6 +985,8 @@ class Target:
     nfpr: int = 0
     rglob: int = 0  # bits; globally live regs (e.g., sp, fp)
     nrglob: int = 0
+    # bits; registers clobbered by a resuming O.coldmap call sequence before the trampoline saves regs (e.g. arm64 LR)
+    coldcall_clobber: int = 0
     rsave: tuple[int, ...] = ()  # caller-save
     nrsave: tuple[int, int] = (0, 0)
     retregs: ta.Callable[[Ref, list[int] | None], int] | None = None

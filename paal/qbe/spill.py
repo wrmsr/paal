@@ -726,9 +726,14 @@ class _Spill:
                     # directly up to `lim_gpr`/`lim_fpr`; when earlier instructions/phis exist in `b`, add those
                     # register-kept temps to `v` so the backward pass over `0..idx-1` budgets their pressure
                     # accurately without forcing unnecessary hot-path spills.
+                    site = fn.cold_sites[rsval(a0)]
                     has_earlier = idx > 0 or b.phi is not None
-                    in_gpr = 0
-                    in_fpr = 0
+                    in_gpr = (v.r & self._gmask).bit_count()
+                    in_fpr = (v.r & self._freg).bit_count()
+                    if not site.is_ret and t_.coldcall_clobber:
+                        forbid = t_.coldcall_clobber & ~v.r
+                        in_gpr += (forbid & self._gmask).bit_count()
+                        in_fpr += (forbid & self._freg).bit_count()
                     for t_live in v.tmps():
                         if kbase(self._tmp[t_live].cls) == 0:
                             in_gpr += 1
@@ -738,8 +743,15 @@ class _Spill:
                     lim_fpr = t_.nfpr - in_fpr
                     seen_gpr = 0
                     seen_fpr = 0
-                    for vr in fn.cold_sites[rsval(a0)].vals:
-                        if ref_type(vr) == RTMP and (vt := ref_val(vr)) >= TMP0 and not v.has(vt):
+                    seen_vts: set[int] = set()
+                    for vr in site.vals:
+                        if (
+                                ref_type(vr) == RTMP and
+                                (vt := ref_val(vr)) >= TMP0 and
+                                not v.has(vt) and
+                                vt not in seen_vts
+                        ):
+                            seen_vts.add(vt)
                             if not b.in_.has(vt):
                                 self._slot(vt)
                             elif self._tmp[vt].slot == -1:

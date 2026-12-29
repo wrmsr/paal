@@ -417,11 +417,11 @@ enter_ready(
                 _PyEval_FrameClearAndPop(tstate, frame);
                 return nullptr;
             }
-            if (__builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
-                entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
-                if (entry == nullptr) {
-                    return _PyEval_EvalFrameDefault(tstate, frame, 0);
-                }
+            // enqueue_claimed may detach (PyWeakref_NewRef / rt_lock), during which a background compile +
+            // reclaim_sweep can replace and reap the prior entry; always reload before entering native code.
+            entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
+            if (entry == nullptr) {
+                return _PyEval_EvalFrameDefault(tstate, frame, 0);
             }
         }
     }

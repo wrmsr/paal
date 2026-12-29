@@ -468,3 +468,87 @@ def test_native_sparse_coldmap_poisoned_unsaved_slots() -> None:
     assert fn(3, 10, 0.5) == (3 * 1000 + 13 * 10 + 8) + 13
     if asan_addrs() is None:
         assert all(h > 0 for h in unsaved_poison_hits), f'expected poisoned unsaved slots: {unsaved_poison_hits}'
+
+
+def _make_high_pressure_coldcall_fn(handler_addr: int, ctx_val: int, *, nvals: int = 28) -> FunctionBuilder:
+    b = FunctionBuilder('hp_coldcall', ret=Ty.L, params=[(Ty.L, 'p0')])
+    b.block('entry')
+    p0 = b.param('p0')
+    vals = [b.load(b.add(p0, i * 8), ty=Ty.L) for i in range(nvals)]
+    b.jnz(b.cmp('ceql', vals[0], 0, ty=Ty.W), 'hot', 'cold_blk')
+
+    b.block('cold_blk', cold=True)
+    r = b.cold_call(401, handler_addr, ctx_val, tuple(vals), sparse_regs=True)
+    assert r is not None
+    acc = r
+    for i in range(4):
+        acc = b.add(acc, vals[i])
+    b.ret(acc)
+
+    b.block('hot')
+    h = vals[0]
+    for vv in vals[1:]:
+        h = b.xor(h, vv)
+    b.ret(h)
+    return b
+
+
+def test_arm64_cold_call_never_observes_lr() -> None:
+    """
+    On arm64, resuming `ColdCall` (`bl .Lcm0`) overwrites `x30` (`LR`) with the return PC before the trampoline saves
+    registers. Under 28-GPR pressure (enough to otherwise allocate `LR`), QBE must never place an observed value of a
+    resuming `ColdCall` in `LR`, and direct vs text routes must stay byte- and stackmap-identical.
+    """
+
+    from ...qbe.arm64.types import LR  # noqa: PLC0415
+
+    for nvals in (28, 32):
+        b = _make_high_pressure_coldcall_fn(0x112233445566, 0x778899AABBCC, nvals=nvals)
+        sm_direct: dict[int, tuple[StackMapLoc, ...]] = {}
+        sm_text: dict[int, tuple[StackMapLoc, ...]] = {}
+        c_direct = assemble(b.fn, 'arm64', via_text=False, stackmaps_out=sm_direct)
+        c_text = assemble(b.fn, 'arm64', via_text=True, stackmaps_out=sm_text)
+        assert c_direct == c_text
+        assert sm_direct == sm_text
+        locs = sm_direct[401]
+        assert len(locs) == nvals
+        reg_ids = [l.val for l in locs if l.kind == LOC_REG]
+        assert LR not in reg_ids, f'LR (x30) observed at arm64 ColdCall: {reg_ids}'
+
+
+def test_native_cold_call_high_register_pressure() -> None:
+    """
+    Native execution of a 28-live-GPR resuming `ColdCall` (exercises arm64 LR avoidance and live-through recovery).
+    """
+
+    arch = _native_arch()
+    if arch is None:
+        pytest.skip('no native backend for this arch')
+
+    nvals = 28
+    ctx_val = 0x55AA_33CC_1122
+    smaps: dict[int, tuple[StackMapLoc, ...]] = {}
+    observed: list[int] = []
+
+    @ct.CFUNCTYPE(ct.c_uint64, ct.c_uint64, ct.c_uint64, ct.c_uint64, ct.c_uint32)
+    def handler(ctx: int, fp: int, reg_save: int, site_id: int) -> int:
+        assert ctx == ctx_val
+        assert site_id == 401
+        observed[:] = [_read_loc(l, fp, reg_save) for l in smaps[site_id]]
+        return 10_000
+
+    h_addr = ct.cast(handler, ct.c_void_p).value
+    assert h_addr is not None
+
+    b = _make_high_pressure_coldcall_fn(h_addr, ctx_val, nvals=nvals)
+    code = assemble(b.fn, arch, stackmaps_out=smaps)
+    mem = _rt.CodeMemory(len(code))
+    mem.write(0, code)
+    mem.make_executable()
+
+    fn = ct.CFUNCTYPE(ct.c_uint64, ct.c_uint64)(mem.addr)
+    expected = [0x1000 + i * 17 for i in range(nvals)]
+    arr = (ct.c_uint64 * nvals)(*expected)
+    res = fn(ct.addressof(arr))
+    assert observed == expected, (observed, expected)
+    assert res == 10_000 + sum(expected[:4])

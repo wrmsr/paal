@@ -15,6 +15,7 @@ from .. import get_code_state
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
+from ..testing import settle_jit
 from ..testing import wait_compiled
 from ..testing import wait_jit_idle
 from ..utils import check
@@ -195,13 +196,7 @@ def test_references_are_balanced() -> None:
                 _outcome(ns['sum_check'], [1, 2, None])
                 ns['sum_check'](list(range(5)))
 
-        from ..runtime import _RUNTIME  # noqa: PLC0415
-        for _ in range(12):
-            c0 = _RUNTIME.compiles
-            run()
-            wait_jit_idle()
-            if _RUNTIME.compiles == c0:
-                break
+        assert settle_jit(run, (ns['sum_pick'], ns['sum_check']))
         gc.collect()
         checks = check.not_none.__self__  # type: ignore[attr-defined]
         before = [sys.getrefcount(o) for o in objs] + [sys.getrefcount(checks)]

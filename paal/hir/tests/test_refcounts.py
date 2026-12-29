@@ -1603,9 +1603,16 @@ def test_foreign_owner_release_fused_slow_path_and_frame_visibility() -> None:
       callbacks, destructor re-entry, and exact refcounts under multi-threaded stress.
     """
 
+    import ctypes  # noqa: PLC0415
     import threading  # noqa: PLC0415
 
+    from ... import _rt  # noqa: PLC0415
     from ...testing import wait_jit_idle  # noqa: PLC0415
+
+    ob_tid_off = _rt.get_object_layout()['ob_tid_offset']
+
+    def _ob_tid(obj: ta.Any) -> int:
+        return ctypes.c_uint64.from_address(id(obj) + ob_tid_off).value
 
     seen_frames: list[dict[str, ta.Any]] = []
     cb_frames: list[dict[str, ta.Any]] = []
@@ -1624,7 +1631,7 @@ def test_foreign_owner_release_fused_slow_path_and_frame_visibility() -> None:
         marker = tag + 1000
         x = box[0]
         box[0] = None
-        del x
+        x = None  # noqa: F841
         return marker
 
     class _FinProbe:
@@ -1665,6 +1672,37 @@ def test_foreign_owner_release_fused_slow_path_and_frame_visibility() -> None:
         t.join()
         assert not err, err[0]
         return box[0]
+
+    def make_merged_boxes(factory: ta.Callable[[], list[ta.Any]]) -> list[list[ta.Any]]:
+        """
+        Allocate objects on a short-lived worker, hand a shared ref to this thread, and drop the worker's local ref
+        so `_Py_MergeZeroLocalRefcount` deterministically merges `ob_tid == 0` for both GC and non-GC objects.
+        """
+
+        handoff: list[ta.Any] = []
+        ev_ready = threading.Event()
+        ev_taken = threading.Event()
+        err: list[BaseException] = []
+
+        def _producer() -> None:
+            try:
+                handoff.extend(factory())
+            except BaseException as exc:  # noqa: BLE001
+                err.append(exc)
+            finally:
+                ev_ready.set()
+            ev_taken.wait()
+            handoff.clear()
+
+        t = threading.Thread(target=_producer)
+        t.start()
+        ev_ready.wait()
+        boxes = [[o] for o in handoff]
+        ev_taken.set()
+        t.join()
+        assert not err, err[0]
+        assert all(_ob_tid(bx[0]) == 0 for bx in boxes)
+        return boxes
 
     with hir_session():
         # Warm both functions to the optimizing tier.
@@ -1716,8 +1754,7 @@ def test_foreign_owner_release_fused_slow_path_and_frame_visibility() -> None:
         # 2. Merged (`ob_tid == 0`) last-reference release of an object WITH `__del__` (and destructor re-entry)
         #    in a different thread: `rt_close_shared_quiet` must return 1 (`new_shared == _Py_REF_MERGED`), leave the
         #    ref untouched, and `ll_close_sr_if_nofin` must return 1 so the frame-visible slow path runs `__del__`.
-        fin_box: list[ta.Any] = [_FinProbe(42, reenter=True)]
-        gc.collect()  # merges `ob_tid` to 0
+        fin_box = make_merged_boxes(lambda: [_FinProbe(42, reenter=True)])[0]
         seen_frames.clear()
         reentry_results.clear()
         ret = run_in_worker(lambda: drop_two_and_reenter(fin_box, 42))
@@ -1729,9 +1766,9 @@ def test_foreign_owner_release_fused_slow_path_and_frame_visibility() -> None:
 
         # 3. Merged (`ob_tid == 0`) last-reference release of a weakref target WITH callback in a worker thread:
         #    `_Py_REF_MAYBE_WEAKREF` forces slow path with frame visibility.
-        wt_box: list[ta.Any] = [_WeakTarget(77)]
+        wt_box = make_merged_boxes(lambda: [_WeakTarget(77)])[0]
         wt_cb_ref = weakref.ref(wt_box[0], on_wr_dead)
-        gc.collect()
+        assert _ob_tid(wt_box[0]) == 0
         cb_frames.clear()
         ret2 = run_in_worker(lambda: drop_slot(wt_box, 77))
         assert ret2 == 7707
@@ -1740,15 +1777,17 @@ def test_foreign_owner_release_fused_slow_path_and_frame_visibility() -> None:
         assert cb_frames[0].get('tag_val') == 7707, cb_frames[0]
 
         # 4. Merged (`ob_tid == 0`) last-reference release of no-finalizer objects (scalars, deferred, weakref no-cb)
-        #    in a worker thread: must deallocate cleanly with zero leaks.
-        nofin_boxes: list[list[ta.Any]] = [
-            [10 ** 40 + 99],
-            [2.718281828 + 3.0],
-            ['merged-unicode-' + 'y' * 40],
-            [b'merged-bytes-' + b'z' * 40],
-            [weakref.ref(owner_wr_target)],
-        ]
-        gc.collect()
+        #    in a worker thread: must deallocate cleanly with zero leaks. (Construct dynamically so CPython's
+        #    peephole optimizer doesn't constant-fold them into immortal code constants, and use a fresh weakref
+        #    target so `weakref.ref` allocates a new weakref instead of reusing `owner_wr_nocb`.)
+        nofin_wr_target = _WeakTarget(88)
+        nofin_boxes = make_merged_boxes(lambda: [
+            int('1' + '0' * 40) + 99,
+            float('5.718281828'),
+            ''.join(['merged-unicode-', 'y' * 40]),
+            b''.join([b'merged-bytes-', b'z' * 40]),
+            weakref.ref(nofin_wr_target),
+        ])
         ret3 = run_in_worker(lambda: [drop_slot(bx, i) for i, bx in enumerate(nofin_boxes)])
         assert ret3 == [i * 100 + 7 for i in range(len(nofin_boxes))]
 
@@ -1763,20 +1802,29 @@ def test_foreign_owner_release_fused_slow_path_and_frame_visibility() -> None:
                 with mt_lock:
                     mt_deleted[0] += 1
 
-        # Create batches on main thread and merge half of them.
-        queues: list[list[list[ta.Any]]] = [[] for _ in range(4)]
-        expected_del = 0
-        for tid_idx in range(4):
+        # Create half of the batches on the live main thread (foreign-owner BRC path) and half via `make_merged_boxes`
+        # (deterministically merged `ob_tid == 0` path).
+        def _make_objs(tid_idx: int) -> list[ta.Any]:
+            objs: list[ta.Any] = []
             for j in range(40):
                 if j % 4 == 0:
-                    queues[tid_idx].append([_StressFin()])
-                    expected_del += 1
+                    objs.append(_StressFin())
                 elif j % 4 == 1:
-                    queues[tid_idx].append([10 ** 32 + tid_idx * 100 + j])
+                    objs.append(int('1' + '0' * 32) + tid_idx * 100 + j)
                 elif j % 4 == 2:
-                    queues[tid_idx].append([float(j) + 0.125 * tid_idx])
+                    objs.append(float(j) + 0.125 * tid_idx + 0.001)
                 else:
-                    queues[tid_idx].append([[j, f's-{tid_idx}-{j}']])
+                    objs.append([j, f's-{tid_idx}-{j}'])
+            return objs
+
+        def _make_merged_for(ti: int) -> list[list[ta.Any]]:
+            return make_merged_boxes(lambda: _make_objs(ti))
+
+        queues: list[list[list[ta.Any]]] = [
+            [[o] for o in _make_objs(tid_idx)] if tid_idx < 2 else _make_merged_for(tid_idx)
+            for tid_idx in range(4)
+        ]
+        expected_del = 4 * 10
         gc.collect()
         barrier = threading.Barrier(4)
 

@@ -345,6 +345,7 @@ def plan_coldmaps(
                             locs.append(StackMapLoc(LOC_UNDEF, 0, cls))
                         else:
                             check(is_reg(vr))
+                            check(site.is_ret or not ((ctx.T.coldcall_clobber >> rv) & 1))
                             obs_mask |= 1 << rv
                             locs.append(StackMapLoc(LOC_REG, rv, cls))
                     elif rt == RSLOT:

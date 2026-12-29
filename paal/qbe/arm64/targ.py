@@ -59,6 +59,7 @@ def _arm64_common() -> dict:
         nfpr=NFPR,
         rglob=_RGLOB,
         nrglob=4,
+        coldcall_clobber=bit(LR),
         rsave=ARM64_RSAVE,
         nrsave=(NGPS, NFPS),
         retregs=arm64_retregs,
