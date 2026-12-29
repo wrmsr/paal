@@ -1,6 +1,6 @@
 """
 Tests for generic MIR `ColdExit` / `ColdCall` stackmaps:
-- Cross-arch (`amd64` + `arm64`) `via_text=False`, `via_text=True`, and `WorkerTextStage` byte-for-byte & stackmap
+- Cross-arch (`amd64` + `arm64`) `via_text=False`, `via_text=True`, and `WorkerStage` byte-for-byte & stackmap
   parity.
 - TSan / ASan MIR instrumentation passes preserve `ColdExit` / `ColdCall` cleanly.
 - Native execution tests verifying exact physical value recovery across live GPRs, spilled stack slots (32 live ints),
@@ -23,8 +23,8 @@ from ..asan import instrument_asan
 from ..backend import assemble
 from ..builder import FunctionBuilder
 from ..nodes import Ty
-from ..textstage import WorkerTextStage
-from ..textstage import set_text_stage
+from ..stage import WorkerStage
+from ..stage import set_stage
 from ..tsan import instrument_tsan
 
 
@@ -92,15 +92,15 @@ def test_mir_coldmap_routes_byte_identical(arch: str) -> None:
     assert sm_direct == sm_text
     assert set(sm_direct) == {101, 102}
 
-    stage = WorkerTextStage()
+    stage = WorkerStage()
     try:
-        set_text_stage(stage)
+        set_stage(stage)
         sm_worker: dict[int, tuple[StackMapLoc, ...]] = {}
         c_worker = assemble(b.fn, arch, stackmaps_out=sm_worker)
         assert c_worker == c_direct
         assert sm_worker == sm_direct
     finally:
-        set_text_stage(None)
+        set_stage(None)
         stage.close()
 
 

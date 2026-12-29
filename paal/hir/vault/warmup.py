@@ -81,7 +81,7 @@ def warm_vault_compiler(
                 from .flowtypes import default_flow_type_matcher  # noqa: PLC0415
 
                 # Materialize worker.py's lightweight lazy imports on `paal-clean` (zero non-lite backend imports).
-                _ = (_worker.MirFunction, _worker.TextStageResult, _worker.QbeDieError, _worker.StackMapLoc)
+                _ = (_worker.MirFunction, _worker.StageResult, _worker.QbeDieError, _worker.StackMapLoc)
                 default_flow_type_matcher()
                 default_analyze_op_matcher()
             if include_backend and not _WARMED_BACKEND.is_set():

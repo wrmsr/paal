@@ -29,7 +29,7 @@ from ..mir.backend import records_to_asm
 from ..mir.backend import records_to_code
 from ..mir.render import render_function
 from ..mir.render import render_records
-from ..mir.textstage import assemble_asm
+from ..mir.stage import assemble_asm
 from ..qbe import il
 from ..qbe.parse import parse_records
 from ..runtime import _RUNTIME

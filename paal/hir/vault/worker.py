@@ -1,8 +1,8 @@
 """
 Isolated per-thread relocatable QBE+ASM subprocess worker (`python -m paal.hir.vault.worker`).
 
-Mirrors `paal.mir.textstage.WorkerTextStage`, keeping zero edits to `paal/`:
-- Offloads relocatable QBE+ASM compilation (`il_text -> (text_bytes, pt_offset, arm64_relocs)`) to a persistent
+Mirrors `paal.mir.stage.WorkerStage`:
+- Offloads relocatable QBE+ASM compilation (`records -> (text_bytes, pt_offset, arm64_relocs)`) to a persistent
   per-compile-thread subprocess over a binary pipe so cold-miss training parallelizes across CPU cores cleanly with
   zero free-threaded refcount/allocator contention.
 - Optional self-acceleration: when given `preload_cache_dir`, the worker subprocess preloads cached native code for
@@ -11,7 +11,6 @@ Mirrors `paal.mir.textstage.WorkerTextStage`, keeping zero edits to `paal/`:
 """
 import _signal  # type: ignore[import-not-found]
 import contextlib
-import io
 import os
 import pickle
 import struct
@@ -26,7 +25,7 @@ from ...config import DebugConfig
 from ...targets import CPU_CAP_ARM64_LSE
 from .artifact import Arm64RelocSpec
 lazy from ...mir.nodes import Function as MirFunction
-lazy from ...mir.textstage import TextStageResult
+lazy from ...mir.stage import StageResult
 lazy from ...qbe.lite.check import QbeDieError
 lazy from ...qbe.lite.types import StackMapLoc
 
@@ -208,12 +207,12 @@ def assemble_mir_plain(
         cpu_caps: int | None = None,
         ins_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
 ) -> tuple[bytes, str | None, _SmapTuple]:
-    """Compile a non-relocatable `MirFunction` directly through QBE+ASM inside the worker (no IL text round-trip)."""
+    """Compile a non-relocatable `MirFunction` directly through QBE+ASM inside the worker."""
 
     from ...mir.backend import function_to_asm  # noqa: PLC0415
     from ...mir.backend import function_to_code  # noqa: PLC0415
     from ...mir.backend import reuse_ins_memos  # noqa: PLC0415
-    from ...mir.textstage import assemble_asm  # noqa: PLC0415
+    from ...mir.stage import assemble_asm  # noqa: PLC0415
 
     smaps: dict[int, tuple[StackMapLoc, ...]] = {}
     cm = reuse_ins_memos(ins_memos) if ins_memos is not None else contextlib.nullcontext()
@@ -240,41 +239,8 @@ def assemble_mir_plain(
         return data, None, _pack_stackmaps(smaps)
 
 
-def assemble_il_text_relocatable(
-        il_text: str,
-        fn_name: str,
-        n_slots: int,
-        arch: str,
-        *,
-        cpu_caps: int | None = None,
-        ins_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
-) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
-    """
-    Parse QBE IL text + `.rodata` `$__pt`, compile through QBE+ASM, and return
-    `(text_bytes, pt_offset, arm64_reloc_tuples, stackmap_tuples)`.
-    """
-
-    from ...qbe import driver as _qbe_driver  # noqa: PLC0415
-    from ...qbe import util as _qbe_util  # noqa: PLC0415
-    from ...qbe.asmemit import AsmOut  # noqa: PLC0415
-    from ...qbe.asmemit import set_ins_memos  # noqa: PLC0415
-
-    ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
-    ctx.options['ssa_input'] = True
-    ctx.options['comments'] = False
-    ctx.options['textonly'] = True
-    ctx.options['trusted_ir'] = True
-    if ins_memos is not None:
-        set_ins_memos(ctx, ins_memos)
-    out = AsmOut(_asm_arch(arch))
-    _qbe_driver.Driver(ctx, None, asm=out).parse(io.StringIO(il_text), '<paal-cache>')
-    mod = out.finish(ctx)
-    return _finish_reloc_module(mod, fn_name, n_slots, arch, out.stackmaps.get(fn_name))
-
-
 class RelocWorkerClient:
-    """Persistent subprocess client for one compile thread (mirroring `WorkerTextStage`)."""
+    """Persistent subprocess client for one compile thread (mirroring `WorkerStage`)."""
 
     def __init__(
             self,
@@ -374,23 +340,6 @@ class RelocWorkerClient:
 
     def run(
             self,
-            il_text: str,
-            fn_name: str,
-            n_slots: int,
-            arch: str,
-            *,
-            cpu_caps: int | None = None,
-            stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
-    ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
-        """
-        Send `(il_text, fn_name, n_slots, arch, cpu_caps)` to the worker subprocess.
-        Returns `None` if the worker pipe failed (caller should fall back in-process).
-        """
-
-        return self._exchange((il_text, fn_name, n_slots, arch, cpu_caps), stackmaps_out=stackmaps_out)
-
-    def run_records(
-            self,
             records: ta.Sequence[_qbe_il.Record],
             fn_name: str,
             n_slots: int,
@@ -400,7 +349,7 @@ class RelocWorkerClient:
             stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
     ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
         """
-        Send binary QBE IL `records` directly to the worker subprocess (skipping text render/reparse).
+        Send binary QBE IL `records` directly to the worker subprocess.
         Returns `None` if the worker pipe failed (caller should fall back in-process).
         """
 
@@ -432,7 +381,7 @@ class RelocWorkerClient:
             want_asm: bool = False,
             fast: bool = False,
             cpu_caps: int | None = None,
-    ) -> TextStageResult | None:
+    ) -> StageResult | None:
         """
         Send a non-relocatable `MirFunction` payload `(name, ret, params, blocks)` directly to the worker subprocess
         for Tier-1 / fallback compilation without importing `mir.render`, `qbe`, or `asm` in the parent.
@@ -451,20 +400,21 @@ class RelocWorkerClient:
         data: bytes = reply[1]
         asm_text: str | None = reply[2]
         smaps: dict[int, tuple[tuple[int, int, int], ...]] | None = dict(reply[3]) if reply[3] else None
-        return TextStageResult(data, asm_text, smaps)
+        return StageResult(data, asm_text, smaps)
 
-    def run_il_plain(
+    def run_records_plain(
             self,
-            il_text: str,
+            records: ta.Sequence[_qbe_il.Record],
             arch: str,
             *,
             comments: bool = False,
             want_asm: bool = False,
             fast: bool = False,
-    ) -> TextStageResult | None:
-        """Send non-relocatable QBE IL text to the worker subprocess (`via_text` / `dump_il` paths)."""
+            cpu_caps: int | None = None,
+    ) -> StageResult | None:
+        """Send non-relocatable binary QBE IL `records` to the worker subprocess."""
 
-        reply = self._raw_exchange(('plain_il', il_text, arch, comments, want_asm, fast))
+        reply = self._raw_exchange(('plain_records', records, arch, comments, want_asm, fast, cpu_caps))
         if reply is None or reply[0] != 'ok_plain':
             if reply is not None:
                 self.fallbacks += 1
@@ -475,7 +425,7 @@ class RelocWorkerClient:
         data: bytes = reply[1]
         asm_text: str | None = reply[2]
         smaps: dict[int, tuple[tuple[int, int, int], ...]] | None = dict(reply[3]) if reply[3] else None
-        return TextStageResult(data, asm_text, smaps)
+        return StageResult(data, asm_text, smaps)
 
     def run_preserve(
             self,
@@ -610,14 +560,14 @@ class RelocWorkerPool:
         self._finalizer()
 
 
-class RelocPoolTextStage:
+class RelocPoolStage:
     """
-    `mir.backend.assemble` text/MIR stage adapter backed by `RelocWorkerPool`.
+    `mir.backend.assemble` stage adapter backed by `RelocWorkerPool`.
 
     Routes non-relocatable compiles (Tier-1 `ENTRY`, recording, reprofiling, uncacheable fallbacks) through the same
-    already-running reloc worker subprocess by sending `MirFunction` directly, keeping `mir.render`, `qbe`, and `asm`
-    completely unloaded in the parent process. On pipe failure, invokes `on_fallback` (to warm in-process backend
-    cleanly) and falls back in-process.
+    already-running reloc worker subprocess by sending `MirFunction` directly (or binary QBE IL records when dumping
+    IL), keeping `mir.render`, `qbe`, and `asm` completely unloaded in the parent process. On pipe failure, invokes
+    `on_fallback` (to warm in-process backend cleanly) and falls back in-process.
     """
 
     def __init__(
@@ -640,7 +590,7 @@ class RelocPoolTextStage:
             want_asm: bool = False,
             fast: bool = False,
             cpu_caps: int | None = None,
-    ) -> TextStageResult | None:
+    ) -> StageResult | None:
         with self._pool.lease() as cli:
             res = cli.run_mir_plain(
                 fn,
@@ -658,28 +608,35 @@ class RelocPoolTextStage:
 
     def run(
             self,
-            il_text: str,
+            records: ta.Sequence[_qbe_il.Record],
             arch: str,
             *,
             comments: bool = False,
             want_asm: bool = False,
             fast: bool = False,
-    ) -> TextStageResult:
+            cpu_caps: int | None = None,
+    ) -> StageResult:
         with self._pool.lease() as cli:
-            res = cli.run_il_plain(
-                il_text,
+            res = cli.run_records_plain(
+                records,
                 arch,
                 comments=comments,
                 want_asm=want_asm,
                 fast=fast,
+                cpu_caps=cpu_caps,
             )
         if res is not None:
             return res
         if self._on_fallback is not None:
             self._on_fallback()
-        from ...mir.textstage import run_text_stage_in_process  # noqa: PLC0415
+        from ...mir.stage import run_stage_in_process  # noqa: PLC0415
 
-        return run_text_stage_in_process(il_text, arch, comments=comments, want_asm=want_asm, fast=fast)
+        return run_stage_in_process(
+            records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
+        )
+
+    def close(self) -> None:
+        pass
 
 
 def create_worker_pool(
@@ -798,18 +755,19 @@ def worker_main(
                     finally:
                         mir_fn.dispose()
                     _write_msg(stdout, ('ok_plain', data, asm_text, smaps))
-                elif isinstance(req, tuple) and req and req[0] == 'plain_il':
+                elif isinstance(req, tuple) and req and req[0] == 'plain_records':
                     from ...mir.backend import reuse_ins_memos  # noqa: PLC0415
-                    from ...mir.textstage import run_text_stage_in_process  # noqa: PLC0415
+                    from ...mir.stage import run_stage_in_process  # noqa: PLC0415
 
-                    il_text = ta.cast(str, req[1])
+                    records = ta.cast('ta.Sequence[_qbe_il.Record]', req[1])
                     arch = ta.cast(str, req[2])
                     comments = bool(req[3])
                     want_asm = bool(req[4])
                     fast = bool(req[5])
+                    cpu_caps = ta.cast('int | None', req[6]) if len(req) >= 7 else None
                     with reuse_ins_memos(worker_memos):
-                        res = run_text_stage_in_process(
-                            il_text, arch, comments=comments, want_asm=want_asm, fast=fast,
+                        res = run_stage_in_process(
+                            records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
                         )
                     smaps_t: _SmapTuple = tuple(res.stackmaps.items()) if res.stackmaps else ()
                     _write_msg(stdout, ('ok_plain', res.data, res.asm, smaps_t))
@@ -840,16 +798,7 @@ def worker_main(
                     )
                     _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
                 else:
-                    req_t = ta.cast('tuple[ta.Any, ...]', req)
-                    il_text = ta.cast(str, req_t[0])
-                    fn_name = ta.cast(str, req_t[1])
-                    n_slots = ta.cast(int, req_t[2])
-                    arch = ta.cast(str, req_t[3])
-                    cpu_caps = ta.cast('int | None', req_t[4]) if len(req_t) >= 5 else None
-                    text_bytes, pt_off, relocs, smaps = assemble_il_text_relocatable(
-                        il_text, fn_name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
-                    )
-                    _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
+                    raise ValueError(f'unknown reloc worker request: {req!r}')
             except QbeDieError as e:
                 _write_msg(stdout, ('qbe_die', str(e)))
             except Exception as e:  # noqa: BLE001

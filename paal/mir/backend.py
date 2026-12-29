@@ -6,10 +6,10 @@ symbol references to resolve).
 Between paal and qbe, and between qbe and asm, there is a text way and a direct way, each pair giving the same
 code. qbe takes the IL as records straight to its Builder (docs/56) or as text through its parser; it hands asm the
 code through its asm emitters, which drive asm's assemblers directly (docs/57), or as asm text through asm's text
-frontend. The normal in-process path is records and the asm emitters - no text at all (`records_to_code`). A worker is
-sent IL text (`qbe_to_code`); the asm text is written when it is wanted - a dump - or asked for (`via_text`, or the
-`il_text` / `asm_text` diagnostics), through `records_to_asm` and `qbe_to_asm`. Arch is a parameter (arm64 today, amd64
-a flip) - there is no per-arch code here.
+frontend. The normal in-process path is `function_to_code` (skipping IL records and Builder), and compile workers pass
+binary IL records unconditionally (`records_to_code`); the text frontends are used only when wanted for a dump or
+asked for (`via_text`, or the `il_text` / `asm_text` diagnostics). Arch is a parameter (arm64 today, amd64 a flip) -
+there is no per-arch code here.
 """
 import contextlib
 import io
@@ -24,11 +24,10 @@ from ..utils import check
 from .asan import asan_addrs
 from .asan import instrument_asan
 from .nodes import Function
-from .textstage import TextStageResult
-from .textstage import assemble_asm
-from .textstage import current_text_stage
-from .textstage import module_code
-from .textstage import run_text_stage_in_process
+from .stage import StageResult
+from .stage import assemble_asm
+from .stage import current_stage
+from .stage import module_code
 from .tsan import instrument_tsan
 from .tsan import tsan_addrs
 lazy from .render import build_qbe_fn
@@ -368,10 +367,10 @@ def assemble(
 ) -> bytes:
     """
     A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, qbe is
-    handed the function as IL records and assembles it with asm itself; `via_text` sends it through both texts instead
-    - the IL text and qbe's parser, the asm text and asm's text frontend - as the `il_text` and `asm_text`
-    diagnostics do one each. A worker is always sent the IL text, and a dump of the asm goes through the asm text. The
-    code is the same every way (docs/56, docs/57).
+    handed the function directly (`function_to_code`); a worker subprocess is sent binary IL records (`render_records`
+    -> `records_to_code`). `via_text` sends it through both text frontends instead - the IL text and qbe's parser, the
+    asm text and asm's text frontend - as the `il_text` and `asm_text` diagnostics do one each, and a dump of the asm
+    goes through the asm text. The code is the same every way (docs/56, docs/57).
     """
 
     if asan is None:
@@ -398,7 +397,7 @@ def assemble(
     want_asm = bool(dump_level & PAAL_DUMP_ASM)
     asm_text = want_asm or via_text or d.asm_text
     comments = bool(fn.meta.get('comments'))
-    stage = current_text_stage()
+    stage = current_stage()
     if (
         stage is not None and
         hasattr(stage, 'run_mir') and
@@ -422,58 +421,69 @@ def assemble(
             return res_mir.data
         stage = None
 
-    if stage is None and not (via_text or d.il_text):
+    if via_text or d.il_text:
+        il = render_function(fn)
         if dump_level & PAAL_DUMP_IL:
-            records = render_records(fn)
-            from ..qbe import il as _qbe_il  # noqa: PLC0415
-            # (what qbe was given: the parser reads this text back to the same records)
-            dump(_qbe_il.render(records))
-            if asm_text:
-                res = assemble_asm(
-                    records_to_asm(
-                        records, arch, comments=comments, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out,
-                    ),
-                    arch,
-                    want_asm=True,
-                )
-            else:
-                res = TextStageResult(
-                    records_to_code(
-                        records,
-                        arch,
-                        fast=fast,
-                        cpu_caps=cpu_caps,
-                        check_abort=check_abort,
-                        stackmaps_out=stackmaps_out,
-                    ),
-                    None,
-                )
-        elif asm_text:
+            dump(il)
+        if asm_text:
             res = assemble_asm(
-                function_to_asm(fn, arch, comments=comments, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out),
+                qbe_to_asm(il, arch, comments=comments, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out),
                 arch,
                 want_asm=True,
             )
         else:
-            res = TextStageResult(
-                function_to_code(
-                    fn, arch, fast=fast, cpu_caps=cpu_caps, check_abort=check_abort, stackmaps_out=stackmaps_out,
-                ),
+            res = StageResult(
+                qbe_to_code(il, arch, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out),
                 None,
             )
-    else:
-        il = render_function(fn)
+    elif stage is not None:
+        records = render_records(fn)
         if dump_level & PAAL_DUMP_IL:
-            dump(il)
-        # the text stage: in-process, or this compile thread's worker subprocess (docs/54) - the same text either way
-        if stage is None:
-            res = run_text_stage_in_process(il, arch, comments=comments, want_asm=asm_text, fast=fast)
-        else:
-            res = stage.run(il, arch, comments=comments, want_asm=asm_text, fast=fast)
+            from ..qbe import il as _qbe_il  # noqa: PLC0415
+            dump(_qbe_il.render(records))
+        res = stage.run(records, arch, comments=comments, want_asm=asm_text, fast=fast, cpu_caps=cpu_caps)
         if stackmaps_out is not None and res.stackmaps:
             from ..qbe.lite.types import StackMapLoc  # noqa: PLC0415
             for sid, locs_t in res.stackmaps.items():
                 stackmaps_out[sid] = tuple(StackMapLoc(k, v, c) for k, v, c in locs_t)
+    elif dump_level & PAAL_DUMP_IL:
+        records = render_records(fn)
+        from ..qbe import il as _qbe_il  # noqa: PLC0415
+        # (what qbe was given: the parser reads this text back to the same records)
+        dump(_qbe_il.render(records))
+        if asm_text:
+            res = assemble_asm(
+                records_to_asm(
+                    records, arch, comments=comments, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out,
+                ),
+                arch,
+                want_asm=True,
+            )
+        else:
+            res = StageResult(
+                records_to_code(
+                    records,
+                    arch,
+                    fast=fast,
+                    cpu_caps=cpu_caps,
+                    check_abort=check_abort,
+                    stackmaps_out=stackmaps_out,
+                ),
+                None,
+            )
+    elif asm_text:
+        res = assemble_asm(
+            function_to_asm(fn, arch, comments=comments, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out),
+            arch,
+            want_asm=True,
+        )
+    else:
+        res = StageResult(
+            function_to_code(
+                fn, arch, fast=fast, cpu_caps=cpu_caps, check_abort=check_abort, stackmaps_out=stackmaps_out,
+            ),
+            None,
+        )
     if want_asm and (res_asm := res.asm) is not None:
         dump(res_asm)
     return res.data

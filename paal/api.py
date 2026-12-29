@@ -366,7 +366,7 @@ def install(
     attr_misses = diag.get().attr_misses if os.environ.get('PAAL_DIAG') else False
     _rt.set_diagnostics(attr_misses=attr_misses)  # (counting in a C fallback: no effect on the code)
 
-    # compile_workers=N runs N compile threads, each with a text-stage worker subprocess (docs/54): N compiles at
+    # compile_workers=N runs N compile threads, each with a backend worker subprocess (docs/54): N compiles at
     # once through qbe and asm, so a program reaches its steady state sooner. Default 0: one thread, in-process.
     #
     # What a session compiled, the next reuses as it is - unless the next is another engine's or memory model's:

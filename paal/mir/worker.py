@@ -1,8 +1,8 @@
-"""`python -m paal.mir.worker`: the text stage as a subprocess (docs/54) - see textstage.py."""
+"""`python -m paal.mir.worker`: the backend compile stage as a subprocess (docs/54) - see stage.py."""
 import _signal  # type: ignore[import-not-found]
 import sys
 
-from .textstage import worker_main
+from .stage import worker_main
 
 
 ##

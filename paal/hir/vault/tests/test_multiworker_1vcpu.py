@@ -2,8 +2,8 @@
 Regression test for multi-worker Vault settling under 1-vCPU oversubscription (`compile_workers=3` on 1 vCPU).
 
 Previously, every 1-ms Vault hit in multi-worker mode bounced through `ScratchRunner` + 5 serialized `CleanRunner`
-round-trips + eager `WorkerTextStage` subprocess startup, paying ~111 ms of Linux preemption latency per hop on 1 vCPU
-and stalling for tens of seconds. With clean-thread Vault batching, lazy `WorkerTextStage`, and single-round-trip
+round-trips + eager `WorkerStage` subprocess startup, paying ~111 ms of Linux preemption latency per hop on 1 vCPU
+and stalling for tens of seconds. With clean-thread Vault batching, lazy `WorkerStage`, and single-round-trip
 commits, 40 cached functions settle in a fraction of a second on 1 vCPU with zero unused `paal.mir.worker` spawns.
 """
 import json
@@ -73,7 +73,7 @@ _RESTART_1VCPU_DRIVER = r"""
 import json, os, sys, time
 import paal
 from paal import runtime as prt
-from paal.mir import textstage as ts
+from paal.mir import stage as ms
 
 cache_dir = sys.argv[1]
 src_path = sys.argv[2]
@@ -83,13 +83,13 @@ if hasattr(os, 'sched_setaffinity'):
         os.sched_setaffinity(0, {avail[0]})
 
 worker_starts = [0]
-orig_start = ts.WorkerTextStage._start
+orig_start = ms.WorkerStage._start
 
 def _counted_start(self):
     worker_starts[0] += 1
     return orig_start(self)
 
-ts.WorkerTextStage._start = _counted_start
+ms.WorkerStage._start = _counted_start
 
 ns = {'__name__': 'v1vcpu_mod', '__file__': src_path}
 with open(src_path, 'r', encoding='utf-8') as f:

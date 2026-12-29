@@ -558,8 +558,8 @@ class HirEngine:
 
         return True
 
-    def _scratch_text_stage(self, runtime: JitRuntime) -> ta.Any:
-        """Optional thread-local `mir.textstage` override active while `_run_scratch_compile` executes."""
+    def _scratch_stage(self, runtime: JitRuntime) -> ta.Any:
+        """Optional thread-local `mir.stage` override active while `_run_scratch_compile` executes."""
 
         return None
 
@@ -699,12 +699,12 @@ class HirEngine:
             if enable_self:
                 _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
                 _rt.set_thread_disabled(False)
-            stage_override = self._scratch_text_stage(runtime)
+            stage_override = self._scratch_stage(runtime)
             prev_stage: ta.Any = None
             set_stage_fn: ta.Callable[[ta.Any], None] | None = None
             if stage_override is not None:
-                from ...mir.textstage import current_text_stage as _cur_stage  # noqa: PLC0415
-                from ...mir.textstage import set_text_stage as _set_stage  # noqa: PLC0415
+                from ...mir.stage import current_stage as _cur_stage  # noqa: PLC0415
+                from ...mir.stage import set_stage as _set_stage  # noqa: PLC0415
 
                 prev_stage = _cur_stage()
                 _set_stage(stage_override)

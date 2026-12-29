@@ -521,12 +521,12 @@ class CachingHirEngine(HirEngine):
     def _want_inproc_backend(self) -> bool:
         return self._worker_pool is None
 
-    def _scratch_text_stage(self, runtime: JitRuntime) -> ta.Any:
+    def _scratch_stage(self, runtime: JitRuntime) -> ta.Any:
         if self._worker_pool is None:
             return None
-        from .worker import RelocPoolTextStage  # noqa: PLC0415
+        from .worker import RelocPoolStage  # noqa: PLC0415
 
-        return RelocPoolTextStage(
+        return RelocPoolStage(
             self._worker_pool,
             on_fallback=lambda: self._ensure_compiler_loaded(runtime, include_backend=True),
         )

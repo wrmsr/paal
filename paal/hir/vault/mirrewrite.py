@@ -920,13 +920,9 @@ def _assemble_relocatable(
         with cm as cli:
             if hasattr(cli, 'run_mir_reloc'):
                 wres = cli.run_mir_reloc(fn, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
-            elif hasattr(cli, 'run_records'):
-                records = _render_reloc_records(fn, n_slots)
-                wres = cli.run_records(records, fn.name, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
             else:
                 records = _render_reloc_records(fn, n_slots)
-                il_text = _qbe_il.render(records)
-                wres = cli.run(il_text, fn.name, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
+                wres = cli.run(records, fn.name, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
         if wres is not None:
             return wres
         rc = getattr(worker, '_run_clean', None)

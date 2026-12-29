@@ -26,8 +26,8 @@ lazy from .compiler import CompileFailure
 lazy from .compiler import format_instructions
 lazy from .config import DebugConfig
 lazy from .marks import marks_of
-lazy from .mir.textstage import WorkerTextStage
-lazy from .mir.textstage import set_text_stage
+lazy from .mir.stage import WorkerStage
+lazy from .mir.stage import set_stage
 
 
 R = ta.TypeVar('R')
@@ -238,7 +238,7 @@ class _SlotDispatcher:
         'batch_last_is_self',
     )
 
-    def __init__(self, runtime: JitRuntime, stage: WorkerTextStage | None) -> None:
+    def __init__(self, runtime: JitRuntime, stage: WorkerStage | None) -> None:
         self._rt = runtime
         self._stage = stage
         self.taken: tuple[ta.Any, ...] | None = None
@@ -357,7 +357,7 @@ class _SlotDispatcher:
             return
         stage = self._stage
         if stage is not None:
-            set_text_stage(stage)
+            set_stage(stage)
         code: types.CodeType = taken[0]
         _WORKER_TLS.compiling_self = bool(taken[5])
         _WORKER_TLS.vault_checked = code if vault_checked else None
@@ -372,7 +372,7 @@ class _SlotDispatcher:
             _WORKER_TLS.compiling_self = False
             _WORKER_TLS.vault_checked = None
             if stage is not None:
-                set_text_stage(None)
+                set_stage(None)
 
 
 def _runs_under_monitoring(code: types.CodeType) -> bool:
@@ -435,7 +435,7 @@ class JitRuntime:
         self._threads: list[threading.Thread] = []
         self._runners: list[ScratchRunner] = []
         self._clean_runner: CleanRunner | None = None
-        self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
+        self._workers: int = 0  # compile threads with a backend worker subprocess each (install(compile_workers=))
         self._self_accel: bool = False  # live self-acceleration of compiler code on scratch threads
         self._reclaim_code: bool = False  # opt-in background Stage 2/3 code-memory reaping & cache sweep
         self._max_bytecode_bytes: int | None = None  # optional override for engine max bytecode size (0 = unlimited)
@@ -599,14 +599,14 @@ class JitRuntime:
         if runner is None:
             res = fn()
             return commit(res) if commit is not None else res
-        stage: WorkerTextStage | None = getattr(_WORKER_TLS, 'stage', None)
+        stage: WorkerStage | None = getattr(_WORKER_TLS, 'stage', None)
         if stage is not None:
             def _with_stage() -> R:
-                set_text_stage(stage)
+                set_stage(stage)
                 try:
                     return fn()
                 finally:
-                    set_text_stage(None)
+                    set_stage(None)
 
             return runner.run(_with_stage, commit) if commit is not None else runner.run(_with_stage)
         return runner.run(fn, commit) if commit is not None else runner.run(fn)
@@ -633,8 +633,8 @@ class JitRuntime:
         last_reclaim_compiles = 0
         _WORKER_TLS.in_worker = True
         _WORKER_TLS.scratch = runner
-        stage: WorkerTextStage | None = (
-            self.run_clean(lambda: WorkerTextStage(run_clean=self.run_clean)) if worker else None
+        stage: WorkerStage | None = (
+            self.run_clean(lambda: WorkerStage(run_clean=self.run_clean)) if worker else None
         )
         _WORKER_TLS.stage = stage
         dispatcher: _SlotDispatcher | None = (
@@ -779,7 +779,7 @@ class JitRuntime:
             _WORKER_TLS.stage = None
             runner.retire()
             if stage is not None:
-                set_text_stage(None)
+                set_stage(None)
                 stage.close()
             _rt.set_thread_disabled(False)
 

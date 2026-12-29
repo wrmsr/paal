@@ -3,8 +3,8 @@ The IL lexer and grammar — the textual front end of qbe's ``parse.c``.
 
 ``Parser`` reads IL text into ``il.Record`` events and hands each to a ``Builder`` (``build.py``) or any record sink,
 and that is all: no Context, no IR. Normal JIT compilation feeds records straight to ``Builder`` and never imports this
-module; ``Driver.parse`` imports it lazily only when compiling IL text (the CLI, corpus tests, text-stage workers, or
-``il_text``/``via_text`` diagnostics).
+module; ``Driver.parse`` imports it lazily only when compiling IL text (the CLI, corpus tests, or ``il_text``/
+``via_text`` diagnostics).
 
 The lexer is a character-level scanner over the whole input held in memory (C reads a FILE*); keyword recognition
 uses a plain dict where C uses an offline-computed perfect hash (identical observable behavior). Tokens share their

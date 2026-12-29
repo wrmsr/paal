@@ -51,7 +51,7 @@ from paal.hir.passes.pipelines import default_passes
 from paal.hir.profiling.profile import EmptyProfile
 from paal.hir.runtime.compiling import INLINE_REFCOUNTS
 from paal.mir.render import render_records
-from paal.mir.textstage import module_code
+from paal.mir.stage import module_code
 from paal.qbe import driver as qbe_driver
 from paal.qbe import il as qbe_il
 from paal.qbe import util as qbe_util

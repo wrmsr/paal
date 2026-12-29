@@ -2997,7 +2997,7 @@ def _process_dataclass__e732ea5afdf21931fae051b7e500901b4b593fdb():
         ),
     ),
     cls_names=(
-        ('paal.mir.textstage', 'TextStageResult'),
+        ('paal.mir.stage', 'StageResult'),
     ),
 )
 def _process_dataclass__da4c473d6fef677e3ae98eab2d4cb9ffde2ccc4c():

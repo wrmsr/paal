@@ -1,7 +1,7 @@
 """
-Compile workers (docs/54): the text stage - IL text to bytes through qbe and asm - in a worker subprocess per
-compile thread, byte-identical to the in-process stage; a session with several; a worker that dies is replaced and
-the compile still lands; shutdown leaves no worker behind.
+Compile workers (docs/54): the backend compile stage - binary QBE IL records to bytes through qbe and asm - in a
+worker subprocess per compile thread, byte-identical to the in-process stage; a session with several; a worker that
+dies is replaced and the compile still lands; shutdown leaves no worker behind.
 """
 import gc
 import os
@@ -17,27 +17,36 @@ import pytest
 from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
-from ..mir import textstage
-from ..mir.textstage import WorkerTextStage
-from ..mir.textstage import run_text_stage_in_process
+from ..mir import stage as mir_stage
+from ..mir.stage import WorkerStage
+from ..mir.stage import run_stage_in_process
+from ..qbe import il as qbe_il
+from ..qbe.ops import O
 from ..runtime import _RUNTIME
 from ..testing import native_backend
 from ..testing import wait_jit_idle
 
 
-_IL = """export function l $f(l %a, l %b) {
-@start
-    %c =l add %a, %b
-    %d =l mul %c, 3
-    %e =w csltl %d, 100
-    jnz %e, @small, @big
-@small
-    ret %d
-@big
-    %g =l sub %d, 100
-    ret %g
-}
-"""
+_RECORDS: tuple[qbe_il.Record, ...] = (
+    qbe_il.FuncBegin(
+        name='f',
+        ret=qbe_il.Cls.L,
+        params=(qbe_il.Param(qbe_il.Cls.L, 'a'), qbe_il.Param(qbe_il.Cls.L, 'b')),
+        linkage=qbe_il.Linkage(export=True),
+    ),
+    qbe_il.Label('start'),
+    qbe_il.Comment('add and scale'),
+    qbe_il.Ins(op=O.add, dst=qbe_il.Def('c', qbe_il.Cls.L), args=(qbe_il.Temp('a'), qbe_il.Temp('b'))),
+    qbe_il.Ins(op=O.mul, dst=qbe_il.Def('d', qbe_il.Cls.L), args=(qbe_il.Temp('c'), qbe_il.Int(3))),
+    qbe_il.Ins(op=O.csltl, dst=qbe_il.Def('e', qbe_il.Cls.W), args=(qbe_il.Temp('d'), qbe_il.Int(100))),
+    qbe_il.Jnz(qbe_il.Temp('e'), 'small', 'big'),
+    qbe_il.Label('small'),
+    qbe_il.Ret(qbe_il.Temp('d')),
+    qbe_il.Label('big'),
+    qbe_il.Ins(op=O.sub, dst=qbe_il.Def('g', qbe_il.Cls.L), args=(qbe_il.Temp('d'), qbe_il.Int(100))),
+    qbe_il.Ret(qbe_il.Temp('g')),
+    qbe_il.FuncEnd(),
+)
 
 
 def _worker_count() -> int:
@@ -58,42 +67,44 @@ def _labels_normalized(asm: str | None) -> str:
 
 
 def test_a_worker_answers_byte_for_byte_what_the_in_process_stage_does() -> None:
-    stage = WorkerTextStage()
+    stage = WorkerStage()
     try:
-        for comments in (False, True):
-            mine = stage.run(_IL, 'amd64', comments=comments, want_asm=True)
-            theirs = run_text_stage_in_process(_IL, 'amd64', comments=comments, want_asm=True)
-            assert mine.data == theirs.data
-            assert _labels_normalized(mine.asm) == _labels_normalized(theirs.asm)
+        for arch in ('amd64', 'arm64'):
+            for comments in (False, True):
+                mine = stage.run(_RECORDS, arch, comments=comments, want_asm=True)
+                theirs = run_stage_in_process(_RECORDS, arch, comments=comments, want_asm=True)
+                assert mine.data == theirs.data
+                assert _labels_normalized(mine.asm) == _labels_normalized(theirs.asm)
         assert stage.alive and stage.restarts == 0 and stage.fallbacks == 0
         # the stage's own error comes back as an error, and the worker lives on
-        with pytest.raises(RuntimeError, match='text stage \\(worker\\)'):
-            stage.run('export function l $g() {\n@start\n    ret %nope\n}\n', 'amd64', comments=False, want_asm=False)
+        with pytest.raises(RuntimeError, match=r'stage \(worker\)'):
+            stage.run((qbe_il.FuncEnd(),), 'amd64', comments=False, want_asm=False)
         assert stage.alive
-        again = stage.run(_IL, 'amd64', comments=False, want_asm=False)
-        assert again.data == theirs.data
+        again = stage.run(_RECORDS, 'amd64', comments=False, want_asm=False)
+        theirs_amd64 = run_stage_in_process(_RECORDS, 'amd64', comments=False, want_asm=False)
+        assert again.data == theirs_amd64.data
     finally:
         stage.close()
     assert not stage.alive
 
 
 def test_a_dead_worker_is_replaced_and_the_compile_still_lands() -> None:
-    stage = WorkerTextStage()
+    stage = WorkerStage()
     try:
-        first = stage.run(_IL, 'amd64', comments=False, want_asm=False)
+        first = stage.run(_RECORDS, 'amd64', comments=False, want_asm=False)
         proc = stage._proc  # noqa: SLF001
         assert proc is not None
         proc.kill()
         proc.wait(timeout=5)
-        second = stage.run(_IL, 'amd64', comments=False, want_asm=False)  # found dead before the request: replaced
+        second = stage.run(_RECORDS, 'amd64', comments=False, want_asm=False)  # found dead before the request: replaced
         assert second.data == first.data and stage.restarts == 1 and stage.fallbacks == 0 and stage.alive
         # a worker lost mid-request (the pipe breaks under it): that compile in-process, the next on a fresh worker
-        with mock.patch.object(textstage, 'read_message', side_effect=EOFError('gone')):
-            third = stage.run(_IL, 'amd64', comments=False, want_asm=False)
+        with mock.patch.object(mir_stage, 'read_message', side_effect=EOFError('gone')):
+            third = stage.run(_RECORDS, 'amd64', comments=False, want_asm=False)
         assert third.data == first.data
         assert stage.fallbacks == 1
         assert getattr(stage, 'alive') is False  # noqa: B009  (a property mypy would otherwise hold narrowed)
-        fourth = stage.run(_IL, 'amd64', comments=False, want_asm=False)
+        fourth = stage.run(_RECORDS, 'amd64', comments=False, want_asm=False)
         assert fourth.data == first.data
         assert getattr(stage, 'alive') is True  # noqa: B009
         assert stage.restarts == 2
