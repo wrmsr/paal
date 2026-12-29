@@ -148,6 +148,7 @@ def assemble_records_relocatable(
         arch: str,
         *,
         cpu_caps: int | None = None,
+        ins_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
 ) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
     """
     Build QBE IR directly from binary IL records + `.rodata` `$__pt`, compile through QBE+ASM, and return
@@ -157,6 +158,7 @@ def assemble_records_relocatable(
     from ...qbe import driver as _qbe_driver  # noqa: PLC0415
     from ...qbe import util as _qbe_util  # noqa: PLC0415
     from ...qbe.asmemit import AsmOut  # noqa: PLC0415
+    from ...qbe.asmemit import set_ins_memos  # noqa: PLC0415
 
     ctx = _qbe_util.Context()
     _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
@@ -164,6 +166,8 @@ def assemble_records_relocatable(
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
     ctx.options['trusted_ir'] = True
+    if ins_memos is not None:
+        set_ins_memos(ctx, ins_memos)
     out = AsmOut(_asm_arch(arch))
     _qbe_driver.Driver(ctx, None, asm=out).build(records, '<paal-cache>')
     mod = out.finish(ctx)
@@ -177,6 +181,7 @@ def assemble_il_text_relocatable(
         arch: str,
         *,
         cpu_caps: int | None = None,
+        ins_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
 ) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
     """
     Parse QBE IL text + `.rodata` `$__pt`, compile through QBE+ASM, and return
@@ -186,6 +191,7 @@ def assemble_il_text_relocatable(
     from ...qbe import driver as _qbe_driver  # noqa: PLC0415
     from ...qbe import util as _qbe_util  # noqa: PLC0415
     from ...qbe.asmemit import AsmOut  # noqa: PLC0415
+    from ...qbe.asmemit import set_ins_memos  # noqa: PLC0415
 
     ctx = _qbe_util.Context()
     _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
@@ -193,6 +199,8 @@ def assemble_il_text_relocatable(
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
     ctx.options['trusted_ir'] = True
+    if ins_memos is not None:
+        set_ins_memos(ctx, ins_memos)
     out = AsmOut(_asm_arch(arch))
     _qbe_driver.Driver(ctx, None, asm=out).parse(io.StringIO(il_text), '<paal-cache>')
     mod = out.finish(ctx)
@@ -501,6 +509,7 @@ def worker_main(
         except Exception:  # noqa: BLE001
             installed_jit = False
 
+    worker_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] = {}
     try:
         while True:
             try:
@@ -516,7 +525,7 @@ def worker_main(
                     arch = ta.cast(str, req[4])
                     cpu_caps = ta.cast('int | None', req[5]) if len(req) == 6 else None
                     text_bytes, pt_off, relocs, smaps = assemble_records_relocatable(
-                        records, fn_name, n_slots, arch, cpu_caps=cpu_caps,
+                        records, fn_name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
                     )
                 else:
                     req_t = ta.cast('tuple[ta.Any, ...]', req)
@@ -526,7 +535,7 @@ def worker_main(
                     arch = ta.cast(str, req_t[3])
                     cpu_caps = ta.cast('int | None', req_t[4]) if len(req_t) >= 5 else None
                     text_bytes, pt_off, relocs, smaps = assemble_il_text_relocatable(
-                        il_text, fn_name, n_slots, arch, cpu_caps=cpu_caps,
+                        il_text, fn_name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
                     )
                 _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
             except Exception as e:  # noqa: BLE001

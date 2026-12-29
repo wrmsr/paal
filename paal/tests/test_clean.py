@@ -21,6 +21,7 @@ import sys
 import threading
 import types
 import typing as ta
+import weakref
 
 import pytest
 
@@ -32,6 +33,8 @@ from ..clean import ScratchRunner
 from ..clean import clone_clean
 from ..clean import clone_clean_metadata
 from ..clean import defer_clean_warm
+from ..clean import get_scratch_burst_cache
+from ..clean import get_scratch_cache
 from ..clean import is_scratch_thread
 from ..hir.lifting.plans import NO_CALL_PLANS
 from ..hir.lifting.plans import SitePlans
@@ -388,6 +391,49 @@ def test_scratch_runner_lifecycle_deferred_and_retirement() -> None:
     # Returning `None` with no error or deferred callbacks skips the second drop wakeup (`_needs_drop` is False).
     assert runner.run(lambda: None) is None
     assert bool(runner._needs_drop) is False  # noqa: SLF001
+
+    # Burst cache persists across consecutive `runner.run()` calls (unlike per-request `get_scratch_cache`),
+    # returns `None` outside scratch threads, and drops all entries cleanly when the runner retires.
+    assert get_scratch_burst_cache('qbe_ins_memo') is None
+
+    class _Token:
+        pass
+
+    token_ref: list[weakref.ReferenceType[_Token]] = []
+
+    def _populate_caches() -> tuple[int, int]:
+        req_c = get_scratch_cache('req_tmp')
+        burst_c = get_scratch_burst_cache('qbe_ins_memo')
+        assert req_c is not None and burst_c is not None
+        req_c['k'] = 1
+        tok = _Token()
+        token_ref.append(weakref.ref(tok))
+        burst_c['tok'] = tok
+        burst_c['hits'] = burst_c.get('hits', 0) + 1
+        return id(req_c), id(burst_c)
+
+    def _check_caches() -> tuple[bool, int, int]:
+        req_c = get_scratch_cache('req_tmp')
+        burst_c = get_scratch_burst_cache('qbe_ins_memo')
+        assert req_c is not None and burst_c is not None
+        burst_c['hits'] = burst_c.get('hits', 0) + 1
+        return ('k' in req_c), burst_c['hits'], id(burst_c)
+
+    _, burst_id = runner.run(_populate_caches)
+    had_req_k, hits, burst_id2 = runner.run(_check_caches)
+    assert had_req_k is False  # per-request cache cleared between runs
+    assert hits == 2  # burst cache persisted across runs
+    assert burst_id2 == burst_id
+    assert token_ref[0]() is not None
+
+    # Retire drops burst cache on `paal-scratch` and frees its entries completely.
+    assert runner.retire() is True
+    gc.collect()
+    assert token_ref[0]() is None
+
+    # Respawn starts with a fresh empty burst cache.
+    assert runner.run(lambda: len(get_scratch_burst_cache('qbe_ins_memo') or {})) == 0
+    assert runner.retire() is True
     assert runner.run(lambda: {'k': 1}, commit=clone_clean) == {'k': 1}
     assert bool(runner._needs_drop) is True  # noqa: SLF001
 

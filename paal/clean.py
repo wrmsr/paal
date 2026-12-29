@@ -93,13 +93,14 @@ def exit_scratch_thread(*, wait_ms: int = 50) -> None:
     _SCRATCH_TLS.active = False
     _SCRATCH_TLS.deferred = None
     _SCRATCH_TLS.caches = None
+    _SCRATCH_TLS.burst_caches = None
     _rt.drain_thread_freelists(True, wait_ms)
 
 
 def get_scratch_cache(name: str) -> dict[ta.Any, ta.Any] | None:
     """
-    Return a thread-local ephemeral cache dict scoped to the current `paal-scratch` thread's lifetime (cleared on
-    `retire()`), or `None` when called outside a scratch thread.
+    Return a thread-local ephemeral cache dict scoped to the current `paal-scratch` compile request (cleared after
+    each request and on `retire()`), or `None` when called outside a scratch thread.
     """
 
     if not getattr(_SCRATCH_TLS, 'active', False):
@@ -108,6 +109,25 @@ def get_scratch_cache(name: str) -> dict[ta.Any, ta.Any] | None:
     if caches is None:
         caches = {}
         _SCRATCH_TLS.caches = caches
+    cache = caches.get(name)
+    if cache is None:
+        cache = {}
+        caches[name] = cache
+    return cache
+
+
+def get_scratch_burst_cache(name: str) -> dict[ta.Any, ta.Any] | None:
+    """
+    Return a thread-local cache dict scoped to the current `paal-scratch` thread's burst lifetime (persisting across
+    compiles within one burst and freed on `paal-scratch` when the runner retires), or `None` outside a scratch thread.
+    """
+
+    if not getattr(_SCRATCH_TLS, 'active', False):
+        return None
+    caches: dict[str, dict[ta.Any, ta.Any]] | None = getattr(_SCRATCH_TLS, 'burst_caches', None)
+    if caches is None:
+        caches = {}
+        _SCRATCH_TLS.burst_caches = caches
     cache = caches.get(name)
     if cache is None:
         cache = {}
@@ -408,6 +428,9 @@ class ScratchRunner:
                 hold = None
                 _SCRATCH_TLS.caches = None
                 if self._stop:
+                    # Drop burst-scoped caches (e.g. QBE instruction memos) on `paal-scratch` before draining freelists
+                    # so zero scratch-heap objects survive thread retirement.
+                    _SCRATCH_TLS.burst_caches = None
                     # Drain & disable CPython freelists and await one QSBR epoch before exiting.
                     _rt.drain_thread_freelists(True, 50)
                     break
@@ -446,6 +469,8 @@ class ScratchRunner:
                     self._done_lock.release()
         finally:
             hold = None  # noqa: F841
+            _SCRATCH_TLS.caches = None
+            _SCRATCH_TLS.burst_caches = None
             self._alive = False
             if self._done_lock.locked():
                 try:

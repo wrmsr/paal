@@ -36,6 +36,7 @@ import posixpath
 import pstats
 import shutil
 import tempfile
+import threading
 import time
 import types
 import typing as ta
@@ -45,6 +46,7 @@ import zipfile
 from ... import _rt
 from ...bytecode.codeattrs import code_bytes
 from ...config import VaultConfig
+from ...mir.backend import reuse_ins_memos
 from ...targets import Target
 from ...targets import baseline_cpu_caps
 from ...targets import caps_compatible
@@ -400,7 +402,10 @@ def _profile_vault_loads(
         # The corpus is sorted by size. Sample across it so we see nontrivial patch tables and references.
         count = min(12, len(corpus))
         samples = []
-        with contextlib.closing(DiskCacheStore(vtmp, PackStoreConfig(compress=config.compress))) as store:
+        with (
+            contextlib.closing(DiskCacheStore(vtmp, PackStoreConfig(compress=config.compress))) as store,
+            reuse_ins_memos(),
+        ):
             for i in range(count):
                 code, dicts = corpus[i * len(corpus) // count]
                 try:
@@ -495,23 +500,24 @@ def discover_hot_set(config: BundleConfig = BundleConfig()) -> DiscoveryResult:
     compiled_ok = 0
     prof.enable()
     try:
-        for code, dicts in corpus:
-            try:
-                made = Inputs(
-                    tier=_DEFAULT_OPT_TIER,
-                    profile=RecordedProfile(ProfileStore()),
-                    dicts=dicts,
-                    allow_instrumented=True,
-                )
-                compile_code(
-                    code,
-                    made,
-                    direct_entries=False,
-                    strict_heap=strict_heap,
-                )
-                compiled_ok += 1
-            except Exception:  # noqa: BLE001, S112
-                continue
+        with reuse_ins_memos():
+            for code, dicts in corpus:
+                try:
+                    made = Inputs(
+                        tier=_DEFAULT_OPT_TIER,
+                        profile=RecordedProfile(ProfileStore()),
+                        dicts=dicts,
+                        allow_instrumented=True,
+                    )
+                    compile_code(
+                        code,
+                        made,
+                        direct_entries=False,
+                        strict_heap=strict_heap,
+                    )
+                    compiled_ok += 1
+                except Exception:  # noqa: BLE001, S112
+                    continue
     finally:
         prof.disable()
 
@@ -873,85 +879,86 @@ def _run_wave_a_training(
     else:
         _rt.set_thread_disabled(True)
     try:
-        # 2. Compile profiled showcase functions at BOTH `FIRST` (`fast=True`) and `OPTIMIZING`!
-        for code, dicts, pstore in showcase_profiles:
-            rprof = RecordedProfile(pstore, resolve_code=runtime.resolve_code)
-            try:
-                compile_code(
-                    code,
-                    Inputs(tier=_FIRST_TIER, profile=rprof, dicts=dicts),
-                    direct_entries=config.direct_entries,
-                    strict_heap=strict_heap,
-                )
-            except Exception:  # noqa: BLE001, S110
-                pass
-            try:
-                sp = plan_sites(code, rprof, global_dicts=(id(dicts[0]), id(dicts[1])))
-                compile_code(
-                    code,
-                    Inputs(tier=_DEFAULT_OPT_TIER, profile=rprof, dicts=dicts, site_plans=sp),
-                    direct_entries=config.direct_entries,
-                    strict_heap=strict_heap,
-                )
-            except Exception:  # noqa: BLE001, S110
-                pass
-
-        # 3. Compile a diverse corpus slice at BOTH `FIRST` (`fast=True`) and `OPTIMIZING`!
-        train_slice = corpus[:min(len(corpus), max(16, min(40, config.corpus_max_functions)))]
-        for idx, (code, dicts) in enumerate(train_slice):
-            if idx < 12:
+        with reuse_ins_memos():
+            # 2. Compile profiled showcase functions at BOTH `FIRST` (`fast=True`) and `OPTIMIZING`!
+            for code, dicts, pstore in showcase_profiles:
+                rprof = RecordedProfile(pstore, resolve_code=runtime.resolve_code)
                 try:
                     compile_code(
                         code,
-                        Inputs(tier=_FIRST_TIER, profile=RecordedProfile(ProfileStore()), dicts=dicts),
+                        Inputs(tier=_FIRST_TIER, profile=rprof, dicts=dicts),
                         direct_entries=config.direct_entries,
                         strict_heap=strict_heap,
                     )
                 except Exception:  # noqa: BLE001, S110
                     pass
-            try:
-                compile_code(
-                    code,
-                    Inputs(tier=_DEFAULT_OPT_TIER, profile=RecordedProfile(ProfileStore()), dicts=dicts),
-                    direct_entries=config.direct_entries,
-                    strict_heap=strict_heap,
-                )
-            except Exception:  # noqa: BLE001, S110
-                pass
-
-        # 4. Exercise relocatable compile + materialize on showcase so vault hot functions get Wave A profiles too.
-        if include_vault_pass:
-            _replay_vault_loads(engine, vault_samples, target=target, config=config)
-            for code, dicts, pstore in showcase_profiles:
                 try:
-                    rprof = RecordedProfile(pstore, resolve_code=runtime.resolve_code)
                     sp = plan_sites(code, rprof, global_dicts=(id(dicts[0]), id(dicts[1])))
-                    art = compile_relocatable(
+                    compile_code(
                         code,
                         Inputs(tier=_DEFAULT_OPT_TIER, profile=rprof, dicts=dicts, site_plans=sp),
-                        target=target,
                         direct_entries=config.direct_entries,
-                        memory_model=config.memory_model,
-                        entry_mode=entry_mode,
-                        cache_store=engine.router,
-                        read_only=False,
+                        strict_heap=strict_heap,
                     )
-                    if caps_compatible(art.variant.cpu_caps, get_native_target().effective_cpu_caps):
-                        materialize_artifact(
-                            art,
-                            code,
-                            own_globals=dicts[0],
-                            own_builtins=dicts[1],
-                            direct_entries=config.direct_entries,
-                            memory_model=config.memory_model,
-                            target=target,
-                            verify_epoch=False,
-                            cache_store=engine.router,
-                            read_only=False,
-                            helpers_cache=engine.helpers_cache,
-                        )
                 except Exception:  # noqa: BLE001, S110
                     pass
+
+            # 3. Compile a diverse corpus slice at BOTH `FIRST` (`fast=True`) and `OPTIMIZING`!
+            train_slice = corpus[:min(len(corpus), max(16, min(40, config.corpus_max_functions)))]
+            for idx, (code, dicts) in enumerate(train_slice):
+                if idx < 12:
+                    try:
+                        compile_code(
+                            code,
+                            Inputs(tier=_FIRST_TIER, profile=RecordedProfile(ProfileStore()), dicts=dicts),
+                            direct_entries=config.direct_entries,
+                            strict_heap=strict_heap,
+                        )
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+                try:
+                    compile_code(
+                        code,
+                        Inputs(tier=_DEFAULT_OPT_TIER, profile=RecordedProfile(ProfileStore()), dicts=dicts),
+                        direct_entries=config.direct_entries,
+                        strict_heap=strict_heap,
+                    )
+                except Exception:  # noqa: BLE001, S110
+                    pass
+
+            # 4. Exercise relocatable compile + materialize on showcase so vault hot functions get Wave A profiles too.
+            if include_vault_pass:
+                _replay_vault_loads(engine, vault_samples, target=target, config=config)
+                for code, dicts, pstore in showcase_profiles:
+                    try:
+                        rprof = RecordedProfile(pstore, resolve_code=runtime.resolve_code)
+                        sp = plan_sites(code, rprof, global_dicts=(id(dicts[0]), id(dicts[1])))
+                        art = compile_relocatable(
+                            code,
+                            Inputs(tier=_DEFAULT_OPT_TIER, profile=rprof, dicts=dicts, site_plans=sp),
+                            target=target,
+                            direct_entries=config.direct_entries,
+                            memory_model=config.memory_model,
+                            entry_mode=entry_mode,
+                            cache_store=engine.router,
+                            read_only=False,
+                        )
+                        if caps_compatible(art.variant.cpu_caps, get_native_target().effective_cpu_caps):
+                            materialize_artifact(
+                                art,
+                                code,
+                                own_globals=dicts[0],
+                                own_builtins=dicts[1],
+                                direct_entries=config.direct_entries,
+                                memory_model=config.memory_model,
+                                target=target,
+                                verify_epoch=False,
+                                cache_store=engine.router,
+                                read_only=False,
+                                helpers_cache=engine.helpers_cache,
+                            )
+                    except Exception:  # noqa: BLE001, S110
+                        pass
     finally:
         if use_self_accel:
             _rt.set_thread_disabled(True)
@@ -1133,8 +1140,37 @@ def _compile_missing_hot_entries(
             compiled += 1
 
         if n_workers <= 1 or len(batch) <= 1:
-            for entry in batch:
-                code, dicts, _mname = code_by_dig[entry.digest_hex]
+            with reuse_ins_memos():
+                for entry in batch:
+                    code, dicts, _mname = code_by_dig[entry.digest_hex]
+                    art, bucket, detail = _compile_one_hot_entry(
+                        entry,
+                        code,
+                        dicts,
+                        engine=engine,
+                        runtime=runtime,
+                        target=target,
+                        epoch=epoch,
+                        entry_mode=entry_mode,
+                        direct_entries=direct_entries,
+                        memory_model=memory_model,
+                        use_self_accel=use_self_accel,
+                        verify_materialize=verify_mat,
+                    )
+                    _commit(entry, art, bucket, detail)
+            return
+
+        worker_memos: dict[int, dict[ta.Hashable, dict[ta.Hashable, bytes]]] = {}
+
+        def _worker_task(entry: HotFuncEntry) -> tuple[HotFuncEntry, CachedArtifact | None, str | None, str | None]:
+            _rt.set_thread_disabled(True)
+            tid = threading.get_ident()
+            tmemos = worker_memos.get(tid)
+            if tmemos is None:
+                tmemos = {}
+                worker_memos[tid] = tmemos
+            code, dicts, _mname = code_by_dig[entry.digest_hex]
+            with reuse_ins_memos(tmemos):
                 art, bucket, detail = _compile_one_hot_entry(
                     entry,
                     code,
@@ -1149,33 +1185,20 @@ def _compile_missing_hot_entries(
                     use_self_accel=use_self_accel,
                     verify_materialize=verify_mat,
                 )
-                _commit(entry, art, bucket, detail)
-            return
-
-        def _worker_task(entry: HotFuncEntry) -> tuple[HotFuncEntry, CachedArtifact | None, str | None, str | None]:
-            _rt.set_thread_disabled(True)
-            code, dicts, _mname = code_by_dig[entry.digest_hex]
-            art, bucket, detail = _compile_one_hot_entry(
-                entry,
-                code,
-                dicts,
-                engine=engine,
-                runtime=runtime,
-                target=target,
-                epoch=epoch,
-                entry_mode=entry_mode,
-                direct_entries=direct_entries,
-                memory_model=memory_model,
-                use_self_accel=use_self_accel,
-                verify_materialize=verify_mat,
-            )
             return entry, art, bucket, detail
 
-        with cf.ThreadPoolExecutor(max_workers=min(n_workers, len(batch))) as pool:
-            futs = [pool.submit(_worker_task, entry) for entry in batch]
-            for fut in cf.as_completed(futs):
-                entry, art, bucket, detail = fut.result()
-                _commit(entry, art, bucket, detail)
+        try:
+            with cf.ThreadPoolExecutor(max_workers=min(n_workers, len(batch))) as pool:
+                futs = [pool.submit(_worker_task, entry) for entry in batch]
+                for fut in cf.as_completed(futs):
+                    entry, art, bucket, detail = fut.result()
+                    _commit(entry, art, bucket, detail)
+        finally:
+            for tmemos in worker_memos.values():
+                for m in tmemos.values():
+                    m.clear()
+                tmemos.clear()
+            worker_memos.clear()
 
     # Batch 1: smaller inner loops first -> attach so Batch 2 compiles at self-accelerated native speed!
     _run_batch(batch_small, do_attach=can_attach)

@@ -11,12 +11,14 @@ sent IL text (`qbe_to_code`); the asm text is written when it is wanted - a dump
 `il_text` / `asm_text` diagnostics), through `records_to_asm` and `qbe_to_asm`. Arch is a parameter (arm64 today, amd64
 a flip) - there is no per-arch code here.
 """
+import contextlib
 import io
 import sys
 import threading
 import typing as ta
 
 from .. import diag
+from ..clean import get_scratch_burst_cache
 from ..targets import CPU_CAP_ARM64_LSE
 from ..utils import check
 from .asan import asan_addrs
@@ -222,6 +224,47 @@ def _ensure_backend_loaded(arch: str) -> None:
         _LOADED_BACKEND_ARCHES.add(arch)
 
 
+_INS_MEMO_TLS = threading.local()
+
+
+def active_ins_memos() -> dict[ta.Hashable, dict[ta.Hashable, bytes]] | None:
+    """
+    Return the active cross-function QBE instruction memo map for the current thread, if any:
+    - An explicit `reuse_ins_memos()` scope takes precedence.
+    - Otherwise, on a `paal-scratch` compile thread, uses the thread's burst-scoped `'qbe_ins_memo'` cache
+      (freed on `paal-scratch` when the runner retires).
+    - Outside both, returns `None` (each `Context` gets an isolated memo).
+    """
+
+    explicit: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = getattr(_INS_MEMO_TLS, 'memos', None)
+    if explicit is not None:
+        return explicit
+    return get_scratch_burst_cache('qbe_ins_memo')
+
+
+@contextlib.contextmanager
+def reuse_ins_memos(
+        memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
+) -> ta.Iterator[dict[ta.Hashable, dict[ta.Hashable, bytes]]]:
+    """
+    Opt-in scope for sharing QBE assembly instruction memos across compilations on the current thread.
+    Clears and releases a newly created map on exit.
+    """
+
+    owned = memos is None
+    active: dict[ta.Hashable, dict[ta.Hashable, bytes]] = {} if memos is None else memos
+    prev = getattr(_INS_MEMO_TLS, 'memos', None)
+    _INS_MEMO_TLS.memos = active
+    try:
+        yield active
+    finally:
+        _INS_MEMO_TLS.memos = prev
+        if owned:
+            for m in active.values():
+                m.clear()
+            active.clear()
+
+
 def _context(
         arch: str,
         comments: bool,
@@ -232,6 +275,7 @@ def _context(
 ) -> _qbe_util.Context:
     _ensure_backend_loaded(arch)
     from ..qbe import util as _qbe_util  # noqa: PLC0415
+    from ..qbe.asmemit import set_ins_memos  # noqa: PLC0415
 
     ctx = _qbe_util.Context()
     _qbe_util.set_target(ctx, _qbe_target(arch, cpu_caps=cpu_caps))
@@ -242,6 +286,9 @@ def _context(
     ctx.options['trusted_ir'] = trusted_ir
     if fast:
         ctx.options['fast'] = True
+    memos = active_ins_memos()
+    if memos is not None:
+        set_ins_memos(ctx, memos)
     return ctx
 
 

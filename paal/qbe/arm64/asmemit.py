@@ -525,7 +525,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             if t == RCON:
                 c = e.fn.con[ref_val(r)]
                 if c.type == CBITS and type(c.bits) is int:
-                    return (RCON, c.bits)
+                    return (c.bits << 3) | 2
                 return None
             if t == RSLOT:
                 return (self._slot(r, e) << 3) | 1
@@ -752,16 +752,36 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     run_data = None
                     continue
 
+                op_i = i.op
                 to = i.to
                 a0 = i.arg0
                 a1 = i.arg1
+                cls_i = i.cls
                 if ((to | a0 | a1) >> 6) == 0:
-                    key: ta.Hashable = (i.op << 21) | ((i.cls & 7) << 18) | (to << 12) | (a0 << 6) | a1
+                    key: ta.Hashable = (op_i << 21) | ((cls_i & 7) << 18) | (to << 12) | (a0 << 6) | a1
+                elif a1 == 0 and to < 64 and 0 <= cls_i <= 3:
+                    k0 = self._ref_key(a0, e)
+                    if type(k0) is int and -0x20000000000 <= k0 < 0x20000000000:
+                        key = (1 << 58) | (op_i << 50) | (cls_i << 48) | (to << 42) | (k0 & 0x3FFFFFFFFFF)
+                    else:
+                        key = ((op_i << 4) | (cls_i & 0xF), to << 3, k0, 0)
+                elif to == 0 and a0 < 64 and 0 <= cls_i <= 3:
+                    k1 = self._ref_key(a1, e)
+                    if type(k1) is int and -0x20000000000 <= k1 < 0x20000000000:
+                        key = (2 << 58) | (op_i << 50) | (cls_i << 48) | (a0 << 42) | (k1 & 0x3FFFFFFFFFF)
+                    else:
+                        key = ((op_i << 4) | (cls_i & 0xF), 0, a0 << 3, k1)
+                elif to < 64 and a0 < 64 and 0 <= cls_i <= 3:
+                    k1 = self._ref_key(a1, e)
+                    if type(k1) is int and -0x800000000 <= k1 < 0x800000000:
+                        key = (3 << 58) | (op_i << 50) | (cls_i << 48) | (to << 42) | (a0 << 36) | (k1 & 0xFFFFFFFFF)
+                    else:
+                        key = ((op_i << 4) | (cls_i & 0xF), to << 3, a0 << 3, k1)
                 else:
                     kt = to << 3 if ref_type(to) == RTMP else self._ref_key(to, e)
                     k0 = a0 << 3 if ref_type(a0) == RTMP else self._ref_key(a0, e)
                     k1 = a1 << 3 if ref_type(a1) == RTMP else self._ref_key(a1, e)
-                    key = ((i.op << 4) | (i.cls & 0xF), kt, k0, k1)
+                    key = ((op_i << 4) | (cls_i & 0xF), kt, k0, k1)
                 data = memo.get(key)
                 if data is not None:
                     if run_data is None:

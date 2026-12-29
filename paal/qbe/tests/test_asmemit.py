@@ -346,3 +346,165 @@ int main(void) {
 """)
     subprocess.run(['cc', '-o', exe_p, drv_p, asm_p], check=True)
     subprocess.run([exe_p], check=True)
+
+
+@pytest.mark.parametrize('target', ['amd64_sysv', 'arm64'])
+def test_rcon_tag2_packing_boundary_constants_and_text_identity(target: str) -> None:
+    """
+    Verify RCON `tag 2` integer key packing across signed/unsigned 32-bit, 36-bit, 42-bit, and 64-bit constant
+    boundaries, negative numbers, slots, and memory operands on both amd64 and arm64.
+    """
+    il = """
+export function l $consts(l %x, l %p) {
+@start
+    %s =l alloc8 16
+    storel %x, %s
+    %a0 =l add %x, 0
+    %a1 =l add %a0, 1
+    %a2 =l add %a1, -1
+    %a3 =l add %a2, -8
+    %a4 =l and %a3, 2147483647
+    %a5 =l xor %a4, -2147483648
+    %a6 =l and %a5, 4294967295
+    %a7 =l add %a6, 34359738367
+    %a8 =l add %a7, -34359738368
+    %a9 =l xor %a8, 1311768467463790320
+    %a10 =l add %a9, -1311768467463790320
+    %v =l loadl %s
+    %m =l loadl %p
+    %r0 =l add %a10, %v
+    %r1 =l add %r0, %m
+    ret %r1
+}
+export function l $leaf_and_nonleaf(l %a, l %b) {
+@start
+    %c =l call $ext_fn(l %a, l 42, l -7)
+    %d =l add %c, %b
+    %e =l sub %d, 2147483647
+    ret %e
+}
+"""
+    by_text = _by_text(il, target)
+    arch = _TARGETS[target][1]
+
+    from ..asmemit import InsMemoMap  # noqa: PLC0415
+    from ..asmemit import set_ins_memos  # noqa: PLC0415
+
+    shared: InsMemoMap = {}
+    ctx = _ctx(target)
+    set_ins_memos(ctx, shared)
+    out = AsmOut(arch)
+    Driver(ctx, None, asm=out).parse(io.StringIO(il), '-')
+    by_asm = out.finish(ctx)
+
+    want, _ = _link(by_text, arch, ['ext_fn'])
+    got, _ = _link(by_asm, arch, ['ext_fn'])
+    assert got.data == want.data
+
+    # Verify small integer constants packed into `int` keys rather than tuples.
+    all_keys = [k for m in shared.values() for k in m]
+    assert all_keys
+    int_keys = [k for k in all_keys if type(k) is int]
+    assert len(int_keys) >= len(all_keys) // 2, (
+        f'expected majority packed int keys, got {len(int_keys)}/{len(all_keys)}'
+    )
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_cross_function_ins_memo_reuse_bit_identical(arch: str) -> None:
+    """
+    Reusing flavor-keyed instruction memos via `reuse_ins_memos()` across distinct functions (leaf/non-leaf, spills,
+    FP, calls, mixed `cpu_caps`) must yield bit-identical code and stackmaps in both compilation orders and clean up
+    properly on exit/exception.
+    """
+    from ...mir.backend import active_ins_memos  # noqa: PLC0415
+    from ...mir.backend import qbe_to_code  # noqa: PLC0415
+    from ...mir.backend import reuse_ins_memos  # noqa: PLC0415
+    from ...targets import CPU_CAP_ARM64_LSE  # noqa: PLC0415
+
+    funcs = [
+        """
+export function l $f_leaf(l %x, l %y) {
+@start
+    %a =l add %x, 8
+    %b =l sub %y, -16
+    %c =l and %a, 255
+    %d =l add %b, %c
+    ret %d
+}
+""",
+        """
+export function l $f_spill(l %x, l %y, l %z, l %cb) {
+@start
+    %a =l add %x, 8
+    %b =l sub %y, -16
+    %c =l mul %z, 3
+    %r =l call %cb(l %a, l %b)
+    %t =l add %r, %c
+    %u =l add %t, %a
+    %v =l add %u, %b
+    ret %v
+}
+""",
+        """
+export function d $f_fp(d %a, d %b) {
+@start
+    %s =d add %a, %b
+    %n =d neg %s
+    %m =d mul %n, d_2.5
+    ret %m
+}
+""",
+        """
+export function l $f_loop(l %n, l %p) {
+@start
+    jmp @loop
+@loop
+    %i =l phi @start 0, @body %i1
+    %acc =l phi @start 0, @body %acc1
+    %cond =w csltl %i, %n
+    jnz %cond, @body, @done
+@body
+    %off =l shl %i, 3
+    %addr =l add %p, %off
+    %v =l loadl %addr
+    %acc1 =l add %acc, %v
+    %i1 =l add %i, 1
+    jmp @loop
+@done
+    ret %acc
+}
+""",
+    ]
+
+    caps_list = [0, CPU_CAP_ARM64_LSE] if arch == 'arm64' else [0]
+    cases = [(src, caps) for caps in caps_list for src in funcs]
+
+    assert active_ins_memos() is None
+    baseline = [qbe_to_code(src, arch, cpu_caps=caps) for src, caps in cases]
+
+    # Forward order with shared memo
+    with reuse_ins_memos() as shared_fwd:
+        assert active_ins_memos() is shared_fwd
+        fwd = [qbe_to_code(src, arch, cpu_caps=caps) for src, caps in cases]
+        assert sum(len(m) for m in shared_fwd.values()) > 0
+        if arch == 'arm64':
+            assert len(shared_fwd) >= 2  # distinct `lse` flavors must stay separate
+    assert active_ins_memos() is None
+    assert not shared_fwd  # owned memo cleared on exit
+    assert fwd == baseline
+
+    # Reverse order with explicit caller-owned memo + nesting + exception restoration
+    ext: dict = {}
+    with reuse_ins_memos(ext):
+        rev = [qbe_to_code(src, arch, cpu_caps=caps) for src, caps in reversed(cases)]
+        try:
+            with reuse_ins_memos() as inner:
+                assert active_ins_memos() is inner
+                raise RuntimeError('abort-inner')
+        except RuntimeError:
+            pass
+        assert active_ins_memos() is ext
+    assert active_ins_memos() is None
+    assert len(ext) > 0  # caller-owned memo is NOT auto-cleared on exit
+    assert list(reversed(rev)) == baseline

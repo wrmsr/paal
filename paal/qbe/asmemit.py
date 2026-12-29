@@ -127,9 +127,10 @@ def _decode_string(lit: str) -> bytes:
 INS_MEMO_MAX = 1 << 15
 
 InsMemo: ta.TypeAlias = dict[ta.Hashable, bytes]
+InsMemoMap: ta.TypeAlias = dict[ta.Hashable, InsMemo]
 
 
-class _ins_memos(ContextKey[dict[ta.Hashable, InsMemo]]):  # noqa: N801
+class _ins_memos(ContextKey[InsMemoMap]):  # noqa: N801
     _default = ContextKey.Factory(lambda _: {})
 
 
@@ -141,6 +142,12 @@ def ins_memo(ctx: Context, flavor: ta.Hashable) -> InsMemo:
         return memos[flavor]
     except KeyError:
         return memos.setdefault(flavor, {})
+
+
+def set_ins_memos(ctx: Context, memos: InsMemoMap) -> None:
+    """Attach an externally owned flavor -> memo table to `ctx` for cross-function reuse."""
+
+    ctx[_ins_memos] = memos
 
 
 def forget_ins_memos(ctx: Context) -> None:

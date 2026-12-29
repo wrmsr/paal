@@ -448,7 +448,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             if t == RCON:
                 c = e.fn.con[ref_val(r)]
                 if c.type == CBITS and type(c.bits) is int:
-                    return (RCON, c.bits)
+                    return (c.bits << 3) | 2
                 return None
             if t == RSLOT:
                 return (self._slot(r, e) << 3) | 1
@@ -618,7 +618,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         # temporary's number, and of any other ref what `_ref_key` says - and that, the frame pointer and the textonly
         # option (the memo's flavor) are all `_emitins` reads to write its instructions. The one thing it writes that
         # they do not decide, the float negation's reference to its mask constant, relocates, and so is not kept.
-        memo: InsMemo = ins_memo(self._ctx, ('amd64', bool(self._ctx.options.get('textonly')), e.fp))
+        memo: InsMemo = ins_memo(self._ctx, (self._ctx.T.name, bool(self._ctx.options.get('textonly')), e.fp))
         buf = asm.buffer
 
         lbl = False
@@ -667,20 +667,20 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                     key: ta.Hashable = (op_i << 21) | ((cls_i & 7) << 18) | (to << 12) | (a0 << 6) | a1
                 elif a1 == 0 and to < 64 and 0 <= cls_i <= 3:
                     k0 = self._ref_key(a0, e)
-                    if type(k0) is int and -0x8000000000 <= k0 < 0x8000000000:
-                        key = (1 << 56) | (op_i << 48) | (cls_i << 46) | (to << 40) | (k0 & 0xFFFFFFFFFF)
+                    if type(k0) is int and -0x20000000000 <= k0 < 0x20000000000:
+                        key = (1 << 58) | (op_i << 50) | (cls_i << 48) | (to << 42) | (k0 & 0x3FFFFFFFFFF)
                     else:
                         key = ((op_i << 4) | (cls_i & 0xF), to << 3, k0, 0)
                 elif to == 0 and a0 < 64 and 0 <= cls_i <= 3:
                     k1 = self._ref_key(a1, e)
-                    if type(k1) is int and -0x8000000000 <= k1 < 0x8000000000:
-                        key = (2 << 56) | (op_i << 48) | (cls_i << 46) | (a0 << 40) | (k1 & 0xFFFFFFFFFF)
+                    if type(k1) is int and -0x20000000000 <= k1 < 0x20000000000:
+                        key = (2 << 58) | (op_i << 50) | (cls_i << 48) | (a0 << 42) | (k1 & 0x3FFFFFFFFFF)
                     else:
                         key = ((op_i << 4) | (cls_i & 0xF), 0, a0 << 3, k1)
                 elif to < 64 and a0 < 64 and 0 <= cls_i <= 3:
                     k1 = self._ref_key(a1, e)
-                    if type(k1) is int and -0x200000000 <= k1 < 0x200000000:
-                        key = (3 << 56) | (op_i << 48) | (cls_i << 46) | (to << 40) | (a0 << 34) | (k1 & 0x3FFFFFFFF)
+                    if type(k1) is int and -0x800000000 <= k1 < 0x800000000:
+                        key = (3 << 58) | (op_i << 50) | (cls_i << 48) | (to << 42) | (a0 << 36) | (k1 & 0xFFFFFFFFF)
                     else:
                         key = ((op_i << 4) | (cls_i & 0xF), to << 3, a0 << 3, k1)
                 else:

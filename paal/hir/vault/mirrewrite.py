@@ -11,6 +11,7 @@ from ...asm.sections import SectionKind
 from ...cpy.builder import FrameFunctionBuilder
 from ...mir.asan import asan_addrs
 from ...mir.asan import instrument_asan
+from ...mir.backend import active_ins_memos
 from ...mir.nodes import Add
 from ...mir.nodes import Alloc
 from ...mir.nodes import Arg
@@ -45,6 +46,7 @@ from ...qbe import driver as _qbe_driver
 from ...qbe import il as _qbe_il
 from ...qbe import util as _qbe_util
 from ...qbe.asmemit import AsmOut
+from ...qbe.asmemit import set_ins_memos
 from ...qbe.bits import wrap64
 from ...qbe.lite.types import StackMapLoc
 from ...qbe.ops import O
@@ -891,6 +893,9 @@ def _assemble_relocatable(
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
     ctx.options['trusted_ir'] = True
+    memos = active_ins_memos()
+    if memos is not None:
+        set_ins_memos(ctx, memos)
     out = AsmOut(_ASM_ARCHES[arch])
     _qbe_driver.Driver(ctx, None, asm=out).build(records, '<paal-cache>')
     mod = out.finish(ctx)
