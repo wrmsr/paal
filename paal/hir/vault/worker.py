@@ -30,7 +30,7 @@ from .artifact import Arm64RelocSpec
 if ta.TYPE_CHECKING:
     from ...asm.modules import Module
     from ...qbe import il as _qbe_il
-    from ...qbe.types import StackMapLoc
+    from ...qbe.lite.types import StackMapLoc
 
 
 ##
@@ -281,7 +281,7 @@ class RelocWorkerClient:
         self.calls += 1
         text_bytes, pt_off, reloc_tuples = reply[1], reply[2], reply[3]
         if stackmaps_out is not None and len(reply) >= 5:
-            from ...qbe.types import StackMapLoc  # noqa: PLC0415
+            from ...qbe.lite.types import StackMapLoc  # noqa: PLC0415
 
             for sid, locs in reply[4]:
                 stackmaps_out[sid] = tuple(StackMapLoc(k, v, c) for k, v, c in locs)

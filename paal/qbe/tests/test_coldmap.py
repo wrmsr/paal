@@ -22,11 +22,11 @@ from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
 from ..asmemit import AsmOut
 from ..driver import Driver
-from ..types import LOC_CONST
-from ..types import LOC_REG
-from ..types import LOC_SLOT
-from ..types import LOC_SLOT_ADDR
-from ..types import StackMapLoc
+from ..lite.types import LOC_CONST
+from ..lite.types import LOC_REG
+from ..lite.types import LOC_SLOT
+from ..lite.types import LOC_SLOT_ADDR
+from ..lite.types import StackMapLoc
 
 
 ##

@@ -12,7 +12,7 @@ from ... import _rt
 from ...mir.backend import assemble
 from ...mir.builder import FunctionBuilder
 from ...mir.nodes import Ty
-from ...qbe.types import StackMapLoc
+from ...qbe.lite.types import StackMapLoc
 from ..lowering.deoptvm import REC_FIELD_F32
 from ..lowering.deoptvm import REC_FIELD_INLINE_OBJ
 from ..lowering.deoptvm import REC_FIELD_OBJ

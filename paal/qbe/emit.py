@@ -12,6 +12,12 @@ from .bits import MASK64
 from .check import check
 from .check import die
 from .check import err
+from .lite.types import LOC_CONST
+from .lite.types import LOC_REG
+from .lite.types import LOC_SLOT
+from .lite.types import LOC_SLOT_ADDR
+from .lite.types import LOC_UNDEF
+from .lite.types import StackMapLoc
 from .ops import O
 from .types import CADDR
 from .types import CBITS
@@ -24,11 +30,6 @@ from .types import DSTART
 from .types import DW
 from .types import DZ
 from .types import KL
-from .types import LOC_CONST
-from .types import LOC_REG
-from .types import LOC_SLOT
-from .types import LOC_SLOT_ADDR
-from .types import LOC_UNDEF
 from .types import RCON
 from .types import RSLOT
 from .types import RTMP
@@ -37,7 +38,6 @@ from .types import Dat
 from .types import Fn
 from .types import Lnk
 from .types import Ref
-from .types import StackMapLoc
 from .types import bits_to_f32
 from .types import bits_to_f64
 from .types import is_reg

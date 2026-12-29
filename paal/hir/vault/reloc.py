@@ -15,7 +15,7 @@ from ...bytecode.decoding import UnsupportedError
 from ...cpy.pipeline import legalize
 from ...mir.nodes import Function as MirFunction
 from ...qbe.check import QbeDieError
-from ...qbe.types import StackMapLoc
+from ...qbe.lite.types import StackMapLoc
 from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target

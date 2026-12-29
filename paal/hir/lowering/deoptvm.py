@@ -14,9 +14,9 @@ from ...mir.nodes import Const as MirConst
 from ...mir.nodes import ScalarConst
 from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
-from ...qbe.types import LOC_CONST
-from ...qbe.types import LOC_UNDEF
-from ...qbe.types import StackMapLoc
+from ...qbe.lite.types import LOC_CONST
+from ...qbe.lite.types import LOC_UNDEF
+from ...qbe.lite.types import StackMapLoc
 from ...utils import check
 from ...utils import dataclasses as dc
 from .deoptformat import DEOPT_MAGIC

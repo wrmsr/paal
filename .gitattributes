@@ -41,6 +41,7 @@ paal/opinfo/_dataclasses.py linguist-generated
 paal/opinfo/_op_infos.py linguist-generated
 paal/pyops/_dataclasses.py linguist-generated
 paal/qbe/_dataclasses.py linguist-generated
+paal/qbe/lite/_dataclasses.py linguist-generated
 paal/rote/_dataclasses.py linguist-generated
 paal/utils/inject/_dataclasses.py linguist-generated
 paal/utils/marshal/_dataclasses.py linguist-generated

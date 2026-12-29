@@ -46,8 +46,8 @@ from ...qbe import il as _qbe_il
 from ...qbe import util as _qbe_util
 from ...qbe.asmemit import AsmOut
 from ...qbe.bits import wrap64
+from ...qbe.lite.types import StackMapLoc
 from ...qbe.ops import O
-from ...qbe.types import StackMapLoc
 from ...sites.caches import GlobalCacheCells
 from ...targets import CPU_CAP_ARM64_LSE
 from ...utils import check

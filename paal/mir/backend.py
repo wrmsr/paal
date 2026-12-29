@@ -399,7 +399,7 @@ def assemble(
         else:
             res = stage.run(il, arch, comments=comments, want_asm=asm_text, fast=fast)
         if stackmaps_out is not None and res.stackmaps:
-            from ..qbe.types import StackMapLoc  # noqa: PLC0415
+            from ..qbe.lite.types import StackMapLoc  # noqa: PLC0415
             for sid, locs_t in res.stackmaps.items():
                 stackmaps_out[sid] = tuple(StackMapLoc(k, v, c) for k, v, c in locs_t)
     if want_asm and (res_asm := res.asm) is not None:

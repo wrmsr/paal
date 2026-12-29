@@ -13,11 +13,11 @@ import struct
 import pytest
 
 from ... import _rt
-from ...qbe.types import LOC_CONST
-from ...qbe.types import LOC_REG
-from ...qbe.types import LOC_SLOT
-from ...qbe.types import LOC_SLOT_ADDR
-from ...qbe.types import StackMapLoc
+from ...qbe.lite.types import LOC_CONST
+from ...qbe.lite.types import LOC_REG
+from ...qbe.lite.types import LOC_SLOT
+from ...qbe.lite.types import LOC_SLOT_ADDR
+from ...qbe.lite.types import StackMapLoc
 from ..asan import asan_addrs
 from ..asan import instrument_asan
 from ..backend import assemble

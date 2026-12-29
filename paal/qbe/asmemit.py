@@ -32,6 +32,7 @@ from .check import check
 from .check import die
 from .check import err
 from .emit import _stash  # noqa: PLC2701
+from .lite.types import StackMapLoc
 from .types import CBITS
 from .types import DB
 from .types import DEND
@@ -44,7 +45,6 @@ from .types import RCON
 from .types import Con
 from .types import Dat
 from .types import Lnk
-from .types import StackMapLoc
 from .util import Context
 from .util import ContextKey
 
