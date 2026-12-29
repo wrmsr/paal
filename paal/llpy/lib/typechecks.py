@@ -6,10 +6,8 @@ plain-class inline caches (`ll_load_class`, `ll_isinstance`, `ll_isinstance_reme
 Cache tables live in module-pinned ctypes buffers owned directly by Python; `paal/_rt/helpers.cc` retains only the
 one-time `paal_abc_setup` / `paal_sga_setup` handshake populating `PaalAbcSgaState`.
 """
-import ctypes as ct
-import sys
+import typing as ta
 
-from ..compiler import StubRegistry
 from ..layouts import LL
 from ..layouts import OBJ
 from ..layouts import ROTE
@@ -17,6 +15,24 @@ from ..layouts import PyDictValues
 from ..layouts import PyObj
 from ..layouts import PyTuple
 from ..layouts import PyType
+from ..rtconsts import _ABC_BITS
+from ..rtconsts import _ABC_NO_GENERATION
+from ..rtconsts import _ABC_SUBMETA_BITS
+from ..rtconsts import _INST_BITS
+from ..rtconsts import _PLAIN_CLASS_BITS
+from ..rtconsts import ABC_GEN_ADDR
+from ..rtconsts import ABC_MUTEX_ADDR
+from ..rtconsts import ABC_NO_ADDR
+from ..rtconsts import ABC_SUBMETA_CACHE_ADDR
+from ..rtconsts import ABC_YES_ADDR
+from ..rtconsts import INST_NO_ADDR
+from ..rtconsts import INST_YES_ADDR
+from ..rtconsts import OBJECT_CLASS_DESCR_ADDR
+from ..rtconsts import PLAIN_CLASS_CACHE_ADDR
+from ..rtconsts import STR_CLASS_ADDR
+from ..rtconsts import STR_INSTANCECHECK_ADDR
+from ..rtconsts import STR_ORIGIN_ADDR
+from ..rtconsts import STR_SUBCLASSCHECK_ADDR
 from ..types import NULL
 from ..types import ScalarInt
 from ..types import atomic_load_ptr_acquire
@@ -47,59 +63,21 @@ from ..types import u32
 from ..types import u64
 
 
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
+
+
 ##
 # Module-pinned cache tables & CPython constants
 
 
-_PLAIN_CLASS_BITS = 10
-_ABC_SUBMETA_BITS = 8
-_ABC_BITS = 10
-_INST_BITS = 10
 _CACHE_HASH_MUL = ScalarInt(0x9E3779B97F4A7C15)
-_ABC_NO_GENERATION = ScalarInt(0xFFFFFFFFFFFFFFFF)
-
-# Direct-mapped caches (pinned for process lifetime, 8-byte aligned):
-# - plain_class_cache[1024]: 16 bytes/entry (tp: ptr, version: u32, pad: u32)
-# - abc_submeta_cache[256]:  16 bytes/entry (tp: ptr, version: u32, pad: u32)
-# - abc_yes[1024], abc_no[1024]: 8 bytes/entry (packed (tp_ver << 32) | cls_ver)
-# - inst_yes[1024], inst_no[1024]: 8 bytes/entry (packed (tp_ver << 32) | cls_ver) for non-leaf plain classes
-# - abc_generation: 8-byte u64 initialized to ~0
-# - abc_mutex: 8-byte zeroed storage holding a 1-byte CPython PyMutex at offset 0
-_PLAIN_CLASS_BUF = (ct.c_uint64 * (2 * (1 << _PLAIN_CLASS_BITS)))()
-_ABC_SUBMETA_BUF = (ct.c_uint64 * (2 * (1 << _ABC_SUBMETA_BITS)))()
-_ABC_YES_BUF = (ct.c_uint64 * (1 << _ABC_BITS))()
-_ABC_NO_BUF = (ct.c_uint64 * (1 << _ABC_BITS))()
-_INST_YES_BUF = (ct.c_uint64 * (1 << _INST_BITS))()
-_INST_NO_BUF = (ct.c_uint64 * (1 << _INST_BITS))()
-_ABC_GEN_BUF = ct.c_uint64(_ABC_NO_GENERATION)
-_ABC_MUTEX_BUF = ct.c_uint64(0)
-
-PLAIN_CLASS_CACHE_ADDR: int = ct.addressof(_PLAIN_CLASS_BUF)
-ABC_SUBMETA_CACHE_ADDR: int = ct.addressof(_ABC_SUBMETA_BUF)
-ABC_YES_ADDR: int = ct.addressof(_ABC_YES_BUF)
-ABC_NO_ADDR: int = ct.addressof(_ABC_NO_BUF)
-INST_YES_ADDR: int = ct.addressof(_INST_YES_BUF)
-INST_NO_ADDR: int = ct.addressof(_INST_NO_BUF)
-ABC_GEN_ADDR: int = ct.addressof(_ABC_GEN_BUF)
-ABC_MUTEX_ADDR: int = ct.addressof(_ABC_MUTEX_BUF)
 
 PLAIN_CLASS_SHIFT: int = 64 - _PLAIN_CLASS_BITS
 ABC_SUBMETA_SHIFT: int = 64 - _ABC_SUBMETA_BITS
 ABC_SHIFT: int = 64 - _ABC_BITS
 INST_SHIFT: int = 64 - _INST_BITS
 ABC_LEN: int = 1 << _ABC_BITS
-
-_STR_CLASS = sys.intern('__class__')
-_STR_ORIGIN = sys.intern('__origin__')
-_STR_INSTANCECHECK = sys.intern('__instancecheck__')
-_STR_SUBCLASSCHECK = sys.intern('__subclasscheck__')
-_OBJECT_CLASS_DESCR = object.__dict__['__class__']
-
-STR_CLASS_ADDR: int = id(_STR_CLASS)
-STR_ORIGIN_ADDR: int = id(_STR_ORIGIN)
-STR_INSTANCECHECK_ADDR: int = id(_STR_INSTANCECHECK)
-STR_SUBCLASSCHECK_ADDR: int = id(_STR_SUBCLASSCHECK)
-OBJECT_CLASS_DESCR_ADDR: int = id(_OBJECT_CLASS_DESCR)
 
 TRUE_ADDR: int = LL['true_addr']
 FALSE_ADDR: int = LL['false_addr']

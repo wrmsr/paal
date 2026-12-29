@@ -1,5 +1,6 @@
 """Pure-Python MIR intrinsics for `list.sort` and `sorted` (inline scalar comparison + merge sort)."""
-from ..compiler import StubRegistry
+import typing as ta
+
 from ..layouts import ENTRY
 from ..layouts import LL
 from ..layouts import LONG
@@ -9,6 +10,11 @@ from ..layouts import PyList
 from ..layouts import PyLong
 from ..layouts import PyObj
 from ..layouts import PyTuple
+from ..rtconsts import ERR_LIST_MODIFIED_ADDR
+from ..rtconsts import KW_KEY_ADDR
+from ..rtconsts import KW_KEY_REV_ADDR
+from ..rtconsts import KW_REV_ADDR
+from ..rtconsts import LIST_SORT_ADDR
 from ..types import NULL
 from ..types import atomic_store_ptr_release
 from ..types import bool_
@@ -27,14 +33,13 @@ from ..types import stack_alloc
 from ..types import store_ptr
 from ..types import u64
 from ..types import unlikely
-from .builtins import ERR_LIST_MODIFIED_ADDR
-from .builtins import KW_KEY_ADDR
-from .builtins import KW_KEY_REV_ADDR
-from .builtins import KW_REV_ADDR
-from .builtins import LIST_SORT_ADDR
 from .builtins import _fast_is_true
 from .builtins import _ll_call1_fast
 from .builtins import ll_builtin_list
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

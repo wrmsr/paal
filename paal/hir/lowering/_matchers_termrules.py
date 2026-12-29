@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_terms' (fingerprint=4a713f81b48fb259)."""
+"""Prebuilt compiled matcher for 'lower_terms' (fingerprint=ac53d99dd484482e)."""
 import typing as ta
 
 from ..ir.graphs import Branch as _T_Branch
@@ -30,8 +30,8 @@ from .termrules import _t_yield as _h__t_yield
 
 
 MATCHER_NAME: str = 'lower_terms'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '4a713f81b48fb25913a201345680fbf5d9918d39b0131deb30516b131e6ca5a9'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = 'ac53d99dd484482ea4dfa0aa89d80abc20299940e7ab2dce4c99c417baf993a6'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_t_jump',

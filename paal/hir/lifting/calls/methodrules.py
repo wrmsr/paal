@@ -46,6 +46,11 @@ def _m_object_init(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.containers.object_init(site.instr)
 
 
+@_rb.on_key(object.__getattribute__, attrs={'nargs': 1}, group='object')
+def _m_object_getattribute(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.object_getattribute(site.instr, is_method=True)
+
+
 @_rb.on_key(list.append, attrs={'nargs': 1}, group='list')
 def _m_list_append(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.containers.list_append(site.instr)

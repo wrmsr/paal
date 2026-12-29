@@ -7,10 +7,9 @@ Replaces 53 C++ helpers in `paal/_rt/helpers.cc` with zero-variadic, cross-arch 
 compiled native stubs.
 """
 import array as _array
-import sys
+import typing as ta
 
 from ...cpy.layout import array_layout
-from ..compiler import StubRegistry
 from ..layouts import ENTRY
 from ..layouts import LL
 from ..layouts import LONG
@@ -30,6 +29,18 @@ from ..layouts import PyThreadState
 from ..layouts import PyTuple
 from ..layouts import PyType
 from ..layouts import PyUnicode
+from ..rtconsts import ERR_AITER_ADDR
+from ..rtconsts import ERR_ANEXT_ADDR
+from ..rtconsts import ERR_DEL_LOCALS_ADDR
+from ..rtconsts import ERR_LIST_EXTEND_ADDR
+from ..rtconsts import ERR_NOT_MAPPING_ADDR
+from ..rtconsts import ERR_QUOTE_ADDR
+from ..rtconsts import ERR_RAISE_CALL_MID_ADDR
+from ..rtconsts import ERR_RAISE_CALL_PRE_ADDR
+from ..rtconsts import ERR_STORE_LOCALS_ADDR
+from ..rtconsts import STR_KEYS_ADDR
+from ..rtconsts import STR_TUPLE_NEW_ADDR
+from ..rtconsts import STR_TUPLE_NEW_HASH
 from ..types import NULL
 from ..types import ScalarInt
 from ..types import atomic_load_ptr_acquire
@@ -81,6 +92,10 @@ from ..types import u64
 from ..types import unlikely
 
 
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
+
+
 ##
 # Layout, type, exception & pinned-string constants
 
@@ -97,29 +112,6 @@ ATTR_ERROR_ADDR: int = id(AttributeError)
 RUNTIME_ERROR_ADDR: int = id(RuntimeError)
 UNBOUND_LOCAL_ERROR_ADDR: int = id(UnboundLocalError)
 STOP_ASYNC_ITER_ADDR: int = id(StopAsyncIteration)
-
-# Module-lifetime pinned string fragments for zero-variadic error formatting & dict-update key check.
-_STR_KEYS = sys.intern('keys')
-_ERR_STORE_LOCALS = 'no locals found when storing '
-_ERR_DEL_LOCALS = 'no locals when deleting '
-_ERR_LIST_EXTEND = 'Value after * must be an iterable, not '
-_ERR_QUOTE = "'"
-_ERR_NOT_MAPPING = "' object is not a mapping"
-_ERR_AITER = "'async for' requires an object with __aiter__ method, got "
-_ERR_ANEXT = "'async for' received an object from __aiter__ that does not implement __anext__: "
-_ERR_RAISE_CALL_PRE = 'calling '
-_ERR_RAISE_CALL_MID = ' should have returned an instance of BaseException, not '
-
-STR_KEYS_ADDR: int = id(_STR_KEYS)
-ERR_STORE_LOCALS_ADDR: int = id(_ERR_STORE_LOCALS)
-ERR_DEL_LOCALS_ADDR: int = id(_ERR_DEL_LOCALS)
-ERR_LIST_EXTEND_ADDR: int = id(_ERR_LIST_EXTEND)
-ERR_QUOTE_ADDR: int = id(_ERR_QUOTE)
-ERR_NOT_MAPPING_ADDR: int = id(_ERR_NOT_MAPPING)
-ERR_AITER_ADDR: int = id(_ERR_AITER)
-ERR_ANEXT_ADDR: int = id(_ERR_ANEXT)
-ERR_RAISE_CALL_PRE_ADDR: int = id(_ERR_RAISE_CALL_PRE)
-ERR_RAISE_CALL_MID_ADDR: int = id(_ERR_RAISE_CALL_MID)
 
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
 FROZENDICT_TYPE_ADDR: int = OBJ.frozendict_type_addr
@@ -148,9 +140,6 @@ TYPE_TP_RICHCOMPARE: int = LL['type_tp_richcompare_addr']
 LONG_TP_HASH: int = LL['long_tp_hash_addr']
 LONG_TP_RICHCOMPARE: int = LL['long_tp_richcompare_addr']
 
-_STR_TUPLE_NEW = sys.intern('_tuple_new')
-STR_TUPLE_NEW_ADDR: int = id(_STR_TUPLE_NEW)
-STR_TUPLE_NEW_HASH: int = hash(_STR_TUPLE_NEW)
 TUPLE_NEW_ADDR: int = id(tuple.__new__)
 OBJECT_SETATTR_ADDR: int = id(object.__setattr__)
 

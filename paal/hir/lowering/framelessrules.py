@@ -17,6 +17,7 @@ from ..ir.ops import Compare
 from ..ir.ops import Const
 from ..ir.ops import DeleteField
 from ..ir.ops import Generic
+from ..ir.ops import GetAttrDefault
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsSubclass
@@ -26,6 +27,7 @@ from ..ir.ops import LoadStack
 from ..ir.ops import MakeContainer
 from ..ir.ops import MakeGen1
 from ..ir.ops import Null
+from ..ir.ops import ObjectGetAttr
 from ..ir.ops import Op
 from ..ir.ops import StoreField
 from ..ir.optraits import VIRTUAL_NON_RANGE_ITER_OPS
@@ -276,6 +278,15 @@ def _fa_load_field(ctx: FramelessAllowCtx, op: LoadField) -> bool:
     return not op.cold_attr
 
 
+def _fa_site_getattr(ctx: FramelessAllowCtx, op: ObjectGetAttr | GetAttrDefault) -> bool:
+    return (
+        not op.observed and
+        op.state is not None and
+        op.state.callee is None and
+        op.instr.offset not in ctx.despecialized
+    )
+
+
 def is_despecialized_call(op: CallKnown, despecialized: frozenset[int]) -> bool:
     # Offsets in a splice belong to a different code object.
     return op.instr.offset in despecialized and op.state is not None and op.state.callee is None
@@ -335,6 +346,7 @@ def _frameless_allow_rules() -> RuleSet[FramelessAllowCtx, bool]:
     rb.dispatch(CallRecord, _fa_call_record)
     rb.dispatch(StoreField, _fa_store_field)
     rb.dispatch(LoadField, _fa_load_field)
+    rb.dispatch((ObjectGetAttr, GetAttrDefault), _fa_site_getattr)
     rb.dispatch(CallKnown, _fa_call_known)
     rb.dispatch(CallBound, _fa_call_bound)
     return rb.build()

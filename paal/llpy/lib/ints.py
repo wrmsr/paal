@@ -4,8 +4,9 @@ Pure-Python MIR intrinsics for exact `int` arithmetic, bitwise ops, comparisons,
 Replaces `ll_int_bitop`, `ll_int_arith`, `ll_int_unary`, `ll_int_cmp`, `ll_int_bit_length`,
 `ll_int_bit_count`, `paal_i64_bit_length`, `paal_i64_bit_count`, and `ll_is_plain_int_index` from `helpers.cc`.
 """
+import typing as ta
+
 from ...utils import check
-from ..compiler import StubRegistry
 from ..layouts import LL
 from ..layouts import LONG
 from ..layouts import OBJ
@@ -32,6 +33,10 @@ from ..types import store_u64
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

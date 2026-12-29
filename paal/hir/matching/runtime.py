@@ -19,13 +19,30 @@ from ...utils.cached import locked_cached_nullary
 from ...utils.pygen import UncacheableKeyError
 from ...utils.pygen import exec_module
 from ...utils.pygen import sanitize_ident
-from .codegen import CompiledSource
-from .codegen import generate_source
 from .keys import matcher_implementation_key
 from .keys import ruleset_key
 from .rules import DispatchBy
 from .rules import RuleSet
-from .tree import compile_ruleset
+
+
+if ta.TYPE_CHECKING:
+    from .codegen import CompiledSource
+    from .tree import CompiledRuleTree
+
+
+def compile_ruleset(ruleset: RuleSet[ta.Any, ta.Any]) -> CompiledRuleTree:
+    from .tree import compile_ruleset as _compile_ruleset
+    return _compile_ruleset(ruleset)
+
+
+def generate_source(
+        tree: CompiledRuleTree,
+        *,
+        trace: bool = False,
+        fingerprint: str | None = None,
+) -> CompiledSource:
+    from .codegen import generate_source as _generate_source
+    return _generate_source(tree, trace=trace, fingerprint=fingerprint)
 
 
 CtxT = ta.TypeVar('CtxT')

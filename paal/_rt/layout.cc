@@ -1008,6 +1008,10 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("attr_slot", ATTR_SLOT);
     RT_LL("attr_dict", ATTR_DICT);
     RT_LL("attr_class", ATTR_CLASS);
+    RT_LL("attr_absent", ATTR_ABSENT);
+    RT_LL("plan_attr_allow_absent", PLAN_ATTR_ALLOW_ABSENT);
+    RT_LL("plan_attr_direct_generic", PLAN_ATTR_DIRECT_GENERIC);
+    RT_LL("plan_attr_require_immortal_name", PLAN_ATTR_REQUIRE_IMMORTAL_NAME);
     RT_LL("max_bound", MAX_BOUND);
     RT_LL("object_generic_getattr_addr", reinterpret_cast<uintptr_t>(PyObject_GenericGetAttr));
     RT_LL("abc_sga_state_addr", abc_sga_state_addr());
@@ -1028,6 +1032,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("rt_diag_attr_misses_addr", reinterpret_cast<uintptr_t>(&diag_attr_misses));
     RT_LL("rt_count_attr_miss_addr", reinterpret_cast<uintptr_t>(count_attr_miss));
     RT_LL("rt_plan_attr_site_addr", reinterpret_cast<uintptr_t>(plan_attr_site));
+    RT_LL("rt_plan_attr_site_ex_addr", reinterpret_cast<uintptr_t>(plan_attr_site_ex));
     // Design A per-thread active-code & frameless tracking (reclaim.hh)
     RT_LL("tcs_fast_table_addr", reinterpret_cast<uintptr_t>(tcs_fast_table_addr()));
     RT_LL("tcs_fast_slots", TCS_FAST_SLOTS);

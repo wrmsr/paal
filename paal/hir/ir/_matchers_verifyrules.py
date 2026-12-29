@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=3d227637a837a150)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=0bff5fb5555b9b2b)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -102,8 +102,8 @@ from .verifyrules import _v_virtual_tuple_iter as _h__v_virtual_tuple_iter
 
 
 MATCHER_NAME: str = 'verify_ops'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '3d227637a837a150873de4efadff5fca6c6257dfe2bca49d4fa7cd05b99812f1'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '0bff5fb5555b9b2b09776c9c8ae037269d28d9ddbab5c9340a01c8f5f993abe2'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',

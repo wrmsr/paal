@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'fold_constants' (fingerprint=7dea7dd4df40c2c6)."""
+"""Prebuilt compiled matcher for 'fold_constants' (fingerprint=4688577f8845e441)."""
 import typing as ta
 from builtins import bool as _T_bool
 from builtins import bytes as _T_bytes
@@ -139,8 +139,8 @@ from .foldrules import _track_unbox_int as _h__track_unbox_int
 
 
 MATCHER_NAME: str = 'fold_constants'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '7dea7dd4df40c2c61fb85acb092786e782caab9e4be4577fbfbc94706396dd36'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '4688577f8845e441327f89481e83612b8f70ab300a8854c664e542b8fae5a3ee'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_fold_is_same_self',

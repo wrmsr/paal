@@ -1,8 +1,8 @@
 """Pure-Python MIR intrinsics for `list` operations, `len`, `bisect`, and fast type calls."""
 import array
+import typing as ta
 
 from ...cpy.layout import array_layout
-from ..compiler import StubRegistry
 from ..layouts import LL
 from ..layouts import LONG
 from ..layouts import OBJ
@@ -56,6 +56,10 @@ from ..types import u64
 from ..types import unlikely
 from .ints import try_int64
 from .runtime import ll_sr_new
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

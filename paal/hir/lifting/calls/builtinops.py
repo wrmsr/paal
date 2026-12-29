@@ -1030,6 +1030,8 @@ class BuiltinOpEmitters:
                 seen_callee.addr == id(object.__setattr__)
             ):
                 return self._containers.object_setattr(instr, guard_callee=(held, object.__setattr__))
+            if seen_callee is not None and seen_callee.kind == 'builtin' and seen_callee.addr == _GETATTR_ML:
+                return self._containers.getattr_default(instr, guard_callee=(held, builtins.getattr))
 
         if nargs in (1, 2) and not policy.observed:
             seen_callee = prof.read(Callees, instr.offset)
@@ -1041,6 +1043,18 @@ class BuiltinOpEmitters:
             seen_callee = prof.read(Callees, instr.offset)
             if seen_callee is not None and seen_callee.kind == 'builtin' and seen_callee.addr == _GETATTR_ML:
                 return self._containers.getattr_method(instr, guard_callee=(held, builtins.getattr))
+
+            if (
+                seen_callee is not None and
+                seen_callee.kind == 'instance' and
+                seen_callee.cls is types.WrapperDescriptorType and
+                seen_callee.addr == id(object.__getattribute__)
+            ):
+                return self._containers.object_getattribute(
+                    instr,
+                    is_method=False,
+                    guard_callee=(held, object.__getattribute__),
+                )
 
             if (
                 seen_callee is not None and

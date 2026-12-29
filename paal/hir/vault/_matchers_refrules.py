@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'resolve_obj_ref' (fingerprint=6d4389a8c56d2905)."""
+"""Prebuilt compiled matcher for 'resolve_obj_ref' (fingerprint=d98873605f7b4913)."""
 import typing as ta
 
 from .refrules import _r_cell_contents as _h__r_cell_contents
@@ -55,8 +55,8 @@ from .refs import TypeAttrRef as _T_TypeAttrRef
 
 
 MATCHER_NAME: str = 'resolve_obj_ref'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '6d4389a8c56d29053fbd983534da9e700e52ba259c713fa14648bbbf8819b911'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = 'd98873605f7b49139d37569a5ccb3999b0f6da40d018d61855d2463533683175'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_r_code_self',

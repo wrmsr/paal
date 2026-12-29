@@ -6201,6 +6201,125 @@ def _process_dataclass__13a40e92b370fae1f82ac8ca45f4f1824fddb1e8():
 
 
 @_register(
+    installer_sha1='425d07065d5bc099800bd4435a8141cd7814a610',
+    spec_keys=(
+        (
+            "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
+            ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
+            " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('attr', True, True, None, True, True, None, False, "
+            "None), 'instance', 'missing', False), (('window_size', True, True, None, True, True, None, False, None), '"
+            "instance', 'missing', False), (('next_offset', True, True, None, True, True, None, False, None), 'instance"
+            "', 'missing', False), (('observed', True, True, None, True, True, None, False, None), 'instance', 'value',"
+            " False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,)"
+            ", (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.ir.ops', 'GetAttrDefault'),
+    ),
+)
+def _process_dataclass__425d07065d5bc099800bd4435a8141cd7814a610():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __init__(
+            self,
+            *,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            instr,
+            attr,
+            window_size,
+            next_offset,
+            observed=__dc_gen__init__default__observed__,
+        ):
+            self.rep = rep
+            self.type = type
+            self.number = number
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
+            self.state = state
+            self.instr = instr
+            self.attr = attr
+            self.window_size = window_size
+            self.next_offset = next_offset
+            self.observed = observed
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'attr',
+                'window_size',
+                'next_offset',
+                'observed',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"attr={self.attr!r}")
+            parts.append(f"window_size={self.window_size!r}")
+            parts.append(f"next_offset={self.next_offset!r}")
+            parts.append(f"observed={self.observed!r}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='b4572fc1c913c5938e8250a3f863f1a510829ef7',
     spec_keys=(
         (
@@ -9818,6 +9937,120 @@ def _process_dataclass__9a49faeebd6bc85bb246c4de954b55eecef16233():
             if (s := __dc_gen__short_repr__(self.func)) is not None:
                 parts.append(f"func={s}")
             parts.append(f"state_addr={self.state_addr!r}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='a612cc6a87b0bfadc4450777b684b18e49007427',
+    spec_keys=(
+        (
+            "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
+            ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
+            " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('window_size', True, True, None, True, True, None, "
+            "False, None), 'instance', 'missing', False), (('next_offset', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, None), 'inst"
+            "ance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fa"
+            "lse,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.ir.ops', 'ObjectGetAttr'),
+    ),
+)
+def _process_dataclass__a612cc6a87b0bfadc4450777b684b18e49007427():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __init__(
+            self,
+            *,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            instr,
+            window_size,
+            next_offset,
+            observed=__dc_gen__init__default__observed__,
+        ):
+            self.rep = rep
+            self.type = type
+            self.number = number
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
+            self.state = state
+            self.instr = instr
+            self.window_size = window_size
+            self.next_offset = next_offset
+            self.observed = observed
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'window_size',
+                'next_offset',
+                'observed',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"window_size={self.window_size!r}")
+            parts.append(f"next_offset={self.next_offset!r}")
+            parts.append(f"observed={self.observed!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

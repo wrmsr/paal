@@ -4,7 +4,6 @@ Internal lowering records, layout constants, `ResumedLiveness`, and `FramelessSt
 Pure data containers and read-only analyzers shared across lowering capability implementations with zero upward
 collaborator dependencies.
 """
-import ctypes as ct
 import itertools
 import types
 import typing as ta
@@ -41,6 +40,7 @@ from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Value
+from .entrymeta import OOM_MESSAGE  # noqa: F401
 
 
 ##
@@ -48,9 +48,6 @@ from ..ir.values import Value
 
 _OBJ = object_layout()
 
-# What Py_FatalError is told when an allocation fails where the code cannot go back (docs/74): a buffer that lives as
-# long as the process, since compiled code holds its address.
-OOM_MESSAGE = ct.create_string_buffer(b'JIT: out of memory in compiled code')
 ZERO_FLOAT = 0.0
 ONE_FLOAT = 1.0
 

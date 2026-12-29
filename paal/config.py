@@ -62,6 +62,15 @@ class VaultConfig:
     preload_workers: int = 1
     # Keep compiling compiler code after a successful self preload. An empty preload always trains live.
     adaptive_self: bool = False
+    # Defer importing/warming/preloading compiler packages until the first Vault cache miss.
+    # When `None`, defaults to `bool(use_reloc_worker)`.
+    lazy_compiler: bool | None = None
+
+    @property
+    def effective_lazy_compiler(self) -> bool:
+        if self.lazy_compiler is not None:
+            return bool(self.lazy_compiler)
+        return bool(self.use_reloc_worker)
 
 
 @dc.dataclass(frozen=True, kw_only=True)

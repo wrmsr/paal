@@ -23,13 +23,9 @@ import types
 import typing as ta
 
 from ... import _rt
-from ...asm.arm64.fields import Arm64RelocationKind
-from ...asm.linking import Arm64Linker
-from ...asm.relocations import Relocation
 from ...clean import EMPTY_DICT
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.layout import object_layout
-from ...mir.asan import asan_addrs
 from ...sites.caches import GlobalCacheCells
 from ...sites.caches import RecordCtor
 from ...symbols import SymbolTable
@@ -41,17 +37,17 @@ from ...utils import dataclasses as dc
 from ..lifting.subtypes import collect_subtype_versions
 from ..lifting.subtypes import populate_version_table
 from ..lifting.subtypes import versions_fit_mask
-from ..lowering.deoptvm import DeoptTableBuilder
+from ..lowering.deoptformat import materialize_deopt_raw_words
 from ..lowering.deps import DepSet
-from ..lowering.entries import CALL_BOUND
-from ..lowering.entries import CALL_FOUND
-from ..lowering.entries import CALL_KNOWN
-from ..lowering.entries import CALL_VEC
-from ..lowering.entries import FOR_ITER_STUB
-from ..lowering.entries import SEND_STUB
-from ..lowering.entries import layout as entry_layout
-from ..lowering.entries import stubs as entry_stubs
-from ..lowering.lowerrecords import OOM_MESSAGE
+from ..lowering.entrymeta import _STUBS
+from ..lowering.entrymeta import CALL_BOUND
+from ..lowering.entrymeta import CALL_FOUND
+from ..lowering.entrymeta import CALL_KNOWN
+from ..lowering.entrymeta import CALL_VEC
+from ..lowering.entrymeta import FOR_ITER_STUB
+from ..lowering.entrymeta import OOM_MESSAGE
+from ..lowering.entrymeta import SEND_STUB
+from ..lowering.entrymeta import layout as entry_layout
 from ..lowering.sitewords import SiteWords
 from ..matching import CompiledMatcher
 from ..profiling.store import ProfileStore
@@ -152,7 +148,15 @@ def _build_live_helpers(
         helpers = SymbolTable(_rt.get_helper_addrs())
 
     if direct_entries:
-        entries = entry_stubs(helpers, tgt)
+        entries = _STUBS[0] if (_STUBS and tgt.arch == get_native_target().arch) else None
+        if entries is None and store is not None:
+            from .stubs_cache import try_load_cached_entry_stubs  # noqa: PLC0415
+
+            entries = try_load_cached_entry_stubs(store, target=tgt, read_only=read_only)
+        if entries is None:
+            from ..lowering.entries import stubs as entry_stubs  # noqa: PLC0415
+
+            entries = entry_stubs(helpers, tgt)
         helpers[CALL_KNOWN] = entries.known
         helpers[CALL_FOUND] = entries.found
         helpers[CALL_BOUND] = entries.bound
@@ -224,6 +228,8 @@ def _resolve_runtime_addr(slot: RuntimeAddrSlot) -> int:  # noqa: PLR0911
         return (val + slot.arg) | slot.tag_or
 
     if k.startswith('asan:'):
+        from ...mir.asan import asan_addrs  # noqa: PLC0415
+
         aname = k.split(':', 1)[1]
         amap = asan_addrs()
         if amap is None or aname not in amap:
@@ -241,6 +247,10 @@ def patch_arm64_raw(
         arm64_relocs: ta.Sequence[ta.Any],
 ) -> bytes:
     """Apply `Arm64Linker` relocations targeting `'__pt'` at `base_addr + pt_offset`."""
+
+    from ...asm.arm64.fields import Arm64RelocationKind  # noqa: PLC0415
+    from ...asm.linking import Arm64Linker  # noqa: PLC0415
+    from ...asm.relocations import Relocation  # noqa: PLC0415
 
     buf = bytearray(text_bytes)
     linker = Arm64Linker()
@@ -919,7 +929,7 @@ def _materialize_deopt_table(
         if fn is None:
             raise LoadError(f'unsupported PatchSlot: {type(cslot).__name__}')
         const_vals.append(ta.cast(int, fn(sctx, cslot)))
-    return DeoptTableBuilder.materialize_raw_words(
+    return materialize_deopt_raw_words(
         const_vals,
         spec.n_sites,
         spec.n_locs,

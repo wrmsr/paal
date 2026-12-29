@@ -11,10 +11,12 @@ from ..ir.graphs import Yield
 from ..ir.ops import BackEdge
 from ..ir.ops import CallKnown
 from ..ir.ops import Const
+from ..ir.ops import GetAttrDefault
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
 from ..ir.ops import LoadField
+from ..ir.ops import ObjectGetAttr
 from ..ir.ops import Op
 from ..ir.ops import Release
 from ..ir.ops import op_landing
@@ -226,7 +228,7 @@ def _compute_cold_deps(
             if (
                 seen_after and
                 (
-                    isinstance(op, (Release, BackEdge)) or
+                    isinstance(op, (Release, BackEdge, ObjectGetAttr, GetAttrDefault)) or
                     (isinstance(op, LoadField) and op.cold_attr)
                 )
             ):

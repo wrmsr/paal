@@ -47,27 +47,21 @@ from ...targets import Target
 from ...targets import caps_compatible
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
-from ..lowering.entries import has_direct_entry
-from ..profiling.reading import RecordedProfile
+from ..lowering.entrymeta import has_direct_entry
 from ..profiling.store import ProfileStore
-from ..runtime.compiling import Inputs
-from ..runtime.compiling import made_from
-from ..runtime.compiling import plan_sites
 from ..runtime.engine import HirEngine
 from ..runtime.engine import Plan
 from ..runtime.engine import _CleanCompileData
 from ..runtime.engine import _native_keepalive
+from ..runtime.engine import ensure_compiling_imported
 from ..runtime.tiers import BY_KIND
 from ..runtime.tiers import TIERS
-from .compact import CompactResult
 from .epoch import EpochMode
 from .keys import code_digest
 from .keys import code_key_hex
 from .loader import LiveHelpersCache
 from .loader import LoadError
 from .loader import materialize_artifact
-from .reloc import UncacheableError
-from .reloc import compile_relocatable
 from .routing import VaultRouter
 from .routing import VaultRouterConfig
 from .store import PackBatchConfig
@@ -78,6 +72,12 @@ from .stubs_cache import CachingSymbolTable
 from .stubs_cache import ensure_cached_entry_stubs
 from .stubs_cache import try_load_cached_entry_stubs
 from .warmup import warm_vault
+from .warmup import warm_vault_compiler
+from .warmup import warm_vault_loader
+
+
+if ta.TYPE_CHECKING:
+    from .compact import CompactResult
 
 
 ##
@@ -141,6 +141,13 @@ class CacheConfig:
     preload_modules: tuple[str, ...] = ()
     # Free-threaded worker count for eager boot-time preloading (`1..8`).
     preload_workers: int = 1
+    # Defer importing/warming/preloading compiler packages until the first Vault cache miss.
+    # When `None`, defaults to `bool(use_reloc_worker)`.
+    lazy_compiler: bool | None = None
+
+    @property
+    def effective_lazy_compiler(self) -> bool:
+        return bool(self.use_reloc_worker) if self.lazy_compiler is None else bool(self.lazy_compiler)
 
     @classmethod
     def from_vault_config(cls, cfg: VaultConfig) -> CacheConfig:
@@ -173,6 +180,7 @@ class CacheConfig:
             preload_self=cfg.preload_self,
             preload_modules=cfg.preload_modules,
             preload_workers=cfg.preload_workers,
+            lazy_compiler=cfg.lazy_compiler,
         )
 
     def to_router_config(self) -> VaultRouterConfig:
@@ -296,6 +304,10 @@ class CachingHirEngine(HirEngine):
         self._attempted_keys: set[tuple[int, str]] = set()
         self._cache_errors: list[tuple[str, str]] = []
         self.last_preload: dict[str, int] | None = None
+        self._compiler_lock = threading.Lock()
+        self._compiler_loaded = False
+        self._backend_loaded = False
+        self._pending_compiler_preload: tuple[tuple[str, ...], bool] | None = None
         self._worker_pool: ta.Any = None
         if cfg.use_reloc_worker:
             from .worker import create_worker_pool  # noqa: PLC0415
@@ -328,6 +340,64 @@ class CachingHirEngine(HirEngine):
             max_bytes=max_bytes,
         )
 
+    def _load_and_warm_compiler(self, runtime: JitRuntime, *, include_backend: bool) -> None:
+        ensure_compiling_imported(runtime)
+        from ..runtime.compiling import warm_compiler  # noqa: PLC0415
+
+        warm_compiler(
+            direct_entries=False,
+            run_clean=runtime.run_clean,
+            include_backend=include_backend,
+        )
+        warm_vault_compiler(run_clean=runtime.run_clean, include_backend=include_backend)
+        if include_backend:
+            self._backend_loaded = True
+
+    def _ensure_compiler_loaded(self, runtime: JitRuntime, *, include_backend: bool = False) -> None:
+        if self._compiler_loaded and (not include_backend or self._backend_loaded):
+            return
+        with self._compiler_lock:
+            need_backend = include_backend or (self._worker_pool is None)
+            if not self._compiler_loaded:
+                self._load_and_warm_compiler(runtime, include_backend=need_backend)
+                pending = self._pending_compiler_preload
+                self._pending_compiler_preload = None
+                if pending is not None:
+                    self_prefixes, adaptive_self = pending
+                    skip_backend = (
+                        (f'{_ROOT_PKG}.qbe', f'{_ROOT_PKG}.asm')
+                        if (self._worker_pool is not None and not include_backend) else
+                        ()
+                    )
+                    prefixes: list[str] = []
+                    seen: set[str] = set()
+                    for pref in (*self_prefixes, *_PRELOAD_SELF_EXTRA_PREFIXES):
+                        if skip_backend and any(pref == s or pref.startswith(s + '.') for s in skip_backend):
+                            continue
+                        if pref not in seen:
+                            seen.add(pref)
+                            prefixes.append(pref)
+                    res = preload_modules(
+                        self,
+                        prefixes,
+                        runtime=runtime,
+                        workers=self.config.preload_workers,
+                        self_accel=runtime.self_accel,
+                        bootstrap_vault=False,
+                        compiler_prefixes=self_prefixes,
+                    )
+                    self.self_enqueue = adaptive_self or not res['compiler_loaded']
+                    if self.last_preload is not None:
+                        self.last_preload = {
+                            **self.last_preload,
+                            'compiler_loaded': self.last_preload.get('compiler_loaded', 0) + res['compiler_loaded'],
+                            'loaded': self.last_preload.get('loaded', 0) + res['loaded'],
+                            'compiler_deferred': 0,
+                        }
+                self._compiler_loaded = True
+            elif need_backend and not self._backend_loaded:
+                self._load_and_warm_compiler(runtime, include_backend=True)
+
     def preload_on_install(
             self,
             *,
@@ -337,20 +407,43 @@ class CachingHirEngine(HirEngine):
     ) -> dict[str, int]:
         """
         Execute boot-time vault preloading configured on `VaultConfig` (`preload_self` / `preload_modules`).
-        When `preload_self=True`, warms vault and native backend modules on the clean thread, bootstraps
-        `hir.vault` itself first (interpreted), and then preloads the compiler packages and any user
-        `preload_modules` using the just-loaded compiled vault code. After a compiler hit, self mode uses
-        the loaded compiler without scheduling additional compiler jobs unless `adaptive_self=True`.
-        Vault bootstrap and hits on user modules alone leave live self compilation enabled.
+        When `preload_self=True`:
+        - If `effective_lazy_compiler` is `True` (default when `use_reloc_worker=True`), warms ONLY Vault's
+          load-path matchers, bootstraps `hir.vault` (plus any explicit user `preload_modules`), and defers
+          importing/warming/preloading compiler packages until the first Vault cache miss.
+        - Otherwise warms vault and compiler packages on the clean thread, bootstraps `hir.vault` first, and
+          preloads compiler packages and any user `preload_modules` immediately.
         """
 
-        warm_vault(run_clean=runtime.run_clean)
+        warm_vault_loader(run_clean=runtime.run_clean)
         if self._worker_pool is not None:
             self._worker_pool.set_run_clean(runtime.run_clean)
         if self.config.preload_self:
-            from ..runtime.compiling import warm_compiler  # noqa: PLC0415
+            if self.config.effective_lazy_compiler:
+                res = preload_modules(
+                    self,
+                    self.config.preload_modules,
+                    runtime=runtime,
+                    workers=self.config.preload_workers,
+                    self_accel=runtime.self_accel,
+                    bootstrap_vault=True,
+                    compiler_prefixes=(),
+                )
+                res['compiler_deferred'] = 1
+                self._pending_compiler_preload = (tuple(self_module_prefixes), adaptive_self)
+                self.self_enqueue = adaptive_self or not res['vault_bootstrapped']
+                self.last_preload = res
+                return res
 
-            warm_compiler(direct_entries=False, run_clean=runtime.run_clean)
+            if self._worker_pool is None:
+                ensure_compiling_imported(runtime)
+                from ..runtime.compiling import warm_compiler  # noqa: PLC0415
+
+                warm_compiler(direct_entries=False, run_clean=runtime.run_clean, include_backend=True)
+                warm_vault(run_clean=runtime.run_clean)
+                self._backend_loaded = True
+            else:
+                self._load_and_warm_compiler(runtime, include_backend=False)
             prefixes: list[str] = []
             seen: set[str] = set()
             for pref in (*self_module_prefixes, *_PRELOAD_SELF_EXTRA_PREFIXES, *self.config.preload_modules):
@@ -366,6 +459,7 @@ class CachingHirEngine(HirEngine):
                 bootstrap_vault=True,
                 compiler_prefixes=self_module_prefixes,
             )
+            self._compiler_loaded = True
             self.self_enqueue = adaptive_self or not res['compiler_loaded']
             self.last_preload = res
             return res
@@ -482,7 +576,7 @@ class CachingHirEngine(HirEngine):
         t0 = time.perf_counter()
         clean_cb = commit_clean if commit_clean is not None else (runtime.run_clean if runtime is not None else None)
         if runtime is not None:
-            warm_vault(run_clean=clean_cb)
+            warm_vault_loader(run_clean=clean_cb)
             read_stores = self.router.read_stores_for_code_fast(code, dicts)
             if read_stores is None:
                 read_stores = (
@@ -562,7 +656,7 @@ class CachingHirEngine(HirEngine):
             ),
         )
 
-        warm_vault(run_clean=clean_cb)
+        warm_vault_loader(run_clean=clean_cb)
         last_err = ''
         for art in ordered:
             if art.variant.arch != tgt.arch or art.variant.entry_mode != live_mode:
@@ -707,7 +801,7 @@ class CachingHirEngine(HirEngine):
             prev = None
         if prev is not None and BY_KIND.get(str(prev.get('kind'))) is not None:
             return False
-        warm_vault()
+        warm_vault_loader()
         if self.direct_entries:
             if try_load_cached_entry_stubs(
                 self.router,
@@ -738,6 +832,7 @@ class CachingHirEngine(HirEngine):
                 if self._try_compile_from_cached_profile(runtime, code, dicts):
                     return
 
+        self._ensure_compiler_loaded(runtime, include_backend=True)
         super().compile_one(runtime, code, dicts)
 
     def _try_compile_from_cached_profile(
@@ -746,7 +841,7 @@ class CachingHirEngine(HirEngine):
             code: types.CodeType,
             dicts: tuple[dict, dict] | None,
     ) -> bool:
-        warm_vault(run_clean=runtime.run_clean)
+        warm_vault_loader(run_clean=runtime.run_clean)
         from .profiles import deserialize_profile  # noqa: PLC0415
 
         read_stores = self.router.read_stores_for_code_fast(code, dicts)
@@ -796,12 +891,12 @@ class CachingHirEngine(HirEngine):
         )
 
         if can_cache_plan and self.config.single_pass:
+            self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
             if self._compile_and_cache_single_pass(runtime, code, dicts, prev, plan):
                 return
 
-        # Warm vault modules and pack readers on the clean thread so tier-1, read-only, and fallback compiles resolve
-        # `paal/llpy` stubs straight from disk via `CachingSymbolTable` without touching the scratch heap.
-        warm_vault(run_clean=runtime.run_clean)
+        # Ensure compiler + in-process backend are warmed on the clean thread before standard HirEngine compilation.
+        self._ensure_compiler_loaded(runtime, include_backend=True)
         if self.router.needs_warm_readers():
             runtime.run_clean(self.router.warm_readers)
 
@@ -835,6 +930,8 @@ class CachingHirEngine(HirEngine):
             *,
             is_self: bool = False,
     ) -> tuple[str, ta.Any]:
+        from ..profiling.reading import RecordedProfile  # noqa: PLC0415
+
         s_profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
         s_callees: dict[types.CodeType, ProfileStore] = {}
         s_callee_big: dict[types.CodeType, tuple[int, ...]] = {}
@@ -885,6 +982,11 @@ class CachingHirEngine(HirEngine):
                 despecialized=c_despec,
                 managed_dict=c_md,
             )
+
+        from ..runtime.compiling import Inputs  # noqa: PLC0415
+        from ..runtime.compiling import plan_sites  # noqa: PLC0415
+        from .reloc import UncacheableError  # noqa: PLC0415
+        from .reloc import compile_relocatable  # noqa: PLC0415
 
         enable_self = runtime.self_accel and is_scratch_thread()
         try:
@@ -1116,11 +1218,9 @@ class CachingHirEngine(HirEngine):
 
         from ...bytecode.codeattrs import warm_code_attrs  # noqa: PLC0415
         from ..lifting.tracking import SplicedSites  # noqa: PLC0415
-        from ..runtime.compiling import warm_compiler  # noqa: PLC0415
 
         t0 = time.perf_counter()
-        warm_compiler(direct_entries=False, run_clean=runtime.run_clean)
-        warm_vault(run_clean=runtime.run_clean)
+        self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
 
         need_warm_readers = self.router.needs_warm_readers()
 
@@ -1199,7 +1299,7 @@ class CachingHirEngine(HirEngine):
     ) -> None:
         if md.get('counted_sites') or md.get('reprofile_sites'):
             return
-        warm_vault(run_clean=runtime.run_clean)
+        self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
         runtime.run_clean(self.router.warm_readers)
         target_store, prov = runtime.run_clean(lambda: self.router.store_for_code(code, dicts, for_write=True))
         if target_store is None or target_store.read_only:
@@ -1211,6 +1311,10 @@ class CachingHirEngine(HirEngine):
             self._worker_pool.set_run_clean(runtime.run_clean)
 
         def _persist_on_scratch() -> tuple[str, ta.Any]:
+            from ..runtime.compiling import made_from  # noqa: PLC0415
+            from .reloc import UncacheableError  # noqa: PLC0415
+            from .reloc import compile_relocatable  # noqa: PLC0415
+
             enable_self = runtime.self_accel and is_scratch_thread()
             try:
                 if enable_self:

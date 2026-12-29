@@ -14,18 +14,23 @@ from ...bytecode.decoding import decode as decode_bytecode
 from ...clean import EMPTY_DICT
 from ...runtime import JitRuntime
 from ...utils import dataclasses as dc
-from ..profiling.emitting import SEVERAL
-from ..profiling.kinds.callees import Callees
-from ..profiling.kinds.executions import Executions
-from ..profiling.kinds.operand_types import OperandTypes
-from ..profiling.kinds.receivers import Receivers
-from ..profiling.reading import RecordedProfile
 from ..profiling.store import ProfileStore
+from ..profiling.tags import PROBE_CALLEES
+from ..profiling.tags import PROBE_EXECUTIONS
+from ..profiling.tags import PROBE_OPERAND_TYPES
+from ..profiling.tags import PROBE_RECEIVERS
+from ..profiling.tags import SEVERAL
 from . import tiers
 from .tiers import Tier
 
 
 ##
+
+
+def _recorded_profile(store: ProfileStore) -> ta.Any:
+    from ..profiling.reading import RecordedProfile  # noqa: PLC0415
+
+    return RecordedProfile(store)
 
 
 # Times a compile's code has left for the interpreter before something is done about it (the runtime asks again
@@ -58,8 +63,12 @@ KEEP_ONE_IN = 4
 COUNTED_ENOUGH = 64
 COUNT_FOR = 256
 
-_REPROF_TAGS: tuple[str, ...] = (Receivers.name, OperandTypes.name, Callees.name)
-_REPROF_BITS: ta.Mapping[str, int] = frozendict({Receivers.name: 0, OperandTypes.name: 1, Callees.name: 2})
+_REPROF_TAGS: tuple[str, ...] = (PROBE_RECEIVERS, PROBE_OPERAND_TYPES, PROBE_CALLEES)
+_REPROF_BITS: ta.Mapping[str, int] = frozendict({
+    PROBE_RECEIVERS: 0,
+    PROBE_OPERAND_TYPES: 1,
+    PROBE_CALLEES: 2,
+})
 _BIT_OPARGS: frozenset[int] = frozenset((1, 3, 7, 9, 12, 14, 16, 20, 22, 25))
 
 # Functions at or above this bytecode size cost seconds per optimizing compile; tighten their re-tier, re-profile, and
@@ -311,7 +320,7 @@ class StormReviewer:
             store_now = prev.get('profile')
             int_bin_now = frozenset(prev.get('int_binary_sites', ()))
             if isinstance(store_now, ProfileStore) and int_bin_now:
-                rp_now = RecordedProfile(store_now)
+                rp_now = _recorded_profile(store_now)
                 ovf = frozenset(
                     off
                     for off in int_bin_now
@@ -482,7 +491,7 @@ class StormReviewer:
         base = prev.get('counts_at_compile', {})
         out: dict[int, int] = {}
         for site in counted:
-            words = store.read(Executions.name, site)
+            words = store.read(PROBE_EXECUTIONS, site)
             out[site] = (words[0] if words else 0) - base.get(site, 0)
 
         return out
@@ -509,10 +518,10 @@ class StormReviewer:
                 (bool(prev_snap) and all(rs.store.read(pname, off) != old for off, pname, old in prev_snap))
             )
             if rs.reprofile_done:
-                rp_now = RecordedProfile(rs.store)
+                rp_now = _recorded_profile(rs.store)
                 for off, pname, old in prev_snap:
                     if (
-                        pname == OperandTypes.name and
+                        pname == PROBE_OPERAND_TYPES and
                         off in rs.int_binary_sites and
                         off not in rs.big_ints and
                         (rp_now.operand_types(off) in ((int, int), (int,)) or rs.store.read(pname, off) == old)
@@ -520,7 +529,7 @@ class StormReviewer:
                         rs.big_ints |= {off}
 
                     elif rs.store.read(pname, off) == old:
-                        if pname == Receivers.name and off in rs.inline_attr_sites and off not in rs.managed_dict:
+                        if pname == PROBE_RECEIVERS and off in rs.inline_attr_sites and off not in rs.managed_dict:
                             rs.managed_dict |= {off}
                         else:
                             rs.despecialize |= {off}
@@ -649,7 +658,7 @@ class StormReviewer:
     def _is_receiver_several(store: ta.Any, off: int) -> bool:
         if not isinstance(store, ProfileStore):
             return False
-        words = store.read(Receivers.name, off)
+        words = store.read(PROBE_RECEIVERS, off)
         return bool(words and words[-1] == SEVERAL)
 
     @staticmethod
@@ -662,10 +671,10 @@ class StormReviewer:
 
         if not isinstance(store, ProfileStore):
             return False
-        words = store.read(Receivers.name, off)
+        words = store.read(PROBE_RECEIVERS, off)
         if not words or words[-1] != SEVERAL:
             return False
-        samples = RecordedProfile(store).receiver_sample_types(off)
+        samples = _recorded_profile(store).receiver_sample_types(off)
         if samples is None or len(samples) < 2:
             return True
         common = set(samples[0].__mro__)
@@ -681,12 +690,12 @@ class StormReviewer:
             reprof_map: ta.Mapping[int, str],
             miss_store: ta.Any,
     ) -> bool:
-        if reprof_map.get(off) != Receivers.name:
+        if reprof_map.get(off) != PROBE_RECEIVERS:
             return False
         if (
             isinstance(miss_store, ProfileStore) and
-            miss_store.address_and_count(Receivers.name, off)[0] != 0 and
-            any(miss_store.read(Receivers.name, off) or ())
+            miss_store.address_and_count(PROBE_RECEIVERS, off)[0] != 0 and
+            any(miss_store.read(PROBE_RECEIVERS, off) or ())
         ):
             return True
         return StormReviewer._is_receiver_several(rs.store, off)
@@ -698,12 +707,12 @@ class StormReviewer:
             reprof_map: ta.Mapping[int, str],
             miss_store: ta.Any,
     ) -> bool:
-        if reprof_map.get(off) != Receivers.name:
+        if reprof_map.get(off) != PROBE_RECEIVERS:
             return False
         if StormReviewer._has_receiver_type_miss(rs, off, reprof_map, miss_store):
             return True
         if isinstance(rs.store, ProfileStore):
-            words = rs.store.read(Receivers.name, off)
+            words = rs.store.read(PROBE_RECEIVERS, off)
             if words and sum(1 for w in words if w != 0) >= 2:
                 return True
         return False
@@ -773,7 +782,7 @@ class StormReviewer:
         return frozenset(
             off
             for off, pname in reprof_map.items()
-            if pname == Receivers.name and slot_by_off.get(off) in trigger_slots
+            if pname == PROBE_RECEIVERS and slot_by_off.get(off) in trigger_slots
         )
 
     def _review_storm(self, code: types.CodeType, rs: _ReviewState, finding: _StormFinding) -> Plan | None:
@@ -796,13 +805,13 @@ class StormReviewer:
                     off
                     for off in (sites & spliced_set)
                     if (
-                        reprof_map.get(off) == Callees.name and
+                        reprof_map.get(off) == PROBE_CALLEES and
                         isinstance(rs.store, ProfileStore) and
                         isinstance(miss_store, ProfileStore) and
                         rs.instant_reprofiles < max_inst_reprof and
                         rs.opt_compiles < max_opt and
-                        miss_store.address_and_count(Callees.name, off)[0] != 0 and
-                        any(miss_store.read(Callees.name, off) or ())
+                        miss_store.address_and_count(PROBE_CALLEES, off)[0] != 0 and
+                        any(miss_store.read(PROBE_CALLEES, off) or ())
                     )
                 )
                 if not rs.reprofiling else frozenset()
@@ -848,7 +857,7 @@ class StormReviewer:
             off
             for off in reprof_candidates
             if (
-                reprof_map.get(off) == Receivers.name and
+                reprof_map.get(off) == PROBE_RECEIVERS and
                 self._is_megamorphic_without_common_base(rs.store, off)
             )
         )
@@ -929,7 +938,7 @@ class StormReviewer:
         if not (isinstance(rs.store, ProfileStore) and rs.int_binary_sites and not rs.reprofiling):
             return sites, False
 
-        rp_check = RecordedProfile(rs.store)
+        rp_check = _recorded_profile(rs.store)
         direct_big = frozenset(
             off
             for off in (sites & rs.int_binary_sites)
@@ -969,10 +978,10 @@ class StormReviewer:
                 off
                 for off in (reprof_candidates & (rs.inline_attr_sites - rs.managed_dict))
                 if (
-                    reprof_map[off] == Receivers.name and
+                    reprof_map[off] == PROBE_RECEIVERS and
                     isinstance(miss_store, ProfileStore) and
-                    miss_store.address_and_count(Receivers.name, off)[0] != 0 and
-                    not any(miss_store.read(Receivers.name, off) or ())
+                    miss_store.address_and_count(PROBE_RECEIVERS, off)[0] != 0 and
+                    not any(miss_store.read(PROBE_RECEIVERS, off) or ())
                 )
             )
             if reprof_candidates and rs.inline_attr_sites - rs.managed_dict else
@@ -1037,7 +1046,7 @@ class StormReviewer:
         can_reprofile = frozenset(
             off
             for off in reprof_candidates
-            if not (reprof_map.get(off) == Receivers.name and self._is_receiver_several(rs.store, off))
+            if not (reprof_map.get(off) == PROBE_RECEIVERS and self._is_receiver_several(rs.store, off))
         )
         if not can_reprofile:
             return None
@@ -1046,17 +1055,17 @@ class StormReviewer:
         if demote is not None:
             return demote
 
-        reprof_receivers = any(reprof_map[off] == Receivers.name for off in can_reprofile)
-        reprof_ops = any(reprof_map[off] == OperandTypes.name for off in can_reprofile)
-        reprof_callees = any(reprof_map[off] == Callees.name for off in can_reprofile)
+        reprof_receivers = any(reprof_map[off] == PROBE_RECEIVERS for off in can_reprofile)
+        reprof_ops = any(reprof_map[off] == PROBE_OPERAND_TYPES for off in can_reprofile)
+        reprof_callees = any(reprof_map[off] == PROBE_CALLEES for off in can_reprofile)
         reprofile = tuple(sorted(
             (off, pname)
             for off, pname in reprof_map.items()
             if (
                 off in can_reprofile or
-                (reprof_receivers and pname == Receivers.name) or
-                (reprof_ops and pname == OperandTypes.name) or
-                (reprof_callees and pname == Callees.name)
+                (reprof_receivers and pname == PROBE_RECEIVERS) or
+                (reprof_ops and pname == PROBE_OPERAND_TYPES) or
+                (reprof_callees and pname == PROBE_CALLEES)
             )
         ))
         reprofile_snap = tuple(

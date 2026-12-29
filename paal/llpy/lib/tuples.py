@@ -1,5 +1,6 @@
 """Pure-Python MIR intrinsics for `tuple` indexing, slicing, concatenation, splicing, and ordering."""
-from ..compiler import StubRegistry
+import typing as ta
+
 from ..layouts import LL
 from ..layouts import LONG
 from ..layouts import OBJ
@@ -34,6 +35,10 @@ from ..types import u32
 from ..types import u64
 from ..types import unlikely
 from .ints import try_int64
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

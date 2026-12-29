@@ -1,5 +1,6 @@
 """Re-export facade and unified registration for sequence MIR intrinsics (`bytes_`, `tuples`, `lists`, `arrays`)."""
-from ..compiler import StubRegistry
+import typing as ta
+
 from . import arrays
 from . import bytes_
 from . import lists
@@ -17,6 +18,10 @@ from .lists import list_item_fast_inline  # noqa: F401
 from .lists import list_store_local_inline  # noqa: F401
 from .lists import list_store_unique_inline  # noqa: F401
 from .tuples import tuple_item_inline  # noqa: F401
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

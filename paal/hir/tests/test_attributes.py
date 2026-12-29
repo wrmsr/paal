@@ -2323,3 +2323,159 @@ def test_getattr_hook_specialization_and_soundness() -> None:
             FieldPlanCheck(ref_hb, 'x', 'instance', plan_x[1], plan_x[2], require_generic_getattr=True),
             vctx,
         )
+
+
+def test_getattr3_default_and_attr_absent_cache(tmp_path) -> None:
+    """
+    3-arg `getattr(obj, const_name, default)` lowers to `GetAttrDefault` with lock-free positive and negative
+    (`ATTR_ABSENT`) per-site caching across no-dict, inline-heap, and lazy-dict (`PyFunction_Type`) types,
+    while never caching `ATTR_ABSENT` for `__getattr__`-hook classes and surviving Vault reload cleanly.
+    """
+
+    class PlainObj:
+        def __init__(self, **kw) -> None:
+            for k, v in kw.items():
+                setattr(self, k, v)
+
+    class SlottedObj:
+        __slots__ = ('present',)
+
+        def __init__(self, v) -> None:
+            self.present = v
+
+    class HookObj:
+        def __init__(self, v) -> None:
+            self.real = v
+
+        def __getattr__(self, name: str):
+            if name == '_mask_wrapped':
+                return False
+            raise AttributeError(name)
+
+    class PropObj:
+        @property
+        def _mask_wrapped(self):
+            raise AttributeError('missing prop')
+
+    class ErrPropObj:
+        @property
+        def _mask_wrapped(self):
+            raise ValueError('boom')
+
+    def normal_fn():
+        return 1
+
+    def masked_fn():
+        return 2
+
+    masked_fn._mask_wrapped = False  # type: ignore[attr-defined]
+
+    def probe_mask(obj, default=True):
+        return getattr(obj, '_mask_wrapped', default)
+
+    def probe_int_default(obj):
+        return getattr(obj, '_mask_wrapped', 42)
+
+    p_absent = PlainObj(a=1)
+    p_present = PlainObj(_mask_wrapped=False)
+    p_overflow = PlainObj(**{f'k{i}': i for i in range(30)})
+    p_overflow_set = PlainObj(**{f'k{i}': i for i in range(30)}, _mask_wrapped='ov')
+    sl_obj = SlottedObj(1)
+    hook_obj = HookObj(9)
+    prop_obj = PropObj()
+    err_prop_obj = ErrPropObj()
+
+    with hir_session(direct_entries=True):
+        drive(probe_mask, [(p_absent, True), (123, True), ('s', True), (normal_fn, True)])
+        g = graph_of(probe_mask)
+        assert 'GetAttrDefault' in g, g
+
+        drive(probe_int_default, [(p_absent,), (123,), (normal_fn,)])
+        assert 'GetAttrDefault' in graph_of(probe_int_default)
+
+        # Positive & negative fast paths across polymorphic types:
+        for _ in range(50):
+            # no-dict types (ATTR_ABSENT valid_off==0)
+            assert probe_mask(123) is True
+            assert probe_mask('abc') is True
+            assert probe_mask(None) is True
+            assert probe_mask([1, 2]) is True
+            assert probe_mask(sl_obj) is True
+            assert probe_int_default(123) == 42
+            # inline-heap absent + present + overflowed managed dict
+            assert probe_mask(p_absent) is True
+            assert probe_mask(p_present) is False
+            assert probe_mask(p_overflow) is True
+            assert probe_mask(p_overflow_set) == 'ov'
+            # lazy-dict PyFunction_Type: func_dict == NULL (fast ATTR_ABSENT) vs func_dict != NULL (slow hit)
+            assert probe_mask(normal_fn) is True
+            assert probe_mask(masked_fn) is False
+            # __getattr__ hook MUST NOT be cached as ATTR_ABSENT — __getattr__ must still run!
+            assert probe_mask(hook_obj) is False
+            # @property raising AttributeError returns default; ValueError propagates!
+            assert probe_mask(prop_obj) is True
+            with pytest.raises(ValueError, match='boom'):
+                probe_mask(err_prop_obj)
+
+        # Dynamic mutations must invalidate cached ATTR_ABSENT immediately!
+        # 1) Mutate inline-heap instance that previously hit ATTR_ABSENT:
+        p_mut = PlainObj(a=2)
+        assert probe_mask(p_mut) is True
+        setattr(p_mut, '_mask_wrapped', 'now-set')
+        assert probe_mask(p_mut) == 'now-set'
+        delattr(p_mut, '_mask_wrapped')
+        assert probe_mask(p_mut) is True
+
+        # 2) Mutate normal_fn.__dict__ lazily:
+        assert probe_mask(normal_fn) is True
+        setattr(normal_fn, '_mask_wrapped', False)
+        try:
+            assert probe_mask(normal_fn) is False
+        finally:
+            delattr(normal_fn, '_mask_wrapped')
+        assert probe_mask(normal_fn) is True
+
+        # 3) Add class attribute to PlainObj:
+        setattr(PlainObj, '_mask_wrapped', 'from-cls')
+        try:
+            assert probe_mask(p_absent) == 'from-cls'
+        finally:
+            delattr(PlainObj, '_mask_wrapped')
+        assert probe_mask(p_absent) is True
+
+        # 4) Dynamically attach __getattr__ to a previously plain class:
+        class LaterHook:
+            pass
+
+        lh = LaterHook()
+        assert probe_mask(lh) is True
+
+        def _later_getattr(self: object, name: str) -> object:
+            return 'hooked' if name == '_mask_wrapped' else None
+
+        LaterHook.__getattr__ = _later_getattr  # type: ignore[attr-defined]
+        assert probe_mask(lh) == 'hooked'
+
+    # Vault relocation + reload round-trip for GetAttrDefault
+    from ...config import VaultConfig  # noqa: PLC0415
+
+    vdir = str(tmp_path / 'vault_ga3')
+    with hir_session(
+        vault=VaultConfig(cache_dir=vdir, use_bundled=False),
+        direct_entries=True,
+        fresh=True,
+    ):
+        drive(probe_mask, [(p_absent, True), (123, True), (normal_fn, True)])
+        assert probe_mask(p_absent) is True
+        assert probe_mask(p_present) is False
+        assert probe_mask(masked_fn) is False
+    with hir_session(
+        vault=VaultConfig(cache_dir=vdir, use_bundled=False, read_only=True),
+        direct_entries=True,
+        fresh=True,
+    ):
+        assert probe_mask(123) is True
+        assert probe_mask(p_absent) is True
+        assert probe_mask(p_present) is False
+        assert probe_mask(masked_fn) is False
+        assert probe_mask(hook_obj) is False

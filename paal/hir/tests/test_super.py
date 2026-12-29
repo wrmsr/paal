@@ -231,3 +231,180 @@ def test_explicit_two_arg_and_polymorphic_super_method() -> None:
         assert run_all(objs, 5) == want
         base.score = lambda self, d: self.x - d
         assert run_all(objs, 5) == sum((o.x - 5) * 2 for o in objs)
+
+
+_LAZY_OBJ_SRC = """
+import sys
+
+empty = object()
+
+
+class RealSettings:
+    DEBUG = False
+    SITE_NAME = 'abc'
+    ALLOWED_HOSTS = ('*',)
+
+
+def new_method_proxy(func):
+    def inner(self, *args):
+        if self._wrapped is empty:
+            self._setup()
+        return func(self._wrapped, *args)
+    inner._mask_wrapped = False
+    return inner
+
+
+class LazyObject:
+    _wrapped = None
+
+    def __init__(self):
+        self._wrapped = empty
+
+    def _setup(self):
+        self._wrapped = RealSettings()
+
+    def __getattribute__(self, name):
+        if name == '_wrapped':
+            return super().__getattribute__(name)
+        value = super().__getattribute__(name)
+        if not getattr(value, '_mask_wrapped', True):
+            raise AttributeError
+        return value
+
+    def __getattr__(self, name):
+        if self._wrapped is empty:
+            self._setup()
+        return getattr(self._wrapped, name)
+
+
+class LazySettings(LazyObject):
+    __str__ = new_method_proxy(str)
+
+
+class SimpleLazyObject(LazyObject):
+    pass
+
+
+class SlottedCustom:
+    __slots__ = ('a', 'b')
+
+    def __init__(self, a, b):
+        object.__setattr__(self, 'a', a)
+        object.__setattr__(self, 'b', b)
+
+    def __getattribute__(self, name):
+        return super().__getattribute__(name)
+
+
+class DirectObjGetAttr:
+    def __init__(self, x):
+        self.x = x
+
+    @property
+    def inspect_frame(self):
+        return sys._getframe(1).f_code.co_name
+
+
+def read_direct(obj, name):
+    return object.__getattribute__(obj, name)
+
+
+def read_super_prop(obj):
+    return obj.tag
+
+
+class PropBase:
+    @property
+    def tag(self):
+        return 'base-tag'
+
+
+class PropSub(PropBase):
+    def __getattribute__(self, name):
+        return super().__getattribute__(name)
+
+    @property
+    def tag(self):
+        return 'sub:' + super().tag
+"""
+
+
+def test_super_and_object_getattribute_on_custom_getattribute_classes() -> None:
+    """
+    `LOAD_SUPER_ATTR` specializes on classes overriding `__getattribute__` (e.g. Django `LazyObject`),
+    collapsing `super().__getattribute__(name)` and direct `object.__getattribute__(obj, name)` to
+    `ObjectGetAttr` and 3-arg `getattr(value, '_mask_wrapped', True)` to `GetAttrDefault`.
+    """
+
+    ns: dict = {'__name__': 'paal_hir_super_lazy'}
+    exec(compile(_LAZY_OBJ_SRC, '<hir-super-lazy>', 'exec'), ns)  # noqa: S102
+    lazy_obj = ns['LazyObject']
+    lazy_settings = ns['LazySettings']
+    simple_lazy = ns['SimpleLazyObject']
+    slotted = ns['SlottedCustom']
+    direct_cls = ns['DirectObjGetAttr']
+    read_direct = ns['read_direct']
+    prop_sub = ns['PropSub']
+    read_super_prop = ns['read_super_prop']
+
+    ls = lazy_settings()
+    slo = simple_lazy()
+    sl = slotted(10, 20)
+    d_obj = direct_cls(77)
+    ps = prop_sub()
+
+    with hir_session(direct_entries=True):
+        drive(
+            lazy_obj.__getattribute__,
+            [(ls, '_wrapped'), (ls, '_setup'), (slo, '_wrapped'), (slo, '_setup')],
+        )
+        g_ga = graph_of(lazy_obj.__getattribute__)
+        assert 'LOAD_SUPER_ATTR' not in g_ga, g_ga
+        assert 'ObjectGetAttr' in g_ga, g_ga
+        assert 'GetAttrDefault' in g_ga, g_ga
+
+        for _ in range(100):
+            assert ls.DEBUG is False
+            assert ls.SITE_NAME == 'abc'
+            assert str(ls).startswith('<paal_hir_super_lazy.RealSettings')
+            assert slo.DEBUG is False
+            assert slo.SITE_NAME == 'abc'
+
+        # Slotted class overriding __getattribute__ via super().__getattribute__
+        drive(slotted.__getattribute__, [(sl, 'a'), (sl, 'b')])
+        g_sl = graph_of(slotted.__getattribute__)
+        assert 'LOAD_SUPER_ATTR' not in g_sl, g_sl
+        assert 'ObjectGetAttr' in g_sl, g_sl
+        assert (sl.a, sl.b) == (10, 20)
+        with pytest.raises(AttributeError):
+            _ = sl.missing
+
+        # Non-method super().prop on class overriding __getattribute__
+        drive(read_super_prop, [(ps,)], until=prop_sub.tag.fget)
+        assert 'LOAD_SUPER_ATTR' not in graph_of(prop_sub.tag.fget)
+        assert read_super_prop(ps) == 'sub:base-tag'
+
+        # Direct object.__getattribute__(obj, name): inline, dynamic non-immortal str, property inspecting frame,
+        # AttributeError, and TypeError on non-str name.
+        drive(read_direct, [(d_obj, 'x'), (sl, 'a')])
+        g_dir = graph_of(read_direct)
+        assert 'ObjectGetAttr' in g_dir, g_dir
+        assert read_direct(d_obj, 'x') == 77
+        assert read_direct(sl, 'b') == 20
+        dyn_name = ''.join(['x'])
+        assert read_direct(d_obj, dyn_name) == 77
+        assert read_direct(d_obj, 'inspect_frame') == 'read_direct'
+        with pytest.raises(AttributeError):
+            read_direct(d_obj, 'nope')
+        with pytest.raises(TypeError):
+            read_direct(d_obj, 123)
+
+        # Class attribute mutation invalidates cached ATTR_INLINE / ATTR_CLASS entries.
+        direct_cls.tag = 'v1'
+        assert read_direct(d_obj, 'tag') == 'v1'
+        direct_cls.tag = 'v2'
+        assert read_direct(d_obj, 'tag') == 'v2'
+        d_obj.tag = 'inst'
+        assert read_direct(d_obj, 'tag') == 'inst'
+        del d_obj.tag
+        assert read_direct(d_obj, 'tag') == 'v2'

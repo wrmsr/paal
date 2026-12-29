@@ -31,6 +31,7 @@ from ..ir.ops import Const
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import DeleteField
+from ..ir.ops import GetAttrDefault
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardCFunction
 from ..ir.ops import GuardClassVersion
@@ -298,6 +299,10 @@ def _an_load_field(ctx: AnalyzeCtx, op: LoadField) -> None:
         return
 
     _record_load_field_validation(ctx, op, def_ref)
+
+
+def _an_getattr_default(ctx: AnalyzeCtx, op: GetAttrDefault) -> None:
+    ctx.add_pin(ctx.register_obj(op.attr))
 
 
 def _an_load_tuple_item(ctx: AnalyzeCtx, op: LoadTupleItem) -> None:
@@ -904,6 +909,7 @@ def build_analyze_op_ruleset() -> RuleSet[AnalyzeCtx, None]:
     rb.dispatch(GuardUnshadowed, _an_guard_unshadowed)
     rb.dispatch(GuardNoDict, _an_guard_no_dict)
     rb.dispatch(LoadField, _an_load_field)
+    rb.dispatch(GetAttrDefault, _an_getattr_default)
     rb.dispatch(LoadTupleItem, _an_load_tuple_item)
     rb.dispatch(LoadMember, _an_load_member)
     rb.dispatch(StoreMember, _an_store_member)

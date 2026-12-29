@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'frameless_op_allowed' (fingerprint=caf340f6ba0ac247)."""
+"""Prebuilt compiled matcher for 'frameless_op_allowed' (fingerprint=16404f839f957e2f)."""
 import typing as ta
 
 from ..ir.ops import Call as _T_Call
@@ -17,6 +17,7 @@ from ..ir.ops import CallRecord as _T_CallRecord
 from ..ir.ops import Compare as _T_Compare
 from ..ir.ops import DeleteField as _T_DeleteField
 from ..ir.ops import Generic as _T_Generic
+from ..ir.ops import GetAttrDefault as _T_GetAttrDefault
 from ..ir.ops import IsInstance as _T_IsInstance
 from ..ir.ops import IsInstanceKnown as _T_IsInstanceKnown
 from ..ir.ops import IsSubclass as _T_IsSubclass
@@ -25,6 +26,7 @@ from ..ir.ops import LoadField as _T_LoadField
 from ..ir.ops import LoadStack as _T_LoadStack
 from ..ir.ops import MakeContainer as _T_MakeContainer
 from ..ir.ops import MakeGen1 as _T_MakeGen1
+from ..ir.ops import ObjectGetAttr as _T_ObjectGetAttr
 from ..ir.ops import StoreField as _T_StoreField
 from .framelessrules import _fa_call as _h__fa_call
 from .framelessrules import _fa_call_bound as _h__fa_call_bound
@@ -40,6 +42,7 @@ from .framelessrules import _fa_issubclass as _h__fa_issubclass
 from .framelessrules import _fa_leaf as _h__fa_leaf
 from .framelessrules import _fa_load_field as _h__fa_load_field
 from .framelessrules import _fa_load_stack as _h__fa_load_stack
+from .framelessrules import _fa_site_getattr as _h__fa_site_getattr
 from .framelessrules import _fa_store_field as _h__fa_store_field
 
 
@@ -47,8 +50,8 @@ from .framelessrules import _fa_store_field as _h__fa_store_field
 
 
 MATCHER_NAME: str = 'frameless_op_allowed'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'caf340f6ba0ac2471b22dc18efb559b2b9b78cd23ffda598e3fab96f9f7d25bf'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '16404f839f957e2f0b1a1d2af378e5d9ede21f1ea7f7d2672e04e81e82d7fdb5'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_fa_disallow',
@@ -64,6 +67,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_fa_call_record',
     '_fa_store_field',
     '_fa_load_field',
+    '_fa_site_getattr',
     '_fa_call_known',
     '_fa_call_bound',
 )
@@ -89,6 +93,8 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_CallRecord: _h__fa_call_record,
     _T_StoreField: _h__fa_store_field,
     _T_LoadField: _h__fa_load_field,
+    _T_ObjectGetAttr: _h__fa_site_getattr,
+    _T_GetAttrDefault: _h__fa_site_getattr,
     _T_CallKnown: _h__fa_call_known,
     _T_CallBound: _h__fa_call_bound,
 })

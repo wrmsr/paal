@@ -189,6 +189,10 @@ def _cmd_warmup(args: argparse.Namespace) -> int:
     ):
         if getattr(args, attr):
             forwarded.append(flag)
+    if args.lazy_compiler is True:
+        forwarded.append('--lazy-compiler')
+    elif args.lazy_compiler is False:
+        forwarded.append('--no-lazy-compiler')
 
     return _dispatch_in_app_venv(
         spec=spec,
@@ -243,6 +247,10 @@ def _cmd_paired(args: argparse.Namespace) -> int:
     ):
         if getattr(args, attr):
             forwarded.append(flag)
+    if args.lazy_compiler is True:
+        forwarded.append('--lazy-compiler')
+    elif args.lazy_compiler is False:
+        forwarded.append('--no-lazy-compiler')
 
     return _dispatch_in_app_venv(
         spec=spec,

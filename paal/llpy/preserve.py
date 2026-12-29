@@ -186,15 +186,16 @@ def warm_preserve(arch: str | None = None) -> None:
 
 
 def _assemble_amd64(
-        target_addr: int,
+        target_addr: int | None,
         *,
         cc: int,
         n_gargs: int,
         n_fargs: int,
         has_fp_ret: bool,
-) -> bytes:
+) -> tuple[bytes, int]:
     from ..asm.amd64.assembler import Amd64Assembler  # noqa: PLC0415
     from ..asm.amd64.operands import Amd64Memory  # noqa: PLC0415
+    from ..asm.amd64.operands import rip  # noqa: PLC0415
 
     check.arg(0 <= n_gargs <= 6, f'unsupported amd64 n_gargs: {n_gargs}')
     check.arg(0 <= n_fargs <= 8, f'unsupported amd64 n_fargs: {n_fargs}')
@@ -213,6 +214,7 @@ def _assemble_amd64(
     frame_sz = gpr_bytes + xmm_bytes
 
     asm = Amd64Assembler()
+    pt_lbl = asm.label('pt') if target_addr is None else None
     rbp = asm.RBP
     rsp = asm.RSP
     asm.emit('endbr64')
@@ -226,10 +228,12 @@ def _assemble_amd64(
     for k, xreg in enumerate(saved_xmms):
         asm.emit('movaps', xreg, Amd64Memory(rbp, None, 1, -(gpr_bytes + 16 * (k + 1))))
 
-    if 0 <= target_addr <= 0xFFFFFFFF:
-        asm.emit('movl', target_addr, asm.EAX)
+    if pt_lbl is not None:
+        asm.emit('movq', rip(pt_lbl), asm.RAX)
+    elif 0 <= check.not_none(target_addr) <= 0xFFFFFFFF:
+        asm.emit('movl', check.not_none(target_addr), asm.EAX)
     else:
-        asm.emit('movq', target_addr, asm.RAX)
+        asm.emit('movq', check.not_none(target_addr), asm.RAX)
     asm.emit('callq', asm.RAX)
 
     for k, xreg in enumerate(saved_xmms):
@@ -239,17 +243,21 @@ def _assemble_amd64(
 
     asm.emit('leave')
     asm.emit('ret')
-    return bytes(asm.buffer.finish().data)
+    if pt_lbl is not None:
+        asm.align(8)
+        asm.bind(pt_lbl)
+    data = bytes(asm.buffer.finish().data)
+    return data, len(data)
 
 
 def _assemble_arm64(
-        target_addr: int,
+        target_addr: int | None,
         *,
         cc: int,
         n_gargs: int,
         n_fargs: int,
         has_fp_ret: bool,
-) -> bytes:
+) -> tuple[bytes, int]:
     from ..asm.arm64.assembler import Arm64Assembler  # noqa: PLC0415
     from ..asm.arm64.operands import Arm64MemOffset  # noqa: PLC0415
 
@@ -272,6 +280,7 @@ def _assemble_arm64(
     check.state(frame_sz <= 504, f'arm64 wrapper frame exceeds stp/ldp range: {frame_sz}')
 
     asm = Arm64Assembler()
+    pt_lbl = asm.label('pt') if target_addr is None else None
     x29 = asm.X29
     x30 = asm.X30
     sp = asm.SP
@@ -297,7 +306,10 @@ def _assemble_arm64(
     if i < len(saved_fprs):
         asm.str_(saved_fprs[i], Arm64MemOffset(x29, fp_off))
 
-    asm.mov_imm(asm.X16, target_addr)
+    if pt_lbl is not None:
+        asm.ldr(asm.X16, pt_lbl)
+    else:
+        asm.mov_imm(asm.X16, check.not_none(target_addr))
     asm.blr(asm.X16)
 
     fp_off = 16 + gpr_bytes
@@ -320,7 +332,11 @@ def _assemble_arm64(
 
     asm.ldp(x29, x30, asm.post(sp, frame_sz))
     asm.ret()
-    return bytes(asm.buffer.finish().data)
+    if pt_lbl is not None:
+        asm.align(8)
+        asm.bind(pt_lbl)
+    data = bytes(asm.buffer.finish().data)
+    return data, len(data)
 
 
 def assemble_preserve_wrapper(
@@ -335,9 +351,29 @@ def assemble_preserve_wrapper(
     """Assemble machine code for a `CC_PRESERVE_GPR` / `CC_PRESERVE_ALL` wrapper calling `target_addr`."""
 
     if arch == 'amd64':
-        return _assemble_amd64(target_addr, cc=cc, n_gargs=n_gargs, n_fargs=n_fargs, has_fp_ret=has_fp_ret)
+        return _assemble_amd64(target_addr, cc=cc, n_gargs=n_gargs, n_fargs=n_fargs, has_fp_ret=has_fp_ret)[0]
     if arch == 'arm64':
-        return _assemble_arm64(target_addr, cc=cc, n_gargs=n_gargs, n_fargs=n_fargs, has_fp_ret=has_fp_ret)
+        return _assemble_arm64(target_addr, cc=cc, n_gargs=n_gargs, n_fargs=n_fargs, has_fp_ret=has_fp_ret)[0]
+    raise ValueError(f'unsupported preserve wrapper arch: {arch!r}')
+
+
+def assemble_preserve_wrapper_relocatable(
+        *,
+        arch: str,
+        cc: int,
+        n_gargs: int,
+        n_fargs: int = 0,
+        has_fp_ret: bool = False,
+) -> tuple[bytes, int]:
+    """
+    Assemble a relocatable preserve wrapper reading its target pointer from an 8-byte patch table at `pt_offset`
+    via PC-relative addressing (`rip` on amd64, `ldr x16, #lit` on arm64 — zero runtime relocations).
+    """
+
+    if arch == 'amd64':
+        return _assemble_amd64(None, cc=cc, n_gargs=n_gargs, n_fargs=n_fargs, has_fp_ret=has_fp_ret)
+    if arch == 'arm64':
+        return _assemble_arm64(None, cc=cc, n_gargs=n_gargs, n_fargs=n_fargs, has_fp_ret=has_fp_ret)
     raise ValueError(f'unsupported preserve wrapper arch: {arch!r}')
 
 

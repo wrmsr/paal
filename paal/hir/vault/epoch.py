@@ -20,7 +20,7 @@ from ... import _rt
 from ...__about__ import __revision__ as _paal_revision
 from ...cpy.layout import object_layout
 from ...utils import dataclasses as dc
-from ..lowering.entries import layout as entry_layout
+from ..lowering.entrymeta import layout as entry_layout
 
 
 EpochMode: ta.TypeAlias = ta.Literal['fast', 'content']

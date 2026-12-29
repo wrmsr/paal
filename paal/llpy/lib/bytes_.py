@@ -1,6 +1,7 @@
 """Pure-Python MIR intrinsics for `str`, `bytes`, and `bytearray` indexing, slicing, and concatenation."""
+import typing as ta
+
 from ...cpy.layout import bytearray_layout
-from ..compiler import StubRegistry
 from ..layouts import LL
 from ..layouts import OBJ
 from ..layouts import PyBytes
@@ -31,6 +32,10 @@ from ..types import u8
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

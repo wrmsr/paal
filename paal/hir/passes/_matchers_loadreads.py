@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'forward_loads_reads' (fingerprint=e01293f71d712d0f)."""
+"""Prebuilt compiled matcher for 'forward_loads_reads' (fingerprint=db9a6de020a45114)."""
 import typing as ta
 
 from ..ir.ops import Contains as _T_Contains
@@ -31,8 +31,8 @@ from .loadrules import _rd_type_of as _h__rd_type_of
 
 
 MATCHER_NAME: str = 'forward_loads_reads'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'e01293f71d712d0f1b16494cc1989010f28e7122869081bec44af357952d03b2'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = 'db9a6de020a451149d2c85037e9615893346de493b24a5ec9920472e1a97734f'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_rd_load_field',

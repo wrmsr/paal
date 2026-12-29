@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'builtin_method_calls' (fingerprint=ad3fe27e82284530)."""
+"""Prebuilt compiled matcher for 'builtin_method_calls' (fingerprint=0393bf877da4172d)."""
 import typing as ta
 from array import array as _Q_array
 from builtins import bytearray as _Q_bytearray
@@ -25,6 +25,7 @@ from .methodrules import _m_int_bit_length as _h__m_int_bit_length
 from .methodrules import _m_int_from_bytes as _h__m_int_from_bytes
 from .methodrules import _m_list_append as _h__m_list_append
 from .methodrules import _m_list_extend as _h__m_list_extend
+from .methodrules import _m_object_getattribute as _h__m_object_getattribute
 from .methodrules import _m_object_init as _h__m_object_init
 from .methodrules import _m_set_add as _h__m_set_add
 from .methodrules import _m_set_difference as _h__m_set_difference
@@ -37,6 +38,7 @@ from .methodrules import _m_set_symmetric_difference as _h__m_set_symmetric_diff
 from .methodrules import _m_set_union as _h__m_set_union
 
 _C_object___init__ = _Q_object.__init__
+_C_object___getattribute__ = _Q_object.__getattribute__
 _C_list_append = _Q_list.append
 _C_list_extend = _Q_list.extend
 _C_bytearray_extend = _Q_bytearray.extend
@@ -70,11 +72,12 @@ _C_int_from_bytes = _Q_int.__dict__['from_bytes']
 
 
 MATCHER_NAME: str = 'builtin_method_calls'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'ad3fe27e822845307b8959f8fa46669c3add2efbd3e42d42de5332a4e1f5cd93'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '0393bf877da4172d9847ab9ce4ae012e9d13d97efc3bd22d659a3eb9929084c6'
 DISPATCH_BY: ta.Any = ('obj',)
 RULE_NAMES: tuple[str, ...] = (
     '_m_object_init',
+    '_m_object_getattribute',
     '_m_list_append',
     '_m_list_extend',
     '_m_bytearray_extend',
@@ -102,6 +105,13 @@ def _match_object___init__(ctx, op):
     _f0 = op.nargs
     if _f0 == 0:
         return _h__m_object_init(ctx, op)
+    return None
+
+
+def _match_object___getattribute__(ctx, op):
+    _f0 = op.nargs
+    if _f0 == 1:
+        return _h__m_object_getattribute(ctx, op)
     return None
 
 
@@ -296,6 +306,7 @@ def _match_int_from_bytes(ctx, op):
 
 DISPATCH: ta.Mapping[ta.Any, ta.Callable[..., ta.Any]] = frozendict({
     _C_object___init__: _match_object___init__,
+    _C_object___getattribute__: _match_object___getattribute__,
     _C_list_append: _match_list_append,
     _C_list_extend: _match_list_extend,
     _C_bytearray_extend: _match_bytearray_extend,

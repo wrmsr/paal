@@ -37,29 +37,14 @@ from ...targets import Target
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
 from ..lifting.errors import HirUnsupportedError
-from ..lifting.tracking import SplicedSites
-from ..lowering.entries import has_direct_entry
-from ..lowering.entries import stubs
-from ..lowering.framelessplan import register_unboxed_ret_shape
-from ..profiling.hints import InterpreterHints
-from ..profiling.hints import take as take_hints
-from ..profiling.kinds.callees import Callees
-from ..profiling.kinds.executions import Executions
-from ..profiling.kinds.operand_types import OperandTypes
-from ..profiling.kinds.receivers import Receivers
-from ..profiling.probes import the
-from ..profiling.profile import EmptyProfile
-from ..profiling.profile import Profile
-from ..profiling.reading import RecordedProfile
-from ..profiling.recording import Recording
+from ..lowering.entrymeta import has_direct_entry
 from ..profiling.store import ProfileStore
 from ..profiling.store import new_profile_store
 from ..profiling.store import recycle_profile_store
-from .compiling import CompileReport
-from .compiling import Inputs
-from .compiling import compile_code
-from .compiling import plan_sites
-from .compiling import warm_compiler
+from ..profiling.tags import PROBE_CALLEES
+from ..profiling.tags import PROBE_EXECUTIONS
+from ..profiling.tags import PROBE_OPERAND_TYPES
+from ..profiling.tags import PROBE_RECEIVERS
 from .storms import _REPROF_BITS
 from .storms import _REPROF_TAGS
 from .storms import COUNT_FOR
@@ -81,6 +66,51 @@ from .tiers import BY_KIND
 from .tiers import ENTRY
 from .tiers import TIERS
 from .tiers import Tier
+
+
+if ta.TYPE_CHECKING:
+    from ..profiling.profile import Profile
+    from ..profiling.recording import Recording
+    from .compiling import CompileReport
+
+
+_COMPILING_IMPORT_LOCK = threading.Lock()
+_COMPILING_IMPORTED = threading.Event()
+
+
+def ensure_compiling_imported(runtime: JitRuntime | None = None) -> None:
+    """
+    Import HIR compiler modules on the clean coordinator thread (`runtime.run_clean`) once before any `jit-worker`
+    or `jit-scratch` thread touches them, preventing module/type/global allocations from landing in scratch segments.
+    """
+
+    if _COMPILING_IMPORTED.is_set():
+        return
+    with _COMPILING_IMPORT_LOCK:
+        if _COMPILING_IMPORTED.is_set():
+            return
+
+        def _do_import() -> None:
+            from ..lifting import tracking as _tracking  # noqa: F401, PLC0415
+            from ..profiling import hints as _hints  # noqa: F401, PLC0415
+            from ..profiling import profile as _profile  # noqa: F401, PLC0415
+            from ..profiling import reading as _reading  # noqa: F401, PLC0415
+            from ..profiling import recording as _recording  # noqa: F401, PLC0415
+            from . import compiling as _compiling  # noqa: F401, PLC0415
+
+        if runtime is not None:
+            runtime.run_clean(_do_import)
+        else:
+            _do_import()
+        _COMPILING_IMPORTED.set()
+
+
+def compile_code(*args: ta.Any, **kwargs: ta.Any) -> ta.Any:
+    """Lazy forwarding entry point to `paal.hir.runtime.compiling.compile_code`."""
+
+    from .compiling import compile_code as _compile_code  # noqa: PLC0415
+
+    return _compile_code(*args, **kwargs)
 
 
 ##
@@ -156,7 +186,7 @@ class _CompilePrep:
 
     store: ProfileStore = dc.field() | dc.field_options(repr_fn='short')
     miss_store: ProfileStore | None = dc.field() | dc.field_options(repr_fn='short')
-    base_made: Inputs = dc.field() | dc.field_options(repr_fn='short')
+    base_made: ta.Any = dc.field() | dc.field_options(repr_fn='short')
     hinted: bool
     hints_snap: ta.Mapping[int, ta.Any] | None = dc.field() | dc.field_options(repr_fn='short')
     pre_snaps: dict[int, bytes] | None = dc.field() | dc.field_options(repr_fn='short')
@@ -175,7 +205,7 @@ class _ScratchCompileData:
     callee_managed_dict: dict[types.CodeType, ta.Sequence[int]]
     callee_splice_rev: dict[types.CodeType, int]
     waited_for: set[types.CodeType]
-    report: CompileReport | None
+    report: ta.Any
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -191,7 +221,7 @@ class _CleanCompileData:
     callee_managed_dict: ta.Mapping[types.CodeType, tuple[int, ...]]
     callee_splice_rev: ta.Mapping[types.CodeType, int]
     waited_for: tuple[types.CodeType, ...]
-    report: CompileReport | None
+    report: ta.Any
 
 
 class _ScratchCalleeState:
@@ -276,6 +306,8 @@ class _ScratchCalleeState:
             if c_rev:
                 self.callee_rev[callee] = c_rev
 
+            from ..profiling.reading import RecordedProfile  # noqa: PLC0415
+
             return RecordedProfile(
                 theirs,
                 resolve_code=runtime.resolve_code,
@@ -290,7 +322,9 @@ class _ScratchCalleeState:
 def _clone_clean_report(report: CompileReport | None) -> CompileReport | None:
     if report is None:
         return None
-    return CompileReport(
+    from .compiling import CompileReport as _CompileReport  # noqa: PLC0415
+
+    return _CompileReport(
         qualname=str(clone_clean(report.qualname)),
         tier=str(clone_clean(report.tier)),
         kind=str(clone_clean(report.kind)),
@@ -337,6 +371,13 @@ def _commit_compile_result(raw: tuple[str, ta.Any]) -> tuple[str, ta.Any]:
 
 
 def _build_recording(plan: Plan, tier: Tier, store: ProfileStore) -> Recording | None:
+    from ..profiling.kinds.callees import Callees  # noqa: PLC0415
+    from ..profiling.kinds.executions import Executions  # noqa: PLC0415
+    from ..profiling.kinds.operand_types import OperandTypes  # noqa: PLC0415
+    from ..profiling.kinds.receivers import Receivers  # noqa: PLC0415
+    from ..profiling.probes import the  # noqa: PLC0415
+    from ..profiling.recording import Recording  # noqa: PLC0415
+
     probes = () if plan.settled else tier.probes()
     only: dict[str, frozenset[int]] = {}
     if plan.counted:
@@ -531,6 +572,12 @@ class HirEngine:
 
         if _stopping():
             return None
+        ensure_compiling_imported(runtime)
+        from ..lifting.tracking import SplicedSites  # noqa: PLC0415
+        from ..profiling.profile import EmptyProfile  # noqa: PLC0415
+        from .compiling import Inputs  # noqa: PLC0415
+        from .compiling import warm_compiler  # noqa: PLC0415
+
         warm_compiler(
             direct_entries=self.direct_entries and tier.speculates,
             run_scratch=runtime.run_scratch,
@@ -557,6 +604,8 @@ class HirEngine:
             dicts = None
             if tier.hints and plan.hinted and not plan.settled:
                 # what the interpreter's own specialization says of the code, there before anything of ours ran
+                from ..profiling.hints import take as take_hints  # noqa: PLC0415
+
                 raw_hints = take_hints(code, allow_instrumented=runtime.compiles_under_monitoring(code))
                 if raw_hints:
                     hints_snap = raw_hints
@@ -583,7 +632,7 @@ class HirEngine:
         pre_snaps: dict[int, bytes] | None = None
         if tier.speculates and not plan.reprofile and not plan.settled:
             pre_snaps = {}
-            for kind_bit, pname in ((0, Receivers.name), (1, OperandTypes.name), (2, Callees.name)):
+            for kind_bit, pname in ((0, PROBE_RECEIVERS), (1, PROBE_OPERAND_TYPES), (2, PROBE_CALLEES)):
                 for off in store.offsets(pname):
                     raw = store.read_bytes(pname, off)
                     if raw is not None:
@@ -614,6 +663,8 @@ class HirEngine:
         # on the JIT thread (preventing CPython 3.15t cross-thread freelist contamination).
         callee_state = _ScratchCalleeState()
         if tier.speculates:
+            from ..profiling.reading import RecordedProfile  # noqa: PLC0415
+
             s_profile: Profile = RecordedProfile(prep.store, resolve_code=runtime.resolve_code)
             cur_made = dc.replace(
                 prep.base_made,
@@ -623,6 +674,8 @@ class HirEngine:
             )
 
         elif prep.hints_snap is not None:
+            from ..profiling.hints import InterpreterHints  # noqa: PLC0415
+
             s_profile = InterpreterHints(prep.hints_snap)
             cur_made = dc.replace(prep.base_made, profile=s_profile)
 
@@ -636,6 +689,8 @@ class HirEngine:
                 _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
                 _rt.set_thread_disabled(False)
             try:
+                from .compiling import plan_sites  # noqa: PLC0415
+
                 helpers = self._make_helpers(get_native_target())
                 while True:
                     if tier.speculates:
@@ -854,7 +909,7 @@ class HirEngine:
         # the count gains from here)
         counted_sites = md.get('counted_sites', ())
         md['counts_at_compile'] = (
-            {site: (prep.store.read(Executions.name, site) or (0,))[0] for site in counted_sites}
+            {site: (prep.store.read(PROBE_EXECUTIONS, site) or (0,))[0] for site in counted_sites}
             if counted_sites else EMPTY_DICT
         )
 
@@ -912,6 +967,9 @@ class HirEngine:
             attached_deopt_sites = attached['deopt_sites']
             md['deopt_sites_at_compile'] = dict(attached_deopt_sites) if attached_deopt_sites else EMPTY_DICT
             md['native_calls_at_compile'] = attached['native_calls']
+
+        from ..lowering.entries import stubs  # noqa: PLC0415
+        from ..lowering.framelessplan import register_unboxed_ret_shape  # noqa: PLC0415
 
         if self.direct_entries and tier.speculates and not again and not watched:
             if has_direct_entry(code):
@@ -1127,8 +1185,3 @@ class HirEngine:
             runtime.engine_failed(code, failure, keep_code=was is not None)
 
         runtime.run_clean(_commit_failure)
-
-
-# Pre-populate `dc.replace` field-name cache for `Inputs` on import (clean heap) so worker threads never allocate
-# `_FieldNames` NamedTuples into temporary compiler segments.
-dc.replace(Inputs())

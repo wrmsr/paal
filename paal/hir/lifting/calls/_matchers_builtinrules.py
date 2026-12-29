@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'builtin_plain_calls' (fingerprint=ce4d75eefd076e34)."""
+"""Prebuilt compiled matcher for 'builtin_plain_calls' (fingerprint=1996d8eb56a4e256)."""
 import typing as ta
 from _abc import get_cache_token as _C_get_cache_token
 from builtins import abs as _C_abs
@@ -39,6 +39,7 @@ from .builtinrules import _p_chr as _h__p_chr
 from .builtinrules import _p_empty_bytearray as _h__p_empty_bytearray
 from .builtinrules import _p_empty_container as _h__p_empty_container
 from .builtinrules import _p_getattr as _h__p_getattr
+from .builtinrules import _p_getattr_default as _h__p_getattr_default
 from .builtinrules import _p_identity_ctor as _h__p_identity_ctor
 from .builtinrules import _p_int_from_bytes as _h__p_int_from_bytes
 from .builtinrules import _p_isinstance as _h__p_isinstance
@@ -50,11 +51,13 @@ from .builtinrules import _p_math_sqrt as _h__p_math_sqrt
 from .builtinrules import _p_max2 as _h__p_max2
 from .builtinrules import _p_min2 as _h__p_min2
 from .builtinrules import _p_object_delattr as _h__p_object_delattr
+from .builtinrules import _p_object_getattribute as _h__p_object_getattribute
 from .builtinrules import _p_object_setattr as _h__p_object_setattr
 from .builtinrules import _p_ord as _h__p_ord
 from .builtinrules import _p_type as _h__p_type
 from .builtinrules import _p_weakref_new as _h__p_weakref_new
 
+_C_object___getattribute__ = _Q_object.__getattribute__
 _C_object___setattr__ = _Q_object.__setattr__
 _C_object___delattr__ = _Q_object.__delattr__
 _C_int_from_bytes = _Q_int.from_bytes
@@ -64,10 +67,11 @@ _C_int_from_bytes = _Q_int.from_bytes
 
 
 MATCHER_NAME: str = 'builtin_plain_calls'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'ce4d75eefd076e34d6ef109e90230750d3d28c7adb4667e83bc3c41ef6530526'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '1996d8eb56a4e25667994bd734259bf724593e0932e4595470ea6b8f79b54e2b'
 DISPATCH_BY: ta.Any = ('obj',)
 RULE_NAMES: tuple[str, ...] = (
+    '_p_object_getattribute',
     '_p_object_setattr',
     '_p_object_delattr',
     '_p_bool',
@@ -89,8 +93,16 @@ RULE_NAMES: tuple[str, ...] = (
     '_p_int_from_bytes',
     '_p_weakref_new',
     '_p_getattr',
+    '_p_getattr_default',
     '_p_abc_cache_token',
 )
+
+
+def _match_object___getattribute__(ctx, op):
+    _f0 = op.nargs
+    if _f0 == 2:
+        return _h__p_object_getattribute(ctx, op)
+    return None
 
 
 def _match_object___setattr__(ctx, op):
@@ -283,6 +295,8 @@ def _match_getattr(ctx, op):
     _f0 = op.nargs
     if _f0 == 2:
         return _h__p_getattr(ctx, op)
+    elif _f0 == 3:
+        return _h__p_getattr_default(ctx, op)
     return None
 
 
@@ -294,6 +308,7 @@ def _match_get_cache_token(ctx, op):
 
 
 DISPATCH: ta.Mapping[ta.Any, ta.Callable[..., ta.Any]] = frozendict({
+    _C_object___getattribute__: _match_object___getattribute__,
     _C_object___setattr__: _match_object___setattr__,
     _C_object___delattr__: _match_object___delattr__,
     _T_bool: _match_bool,

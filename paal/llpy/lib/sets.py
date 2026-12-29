@@ -1,5 +1,6 @@
 """Pure-Python MIR intrinsics for pure-key `set` and `frozenset` operations."""
-from ..compiler import StubRegistry
+import typing as ta
+
 from ..layouts import LL
 from ..layouts import PyLong
 from ..layouts import PyObj
@@ -66,6 +67,10 @@ GC_BITS_TRACKED: int = LL['gc_bits_tracked']
 @mir_inline
 def _new_anyset(src: ptr, frozen: bool_) -> ptr:
     return cpy.PyFrozenSet_New(src) if frozen else cpy.PySet_New(src)
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

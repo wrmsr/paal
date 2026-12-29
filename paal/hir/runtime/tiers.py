@@ -11,8 +11,10 @@ A tier is data: another one is another entry here, and the engine goes from one 
 import typing as ta
 
 from ...utils import dataclasses as dc
-from ..profiling.probes import Probe
-from ..profiling.probes import kinds
+
+
+if ta.TYPE_CHECKING:
+    from ..profiling.probes import Probe
 
 
 ##
@@ -38,6 +40,8 @@ class Tier:
     then: str | None
 
     def probes(self) -> tuple[Probe, ...]:
+        from ..profiling.probes import kinds  # noqa: PLC0415
+
         have = kinds()
         if self.records is None:
             return tuple(p for p in have.values() if p.always)

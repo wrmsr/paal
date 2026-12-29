@@ -1392,21 +1392,34 @@ can_cache_class_val(PyObject *descr, bool &is_immortal)
 }
 
 
-// Populate a per-site lock-free cache entry for Generic LOAD_ATTR:
+// Populate a per-site lock-free cache entry for LOAD_ATTR / 3-arg getattr / object.__getattribute__:
 //   ATTR_SLOT   : __slots__ member at fixed offset
 //   ATTR_INLINE : inline PyDictValues slot (+ optional immortal/deferred class default in out_w1/out_w2)
 //   ATTR_CLASS  : immortal/deferred non-descriptor class attribute (no_dict or unshadowed inline-managed-heap)
+//   ATTR_ABSENT : proven-absent attribute on strict PyObject_GenericGetAttr types (no_dict, inline_heap, or lazy dict)
 //   ATTR_DICT   : overflowed managed-dict attribute (not in tp's split keys, no data descriptor)
 uint64_t
-plan_attr_site(PyTypeObject *tp, PyObject *name, uint64_t *out_w1, uint64_t *out_w2)
-{
+plan_attr_site_ex(
+    PyTypeObject *tp,
+    PyObject *name,
+    unsigned flags,
+    uint64_t *out_w1,
+    uint64_t *out_w2
+) {
     *out_w1 = 0;
     *out_w2 = 0;
     if (!PyUnicode_CheckExact(name)) {
         return 0;
     }
+    if ((flags & PLAN_ATTR_REQUIRE_IMMORTAL_NAME) != 0 && !_Py_IsImmortal(name)) {
+        return 0;
+    }
     unsigned int ver = assign_type_version(tp);
-    if (ver == 0 || !is_generic_or_getattr_hook(tp)) {
+    if (ver == 0) {
+        return 0;
+    }
+    bool direct_generic = (flags & PLAN_ATTR_DIRECT_GENERIC) != 0;
+    if (!direct_generic && !is_generic_or_getattr_hook(tp)) {
         return 0;
     }
     PyObject *descr = _PyType_LookupRef(tp, name);
@@ -1456,11 +1469,11 @@ plan_attr_site(PyTypeObject *tp, PyObject *name, uint64_t *out_w1, uint64_t *out
             }
         }
     }
+    bool no_dict = (
+        (tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0 &&
+        tp->tp_dictoffset == 0
+    );
     if (cacheable_class) {
-        bool no_dict = (
-            (tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0 &&
-            tp->tp_dictoffset == 0
-        );
         if (no_dict) {
             if (type_version_matches(tp, ver)) {
                 *out_w1 = reinterpret_cast<uint64_t>(descr);
@@ -1489,6 +1502,42 @@ plan_attr_site(PyTypeObject *tp, PyObject *name, uint64_t *out_w1, uint64_t *out
             }
         }
     }
+    if (
+        (flags & PLAN_ATTR_ALLOW_ABSENT) != 0 &&
+        descr == nullptr &&
+        tp->tp_getattro == PyObject_GenericGetAttr
+    ) {
+        if (no_dict) {
+            if (type_version_matches(tp, ver)) {
+                return (static_cast<uint64_t>(ver) << 32) | ATTR_ABSENT;
+            }
+        } else if (inline_heap) {
+            uint32_t kver = split_keys_absent_version(tp, name);
+            Py_ssize_t valid_off = inline_valid_offset(tp);
+            if (
+                kver != 0 &&
+                valid_off > 0 &&
+                valid_off <= 0xfff &&
+                type_version_matches(tp, ver)
+            ) {
+                *out_w1 = 0;
+                *out_w2 = kver;
+                return (static_cast<uint64_t>(ver) << 32) |
+                    (static_cast<uint64_t>(valid_off) << 4) |
+                    ATTR_ABSENT;
+            }
+        } else if (
+            (tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0 &&
+            tp->tp_dictoffset > 0 &&
+            tp->tp_dictoffset <= 0xfff &&
+            type_version_matches(tp, ver)
+        ) {
+            return (static_cast<uint64_t>(ver) << 32) |
+                ATTR_ABSENT_LAZY_DICT_BIT |
+                (static_cast<uint64_t>(tp->tp_dictoffset) << 4) |
+                ATTR_ABSENT;
+        }
+    }
     if (inline_heap && no_data_descr) {
         Py_ssize_t valid_off = inline_valid_offset(tp);
         if (valid_off > 0 && valid_off <= 0xfff && type_version_matches(tp, ver)) {
@@ -1500,6 +1549,13 @@ plan_attr_site(PyTypeObject *tp, PyObject *name, uint64_t *out_w1, uint64_t *out
     }
     Py_XDECREF(descr);
     return 0;
+}
+
+
+uint64_t
+plan_attr_site(PyTypeObject *tp, PyObject *name, uint64_t *out_w1, uint64_t *out_w2)
+{
+    return plan_attr_site_ex(tp, name, 0, out_w1, out_w2);
 }
 
 

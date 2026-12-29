@@ -21,21 +21,16 @@ import threading
 import typing as ta
 import weakref
 
-from ...asm.arches import Arch
-from ...asm.bits import align_up
-from ...asm.linking import Amd64Linker
-from ...asm.linking import link_module
-from ...asm.modules import Module
-from ...asm.sections import SectionKind
 from ...config import CONFIG_ENV_VAR
 from ...config import DebugConfig
-from ...qbe import driver as _qbe_driver
-from ...qbe import il as _qbe_il
-from ...qbe import util as _qbe_util
-from ...qbe.asmemit import AsmOut
-from ...qbe.types import StackMapLoc
 from ...targets import CPU_CAP_ARM64_LSE
 from .artifact import Arm64RelocSpec
+
+
+if ta.TYPE_CHECKING:
+    from ...asm.modules import Module
+    from ...qbe import il as _qbe_il
+    from ...qbe.types import StackMapLoc
 
 
 ##
@@ -44,10 +39,15 @@ from .artifact import Arm64RelocSpec
 _PT_SYM = '__pt'
 _HDR = struct.Struct('<I')
 
-_ASM_ARCHES = frozendict({
-    'arm64': Arch.ARM64,
-    'amd64': Arch.AMD64,
-})
+
+def _asm_arch(arch: str) -> ta.Any:
+    from ...asm.arches import Arch  # noqa: PLC0415
+
+    if arch == 'arm64':
+        return Arch.ARM64
+    if arch == 'amd64':
+        return Arch.AMD64
+    raise ValueError(f'unsupported_arch:{arch}')
 
 
 def _make_qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
@@ -87,7 +87,7 @@ def _read_msg(f: ta.BinaryIO) -> object:
 _SmapTuple = tuple[tuple[int, tuple[tuple[int, int, int], ...]], ...]
 
 
-def _pack_stackmaps(smaps: ta.Mapping[int, tuple[StackMapLoc, ...]] | None) -> _SmapTuple:
+def _pack_stackmaps(smaps: ta.Mapping[int, tuple[ta.Any, ...]] | None) -> _SmapTuple:
     if not smaps:
         return ()
     return tuple((sid, tuple((loc.kind, loc.val, loc.cls) for loc in locs)) for sid, locs in smaps.items())
@@ -100,6 +100,11 @@ def _finish_reloc_module(
         arch: str,
         stackmaps: ta.Mapping[int, tuple[StackMapLoc, ...]] | None = None,
 ) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
+    from ...asm.bits import align_up  # noqa: PLC0415
+    from ...asm.linking import Amd64Linker  # noqa: PLC0415
+    from ...asm.linking import link_module  # noqa: PLC0415
+    from ...asm.sections import SectionKind  # noqa: PLC0415
+
     sections = {s.kind: s for s in mod.sections}
     text_sec = sections.get(SectionKind.TEXT)
     if text_sec is None:
@@ -149,13 +154,17 @@ def assemble_records_relocatable(
     `(text_bytes, pt_offset, arm64_reloc_tuples, stackmap_tuples)` without text rendering or reparsing.
     """
 
+    from ...qbe import driver as _qbe_driver  # noqa: PLC0415
+    from ...qbe import util as _qbe_util  # noqa: PLC0415
+    from ...qbe.asmemit import AsmOut  # noqa: PLC0415
+
     ctx = _qbe_util.Context()
     _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
     ctx.options['ssa_input'] = True
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
     ctx.options['trusted_ir'] = True
-    out = AsmOut(_ASM_ARCHES[arch])
+    out = AsmOut(_asm_arch(arch))
     _qbe_driver.Driver(ctx, None, asm=out).build(records, '<paal-cache>')
     mod = out.finish(ctx)
     return _finish_reloc_module(mod, fn_name, n_slots, arch, out.stackmaps.get(fn_name))
@@ -174,13 +183,17 @@ def assemble_il_text_relocatable(
     `(text_bytes, pt_offset, arm64_reloc_tuples, stackmap_tuples)`.
     """
 
+    from ...qbe import driver as _qbe_driver  # noqa: PLC0415
+    from ...qbe import util as _qbe_util  # noqa: PLC0415
+    from ...qbe.asmemit import AsmOut  # noqa: PLC0415
+
     ctx = _qbe_util.Context()
     _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
     ctx.options['ssa_input'] = True
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
     ctx.options['trusted_ir'] = True
-    out = AsmOut(_ASM_ARCHES[arch])
+    out = AsmOut(_asm_arch(arch))
     _qbe_driver.Driver(ctx, None, asm=out).parse(io.StringIO(il_text), '<paal-cache>')
     mod = out.finish(ctx)
     return _finish_reloc_module(mod, fn_name, n_slots, arch, out.stackmaps.get(fn_name))
@@ -268,6 +281,8 @@ class RelocWorkerClient:
         self.calls += 1
         text_bytes, pt_off, reloc_tuples = reply[1], reply[2], reply[3]
         if stackmaps_out is not None and len(reply) >= 5:
+            from ...qbe.types import StackMapLoc  # noqa: PLC0415
+
             for sid, locs in reply[4]:
                 stackmaps_out[sid] = tuple(StackMapLoc(k, v, c) for k, v, c in locs)
         return text_bytes, pt_off, tuple(Arm64RelocSpec(o, k, a) for o, k, a in reloc_tuples)

@@ -13,21 +13,21 @@ from ....utils import dataclasses as dc
 from ...ir.values import Value
 from ...lowering.assets import RuntimeAssets
 from ...lowering.mirstate import MirEmitter
-from ..emitting import ARRAY_DBL
-from ..emitting import ARRAY_INT
-from ..emitting import ARRAY_INT_B
-from ..emitting import ARRAY_INT_I
-from ..emitting import ARRAY_INT_Q
-from ..emitting import ARRAY_INT_U32
-from ..emitting import BIG_INT
-from ..emitting import IMPURE_TUPLE
-from ..emitting import NUMBER
-from ..emitting import SEVERAL
 from ..emitting import record_operand_seen
 from ..probes import Lookup
 from ..probes import Probe
 from ..probes import kind
 from ..probes import single_operands
+from ..tags import ARRAY_DBL
+from ..tags import ARRAY_INT
+from ..tags import ARRAY_INT_B
+from ..tags import ARRAY_INT_I
+from ..tags import ARRAY_INT_Q
+from ..tags import ARRAY_INT_U32
+from ..tags import BIG_INT
+from ..tags import IMPURE_TUPLE
+from ..tags import NUMBER
+from ..tags import SEVERAL
 
 
 ##

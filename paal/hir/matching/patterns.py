@@ -5,16 +5,20 @@ Patterns are pure immutable dataclasses with no fluent builder chains and no str
 Every capture is a typed `Var[T]` token; repeating the same `Var` token in a pattern constrains the matched
 values to be identical (`a is b`).
 """
+import sys
+import threading
 import typing as ta
 
 from ...utils import check
 from ...utils import dataclasses as dc
 from ...utils.abstract import Abstract
-from ..ir.ops import Dup
-from ..ir.ops import Op
-from ..ir.reps import Rep
-from ..ir.traits import OpTraits
-from ..ir.values import Value
+
+
+if ta.TYPE_CHECKING:
+    from ..ir.traits import OpTraits
+    from ..ir.values import Value
+
+    STRIP_DUP: Extractor[Value, Value]
 
 
 T = ta.TypeVar('T')
@@ -124,19 +128,53 @@ class Extractor(ta.Generic[InT, OutT]):
     identity_unless_type: type | None = None
 
 
+_DUP_CLS: type | None = None
+_STRIP_DUP_LOCK = threading.Lock()
+_STRIP_DUP_CACHE: Extractor[ta.Any, ta.Any] | None = None
+
+
+def _get_dup_cls() -> type:
+    global _DUP_CLS
+    cls = _DUP_CLS
+    if cls is None:
+        from ..ir.ops import Dup
+        _DUP_CLS = cls = Dup
+    return cls
+
+
 def _strip_dup_impl(v: Value) -> Value:
-    while type(v) is Dup:
-        v = v.args[0]
+    dup = _DUP_CLS
+    if dup is None:
+        dup = _get_dup_cls()
+    while type(v) is dup:
+        v = ta.cast(ta.Any, v).args[0]
     return v
 
 
-STRIP_DUP: Extractor[Value, Value] = Extractor(
-    name='strip_dup',
-    fn=_strip_dup_impl,
-    fallible=False,
-    pure=True,
-    identity_unless_type=Dup,
-)
+def _get_strip_dup() -> Extractor[Value, Value]:
+    global _STRIP_DUP_CACHE
+    ext = _STRIP_DUP_CACHE
+    if ext is None:
+        with _STRIP_DUP_LOCK:
+            ext = _STRIP_DUP_CACHE
+            if ext is None:
+                dup = _get_dup_cls()
+                ext = Extractor(
+                    name='strip_dup',
+                    fn=_strip_dup_impl,
+                    fallible=False,
+                    pure=True,
+                    identity_unless_type=dup,
+                )
+                _STRIP_DUP_CACHE = ext
+                globals()['STRIP_DUP'] = ext
+    return ext
+
+
+def __getattr__(name: str) -> ta.Any:
+    if name == 'STRIP_DUP':
+        return _get_strip_dup()
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -180,7 +218,7 @@ class ConstOf:
 class RepIs:
     """Annotation marker constraining `.rep is rep`."""
 
-    rep: Rep
+    rep: ta.Any
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -235,7 +273,7 @@ class AttrNotIn:
 class HasTrait:
     """Annotation marker constraining an IR `Op` to have all bits of `OpTraits` `trait`."""
 
-    trait: OpTraits
+    trait: ta.Any
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -375,7 +413,7 @@ class NotNonePat(Pat):
 class TraitPat(Pat):
     """Matches an IR `Op` whose `OpTraits` bitmask contains all bits of `trait`."""
 
-    trait: OpTraits
+    trait: ta.Any
     bind: Var[ta.Any] | None = None
 
 
@@ -412,17 +450,31 @@ class PredPat(Pat):
 # Constructors & coercion
 
 
-_WILDCARD_BASES: frozenset[type] = frozenset((object, Value, Op))
+_IR_PKG = (__package__ or 'paal.hir.matching').rpartition('.')[0] + '.ir'
+
+
+def _is_wildcard_base(cls: type) -> bool:
+    if cls is object:
+        return True
+    if (ops_mod := sys.modules.get(f'{_IR_PKG}.ops')) is not None and cls is ops_mod.Op:
+        return True
+    if (vals_mod := sys.modules.get(f'{_IR_PKG}.values')) is not None and cls is vals_mod.Value:
+        return True
+    return False
 
 
 def _is_leaf_type(cls: type) -> bool:
-    if cls in _WILDCARD_BASES:
+    if _is_wildcard_base(cls):
         return False
     return not cls.__subclasses__()
 
 
 def _literal_by_identity(v: ta.Any) -> bool:
-    return v is None or isinstance(v, (bool, type, Rep))
+    if v is None or isinstance(v, (bool, type)):
+        return True
+    if (reps_mod := sys.modules.get(f'{_IR_PKG}.reps')) is not None and isinstance(v, reps_mod.Rep):
+        return True
+    return False
 
 
 def _coerce_attr_pat(val: ta.Any) -> Pat:
@@ -447,13 +499,13 @@ def to_pat(obj: ta.Any) -> Pat:
         if obj.typ is None:
             return AnyPat(bind=obj)
         types = obj.typ if isinstance(obj.typ, tuple) else (obj.typ,)
-        if any(t in _WILDCARD_BASES for t in types):
+        if any(_is_wildcard_base(t) for t in types):
             return AnyPat(bind=obj)
         exact = all(_is_leaf_type(t) for t in types)
         return TypePat(types=types, exact=exact, bind=obj)
 
     if isinstance(obj, type):
-        if obj in _WILDCARD_BASES:
+        if _is_wildcard_base(obj):
             return AnyPat()
         return TypePat(types=(obj,), exact=_is_leaf_type(obj))
 
@@ -527,7 +579,7 @@ def extract_pat(
 def strip_dup(inner: ta.Any, *, bind_raw: Var[ta.Any] | None = None) -> ExtractPat:
     """Wrap `inner` so `Dup` chains are stripped before matching."""
 
-    return ExtractPat(extractor=STRIP_DUP, inner=to_pat(inner), bind_raw=bind_raw)
+    return ExtractPat(extractor=_get_strip_dup(), inner=to_pat(inner), bind_raw=bind_raw)
 
 
 def op_pat(

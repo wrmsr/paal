@@ -4,8 +4,9 @@ Pure-Python MIR intrinsics for constant-format `struct` operations (`pack`, `pac
 All `bytearray` paths are aggressively free-threaded (thread-unique fast path -> `mutex_trylock` -> cold
 `PyCriticalSection` fallback).
 """
+import typing as ta
+
 from ...cpy.layout import bytearray_layout
-from ..compiler import StubRegistry
 from ..layouts import LL
 from ..layouts import LONG
 from ..layouts import PyObj
@@ -37,6 +38,10 @@ from ..types import u64
 from ..types import unlikely
 from .ints import try_int64
 from .ints import try_uint64
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

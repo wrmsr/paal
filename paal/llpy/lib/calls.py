@@ -7,10 +7,9 @@ lookup, generator/coroutine stepping (`FOR_ITER` / `SEND`), and periodic eval-br
 """
 import ctypes as ct
 import opcode
-import sys
 import types
+import typing as ta
 
-from ..compiler import StubRegistry
 from ..layouts import ENTRY
 from ..layouts import LL
 from ..layouts import LONG
@@ -28,6 +27,9 @@ from ..layouts import PyObj
 from ..layouts import PyTuple
 from ..layouts import PyType
 from ..layouts import RtCodeState
+from ..rtconsts import ERR_NOT_ITER_ADDR
+from ..rtconsts import ERR_QUOTE_ADDR
+from ..rtconsts import STR_SEND_ADDR
 from ..types import NULL
 from ..types import ScalarInt
 from ..types import atomic_load_i32_relaxed
@@ -80,6 +82,7 @@ from ..types import u16
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
+from .attrs import ll_load_dict_at_offset
 from .attrs import ll_load_managed_dict
 from .builtins import ll_for_iter_map_filter
 from .runtime import ll_code_local_monitors_active
@@ -88,6 +91,10 @@ from .runtime import ll_tcs_pop_code
 from .runtime import ll_tcs_push_code
 from .typechecks import STR_CLASS_ADDR
 from .typechecks import ll_load_class
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##
@@ -99,14 +106,6 @@ EMPTY_STR_ADDR: int = id('')
 TYPE_ERROR_ADDR: int = id(TypeError)
 STOP_ITER_ADDR: int = id(StopIteration)
 LOAD_SPECIAL_OP: int = opcode.opmap['LOAD_SPECIAL']
-
-_STR_SEND = sys.intern('send')
-_ERR_QUOTE = "'"
-_ERR_NOT_ITER = "' object is not an iterator"
-
-STR_SEND_ADDR: int = id(_STR_SEND)
-ERR_QUOTE_ADDR: int = id(_ERR_QUOTE)
-ERR_NOT_ITER_ADDR: int = id(_ERR_NOT_ITER)
 
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 FUNC_TYPE_ADDR: int = OBJ.function_type_addr
@@ -266,7 +265,13 @@ ATTR_INLINE: int = LL['attr_inline']
 ATTR_SLOT: int = LL['attr_slot']
 ATTR_DICT: int = LL['attr_dict']
 ATTR_CLASS: int = LL['attr_class']
+ATTR_ABSENT: int = LL['attr_absent']
 ATTR_CLASS_IMMORTAL_BIT: int = ScalarInt(1 << 16)
+ATTR_ABSENT_LAZY_DICT_BIT: int = ScalarInt(1 << 16)
+PLAN_ATTR_ALLOW_ABSENT: int = LL['plan_attr_allow_absent']
+PLAN_ATTR_DIRECT_GENERIC: int = LL['plan_attr_direct_generic']
+PLAN_ATTR_REQUIRE_IMMORTAL_NAME: int = LL['plan_attr_require_immortal_name']
+UNICODE_TYPE_ADDR: int = OBJ.unicode_type_addr
 HEAPTYPE_CACHED_KEYS_OFF: int = OBJ.heaptype_cached_keys_offset
 MAX_BOUND_BYTES: int = LL['max_bound'] * 8
 MAX_BOUND_P1_BYTES: int = (LL['max_bound'] + 1) * 8
@@ -279,6 +284,7 @@ RT_FRAME_WANTS_INTERP_ADDR: int = LL['rt_frame_wants_interpreter_addr']
 RT_DIAG_ATTR_MISSES_ADDR: int = LL['rt_diag_attr_misses_addr']
 RT_COUNT_ATTR_MISS_ADDR: int = LL['rt_count_attr_miss_addr']
 RT_PLAN_ATTR_SITE_ADDR: int = LL['rt_plan_attr_site_addr']
+RT_PLAN_ATTR_SITE_EX_ADDR: int = LL['rt_plan_attr_site_ex_addr']
 
 PY_VECTORCALL_ARGUMENTS_OFFSET: int = ScalarInt(1 << 63)
 
@@ -927,6 +933,238 @@ def ll_getattr_site_frameless(owner: ptr, name: ptr, words: ptr, tid: u64) -> pt
         w2 = load_u64(slot, 16)
 
     return _attr_site_eval(owner, tp, name, ver, w0, w1, w2, tid, True)
+
+
+# cpy: none (PAAL write-once 8-slot x 4-word per-site `(ver, immortal_name)` cache insertion)
+@mir_inline
+def _obj_getattr_site_insert(words: ptr, name: ptr, nw0: u64, nw1: u64, nw2: u64) -> None:
+    if casb(words + 256, 0, 1):
+        fills: u32 = atomic_load_u32_relaxed(words, 260)
+        if fills < u32(32):
+            atomic_store_u32_relaxed(words, 260, fills + u32(1))
+        if nw0 != u64(0):
+            nver: u32 = u32(nw0 >> u64(32))
+            nh: u32 = nver ^ (nver >> u32(5)) ^ u32(u64(name) >> u64(4)) ^ u32(u64(name) >> u64(11))
+            i0: i64 = i64(nh & u32(7))
+            p: i64 = 0
+            while p < 4:
+                s: ptr = words + ((i0 + p) & 7) * 32
+                cur: u64 = atomic_load_u64_relaxed(s)
+                if cur == u64(0):
+                    store_ptr(s, 8, name)
+                    store_u64(s, 16, nw1)
+                    store_u64(s, 24, nw2)
+                    atomic_store_u64_release(s, nw0)
+                    break
+                if u32(cur >> u64(32)) == nver and load_ptr(s, 8) == name:
+                    break
+                p += 1
+        atomic_store_u8_release(words + 256, u8(0))
+
+
+# cpy: Objects/object.c:PyObject_GenericGetAttr
+@mir_fn
+def ll_object_getattribute_fast(owner: ptr, name: ptr, words: ptr, tid: u64) -> ptr:
+    """
+    Lock-free 8-slot x 4-word (`SiteWords(33)`) per-site cache for `object.__getattribute__(owner, name)` keyed by
+    `(tp_version_tag, immortal_name)`: returns owned `PyObject *` on hit, or `NULL` on miss (no Python run).
+    """
+
+    tp: ptr = PyObj(owner).ob_type
+    ver: u32 = PyType(tp).tp_version_tag
+    if likely(ver != u32(0)):
+        h: u32 = ver ^ (ver >> u32(5)) ^ u32(u64(name) >> u64(4)) ^ u32(u64(name) >> u64(11))
+        idx0: i64 = i64(h & u32(7))
+        p: i64 = 0
+        while p < 4:
+            slot: ptr = words + ((idx0 + p) & 7) * 32
+            w0: u64 = atomic_load_u64_acquire(slot)
+            if w0 == u64(0):
+                break
+            if u32(w0 >> u64(32)) == ver and load_ptr(slot, 8) == name:
+                return _attr_site_eval(
+                    owner,
+                    tp,
+                    name,
+                    ver,
+                    w0,
+                    load_u64(slot, 16),
+                    load_u64(slot, 24),
+                    tid,
+                    False,
+                )
+            p += 1
+
+    if unlikely(
+            atomic_load_u32_relaxed(words, 260) >= u32(32) or
+            PyObj(name).ob_type != ptr(UNICODE_TYPE_ADDR),
+    ):
+        return NULL
+
+    aux: ptr = stack_alloc(16)
+    nw0: u64 = call_ptr(
+        ptr(RT_PLAN_ATTR_SITE_EX_ADDR),
+        u64,
+        (ptr, tp),
+        (ptr, name),
+        (u32, u32(PLAN_ATTR_DIRECT_GENERIC | PLAN_ATTR_REQUIRE_IMMORTAL_NAME)),
+        (ptr, aux),
+        (ptr, aux + 8),
+    )
+    if unlikely(nw0 == u64(0)):
+        _obj_getattr_site_insert(words, name, u64(0), u64(0), u64(0))
+        return NULL
+
+    nw1: u64 = load_u64(aux, 0)
+    nw2: u64 = load_u64(aux, 8)
+    nver: u32 = u32(nw0 >> u64(32))
+    hit: ptr = _attr_site_eval(owner, tp, name, nver, nw0, nw1, nw2, tid, False)
+    if hit != NULL:
+        _obj_getattr_site_insert(words, name, nw0, nw1, nw2)
+        return hit
+
+    return NULL
+
+
+# cpy: none (PAAL write-once 8-slot x 3-word per-site attribute cache insertion with 4-way probing)
+@mir_inline
+def _attr_site_insert4(words: ptr, nw0: u64, nw1: u64, nw2: u64) -> None:
+    if casb(words + 192, 0, 1):
+        fills: u32 = atomic_load_u32_relaxed(words, 196)
+        if fills < u32(32):
+            atomic_store_u32_relaxed(words, 196, fills + u32(1))
+        if nw0 != u64(0):
+            nver: u32 = u32(nw0 >> u64(32))
+            i0: i64 = i64((nver ^ (nver >> u32(5))) & u32(7))
+            p: i64 = 0
+            while p < 4:
+                s: ptr = words + ((i0 + p) & 7) * 24
+                cur: u64 = atomic_load_u64_relaxed(s)
+                if cur == u64(0):
+                    store_u64(s, 8, nw1)
+                    store_u64(s, 16, nw2)
+                    atomic_store_u64_release(s, nw0)
+                    break
+                if u32(cur >> u64(32)) == nver:
+                    break
+                p += 1
+        atomic_store_u8_release(words + 192, u8(0))
+
+
+# cpy: Python/bltinmodule.c:builtin_getattr, Objects/object.c:PyObject_GetOptionalAttr
+@mir_inline
+def _getattr3_eval(
+        owner: ptr,
+        tp: ptr,
+        name: ptr,
+        default_obj: ptr,
+        ver: u32,
+        w0: u64,
+        w1: u64,
+        w2: u64,
+        tid: u64,
+) -> ptr:
+    kind: u32 = u32(w0 & u64(0xf))
+    if kind == u32(ATTR_ABSENT):
+        if (w0 & u64(ATTR_ABSENT_LAZY_DICT_BIT)) != u64(0):
+            dict_off: i64 = i64((w0 >> u64(4)) & u64(0xfff))
+            if atomic_load_ptr_acquire(owner + dict_off) == NULL:
+                incref(default_obj, tid)
+                return default_obj
+            return stub_call(ll_load_dict_at_offset, owner, dict_off, name, default_obj, tid)
+
+        valid_off_a: i64 = i64((w0 >> u64(4)) & u64(0xfff))
+        if valid_off_a == 0:
+            incref(default_obj, tid)
+            return default_obj
+
+        if likely(atomic_load_u8_relaxed(owner, valid_off_a) != u8(0)):
+            keys_a: ptr = load_ptr(tp, HEAPTYPE_CACHED_KEYS_OFF)
+            if likely(
+                keys_a != NULL and
+                PyDictKeys(keys_a).dk_version == u32(w2) and
+                atomic_load_u8_relaxed(owner, valid_off_a) != u8(0),
+            ):
+                incref(default_obj, tid)
+                return default_obj
+            return NULL
+
+        return stub_call(ll_load_managed_dict, owner, name, default_obj, tid)
+
+    return _attr_site_eval(owner, tp, name, ver, w0, w1, w2, tid, False)
+
+
+# cpy: Python/bltinmodule.c:builtin_getattr, Objects/object.c:PyObject_GetOptionalAttr
+@mir_fn
+def ll_getattr3_fast(owner: ptr, name: ptr, default_obj: ptr, words: ptr, tid: u64) -> ptr:
+    """
+    Lock-free 8-slot x 3-word (`SiteWords(25)`) per-site cache for 3-arg `getattr(owner, const_name, default)`
+    covering both present attributes (`ATTR_INLINE`/`ATTR_SLOT`/`ATTR_CLASS`/`ATTR_DICT`) and proven-absent
+    attributes (`ATTR_ABSENT`): returns owned `PyObject *` on hit, or `NULL` on miss (no Python run).
+    """
+
+    tp: ptr = PyObj(owner).ob_type
+    ver: u32 = PyType(tp).tp_version_tag
+    if likely(ver != u32(0)):
+        idx0: i64 = i64((ver ^ (ver >> u32(5))) & u32(7))
+        p: i64 = 0
+        while p < 4:
+            slot: ptr = words + ((idx0 + p) & 7) * 24
+            w0: u64 = atomic_load_u64_acquire(slot)
+            if w0 == u64(0):
+                break
+            if u32(w0 >> u64(32)) == ver:
+                return _getattr3_eval(
+                    owner,
+                    tp,
+                    name,
+                    default_obj,
+                    ver,
+                    w0,
+                    load_u64(slot, 8),
+                    load_u64(slot, 16),
+                    tid,
+                )
+            p += 1
+
+    if unlikely(atomic_load_u32_relaxed(words, 196) >= u32(32)):
+        return NULL
+
+    aux: ptr = stack_alloc(16)
+    nw0: u64 = call_ptr(
+        ptr(RT_PLAN_ATTR_SITE_EX_ADDR),
+        u64,
+        (ptr, tp),
+        (ptr, name),
+        (u32, u32(PLAN_ATTR_ALLOW_ABSENT)),
+        (ptr, aux),
+        (ptr, aux + 8),
+    )
+    if unlikely(nw0 == u64(0)):
+        _attr_site_insert4(words, u64(0), u64(0), u64(0))
+        return NULL
+
+    nw1: u64 = load_u64(aux, 0)
+    nw2: u64 = load_u64(aux, 8)
+    nver: u32 = u32(nw0 >> u64(32))
+    hit: ptr = _getattr3_eval(owner, tp, name, default_obj, nver, nw0, nw1, nw2, tid)
+    if hit != NULL or u32(nw0 & u64(0xf)) == u32(ATTR_ABSENT):
+        _attr_site_insert4(words, nw0, nw1, nw2)
+    return hit
+
+
+# cpy: Python/bltinmodule.c:builtin_getattr, Objects/object.c:PyObject_GetOptionalAttr
+@mir_fn
+def ll_getattr3_slow(owner: ptr, name: ptr, default_obj: ptr, tid: u64) -> ptr:
+    out: ptr = stack_alloc(8)
+    store_ptr(out, 0, NULL)
+    rc: i32 = cpy.PyObject_GetOptionalAttr(owner, name, out)
+    if likely(rc > i32(0)):
+        return load_ptr(out, 0)
+    if likely(rc == i32(0)):
+        incref(default_obj, tid)
+        return default_obj
+    return NULL
 
 
 # cpy: Objects/funcobject.c:_PyFunction_Vectorcall, Objects/codeobject.c:PyUnstable_Code_GetExtra
@@ -2527,6 +2765,9 @@ def register(reg: StubRegistry) -> None:
             ll_getattr,
             ll_getattr_site,
             ll_getattr_site_frameless,
+            ll_object_getattribute_fast,
+            ll_getattr3_fast,
+            ll_getattr3_slow,
             ll_resolve_frameless_call,
             ll_load_special,
             ll_for_iter,

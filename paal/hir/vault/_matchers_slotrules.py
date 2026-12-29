@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'resolve_patch_slot' (fingerprint=188576676f70bceb)."""
+"""Prebuilt compiled matcher for 'resolve_patch_slot' (fingerprint=202a0d962ed38788)."""
 import typing as ta
 
 from .artifact import BodyCellSlot as _T_BodyCellSlot
@@ -49,8 +49,8 @@ from .slotrules import _s_type_version as _h__s_type_version
 
 
 MATCHER_NAME: str = 'resolve_patch_slot'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '188576676f70bceb19b316f8a87ca052e65162aa2add9cf0a80e56fe706c621e'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '202a0d962ed387883d15a5dd827de06265d185be359c1cd046f5497f581d6e26'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_s_raw_u64',

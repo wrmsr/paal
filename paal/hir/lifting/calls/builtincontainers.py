@@ -24,10 +24,12 @@ from ...ir.ops import DeleteField
 from ...ir.ops import DictGet
 from ...ir.ops import DictLookupTuple2
 from ...ir.ops import DictPop
+from ...ir.ops import GetAttrDefault
 from ...ir.ops import GuardIs
 from ...ir.ops import Length
 from ...ir.ops import ListAppend
 from ...ir.ops import ListExtend
+from ...ir.ops import ObjectGetAttr
 from ...ir.ops import ResolveMethod
 from ...ir.ops import SetAdd
 from ...ir.ops import SetBinop
@@ -41,6 +43,7 @@ from ...ir.ops import VirtualBoundMethod
 from ...ir.ops import VirtualEmptyDict
 from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
+from ...ir.optraits import is_virtual_value
 from ...ir.reps import Rep
 from ...ir.values import Value
 from ...profiling.kinds.callees import Callee
@@ -1033,4 +1036,144 @@ class BuiltinContainerEmitters:
         if rel:
             effects.release(instr, rel)
         effects.ran_python(then)
+        return True
+
+    def object_getattribute(
+            self,
+            instr: DecodedInstr,
+            *,
+            is_method: bool,
+            guard_callee: tuple[Entry, object] | None = None,
+    ) -> bool:
+        """
+        `object.__getattribute__(owner, name)` (or `super().__getattribute__(name)` resolved to
+        `object.__getattribute__`): lock-free `(tp_version_tag, immortal_name)` per-site cache with cold
+        `PyObject_GenericGetAttr` fallback.
+        """
+
+        policy = self._policy
+        scopes = self._scopes
+        if policy.observed or scopes.inline is not None or not policy.can_call_out(instr):
+            return False
+
+        then = scopes.after(instr)
+
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
+        window_size = 3 if is_method else 4
+        if len(st.stack) < window_size:
+            return False
+
+        owner_e = st.stack[-2]
+        name_e = st.stack[-1]
+        if owner_e.local is not None or name_e.local is not None:
+            return False
+        if (
+            is_virtual_value(owner_e.value) and
+            not isinstance(owner_e.value, (VirtualTuple, VirtualEmptyDict))
+        ) or (
+            is_virtual_value(name_e.value) and
+            not isinstance(name_e.value, (VirtualTuple, VirtualEmptyDict))
+        ):
+            return False
+
+        if owner_e.value.rep is not Rep.REF or is_virtual_value(owner_e.value):
+            owner_e = st.stack[-2] = frames.as_object(owner_e)
+        if name_e.value.rep is not Rep.REF or is_virtual_value(name_e.value):
+            name_e = st.stack[-1] = frames.as_object(name_e)
+
+        state = frames.frame_state(instr)
+        if guard_callee is not None:
+            gc_e, gc_obj = guard_callee
+            graph.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=state))
+            graph.pin(gc_obj)
+
+        res = graph.emit(ObjectGetAttr(
+            args=[owner_e.value, name_e.value],
+            instr=instr,
+            window_size=window_size,
+            next_offset=then.resume_offset,
+            state=state,
+        ))
+        st.clear_types()
+        del st.stack[-window_size:]
+        st.stack.append(Entry(res, owned=True))
+
+        rel = [e.value for e in (owner_e, name_e) if e.owned and e.value.rep is Rep.REF]
+        if guard_callee is not None and guard_callee[0].owned:
+            rel.append(guard_callee[0].value)
+        if rel:
+            self._effects.release(instr, rel)
+        return True
+
+    def getattr_default(
+            self,
+            instr: DecodedInstr,
+            *,
+            guard_callee: tuple[Entry, object] | None = None,
+    ) -> bool:
+        """
+        3-arg `builtins.getattr(owner, const_name, default)`: lock-free per-site `tp_version_tag` cache covering
+        both present attributes and proven-absent attributes (`ATTR_ABSENT`), with cold `PyObject_GetOptionalAttr`
+        fallback.
+        """
+
+        policy = self._policy
+        scopes = self._scopes
+        if policy.observed or scopes.inline is not None or not policy.can_call_out(instr):
+            return False
+
+        then = scopes.after(instr)
+
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
+        if len(st.stack) < 5:
+            return False
+
+        owner_e, name_e, def_e = st.stack[-3], st.stack[-2], st.stack[-1]
+        if not (isinstance(name_e.value, Const) and type(name_e.value.obj) is str):
+            return False
+        if owner_e.local is not None or def_e.local is not None:
+            return False
+        if (
+            is_virtual_value(owner_e.value) and
+            not isinstance(owner_e.value, (VirtualTuple, VirtualEmptyDict))
+        ) or (
+            is_virtual_value(def_e.value) and
+            not isinstance(def_e.value, (VirtualTuple, VirtualEmptyDict))
+        ):
+            return False
+
+        if owner_e.value.rep is not Rep.REF or is_virtual_value(owner_e.value):
+            owner_e = st.stack[-3] = frames.as_object(owner_e)
+        if def_e.value.rep is not Rep.REF or is_virtual_value(def_e.value):
+            def_e = st.stack[-1] = frames.as_object(def_e)
+
+        attr = sys.intern(name_e.value.obj)
+        graph.pin(attr)
+        state = frames.frame_state(instr)
+        if guard_callee is not None:
+            gc_e, gc_obj = guard_callee
+            graph.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=state))
+            graph.pin(gc_obj)
+
+        res = graph.emit(GetAttrDefault(
+            args=[owner_e.value, def_e.value],
+            instr=instr,
+            attr=attr,
+            window_size=5,
+            next_offset=then.resume_offset,
+            state=state,
+        ))
+        st.clear_types()
+        del st.stack[-5:]
+        st.stack.append(Entry(res, owned=True))
+
+        rel = [e.value for e in (owner_e, def_e) if e.owned and e.value.rep is Rep.REF]
+        if guard_callee is not None and guard_callee[0].owned:
+            rel.append(guard_callee[0].value)
+        if rel:
+            self._effects.release(instr, rel)
         return True

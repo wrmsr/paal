@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_call_builtin_frameless' (fingerprint=d43a85b9a2e0c600)."""
+"""Prebuilt compiled matcher for 'lower_call_builtin_frameless' (fingerprint=3f6fe3a6fea67449)."""
 import typing as ta
 
 from .builtinlower import _fl_all_any as _h__fl_all_any
@@ -19,8 +19,8 @@ from .builtinlower import _fl_weakref_call as _h__fl_weakref_call
 
 
 MATCHER_NAME: str = 'lower_call_builtin_frameless'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'd43a85b9a2e0c60024c871d2ec41e271fc7d40b241bbb12993c3919478c4d6b1'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '3f6fe3a6fea67449139c4176cd7ba2a471074c37d8051a3726eb026b5951fe03'
 DISPATCH_BY: ta.Any = ('kind',)
 RULE_NAMES: tuple[str, ...] = (
     '_fl_object_init',

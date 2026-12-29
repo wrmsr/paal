@@ -61,6 +61,7 @@ class EngineOptions:
     use_reloc_worker: bool = False
     worker_preload_cache: bool = True
     preload_workers: int | None = None
+    lazy_compiler: bool | None = None
 
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)

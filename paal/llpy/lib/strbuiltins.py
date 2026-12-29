@@ -1,7 +1,8 @@
 """
 Pure-Python MIR intrinsics for `ord`, `str`/`bytes` methods (`strip`, `join`, `find`, `split`), and `int.to_bytes`.
 """
-from ..compiler import StubRegistry
+import typing as ta
+
 from ..layouts import ENTRY
 from ..layouts import LL
 from ..layouts import LONG
@@ -37,6 +38,10 @@ from ..types import u8
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

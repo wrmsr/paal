@@ -1,5 +1,6 @@
 """Shared pure-key constants, predicates, hashing, equality, and dict-index helpers for `paal.llpy.lib`."""
-from ..compiler import StubRegistry
+import typing as ta
+
 from ..layouts import LL
 from ..layouts import LONG
 from ..layouts import OBJ
@@ -56,6 +57,10 @@ from .runtime import is_identity_key
 from .runtime import is_plain_int_key
 from .runtime import is_pure_key_leaf
 from .runtime import ll_is_pure_key_tuple
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

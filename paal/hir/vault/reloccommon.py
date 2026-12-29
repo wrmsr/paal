@@ -304,25 +304,21 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
     if abc_addr:
         m[abc_addr] = RuntimeAddrSlot('abc_counter')
 
-    from ...llpy.lib.containers import ACCUMULATE_TYPE_ADDR  # noqa: PLC0415
-    from ...llpy.lib.containers import CHAIN_TYPE_ADDR  # noqa: PLC0415
-    from ...llpy.lib.containers import DEQUE_ITER_TYPE_ADDR  # noqa: PLC0415
-    from ...llpy.lib.containers import METHOD_WRAPPER_TYPE_ADDR  # noqa: PLC0415
-    from ...llpy.lib.containers import SRE_MATCH_TYPE_ADDR  # noqa: PLC0415
-    from ...llpy.lib.containers import ZIP_TYPE_ADDR  # noqa: PLC0415
-    from ...llpy.lib.typechecks import INST_NO_ADDR  # noqa: PLC0415
-    from ...llpy.lib.typechecks import INST_YES_ADDR  # noqa: PLC0415
-    from ...llpy.lib.typechecks import PLAIN_CLASS_CACHE_ADDR  # noqa: PLC0415
+    from ...llpy import rtconsts as _rtconsts  # noqa: PLC0415
 
-    m[ACCUMULATE_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:ACCUMULATE_TYPE_ADDR')
-    m[CHAIN_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:CHAIN_TYPE_ADDR')
-    m[DEQUE_ITER_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:DEQUE_ITER_TYPE_ADDR')
-    m[METHOD_WRAPPER_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:METHOD_WRAPPER_TYPE_ADDR')
-    m[SRE_MATCH_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:SRE_MATCH_TYPE_ADDR')
-    m[ZIP_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:ZIP_TYPE_ADDR')
-    m[PLAIN_CLASS_CACHE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:PLAIN_CLASS_CACHE_ADDR')
-    m[INST_YES_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:INST_YES_ADDR')
-    m[INST_NO_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:INST_NO_ADDR')
+    rtconsts_mod = _rtconsts.__name__
+    for cname in _rtconsts.RT_CONST_NAMES:
+        cval = getattr(_rtconsts, cname)
+        if type(cval) is int and cval:
+            slot_kind = f'mod_const:{rtconsts_mod}:{cname}'
+            m.setdefault(cval, RuntimeAddrSlot(slot_kind, tag_or=0))
+            if cval < 0:
+                m.setdefault(cval & 0xFFFF_FFFF_FFFF_FFFF, RuntimeAddrSlot(slot_kind, tag_or=0))
+            elif not cname.endswith('_HASH'):
+                m.setdefault(
+                    cval | _OBJ.stackref_tag_refcnt,
+                    RuntimeAddrSlot(slot_kind, tag_or=_OBJ.stackref_tag_refcnt),
+                )
 
     # object_layout() addresses (dataclass)
     obj_lay = object_layout()

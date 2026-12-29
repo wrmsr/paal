@@ -7,7 +7,6 @@ All pointer-bearing constants live exclusively in the table's leading `consts[]`
 `code[]` contain only indices and immediates so Vault artifacts can serialize them verbatim and rebuild `consts[]` on
 load.
 """
-import struct
 import typing as ta
 
 from ... import _rt
@@ -20,30 +19,25 @@ from ...qbe.types import LOC_UNDEF
 from ...qbe.types import StackMapLoc
 from ...utils import check
 from ...utils import dataclasses as dc
+from .deoptformat import DEOPT_MAGIC
+from .deoptformat import DEOPT_VERSION
+from .deoptformat import HEADER_STRUCT
+from .deoptformat import I16_STRUCT
+from .deoptformat import LOC_STRUCT
+from .deoptformat import SITE_STRUCT
+from .deoptformat import U16_STRUCT
+from .deoptformat import U32_STRUCT
+from .deoptformat import U64_STRUCT
+from .deoptformat import materialize_deopt_raw_words
 
 
 ##
 # Binary format constants (mirrored verbatim in paal/_rt/deopt_vm.cc)
 
 
-DEOPT_MAGIC: int = 0x5044564D  # "PDVM"
-DEOPT_VERSION: int = 2
-
-HEADER_STRUCT = struct.Struct('<10IQ')  # 48 bytes
-SITE_STRUCT = struct.Struct('<IIHH')  # 12 bytes
-LOC_STRUCT = struct.Struct('<I')  # 4 bytes: bits 0..1=cls, bits 2..4=kind, bits 5..31=signed 27-bit val
-U64_STRUCT = struct.Struct('<Q')
-U16_STRUCT = struct.Struct('<H')
-I16_STRUCT = struct.Struct('<h')
-U32_STRUCT = struct.Struct('<I')
-
 LOC_CONST_WIDE: int = 5
 _S27_MIN: int = -(1 << 26)
 _S27_MAX: int = (1 << 26) - 1
-
-check.state(HEADER_STRUCT.size == 48)
-check.state(SITE_STRUCT.size == 12)
-check.state(LOC_STRUCT.size == 4)
 
 VREF_NONE: int = 0xFFFF
 
@@ -1025,44 +1019,11 @@ class DeoptTableBuilder:
     ) -> _rt.RawWords:
         """Materialize a Vault `DeoptTableSpec` with freshly resolved `consts[]` into a live `_rt.RawWords`."""
 
-        n_consts = len(const_values)
-        sites_off = HEADER_STRUCT.size + n_consts * 8
-        locs_off = sites_off + n_sites * SITE_STRUCT.size
-        # Align `locs_off` to 8 bytes if `locs_bytes` carries trailing 8-byte-aligned `wide_consts[]`.
-        raw_locs_len = n_locs * LOC_STRUCT.size
-        has_wide = len(locs_bytes) > raw_locs_len
-        if has_wide:
-            locs_off = ((locs_off + 7) // 8) * 8
-            wide_off = locs_off + ((raw_locs_len + 7) // 8) * 8
-        else:
-            wide_off = 0
-        code_off = locs_off + len(locs_bytes)
-        total_bytes = ((code_off + len(code_bytes) + 7) // 8) * 8
-
-        rw = _rt.RawWords(total_bytes // 8)
-        hdr = HEADER_STRUCT.pack(
-            DEOPT_MAGIC,
-            DEOPT_VERSION,
-            n_consts,
+        return materialize_deopt_raw_words(
+            const_values,
             n_sites,
             n_locs,
-            len(code_bytes),
-            sites_off,
-            locs_off,
-            code_off,
-            wide_off,
-            0,
+            sites_bytes,
+            locs_bytes,
+            code_bytes,
         )
-        rw.write_bytes(0, hdr)
-        if n_consts:
-            cbuf = bytearray(n_consts * 8)
-            for i, v in enumerate(const_values):
-                U64_STRUCT.pack_into(cbuf, i * 8, v & 0xFFFFFFFFFFFFFFFF)
-            rw.write_bytes(HEADER_STRUCT.size, cbuf)
-        if sites_bytes:
-            rw.write_bytes(sites_off, sites_bytes)
-        if locs_bytes:
-            rw.write_bytes(locs_off, locs_bytes)
-        if code_bytes:
-            rw.write_bytes(code_off, code_bytes)
-        return rw

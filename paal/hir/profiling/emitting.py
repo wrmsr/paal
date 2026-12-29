@@ -21,37 +21,18 @@ from ..ir.reps import Rep
 from ..ir.values import Value
 from ..lowering.assets import RuntimeAssets
 from ..lowering.mirstate import MirEmitter
+from .tags import ARRAY_DBL
+from .tags import ARRAY_INT_SENTINELS
+from .tags import BIG_INT
+from .tags import IMPURE_TUPLE
+from .tags import NUMBER
+from .tags import SEVERAL
 
 
 ##
 
 
 _OBJ = object_layout()
-
-# a word's value for "more than one thing was seen": no address (bit 0), never 0
-SEVERAL = 1
-# a word's value for "only exact int and exact float were seen": no address (bit 0), never 0 or SEVERAL
-NUMBER = 3
-# a word's value for "only exact int was seen, and at least one value was >= 2**60 (3+ digits)": never 0/1/3
-BIG_INT = 5
-# a word's value for "only exact array.array with integer typecode ('i'/'q'/'l'/'I'/'B') was seen": never 0/1/3/5
-ARRAY_INT = 7
-# a word's value for "only exact array.array with double typecode ('d') was seen": never 0/1/3/5/7
-ARRAY_DBL = 9
-# a word's value for "only exact tuple was seen, and at least one tuple was not a pure hash/eq key": never 0/1/3/5/7/9
-IMPURE_TUPLE = 11
-# single-format integer array.array sentinels (degrade to ARRAY_INT if multiple integer typecodes are seen at one site)
-ARRAY_INT_I = 13
-ARRAY_INT_U32 = 15
-ARRAY_INT_Q = 17
-ARRAY_INT_B = 19
-ARRAY_INT_SENTINELS: tuple[int, ...] = (
-    ARRAY_INT,
-    ARRAY_INT_I,
-    ARRAY_INT_U32,
-    ARRAY_INT_Q,
-    ARRAY_INT_B,
-)
 _COMPACT_INT_LIMIT = 1 << 59
 
 _PURE_CONST_LEAVES: frozenset[type] = frozenset({

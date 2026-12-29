@@ -261,6 +261,8 @@ C_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
     'PyObject_IsInstance': (i32, (ptr, ptr)),
     'PyObject_IsSubclass': (i32, (ptr, ptr)),
     'PyObject_GetAttr': (ptr, (ptr, ptr)),
+    'PyObject_GenericGetAttr': (ptr, (ptr, ptr)),
+    'PyObject_GetOptionalAttr': (i32, (ptr, ptr, ptr)),
     '_Py_LoadAttr_StackRefSteal': (sr, (ptr, sr, ptr, ptr)),
     'PyObject_HasAttrWithError': (i32, (ptr, ptr)),
     'PyObject_GetItem': (ptr, (ptr, ptr)),

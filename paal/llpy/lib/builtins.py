@@ -7,9 +7,9 @@ Python callbacks (and 2-arg bound methods) through `fast_frameless_entry` with z
 import array
 import builtins
 import ctypes as ct
+import typing as ta
 
 from ...cpy.layout import bytearray_layout
-from ..compiler import StubRegistry
 from ..layouts import ENTRY
 from ..layouts import LL
 from ..layouts import LONG
@@ -32,6 +32,8 @@ from ..layouts import PyTupleIter
 from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
+from ..rtconsts import ERR_MAX_EMPTY_ADDR
+from ..rtconsts import ERR_MIN_EMPTY_ADDR
 from ..types import NULL
 from ..types import ScalarInt
 from ..types import atomic_load_ptr_acquire
@@ -71,6 +73,10 @@ from .runtime import ll_tcs_fl_exit
 from .runtime import ll_tcs_get
 from .strbuiltins import _unbox_compact_int
 from .strbuiltins import ord_fast_inline  # noqa: F401
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##
@@ -113,14 +119,6 @@ def _probe_map_filter_offsets() -> tuple[int, int, int, int]:
 
 MAP_ITERS_OFF, MAP_FUNC_OFF, FILTER_FUNC_OFF, FILTER_IT_OFF = _probe_map_filter_offsets()
 
-_PINNED_CSTRS: list[ct.Array[ct.c_char]] = []
-
-
-def _pin_cstr(s: bytes) -> int:
-    buf = ct.create_string_buffer(s)
-    _PINNED_CSTRS.append(buf)
-    return ct.addressof(buf)
-
 
 ##
 # Layout, type, and runtime constants
@@ -135,15 +133,6 @@ STOP_ITER_ADDR: int = id(StopIteration)
 BUILTIN_SUM_ADDR: int = id(builtins.sum)
 BUILTIN_NEXT_ADDR: int = id(builtins.next)
 LIST_SORT_ADDR: int = id(list.sort)
-_KW_KEY: tuple[str, ...] = ('key',)
-_KW_REV: tuple[str, ...] = ('reverse',)
-_KW_KEY_REV: tuple[str, ...] = ('key', 'reverse')
-KW_KEY_ADDR: int = id(_KW_KEY)
-KW_REV_ADDR: int = id(_KW_REV)
-KW_KEY_REV_ADDR: int = id(_KW_KEY_REV)
-ERR_MIN_EMPTY_ADDR: int = _pin_cstr(b'min() iterable argument is empty')
-ERR_MAX_EMPTY_ADDR: int = _pin_cstr(b'max() iterable argument is empty')
-ERR_LIST_MODIFIED_ADDR: int = _pin_cstr(b'list modified during sort')
 INT_TYPE_ADDR: int = LONG['int_type_addr']
 BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
 FLOAT_TYPE_ADDR: int = LL['float_type_addr']

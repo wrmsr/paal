@@ -462,7 +462,7 @@ def _super_owner(cls: type, code: types.CodeType, explicit_owner: type | None) -
 def plan_super_for_owner(cls: type, owner: type, name: str) -> SuperPlan | None:
     """Resolve method-form `super(owner, self).name` for exact receiver type `cls`."""
 
-    if issubclass(cls, type) or cls.__getattribute__ is not object.__getattribute__:
+    if issubclass(cls, type) or name == '__class__':
         return None
     mro = cls.__mro__
     if owner not in mro:
@@ -488,7 +488,7 @@ def plan_super(
     (CPython's LOAD_SUPER_ATTR_METHOD, with its lookup done now: paal.sites.attributes.plan_super_attrs' terms).
     """
 
-    if issubclass(cls, type) or cls.__getattribute__ is not object.__getattribute__:
+    if issubclass(cls, type):
         return None
     owner = _super_owner(cls, code, explicit_owner)
     if owner is None:
@@ -499,7 +499,7 @@ def plan_super(
 def plan_super_attr_for_owner(cls: type, owner: type, name: str) -> SuperAttrPlan | None:
     """Resolve non-method `super(owner, self).name` for exact receiver type `cls`."""
 
-    if issubclass(cls, type) or cls.__getattribute__ is not object.__getattribute__:
+    if issubclass(cls, type) or name == '__class__':
         return None
     mro = cls.__mro__
     if owner not in mro:
@@ -532,7 +532,7 @@ def plan_super_attr(
     resolves a `@property` (with Python `fget`) or plain non-descriptor class constant past `owner` in `cls.__mro__`.
     """
 
-    if issubclass(cls, type) or cls.__getattribute__ is not object.__getattribute__:
+    if issubclass(cls, type):
         return None
     owner = _super_owner(cls, code, explicit_owner)
     if owner is None:

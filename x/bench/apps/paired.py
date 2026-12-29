@@ -156,6 +156,7 @@ def run_worker(cfg: PairedConfig, *, arm_mode: ta.Literal['py', 'jit']) -> None:
                     adaptive_self=eng_opts.adaptive_self,
                     use_reloc_worker=eng_opts.use_reloc_worker,
                     worker_preload_cache=eng_opts.worker_preload_cache,
+                    lazy_compiler=eng_opts.lazy_compiler,
                 )
             paal.install(
                 threshold=eng_opts.threshold,
@@ -174,7 +175,14 @@ def run_worker(cfg: PairedConfig, *, arm_mode: ta.Literal['py', 'jit']) -> None:
             eng = _PAAL_RT._engine  # noqa: SLF001
             preload = getattr(eng, 'last_preload', None) if eng is not None else None
             if eng_opts.require_preload:
-                if not preload or not preload.get('compiler_loaded') or getattr(eng, 'self_enqueue', True):
+                preload_ok = bool(
+                    preload and (
+                        preload.get('vault_bootstrapped')
+                        if preload.get('compiler_deferred') else
+                        preload.get('compiler_loaded')
+                    ),
+                )
+                if not preload_ok or getattr(eng, 'self_enqueue', True):
                     raise RuntimeError(f'compiler preload requirement not met: preload={preload!r}')
 
         ts = wall()
@@ -324,6 +332,16 @@ def _worker_cli_args(cfg: PairedConfig, *, arm_mode: str) -> list[str]:
         cmd.append('--require-preload')
     if eng.adaptive_self:
         cmd.append('--adaptive-self')
+    if eng.use_reloc_worker:
+        cmd.append('--reloc-worker')
+    if not eng.worker_preload_cache:
+        cmd.append('--no-worker-preload')
+    if eng.preload_workers is not None:
+        cmd.extend(['--preload-workers', str(eng.preload_workers)])
+    if eng.lazy_compiler is True:
+        cmd.append('--lazy-compiler')
+    elif eng.lazy_compiler is False:
+        cmd.append('--no-lazy-compiler')
     return cmd
 
 
@@ -419,6 +437,7 @@ def build_arg_parser(parser: argparse.ArgumentParser | None = None) -> argparse.
     p.add_argument('--reloc-worker', action='store_true', default=False)
     p.add_argument('--no-worker-preload', action='store_true', default=False)
     p.add_argument('--preload-workers', type=int, default=None)
+    p.add_argument('--lazy-compiler', action=argparse.BooleanOptionalAction, default=None)
     p.add_argument('--worker-arm', choices=['py', 'jit'], default=None, help=argparse.SUPPRESS)
     return p
 
@@ -457,6 +476,7 @@ def config_from_args(args: argparse.Namespace) -> PairedConfig:
             use_reloc_worker=args.reloc_worker,
             worker_preload_cache=not args.no_worker_preload,
             preload_workers=args.preload_workers,
+            lazy_compiler=args.lazy_compiler,
         ),
     )
 

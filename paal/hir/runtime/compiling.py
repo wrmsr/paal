@@ -833,6 +833,7 @@ def _dispose_graph(graph: Graph) -> None:
 
 _WARM_LOCK = threading.Lock()
 _WARMED_BASE = False
+_WARMED_BACKEND = False
 _WARMED_LAYOUT = False
 _WARMED_STUBS = False
 
@@ -843,6 +844,7 @@ def warm_compiler(
         run_scratch: ta.Callable[..., ta.Any] | None = None,
         run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
         check_stop: ta.Callable[[], bool] | None = None,
+        include_backend: bool = True,
 ) -> None:
     """
     Eagerly load one-shot compiler modules and global tables (`qbe`, `asm`, `llpy`, `entries`) on the clean `paal-jit`
@@ -854,13 +856,17 @@ def warm_compiler(
 
     global _WARMED_STUBS
     installed = _rt.is_installed()
-    if _WARMED_BASE and (not installed or (_WARMED_LAYOUT and (not direct_entries or _WARMED_STUBS))):
+    if (
+        _WARMED_BASE and
+        (not include_backend or _WARMED_BACKEND) and
+        (not installed or (_WARMED_LAYOUT and (not direct_entries or _WARMED_STUBS)))
+    ):
         return
 
     with _WARM_LOCK:
-        if not _WARMED_BASE or (installed and not _WARMED_LAYOUT):
+        if not _WARMED_BASE or (include_backend and not _WARMED_BACKEND) or (installed and not _WARMED_LAYOUT):
             def _warm_imports_and_layouts() -> None:
-                global _WARMED_BASE, _WARMED_LAYOUT
+                global _WARMED_BASE, _WARMED_BACKEND, _WARMED_LAYOUT
                 if not _WARMED_BASE:
                     import codecs  # noqa: PLC0415
                     import tokenize as _tokenize  # noqa: F401, PLC0415
@@ -870,7 +876,6 @@ def warm_compiler(
                     from ...cpy.layout import bytearray_layout as _bytearray_layout  # noqa: PLC0415
                     from ...cpy.layout import lru_cache_layout as _lru_cache_layout  # noqa: PLC0415
                     from ...cpy.layout import object_layout as _object_layout  # noqa: PLC0415
-                    from ...llpy.preserve import warm_preserve as _warm_preserve  # noqa: PLC0415
                     from ...llpy.stubs import ensure_loaded as _ensure_ll_loaded  # noqa: PLC0415
                     from ...mir.asan import asan_addrs as _asan_addrs  # noqa: PLC0415
                     from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
@@ -913,9 +918,14 @@ def warm_compiler(
                     from ..passes.refcounts import default_quiet_effect_matcher as _default_quiet_effect_matcher  # noqa: E501, PLC0415
 
                     arch = get_native_target().arch
-                    if arch in ('amd64', 'arm64'):
-                        _ensure_backend_loaded(arch)
-                    _warm_preserve(arch)
+                    if include_backend and not _WARMED_BACKEND:
+                        from ...llpy.preserve import warm_preserve as _warm_preserve  # noqa: PLC0415
+
+                        if arch in ('amd64', 'arm64'):
+                            _ensure_backend_loaded(arch)
+                        _warm_preserve(arch)
+                        _WARMED_BACKEND = True
+                    dc.replace(Inputs())
                     _object_layout()
                     _array_layout()
                     _bytearray_layout()
@@ -956,6 +966,15 @@ def warm_compiler(
                     for _fmt in ('<I', '<II', '<d', '<q', '<Q', '<BBI'):
                         struct.calcsize(_fmt)
                     _WARMED_BASE = True
+                if include_backend and not _WARMED_BACKEND:
+                    from ...llpy.preserve import warm_preserve as _warm_preserve  # noqa: PLC0415
+                    from ...mir.backend import _ensure_backend_loaded as _ensure_be  # noqa: PLC0415
+
+                    arch = get_native_target().arch
+                    if arch in ('amd64', 'arm64'):
+                        _ensure_be(arch)
+                    _warm_preserve(arch)
+                    _WARMED_BACKEND = True
                 if installed and not _WARMED_LAYOUT:
                     from ..lowering.entries import layout as _entry_layout  # noqa: PLC0415
 

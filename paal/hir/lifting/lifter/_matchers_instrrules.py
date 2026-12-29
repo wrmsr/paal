@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lifter_instr' (fingerprint=22d663dc6c0615f8)."""
+"""Prebuilt compiled matcher for 'lifter_instr' (fingerprint=0be6b87ac92daf67)."""
 import typing as ta
 
 from .instrrules import _r_binary_op as _h__r_binary_op
@@ -71,8 +71,8 @@ from .instrrules import _r_unpack_sequence as _h__r_unpack_sequence
 
 
 MATCHER_NAME: str = 'lifter_instr'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '22d663dc6c0615f8457439db37c57031e52316a0a973a1aac77f273118fb82e7'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '0be6b87ac92daf6708eb2903ca929fb9036acdc70fcec6c2917e603a8ac7bc10'
 DISPATCH_BY: ta.Any = ('opinfo', 'name')
 RULE_NAMES: tuple[str, ...] = (
     '_r_load_fast_borrow',

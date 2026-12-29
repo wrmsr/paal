@@ -57,6 +57,7 @@ def is_dispatchable_callable(fn: object, *, kw: bool = False) -> bool:
     return (
         tp is types.BuiltinFunctionType or
         tp is types.MethodDescriptorType or
+        tp is types.WrapperDescriptorType or
         id(tp) == CMETHOD_TYPE_ADDR
     )
 

@@ -1,9 +1,9 @@
 """Pure-Python MIR intrinsics for `array.array`, `memoryview`, and loop-invariant array buffer caching."""
 import array
 import ctypes as ct
+import typing as ta
 
 from ...cpy.layout import array_layout
-from ..compiler import StubRegistry
 from ..layouts import LL
 from ..layouts import OBJ
 from ..layouts import PyBuffer
@@ -56,6 +56,10 @@ from ..types import u16
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

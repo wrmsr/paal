@@ -29,6 +29,11 @@ _rb = RuleBuilder[BuiltinOpEmitters, bool](
 )
 
 
+@_rb.on_key(object.__getattribute__, attrs={'nargs': 2}, group='object')
+def _p_object_getattribute(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.object_getattribute(site.instr, is_method=False)
+
+
 @_rb.on_key(object.__setattr__, attrs={'nargs': 3}, group='object')
 def _p_object_setattr(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.containers.object_setattr(site.instr)
@@ -132,6 +137,11 @@ def _p_weakref_new(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
 @_rb.on_key(builtins.getattr, attrs={'nargs': 2}, group='object')
 def _p_getattr(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.containers.getattr_method(site.instr)
+
+
+@_rb.on_key(builtins.getattr, attrs={'nargs': 3}, group='object')
+def _p_getattr_default(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.getattr_default(site.instr)
 
 
 @_rb.on_key(abc.get_cache_token, attrs={'nargs': 0}, group='abc')

@@ -1,6 +1,7 @@
 """Pure-Python MIR intrinsics for pure-key `dict` operations, 2-tuple lookups, and `@functools.cache` hits."""
+import typing as ta
+
 from ...cpy.layout import lru_cache_layout
-from ..compiler import StubRegistry
 from ..layouts import OBJ
 from ..layouts import PyBytes
 from ..layouts import PyDict
@@ -106,6 +107,10 @@ from .mappingcommon import pure_key_equal
 from .mappingcommon import pure_key_equal_k
 from .mappingcommon import pure_key_hash_any
 from .mappingcommon import str_hash_fast
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

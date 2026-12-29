@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'vault_analyze_op' (fingerprint=a41dc6818c77c216)."""
+"""Prebuilt compiled matcher for 'vault_analyze_op' (fingerprint=775d08a35f8e02bb)."""
 import typing as ta
 
 from ..ir.ops import AbcToken as _T_AbcToken
@@ -24,6 +24,7 @@ from ..ir.ops import Const as _T_Const
 from ..ir.ops import ConstFloat as _T_ConstFloat
 from ..ir.ops import ConstInt as _T_ConstInt
 from ..ir.ops import DeleteField as _T_DeleteField
+from ..ir.ops import GetAttrDefault as _T_GetAttrDefault
 from ..ir.ops import GuardCFunction as _T_GuardCFunction
 from ..ir.ops import GuardCell as _T_GuardCell
 from ..ir.ops import GuardClassVersion as _T_GuardClassVersion
@@ -69,6 +70,7 @@ from .analyzerules import _an_const as _h__an_const
 from .analyzerules import _an_const_float as _h__an_const_float
 from .analyzerules import _an_const_int as _h__an_const_int
 from .analyzerules import _an_delete_field as _h__an_delete_field
+from .analyzerules import _an_getattr_default as _h__an_getattr_default
 from .analyzerules import _an_guard_cell as _h__an_guard_cell
 from .analyzerules import _an_guard_cfunction as _h__an_guard_cfunction
 from .analyzerules import _an_guard_class_version as _h__an_guard_class_version
@@ -102,8 +104,8 @@ from .analyzerules import _an_virtual_record as _h__an_virtual_record
 
 
 MATCHER_NAME: str = 'vault_analyze_op'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'a41dc6818c77c216c4a00567b3df7298cf1c4f8a27b598b11425796b3c5ebad7'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '775d08a35f8e02bbd482d9fa6553e29b6a6fb53a519a167e246418e644dcf30d'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_an_const_int',
@@ -118,6 +120,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_an_guard_unshadowed',
     '_an_guard_no_dict',
     '_an_load_field',
+    '_an_getattr_default',
     '_an_load_tuple_item',
     '_an_load_member',
     '_an_store_member',
@@ -165,6 +168,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_GuardUnshadowed: _h__an_guard_unshadowed,
     _T_GuardNoDict: _h__an_guard_no_dict,
     _T_LoadField: _h__an_load_field,
+    _T_GetAttrDefault: _h__an_getattr_default,
     _T_LoadTupleItem: _h__an_load_tuple_item,
     _T_LoadMember: _h__an_load_member,
     _T_StoreMember: _h__an_store_member,

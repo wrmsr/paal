@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=7438b07bfa4b97cf)."""
+"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=2897ebd930e0389c)."""
 import typing as ta
 
 from ..ir.ops import ArrayAppendInt as _T_ArrayAppendInt
@@ -71,8 +71,8 @@ _E_Rep_INT = _Q_Rep.INT
 
 
 MATCHER_NAME: str = 'analyze_int_ranges'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '7438b07bfa4b97cf9d6822cfb346ffed05dd628fa408d69c81505cce1af97cb4'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '2897ebd930e0389c91bf2bae8de54c7455a8350dba2aec0d1cc47f0816366cfa'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_range_const_int',

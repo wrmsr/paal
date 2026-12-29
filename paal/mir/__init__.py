@@ -1,4 +1,7 @@
 # flake8: noqa: E402
+import importlib
+import typing as ta
+
 from ..utils import dataclasses as _dc
 
 
@@ -12,24 +15,41 @@ _dc.init_package(
 ##
 
 
-from .backend import (
-    assemble,
-    qbe_to_asm,
-    qbe_to_code,
-    records_to_asm,
-    records_to_code,
-)
+if ta.TYPE_CHECKING:
+    from .backend import assemble
+    from .backend import qbe_to_asm
+    from .backend import qbe_to_code
+    from .backend import records_to_asm
+    from .backend import records_to_code
+    from .builder import FunctionBuilder
+    from .nodes import Function
+    from .nodes import Ty
+    from .render import render_function
+    from .render import render_records
 
-from .builder import (
-    FunctionBuilder,
-)
 
-from .nodes import (
-    Function,
-    Ty,
-)
+_LAZY_EXPORTS: ta.Mapping[str, str] = frozendict({
+    'assemble': '.backend',
+    'qbe_to_asm': '.backend',
+    'qbe_to_code': '.backend',
+    'records_to_asm': '.backend',
+    'records_to_code': '.backend',
+    'FunctionBuilder': '.builder',
+    'Function': '.nodes',
+    'Ty': '.nodes',
+    'render_function': '.render',
+    'render_records': '.render',
+})
 
-from .render import (
-    render_function,
-    render_records,
-)
+def __getattr__(name: str) -> ta.Any:
+    rel = _LAZY_EXPORTS.get(name)
+    if rel is None:
+        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+    mod = importlib.import_module(rel, __name__)
+    val = getattr(mod, name)
+    globals()[name] = val
+    return val
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY_EXPORTS))

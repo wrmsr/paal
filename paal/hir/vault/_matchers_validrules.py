@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'validate_vault_record' (fingerprint=62b2e292d06bf12f)."""
+"""Prebuilt compiled matcher for 'validate_vault_record' (fingerprint=b2f274229ae63d1e)."""
 import typing as ta
 
 from .validation import CTargetCheck as _T_CTargetCheck
@@ -49,8 +49,8 @@ from .validrules import _v_value_equal as _h__v_value_equal
 
 
 MATCHER_NAME: str = 'validate_vault_record'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '62b2e292d06bf12f0f14cc5234e776187757ddd8d82f2dc6a70b799930f53446'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = 'b2f274229ae63d1e8176e56da9e87a3d799614bd3787356936d8804090052d6a'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_runtime_setup',

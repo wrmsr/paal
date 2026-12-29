@@ -602,6 +602,56 @@ class LoadField(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
+class ObjectGetAttr(Op):
+    """
+    `object.__getattribute__(args[0], args[1])` (including `super().__getattribute__(name)` when resolved to
+    `object.__getattribute__`): lock-free per-site `(tp_version_tag, immortal_name)` 8-way cache for generic
+    instance/slot/class/dict lookups, with a cold `PyObject_GenericGetAttr` fallback that stays in native code
+    unless Python ran and exposed `frame_obj`, tripped `eval_breaker`, or invalidated deps.
+    """
+
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    window_size: int
+    next_offset: int
+    observed: bool = False
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+    MEETS = True
+
+    def attrs(self) -> str:
+        return f'@{self.instr.offset} w={self.window_size}' + (' observed' if self.observed else '')
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class GetAttrDefault(Op):
+    """
+    3-arg `builtins.getattr(args[0], attr, args[1])` with compile-time constant string `attr`: lock-free per-site
+    8-way `tp_version_tag` cache covering both present attributes (`ATTR_INLINE`/`ATTR_SLOT`/`ATTR_CLASS`/`ATTR_DICT`)
+    and proven-absent attributes (`ATTR_ABSENT` on strict `PyObject_GenericGetAttr` types), with a cold
+    `PyObject_GetOptionalAttr` fallback that stays in native code unless Python ran and exposed `frame_obj`,
+    tripped `eval_breaker`, or invalidated deps.
+    """
+
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    attr: str
+    window_size: int
+    next_offset: int
+    observed: bool = False
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+    MEETS = True
+
+    def attrs(self) -> str:
+        return f'{self.attr!r} @{self.instr.offset} w={self.window_size}' + (' observed' if self.observed else '')
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
 class LoadTupleItem(Op):
     """
     A new reference to item `index` of args[0], an instance of a guarded tuple subclass (a NamedTuple's field, read

@@ -18,7 +18,7 @@ from ..lifting.plans import plan_special_method
 from ..lifting.plans import plan_super_attr_for_owner
 from ..lifting.plans import plan_super_for_owner
 from ..lifting.plans import uses_object_class
-from ..lowering.entries import layout as entry_layout
+from ..lowering.entrymeta import layout as entry_layout
 from ..matching import CompiledMatcher
 from ..matching import RuleBuilder
 from ..matching import RuleSet

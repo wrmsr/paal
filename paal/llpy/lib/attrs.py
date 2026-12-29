@@ -1,8 +1,7 @@
 """Pure-Python MIR intrinsics for managed instance dicts, planned `STORE_ATTR`, and `ll_resolve_method`."""
-import ctypes as ct
+import typing as ta
 
 from ...symbols import cpython_symbol_addr
-from ..compiler import StubRegistry
 from ..layouts import ENTRY
 from ..layouts import LL
 from ..layouts import OBJ
@@ -13,6 +12,7 @@ from ..layouts import PyDictValues
 from ..layouts import PyObj
 from ..layouts import PyType
 from ..layouts import PyUnicode
+from ..rtconsts import ABSENT_KEY_CACHE_ADDR
 from ..types import NULL
 from ..types import ScalarInt
 from ..types import atomic_load_ptr_acquire
@@ -76,6 +76,10 @@ from .mappingcommon import str_hash_fast
 from .runtime import ll_sr_as_object_steal
 
 
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
+
+
 ##
 # Layout constants & absent-key seqlock cache
 
@@ -89,11 +93,6 @@ GENERIC_GETATTR_ADDR: int = cpython_symbol_addr('PyObject_GenericGetAttr')
 GC_BITS_DEFERRED: int = OBJ.gc_bits_deferred
 METHOD_DESCR_TYPE_ADDR: int = OBJ.method_descr_type_addr
 TSTATE_TID_OFF: int = ENTRY['tstate_tid_offset']
-
-# 1024-entry cache-line-aligned (64-byte) seqlock cache for `ll_resolve_method`:
-# layout per entry (8 x u64): [seq, wlock_u8, keys, name, (keys_ver<<32)|tp_ver, tp, fn, pad]
-_ABSENT_KEY_CACHE = (ct.c_uint64 * (1024 * 8))()
-ABSENT_KEY_CACHE_ADDR: int = ct.addressof(_ABSENT_KEY_CACHE)
 ABSENT_KEY_HASH_MULT: int = ScalarInt(0x9E3779B97F4A7C15)
 
 
@@ -151,6 +150,51 @@ def ll_load_managed_dict(owner: ptr, name: ptr, fallback: ptr, tid: u64) -> ptr:
 
     if unlikely(dict_obj == NULL or PyObj(dict_obj).ob_type != DICT_TYPE_ADDR):
         if not owned and dict_obj != NULL:
+            decref(dict_obj, tid)
+        return NULL
+
+    vbuf: ptr = stack_alloc(8)
+    rc: i32 = dict_probe_dispatch(KEY_STR, dict_obj, name, str_hash_fast(name), 1, vbuf, tid)
+    if not owned:
+        decref(dict_obj, tid)
+    if rc == 1:
+        return load_ptr(vbuf)
+
+    if rc == 0:
+        if fallback != NULL:
+            incref(fallback, tid)
+            return fallback
+
+        return ptr(1)
+
+    return NULL
+
+
+# cpy: Objects/object.c:_PyObject_GenericGetAttrWithDict
+@mir_fn
+def ll_load_dict_at_offset(owner: ptr, off: i64, name: ptr, fallback: ptr, tid: u64) -> ptr:
+    """
+    Lock-free `tp_dictoffset > 0` instance-dict lookup (e.g. `PyFunctionObject.func_dict`, `PyModuleObject.md_dict`).
+    Returns a fresh strong ref on hit, `incref(fallback)` on definite miss / NULL dict (or `ptr(1)` when
+    `fallback == NULL`), or `NULL` on contention / non-exact-dict bailout.
+    """
+
+    slot: ptr = owner + off
+    dict_obj: ptr = atomic_load_ptr_acquire(slot)
+    if dict_obj == NULL:
+        if fallback != NULL:
+            incref(fallback, tid)
+            return fallback
+        return ptr(1)
+
+    owned: bool_ = PyObj(owner).ob_tid == tid and is_unique_unlocked(owner, tid)
+    if not owned:
+        dict_obj = sr_try_new_compare_strong(slot, dict_obj, tid)
+        if unlikely(dict_obj == NULL):
+            return NULL
+
+    if unlikely(PyObj(dict_obj).ob_type != DICT_TYPE_ADDR):
+        if not owned:
             decref(dict_obj, tid)
         return NULL
 
@@ -838,6 +882,7 @@ def ll_load_method_cached(tstate: ptr, owner_sr: sr, name: ptr, self_out: ptr) -
 
 def register(reg: StubRegistry) -> None:
     reg.register('ll_load_managed_dict', ll_load_managed_dict)
+    reg.register('ll_load_dict_at_offset', ll_load_dict_at_offset)
     reg.register('ll_managed_dict_lacks', ll_managed_dict_lacks)
     reg.register('ll_store_attr_values', ll_store_attr_values)
     reg.register('ll_store_attr_values_fresh', ll_store_attr_values_fresh)

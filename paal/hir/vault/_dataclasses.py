@@ -5039,7 +5039,7 @@ def _process_dataclass__a6420c4b99efcf0110684bcfd8e907a15fbed708():
 
 
 @_register(
-    installer_sha1='083fdd914fff829b25ad599a2c749149f3c8c765',
+    installer_sha1='6646a7245f507a17331db75e0f5b3fe96687de2e',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -5069,15 +5069,16 @@ def _process_dataclass__a6420c4b99efcf0110684bcfd8e907a15fbed708():
             ", False, None, False, None), 'instance', 'value', False), (('preload_self', True, True, None, True, False,"
             " None, False, None), 'instance', 'value', False), (('preload_modules', True, True, None, True, False, None"
             ", False, None), 'instance', 'value', False), (('preload_workers', True, True, None, True, False, None, Fal"
-            "se, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, "
-            "False), (), (False,), (False,), (None,), (None,)))"
+            "se, None), 'instance', 'value', False), (('lazy_compiler', True, True, None, True, False, None, False, Non"
+            "e), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False),"
+            " (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.engine', 'CacheConfig'),
     ),
 )
-def _process_dataclass__083fdd914fff829b25ad599a2c749149f3c8c765():
+def _process_dataclass__6646a7245f507a17331db75e0f5b3fe96687de2e():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5096,6 +5097,7 @@ def _process_dataclass__083fdd914fff829b25ad599a2c749149f3c8c765():
         __dc_gen__init__default__flush_bytes__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__flush_entries__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__default__include_modules__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__lazy_compiler__ = __dc_gen__spec__.fields[28].default
         __dc_gen__init__default__max_package_bytes__ = __dc_gen__spec__.fields[19].default
         __dc_gen__init__default__max_variants__ = __dc_gen__spec__.fields[20].default
         __dc_gen__init__default__min_compile_seconds__ = __dc_gen__spec__.fields[14].default
@@ -5152,13 +5154,14 @@ def _process_dataclass__083fdd914fff829b25ad599a2c749149f3c8c765():
                     self.worker_preload_cache == other.worker_preload_cache and
                     self.preload_self == other.preload_self and
                     self.preload_modules == other.preload_modules and
-                    self.preload_workers == other.preload_workers
+                    self.preload_workers == other.preload_workers and
+                    self.lazy_compiler == other.lazy_compiler
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('cache_dir', 'fallback_dir', 'shared_cache_dir', 'shared_cache_read_only', 'use_bundled', 'bundled_dir', 'target_cpu_caps', 'read_only', 'write_only', 'compress', 'single_pass', 'use_profiles', 'include_modules', 'exclude_modules', 'min_compile_seconds', 'flush_entries', 'flush_bytes', 'compact_threshold', 'auto_compact', 'max_package_bytes', 'max_variants', 'epoch', 'epoch_mode', 'use_reloc_worker', 'worker_preload_cache', 'preload_self', 'preload_modules', 'preload_workers'))
+        __dc_gen__frozen_field_names__ = frozenset(('cache_dir', 'fallback_dir', 'shared_cache_dir', 'shared_cache_read_only', 'use_bundled', 'bundled_dir', 'target_cpu_caps', 'read_only', 'write_only', 'compress', 'single_pass', 'use_profiles', 'include_modules', 'exclude_modules', 'min_compile_seconds', 'flush_entries', 'flush_bytes', 'compact_threshold', 'auto_compact', 'max_package_bytes', 'max_variants', 'epoch', 'epoch_mode', 'use_reloc_worker', 'worker_preload_cache', 'preload_self', 'preload_modules', 'preload_workers', 'lazy_compiler'))
 
         def __setattr__(
             self,
@@ -5211,6 +5214,7 @@ def _process_dataclass__083fdd914fff829b25ad599a2c749149f3c8c765():
                 self.preload_self,
                 self.preload_modules,
                 self.preload_workers,
+                self.lazy_compiler,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -5245,6 +5249,7 @@ def _process_dataclass__083fdd914fff829b25ad599a2c749149f3c8c765():
             preload_self=__dc_gen__init__default__preload_self__,
             preload_modules=__dc_gen__init__default__preload_modules__,
             preload_workers=__dc_gen__init__default__preload_workers__,
+            lazy_compiler=__dc_gen__init__default__lazy_compiler__,
         ):
             __dc_gen__object_setattr__(self, 'cache_dir', cache_dir)
             __dc_gen__object_setattr__(self, 'fallback_dir', fallback_dir)
@@ -5274,6 +5279,7 @@ def _process_dataclass__083fdd914fff829b25ad599a2c749149f3c8c765():
             __dc_gen__object_setattr__(self, 'preload_self', preload_self)
             __dc_gen__object_setattr__(self, 'preload_modules', preload_modules)
             __dc_gen__object_setattr__(self, 'preload_workers', preload_workers)
+            __dc_gen__object_setattr__(self, 'lazy_compiler', lazy_compiler)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -5310,6 +5316,7 @@ def _process_dataclass__083fdd914fff829b25ad599a2c749149f3c8c765():
                 'preload_self',
                 'preload_modules',
                 'preload_workers',
+                'lazy_compiler',
             ),
             return_type=None,
         )
@@ -5345,7 +5352,8 @@ def _process_dataclass__083fdd914fff829b25ad599a2c749149f3c8c765():
                 f"worker_preload_cache={self.worker_preload_cache!r}, "
                 f"preload_self={self.preload_self!r}, "
                 f"preload_modules={self.preload_modules!r}, "
-                f"preload_workers={self.preload_workers!r}"
+                f"preload_workers={self.preload_workers!r}, "
+                f"lazy_compiler={self.lazy_compiler!r}"
                 ")"
             )
 

@@ -13,9 +13,6 @@ import typing as ta
 import zlib
 
 from ... import _rt
-from ...llpy.compiler import CompiledStub
-from ...llpy.compiler import compile_ast
-from ...llpy.stubs import ensure_loaded as ensure_ll_loaded
 from ...symbols import SymbolTable
 from ...symbols import cpython_symbol_addr
 from ...targets import Target
@@ -23,7 +20,10 @@ from ...targets import caps_compatible
 from ...targets import format_cpu_caps
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
-from ..lowering import entries as _entries
+from ..lowering.entrymeta import _STUBS
+from ..lowering.entrymeta import _STUBS_LOCK
+from ..lowering.entrymeta import Stubs
+from ..lowering.entrymeta import layout as entry_layout
 from .artifact import Arm64RelocSpec
 from .artifact import CStrSlot
 from .artifact import FloatBitsSlot
@@ -34,11 +34,6 @@ from .epoch import current_epoch
 from .loader import LoadError
 from .loader import _resolve_runtime_addr
 from .loader import patch_arm64_raw
-from .reloc import UncacheableError
-from .reloc import _assemble_relocatable
-from .reloc import _rewrite_mir_with_patch_table
-from .reloccommon import _KNOWN_SAFE_IMMS
-from .reloccommon import _build_runtime_addr_map
 from .store import PackStore
 
 
@@ -188,7 +183,12 @@ def build_relocatable_stubs(
 ) -> CachedStubBundle:
     """Build all 6 process-wide entry & generator stubs in relocatable `$__pt` form via `entries.build_stub_mirs`."""
 
-    lay = _entries.layout()
+    from ..lowering import entries as _entries  # noqa: PLC0415
+    from .reloc import _assemble_relocatable  # noqa: PLC0415
+    from .reloc import _rewrite_mir_with_patch_table  # noqa: PLC0415
+    from .reloccommon import _build_runtime_addr_map  # noqa: PLC0415
+
+    lay = entry_layout()
     if lay.code_extra_index >= 1 << 63:
         raise LoadError('entries.layout() called before install()')
 
@@ -231,7 +231,7 @@ def materialize_stub_bundle(
         target: Target,
         *,
         expected_epoch: str | None = None,
-) -> _entries.Stubs:
+) -> Stubs:
     """Validate, patch, and install a `CachedStubBundle` into one `_rt.CodeMemory` (`entries.Stubs`)."""
 
     want_epoch = expected_epoch or current_epoch()
@@ -244,7 +244,7 @@ def materialize_stub_bundle(
             f'stub cpu_caps unsupported: requires {format_cpu_caps(target.arch, bundle.cpu_caps)}, '
             f'host has {format_cpu_caps(target.arch, target.effective_cpu_caps)}',
         )
-    lay = _entries.layout()
+    lay = entry_layout()
     if lay.code_extra_index != bundle.code_extra_index:
         raise LoadError(f'stub code_extra_index mismatch: {bundle.code_extra_index} != {lay.code_extra_index}')
     if len(bundle.parts) != 6:
@@ -291,7 +291,7 @@ def materialize_stub_bundle(
             mem.write(start + p.pt_offset, pt_bytes)
 
     mem.make_executable()
-    return _entries.Stubs(mem, *(mem.addr + s for s in starts))
+    return Stubs(mem, *(mem.addr + s for s in starts))
 
 
 def try_load_cached_entry_stubs(
@@ -299,29 +299,29 @@ def try_load_cached_entry_stubs(
         *,
         target: Target | None = None,
         read_only: bool = False,
-) -> _entries.Stubs | None:
+) -> Stubs | None:
     """
     Fast clean-heap lookup/load of cached direct-entry stubs without ever compiling stubs via QBE on cache miss.
     Returns live `Stubs` if already installed or loaded from disk cache, else `None`.
     """
 
-    if _entries._STUBS:  # noqa: SLF001
+    if _STUBS:
         try:
-            return _entries._STUBS[0]  # noqa: SLF001
+            return _STUBS[0]
         except IndexError:
             pass
 
     ps = _resolve_stub_store(store)
     if ps is None:
         return None
-    lay = _entries.layout()
+    lay = entry_layout()
     if lay.code_extra_index >= (1 << 63):
         return None
     tgt = target or get_native_target()
     eff_caps = tgt.effective_cpu_caps
-    with _entries._STUBS_LOCK:  # noqa: SLF001
-        if _entries._STUBS:  # noqa: SLF001
-            return _entries._STUBS[0]  # noqa: SLF001
+    with _STUBS_LOCK:
+        if _STUBS:
+            return _STUBS[0]
         raw = ps.load_entry_stubs(lay.code_extra_index, cpu_caps=eff_caps)
         if raw is None:
             return None
@@ -334,7 +334,7 @@ def try_load_cached_entry_stubs(
             st_hit = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
         except LoadError:
             return None
-        _entries._STUBS.append(st_hit)  # noqa: SLF001
+        _STUBS.append(st_hit)
         return st_hit
 
 
@@ -346,7 +346,7 @@ def ensure_cached_entry_stubs(
         disable_hook: bool = False,
         run_scratch: ta.Callable[..., ta.Any] | None = None,
         run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
-) -> tuple[_entries.Stubs, bool]:
+) -> tuple[Stubs, bool]:
     """
     Populate `paal.hir.lowering.entries._STUBS` from the vault pack store if present (or build relocatable stubs and
     persist them if missing). Returns `(stubs, from_disk_cache)`.
@@ -357,9 +357,9 @@ def ensure_cached_entry_stubs(
     clean coordinator thread so ephemeral scratch threads never pin mimalloc segments.
     """
 
-    if _entries._STUBS:  # noqa: SLF001
+    if _STUBS:
         try:
-            return _entries._STUBS[0], False  # noqa: SLF001
+            return _STUBS[0], False
         except IndexError:
             pass
 
@@ -371,16 +371,18 @@ def ensure_cached_entry_stubs(
         _rt.set_thread_disabled(True)
 
     try:
-        lay = _entries.layout()
+        lay = entry_layout()
         if lay.code_extra_index >= (1 << 63) or ps is None:
-            def _fallback_stubs() -> _entries.Stubs:
+            def _fallback_stubs() -> Stubs:
+                from ..lowering import entries as _entries  # noqa: PLC0415
+
                 return _entries.stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
 
             st_fb = run_clean(_fallback_stubs) if run_clean is not None else _fallback_stubs()
             return st_fb, False
-        with _entries._STUBS_LOCK:  # noqa: SLF001
-            if _entries._STUBS:  # noqa: SLF001
-                return _entries._STUBS[0], False  # noqa: SLF001
+        with _STUBS_LOCK:
+            if _STUBS:
+                return _STUBS[0], False
 
             eff_ro = read_only or ps.stubs_read_only
             helpers: SymbolTable = CachingSymbolTable(
@@ -390,10 +392,10 @@ def ensure_cached_entry_stubs(
             raw = ps.load_entry_stubs(lay.code_extra_index, cpu_caps=eff_caps)
             if raw is not None:
                 try:
-                    def _load_hit() -> _entries.Stubs:
+                    def _load_hit() -> Stubs:
                         bundle = decode_stub_bundle(raw)
                         st_hit = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
-                        _entries._STUBS.append(st_hit)  # noqa: SLF001
+                        _STUBS.append(st_hit)
                         return st_hit
 
                     st = run_clean(_load_hit) if run_clean is not None else _load_hit()
@@ -410,10 +412,10 @@ def ensure_cached_entry_stubs(
             else:
                 encoded_raw = encode_stub_bundle(build_relocatable_stubs(helpers, tgt, epoch=ps.epoch))
 
-            def _install_miss() -> _entries.Stubs:
+            def _install_miss() -> Stubs:
                 bundle = decode_stub_bundle(encoded_raw)
                 st_miss = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
-                _entries._STUBS.append(st_miss)  # noqa: SLF001
+                _STUBS.append(st_miss)
                 if not eff_ro:
                     clean_raw = bytes(bytearray(encoded_raw)) if run_scratch is not None else encoded_raw
                     ps.save_entry_stubs(lay.code_extra_index, clean_raw, cpu_caps=eff_caps)
@@ -432,6 +434,33 @@ def ensure_cached_entry_stubs(
 
 _LL_STUB_MAGIC = b'PAALLL01'
 _FLOAT_FVAL_OFF = _rt.get_float_layout()['fval_offset']
+_BYTES_SVAL_OFF = _rt.get_ll_layout()['bytes_sval_offset']
+
+_VAULT_LL_LOCK = threading.RLock()
+_VAULT_LL_MEMS: dict[str, _rt.CodeMemory] = {}
+_VAULT_LL_INFLIGHT: dict[str, tuple[int, threading.Event]] = {}
+_VAULT_PIN_LOCK = threading.Lock()
+_VAULT_PINNED_FLOATS: dict[int, float] = {}
+_VAULT_PINNED_CSTRS: dict[str, bytes] = {}
+
+
+def _pin_vault_float(bits: int) -> int:
+    key = bits & 0xFFFF_FFFF_FFFF_FFFF
+    with _VAULT_PIN_LOCK:
+        fobj = _VAULT_PINNED_FLOATS.get(key)
+        if fobj is None:
+            fobj = struct.unpack('<d', key.to_bytes(8, 'little'))[0]
+            _VAULT_PINNED_FLOATS[key] = fobj
+        return id(fobj) + _FLOAT_FVAL_OFF
+
+
+def _pin_vault_cstr(text: str) -> int:
+    with _VAULT_PIN_LOCK:
+        buf = _VAULT_PINNED_CSTRS.get(text)
+        if buf is None:
+            buf = text.encode('utf-8') + b'\x00'
+            _VAULT_PINNED_CSTRS[text] = buf
+        return id(buf) + _BYTES_SVAL_OFF
 
 
 def _encode_ll_stub(epoch: str, arch: str, part: CachedStubPart, *, cpu_caps: int = 0) -> bytes:
@@ -481,7 +510,7 @@ def _decode_ll_stub(raw: bytes) -> tuple[str, str, int, CachedStubPart]:
     return str(meta['epoch']), str(meta['arch']), int(meta.get('cpu_caps', 0)), part
 
 
-def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) -> CompiledStub:
+def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) -> _rt.CodeMemory:
     pt_words: list[int] = []
     for s in part.patch_slots:
         if isinstance(s, HelperSlot):
@@ -496,15 +525,10 @@ def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) 
             pt_words.append(_resolve_runtime_addr(s) & 0xFFFF_FFFF_FFFF_FFFF)
 
         elif isinstance(s, FloatBitsSlot):
-            from ...llpy.compiler import _pin_float  # noqa: PLC0415
-
-            fval = struct.unpack('<d', (s.bits & 0xFFFF_FFFF_FFFF_FFFF).to_bytes(8, 'little'))[0]
-            pt_words.append(_pin_float(fval) & 0xFFFF_FFFF_FFFF_FFFF)
+            pt_words.append(_pin_vault_float(s.bits) & 0xFFFF_FFFF_FFFF_FFFF)
 
         elif isinstance(s, CStrSlot):
-            from ...llpy.compiler import _pin_cstr  # noqa: PLC0415
-
-            pt_words.append(_pin_cstr(s.text) & 0xFFFF_FFFF_FFFF_FFFF)
+            pt_words.append(_pin_vault_cstr(s.text) & 0xFFFF_FFFF_FFFF_FFFF)
 
         else:
             raise LoadError(f'unsupported ll stub slot {s!r}')
@@ -518,7 +542,7 @@ def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) 
     if pt_words:
         mem.write(part.pt_offset, _pack_u64s(pt_words))
     mem.make_executable()
-    return CompiledStub(name=part.name, addr=mem.addr, size=total, mem=mem)
+    return mem
 
 
 def _build_ll_stub_part(
@@ -531,6 +555,12 @@ def _build_ll_stub_part(
         cpu_caps: int = 0,
         stub_resolver: ta.Callable[[types.FunctionType], int],
 ) -> CachedStubPart:
+    from ...llpy.compiler import compile_ast  # noqa: PLC0415
+    from .reloc import _assemble_relocatable  # noqa: PLC0415
+    from .reloc import _rewrite_mir_with_patch_table  # noqa: PLC0415
+    from .reloccommon import _KNOWN_SAFE_IMMS  # noqa: PLC0415
+    from .reloccommon import _build_runtime_addr_map  # noqa: PLC0415
+
     mir_fn = compile_ast(fn, helpers, name=name, spec=spec, arch=arch, stub_resolver=stub_resolver)
     try:
         addr_map = _build_runtime_addr_map(dict(helpers.items()))
@@ -582,6 +612,80 @@ def _build_ll_stub_part(
     return CachedStubPart(name=name, text=text, pt_offset=pt_off, patch_slots=slots, arm64_relocs=relocs)
 
 
+def _store_vault_ll_mem(key: str, mem: _rt.CodeMemory) -> _rt.CodeMemory:
+    with _VAULT_LL_LOCK:
+        existing = _VAULT_LL_MEMS.get(key)
+        if existing is None:
+            _VAULT_LL_MEMS[key] = mem
+            existing = mem
+    ll_stubs_mod = sys.modules.get(f'{__name__.partition(".")[0]}.llpy.stubs')
+    if ll_stubs_mod is not None:
+        st_reg = getattr(ll_stubs_mod, 'STUBS', None)
+        if st_reg is not None:
+            st_reg.store_compiled_mem(key, existing)
+    return existing
+
+
+def _try_load_cached_ll_stub_thin(
+        ps: PackStore | VaultRouter,
+        name: str,
+        helpers: SymbolTable,
+        *,
+        arch: str,
+        eff_caps: int,
+        key: str,
+) -> int | None:
+    """Load and materialize an `LL_STUB` directly from Vault pack storage without importing `paal.llpy`."""
+
+    tid = threading.get_ident()
+    while True:
+        with _VAULT_LL_LOCK:
+            cached = _VAULT_LL_MEMS.get(key)
+            if cached is not None:
+                return cached.addr
+            inflight = _VAULT_LL_INFLIGHT.get(key)
+            if inflight is None:
+                ev = threading.Event()
+                claim = (tid, ev)
+                _VAULT_LL_INFLIGHT[key] = claim
+                break
+            owner_tid, ev = inflight
+            if owner_tid == tid:
+                raise RuntimeError(f'cyclic cached paal.llpy stub dependency on {name!r}')
+        ev.wait()
+
+    prev_disabled = _rt.is_thread_disabled()
+    if not prev_disabled:
+        _rt.set_thread_disabled(True)
+    try:
+        raw = ps.load_ll_stub(name, cpu_caps=eff_caps)
+        if raw is not None:
+            try:
+                ep, got_arch, got_caps, part = _decode_ll_stub(raw)
+                if ep == ps.epoch and got_arch == arch and caps_compatible(got_caps, eff_caps):
+                    mem = _materialize_ll_part(part, helpers, arch)
+                    return _store_vault_ll_mem(key, mem).addr
+            except LoadError:
+                pass
+        return None
+    finally:
+        if not prev_disabled:
+            _rt.set_thread_disabled(False)
+        with _VAULT_LL_LOCK:
+            if _VAULT_LL_INFLIGHT.get(key) is claim:
+                _VAULT_LL_INFLIGHT.pop(key, None)
+                ev.set()
+
+
+def _default_ensure_ll_loaded() -> ta.Any:
+    from ...llpy.stubs import ensure_loaded  # noqa: PLC0415
+
+    return ensure_loaded()
+
+
+ensure_ll_loaded: ta.Callable[[], ta.Any] = _default_ensure_ll_loaded
+
+
 def ensure_cached_ll_stub(
         store: PackStore | VaultRouter | None,
         name: str,
@@ -591,21 +695,42 @@ def ensure_cached_ll_stub(
         read_only: bool = False,
 ) -> int | None:
     """
-    Resolve a `paal/llpy` stub through the vault pack store (`EntryKind.LL_STUB`), installing it straight into
-    `STUBS._compiled` with zero QBE invocations on warm cache hit! Returns `None` if `name` is not an ll stub.
+    Resolve a `paal/llpy` stub through the vault pack store (`EntryKind.LL_STUB`), materializing directly into
+    `CodeMemory` with zero QBE invocations and zero `paal.llpy` import on warm cache hit! Returns `None` if `name`
+    is not an ll stub.
     """
 
-    reg = ensure_ll_loaded()
     tgt = target or get_native_target()
     arch = tgt.arch
     eff_caps = tgt.effective_cpu_caps
     key = f'{name}:{arch}'
 
     ps = _resolve_stub_store(store)
+    eff_ro = read_only or (ps is not None and ps.stubs_read_only)
+
+    # Fast paths 0/1: only when `paal.llpy.stubs` is not yet loaded and `ensure_ll_loaded` has not been patched
+    # (keeps warm Vault restarts free of `paal.llpy` imports while delegating to `StubRegistry._in_flight` once loaded).
+    use_thin = (
+        ensure_ll_loaded is _default_ensure_ll_loaded and
+        f'{__name__.partition(".")[0]}.llpy.stubs' not in sys.modules
+    )
+    if use_thin:
+        cached_mem = _VAULT_LL_MEMS.get(key)
+        if cached_mem is not None and (eff_ro or ps is None or ps.has_ll_stub(name, cpu_caps=eff_caps)):
+            return cached_mem.addr
+
+        if ps is not None and ps.has_ll_stub(name, cpu_caps=eff_caps):
+            addr_hit = _try_load_cached_ll_stub_thin(ps, name, helpers, arch=arch, eff_caps=eff_caps, key=key)
+            if addr_hit is not None:
+                return addr_hit
+
+    # Slow path (stub cache miss, no store, or `llpy.stubs` already loaded): coordinate via `StubRegistry`.
+    from .reloc import UncacheableError  # noqa: PLC0415
+
+    reg = ensure_ll_loaded()
     if ps is None:
         return reg.resolve_addr(name, helpers, arch=arch) if reg.has(name) else None
 
-    eff_ro = read_only or ps.stubs_read_only
     hit_addr = reg.get_compiled_addr(key)
     if hit_addr is not None and (eff_ro or not reg.has(name) or ps.has_ll_stub(name, cpu_caps=eff_caps)):
         return hit_addr
@@ -649,8 +774,9 @@ def ensure_cached_ll_stub(
                 try:
                     ep, got_arch, got_caps, part = _decode_ll_stub(raw)
                     if ep == ps.epoch and got_arch == arch and caps_compatible(got_caps, eff_caps):
-                        stub = _materialize_ll_part(part, helpers, arch)
-                        return reg.store_compiled_mem(key, stub.mem)
+                        mem = _materialize_ll_part(part, helpers, arch)
+                        _store_vault_ll_mem(key, mem)
+                        return reg.store_compiled_mem(key, mem)
                 except LoadError:
                     pass
 
@@ -686,8 +812,9 @@ def ensure_cached_ll_stub(
 
             if hit_addr is not None:
                 return hit_addr
-            stub = _materialize_ll_part(part, helpers, arch)
-            return reg.store_compiled_mem(key, stub.mem)
+            mem = _materialize_ll_part(part, helpers, arch)
+            _store_vault_ll_mem(key, mem)
+            return reg.store_compiled_mem(key, mem)
         except (UncacheableError, LoadError):
             if hit_addr is not None:
                 return hit_addr
@@ -709,6 +836,66 @@ def ensure_cached_ll_stub(
                 ev.set()
 
 
+def ensure_cached_preserve_stub(
+        store: PackStore | VaultRouter | None,
+        name: str,
+        helpers: SymbolTable,
+        *,
+        target: Target | None = None,
+        read_only: bool = False,
+) -> int | None:
+    """
+    Resolve a preserve-most wrapper (`pm_all_*` / `pm_gpr_*`) through the vault pack store (`EntryKind.LL_STUB`) so
+    warm Vault restarts (`lazy_compiler=True`) materialize preserve wrappers with zero `paal.asm` or `paal.mir`
+    imports; on cache miss, assembles a relocatable wrapper and persists it to the vault store.
+    """
+
+    tgt = target or get_native_target()
+    arch = tgt.arch
+    eff_caps = tgt.effective_cpu_caps
+    key = f'{name}:{arch}'
+
+    ps = _resolve_stub_store(store)
+    eff_ro = read_only or (ps is not None and ps.stubs_read_only)
+
+    cached_mem = _VAULT_LL_MEMS.get(key)
+    if cached_mem is not None and (eff_ro or ps is None or ps.has_ll_stub(name, cpu_caps=eff_caps)):
+        return cached_mem.addr
+
+    if ps is not None and ps.has_ll_stub(name, cpu_caps=eff_caps):
+        addr_hit = _try_load_cached_ll_stub_thin(ps, name, helpers, arch=arch, eff_caps=eff_caps, key=key)
+        if addr_hit is not None:
+            return addr_hit
+
+    from ...llpy.preserve import PRESERVE_WRAPPERS  # noqa: PLC0415
+    from ...llpy.preserve import assemble_preserve_wrapper_relocatable  # noqa: PLC0415
+    from ...llpy.preserve import resolve_preserve_wrapper  # noqa: PLC0415
+
+    spec = PRESERVE_WRAPPERS.get(name)
+    if spec is None:
+        return None
+    if ps is None or eff_ro:
+        return resolve_preserve_wrapper(name, helpers, arch=arch)
+
+    text, pt_off = assemble_preserve_wrapper_relocatable(
+        arch=arch,
+        cc=spec.cc,
+        n_gargs=spec.n_gargs,
+        n_fargs=spec.n_fargs,
+        has_fp_ret=spec.has_fp_ret,
+    )
+    part = CachedStubPart(
+        name=name,
+        text=text,
+        pt_offset=pt_off,
+        patch_slots=(HelperSlot(spec.target),),
+        arm64_relocs=(),
+    )
+    mem = _materialize_ll_part(part, helpers, arch)
+    ps.save_ll_stub(name, _encode_ll_stub(ps.epoch, arch, part, cpu_caps=eff_caps), cpu_caps=eff_caps)
+    return _store_vault_ll_mem(key, mem).addr
+
+
 class CachingSymbolTable(SymbolTable):
     """`SymbolTable` subclass resolving `paal/llpy` stubs through the vault pack store instead of cold QBE compiles."""
 
@@ -727,10 +914,26 @@ class CachingSymbolTable(SymbolTable):
         self._read_only = read_only
 
     def __missing__(self, name: str) -> int:
-        from ...llpy.preserve import resolve_preserve_wrapper  # noqa: PLC0415
+        # Resolve plain CPython / libc C-API symbols directly via `dlsym` first so Vault artifact loading never
+        # triggers a lazy `paal.llpy` import for non-stub symbols (`PyObject_GetAttr`, `PyTuple_New`, etc.).
+        if not name.startswith(('ll_', '_ll_', '_paal_', 'pm_')):
+            try:
+                caddr = cpython_symbol_addr(name)
+                self[name] = caddr
+                return caddr
+            except AttributeError:
+                pass
 
-        addr = resolve_preserve_wrapper(name, self, arch=self._target.arch)
-        if addr is None:
+        addr: int | None
+        if name.startswith('pm_'):
+            addr = ensure_cached_preserve_stub(
+                self._store,
+                name,
+                self,
+                target=self._target,
+                read_only=self._read_only,
+            )
+        else:
             addr = ensure_cached_ll_stub(
                 self._store,
                 name,

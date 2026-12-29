@@ -10,11 +10,10 @@ import ctypes as ct
 import gc
 import itertools
 import re
-import sys
+import typing as ta
 
 from ...cpy.layout import array_layout
 from ...utils import check
-from ..compiler import StubRegistry
 from ..layouts import FLOAT
 from ..layouts import LL
 from ..layouts import LONG
@@ -36,6 +35,13 @@ from ..layouts import PyTupleIter
 from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
+from ..rtconsts import INIT_ERR_PREFIX_ADDR
+from ..rtconsts import NOT_A_SET_SUFFIX_ADDR
+from ..rtconsts import QUOTE_STR_ADDR
+from ..rtconsts import SETSTATE_NAME_ADDR
+from ..rtconsts import SMALL_INT_STR_COUNT
+from ..rtconsts import SMALL_INT_STR_MIN
+from ..rtconsts import SMALL_INT_STRS_ITEMS_ADDR
 from ..types import NULL
 from ..types import ScalarInt
 from ..types import atomic_load_u8_relaxed
@@ -82,6 +88,10 @@ from .runtime import ll_sr_as_object_steal
 from .runtime import ll_sr_close
 
 
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
+
+
 ##
 # Layout, type & immortal-singleton constants
 
@@ -91,16 +101,6 @@ TRUE_ADDR: int = LL['true_addr']
 FALSE_ADDR: int = LL['false_addr']
 TYPE_ERROR_ADDR: int = id(TypeError)
 EMPTY_STR_ADDR: int = id('')
-
-# Pinned immortal / module-lifetime string fragments for zero-variadic error formatting & __setstate__
-_SETSTATE_NAME = sys.intern('__setstate__')
-_INIT_ERR_PREFIX = "__init__() should return None, not '"
-_QUOTE_STR = "'"
-_NOT_A_SET_SUFFIX = "' object is not a set"
-SETSTATE_NAME_ADDR: int = id(_SETSTATE_NAME)
-INIT_ERR_PREFIX_ADDR: int = id(_INIT_ERR_PREFIX)
-QUOTE_STR_ADDR: int = id(_QUOTE_STR)
-NOT_A_SET_SUFFIX_ADDR: int = id(_NOT_A_SET_SUFFIX)
 
 INT_TYPE_ADDR: int = LONG['int_type_addr']
 FLOAT_TYPE_ADDR: int = id(float)
@@ -264,12 +264,6 @@ SMALL_INT_NEG: int = OBJ.small_int_neg_count
 ASCII_OBJECT_SIZE: int = OBJ.ascii_object_size
 UNICODE_COMPACT_ASCII_MASK: int = OBJ.unicode_compact_ascii_mask
 UNICODE_COMPACT_ASCII_VALUE: int = OBJ.unicode_compact_ascii_value
-
-SMALL_INT_STR_MIN: int = -64
-SMALL_INT_STR_MAX: int = 1024
-SMALL_INT_STR_COUNT: int = SMALL_INT_STR_MAX - SMALL_INT_STR_MIN
-_SMALL_INT_STRS: tuple[str, ...] = tuple(str(i) for i in range(SMALL_INT_STR_MIN, SMALL_INT_STR_MAX))
-SMALL_INT_STRS_ITEMS_ADDR: int = id(_SMALL_INT_STRS) + OBJ.tuple_items_offset
 
 DICT_VALUES_ADDR: int = id(dict.values)
 DICT_ITEMS_ADDR: int = id(dict.items)

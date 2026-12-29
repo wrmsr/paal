@@ -37,6 +37,7 @@ from ..ir.ops import FloatSqrt
 from ..ir.ops import FloatToInt
 from ..ir.ops import FloatTrig
 from ..ir.ops import Generic
+from ..ir.ops import GetAttrDefault
 from ..ir.ops import GetIter
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
@@ -56,6 +57,7 @@ from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
+from ..ir.ops import ObjectGetAttr
 from ..ir.ops import PopExcept
 from ..ir.ops import RangeIdx
 from ..ir.ops import ReadGlobal
@@ -594,6 +596,16 @@ def _lower_guard_unshadowed(lo: Lowerer, op: GuardUnshadowed) -> LowerResult | N
 @_guards.on(group='guards')
 def _lower_load_field(lo: Lowerer, op: LoadField) -> LowerResult:
     return lo.fields.emit_load_field(op)
+
+
+@_guards.on(group='guards')
+def _lower_object_getattribute(lo: Lowerer, op: ObjectGetAttr) -> LowerResult:
+    return lo.fields.emit_object_getattribute(op)
+
+
+@_guards.on(group='guards')
+def _lower_getattr_default(lo: Lowerer, op: GetAttrDefault) -> LowerResult:
+    return lo.fields.emit_getattr_default(op)
 
 
 @_guards.on(group='guards')

@@ -7,7 +7,9 @@ from ...mir.nodes import Temp
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
+from ..ir.ops import GetAttrDefault
 from ..ir.ops import LoadField
+from ..ir.ops import ObjectGetAttr
 from ..ir.ops import ReadGlobal
 from ..ir.states import FrameState
 from .arraylocks import ArrayLocks
@@ -384,3 +386,116 @@ class FieldLowering:
         b.jmp(done)
         b.block(done)
         return b.load(home, ty=Ty.L)
+
+    def _emit_site_getattr(
+            self,
+            op: ObjectGetAttr | GetAttrDefault,
+            fast_sym: str,
+            fast_args: list[tuple[Ty, MirValue]],
+            slow_sym: str,
+            slow_args: list[tuple[Ty, MirValue]],
+    ) -> MirValue:
+        mir = self._mir
+        assets = self._assets
+        addr = self._addr
+        mat = self._mat
+        b = mir.b
+        fl = self._callouts.frameless
+        state = check.not_none(op.state)
+        base = len(state.stack) - op.window_size
+
+        if fl is not None:
+            res = check.not_none(b.call(assets.helper(fast_sym), fast_args, ty=Ty.L))
+            ok_fl, miss_fl = mir.cont(), mir.cont(cold=True)
+            b.jnz_nonnull(res, ok_fl, miss_fl)
+            b.block(miss_fl, cold=True)
+            fl.emit_resume_exit(state, offset=op.instr.offset, is_leaf=True)
+            b.block(ok_fl)
+            return b.sr_steal(res)
+
+        if self._frames.has_held_from(base):
+            addr.set_sp(base)
+            self._frames.forget_from(base)
+
+        home = mir.meet
+        hit, slow, done = mir.cont(), mir.cont(cold=True), mir.cont()
+        res = check.not_none(b.call(assets.helper(fast_sym), fast_args, ty=Ty.L))
+        b.jnz_nonnull(res, hit, slow)
+
+        b.block(hit)
+        b.store(b.sr_steal(res), home, ty=Ty.L)
+        b.jmp(done)
+
+        b.block(slow, cold=True)
+        made = self._frames.order_frame(state)
+        b.set_instr_ptr(op.instr.offset)
+        got = check.not_none(b.call(assets.helper(slow_sym), slow_args, ty=Ty.L))
+        got_ok = mir.cont(cold=True)
+        b.jnz_nonnull(got, got_ok, self._exc.raised(op.instr, state))
+
+        b.block(got_ok, cold=True)
+        left, chk_brk, back = mir.cont(cold=True), mir.cont(cold=True), mir.cont(cold=True)
+        frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+        b.jnz_nonnull(frame_obj, left, chk_brk)
+
+        b.block(chk_brk, cold=True)
+        breaker = b.load(b.add(mir.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
+        b.jnz(b.cmp('cnel', breaker, mir.entry_breaker, ty=Ty.W), left, back)
+
+        b.block(left, cold=True)
+        self._locks.emit_unlock_all_array_locks()
+        mat.materialize_viter_slots(state)
+        mat.close_owned_vrs(state)
+        for v in state.drops:
+            b.sr_xclose(mir.val(v))
+        consumed = [b.load(addr.slot(mir.nlp + base + k), ty=Ty.L) for k in range(op.window_size)]
+        b.store(b.sr_steal(got), addr.slot(mir.nlp + base), ty=Ty.L)
+        for k in range(1, op.window_size):
+            b.store(b.sr_null(), addr.slot(mir.nlp + base + k), ty=Ty.L)
+        addr.set_frame_sp(base + 1)
+        b.set_instr_ptr(op.next_offset)
+        for ref in consumed:
+            b.sr_xclose(ref)
+        b.ret(DEOPT_SENTINEL)
+
+        b.block(back, cold=True)
+        self._deps.emit_deps_cold_check(left)
+        held = self._frames.held
+        restore_sp = (max(held) - mir.nlp + 1) if held else 0
+        addr.set_frame_sp(restore_sp)
+        for form in made:
+            b.sr_close(form)
+        b.store(b.sr_steal(got), home, ty=Ty.L)
+        b.jmp(done)
+
+        b.block(done)
+        return b.load(home, ty=Ty.L)
+
+    def emit_object_getattribute(self, op: ObjectGetAttr) -> MirValue:
+        mir = self._mir
+        b = mir.b
+        owner = mir.obj(op.args[0])
+        name = mir.obj(op.args[1])
+        words = self._assets.site_words(33)
+        return self._emit_site_getattr(
+            op,
+            'll_object_getattribute_fast',
+            [(Ty.L, owner), (Ty.L, name), (Ty.L, b.copy(words)), (Ty.L, b.tid)],
+            'PyObject_GenericGetAttr',
+            [(Ty.L, owner), (Ty.L, name)],
+        )
+
+    def emit_getattr_default(self, op: GetAttrDefault) -> MirValue:
+        mir = self._mir
+        b = mir.b
+        owner = mir.obj(op.args[0])
+        default_obj = mir.obj(op.args[1])
+        name_val = b.copy(id(op.attr))
+        words = self._assets.site_words(25)
+        return self._emit_site_getattr(
+            op,
+            'll_getattr3_fast',
+            [(Ty.L, owner), (Ty.L, name_val), (Ty.L, default_obj), (Ty.L, b.copy(words)), (Ty.L, b.tid)],
+            'll_getattr3_slow',
+            [(Ty.L, owner), (Ty.L, name_val), (Ty.L, default_obj), (Ty.L, b.tid)],
+        )

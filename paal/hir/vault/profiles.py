@@ -26,23 +26,23 @@ import zlib
 
 from ... import _rt
 from ...cpy.layout import object_layout
-from ..profiling.emitting import ARRAY_DBL
-from ..profiling.emitting import ARRAY_INT_SENTINELS
-from ..profiling.emitting import BIG_INT
-from ..profiling.emitting import IMPURE_TUPLE
-from ..profiling.emitting import NUMBER
-from ..profiling.emitting import SEVERAL
-from ..profiling.kinds.branches import Branches
-from ..profiling.kinds.callees import _BOUND
-from ..profiling.kinds.callees import _BUILTIN
-from ..profiling.kinds.callees import _INSTANCE
-from ..profiling.kinds.callees import _KIND
-from ..profiling.kinds.callees import Callees
-from ..profiling.kinds.executions import Executions
-from ..profiling.kinds.operand_types import OperandTypes
-from ..profiling.kinds.receivers import _ITSELF
-from ..profiling.kinds.receivers import Receivers
 from ..profiling.store import ProfileStore
+from ..profiling.tags import ARRAY_DBL
+from ..profiling.tags import ARRAY_INT_SENTINELS
+from ..profiling.tags import BIG_INT
+from ..profiling.tags import CALLEE_BOUND as _BOUND
+from ..profiling.tags import CALLEE_BUILTIN as _BUILTIN
+from ..profiling.tags import CALLEE_INSTANCE as _INSTANCE
+from ..profiling.tags import CALLEE_KIND as _KIND
+from ..profiling.tags import IMPURE_TUPLE
+from ..profiling.tags import NUMBER
+from ..profiling.tags import PROBE_BRANCHES
+from ..profiling.tags import PROBE_CALLEES
+from ..profiling.tags import PROBE_EXECUTIONS
+from ..profiling.tags import PROBE_OPERAND_TYPES
+from ..profiling.tags import PROBE_RECEIVERS
+from ..profiling.tags import RECEIVER_ITSELF as _ITSELF
+from ..profiling.tags import SEVERAL
 from .artifact import ArtifactFormatError
 from .artifact import _from_tree
 from .artifact import _to_tree
@@ -97,14 +97,14 @@ def _encode_word(
 ) -> tuple[str, ta.Any]:
     """Encode one raw 64-bit `ProfileStore` word into a portable `(tag, payload)` tuple."""
 
-    if probe == Executions.name:
+    if probe == PROBE_EXECUTIONS:
         return ('raw', word)
 
     if word == 0:
         return ('raw', 0)
     if word == SEVERAL:
         return ('raw', SEVERAL)
-    if probe == OperandTypes.name and word in (NUMBER, BIG_INT, *ARRAY_INT_SENTINELS, ARRAY_DBL, IMPURE_TUPLE):
+    if probe == PROBE_OPERAND_TYPES and word in (NUMBER, BIG_INT, *ARRAY_INT_SENTINELS, ARRAY_DBL, IMPURE_TUPLE):
         return ('raw', word)
 
     def try_sym(obj: object | None) -> ObjRef | None:
@@ -116,12 +116,12 @@ def _encode_word(
         except SymbolizeError:
             return None
 
-    if probe == OperandTypes.name:
+    if probe == PROBE_OPERAND_TYPES:
         tp = _rt.noted_type(word)
         ref = try_sym(tp)
         return ('type', ref) if ref is not None else ('raw', 0)
 
-    if probe == Receivers.name:
+    if probe == PROBE_RECEIVERS:
         if word & _ITSELF:
             tp = _rt.noted_type(word & ~_ITSELF)
             ref = try_sym(tp)
@@ -131,7 +131,7 @@ def _encode_word(
         ref = try_sym(tp)
         return ('type', ref) if ref is not None else ('raw', 0)
 
-    if probe == Callees.name:
+    if probe == PROBE_CALLEES:
         if word_idx >= 3:
             if word & _BOUND:
                 obj = _rt.noted_type(word & ~_BOUND)
@@ -270,7 +270,7 @@ def serialize_profile(
     sym = RefSymbolizer(code, own_globals=own_globals, own_builtins=own_builtins)
     entries: list[tuple[str, int, tuple[tuple[str, ta.Any], ...]]] = []
 
-    for probe in (OperandTypes.name, Receivers.name, Callees.name, Executions.name, Branches.name):
+    for probe in (PROBE_OPERAND_TYPES, PROBE_RECEIVERS, PROBE_CALLEES, PROBE_EXECUTIONS, PROBE_BRANCHES):
         for off in sorted(store.offsets(probe)):
             raw_words = store.read(probe, off)
             if not raw_words or all(w == 0 for w in raw_words):

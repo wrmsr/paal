@@ -1,5 +1,6 @@
 """Polymorphic pure containment stubs and re-export facade for dict, set, and attr MIR intrinsics."""
-from ..compiler import StubRegistry
+import typing as ta
+
 from ..layouts import PyList
 from ..layouts import PyLong
 from ..layouts import PyObj
@@ -72,6 +73,10 @@ from .sets import set_iter_step_inline  # noqa: F401
 from .sets import set_probe0_i64_inline  # noqa: F401
 from .sets import set_probe0_int_inline  # noqa: F401
 from .sets import set_probe0_str_inline  # noqa: F401
+
+
+if ta.TYPE_CHECKING:
+    from ..compiler import StubRegistry
 
 
 ##

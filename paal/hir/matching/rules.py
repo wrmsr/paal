@@ -12,7 +12,6 @@ import typing as ta
 
 from ...utils import check
 from ...utils import dataclasses as dc
-from .patterns import _WILDCARD_BASES
 from .patterns import AndPat
 from .patterns import AnyPat
 from .patterns import AttrEq
@@ -46,6 +45,7 @@ from .patterns import ValEq
 from .patterns import ValIn
 from .patterns import Var
 from .patterns import _is_leaf_type
+from .patterns import _is_wildcard_base
 from .patterns import _literal_by_identity
 from .patterns import collect_all_pat_vars
 from .patterns import collect_pat_vars
@@ -303,7 +303,7 @@ def _apply_markers(
             )
         else:
             pat = AnyPat(bind=bind)
-    elif base_types is None or any(t in _WILDCARD_BASES for t in base_types):
+    elif base_types is None or any(_is_wildcard_base(t) for t in base_types):
         if has_op_structure:
             check.arg(base_types is not None, 'Structured Op pattern requires a concrete base class annotation')
             pat = OpPat(

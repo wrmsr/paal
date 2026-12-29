@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=ea51cf6dac178aea)."""
+"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=4dd5455564c8c2c0)."""
 import typing as ta
 
 from ...ir.ops import AllocInstance as _T_AllocInstance
@@ -35,6 +35,7 @@ from ...ir.ops import DictIterVal as _T_DictIterVal
 from ...ir.ops import DictPop as _T_DictPop
 from ...ir.ops import Dup as _T_Dup
 from ...ir.ops import Generic as _T_Generic
+from ...ir.ops import GetAttrDefault as _T_GetAttrDefault
 from ...ir.ops import GetIter as _T_GetIter
 from ...ir.ops import GuardCFunction as _T_GuardCFunction
 from ...ir.ops import GuardFieldIs as _T_GuardFieldIs
@@ -58,6 +59,7 @@ from ...ir.ops import LoadTupleItem as _T_LoadTupleItem
 from ...ir.ops import MakeBoundMethod as _T_MakeBoundMethod
 from ...ir.ops import MakeFunction as _T_MakeFunction
 from ...ir.ops import MaterializeLocal as _T_MaterializeLocal
+from ...ir.ops import ObjectGetAttr as _T_ObjectGetAttr
 from ...ir.ops import ObjectLock as _T_ObjectLock
 from ...ir.ops import ReadGlobal as _T_ReadGlobal
 from ...ir.ops import Resumed as _T_Resumed
@@ -118,8 +120,8 @@ from .factrules import _f_unbox as _h__f_unbox
 
 
 MATCHER_NAME: str = 'hoist_entry_facts'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'ea51cf6dac178aea785ef780525460cb7e391bf20434a2a8297320099a792899'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = '4dd5455564c8c2c0a7b3984963c6db0a68accb7c4bcb3cc77420d50a127dae56'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_f_non_null_def',
@@ -164,6 +166,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_DictItem: _h__f_non_null_def,
     _T_DictIterVal: _h__f_non_null_def,
     _T_DictPop: _h__f_non_null_def,
+    _T_GetAttrDefault: _h__f_non_null_def,
     _T_GetIter: _h__f_non_null_def,
     _T_IntArithObj: _h__f_non_null_def,
     _T_IntToStr: _h__f_non_null_def,
@@ -176,6 +179,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_LoadTupleItem: _h__f_non_null_def,
     _T_MakeBoundMethod: _h__f_non_null_def,
     _T_MakeFunction: _h__f_non_null_def,
+    _T_ObjectGetAttr: _h__f_non_null_def,
     _T_ReadGlobal: _h__f_non_null_def,
     _T_Resumed: _h__f_non_null_def,
     _T_SetBinop: _h__f_non_null_def,

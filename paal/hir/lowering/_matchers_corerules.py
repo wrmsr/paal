@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_core' (fingerprint=cceeda3e938b46bf)."""
+"""Prebuilt compiled matcher for 'lower_core' (fingerprint=e66acd8a4472f419)."""
 import typing as ta
 
 from ..ir.ops import BoolNot as _T_BoolNot
@@ -25,6 +25,7 @@ from ..ir.ops import FloatSqrt as _T_FloatSqrt
 from ..ir.ops import FloatToInt as _T_FloatToInt
 from ..ir.ops import FloatTrig as _T_FloatTrig
 from ..ir.ops import Generic as _T_Generic
+from ..ir.ops import GetAttrDefault as _T_GetAttrDefault
 from ..ir.ops import GetIter as _T_GetIter
 from ..ir.ops import GuardFunction as _T_GuardFunction
 from ..ir.ops import GuardGlobal as _T_GuardGlobal
@@ -44,6 +45,7 @@ from ..ir.ops import LoadLocal as _T_LoadLocal
 from ..ir.ops import LoadStack as _T_LoadStack
 from ..ir.ops import MaterializeLocal as _T_MaterializeLocal
 from ..ir.ops import Null as _T_Null
+from ..ir.ops import ObjectGetAttr as _T_ObjectGetAttr
 from ..ir.ops import PopExcept as _T_PopExcept
 from ..ir.ops import RangeIdx as _T_RangeIdx
 from ..ir.ops import ReadGlobal as _T_ReadGlobal
@@ -88,6 +90,7 @@ from .corerules import _lower_float_to_int as _h__lower_float_to_int
 from .corerules import _lower_float_trig as _h__lower_float_trig
 from .corerules import _lower_generic as _h__lower_generic
 from .corerules import _lower_get_iter as _h__lower_get_iter
+from .corerules import _lower_getattr_default as _h__lower_getattr_default
 from .corerules import _lower_guard_function as _h__lower_guard_function
 from .corerules import _lower_guard_global as _h__lower_guard_global
 from .corerules import _lower_guard_is as _h__lower_guard_is
@@ -106,6 +109,7 @@ from .corerules import _lower_load_local as _h__lower_load_local
 from .corerules import _lower_load_stack as _h__lower_load_stack
 from .corerules import _lower_materialize_local as _h__lower_materialize_local
 from .corerules import _lower_null as _h__lower_null
+from .corerules import _lower_object_getattribute as _h__lower_object_getattribute
 from .corerules import _lower_pop_except as _h__lower_pop_except
 from .corerules import _lower_range_idx as _h__lower_range_idx
 from .corerules import _lower_read_global as _h__lower_read_global
@@ -129,8 +133,8 @@ from .corerules import _lower_virtual_tuple_iter as _h__lower_virtual_tuple_iter
 
 
 MATCHER_NAME: str = 'lower_core'
-IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'cceeda3e938b46bf341b6ab6765c15a222277128569b20dc1c7a2c78b8e0b39a'
+IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
+FINGERPRINT: str = 'e66acd8a4472f419169ad45a8fa4758a9b46e09f4ed2c88ec8a927cbd7528ff5'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_lower_load_local',
@@ -170,6 +174,8 @@ RULE_NAMES: tuple[str, ...] = (
     '_lower_guard_type',
     '_lower_guard_unshadowed',
     '_lower_load_field',
+    '_lower_object_getattribute',
+    '_lower_getattr_default',
     '_lower_guard_is',
     '_lower_guard_global',
     '_lower_read_global',
@@ -230,6 +236,8 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_GuardType: _h__lower_guard_type,
     _T_GuardUnshadowed: _h__lower_guard_unshadowed,
     _T_LoadField: _h__lower_load_field,
+    _T_ObjectGetAttr: _h__lower_object_getattribute,
+    _T_GetAttrDefault: _h__lower_getattr_default,
     _T_GuardIs: _h__lower_guard_is,
     _T_GuardGlobal: _h__lower_guard_global,
     _T_ReadGlobal: _h__lower_read_global,
