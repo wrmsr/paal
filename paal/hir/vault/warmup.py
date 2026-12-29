@@ -82,10 +82,15 @@ def warm_vault_compiler(
                 default_flow_type_matcher()
                 default_analyze_op_matcher()
             if include_backend and not _WARMED_BACKEND.is_set():
+                from ...llpy.preserve import warm_preserve as _warm_preserve  # noqa: PLC0415
                 from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
+                from ...symbols import _get_resolve_preserve  # noqa: PLC0415
                 from ...targets import get_native_target  # noqa: PLC0415
 
-                _ensure_backend_loaded(get_native_target().arch)
+                arch = get_native_target().arch
+                _ensure_backend_loaded(arch)
+                _warm_preserve(arch)
+                _get_resolve_preserve()
 
         if run_clean is not None:
             run_clean(_do_warm_compiler)

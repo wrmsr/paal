@@ -188,7 +188,29 @@ _OPAQUE_TYPES: tuple[type, ...] = (
 # Exact CPython `Py_TPFLAGS_HAVE_GC` bit (`_PyType_IS_GC(tp)` in `pycore_object_alloc.h`): decides whether instances
 # are allocated in `_Py_MIMALLOC_HEAP_GC{,_PRE}` (even when `gc.is_tracked(obj)` is False for atomic tuples/frozensets).
 _TPFLAGS_HAVE_GC = 1 << 14
+_TPFLAGS_TYPE_SUBCLASS = 1 << 31  # `Py_TPFLAGS_TYPE_SUBCLASS`
 _RAW_WORDS_TYPE = _rt.RawWords
+_TYPE_DICT: ta.Callable[[type], ta.Mapping[str, ta.Any]] = type.__dict__['__dict__'].__get__
+_TYPE_MRO: ta.Callable[[type], tuple[type, ...]] = type.__dict__['__mro__'].__get__
+_TYPE_FLAGS: ta.Callable[[type], int] = type.__dict__['__flags__'].__get__
+
+
+def adopt_clean_if_adoptable(obj: T) -> T:
+    """
+    If `obj` is an instance (not a class) whose concrete type defines `adopt_clean`, return `adopt_clean(obj)`.
+
+    Uses C-level `type` descriptors directly so inspecting arbitrary user objects stored in `pins` / `keepalive`
+    never invokes user `__class__`, `__getattr__`, `__getattribute__`, or metaclass hooks.
+    """
+
+    tp = type(obj)
+    if tp is type or (_TYPE_FLAGS(tp) & _TPFLAGS_TYPE_SUBCLASS):
+        return obj
+    for base in _TYPE_MRO(tp):
+        adopt = _TYPE_DICT(base).get('adopt_clean')
+        if adopt is not None:
+            return ta.cast('T', adopt(obj))
+    return obj
 
 
 def clone_clean(obj: T) -> T:
@@ -282,17 +304,11 @@ def clone_clean_metadata(
             elif type(v) is tuple:
                 # Force a fresh tuple allocation on the clean thread (`tuple(existing_tuple)` is a no-op in CPython)
                 # and adopt any scratch-owned `CleanAdoptable` keepalives (e.g. `GlobalCacheCells`) stored in `pins`.
-                out[k] = tuple(
-                    x.adopt_clean() if not isinstance(x, type) and hasattr(x, 'adopt_clean') else x
-                    for x in v
-                )
+                out[k] = tuple(adopt_clean_if_adoptable(x) for x in v)
             else:
                 if k == 'pins':
                     pins_was_list = True
-                out[k] = [
-                    x.adopt_clean() if not isinstance(x, type) and hasattr(x, 'adopt_clean') else x
-                    for x in v
-                ]
+                out[k] = [adopt_clean_if_adoptable(x) for x in v]
         else:
             out[k] = clone_clean(v)
 

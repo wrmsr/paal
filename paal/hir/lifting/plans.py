@@ -11,6 +11,7 @@ import typing as ta
 
 from ... import _rt
 from ...clean import EMPTY_DICT
+from ...clean import adopt_clean_if_adoptable
 from ...clean import clone_clean
 from ...sites.attributes import class_member
 from ...sites.attributes import instance_method
@@ -662,7 +663,7 @@ class SitePlans:
             clone_clean(cp),
             clean_wd,
             tuple(
-                x.adopt_clean() if not isinstance(x, type) and hasattr(x, 'adopt_clean') else x
+                adopt_clean_if_adoptable(x)
                 for x in self.keepalive
             ) if self.keepalive else (),
         )

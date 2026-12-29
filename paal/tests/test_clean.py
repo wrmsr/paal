@@ -236,6 +236,35 @@ def test_adopt_clean_transfers_c_ownership() -> None:
     adopted_type_plans = clone_clean(type_plans)
     assert adopted_type_plans.keepalive == (SiteWords, DepSet, GlobalCacheCells)
 
+    # 6. Hostile user objects & metaclasses in `pins` / `SitePlans.keepalive` must never have dunders invoked.
+    class _HostileMeta(type):
+        def __getattr__(cls, name: str) -> ta.Any:
+            raise AssertionError(f'meta __getattr__({name!r})')
+
+        def __getattribute__(cls, name: str) -> ta.Any:
+            if name != '__class__':
+                raise AssertionError(f'meta __getattribute__({name!r})')
+            return type.__getattribute__(cls, name)
+
+    class _HostileObj(metaclass=_HostileMeta):
+        @property  # type: ignore[misc]
+        def __class__(self) -> type:
+            raise AssertionError('instance __class__')
+
+        def __getattr__(self, name: str) -> ta.Any:
+            raise AssertionError(f'instance __getattr__({name!r})')
+
+        def __getattribute__(self, name: str) -> ta.Any:
+            raise AssertionError(f'instance __getattribute__({name!r})')
+
+    hostile = _HostileObj()
+    md_t = clone_clean_metadata({'pins': (hostile, _HostileObj)})
+    assert md_t['pins'] == (hostile, _HostileObj)
+    md_l = clone_clean_metadata({'pins': [hostile, _HostileObj]})
+    assert md_l['pins'] == [hostile, _HostileObj]
+    hostile_plans = clone_clean(SitePlans(NO_CALL_PLANS, None, (hostile, _HostileObj)))
+    assert hostile_plans.keepalive == (hostile, _HostileObj)
+
 
 def test_clean_runner_lifecycle_and_reentrancy() -> None:
     runner = CleanRunner(name='paal-clean-test')
@@ -1068,3 +1097,33 @@ def test_preload_workers_zero_sitewords_and_zero_pinned_segments() -> None:
         assert out['site_words'] == 0, out
         assert out['bad_deps'] == [], out
         assert out['abandoned_md'] == [], out
+
+
+def test_warm_vault_warms_preserve_wrappers() -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    script = (
+        'import sys\n'
+        'from paal.hir.vault.warmup import warm_vault, warm_vault_loader\n'
+        'from paal.targets import get_native_target\n'
+        'warm_vault_loader()\n'
+        'assert "paal.llpy.preserve" not in sys.modules\n'
+        'warm_vault()\n'
+        'import paal.symbols as syms\n'
+        'import paal.llpy.preserve as pr\n'
+        'arch = get_native_target().arch\n'
+        'assert syms._RESOLVE_PRESERVE is pr.resolve_preserve_wrapper\n'
+        'if arch == "amd64":\n'
+        '    assert pr._AMD64_REGS is not None\n'
+        '    assert pr._ARM64_REGS is None\n'
+        'elif arch == "arm64":\n'
+        '    assert pr._ARM64_REGS is not None\n'
+        '    assert pr._AMD64_REGS is None\n'
+    )
+    r = subprocess.run(  # noqa: S603
+        [sys.executable, '-W', 'ignore', '-c', script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)

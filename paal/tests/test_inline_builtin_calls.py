@@ -9,6 +9,7 @@ import collections.abc
 import gc
 import random
 import sys
+import time
 
 import pytest
 
@@ -218,6 +219,13 @@ def test_reference_counts(ns: dict) -> None:
                 except TypeError:
                     pass
 
+        def _wait_scratch_retired() -> None:
+            # Wait for idle `paal-scratch` threads to retire before sampling `isinstance` (a process-wide deferred-RC
+            # builtin whose count can otherwise shift when a scratch thread exits mid-spin).
+            deadline = time.monotonic() + 5.0
+            while any(r.alive for r in _RUNTIME._runners) and time.monotonic() < deadline:  # noqa: SLF001
+                time.sleep(0.02)
+
         # Two spins per round (100 deopts > HirEngine's RETIER_AFTER=64) so every deopting site settles first,
         # and warm `counts()` itself so `before` and `after` run in the same tier (deferred-RC objects differ by 1
         # between interpreted ceval and compiled LOAD_FAST_BORROW).
@@ -229,9 +237,11 @@ def test_reference_counts(ns: dict) -> None:
             wait_jit_idle()
             if _RUNTIME.compiles == compiles:
                 break
+        _wait_scratch_retired()
         gc.collect()
         before = counts()
         spin()
         wait_jit_idle()
+        _wait_scratch_retired()
         gc.collect()
         assert counts() == before
