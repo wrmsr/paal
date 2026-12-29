@@ -4,6 +4,8 @@ Tests for non-escaping `MAKE_FUNCTION` / closure virtualization (`VirtualFunc`, 
 and generalized `<genexpr>` fusion.
 """
 import builtins
+import math
+import struct
 import types
 import typing as ta
 
@@ -680,3 +682,240 @@ def next_impure_default(xs, log):
         verify_epoch=False,
     )
     assert loaded_n.mem.size > 0
+
+
+def test_virtual_func_builtins_capture_and_swap() -> None:
+    """
+    `VirtualFunc` materialization and spliced local functions must capture `globals['__builtins__']` at
+    `MAKE_FUNCTION` time (never observing a later swap inside a spliced callback) and must invalidate if
+    `globals['__builtins__']` is swapped between calls. Pure spliced getters between `MAKE_FUNCTION` and use
+    still keep `VirtualFunc` virtual.
+    """
+
+    ns: dict[str, ta.Any] = {'__name__': 'm_vfunc_builtins', '__builtins__': vars(builtins)}
+    exec(
+        compile(
+            """
+def direct(fn):
+    return (lambda v: len(v))(fn())
+
+def closure(fn):
+    return ((lambda: len(())), fn())[0]()
+
+def with_cb(fn):
+    return (lambda v: len(v)), fn()
+
+def aliased():
+    x = y = lambda: 1
+    return (x is y, x.__code__ is y.__code__)
+
+def cell_access(x):
+    f = lambda: x
+    x += 1
+    return f()
+
+class Holder:
+    def __init__(self, items):
+        self._items = items
+
+    @property
+    def items(self):
+        return self._items
+
+def pure_prop_genexpr(h):
+    return any(x > 0 for x in h.items)
+""",
+            '<m_vfunc_builtins>',
+            'exec',
+        ),
+        ns,
+    )
+
+    class Functor:
+        active = False
+
+        def __call__(self):
+            if self.active:
+                ns['__builtins__'] = dict(vars(builtins), len=lambda x: 213)
+            return (1, 2, 3)
+
+    cb = Functor()
+
+    def run_case(fn):
+        cb.active = True
+        ns['__builtins__'] = vars(builtins)
+        try:
+            args = {'cell_access': (1,), 'aliased': ()}.get(fn.__name__, (cb,))
+            out = fn(*args)
+            if fn.__name__ == 'with_cb':
+                out = out[0](out[1])
+            return out
+        finally:
+            cb.active = False
+            ns['__builtins__'] = vars(builtins)
+
+    fns = [ns[n] for n in ('direct', 'closure', 'with_cb', 'aliased', 'cell_access')]
+    wants = [run_case(fn) for fn in fns]
+    assert wants == [3, 0, 3, (True, True), 2]
+
+    with hir_session():
+        for fn, expected in zip(fns, wants, strict=True):
+            typical = {'cell_access': (1,), 'aliased': ()}.get(fn.__name__, (cb,))
+            drive(fn, [typical])
+            assert run_case(fn) == expected, fn.__name__
+
+        # Pure spliced property between MAKE_FUNCTION and <genexpr> keeps VirtualFunc (no MakeFunction!).
+        h = ns['Holder']([-1, 0, 3])
+        drive(ns['pure_prop_genexpr'], [(h,)])
+        assert ns['pure_prop_genexpr'](h) is True
+        g_prop = graph_of(ns['pure_prop_genexpr'])
+        assert 'MakeFunction' not in g_prop, g_prop
+
+    # Swapping globals['__builtins__'] between calls must invalidate a spliced local lambda's builtin lookup.
+    ns2: dict[str, ta.Any] = {'__name__': 'm_vfunc_swap', '__builtins__': dict(vars(builtins), tag=1)}
+    exec(compile('def outer():\n    return (lambda: tag)()\n', '<m_vfunc_swap>', 'exec'), ns2)
+    outer = ns2['outer']
+    with hir_session():
+        drive(outer, [()])
+        assert outer() == 1
+        ns2['__builtins__'] = dict(vars(builtins), tag=2)
+        assert outer() == 2
+
+
+def test_float_sum_compensated_bit_exact_and_vault() -> None:
+    """
+    Fused float `sum(<genexpr>)` uses CPython 3.15's Neumaier compensated summation (`cs_add` / `cs_to_double`),
+    staying fused with zero deopts while matching CPython bit-for-bit across cancellation, overflow (`1e308`),
+    signed zero (`-0.0`), `inf`/`nan`, empty iterables (`int(0)`), filters, mixed `int`/`float`, Vault relocation,
+    and cross-arch `amd64`/`arm64` codegen.
+    """
+
+    def _f64_bits(x: float) -> int:
+        return struct.unpack('<Q', struct.pack('<d', x))[0]
+
+    def _bit_same(a: object, b: object) -> bool:
+        if type(a) is not type(b):
+            return False
+        if isinstance(a, float) and isinstance(b, float):
+            if math.isnan(a) and math.isnan(b):
+                return True
+            return _f64_bits(a) == _f64_bits(b)
+        return a == b
+
+    ns = _load_module(
+        """
+import itertools
+
+def sum_dict_vals(d):
+    return sum(v * 1.0 for v in d.values())
+
+def sum_list_filt(xs):
+    return sum(x for x in xs if x != 0.0)
+
+def sum_tuple3(a, b, c):
+    return sum(x * 1.0 for x in (a, b, c))
+
+def sum_chain(xs, d):
+    return sum(v for v in itertools.chain(xs, d.values()))
+
+def sum_mixed(xs, flag):
+    return sum((x * 1.0 if flag else x) for x in xs)
+""",
+        'm_float_sum_comp',
+    )
+
+    sum_dict = ns['sum_dict_vals']
+    sum_filt = ns['sum_list_filt']
+    sum_tup3 = ns['sum_tuple3']
+    sum_chain = ns['sum_chain']
+    sum_mixed = ns['sum_mixed']
+
+    edge_lists: list[list[float]] = [
+        [],
+        [1e16, 1.0, -1e16],
+        [1e16, 1.0, -1e16, 1e-16],
+        [1e100, 1.0, -1e100, 1e-100],
+        [1e308, 1e308, -1e308],
+        [1e308, 1e308, -1e308, -1e308],
+        [1e308, 1e308, float('-inf')],
+        [-0.0],
+        [-0.0, -0.0],
+        [0.0, -0.0],
+        [1.0, float('inf'), -1.0],
+        [float('inf'), float('-inf')],
+        [1.0, float('nan'), 2.0],
+    ]
+
+    check(
+        sum_dict,
+        [({'a': 1.0, 'b': 2.0, 'c': 3.0},)],
+        [
+            ({'a': 1e16, 'b': 1.0, 'c': -1e16},),
+            ({'a': 1e308, 'b': 1e308, 'c': -1e308},),
+            ({},),
+        ],
+    )
+    check(sum_tup3, [(1.0, 2.0, 3.0)], [(1e16, 1.0, -1e16), (-0.0, -0.0, -0.0)])
+
+    with hir_session():
+        drive(sum_dict, [({'a': 1.0, 'b': 2.0, 'c': 3.0},)])
+        drive(sum_filt, [([1.0, 0.0, 2.0],)])
+        drive(sum_tup3, [(1.0, 2.0, 3.0)])
+        drive(sum_chain, [([1.0, 2.0], {'a': 3.0})])
+        drive(sum_mixed, [([1, 2, 3], True), ([1, 2, 3], False)])
+
+        g_dict = graph_of(sum_dict)
+        assert 'VirtualDictIter' in g_dict and 'FloatAbs' in g_dict and 'MakeFunction' not in g_dict, g_dict
+
+        # Cancellation with zero new deopts!
+        d_cancel = {'a': 1e16, 'b': 1.0, 'c': -1e16}
+        deopts_before = _rt.get_code_state(sum_dict.__code__)['deopts']
+        for _ in range(5):
+            assert _bit_same(sum_dict(d_cancel), 1.0)
+        assert _rt.get_code_state(sum_dict.__code__)['deopts'] == deopts_before
+
+        # Bit-exact parity across all IEEE-754 edge cases.
+        for xs in edge_lists:
+            d = {f'k{i}': v for i, v in enumerate(xs)}
+            want_d = sum(v * 1.0 for v in d.values())
+            got_d = sum_dict(d)
+            assert _bit_same(got_d, want_d), (xs, want_d, got_d)
+
+            want_f = sum(x for x in xs if x != 0.0)
+            got_f = sum_filt(xs)
+            assert _bit_same(got_f, want_f), (xs, want_f, got_f)
+
+            want_c = sum(v for v in [*xs, *xs])
+            got_c = sum_chain(xs, d)
+            assert _bit_same(got_c, want_c), (xs, want_c, got_c)
+
+        assert _bit_same(sum_tup3(1e16, 1.0, -1e16), 1.0)
+        assert _bit_same(sum_tup3(-0.0, -0.0, -0.0), 0.0)
+        assert _bit_same(sum_mixed([2**53, 1, 1], False), 2**53 + 2)
+        assert _bit_same(sum_mixed([2**53, 1.0, 1.0], True), float(2**53) + 2.0)
+
+        # Vault round-trip + cross-arch amd64/arm64 codegen (verifies ConstFloat(inf) relocation too!).
+        md = get_compiled_metadata(sum_dict)
+        assert md is not None and md.get('tier') == 'optimizing'
+        prof = md.get('profile')
+        assert isinstance(prof, ProfileStore)
+        made = Inputs(
+            tier=_OPT_TIER,
+            profile=RecordedProfile(prof),
+            dicts=(sum_dict.__globals__, builtins.__dict__),
+            site_plans=plan_sites(sum_dict.__code__, RecordedProfile(prof)),
+        )
+        art = compile_relocatable(sum_dict.__code__, made, direct_entries=True)
+        assert art is not None
+        loaded = materialize_artifact(
+            art,
+            sum_dict.__code__,
+            own_globals=sum_dict.__globals__,
+            own_builtins=builtins.__dict__,
+            direct_entries=True,
+            verify_epoch=False,
+        )
+        assert loaded.mem.size > 0
+        for arch in ('amd64', 'arm64'):
+            gen = generate(sum_dict.__code__, made, target=Target(arch, 'linux'))
+            assert len(gen.machine) > 0, arch

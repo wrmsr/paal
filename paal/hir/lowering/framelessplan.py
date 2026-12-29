@@ -143,6 +143,7 @@ FRAMELESS_BOOL_RESULT: int = 1 << 31
 FRAMELESS_BOOL_NOT_RESULT: int = 1 << 32
 FRAMELESS_LEN_RESULT: int = 1 << 33
 FRAMELESS_GETATTR_HOOK: int = 1 << 34
+FRAMELESS_POST_POP_SHIFT: int = 35
 
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)

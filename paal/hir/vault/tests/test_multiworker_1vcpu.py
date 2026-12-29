@@ -115,7 +115,8 @@ try:
     while time.monotonic() < deadline:
         got = [fn(12) for fn in fns]
         assert got == expected
-        c = prt._RUNTIME.compiles
+        # Read `_compiles` directly so the `JitRuntime.compiles` property getter does not become a hot 41st compile.
+        c = prt._RUNTIME._compiles
         if c >= 40 and c == last_comp and prt._RUNTIME.is_idle():
             streak += 1
             if streak >= 5:
@@ -128,7 +129,7 @@ try:
     eng = prt._RUNTIME._engine
     out = {
         'settled_s': settled_s,
-        'compiles': prt._RUNTIME.compiles,
+        'compiles': prt._RUNTIME._compiles,
         'idle': prt._RUNTIME.is_idle(),
         'cache': eng.stats.snapshot(),
         'workers_started': worker_starts[0],

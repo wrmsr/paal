@@ -3797,7 +3797,7 @@ def _process_dataclass__1f4f1924374ded3234c508e738b4bf0547077894():
 
 
 @_register(
-    installer_sha1='863ea66fb9e086885966f8e4805dd002a83cd766',
+    installer_sha1='bbc6548122e886368729251874d38aaeeb23f774',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3817,16 +3817,17 @@ def _process_dataclass__1f4f1924374ded3234c508e738b4bf0547077894():
             "), 'instance', 'missing', False), (('code_addr', True, True, None, True, True, None, False, None), 'instan"
             "ce', 'value', False), (('window', True, True, None, True, True, None, False, None), 'instance', 'value', F"
             "alse), (('result_kind', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('"
-            "getattr_hook', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('observed'"
-            ", True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ("
-            "'none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "getattr_hook', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('getattr_a"
+            "ddr', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('observed', True, T"
+            "rue, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',),"
+            " (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallGetter'),
     ),
 )
-def _process_dataclass__863ea66fb9e086885966f8e4805dd002a83cd766():
+def _process_dataclass__bbc6548122e886368729251874d38aaeeb23f774():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3834,9 +3835,10 @@ def _process_dataclass__863ea66fb9e086885966f8e4805dd002a83cd766():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__code_addr__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__getattr_addr__ = __dc_gen__spec__.fields[19].default
         __dc_gen__init__default__getattr_hook__ = __dc_gen__spec__.fields[18].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[20].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__result_kind__ = __dc_gen__spec__.fields[17].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
@@ -3863,6 +3865,7 @@ def _process_dataclass__863ea66fb9e086885966f8e4805dd002a83cd766():
             window=__dc_gen__init__default__window__,
             result_kind=__dc_gen__init__default__result_kind__,
             getattr_hook=__dc_gen__init__default__getattr_hook__,
+            getattr_addr=__dc_gen__init__default__getattr_addr__,
             observed=__dc_gen__init__default__observed__,
         ):
             self.rep = rep
@@ -3877,6 +3880,7 @@ def _process_dataclass__863ea66fb9e086885966f8e4805dd002a83cd766():
             self.window = window
             self.result_kind = result_kind
             self.getattr_hook = getattr_hook
+            self.getattr_addr = getattr_addr
             self.observed = observed
 
         __dc_gen__set_cls_attr__(
@@ -3898,6 +3902,7 @@ def _process_dataclass__863ea66fb9e086885966f8e4805dd002a83cd766():
                 'window',
                 'result_kind',
                 'getattr_hook',
+                'getattr_addr',
                 'observed',
             ),
             return_type=None,
@@ -3921,6 +3926,7 @@ def _process_dataclass__863ea66fb9e086885966f8e4805dd002a83cd766():
             parts.append(f"window={self.window!r}")
             parts.append(f"result_kind={self.result_kind!r}")
             parts.append(f"getattr_hook={self.getattr_hook!r}")
+            parts.append(f"getattr_addr={self.getattr_addr!r}")
             parts.append(f"observed={self.observed!r}")
             return (
                 f"{self.__class__.__qualname__}("

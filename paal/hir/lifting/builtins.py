@@ -1642,6 +1642,11 @@ class BuiltinRules:
         ):
             st.stack[-1] = index = frames.as_object(index)
 
+        # A dict store can mutate `globals['__builtins__']`; materialize any live `VirtualFunc` below the store first.
+        for at_vf in range(len(st.stack) - 3):
+            if isinstance(st.stack[at_vf].value, VirtualFunc):
+                st.stack[at_vf] = frames.boxed(st.stack[at_vf])
+
         state = frames.frame_state(instr)
         if not self._guard_dict_container(container.value, kind, '__setitem__', state):
             return False

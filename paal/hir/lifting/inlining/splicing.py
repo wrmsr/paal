@@ -31,6 +31,7 @@ from ...ir.ops import Resumed
 from ...ir.ops import VirtualEmptyDict
 from ...ir.ops import VirtualFunc
 from ...ir.ops import VirtualTuple
+from ...ir.optraits import NON_CLOBBERING_IR_OPS
 from ...ir.reps import Rep
 from ...ir.states import FrameState
 from ...ir.values import Value
@@ -40,6 +41,7 @@ from ..capabilities.coercer import ValueCoercer
 from ..capabilities.effects import FrameEffects
 from ..capabilities.framemodel import FrameStateModel
 from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.graphemit import GraphMark
 from ..capabilities.inliningstate import InliningState
 from ..capabilities.policy import CompilePolicy
 from ..capabilities.scopes import LiftScopeStack
@@ -767,6 +769,44 @@ def _join_splice_ends(
 ##
 
 
+def _materialize_below_virtual_funcs(
+        frames: FrameStateModel,
+        inlining_state: InliningState,
+        limit: int,
+) -> None:
+    """Materialize any `VirtualFunc` below `limit` so `PyFunction_New` captures `__builtins__` before side effects."""
+
+    st = frames.state
+    for at in range(limit):
+        entry = st.stack[at]
+        if not isinstance(entry.value, VirtualFunc):
+            continue
+        old_vf = entry.value
+        boxed = frames.boxed(entry)
+        st.stack[at] = boxed
+        if old_vf in inlining_state.local_funcs:
+            inlining_state.local_funcs[boxed.value] = inlining_state.local_funcs.pop(old_vf)
+        if old_vf in inlining_state.local_genexprs:
+            inlining_state.local_genexprs[boxed.value] = inlining_state.local_genexprs.pop(old_vf)
+
+
+def _splice_may_clobber_builtins(
+        graph: GraphEmitter,
+        mark: GraphMark,
+        resumed_at: Block | None,
+) -> bool:
+    if resumed_at is not None:
+        return True
+    for op in mark.start.ops[mark.ops_mark:]:
+        if type(op) not in NON_CLOBBERING_IR_OPS:
+            return True
+    for blk in graph.graph.blocks[mark.blocks_mark:]:
+        for op in blk.ops:
+            if type(op) not in NON_CLOBBERING_IR_OPS:
+                return True
+    return False
+
+
 def splice_function(
         graph: GraphEmitter,
         scopes: LiftScopeStack,
@@ -835,141 +875,159 @@ def splice_function(
         return False
 
     code = plan.code
-    mark = graph.mark()
-    start = mark.start
-    saved_state = frames.state
     outer_inline = scopes.inline
-    saved_taken = set(scopes.taken)
-    caller = saved_state.copy()
-    frames.state = caller
-    exits: list[Exit] = []
-    callee_kept: ta.Sequence[object] = ()
-    cfg_loop_callouts = 0
-    cfg_mono = False
-    unprofiled_callee = False
+    below_limit = len(frames.state.stack) - req.window
+    has_below_vf = (
+        outer_inline is None and
+        below_limit > 0 and
+        any(isinstance(frames.state.stack[i].value, VirtualFunc) for i in range(below_limit))
+    )
 
-    try:
-        arg_vals = _collect_splice_arg_vals(graph, frames, caller, req)
-        call_state = _emit_splice_guards(graph, frames, req, plan, arg_vals)
-        params, ctx, va_slot, varkw_slot = _build_splice_params_and_ctx(
-            graph,
-            scopes,
-            policy,
-            frames,
-            inlining_state,
-            req,
-            plan,
-            outer_inline,
-            start,
-            call_state,
-            arg_vals,
-        )
+    while True:
+        mark = graph.mark()
+        start = mark.start
+        saved_state = frames.state
+        saved_taken = set(scopes.taken)
+        caller = saved_state.copy()
+        frames.state = caller
+        exits: list[Exit] = []
+        callee_kept: ta.Sequence[object] = ()
+        cfg_loop_callouts = 0
+        cfg_mono = False
+        unprofiled_callee = False
 
-        inner = State(
-            [],
-            params + [UNBOUND] * (code.co_nlocals - len(params)),
-            dict(caller.ints),
-            dict(caller.floats),
-            dict(caller.types),
-        )
-        if (
-            plan.bound.varkw_pairs and
-            varkw_slot >= 0 and
-            isinstance(vk_v := params[varkw_slot], Value) and
-            (dver := _rt.type_version(dict))
-        ):
-            inner.types[vk_v] = TypeFact(dict, dver)
-        if va_slot >= 0 and isinstance(va_v := params[va_slot], Value) and (tver := _rt.type_version(tuple)):
-            inner.types[va_v] = TypeFact(tuple, tver)
-
-        profile = policy.profiles(code) if policy.profiles is not None else None
-        unprofiled_callee = profile is None and policy.profiles is not None
-        if profile is None:
-            callee_calls = NO_CALL_PLANS
-        else:
-            callee_calls, callee_kept = get_callee_plans(policy, inlining_state, code, profile, plan.decoded)
-
-        with scopes.enter_callee(
-            code=code,
-            decoded=plan.decoded,
-            inline=ctx,
-            profile=profile,
-            call_plans=callee_calls,
-        ):
-            frames.state = inner
-            body_cur = graph.cur
-            body_ops_mark = len(body_cur.ops)
-            body_blocks_mark = len(graph.graph.blocks)
-            only_raises_blks: set[Block] = set()
-            cfg_loop_callouts, cfg_mono = splice_cfg(
+        try:
+            arg_vals = _collect_splice_arg_vals(graph, frames, caller, req)
+            call_state = _emit_splice_guards(graph, frames, req, plan, arg_vals)
+            params, ctx, va_slot, varkw_slot = _build_splice_params_and_ctx(
                 graph,
                 scopes,
-                frames,
-                effects,
-                branches,
-                cfg_state,
-                joins,
-                plan.order,
-                exits,
-                lift_instr=lift_instr,
-                outer_in_loop=ctx.in_loop,
-                only_raises_blks=only_raises_blks,
-            )
-            if not exits:
-                raise NotInlinedError('no way through it returns')
-
-            if req.forbid_not_implemented:
-                check_forbid_not_implemented(graph, req.instr, exits, mark.blocks_mark)
-            if req.require_nonneg_int:
-                enforce_nonneg_int_exits(graph, exits, mark.blocks_mark, call_state)
-            if unprofiled_callee:
-                check_unprofiled_callee(graph, body_cur, body_ops_mark, body_blocks_mark)
-
-            lifted_ops, eff_ops = check_splice_budget(
-                graph,
                 policy,
-                inlining_state.budget,
+                frames,
+                inlining_state,
+                req,
+                plan,
                 outer_inline,
-                exits,
-                mark.blocks_mark,
-                live_instrs=plan.live_instrs,
-                virtual_arg_roots=plan.virtual_arg_roots,
-                has_varargs=plan.has_varargs,
-                has_varkw=plan.has_varkw,
-                is_await_coro=plan.is_await_coro,
-                cfg_loop_callouts=cfg_loop_callouts,
-                cfg_mono=cfg_mono,
+                start,
+                call_state,
+                arg_vals,
             )
-    except (NotInlinedError, HirUnsupportedError):
-        if unprofiled_callee:
-            graph.graph.held_back += 1  # (the callee has not run compiled yet: a later compile may splice it)
-        graph.rollback(mark)
-        scopes.null_done = None
-        scopes.taken = saved_taken
-        frames.state = saved_state
-        return False
+
+            inner = State(
+                [],
+                params + [UNBOUND] * (code.co_nlocals - len(params)),
+                dict(caller.ints),
+                dict(caller.floats),
+                dict(caller.types),
+            )
+            if (
+                plan.bound.varkw_pairs and
+                varkw_slot >= 0 and
+                isinstance(vk_v := params[varkw_slot], Value) and
+                (dver := _rt.type_version(dict))
+            ):
+                inner.types[vk_v] = TypeFact(dict, dver)
+            if va_slot >= 0 and isinstance(va_v := params[va_slot], Value) and (tver := _rt.type_version(tuple)):
+                inner.types[va_v] = TypeFact(tuple, tver)
+
+            profile = policy.profiles(code) if policy.profiles is not None else None
+            unprofiled_callee = profile is None and policy.profiles is not None
+            if profile is None:
+                callee_calls = NO_CALL_PLANS
+            else:
+                callee_calls, callee_kept = get_callee_plans(policy, inlining_state, code, profile, plan.decoded)
+
+            with scopes.enter_callee(
+                code=code,
+                decoded=plan.decoded,
+                inline=ctx,
+                profile=profile,
+                call_plans=callee_calls,
+            ):
+                frames.state = inner
+                body_cur = graph.cur
+                body_ops_mark = len(body_cur.ops)
+                body_blocks_mark = len(graph.graph.blocks)
+                only_raises_blks: set[Block] = set()
+                cfg_loop_callouts, cfg_mono = splice_cfg(
+                    graph,
+                    scopes,
+                    frames,
+                    effects,
+                    branches,
+                    cfg_state,
+                    joins,
+                    plan.order,
+                    exits,
+                    lift_instr=lift_instr,
+                    outer_in_loop=ctx.in_loop,
+                    only_raises_blks=only_raises_blks,
+                )
+                if not exits:
+                    raise NotInlinedError('no way through it returns')
+
+                if req.forbid_not_implemented:
+                    check_forbid_not_implemented(graph, req.instr, exits, mark.blocks_mark)
+                if req.require_nonneg_int:
+                    enforce_nonneg_int_exits(graph, exits, mark.blocks_mark, call_state)
+                if unprofiled_callee:
+                    check_unprofiled_callee(graph, body_cur, body_ops_mark, body_blocks_mark)
+
+                lifted_ops, eff_ops = check_splice_budget(
+                    graph,
+                    policy,
+                    inlining_state.budget,
+                    outer_inline,
+                    exits,
+                    mark.blocks_mark,
+                    live_instrs=plan.live_instrs,
+                    virtual_arg_roots=plan.virtual_arg_roots,
+                    has_varargs=plan.has_varargs,
+                    has_varkw=plan.has_varkw,
+                    is_await_coro=plan.is_await_coro,
+                    cfg_loop_callouts=cfg_loop_callouts,
+                    cfg_mono=cfg_mono,
+                )
+        except (NotInlinedError, HirUnsupportedError):
+            if unprofiled_callee:
+                graph.graph.held_back += 1  # (the callee has not run compiled yet: a later compile may splice it)
+            graph.rollback(mark)
+            scopes.null_done = None
+            scopes.taken = saved_taken
+            frames.state = saved_state
+            return False
+
+        resumed_at: Block | None = ctx.resumed if outer_inline is None else None
+        if resumed_at is not None:
+            try_drop_pure_leaf_resumed(
+                graph,
+                resumed_at,
+                plan.live_instrs,
+                eff_ops,
+                plan.decoded,
+                exits,
+                ctx,
+                req.ctor_inst,
+                only_raises_blks,
+            )
+
+        if resumed_at is not None and not resumes_at(graph, resumed_at):
+            start.term = Jump(target=check.not_none(start.term).successors()[0])
+            resumed_at = None
+
+        if has_below_vf and _splice_may_clobber_builtins(graph, mark, resumed_at):
+            graph.rollback(mark)
+            scopes.null_done = None
+            scopes.taken = saved_taken
+            frames.state = saved_state
+            _materialize_below_virtual_funcs(frames, inlining_state, below_limit)
+            has_below_vf = False
+            continue
+        break
 
     if outer_inline is None:
         inlining_state.budget.ops += lifted_ops
     graph.graph.pins += [func, code, *callee_kept]
-
-    resumed_at: Block | None = ctx.resumed if outer_inline is None else None
-    if resumed_at is not None:
-        try_drop_pure_leaf_resumed(
-            graph,
-            resumed_at,
-            plan.live_instrs,
-            eff_ops,
-            plan.decoded,
-            exits,
-            ctx,
-            req.ctor_inst,
-            only_raises_blks,
-        )
-
-    if resumed_at is not None and not resumes_at(graph, resumed_at):
-        start.term = Jump(target=check.not_none(start.term).successors()[0])
-        resumed_at = None
 
     if resumed_at is not None:
         graph.graph.spliced.add(req.instr.offset)

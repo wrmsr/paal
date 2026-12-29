@@ -676,6 +676,12 @@ def _an_call_getter(ctx: AnalyzeCtx, op: CallGetter) -> None:
     ctx.add_pin(fref)
     ctx.add_pin(cref)
     ctx.addr_map.setdefault(op.state_addr, CodeStateSlot(cref))
+    if op.getattr_addr:
+        ga = ctx.pins_by_id.get(op.getattr_addr)
+        if ga is None:
+            raise UncacheableError('call_getter_unknown_getattr', f'{op.getattr_addr:#x}')
+        garef = ctx.register_obj(ga)
+        ctx.add_pin(garef)
 
 
 def _an_make_gen1(ctx: AnalyzeCtx, op: MakeGen1) -> None:

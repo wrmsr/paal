@@ -501,6 +501,16 @@ def _v_class_attr(ctx: ResolveContext, rec: ClassAttrCheck) -> None:  # noqa: C9
         _check_class_expected(found_d, rec, ctx, tcls)
         return
 
+    if k == 'getattr_hook':
+        found_ga = next(
+            (c.__dict__['__getattr__'] for c in tcls.__mro__ if c is not object and '__getattr__' in c.__dict__),
+            _MISSING,
+        )
+        if found_ga is _MISSING:
+            raise ValidationError(f'getattr_hook missing for {tcls}')
+        _check_class_expected(found_ga, rec, ctx, tcls)
+        return
+
     if k == 'super':
         owner_s = resolve_ref(rec.extra_ref, ctx) if rec.extra_ref is not None else None
         if not issubclass(type(owner_s), type):

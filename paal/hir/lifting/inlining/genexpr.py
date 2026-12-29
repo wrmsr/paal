@@ -40,6 +40,7 @@ from ...ir.ops import ConstInt
 from ...ir.ops import DictItem
 from ...ir.ops import DictIterVal
 from ...ir.ops import Dup
+from ...ir.ops import FloatAbs
 from ...ir.ops import FloatBinary
 from ...ir.ops import FloatCompare
 from ...ir.ops import GuardCell
@@ -528,6 +529,7 @@ class _GenexprFuser:
         '_container',
         '_container_ex_lbl',
         '_cur_acc',
+        '_cur_comp',
         '_cur_has',
         '_default_entry',
         '_default_instrs',
@@ -600,6 +602,7 @@ class _GenexprFuser:
         self._loop_state: FrameState | None = None
         self._active_d_own: Value | None = None
         self._cur_acc: Value | None = None
+        self._cur_comp: Value | None = None
         self._cur_has: Value | None = None
         self._container: Value | None = None
         self._default_entry: Entry | None = None
@@ -609,12 +612,15 @@ class _GenexprFuser:
         self._b_ctxs: dict[str, Inline] = {}
         self._b_joins: dict[str, BodyJoin] = {}
         self._b_hir: dict[str, Block] = {}
-        self._latch_in: list[tuple[Block, Value | None, Value | None]] = []
+        self._latch_in: list[tuple[Block, Value | None, Value | None, Value | None]] = []
         self._short_in: list[tuple[Block, bool]] = []
         self._short_vals: list[tuple[Block, Value]] = []
 
     def _tracks_has(self, sum_rep: Rep) -> bool:
         return self._reducer in (min, max) or (self._reducer is sum and sum_rep is Rep.FLOAT)
+
+    def _tracks_comp(self, sum_rep: Rep) -> bool:
+        return self._reducer is sum and sum_rep is Rep.FLOAT
 
     def _emit_stage_bounds(
             self,
@@ -816,7 +822,7 @@ class _GenexprFuser:
             skip_b.loop = in_loop
             skip_b.preds = [src_b]
             self._release_body_locals(skip_b, st_e, ctx_e)
-            self._latch_in.append((skip_b, self._cur_acc, self._cur_has))
+            self._latch_in.append((skip_b, self._cur_acc, self._cur_has, self._cur_comp))
             return skip_b
 
         dst_h = self._b_hir[dst_lbl]
@@ -1001,7 +1007,7 @@ class _GenexprFuser:
                 owned=obj_e.owned,
             ))
             self._release_body_locals(hb_now, frames.state, ctx_cur)
-            self._latch_in.append((hb_now, None, None))
+            self._latch_in.append((hb_now, None, None, None))
             return
 
         if self._reducer is set:
@@ -1037,7 +1043,7 @@ class _GenexprFuser:
                     graph.emit_at(Close(args=[obj_e.value]))
 
             self._release_body_locals(hb_now, frames.state, ctx_cur)
-            self._latch_in.append((hb_now, None, None))
+            self._latch_in.append((hb_now, None, None, None))
             return
 
         if self._reducer in (sum, min, max):
@@ -1063,18 +1069,44 @@ class _GenexprFuser:
                         op='add', args=[check.not_none(self._cur_acc), yv], state=y_state_after,
                     ))
                     self._release_body_locals(hb_now, frames.state, ctx_cur)
-                    self._latch_in.append((hb_now, acc_next, None))
+                    self._latch_in.append((hb_now, acc_next, None, None))
                     return
             else:
+                if self._reducer is sum and (
+                    y_entry.value.rep is Rep.INT or frames.known_type(y_entry.value) is int
+                ):
+                    raise NotInlinedError('genexpr mixed int/float sum')
                 yv = coercer.float_of(y_entry, float, y_state)
                 coercer.release_number(y_entry)
                 if self._reducer is sum:
-                    acc_next = graph.emit_at(FloatBinary(
-                        op='add', args=[check.not_none(self._cur_acc), yv],
-                    ))
-                    true_s = graph.emit_at(ConstBool(value=True))
+                    # Match CPython 3.15 Python/bltinmodule.c:cs_add (Neumaier compensated float summation).
+                    hi_p = check.not_none(self._cur_acc)
+                    lo_p = check.not_none(self._cur_comp)
+                    t_v = graph.emit_at(FloatBinary(op='add', args=[hi_p, yv]), block=hb_now)
+                    abs_hi = graph.emit_at(FloatAbs(args=[hi_p]), block=hb_now)
+                    abs_yv = graph.emit_at(FloatAbs(args=[yv]), block=hb_now)
+                    hi_ge = graph.emit_at(FloatCompare(cond='ge', args=[abs_hi, abs_yv]), block=hb_now)
+                    true_s = graph.emit_at(ConstBool(value=True), block=hb_now)
                     self._release_body_locals(hb_now, frames.state, ctx_cur)
-                    self._latch_in.append((hb_now, acc_next, true_s))
+
+                    ge_blk = graph.graph.new_block('gx_cs_ge')
+                    ge_blk.loop = in_loop
+                    ge_blk.preds = [hb_now]
+                    lt_blk = graph.graph.new_block('gx_cs_lt')
+                    lt_blk.loop = in_loop
+                    lt_blk.preds = [hb_now]
+                    hb_now.term = Branch(cond=hi_ge, then=ge_blk, orelse=lt_blk)
+
+                    d_ge = graph.emit_at(FloatBinary(op='sub', args=[hi_p, t_v]), block=ge_blk)
+                    e_ge = graph.emit_at(FloatBinary(op='add', args=[d_ge, yv]), block=ge_blk)
+                    lo_ge = graph.emit_at(FloatBinary(op='add', args=[lo_p, e_ge]), block=ge_blk)
+
+                    d_lt = graph.emit_at(FloatBinary(op='sub', args=[yv, t_v]), block=lt_blk)
+                    e_lt = graph.emit_at(FloatBinary(op='add', args=[d_lt, hi_p]), block=lt_blk)
+                    lo_lt = graph.emit_at(FloatBinary(op='add', args=[lo_p, e_lt]), block=lt_blk)
+
+                    self._latch_in.append((ge_blk, t_v, true_s, lo_ge))
+                    self._latch_in.append((lt_blk, t_v, true_s, lo_lt))
                     return
 
             # `min` / `max`: update accumulator when `not cur_has` or `yv < cur_acc` / `yv > cur_acc`.
@@ -1098,8 +1130,8 @@ class _GenexprFuser:
             cmp_blk.term = Branch(cond=better, then=take_blk, orelse=keep_blk)
             take_blk.preds = [hb_now, cmp_blk]
             keep_blk.preds = [cmp_blk]
-            self._latch_in.append((take_blk, yv, true_v))
-            self._latch_in.append((keep_blk, acc_p, true_v))
+            self._latch_in.append((take_blk, yv, true_v, None))
+            self._latch_in.append((keep_blk, acc_p, true_v, None))
             return
 
         bcond = self._bool_of_entry(y_entry, y_state)
@@ -1125,7 +1157,7 @@ class _GenexprFuser:
             hb_now.term = Branch(cond=bcond, then=cont_b, orelse=short_b)
             self._short_in.append((short_b, False))
 
-        self._latch_in.append((cont_b, None, None))
+        self._latch_in.append((cont_b, None, None, None))
 
     def _walk_body(
             self,
@@ -1201,20 +1233,22 @@ class _GenexprFuser:
             target_blk: Block,
             *,
             tracks_has: bool,
-    ) -> tuple[Value | None, Value | None]:
+            tracks_comp: bool,
+    ) -> tuple[Value | None, Value | None, Value | None]:
         graph = self._graph
-        target_blk.preds = [b_l for b_l, _, _ in self._latch_in]
-        for b_l, _, _ in self._latch_in:
+        target_blk.preds = [b_l for b_l, _, _, _ in self._latch_in]
+        for b_l, _, _, _ in self._latch_in:
             b_l.term = Jump(target=target_blk)
 
         acc_out: Value | None = None
         has_out: Value | None = None
+        comp_out: Value | None = None
         if self._reducer in (sum, min, max):
             if len(self._latch_in) == 1:
                 acc_out = check.not_none(self._latch_in[0][1])
             else:
                 acc_lphi = ta.cast(Phi, graph.graph.add(Phi(rep=sum_rep)))
-                acc_lphi.incoming.extend(check.not_none(v_a) for _, v_a, _ in self._latch_in)
+                acc_lphi.incoming.extend(check.not_none(v_a) for _, v_a, _, _ in self._latch_in)
                 target_blk.phis.append(acc_lphi)
                 acc_out = acc_lphi
             if tracks_has:
@@ -1222,10 +1256,18 @@ class _GenexprFuser:
                     has_out = check.not_none(self._latch_in[0][2])
                 else:
                     has_lphi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.BOOL)))
-                    has_lphi.incoming.extend(check.not_none(v_h) for _, _, v_h in self._latch_in)
+                    has_lphi.incoming.extend(check.not_none(v_h) for _, _, v_h, _ in self._latch_in)
                     target_blk.phis.append(has_lphi)
                     has_out = has_lphi
-        return acc_out, has_out
+            if tracks_comp:
+                if len(self._latch_in) == 1:
+                    comp_out = check.not_none(self._latch_in[0][3])
+                else:
+                    comp_lphi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.FLOAT)))
+                    comp_lphi.incoming.extend(check.not_none(v_c) for _, _, _, v_c in self._latch_in)
+                    target_blk.phis.append(comp_lphi)
+                    comp_out = comp_lphi
+        return acc_out, has_out, comp_out
 
     def _emit_stage(
             self,
@@ -1234,20 +1276,22 @@ class _GenexprFuser:
             cur_blk: Block,
             cur_acc: Value | None,
             cur_has: Value | None,
+            cur_comp: Value | None,
             caller: State,
             sum_rep: Rep,
-    ) -> tuple[Block | None, Value | None, Value | None]:
+    ) -> tuple[Block | None, Value | None, Value | None, Value | None]:
         graph = self._graph
         base_loop_state = check.not_none(self._base_loop_state)
         tracks_has = self._tracks_has(sum_rep)
+        tracks_comp = self._tracks_comp(sum_rep)
 
         if stage.kind == 'empty':
-            return cur_blk, cur_acc, cur_has
+            return cur_blk, cur_acc, cur_has, cur_comp
 
         if stage.kind == 'static_tuple':
             in_loop = cur_blk.loop
             blk_now: Block | None = cur_blk
-            acc_now, has_now = cur_acc, cur_has
+            acc_now, has_now, comp_now = cur_acc, cur_has, cur_comp
             self._loop_state = base_loop_state
             self._active_d_own = None
             for elem_v in stage.elems:
@@ -1255,6 +1299,7 @@ class _GenexprFuser:
                     break
                 self._cur_acc = acc_now
                 self._cur_has = has_now
+                self._cur_comp = comp_now
                 ctx_u = Inline(
                     base_loop_state,
                     0,
@@ -1275,15 +1320,20 @@ class _GenexprFuser:
                 self._frames.state = inner_u
                 self._walk_body(sum_rep, inner_u, ctx_u, blk_now, in_loop=in_loop)
                 if not self._latch_in:
-                    return None, None, None
+                    return None, None, None, None
                 if len(self._latch_in) == 1:
-                    blk_now, acc_now, has_now = self._latch_in[0]
+                    blk_now, acc_now, has_now, comp_now = self._latch_in[0]
                 else:
                     next_u = graph.graph.new_block('genexpr step')
                     next_u.loop = in_loop
-                    acc_now, has_now = self._join_latch(sum_rep, next_u, tracks_has=tracks_has)
+                    acc_now, has_now, comp_now = self._join_latch(
+                        sum_rep,
+                        next_u,
+                        tracks_has=tracks_has,
+                        tracks_comp=tracks_comp,
+                    )
                     blk_now = next_u
-            return blk_now, acc_now, has_now
+            return blk_now, acc_now, has_now, comp_now
 
         if stage.kind == 'dict_iter':
             seq_cls = check.not_none(stage.seq_cls)
@@ -1316,6 +1366,7 @@ class _GenexprFuser:
 
             acc_phi: Phi | None = None
             has_phi: Phi | None = None
+            comp_phi: Phi | None = None
             if self._reducer in (sum, min, max):
                 acc_phi = ta.cast(Phi, graph.graph.add(Phi(rep=sum_rep)))
                 acc_phi.incoming.append(check.not_none(cur_acc))
@@ -1324,6 +1375,10 @@ class _GenexprFuser:
                     has_phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.BOOL)))
                     has_phi.incoming.append(check.not_none(cur_has))
                     hdr.phis.append(has_phi)
+                if tracks_comp:
+                    comp_phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.FLOAT)))
+                    comp_phi.incoming.append(check.not_none(cur_comp))
+                    hdr.phis.append(comp_phi)
 
             body_entry = graph.graph.new_block('genexpr dict body')
             body_entry.loop = True
@@ -1345,6 +1400,7 @@ class _GenexprFuser:
             item_v = graph.emit_at(DictIterVal(), block=body_entry)
             self._cur_acc = acc_phi
             self._cur_has = has_phi
+            self._cur_comp = comp_phi
             ctx_d = Inline(
                 stage_loop_state,
                 0,
@@ -1368,11 +1424,18 @@ class _GenexprFuser:
             if self._latch_in:
                 latch_d = graph.graph.new_block('genexpr dict latch')
                 latch_d.loop = True
-                acc_l, has_l = self._join_latch(sum_rep, latch_d, tracks_has=tracks_has)
+                acc_l, has_l, comp_l = self._join_latch(
+                    sum_rep,
+                    latch_d,
+                    tracks_has=tracks_has,
+                    tracks_comp=tracks_comp,
+                )
                 if acc_phi is not None:
                     acc_phi.incoming.append(check.not_none(acc_l))
                 if has_phi is not None:
                     has_phi.incoming.append(check.not_none(has_l))
+                if comp_phi is not None:
+                    comp_phi.incoming.append(check.not_none(comp_l))
                 graph.cur, self._scopes.inline = latch_d, None
                 graph.emit_at(BackEdge(instr=self._first_ins, state=stage_loop_state, deopt_on_pending=True))
                 hdr.preds.append(latch_d)
@@ -1392,6 +1455,7 @@ class _GenexprFuser:
 
             done_acc: Value | None = None
             done_has: Value | None = None
+            done_comp: Value | None = None
             if acc_phi is not None:
                 done_acc_phi = ta.cast(Phi, graph.graph.add(Phi(rep=sum_rep)))
                 done_acc_phi.incoming.extend((check.not_none(cur_acc), acc_phi))
@@ -1402,7 +1466,12 @@ class _GenexprFuser:
                 done_has_phi.incoming.extend((check.not_none(cur_has), has_phi))
                 stage_done.phis.append(done_has_phi)
                 done_has = done_has_phi
-            return stage_done, done_acc, done_has
+            if comp_phi is not None:
+                done_comp_phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.FLOAT)))
+                done_comp_phi.incoming.extend((check.not_none(cur_comp), comp_phi))
+                stage_done.phis.append(done_comp_phi)
+                done_comp = done_comp_phi
+            return stage_done, done_acc, done_has, done_comp
 
         # Indexed loop: 'range_call' | 'range_obj' | 'seq'
         start_v, stop_v, step_const, step_v = check.not_none(bounds)
@@ -1420,6 +1489,7 @@ class _GenexprFuser:
 
         acc_phi_i: Phi | None = None
         has_phi_i: Phi | None = None
+        comp_phi_i: Phi | None = None
         if self._reducer in (sum, min, max):
             acc_phi_i = ta.cast(Phi, graph.graph.add(Phi(rep=sum_rep)))
             acc_phi_i.incoming.append(check.not_none(cur_acc))
@@ -1428,6 +1498,10 @@ class _GenexprFuser:
                 has_phi_i = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.BOOL)))
                 has_phi_i.incoming.append(check.not_none(cur_has))
                 hdr.phis.append(has_phi_i)
+            if tracks_comp:
+                comp_phi_i = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.FLOAT)))
+                comp_phi_i.incoming.append(check.not_none(cur_comp))
+                hdr.phis.append(comp_phi_i)
 
         body_entry = graph.graph.new_block('genexpr body')
         body_entry.loop = True
@@ -1452,6 +1526,7 @@ class _GenexprFuser:
 
         self._cur_acc = acc_phi_i
         self._cur_has = has_phi_i
+        self._cur_comp = comp_phi_i
         ctx_i = Inline(
             base_loop_state,
             0,
@@ -1475,11 +1550,18 @@ class _GenexprFuser:
         if self._latch_in:
             latch = graph.graph.new_block('genexpr latch')
             latch.loop = True
-            acc_li, has_li = self._join_latch(sum_rep, latch, tracks_has=tracks_has)
+            acc_li, has_li, comp_li = self._join_latch(
+                sum_rep,
+                latch,
+                tracks_has=tracks_has,
+                tracks_comp=tracks_comp,
+            )
             if acc_phi_i is not None:
                 acc_phi_i.incoming.append(check.not_none(acc_li))
             if has_phi_i is not None:
                 has_phi_i.incoming.append(check.not_none(has_li))
+            if comp_phi_i is not None:
+                comp_phi_i.incoming.append(check.not_none(comp_li))
             graph.cur, self._scopes.inline = latch, None
             idx_next = graph.emit_at(IntBinary(op='add', args=[idx_phi, step_v], state=base_loop_state))
             graph.emit_at(BackEdge(instr=self._first_ins, state=base_loop_state, deopt_on_pending=True))
@@ -1489,7 +1571,7 @@ class _GenexprFuser:
         else:
             hdr.loop = cur_blk.loop
 
-        return exhausted_blk, acc_phi_i, has_phi_i
+        return exhausted_blk, acc_phi_i, has_phi_i, comp_phi_i
 
     def _finalize_result(
             self,
@@ -1499,6 +1581,7 @@ class _GenexprFuser:
             exhausted_blk: Block | None,
             final_acc: Value | None,
             final_has: Value | None,
+            final_comp: Value | None,
     ) -> tuple[Block | None, Value | None]:
         graph = self._graph
         if self._branch_targets is not None:
@@ -1549,7 +1632,41 @@ class _GenexprFuser:
                 empty_sf.preds = [ex_b]
                 empty_sf.term = Leave(state=call0_state)
                 ex_b.term = Branch(cond=check.not_none(final_has), then=done_sf, orelse=empty_sf)
-                return done_sf, check.not_none(final_acc)
+
+                # Match CPython 3.15 Python/bltinmodule.c:cs_to_double(hi, lo):
+                #   if lo != 0.0 and isfinite(lo): return hi + lo; else return hi
+                hi_f = check.not_none(final_acc)
+                lo_f = check.not_none(final_comp)
+                abs_lo = graph.emit_at(FloatAbs(args=[lo_f]), block=done_sf)
+                z_f = graph.emit_at(ConstFloat(obj=0.0), block=done_sf)
+                inf_obj = float('inf')
+                graph.pin(inf_obj)
+                inf_f = graph.emit_at(ConstFloat(obj=inf_obj), block=done_sf)
+                gt_zero = graph.emit_at(FloatCompare(cond='gt', args=[abs_lo, z_f]), block=done_sf)
+
+                chk_fin = graph.graph.new_block('genexpr sum float fin')
+                chk_fin.loop = ex_b.loop
+                chk_fin.preds = [done_sf]
+                add_lo = graph.graph.new_block('genexpr sum float addlo')
+                add_lo.loop = ex_b.loop
+                keep_hi = graph.graph.new_block('genexpr sum float keep')
+                keep_hi.loop = ex_b.loop
+                join_sf = graph.graph.new_block('genexpr sum float ret')
+                join_sf.loop = ex_b.loop
+
+                done_sf.term = Branch(cond=gt_zero, then=chk_fin, orelse=keep_hi)
+                lt_inf = graph.emit_at(FloatCompare(cond='lt', args=[abs_lo, inf_f]), block=chk_fin)
+                chk_fin.term = Branch(cond=lt_inf, then=add_lo, orelse=keep_hi)
+                add_lo.preds = [chk_fin]
+                summed = graph.emit_at(FloatBinary(op='add', args=[hi_f, lo_f]), block=add_lo)
+                add_lo.term = Jump(target=join_sf)
+                keep_hi.preds = [done_sf, chk_fin]
+                keep_hi.term = Jump(target=join_sf)
+                join_sf.preds = [keep_hi, add_lo]
+                ret_phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.FLOAT)))
+                ret_phi.incoming.extend((hi_f, summed))
+                join_sf.phis.append(ret_phi)
+                return join_sf, ret_phi
             return ex_b, check.not_none(final_acc)
 
         if self._reducer in (min, max):
@@ -1665,6 +1782,7 @@ class _GenexprFuser:
 
             cur_acc: Value | None = None
             cur_has: Value | None = None
+            cur_comp: Value | None = None
             if self._reducer in (sum, min, max):
                 cur_acc = (
                     graph.emit_at(ConstFloat(obj=0.0))
@@ -1673,6 +1791,8 @@ class _GenexprFuser:
                 )
                 if self._tracks_has(sum_rep):
                     cur_has = graph.emit_at(ConstBool(value=False))
+                if self._tracks_comp(sum_rep):
+                    cur_comp = graph.emit_at(ConstFloat(obj=0.0))
 
             profile = policy.profiles(self._gen_code) if policy.profiles is not None else None
             if profile is None and (gen_hints := take_hints(self._gen_code)):
@@ -1699,8 +1819,8 @@ class _GenexprFuser:
                 for stg, bnd in zip(self._plan.stages, stage_bounds, strict=True):
                     if cur_blk is None:
                         break
-                    cur_blk, cur_acc, cur_has = self._emit_stage(
-                        stg, bnd, cur_blk, cur_acc, cur_has, caller, sum_rep,
+                    cur_blk, cur_acc, cur_has, cur_comp = self._emit_stage(
+                        stg, bnd, cur_blk, cur_acc, cur_has, cur_comp, caller, sum_rep,
                     )
 
                 done_blk, res_val = self._finalize_result(
@@ -1710,6 +1830,7 @@ class _GenexprFuser:
                     cur_blk,
                     cur_acc,
                     cur_has,
+                    cur_comp,
                 )
         except _RetryFloatError:
             graph.rollback(mark)

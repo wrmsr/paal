@@ -744,6 +744,7 @@ class JitRuntime:
                                 is_tier_up = False
                         finally:
                             is_self = dispatcher.batch_last_is_self
+                            miss_taken = None  # Release the last miss before the worker parks.
                             dispatcher.taken = None
                             dispatcher.req_dicts = None
                             dispatcher.vault_checked = False

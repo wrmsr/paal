@@ -2800,6 +2800,7 @@ class CallGetter(Op):
     window: int = 1
     result_kind: str = ''  # '' | 'push_null' | 'discard' | 'bool' | 'bool_not' | 'len'
     getattr_hook: bool = False  # LOAD_ATTR __getattribute__ with __getattr__ fallback on AttributeError
+    getattr_addr: int = 0  # pre-call __getattr__ descriptor address when getattr_hook is True
     observed: bool = False  # the result is left in the frame as well (the lifter's)
     rep: Rep | None = Rep.REF
 

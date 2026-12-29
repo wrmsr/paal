@@ -32,7 +32,6 @@ from ..rtconsts import ERR_LEN_NEG_ADDR
 from ..rtconsts import ERR_NOT_ITER_ADDR
 from ..rtconsts import ERR_QUOTE_ADDR
 from ..rtconsts import OVERFLOW_ERROR_ADDR
-from ..rtconsts import STR_GETATTR_ADDR
 from ..rtconsts import STR_SEND_ADDR
 from ..rtconsts import VALUE_ERROR_ADDR
 from ..types import NULL
@@ -689,39 +688,33 @@ def ll_call_getter(tstate: ptr, caller: ptr, slot: ptr, fget: ptr, code_state: p
 
 # cpy: Objects/typeobject.c:slot_tp_getattr_hook
 @mir_fn
-def ll_getattr_hook_fallback(owner: ptr, name: ptr, tid: u64) -> ptr:
+def ll_getattr_hook_fallback(owner: ptr, name: ptr, ga: ptr, tid: u64) -> ptr:
     if cpy.PyErr_ExceptionMatches(ptr(ATTR_ERROR_ADDR)) == 0:
         return NULL
 
     saved: ptr = cpy.PyErr_GetRaisedException()
-    tp: ptr = PyObj(owner).ob_type
-    ga: ptr = cpy.PyType_LookupRef(tp, ptr(STR_GETATTR_ADDR))
-    if ga == NULL:
-        if cpy.PyErr_Occurred() == NULL:
-            cpy.PyErr_SetRaisedException(saved)
-        else:
-            decref(saved, tid)
-        return NULL
-
     decref(saved, tid)
-    if PyObj(ga).ob_type == FUNC_TYPE_ADDR:
+    tp: ptr = PyObj(owner).ob_type
+    callee: ptr = ga
+    incref(callee, tid)
+    if PyObj(callee).ob_type == FUNC_TYPE_ADDR:
         vargs: ptr = stack_alloc(16)
         store_ptr(vargs, 0, owner)
         store_ptr(vargs, 8, name)
-        res: ptr = cpy.PyObject_Vectorcall(ga, vargs, u64(2), NULL)
-        decref(ga, tid)
+        res: ptr = cpy.PyObject_Vectorcall(callee, vargs, u64(2), NULL)
+        decref(callee, tid)
         return res
 
-    dg: ptr = PyType(PyObj(ga).ob_type).tp_descr_get
+    dg: ptr = PyType(PyObj(callee).ob_type).tp_descr_get
     if dg != NULL:
-        bound: ptr = call_ptr(dg, ptr, (ptr, ga), (ptr, owner), (ptr, tp))
-        decref(ga, tid)
+        bound: ptr = call_ptr(dg, ptr, (ptr, callee), (ptr, owner), (ptr, tp))
+        decref(callee, tid)
         if bound == NULL:
             return NULL
-        ga = bound
+        callee = bound
 
-    res2: ptr = cpy.PyObject_CallOneArg(ga, name)
-    decref(ga, tid)
+    res2: ptr = cpy.PyObject_CallOneArg(callee, name)
+    decref(callee, tid)
     return res2
 
 
@@ -734,7 +727,7 @@ def ll_call_dunder(
         nargs: i32,
         fget: ptr,
         code_state: ptr,
-        getattr_hook: i32,
+        getattr_descr: ptr,
 ) -> ptr:
     cs = RtCodeState(code_state)
     code: ptr = cs.code
@@ -767,10 +760,10 @@ def ll_call_dunder(
 
         res = call_ptr(ptr(RT_EVAL_PUSHED_FRAME_KNOWN_ADDR), ptr, (ptr, tstate), (ptr, callee), (ptr, code_state))
 
-    if unlikely(res == NULL and getattr_hook != 0):
+    if unlikely(res == NULL and getattr_descr != NULL):
         owner_obj: ptr = sr_as_obj_borrow(load_sr(args, 0))
         name_obj: ptr = sr_as_obj_borrow(load_sr(args, 8))
-        res = stub_call(ll_getattr_hook_fallback, owner_obj, name_obj, tid)
+        res = stub_call(ll_getattr_hook_fallback, owner_obj, name_obj, getattr_descr, tid)
 
     return res
 
@@ -798,8 +791,12 @@ def ll_validate_len_ref(res: ptr, tid: u64) -> ptr:
         if likely((tag & u64(SIGN_MASK)) != u64(2) and tag < u64((BOTH_COMPACT_LIMIT >> 1) * 3)):
             return res
 
-    n: i64 = cpy.PyNumber_AsSsize_t(res, ptr(OVERFLOW_ERROR_ADDR))
+    idx: ptr = cpy.PyNumber_Index(res)
     decref(res, tid)
+    if unlikely(idx == NULL):
+        return NULL
+    n: i64 = cpy.PyNumber_AsSsize_t(idx, ptr(OVERFLOW_ERROR_ADDR))
+    decref(idx, tid)
     if unlikely(n == -1 and cpy.PyErr_Occurred() != NULL):
         return NULL
     if unlikely(n < 0):

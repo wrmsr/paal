@@ -286,6 +286,7 @@ C_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
     'PySequence_Tuple': (ptr, (ptr,)),
     'PyNumber_Add': (ptr, (ptr, ptr)),
     'PyNumber_AsSsize_t': (i64, (ptr, ptr)),
+    'PyNumber_Index': (ptr, (ptr,)),
     'PyNumber_InPlaceAdd': (ptr, (ptr, ptr)),
     'PyNumber_InPlaceOr': (ptr, (ptr, ptr)),
     'PyNumber_Subtract': (ptr, (ptr, ptr)),

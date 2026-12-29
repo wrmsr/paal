@@ -49,6 +49,7 @@ from .framelessplan import FRAMELESS_DEOPT
 from .framelessplan import FRAMELESS_DISCARD_RESULT
 from .framelessplan import FRAMELESS_GETATTR_HOOK
 from .framelessplan import FRAMELESS_LEN_RESULT
+from .framelessplan import FRAMELESS_POST_POP_SHIFT
 from .framelessplan import FRAMELESS_PUSH_NULL
 from .framelessplan import FRAMELESS_RESUME
 from .framelessplan import FRAMELESS_THROW_LEAF
@@ -604,6 +605,7 @@ class CallDispatchHelper:
                 callouts.frameless.next_offset_of(op.instr.offset)
             )
             pdrop: MirValue | None = ctor_inst
+            resume_pop = n_in
             if ctor_inst is not None and fl_next >= 0:
                 fl_next |= FRAMELESS_CTOR_RESULT
             elif isinstance(op, CallGetter) and fl_next >= 0:
@@ -620,13 +622,16 @@ class CallDispatchHelper:
                     fl_next |= FRAMELESS_LEN_RESULT
                 if op.getattr_hook:
                     fl_next |= FRAMELESS_GETATTR_HOOK
-                    pdrop = b.sr_new(mir.obj(op.args[0]))
+                    pdrop = b.sr_new(b.copy(op.getattr_addr))
+                if state.callee is None and (rk in ('discard', 'bool', 'bool_not', 'len') or op.getattr_hook):
+                    fl_next |= n_in << FRAMELESS_POST_POP_SHIFT
+                    resume_pop = 0
             callouts.frameless.emit_resume_exit(
                 state,
                 offset=op.instr.offset,
                 next_offset=fl_next,
                 pending_drop=pdrop,
-                pop_stack=n_in,
+                pop_stack=resume_pop,
                 is_leaf=False,
                 close_popped=state.callee is None,
             )
@@ -645,7 +650,12 @@ class CallDispatchHelper:
             b.block(res2_hook, cold=True)
             res_ga = check.not_none(b.call(
                 assets.helper('ll_getattr_hook_fallback'),
-                [(Ty.L, mir.obj(op.args[0])), (Ty.L, mir.obj(op.args[1])), (Ty.L, mir.tid)],
+                [
+                    (Ty.L, mir.obj(op.args[0])),
+                    (Ty.L, mir.obj(op.args[1])),
+                    (Ty.L, b.copy(op.getattr_addr)),
+                    (Ty.L, mir.tid),
+                ],
                 ty=Ty.L,
             ))
             b.jnz_nonnull(res_ga, res2_ga_ok, res2_err)
@@ -689,9 +699,9 @@ class CallDispatchHelper:
             return
 
         if isinstance(op, CallGetter):
+            post_out, meet_v, meet_ty = self.post_process_getter(op, res2, on_error=res2_err, cold=True)
             if steals_inputs:
                 self.close_active_inputs(state, n_in)
-            post_out, meet_v, meet_ty = self.post_process_getter(op, res2, on_error=exc_after_close, cold=True)
             callouts.end_call_out_side(op, post_out, made)
             if meet_v is not None and meet_ty is not None:
                 b.store(meet_v, mir.meet_w if meet_ty is Ty.W else mir.meet, ty=meet_ty)
@@ -902,7 +912,7 @@ class CallDispatchHelper:
                 self.close_active_inputs(state, n_in)
                 b.jmp(self._exc.raised(op.instr, state, taken=n_in))
         else:
-            if steals_inputs:
+            if steals_inputs and not (isinstance(op, CallGetter) and post_done is not None and post_done != done):
                 self.close_active_inputs(state, n_in)
             if eff_ret_kind not in (UNBOXED_RET_FLOAT, UNBOXED_RET_MULTI):
                 b.store(res, mir.meet, ty=Ty.L)

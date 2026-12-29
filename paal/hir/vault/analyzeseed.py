@@ -74,9 +74,9 @@ def _seed_reloc_pins_and_hints(
         pins_by_id.setdefault(id(a_cls), a_cls)
         if a_cls not in pins_types:
             pins_types.append(a_cls)
-        if a_extra is not None and issubclass(type(a_extra), type):
+        if a_extra is not None:
             pins_by_id.setdefault(id(a_extra), a_extra)
-            if a_extra not in pins_types:
+            if issubclass(type(a_extra), type) and a_extra not in pins_types:
                 pins_types.append(ta.cast(type, a_extra))
         if type(a_exp) is types.FunctionType:
             pins_by_id.setdefault(id(a_exp), a_exp)
@@ -132,6 +132,10 @@ def _seed_reloc_pins_and_hints(
                 gfn = pins_by_id.get(op.func_addr)
                 if type(gfn) is types.FunctionType:
                     sym.hint_function(gfn)
+                if op.getattr_addr:
+                    ga = pins_by_id.get(op.getattr_addr)
+                    if type(ga) is types.FunctionType:
+                        sym.hint_function(ga)
 
             if op.state is not None and op.state.callee is not None:
                 for cf in op.state.callee.chain():

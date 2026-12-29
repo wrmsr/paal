@@ -843,9 +843,35 @@ class AttributeRules:
         if not entered:
             return False
 
-        has_getattr = any('__getattr__' in k.__dict__ for k in cls.__mro__ if k is not object)
+        ga_owner: type | None = None
+        ga_descr: object = None
+        has_getattr = False
+        for k in cls.__mro__:
+            if k is object:
+                break
+            if '__getattr__' in k.__dict__:
+                ga_owner = k
+                ga_descr = k.__dict__['__getattr__']
+                has_getattr = True
+                break
+        if has_getattr and ga_descr is None:
+            return False
+
         frames.guard_type(owner.value, cls, dunder.version, state)
-        graph.record_class_assumption('dunder', cls, '__getattribute__', dunder.func, flag=has_getattr)
+        graph.record_class_assumption(
+            'dunder',
+            cls,
+            '__getattribute__',
+            dunder.func,
+            flag=has_getattr,
+        )
+        if has_getattr:
+            graph.record_class_assumption(
+                'getattr_hook',
+                cls,
+                '__getattr__',
+                ga_descr,
+            )
         effects.call_out()
         st = frames.state
         owner_entry = st.stack[-1]
@@ -860,6 +886,7 @@ class AttributeRules:
             window=1,
             result_kind='push_null' if method_form else '',
             getattr_hook=has_getattr,
+            getattr_addr=id(ga_descr) if has_getattr else 0,
             state=frames.frame_state(instr, next_instr=then),
             observed=False,
         ))
@@ -868,6 +895,10 @@ class AttributeRules:
             st.stack.append(Entry(graph.emit(Null())))
         for kept in (cls, dunder.func, code, name):
             graph.pin(kept)
+        if has_getattr:
+            graph.pin(ga_descr)
+            if ga_owner is not None and ga_owner is not cls:
+                graph.pin(ga_owner)
 
         if scopes.inline is not None:
             if owner_entry.owned and owner_entry.value.rep is Rep.REF:

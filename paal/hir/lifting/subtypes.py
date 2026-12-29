@@ -66,9 +66,8 @@ def is_plain_dict_subclass(cls: type, dunder: str) -> bool:
     if cls is dict or not issubclass(cls, dict):
         return False
     if dunder == '__getitem__':
+        # dict.__getitem__ looks up __missing__ across the entire MRO, including mixins after dict.
         for base in cls.__mro__:
-            if base is dict or base is object:
-                break
             if '__missing__' in base.__dict__:
                 return False
     for base in cls.__mro__:

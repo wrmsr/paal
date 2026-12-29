@@ -3,11 +3,13 @@ Compile workers (docs/54): the text stage - IL text to bytes through qbe and asm
 compile thread, byte-identical to the in-process stage; a session with several; a worker that dies is replaced and
 the compile still lands; shutdown leaves no worker behind.
 """
+import gc
 import os
 import re
 import subprocess
 import threading
 import time
+import weakref
 from unittest import mock
 
 import pytest
@@ -129,3 +131,27 @@ def test_a_session_with_workers_compiles_in_parallel_and_shuts_down_clean() -> N
         time.sleep(0.1)
     assert _worker_count() <= before
     assert not [t for t in threading.enumerate() if t.name.startswith('jit-worker')]
+
+
+def test_idle_multiworker_does_not_retain_dynamic_code() -> None:
+    """Idle multi-worker threads must clear `miss_taken` before parking so dynamic code objects can be collected."""
+
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    install(threshold=4, compile_workers=2)
+    try:
+        for idx in range(3):
+            ns: dict = {}
+            exec(compile('def work(n):\n    return n + 1\n', f'<dyn_{idx}>', 'exec'), ns)  # noqa: S102
+            work = ns.pop('work')
+            ref = weakref.ref(work.__code__)
+            for i in range(40):
+                assert work(i) == i + 1
+            wait_jit_idle(timeout=60)
+            assert get_compiled_metadata(work) is not None
+            del work, ns
+            for _ in range(3):
+                gc.collect()
+            assert ref() is None, f'dynamic code {idx} retained by parked worker'
+    finally:
+        shutdown()

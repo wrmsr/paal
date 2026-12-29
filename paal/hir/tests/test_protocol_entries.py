@@ -7,6 +7,7 @@ and `__len__`).
 """
 import builtins
 import collections
+import types
 import typing as ta
 
 import pytest
@@ -15,6 +16,7 @@ from ... import get_code_state
 from ... import get_compiled_metadata
 from ...targets import Target
 from ...testing import wait_jit_idle
+from ..lifting.subtypes import is_plain_dict_subclass
 from ..runtime.compiling import Inputs
 from ..runtime.compiling import generate
 from ..runtime.compiling import plan_sites
@@ -788,3 +790,495 @@ def test_protocol_entries_vault_roundtrip_and_cross_arch() -> None:
                 )
         finally:
             delattr(_ContextDict, '__missing__')
+
+        # Vault soundness: replacing _LazySettings.__getattr__ MUST reject cached getattr_hook artifact!
+        lazy_prof = record(_use_lazy, [(s,)], calls=3)
+        lazy_made = Inputs(
+            tier=OPTIMIZING,
+            profile=lazy_prof,
+            dicts=(_use_lazy.__globals__, bdict),
+            site_plans=plan_sites(_use_lazy.__code__, lazy_prof),
+        )
+        lazy_art = compile_relocatable(_use_lazy.__code__, lazy_made)
+        assert lazy_art is not None and lazy_art.validations
+        orig_lazy_ga = _LazySettings.__dict__['__getattr__']
+        try:
+            _LazySettings.__getattr__ = lambda self, name: 'replaced'  # type: ignore[method-assign]
+            with pytest.raises(LoadError, match='getattr_hook'):
+                materialize_artifact(
+                    lazy_art,
+                    _use_lazy.__code__,
+                    own_globals=_use_lazy.__globals__,
+                    own_builtins=bdict,
+                )
+        finally:
+            _LazySettings.__getattr__ = orig_lazy_ga  # type: ignore[method-assign]
+
+
+##
+# Regression tests for protocol input lifetimes, __getattr__ hook capture, and dict MRO __missing__
+
+
+def test_dict_missing_in_mixin_after_dict() -> None:
+    class Fallback:
+        def __missing__(self, key):
+            return 'missing hook'
+
+    class DeepMixin(Fallback):
+        pass
+
+    class WithFallback(dict, Fallback):
+        pass
+
+    class WithDeepMixin(dict, DeepMixin):
+        pass
+
+    assert not is_plain_dict_subclass(WithFallback, '__getitem__')
+    assert not is_plain_dict_subclass(WithDeepMixin, '__getitem__')
+    assert is_plain_dict_subclass(WithFallback, '__contains__')
+
+    def read(d, key):
+        try:
+            return d[key]
+        except KeyError:
+            return 'caught KeyError'
+
+    for cls in (WithFallback, WithDeepMixin):
+        obj = cls(hit='present')
+        assert read(obj, 'absent') == 'missing hook'
+
+    with hir_session(threshold=2, fresh=True):
+        d1 = WithFallback(hit='present')
+        d2 = WithDeepMixin(hit='present')
+        for _ in range(4):
+            for _ in range(100):
+                assert read(d1, 'hit') == 'present'
+                assert read(d2, 'hit') == 'present'
+            wait_jit_idle()
+        md = get_compiled_metadata(read)
+        assert md is not None and md.get('tier') == 'optimizing'
+        assert read(d1, 'absent') == 'missing hook'
+        assert read(d2, 'absent') == 'missing hook'
+
+
+def test_protocol_entry_input_lifetime_and_resumed_conversion() -> None:
+    """
+    Protocol `CallGetter` entries (`in`, `not in`, `len`, `__setitem__`) must keep their temporary receiver/input
+    references alive across `__bool__` / `__index__` conversion and discarded-result `__del__`, including on
+    conversion exceptions, `direct_entries=False`, and mid-callee `FRAMELESS_RESUME`.
+    """
+
+    def _make_proto_ns() -> dict[str, ta.Any]:
+        mod = types.ModuleType('_test_proto_lifetime_mod')
+        exec(  # noqa: S102
+            compile(
+                """
+import weakref
+
+discard_alive = []
+exc_alive = []
+
+
+class Result:
+    def __init__(self, owner, fail=''):
+        self.ref = weakref.ref(owner)
+        self.fail = fail
+
+    def __bool__(self):
+        alive = self.ref() is not None
+        if self.fail == 'bool':
+            exc_alive.append(alive)
+            raise RuntimeError('bool failed')
+        return alive
+
+    def __index__(self):
+        alive = self.ref() is not None
+        if self.fail == 'index':
+            exc_alive.append(alive)
+            raise TypeError('index failed')
+        if self.fail == 'neg':
+            exc_alive.append(alive)
+            return -1
+        if self.fail == 'overflow':
+            exc_alive.append(alive)
+            return 1 << 100
+        return 42 if alive else 0
+
+
+class DiscardResult:
+    def __init__(self):
+        self.ref = None
+
+    def __del__(self):
+        if self.ref is not None:
+            discard_alive.append(self.ref() is not None)
+
+
+class Box:
+    def __init__(self, item):
+        self.item = item
+
+
+class Container:
+    def __init__(self, mode=0, fail=''):
+        self.mode = mode
+        self.fail = fail
+
+    def __contains__(self, key):
+        for _ in range(1):
+            res = Result(self, self.fail)
+        if self.mode == 1:
+            _ = key + 1
+        elif self.mode == 2:
+            raise KeyError('contains err')
+        return res
+
+    def __len__(self):
+        for _ in range(1):
+            res = Result(self, self.fail)
+        if self.mode == 1:
+            _ = self.fail + ''
+        elif self.mode == 2:
+            raise RuntimeError('len err')
+        return res
+
+    def __setitem__(self, key, value):
+        for _ in range(1):
+            res = value.item
+            value.item = None
+            res.ref = weakref.ref(self)
+        if self.mode == 1:
+            _ = key + 1
+        elif self.mode == 2:
+            raise KeyError('setitem err')
+        return res
+
+
+def make_c(mode=0, fail=''):
+    return Container(mode, fail)
+
+
+def check_in(key, mode, fail):
+    return key in make_c(mode, fail)
+
+
+def check_not_in(key, mode, fail):
+    return key not in make_c(mode, fail)
+
+
+def check_len(mode, fail):
+    return len(make_c(mode, fail))
+
+
+def check_set(key, mode, box):
+    make_c(mode)[key] = box
+
+
+def check_set_fresh(key, mode):
+    check_set(key, mode, Box(DiscardResult()))
+""",
+                '<_test_proto_lifetime_mod>',
+                'exec',
+            ),
+            mod.__dict__,
+        )
+        return mod.__dict__
+
+    # Refcount + forced-leave check on fresh code objects (checked under --hir-refs 8 too!).
+    ns_chk = _make_proto_ns()
+    check(ns_chk['check_in'], [('x', 0, '')], [('x', 0, 'bool'), ('x', 2, '')])
+    check(ns_chk['check_not_in'], [('x', 0, '')], [('x', 0, 'bool'), ('x', 2, '')])
+    check(ns_chk['check_len'], [(0, '')], [(0, 'index'), (0, 'neg'), (0, 'overflow'), (2, '')])
+    check(ns_chk['check_set_fresh'], [('k', 0)], [('k', 2)])
+
+    for direct in (True, False):
+        ns = _make_proto_ns()
+        discard_alive: list[bool] = ns['discard_alive']
+        exc_alive: list[bool] = ns['exc_alive']
+        check_in = ns['check_in']
+        check_not_in = ns['check_not_in']
+        check_len = ns['check_len']
+        check_set = ns['check_set']
+        box_cls = ns['Box']
+        discard_cls = ns['DiscardResult']
+        container_cls = ns['Container']
+        reports: dict[str, ta.Any] = {}
+        with hir_session(
+            threshold=2,
+            fresh=True,
+            direct_entries=direct,
+            on_compile=lambda co, r: reports.__setitem__(co.co_qualname, r),
+        ):
+            # Warm callees to frameless first so CallGetter callers compile frameless deterministically.
+            c0 = container_cls(0, '')
+            for _ in range(4):
+                for _ in range(60):
+                    assert ('x' in c0) is True
+                    assert len(c0) == 42
+                    c0['k'] = box_cls(discard_cls())
+                wait_jit_idle()
+
+            for _ in range(5):
+                for _ in range(60):
+                    assert check_in('x', 0, '') is True
+                    assert check_not_in('x', 0, '') is False
+                    assert check_len(0, '') == 42
+                    check_set('k', 0, box_cls(discard_cls()))
+                wait_jit_idle()
+
+            # Verify CallGetter compiled (and both caller + callee are frameless when direct=True).
+            for fn in (check_in, check_not_in, check_len, check_set):
+                rep = reports.get(fn.__qualname__)
+                assert rep is not None and rep.tier == 'optimizing', (direct, fn.__name__, rep)
+                assert 'CallGetter' in rep.graph_text, (direct, fn.__name__, rep.graph_text)
+                if direct:
+                    assert rep.frameless is True, (fn.__name__, rep.graph_text)
+            if direct:
+                for dname in ('__contains__', '__len__', '__setitem__'):
+                    drep = reports.get(getattr(container_cls, dname).__qualname__)
+                    assert drep is not None and drep.frameless is True, (dname, drep)
+
+            # Fast path + discard __del__ sees live receiver.
+            discard_alive.clear()
+            assert check_in('x', 0, '') is True
+            assert check_not_in('x', 0, '') is False
+            assert check_len(0, '') == 42
+            check_set('k', 0, box_cls(discard_cls()))
+            assert discard_alive == [True], (direct, discard_alive)
+
+            # Conversion exceptions must ALSO observe receiver alive before raising.
+            exc_alive.clear()
+            with pytest.raises(RuntimeError, match='bool failed'):
+                check_in('x', 0, 'bool')
+            with pytest.raises(RuntimeError, match='bool failed'):
+                check_not_in('x', 0, 'bool')
+            with pytest.raises(TypeError, match='index failed'):
+                check_len(0, 'index')
+            with pytest.raises(ValueError, match='>= 0'):
+                check_len(0, 'neg')
+            with pytest.raises(OverflowError):
+                check_len(0, 'overflow')
+            assert exc_alive == [True, True, True, True, True], (direct, exc_alive)
+
+            # Mid-callee FRAMELESS_RESUME (mode=1) must keep inputs alive across HIR_BOOL/LEN/DISCARD!
+            discard_alive.clear()
+            assert check_in(1, 1, '') is True
+            assert check_not_in(1, 1, '') is False
+            assert check_len(1, '') == 42
+            check_set(1, 1, box_cls(discard_cls()))
+            assert discard_alive == [True], (direct, 'resume', discard_alive)
+
+            # Mid-callee FRAMELESS_RESUME + conversion exception!
+            exc_alive.clear()
+            with pytest.raises(RuntimeError, match='bool failed'):
+                check_in(1, 1, 'bool')
+            with pytest.raises(TypeError, match='index failed'):
+                check_len(1, 'index')
+            assert exc_alive == [True, True], (direct, 'resume exc', exc_alive)
+
+            # Mid-callee exception directly from dunder on temporary receiver.
+            with pytest.raises(KeyError, match='contains err'):
+                check_in('x', 2, '')
+            with pytest.raises(RuntimeError, match='len err'):
+                check_len(2, '')
+            with pytest.raises(KeyError, match='setitem err'):
+                check_set('k', 2, box_cls(discard_cls()))
+
+
+def test_getattr_hook_mutation_deletion_and_resumed_fallback() -> None:
+    """
+    CPython's `slot_tp_getattr_hook` resolves `__getattr__` BEFORE calling `__getattribute__`. Mutating or deleting
+    `cls.__getattr__` inside `__getattribute__` before raising `AttributeError` must still invoke the pre-call
+    descriptor on that lookup (and the new/deleted state on the next lookup), across direct frameless, framed,
+    resumed `hir_finish_pushed`, inherited, and `@staticmethod` `__getattr__` descriptors.
+    """
+
+    mod = types.ModuleType('_test_getattr_hook_mod')
+    exec(  # noqa: S102
+        compile(
+            """
+import weakref
+
+
+def old_hook(self, name):
+    return f'old:{name}'
+
+
+def new_hook(self, name):
+    return f'new:{name}'
+
+
+class Proxy:
+    __getattr__ = old_hook
+    mode = 0
+
+    def __getattribute__(self, name):
+        m = object.__getattribute__(self, 'mode')
+        if m == 0:
+            return f'hit:{name}'
+        if m == 1:
+            Proxy.__getattr__ = new_hook
+        elif m == 2:
+            _ = len(name) + int(m)
+            Proxy.__getattr__ = new_hook
+        elif m == 3:
+            raise ValueError('not attr error')
+        raise AttributeError(name)
+
+
+class ProxyDel:
+    __getattr__ = old_hook
+    drop = False
+
+    def __getattribute__(self, name):
+        if object.__getattribute__(self, 'drop'):
+            del ProxyDel.__getattr__
+        raise AttributeError(name)
+
+
+class StaticBase:
+    @staticmethod
+    def __getattr__(name):
+        return f'static-old:{name}'
+
+
+class StaticSub(StaticBase):
+    swap = False
+
+    def __getattribute__(self, name):
+        if object.__getattribute__(self, 'swap'):
+            StaticBase.__getattr__ = staticmethod(lambda n: f'static-new:{n}')
+        raise AttributeError(name)
+
+
+class TempProxy:
+    def __init__(self):
+        object.__setattr__(self, 'wref', weakref.ref(self))
+
+    def __getattribute__(self, name):
+        if name == 'wref':
+            return object.__getattribute__(self, name)
+        raise AttributeError(name)
+
+    def __getattr__(self, name):
+        return object.__getattribute__(self, 'wref')() is not None
+
+
+def read_proxy(p):
+    return p.missing
+
+
+def read_proxy_resume(p):
+    return p.missing
+
+
+def read_del(p):
+    return p.missing
+
+
+def read_static(p):
+    return p.missing
+
+
+def read_temp():
+    return TempProxy().missing
+""",
+            '<_test_getattr_hook_mod>',
+            'exec',
+        ),
+        mod.__dict__,
+    )
+    ns = mod.__dict__
+    proxy_cls = ns['Proxy']
+    proxy_del_cls = ns['ProxyDel']
+    static_base_cls = ns['StaticBase']
+    static_sub_cls = ns['StaticSub']
+    old_hook = ns['old_hook']
+    read_proxy = ns['read_proxy']
+    read_proxy_resume = ns['read_proxy_resume']
+    read_del = ns['read_del']
+    read_static = ns['read_static']
+    read_temp = ns['read_temp']
+
+    for direct in (True, False):
+        proxy_cls.__getattr__ = old_hook
+        proxy_del_cls.__getattr__ = old_hook
+        static_base_cls.__getattr__ = staticmethod(lambda n: f'static-old:{n}')
+
+        p = proxy_cls()
+        pd = proxy_del_cls()
+        ps = static_sub_cls()
+
+        reports: dict[str, ta.Any] = {}
+        with hir_session(
+            threshold=2,
+            fresh=True,
+            direct_entries=direct,
+            on_compile=lambda co, r: reports.__setitem__(co.co_qualname, r),
+        ):
+            for _ in range(4):
+                for _ in range(60):
+                    assert p.missing == 'hit:missing'
+                wait_jit_idle()
+            for _ in range(5):
+                for _ in range(60):
+                    assert read_proxy(p) == 'hit:missing'
+                    assert read_del(pd) == 'old:missing'
+                    assert read_static(ps) == 'static-old:missing'
+                    assert read_temp() is True
+                wait_jit_idle()
+
+            if direct:
+                r_rp = reports.get(read_proxy.__qualname__)
+                assert r_rp is not None and r_rp.frameless is True and 'getattr_hook' in r_rp.graph_text, r_rp
+
+            # 1. Replace __getattr__ mid-lookup: first sees pre-call old_hook, second sees new_hook.
+            p.mode = 1
+            assert read_proxy(p) == 'old:missing'
+            assert read_proxy(p) == 'new:missing'
+
+            # 2. Non-AttributeError must propagate without invoking __getattr__.
+            p.mode = 3
+            with pytest.raises(ValueError, match='not attr error'):
+                read_proxy(p)
+
+            # 3. Delete __getattr__ mid-lookup: first sees old, second raises AttributeError.
+            pd.drop = True
+            assert read_del(pd) == 'old:missing'
+            with pytest.raises(AttributeError):
+                read_del(pd)
+
+            # 4. Inherited @staticmethod __getattr__ mutated mid-lookup.
+            ps.swap = True
+            assert read_static(ps) == 'static-old:missing'
+            assert read_static(ps) == 'static-new:missing'
+
+            # 5. Temporary receiver stays alive during __getattr__.
+            assert read_temp() is True
+
+        # 6. Fresh session specifically exercising mid-callee FRAMELESS_RESUME inside __getattribute__ (mode=2).
+        proxy_cls.__getattr__ = old_hook
+        p2 = proxy_cls()
+        reports_r: dict[str, ta.Any] = {}
+        with hir_session(
+            threshold=2,
+            fresh=True,
+            direct_entries=direct,
+            on_compile=lambda co, r: reports_r.__setitem__(co.co_qualname, r),
+        ):
+            for _ in range(4):
+                for _ in range(60):
+                    assert p2.missing == 'hit:missing'
+                wait_jit_idle()
+            for _ in range(5):
+                for _ in range(60):
+                    assert read_proxy_resume(p2) == 'hit:missing'
+                wait_jit_idle()
+            if direct:
+                r_rr = reports_r.get(read_proxy_resume.__qualname__)
+                r_ga = reports_r.get(proxy_cls.__getattribute__.__qualname__)
+                assert r_rr is not None and r_rr.frameless is True, r_rr
+                assert r_ga is not None and r_ga.frameless is True, r_ga
+            p2.mode = 2
+            assert read_proxy_resume(p2) == 'old:missing'
+            assert read_proxy_resume(p2) == 'new:missing'

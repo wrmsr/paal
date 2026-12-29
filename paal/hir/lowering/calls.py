@@ -136,7 +136,7 @@ class CallLowering:
                     (Ty.W, MirConst(len(op.args))),
                     (Ty.L, b.copy(op.func_addr)),
                     (Ty.L, b.copy(op.state_addr)),
-                    (Ty.W, MirConst(1 if op.getattr_hook else 0)),
+                    (Ty.L, b.copy(op.getattr_addr) if op.getattr_addr else MirConst(0)),
                 ],
                 ty=Ty.L,
             ))
@@ -149,9 +149,9 @@ class CallLowering:
             b.jmp(exc_lbl)
 
             b.block(fb_ok, cold=True)
+            post_out, meet_v, meet_ty = dispatch.post_process_getter(op, res, on_error=fb_err, cold=True)
             if steals_inputs:
                 dispatch.close_active_inputs(state, n_in)
-            post_out, meet_v, meet_ty = dispatch.post_process_getter(op, res, on_error=exc_lbl, cold=True)
             callouts.end_call_out_side(op, post_out, made)
             if meet_v is not None and meet_ty is not None:
                 b.store(meet_v, mir.meet_w if meet_ty is Ty.W else mir.meet, ty=meet_ty)
@@ -165,6 +165,8 @@ class CallLowering:
             _, h_meet_v, h_meet_ty = dispatch.post_process_getter(op, raw_res, on_error=hot_err, cold=False)
             if h_meet_v is not None and h_meet_ty is not None:
                 b.store(h_meet_v, mir.meet_w if h_meet_ty is Ty.W else mir.meet, ty=h_meet_ty)
+            if steals_inputs:
+                dispatch.close_active_inputs(state, n_in)
             b.jmp(post_done)
 
             if can_post_err:
@@ -176,10 +178,12 @@ class CallLowering:
                         next_offset=FRAMELESS_THROW_LEAF,
                         pop_stack=n_in,
                         is_leaf=True,
-                        close_popped=False,
+                        close_popped=steals_inputs,
                     )
                 else:
                     callouts.call_out_side(op.instr, state, pop=n_in)
+                    if steals_inputs:
+                        dispatch.close_active_inputs(state, n_in)
                     b.jmp(self._exc.raised(op.instr, state, taken=n_in))
 
         b.block(post_done)
@@ -223,7 +227,7 @@ class CallLowering:
                 (Ty.W, MirConst(len(op.args))),
                 (Ty.L, b.copy(op.func_addr)),
                 (Ty.L, b.copy(op.state_addr)),
-                (Ty.W, MirConst(1 if op.getattr_hook else 0)),
+                (Ty.L, b.copy(op.getattr_addr) if op.getattr_addr else MirConst(0)),
             ],
             ty=Ty.L,
         ))
@@ -236,9 +240,9 @@ class CallLowering:
         b.jmp(exc_lbl)
 
         b.block(ok)
+        post_out, _, _ = dispatch.post_process_getter(op, res, on_error=err, cold=False)
         if state.callee is None:
             dispatch.close_active_inputs(state, n_in)
-        post_out, _, _ = dispatch.post_process_getter(op, res, on_error=exc_lbl, cold=False)
         self._frames.consumed(state, n_in)
         if op.observed and op.rep is Rep.REF and post_out is not None:
             self._frames.left(state.active_depth() - n_in, op, post_out)

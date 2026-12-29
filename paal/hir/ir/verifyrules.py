@@ -533,6 +533,10 @@ def _v_call_getter(op: CallGetter) -> None:
         raise VerifyError(f'{_what(op)} takes 1..3 REF arguments')
     if op.state is None:
         raise VerifyError(f'{_what(op)} has no frame state')
+    if bool(op.getattr_addr) != op.getattr_hook:
+        raise VerifyError(
+            f'{_what(op)} getattr_addr={op.getattr_addr:#x} disagrees with getattr_hook={op.getattr_hook}',
+        )
 
 
 @_rb.on()

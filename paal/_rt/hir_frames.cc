@@ -354,14 +354,16 @@ static constexpr int64_t HIR_BOOL_RESULT = 1LL << 31;
 static constexpr int64_t HIR_BOOL_NOT_RESULT = 1LL << 32;
 static constexpr int64_t HIR_LEN_RESULT = 1LL << 33;
 static constexpr int64_t HIR_GETATTR_HOOK = 1LL << 34;
+static constexpr int HIR_POST_POP_SHIFT = 35;
+static constexpr int64_t HIR_POST_POP_MASK = 7LL;
 static constexpr int64_t HIR_OFFSET_MASK = HIR_CTOR_RESULT - 1;
 static constexpr int HIR_FINISH_ALREADY_OWNED = 4;
 
 
 // CPython slot_tp_getattr_hook cold fallback: when a custom __getattribute__ raised AttributeError inside a
-// frameless resume chain, clear it and invoke cls.__getattr__(owner, name) without re-entering __getattribute__.
+// frameless resume chain, clear it and invoke the pre-call __getattr__ descriptor without re-entering __getattribute__.
 static PyObject *
-getattr_hook_fallback(_PyInterpreterFrame *caller_frame, PyObject *owner)
+getattr_hook_fallback(_PyInterpreterFrame *caller_frame, PyObject *owner, PyObject *ga)
 {
     if (!PyErr_ExceptionMatches(PyExc_AttributeError)) {
         return nullptr;
@@ -378,29 +380,20 @@ getattr_hook_fallback(_PyInterpreterFrame *caller_frame, PyObject *owner)
         shift += 8;
     }
     PyObject *name = PyTuple_GET_ITEM(code->co_names, oparg >> 1);
-    PyTypeObject *tp = Py_TYPE(owner);
-    PyObject *ga = _PyType_LookupRef(tp, &_Py_ID(__getattr__));
-    if (ga == nullptr) {
-        if (!PyErr_Occurred()) {
-            PyErr_SetRaisedException(saved);
-        }
-        else {
-            Py_DECREF(saved);
-        }
-        return nullptr;
-    }
     Py_DECREF(saved);
-    descrgetfunc dg = Py_TYPE(ga)->tp_descr_get;
+    PyTypeObject *tp = Py_TYPE(owner);
+    PyObject *callee = Py_NewRef(ga);
+    descrgetfunc dg = Py_TYPE(callee)->tp_descr_get;
     if (dg != nullptr) {
-        PyObject *bound = dg(ga, owner, reinterpret_cast<PyObject *>(tp));
-        Py_DECREF(ga);
+        PyObject *bound = dg(callee, owner, reinterpret_cast<PyObject *>(tp));
+        Py_DECREF(callee);
         if (bound == nullptr) {
             return nullptr;
         }
-        ga = bound;
+        callee = bound;
     }
-    PyObject *res = PyObject_CallOneArg(ga, name);
-    Py_DECREF(ga);
+    PyObject *res = PyObject_CallOneArg(callee, name);
+    Py_DECREF(callee);
     return res;
 }
 
@@ -494,25 +487,34 @@ hir_finish_pushed(
         ptrdiff_t off_idx = static_cast<ptrdiff_t>(level) * stride;
         int64_t raw = next_offsets[off_idx];
         PyObject *aux_obj = (flags & 2) ? reinterpret_cast<PyObject *>(next_offsets[off_idx + 1]) : nullptr;
+        int post_pops = ((level > 0 || result == nullptr) && raw >= 0)
+            ? static_cast<int>((raw >> HIR_POST_POP_SHIFT) & HIR_POST_POP_MASK)
+            : 0;
         if (level > 0 && result != nullptr) {
             if (raw & HIR_DISCARD_RESULT) {
                 Py_DECREF(result);
+                result = HIR_NO_RESULT;
             }
-            else {
-                if (raw & (HIR_BOOL_RESULT | HIR_BOOL_NOT_RESULT)) {
-                    int truth = PyObject_IsTrue(result);
-                    Py_DECREF(result);
-                    if (truth < 0) {
-                        result = nullptr;
-                    }
-                    else {
-                        bool bval = (raw & HIR_BOOL_NOT_RESULT) ? (truth == 0) : (truth != 0);
-                        result = Py_NewRef(bval ? Py_True : Py_False);
-                    }
+            else if (raw & (HIR_BOOL_RESULT | HIR_BOOL_NOT_RESULT)) {
+                int truth = PyObject_IsTrue(result);
+                Py_DECREF(result);
+                if (truth < 0) {
+                    result = nullptr;
                 }
-                else if (raw & HIR_LEN_RESULT) {
-                    Py_ssize_t len_val = PyNumber_AsSsize_t(result, PyExc_OverflowError);
-                    Py_DECREF(result);
+                else {
+                    bool bval = (raw & HIR_BOOL_NOT_RESULT) ? (truth == 0) : (truth != 0);
+                    result = Py_NewRef(bval ? Py_True : Py_False);
+                }
+            }
+            else if (raw & HIR_LEN_RESULT) {
+                PyObject *idx = PyNumber_Index(result);
+                Py_DECREF(result);
+                if (idx == nullptr) {
+                    result = nullptr;
+                }
+                else {
+                    Py_ssize_t len_val = PyNumber_AsSsize_t(idx, PyExc_OverflowError);
+                    Py_DECREF(idx);
                     if (len_val == -1 && PyErr_Occurred()) {
                         result = nullptr;
                     }
@@ -524,18 +526,28 @@ hir_finish_pushed(
                         result = PyLong_FromSsize_t(len_val);
                     }
                 }
-                if (result != nullptr) {
-                    *f->stackpointer++ = PyStackRef_FromPyObjectSteal(result);
-                    if (raw & HIR_PUSH_NULL) {
-                        *f->stackpointer++ = PyStackRef_NULL;
-                    }
+            }
+        }
+        if (post_pops > 0) {
+            _PyStackRef *base = f->stackpointer - post_pops;
+            for (int i = post_pops - 1; i >= 0; i--) {
+                _PyStackRef tmp = base[i];
+                base[i] = PyStackRef_NULL;
+                PyStackRef_XCLOSE(tmp);
+            }
+            f->stackpointer = base;
+        }
+        if (level > 0 && result != nullptr) {
+            if (result != HIR_NO_RESULT) {
+                *f->stackpointer++ = PyStackRef_FromPyObjectSteal(result);
+                result = HIR_NO_RESULT;
+                if (raw & HIR_PUSH_NULL) {
+                    *f->stackpointer++ = PyStackRef_NULL;
                 }
             }
-            if (result != nullptr) {
-                int off = static_cast<int>(raw & HIR_OFFSET_MASK);
-                PyCodeObject *code = _PyFrame_GetCode(f);
-                f->instr_ptr = frame_bytecode(f, code) + off / static_cast<int>(sizeof(_Py_CODEUNIT));
-            }
+            int off = static_cast<int>(raw & HIR_OFFSET_MASK);
+            PyCodeObject *code = _PyFrame_GetCode(f);
+            f->instr_ptr = frame_bytecode(f, code) + off / static_cast<int>(sizeof(_Py_CODEUNIT));
         }
         if (!frame_ensure_thread_bytecode(tstate, f)) {
             if (result != nullptr && result != HIR_NO_RESULT) {
@@ -551,7 +563,8 @@ hir_finish_pushed(
                 ((next_offsets[(static_cast<ptrdiff_t>(level) + 1) * stride] & HIR_GETATTR_HOOK) != 0);
             if (is_getattr_hook) {
                 if (result == nullptr) {
-                    result = getattr_hook_fallback(prev, aux_obj);
+                    PyObject *owner = PyStackRef_AsPyObjectBorrow(*(prev->stackpointer - 1));
+                    result = getattr_hook_fallback(prev, owner, aux_obj);
                 }
                 Py_DECREF(aux_obj);
             }

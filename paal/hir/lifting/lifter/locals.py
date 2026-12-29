@@ -52,6 +52,9 @@ from ..tracking import is_pending
 ##
 
 
+_MISSING: object = object()
+
+
 class LocalsLifter:
     """Narrow capability-injected lifter for local slots, closure cells, spliced globals, and `POP_EXCEPT`."""
 
@@ -438,11 +441,21 @@ class LocalsLifter:
             return False
 
         func = ctx.func
+        raw_bi: object = _MISSING
         if func is not None:
             globals_ = func.__globals__
             builtins_ = func.__builtins__  # type: ignore[attr-defined,unused-ignore]
         elif self._policy.dicts is not None:
             globals_, builtins_ = self._policy.dicts
+            if type(globals_) is not dict:
+                return False
+            raw_bi = globals_.get('__builtins__', _MISSING)
+            if type(raw_bi) is dict:
+                builtins_ = raw_bi
+            elif type(raw_bi) is types.ModuleType:
+                builtins_ = raw_bi.__dict__
+            else:
+                return False
         else:
             return False
 
@@ -450,10 +463,12 @@ class LocalsLifter:
             return False
 
         name = self._scopes.code.co_names[instr.oparg >> 1]
+        from_builtins = False
         if name in globals_:
             found = globals_[name]
         elif name in builtins_:
             found = builtins_[name]
+            from_builtins = True
         else:
             return False
 
@@ -462,6 +477,17 @@ class LocalsLifter:
 
         st = self._frames.state
         state = self._frames.frame_state_at(instr)
+        if func is None and from_builtins:
+            # Local functions (`lambda` / `<genexpr>`) capture `globals['__builtins__']` at `MAKE_FUNCTION`, not the
+            # enclosing function's `__builtins__`. Watch `globals['__builtins__']` (0 hot insns via DepSet).
+            self._graph.emit_at(GuardGlobal(
+                global_name='__builtins__',
+                obj=raw_bi,
+                globals=globals_,
+                builtins=builtins_,
+                state=state,
+            ))
+            self._graph.pin(raw_bi)
         # Read large tables through the callee's watched cell, as an out-of-line call would. Baking the
         # entire table into each caller can make an otherwise portable splice impossible to validate.
         if (type(found) is tuple or type(found) is frozendict) and len(found) > 64:
