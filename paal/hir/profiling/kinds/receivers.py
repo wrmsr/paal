@@ -54,9 +54,9 @@ class Receivers(Probe[Receiver]):
 
     def watches(self, instr: DecodedInstr) -> ta.Sequence[int] | None:
         name = instr.opinfo.name
-        if name in ('LOAD_ATTR', 'LOAD_SPECIAL', 'TO_BOOL'):
+        if name in ('LOAD_ATTR', 'LOAD_SPECIAL', 'TO_BOOL') or (name == 'BINARY_OP' and instr.oparg == 26):
             return (0,)
-        if name == 'STORE_ATTR':
+        if name in ('STORE_ATTR', 'CONTAINS_OP'):
             return (1,)
         if name == 'LOAD_SUPER_ATTR':
             return (2,)

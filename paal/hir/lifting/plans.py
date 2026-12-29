@@ -349,6 +349,17 @@ class DunderMethodPlan(ta.NamedTuple):
     version: int
 
 
+def exact_plain_params(code: types.CodeType, nargs: int) -> bool:
+    """Whether `code` is a plain non-generator function taking exactly `nargs` positional parameters."""
+
+    return (
+        (code.co_flags & 0x0D) == 0x01 and
+        not (code.co_flags & 0x3A0) and
+        code.co_argcount == nargs and
+        not code.co_kwonlyargcount
+    )
+
+
 def plan_dunder_method(cls: type, name: str) -> DunderMethodPlan | None:
     if not (cls.__flags__ & _HEAPTYPE):
         return None

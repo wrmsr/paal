@@ -18,6 +18,7 @@ from ..lifting.plans import plan_special_method
 from ..lifting.plans import plan_super_attr_for_owner
 from ..lifting.plans import plan_super_for_owner
 from ..lifting.plans import uses_object_class
+from ..lifting.subtypes import is_plain_dict_subclass
 from ..lowering.entrymeta import layout as entry_layout
 from ..matching import CompiledMatcher
 from ..matching import RuleBuilder
@@ -417,6 +418,11 @@ def _v_class_attr(ctx: ResolveContext, rec: ClassAttrCheck) -> None:  # noqa: C9
             raise ValidationError(f'object.__class__ mismatch for {tcls}')
         return
 
+    if k == 'plain_dict':
+        if not is_plain_dict_subclass(tcls, rec.attr):
+            raise ValidationError(f'plain_dict mismatch for {tcls}.{rec.attr}')
+        return
+
     iname = sys.intern(rec.attr)
     if k == 'class_value':
         cv = plan_class_value(tcls, iname)
@@ -488,6 +494,10 @@ def _v_class_attr(ctx: ResolveContext, rec: ClassAttrCheck) -> None:  # noqa: C9
         found_d = next((c.__dict__[iname] for c in tcls.__mro__ if iname in c.__dict__), None)
         if type(found_d) is not types.FunctionType or not _rt.type_version(tcls):
             raise ValidationError(f'dunder lookup failed for {tcls}.{iname}')
+        if iname == '__getattribute__':
+            has_ga = any('__getattr__' in c.__dict__ for c in tcls.__mro__ if c is not object)
+            if has_ga != rec.flag:
+                raise ValidationError(f'dunder __getattr__ hook mismatch for {tcls}')
         _check_class_expected(found_d, rec, ctx, tcls)
         return
 

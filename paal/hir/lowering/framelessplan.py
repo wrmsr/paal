@@ -61,6 +61,7 @@ from ..ir.ops import Call
 from ..ir.ops import CallBound
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
+from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
 from ..ir.ops import CallLruCache
 from ..ir.ops import CallRecord
@@ -136,6 +137,12 @@ FRAMELESS_RESUME: int = 4
 FRAMELESS_THROW_LEAF: int = -2
 FRAMELESS_SOFT_DEOPT: int = -3
 FRAMELESS_CTOR_RESULT: int = 1 << 28
+FRAMELESS_DISCARD_RESULT: int = 1 << 29
+FRAMELESS_PUSH_NULL: int = 1 << 30
+FRAMELESS_BOOL_RESULT: int = 1 << 31
+FRAMELESS_BOOL_NOT_RESULT: int = 1 << 32
+FRAMELESS_LEN_RESULT: int = 1 << 33
+FRAMELESS_GETATTR_HOOK: int = 1 << 34
 
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)
@@ -197,6 +204,7 @@ _IMPURE_CORO_OPS: tuple[type[Op], ...] = (
     SetFuncAttr,
     SetIorSub,
     CallBound,
+    CallGetter,
 )
 
 # Ops whose frameless cold exits pass `offset` / `pending_drop` / `pop_stack` or throw (cannot take the
@@ -206,6 +214,7 @@ _NON_LEAF_ABORT_OPS: tuple[type[Op], ...] = (
     Call,
     CallKnown,
     CallBound,
+    CallGetter,
     CallC,
     CallBuiltin,
     CallRecord,
@@ -525,7 +534,7 @@ def _check_frameless(
                     continue
 
                 if (
-                    isinstance(op, CallBound) and
+                    isinstance(op, (CallBound, CallGetter)) and
                     is_frameless_op_allowed(
                         op,
                         self_code_addr=0,

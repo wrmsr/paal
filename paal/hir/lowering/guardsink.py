@@ -369,6 +369,16 @@ class StandardGuardDeoptSink(GuardDeoptSink):
                 if addr != 0:
                     out = (MissTarget('ll_profile_owner', addr, obj),)
 
+        elif opname == 'CONTAINS_OP' and stack and stack[-1].value is arg:
+            addr = _slot_addr('receivers', instr.offset, 6)
+            if addr != 0:
+                out = (MissTarget('ll_profile_owner', addr, obj),)
+
+        elif opname == 'BINARY_OP' and instr.oparg == 26 and len(stack) >= 2 and stack[-2].value is arg:
+            addr = _slot_addr('receivers', instr.offset, 6)
+            if addr != 0:
+                out = (MissTarget('ll_profile_owner', addr, obj),)
+
         elif opname in ('CALL', 'CALL_KW'):
             window = instr.oparg + (3 if opname == 'CALL_KW' else 2)
             if len(stack) >= window:

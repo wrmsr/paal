@@ -46,6 +46,7 @@ from ..ir.ops import BackEdge
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import CallBound
+from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
 from ..ir.ops import Const
 from ..ir.ops import FloatBinary
@@ -1135,6 +1136,12 @@ class Lowerer:
                         (op.unboxed_sig and op.rep is Rep.INT) or
                         (mir.direct_entries and not op.observed)
                     )
+                ) or
+                (
+                    isinstance(op, CallGetter) and
+                    mir.direct_entries and
+                    op.code_addr != 0 and
+                    not op.observed
                 )
                 for block in order
                 for op in block.ops

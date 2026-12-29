@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'frameless_op_allowed' (fingerprint=16404f839f957e2f)."""
+"""Prebuilt compiled matcher for 'frameless_op_allowed' (fingerprint=8442e2e7a9bb1cf9)."""
 import typing as ta
 
 from ..ir.ops import Call as _T_Call
@@ -32,6 +32,7 @@ from .framelessrules import _fa_call as _h__fa_call
 from .framelessrules import _fa_call_bound as _h__fa_call_bound
 from .framelessrules import _fa_call_builtin as _h__fa_call_builtin
 from .framelessrules import _fa_call_c as _h__fa_call_c
+from .framelessrules import _fa_call_getter as _h__fa_call_getter
 from .framelessrules import _fa_call_known as _h__fa_call_known
 from .framelessrules import _fa_call_record as _h__fa_call_record
 from .framelessrules import _fa_compare as _h__fa_compare
@@ -51,7 +52,7 @@ from .framelessrules import _fa_store_field as _h__fa_store_field
 
 MATCHER_NAME: str = 'frameless_op_allowed'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '16404f839f957e2f0b1a1d2af378e5d9ede21f1ea7f7d2672e04e81e82d7fdb5'
+FINGERPRINT: str = '8442e2e7a9bb1cf9b21ff18d68b421bf2f9a38ee2599bb51ebec9a1a58c44fc0'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_fa_disallow',
@@ -70,12 +71,12 @@ RULE_NAMES: tuple[str, ...] = (
     '_fa_site_getattr',
     '_fa_call_known',
     '_fa_call_bound',
+    '_fa_call_getter',
 )
 
 
 DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_CallEx: _h__fa_disallow,
-    _T_CallGetter: _h__fa_disallow,
     _T_CallMapCtor: _h__fa_disallow,
     _T_DeleteField: _h__fa_disallow,
     _T_MakeContainer: _h__fa_disallow,
@@ -97,5 +98,6 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_GetAttrDefault: _h__fa_site_getattr,
     _T_CallKnown: _h__fa_call_known,
     _T_CallBound: _h__fa_call_bound,
+    _T_CallGetter: _h__fa_call_getter,
 })
 FALLBACK = None

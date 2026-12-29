@@ -281,7 +281,7 @@ def _analyze_class_assumptions(ctx: AnalyzeCtx, graph: Graph) -> None:
             extra_ref = ctx.register_obj(extra_obj)
             ctx.add_pin(extra_ref)
 
-        if kind == 'object_class':
+        if kind in ('object_class', 'plain_dict'):
             ctx.add_val(ClassAttrCheck(kind, cls_ref, attr))
             continue
 

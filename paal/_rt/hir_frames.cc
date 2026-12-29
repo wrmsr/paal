@@ -15,7 +15,9 @@
 #include "rt.hh"
 #include "virtpool.hh"
 
-#include "internal/pycore_ceval.h"  // _PyEval_FrameClearAndPop, _PyEval_EvalFrameDefault
+#include "internal/pycore_ceval.h"       // _PyEval_FrameClearAndPop, _PyEval_EvalFrameDefault
+#include "internal/pycore_typeobject.h"  // _PyType_LookupRef
+#include "opcode.h"                      // EXTENDED_ARG
 
 
 namespace rt {
@@ -345,11 +347,62 @@ RT_HELPER("hir_leave_callee", hir_leave_callee);
 // interpreter: after a call-out raised (`result == nullptr`), after a frame object / eval-breaker event (`result !=
 // nullptr`; `HIR_NO_RESULT` when the instruction pushes nothing), or when finishing a nested guard miss.
 static PyObject *const HIR_NO_RESULT = reinterpret_cast<PyObject *>(1);
+static constexpr int64_t HIR_CTOR_RESULT = 1LL << 28;
 static constexpr int64_t HIR_DISCARD_RESULT = static_cast<int64_t>(1) << 29;
 static constexpr int64_t HIR_PUSH_NULL = static_cast<int64_t>(1) << 30;
-static constexpr int64_t HIR_CTOR_RESULT = 1LL << 28;
+static constexpr int64_t HIR_BOOL_RESULT = 1LL << 31;
+static constexpr int64_t HIR_BOOL_NOT_RESULT = 1LL << 32;
+static constexpr int64_t HIR_LEN_RESULT = 1LL << 33;
+static constexpr int64_t HIR_GETATTR_HOOK = 1LL << 34;
 static constexpr int64_t HIR_OFFSET_MASK = HIR_CTOR_RESULT - 1;
 static constexpr int HIR_FINISH_ALREADY_OWNED = 4;
+
+
+// CPython slot_tp_getattr_hook cold fallback: when a custom __getattribute__ raised AttributeError inside a
+// frameless resume chain, clear it and invoke cls.__getattr__(owner, name) without re-entering __getattribute__.
+static PyObject *
+getattr_hook_fallback(_PyInterpreterFrame *caller_frame, PyObject *owner)
+{
+    if (!PyErr_ExceptionMatches(PyExc_AttributeError)) {
+        return nullptr;
+    }
+    PyObject *saved = PyErr_GetRaisedException();
+    PyCodeObject *code = _PyFrame_GetCode(caller_frame);
+    const _Py_CODEUNIT *bc = frame_bytecode(caller_frame, code);
+    const _Py_CODEUNIT *ip = caller_frame->instr_ptr;
+    uint32_t oparg = ip->op.arg;
+    int shift = 8;
+    while (ip > bc && (ip - 1)->op.code == EXTENDED_ARG && shift <= 24) {
+        ip--;
+        oparg |= static_cast<uint32_t>(ip->op.arg) << shift;
+        shift += 8;
+    }
+    PyObject *name = PyTuple_GET_ITEM(code->co_names, oparg >> 1);
+    PyTypeObject *tp = Py_TYPE(owner);
+    PyObject *ga = _PyType_LookupRef(tp, &_Py_ID(__getattr__));
+    if (ga == nullptr) {
+        if (!PyErr_Occurred()) {
+            PyErr_SetRaisedException(saved);
+        }
+        else {
+            Py_DECREF(saved);
+        }
+        return nullptr;
+    }
+    Py_DECREF(saved);
+    descrgetfunc dg = Py_TYPE(ga)->tp_descr_get;
+    if (dg != nullptr) {
+        PyObject *bound = dg(ga, owner, reinterpret_cast<PyObject *>(tp));
+        Py_DECREF(ga);
+        if (bound == nullptr) {
+            return nullptr;
+        }
+        ga = bound;
+    }
+    PyObject *res = PyObject_CallOneArg(ga, name);
+    Py_DECREF(ga);
+    return res;
+}
 
 
 void
@@ -440,20 +493,49 @@ hir_finish_pushed(
         _PyInterpreterFrame *prev = f->previous;
         ptrdiff_t off_idx = static_cast<ptrdiff_t>(level) * stride;
         int64_t raw = next_offsets[off_idx];
-        PyObject *ctor_inst = (flags & 2) ? reinterpret_cast<PyObject *>(next_offsets[off_idx + 1]) : nullptr;
+        PyObject *aux_obj = (flags & 2) ? reinterpret_cast<PyObject *>(next_offsets[off_idx + 1]) : nullptr;
         if (level > 0 && result != nullptr) {
             if (raw & HIR_DISCARD_RESULT) {
                 Py_DECREF(result);
             }
             else {
-                *f->stackpointer++ = PyStackRef_FromPyObjectSteal(result);
-                if (raw & HIR_PUSH_NULL) {
-                    *f->stackpointer++ = PyStackRef_NULL;
+                if (raw & (HIR_BOOL_RESULT | HIR_BOOL_NOT_RESULT)) {
+                    int truth = PyObject_IsTrue(result);
+                    Py_DECREF(result);
+                    if (truth < 0) {
+                        result = nullptr;
+                    }
+                    else {
+                        bool bval = (raw & HIR_BOOL_NOT_RESULT) ? (truth == 0) : (truth != 0);
+                        result = Py_NewRef(bval ? Py_True : Py_False);
+                    }
+                }
+                else if (raw & HIR_LEN_RESULT) {
+                    Py_ssize_t len_val = PyNumber_AsSsize_t(result, PyExc_OverflowError);
+                    Py_DECREF(result);
+                    if (len_val == -1 && PyErr_Occurred()) {
+                        result = nullptr;
+                    }
+                    else if (len_val < 0) {
+                        PyErr_SetString(PyExc_ValueError, "__len__() should return >= 0");
+                        result = nullptr;
+                    }
+                    else {
+                        result = PyLong_FromSsize_t(len_val);
+                    }
+                }
+                if (result != nullptr) {
+                    *f->stackpointer++ = PyStackRef_FromPyObjectSteal(result);
+                    if (raw & HIR_PUSH_NULL) {
+                        *f->stackpointer++ = PyStackRef_NULL;
+                    }
                 }
             }
-            int off = static_cast<int>(raw & HIR_OFFSET_MASK);
-            PyCodeObject *code = _PyFrame_GetCode(f);
-            f->instr_ptr = frame_bytecode(f, code) + off / static_cast<int>(sizeof(_Py_CODEUNIT));
+            if (result != nullptr) {
+                int off = static_cast<int>(raw & HIR_OFFSET_MASK);
+                PyCodeObject *code = _PyFrame_GetCode(f);
+                f->instr_ptr = frame_bytecode(f, code) + off / static_cast<int>(sizeof(_Py_CODEUNIT));
+            }
         }
         if (!frame_ensure_thread_bytecode(tstate, f)) {
             if (result != nullptr && result != HIR_NO_RESULT) {
@@ -464,22 +546,30 @@ hir_finish_pushed(
         leave_recursive_py(tstate);
         tstate->current_frame = prev;
         result = _PyEval_EvalFrameDefault(tstate, f, result == nullptr ? 1 : 0);
-        if (ctor_inst != nullptr) {
-            if (result != nullptr) {
+        if (aux_obj != nullptr) {
+            bool is_getattr_hook = (prev != caller) &&
+                ((next_offsets[(static_cast<ptrdiff_t>(level) + 1) * stride] & HIR_GETATTR_HOOK) != 0);
+            if (is_getattr_hook) {
+                if (result == nullptr) {
+                    result = getattr_hook_fallback(prev, aux_obj);
+                }
+                Py_DECREF(aux_obj);
+            }
+            else if (result != nullptr) {
                 if (result != Py_None) {
                     PyErr_Format(
                         PyExc_TypeError, "__init__() should return None, not '%.200s'", Py_TYPE(result)->tp_name);
                     Py_DECREF(result);
-                    Py_DECREF(ctor_inst);
+                    Py_DECREF(aux_obj);
                     result = nullptr;
                 }
                 else {
                     Py_DECREF(result);
-                    result = ctor_inst;
+                    result = aux_obj;
                 }
             }
             else {
-                Py_DECREF(ctor_inst);
+                Py_DECREF(aux_obj);
             }
         }
         f = prev;
@@ -618,7 +708,7 @@ hir_frameless_finish(
     bool has_ctors = false;
     for (size_t i = leaf_idx + 1; i < n_all; i++) {
         if (tls_frameless_deopt[i].next_offset >= 0 &&
-            (tls_frameless_deopt[i].next_offset & HIR_CTOR_RESULT) != 0) {
+            (tls_frameless_deopt[i].next_offset & (HIR_CTOR_RESULT | HIR_GETATTR_HOOK)) != 0) {
             has_ctors = true;
             break;
         }
@@ -678,7 +768,8 @@ hir_frameless_finish(
         size_t base_k = count - n_offs;
         for (size_t j = 0; j + 1 < n_offs; j++) {
             auto &parent_sf = chain[base_k + j + 1];
-            if (parent_sf.next_offset >= 0 && (parent_sf.next_offset & HIR_CTOR_RESULT) != 0) {
+            if (parent_sf.next_offset >= 0 &&
+                (parent_sf.next_offset & (HIR_CTOR_RESULT | HIR_GETATTR_HOOK)) != 0) {
                 _PyStackRef inst_sr = parent_sf.pending_drop;
                 parent_sf.pending_drop = PyStackRef_NULL;
                 PyObject *inst_obj = PyStackRef_IsNull(inst_sr) ? nullptr : PyStackRef_AsPyObjectSteal(inst_sr);

@@ -1,0 +1,790 @@
+# ruff: noqa: ANN001, ANN201, ANN202, ANN204, S101
+"""
+Tests for Track 3B (`dict` subclasses and polymorphic `dict` subtypes in `CONTAINS_OP`, `BINARY_OP 26`,
+`STORE_SUBSCR`) and Track 3A (direct/frameless protocol-entry dispatch via `CallGetter` for `@property`,
+custom `__getattribute__` with and without `__getattr__`, `__getitem__`, `__contains__`, `__setitem__`,
+and `__len__`).
+"""
+import builtins
+import collections
+import typing as ta
+
+import pytest
+
+from ... import get_code_state
+from ... import get_compiled_metadata
+from ...targets import Target
+from ...testing import wait_jit_idle
+from ..runtime.compiling import Inputs
+from ..runtime.compiling import generate
+from ..runtime.compiling import plan_sites
+from ..runtime.tiers import OPTIMIZING
+from ..testing import check
+from ..testing import hir_session
+from ..testing import record
+from ..vault.loader import LoadError
+from ..vault.loader import materialize_artifact
+from ..vault.reloc import compile_relocatable
+
+
+##
+# Module-level fixtures (Vault-symbolizable)
+
+
+class _ContextDict(dict):
+    def __init__(self, ctx: ta.Any, *args: ta.Any, **kwargs: ta.Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.context = ctx
+
+
+class _BaseContext:
+    def __init__(self, dicts: list[dict[ta.Any, ta.Any]]) -> None:
+        self.dicts = dicts
+
+    def __getitem__(self, key: ta.Any) -> ta.Any:
+        for d in reversed(self.dicts):
+            if key in d:
+                return d[key]
+        raise KeyError(key)
+
+
+def _use_ctx(c: _BaseContext, k: ta.Any) -> ta.Any:
+    return c[k]
+
+
+def _read_context_dict(d: _ContextDict, k: ta.Any) -> ta.Any:
+    if k in d:
+        return d[k]
+    return -1
+
+
+_EMPTY = object()
+
+
+def _new_method_proxy(func: ta.Any) -> ta.Any:
+    def inner(self: ta.Any, *args: ta.Any) -> ta.Any:
+        if self._wrapped is _EMPTY:
+            self._setup()
+        return func(self._wrapped, *args)
+
+    inner._mask_wrapped = False  # type: ignore[attr-defined]
+    return inner
+
+
+class _LazyTarget:
+    def __init__(self) -> None:
+        self.DEBUG = True
+        self.NAME = 'prod'
+
+    def greet(self, who: str) -> str:
+        return f'hi {who}'
+
+
+class _LazyObject:
+    _wrapped: ta.Any = None
+
+    def __init__(self) -> None:
+        self._wrapped = _EMPTY
+
+    def _setup(self) -> None:
+        raise NotImplementedError
+
+    def __getattribute__(self, name: str) -> ta.Any:
+        if name == '_wrapped':
+            return super().__getattribute__(name)
+        value = super().__getattribute__(name)
+        if not getattr(value, '_mask_wrapped', True):
+            raise AttributeError
+        return value
+
+    __getattr__ = _new_method_proxy(getattr)
+
+
+class _LazySettings(_LazyObject):
+    def _setup(self) -> None:
+        self._wrapped = _LazyTarget()
+
+    def __getattr__(self, name: str) -> ta.Any:
+        if self._wrapped is _EMPTY:
+            self._setup()
+        val = getattr(self._wrapped, name)
+        self.__dict__[name] = val
+        return val
+
+
+def _use_lazy(s: _LazySettings) -> ta.Any:
+    return s.DEBUG
+
+
+def _outer_use_lazy(s: _LazySettings) -> ta.Any:
+    return _use_lazy(s)
+
+
+def _use_lazy_method(s: _LazySettings, who: str) -> ta.Any:
+    return s.greet(who)
+
+
+def _use_lazy_try(s: _LazySettings) -> ta.Any:
+    try:
+        return s.DOES_NOT_EXIST
+    except AttributeError:
+        return 'caught'
+
+
+class _CustomGAOnly:
+    def __init__(self, x: int) -> None:
+        object.__setattr__(self, 'x', x)
+
+    def __getattribute__(self, name: str) -> ta.Any:
+        if name == 'magic':
+            return object.__getattribute__(self, 'x') + 10
+        return object.__getattribute__(self, name)
+
+
+def _use_ga_only(o: _CustomGAOnly) -> ta.Any:
+    return o.magic
+
+
+class _BigMap:
+    def __init__(self) -> None:
+        self.data: dict[ta.Any, ta.Any] = {'a': 1, 'b': 2}
+        self.hits = 0
+
+    def __contains__(self, key: ta.Any) -> ta.Any:
+        for _ in range(1):
+            self.hits += 1
+        return key in self.data
+
+    def __setitem__(self, key: ta.Any, val: ta.Any) -> ta.Any:
+        for _ in range(1):
+            self.hits += 1
+        self.data[key] = val
+        return [key, val]  # freshly allocated non-None return to verify zero ref leaks
+
+    def __len__(self) -> ta.Any:
+        for _ in range(1):
+            self.hits += 1
+        return len(self.data)
+
+    @property
+    def count(self) -> int:
+        for _ in range(1):
+            self.hits += 1
+        return len(self.data)
+
+    @property
+    def adder(self) -> ta.Callable[[int], int]:
+        for _ in range(1):
+            self.hits += 1
+        return self._add
+
+    def _add(self, n: int) -> int:
+        return len(self.data) + n
+
+
+def _use_contains(m: _BigMap, k: ta.Any) -> bool:
+    return k in m
+
+
+def _use_not_contains(m: _BigMap, k: ta.Any) -> bool:
+    return k not in m
+
+
+def _use_setitem(m: _BigMap, k: ta.Any, v: ta.Any) -> None:
+    m[k] = v
+
+
+def _use_len(m: _BigMap) -> int:
+    return len(m)
+
+
+def _use_prop(m: _BigMap) -> int:
+    return m.count
+
+
+def _use_prop_method(m: _BigMap, n: int) -> int:
+    return m.adder(n)
+
+
+##
+# Track 3B: dict subclasses and polymorphic dict subtypes
+
+
+def test_dict_subclass_and_polymorphic_base_context() -> None:
+    c = _BaseContext([{'a': 1, 'b': 2}, _ContextDict(None, {'b': 20, 'c': 30})])
+    reports: dict[str, ta.Any] = {}
+
+    with hir_session(threshold=2, fresh=True, on_compile=lambda code, r: reports.__setitem__(code.co_qualname, r)):
+        for _ in range(250):
+            assert c['a'] == 1
+            assert c['b'] == 20
+            assert c['c'] == 30
+        wait_jit_idle()
+        for _ in range(250):
+            assert _use_ctx(c, 'a') == 1
+            assert _use_ctx(c, 'b') == 20
+            assert _use_ctx(c, 'c') == 30
+        wait_jit_idle()
+        for _ in range(250):
+            assert _use_ctx(c, 'a') == 1
+            assert _use_ctx(c, 'c') == 30
+        wait_jit_idle()
+
+        d0 = get_code_state(_BaseContext.__getitem__)['deopts']
+        d1 = get_code_state(_use_ctx)['deopts']
+        for _ in range(50):
+            assert _use_ctx(c, 'a') == 1
+            assert _use_ctx(c, 'b') == 20
+            assert _use_ctx(c, 'c') == 30
+        assert get_code_state(_BaseContext.__getitem__)['deopts'] == d0
+        assert get_code_state(_use_ctx)['deopts'] == d1
+
+        with pytest.raises(KeyError):
+            _use_ctx(c, 'missing')
+
+    r_gi = reports['_BaseContext.__getitem__']
+    assert r_gi.tier == 'optimizing' and r_gi.frameless
+    assert 'GuardVersionSet dict. dict_contains' in r_gi.graph_text
+    assert 'GuardVersionSet dict. dict_getitem' in r_gi.graph_text
+    assert 'Leaf' not in r_gi.graph_text and 'Generic' not in r_gi.graph_text
+
+    r_uc = reports['_use_ctx']
+    assert r_uc.tier == 'optimizing' and r_uc.frameless
+    assert 'CallGetter' in r_uc.graph_text
+    assert 'Leaf' not in r_uc.graph_text and 'Generic' not in r_uc.graph_text
+
+    check(
+        _BaseContext.__getitem__,
+        [
+            (c, 'a'),
+            (c, 'b'),
+            (c, 'c'),
+            (c, 'missing'),
+        ],
+    )
+    check(_use_ctx, [(c, 'a'), (c, 'c'), (c, 'missing')])
+
+
+def test_dict_subclass_upgrade_from_plain_dict_and_special_subclasses() -> None:
+    # 1. Warm on plain dict first, then push _ContextDict -> upgrades cleanly without despecializing!
+    c = _BaseContext([{'a': 1}])
+    with hir_session(threshold=2, fresh=True):
+        for _ in range(250):
+            assert c['a'] == 1
+        wait_jit_idle()
+        c.dicts.append(_ContextDict(None, {'b': 2}))
+        for _ in range(250):
+            assert c['a'] == 1 and c['b'] == 2
+        wait_jit_idle()
+        for _ in range(50):
+            assert c['a'] == 1 and c['b'] == 2
+        wait_jit_idle()
+        md = get_compiled_metadata(_BaseContext.__getitem__)
+        assert md is not None
+        assert md.get('tier') == 'optimizing'
+        assert md.get('frameless_offset') is not None
+        assert not md.get('despecialized')
+
+    # 2. Monomorphic _ContextDict & OrderedDict: contains/getitem/setitem semantics.
+    cd = _ContextDict(None, {'k': 7})
+    check(_read_context_dict, [(cd, 'k'), (cd, 'z')])
+
+    def store_and_read(d, k, v):
+        d[k] = v
+        return (k in d, d[k])
+
+    check(store_and_read, [(_ContextDict(None), 'x', 42), (_ContextDict(None), 1, 'one')])
+    od = collections.OrderedDict([('a', 1), ('b', 2)])
+    check(store_and_read, [(od, 'c', 3), (od, 'a', 99)])
+
+    # 3. defaultdict, Counter, and custom __missing__/__getitem__/__contains__ MUST NOT bypass overrides!
+    dd: collections.defaultdict[str, int] = collections.defaultdict(lambda: 99)
+    dd['x'] = 7
+    cnt = collections.Counter({'a': 3})
+
+    class CustomContainsDict(dict):
+        def __contains__(self, key):
+            return key == 'magic' or super().__contains__(key)
+
+    class CustomGetDict(dict):
+        def __getitem__(self, key):
+            return super().__getitem__(key) * 10
+
+    def get_item(d, k):
+        return d[k]
+
+    def has_key(d, k):
+        return k in d
+
+    check(get_item, [(dd, 'x'), (dd, 'missing')])
+    check(get_item, [(cnt, 'a'), (cnt, 'missing')])
+    check(get_item, [(CustomGetDict({'a': 4}), 'a')])
+    check(has_key, [(CustomContainsDict({'a': 1}), 'a'), (CustomContainsDict({'a': 1}), 'magic')])
+
+    # 4. Dynamic mutation adding __missing__ or overriding __contains__ invalidates immediately!
+    class MutDict(dict):
+        pass
+
+    def get_mut(d, k):
+        return d[k]
+
+    def in_mut(d, k):
+        return k in d
+
+    with hir_session(threshold=2, fresh=True):
+        m = MutDict({'a': 1})
+        for _ in range(250):
+            assert get_mut(m, 'a') == 1
+            assert in_mut(m, 'a') is True
+            assert in_mut(m, 'z') is False
+        wait_jit_idle()
+        MutDict.__missing__ = lambda self, k: f'miss:{k}'  # type: ignore[attr-defined]
+        assert get_mut(m, 'nope') == 'miss:nope'
+        assert get_mut(m, 'a') == 1
+        MutDict.__contains__ = lambda self, k: True  # type: ignore[method-assign]
+        assert in_mut(m, 'z') is True
+
+
+##
+# Track 3A: Direct/frameless protocol-entry dispatch
+
+
+def test_lazy_object_getattribute_and_getattr_hook() -> None:
+    s = _LazySettings()
+    _ = s.DEBUG
+    _ = s.greet
+    reports: dict[str, ta.Any] = {}
+
+    with hir_session(threshold=2, fresh=True, on_compile=lambda code, r: reports.__setitem__(code.co_qualname, r)):
+        for _ in range(250):
+            assert s.DEBUG is True
+        wait_jit_idle()
+        for _ in range(250):
+            assert _use_lazy(s) is True
+            assert _outer_use_lazy(s) is True
+        wait_jit_idle()
+        for _ in range(250):
+            assert _use_lazy(s) is True
+            assert _outer_use_lazy(s) is True
+        wait_jit_idle()
+
+        # Hot path zero deopts on cached data attribute!
+        d_ul = get_code_state(_use_lazy)['deopts']
+        d_ol = get_code_state(_outer_use_lazy)['deopts']
+        d_ga = get_code_state(_LazyObject.__getattribute__)['deopts']
+        for _ in range(50):
+            assert _use_lazy(s) is True
+            assert _outer_use_lazy(s) is True
+        assert get_code_state(_use_lazy)['deopts'] == d_ul
+        assert get_code_state(_outer_use_lazy)['deopts'] == d_ol
+        assert get_code_state(_LazyObject.__getattribute__)['deopts'] == d_ga
+
+        for qn in ('_LazyObject.__getattribute__', '_use_lazy', '_outer_use_lazy'):
+            r = reports[qn]
+            assert r.tier == 'optimizing' and r.frameless, (qn, r.tier, r.frameless, r.graph_text)
+            assert 'Generic' not in r.graph_text, (qn, r.graph_text)
+        assert 'CallGetter' in reports['_use_lazy'].graph_text
+        assert 'getattr_hook' in reports['_use_lazy'].graph_text
+
+        # Cold AttributeError -> __getattr__ fallback from 1-level & 2-level frameless callers!
+        s2 = _LazySettings()
+        assert _use_lazy(s2) is True
+        assert s2.NAME == 'prod'
+        s3 = _LazySettings()
+        assert _outer_use_lazy(s3) is True
+
+        # Method-form (push_null) and try/except AttributeError around missing attr!
+        for _ in range(250):
+            assert _use_lazy_method(s, 'world') == 'hi world'
+        wait_jit_idle()
+        for _ in range(250):
+            assert _use_lazy_method(s, 'world') == 'hi world'
+        wait_jit_idle()
+        s4 = _LazySettings()
+        assert _use_lazy_method(s4, 'cold') == 'hi cold'
+        s5 = _LazySettings()
+        assert _use_lazy_try(s5) == 'caught'
+
+    r_meth = reports['_use_lazy_method']
+    assert r_meth.tier == 'optimizing' and 'CallGetter' in r_meth.graph_text and 'push_null' in r_meth.graph_text
+
+    check(_use_lazy, [(_LazySettings(),), (s,)])
+    check(_use_lazy_method, [(_LazySettings(), 'a'), (s, 'b')])
+    check(_use_lazy_try, [(_LazySettings(),), (s,)])
+
+
+def test_getattribute_edge_cases_non_attr_error_descriptors_and_extended_arg() -> None:
+    # 1. Custom __getattribute__ WITHOUT __getattr__
+    ga_only = _CustomGAOnly(5)
+    check(_use_ga_only, [(ga_only,)])
+
+    # 2. Non-AttributeError raised by __getattribute__ MUST NOT call __getattr__!
+    ga_calls: list[str] = []
+
+    class NonAttrErr:
+        def __init__(self) -> None:
+            object.__setattr__(self, 'ok', 1)
+
+        def __getattribute__(self, name: str) -> ta.Any:
+            if name == 'boom':
+                raise ValueError('not attr error')
+            return object.__getattribute__(self, name)
+
+        def __getattr__(self, name: str) -> ta.Any:
+            ga_calls.append(name)
+            return f'fallback:{name}'
+
+    def read_ok_or_boom(obj, flag):
+        return obj.ok if flag else obj.boom
+
+    def read_missing(obj):
+        return obj.absent
+
+    with hir_session(threshold=2, fresh=True):
+        o = NonAttrErr()
+        for _ in range(250):
+            assert read_ok_or_boom(o, True) == 1
+        wait_jit_idle()
+        for _ in range(250):
+            assert read_ok_or_boom(o, True) == 1
+        wait_jit_idle()
+        with pytest.raises(ValueError, match='not attr error'):
+            read_ok_or_boom(o, False)
+        assert ga_calls == []
+        assert read_missing(o) == 'fallback:absent'
+        assert ga_calls == ['absent']
+
+    # 3. @staticmethod and @classmethod __getattr__ descriptors
+    class StaticGA:
+        def __init__(self) -> None:
+            object.__setattr__(self, 'v', 10)
+
+        def __getattribute__(self, name: str) -> ta.Any:
+            return object.__getattribute__(self, name)
+
+        @staticmethod
+        def __getattr__(name: str) -> str:  # type: ignore[misc]
+            return f'static:{name}'
+
+    class ClassGA:
+        TAG = 'cls'
+
+        def __init__(self) -> None:
+            object.__setattr__(self, 'v', 20)
+
+        def __getattribute__(self, name: str) -> ta.Any:
+            return object.__getattribute__(self, name)
+
+        @classmethod
+        def __getattr__(cls, name: str) -> str:
+            return f'{cls.TAG}:{name}'
+
+    def read_v_or_x(o, which):
+        return o.v if which else o.x
+
+    check(read_v_or_x, [(StaticGA(), True), (StaticGA(), False)])
+    check(read_v_or_x, [(ClassGA(), True), (ClassGA(), False)])
+
+    # 4. EXTENDED_ARG (> 140 co_names) on LOAD_ATTR hitting FRAMELESS_RESUME -> getattr_hook_fallback!
+    ns: dict[str, ta.Any] = {}
+    dummy_refs = '\n'.join(f'    if n == {i}: return o.a{i}' for i in range(150))
+    src = f'def read_ext(o, n):\n{dummy_refs}\n    return o.target_late\n'
+    exec(src, ns)  # noqa: S102
+    read_ext = ns['read_ext']
+
+    with hir_session(threshold=2, fresh=True):
+        s_warm = _LazySettings()
+        s_warm.__dict__['target_late'] = 'cached'
+        for _ in range(250):
+            assert s_warm.target_late == 'cached'
+        wait_jit_idle()
+        for _ in range(250):
+            assert read_ext(s_warm, 999) == 'cached'
+        wait_jit_idle()
+        for _ in range(250):
+            assert read_ext(s_warm, 999) == 'cached'
+        wait_jit_idle()
+        # Trigger cold FRAMELESS_RESUME -> getattr_hook_fallback on EXTENDED_ARG LOAD_ATTR!
+        s_fresh = _LazySettings()
+        s_fresh._wrapped = type('W', (), {'target_late': 'from_getattr'})()
+        assert read_ext(s_fresh, 999) == 'from_getattr'
+
+    # 5. Dynamic MRO override of __getattribute__ and __getattr__
+    class DynGA:
+        def __init__(self) -> None:
+            object.__setattr__(self, 'x', 1)
+
+        def __getattribute__(self, name: str) -> ta.Any:
+            return object.__getattribute__(self, name)
+
+    def read_dyn(o):
+        return o.x
+
+    with hir_session(threshold=2, fresh=True):
+        d = DynGA()
+        for _ in range(250):
+            assert read_dyn(d) == 1
+        wait_jit_idle()
+        DynGA.__getattribute__ = lambda self, name: 999  # type: ignore[method-assign]
+        assert read_dyn(d) == 999
+
+
+def test_protocol_dunders_contains_setitem_len_and_property_frameless() -> None:
+    bm = _BigMap()
+    reports: dict[str, ta.Any] = {}
+
+    with hir_session(threshold=2, fresh=True, on_compile=lambda code, r: reports.__setitem__(code.co_qualname, r)):
+        for _ in range(250):
+            assert ('a' in bm) is True and ('z' in bm) is False
+            bm['c'] = 3
+            assert len(bm) == 3
+            assert bm.count == 3
+            assert bm.adder(5) == 8
+        wait_jit_idle()
+        for _ in range(250):
+            assert _use_contains(bm, 'a') is True and _use_contains(bm, 'z') is False
+            assert _use_not_contains(bm, 'z') is True and _use_not_contains(bm, 'a') is False
+            _use_setitem(bm, 'c', 3)
+            assert _use_len(bm) == 3
+            assert _use_prop(bm) == 3
+            assert _use_prop_method(bm, 4) == 7
+        wait_jit_idle()
+        for _ in range(250):
+            assert _use_contains(bm, 'a') is True
+            assert _use_not_contains(bm, 'z') is True
+            _use_setitem(bm, 'c', 3)
+            assert _use_len(bm) == 3
+            assert _use_prop(bm) == 3
+            assert _use_prop_method(bm, 4) == 7
+        wait_jit_idle()
+
+        for fn, args in (
+            (_use_contains, (bm, 'a')),
+            (_use_not_contains, (bm, 'z')),
+            (_use_setitem, (bm, 'c', 3)),
+            (_use_len, (bm,)),
+            (_use_prop, (bm,)),
+            (_use_prop_method, (bm, 4)),
+        ):
+            d_before = get_code_state(fn)['deopts']
+            for _ in range(30):
+                fn(*args)
+            assert get_code_state(fn)['deopts'] == d_before, fn.__name__
+
+    for qn in ('_use_contains', '_use_not_contains', '_use_setitem', '_use_len', '_use_prop', '_use_prop_method'):
+        r = reports[qn]
+        assert r.tier == 'optimizing' and r.frameless, (qn, r.tier, r.frameless, r.graph_text)
+        assert 'CallGetter' in r.graph_text, (qn, r.graph_text)
+        assert 'Leaf' not in r.graph_text and 'Generic' not in r.graph_text, (qn, r.graph_text)
+
+    # Forced-leave + refcount verification for every protocol op
+    check(_use_contains, [(bm, 'a'), (bm, 'z')])
+    check(_use_not_contains, [(bm, 'a'), (bm, 'z')])
+    check(_use_setitem, [(bm, 'k', 123)])
+    check(_use_len, [(bm,)])
+    check(_use_prop, [(bm,)])
+    check(_use_prop_method, [(bm, 10)])
+
+
+def test_contains_and_len_validation_edge_cases_and_frameless_resume() -> None:
+    class BadBool:
+        def __bool__(self) -> bool:
+            raise TypeError('bad bool')
+
+    class OddContains:
+        def __init__(self) -> None:
+            self.mode = 0
+
+        def __contains__(self, key: ta.Any) -> ta.Any:
+            for _ in range(1):
+                pass
+            if self.mode == 0:
+                return 1 if key == 'y' else 0
+            if self.mode == 1:
+                return BadBool()
+            # Trigger deopt/resume via type change inside __contains__
+            return key + 1
+
+    def test_in(c, k):
+        return k in c
+
+    def test_not_in(c, k):
+        return k not in c
+
+    oc = OddContains()
+    with hir_session(threshold=2, fresh=True):
+        for _ in range(250):
+            assert ('y' in oc) is True and ('n' in oc) is False
+        wait_jit_idle()
+        for _ in range(250):
+            assert test_in(oc, 'y') is True and test_in(oc, 'n') is False
+            assert test_not_in(oc, 'y') is False and test_not_in(oc, 'n') is True
+        wait_jit_idle()
+        for _ in range(250):
+            assert test_in(oc, 'y') is True
+            assert test_not_in(oc, 'n') is True
+        wait_jit_idle()
+
+        oc.mode = 1
+        with pytest.raises(TypeError, match='bad bool'):
+            test_in(oc, 'y')
+        with pytest.raises(TypeError, match='bad bool'):
+            test_not_in(oc, 'y')
+
+        # Mid-callee FRAMELESS_RESUME returning non-bool int (must still convert & negate properly!)
+        oc.mode = 2
+        res_in = test_in(oc, 0)
+        assert res_in is True and type(res_in) is bool
+        res_ni = test_not_in(oc, 0)
+        assert res_ni is False and type(res_ni) is bool
+        res_ni2 = test_not_in(oc, -1)
+        assert res_ni2 is True and type(res_ni2) is bool
+
+    class OddLen:
+        def __init__(self, val: ta.Any) -> None:
+            self.val = val
+
+        def __len__(self) -> ta.Any:
+            for _ in range(1):
+                pass
+            return self.val
+
+    def get_len(x):
+        return len(x)
+
+    ol = OddLen(5)
+    with hir_session(threshold=2, fresh=True):
+        for _ in range(250):
+            assert len(ol) == 5
+        wait_jit_idle()
+        for _ in range(250):
+            assert get_len(ol) == 5
+        wait_jit_idle()
+        for _ in range(250):
+            assert get_len(ol) == 5
+        wait_jit_idle()
+
+        # bool -> exact int
+        ol.val = True
+        r_bool = get_len(ol)
+        assert r_bool == 1 and type(r_bool) is int
+        # 2**61 fits Py_ssize_t (> s59!)
+        ol.val = 1 << 61
+        r_big = get_len(ol)
+        assert r_big == (1 << 61) and type(r_big) is int
+        # negative -> ValueError
+        ol.val = -1
+        with pytest.raises(ValueError, match='>= 0'):
+            get_len(ol)
+        # float -> TypeError
+        ol.val = 1.5
+        with pytest.raises(TypeError):
+            get_len(ol)
+        # overflow -> OverflowError
+        ol.val = 1 << 100
+        with pytest.raises(OverflowError):
+            get_len(ol)
+
+
+##
+# Vault relocation & cross-arch codegen checks
+
+
+def test_protocol_entries_vault_roundtrip_and_cross_arch() -> None:
+    s = _LazySettings()
+    _ = s.DEBUG
+    _ = s.greet
+    c = _BaseContext([{'a': 1}, _ContextDict(None, {'b': 2})])
+    bm = _BigMap()
+    cd = _ContextDict(None, {'k': 9})
+
+    # Collect profiles + verify Vault compile_relocatable / materialize_artifact round-trip & cross-arch!
+    # First warm callees to frameless so CallGetter callers also compile frameless in Vault & cross-arch.
+    with hir_session(threshold=2, fresh=True, hookless=False):
+        for _ in range(250):
+            assert s.DEBUG is True
+            assert c['a'] == 1 and c['b'] == 2
+            assert ('a' in bm) is True
+            bm['c'] = 3
+            assert len(bm) == 3
+            assert bm.count == 3
+            assert bm.adder(2) == 5
+        wait_jit_idle()
+
+        for fn, samples in (
+            (_BaseContext.__getitem__, [(c, 'a'), (c, 'b')]),
+            (_read_context_dict, [(cd, 'k'), (cd, 'z')]),
+            (_use_ctx, [(c, 'a'), (c, 'b')]),
+            (_use_lazy, [(s,)]),
+            (_use_lazy_method, [(s, 'x')]),
+            (_use_contains, [(bm, 'a'), (bm, 'z')]),
+            (_use_not_contains, [(bm, 'a'), (bm, 'z')]),
+            (_use_setitem, [(bm, 'c', 3)]),
+            (_use_len, [(bm,)]),
+            (_use_prop, [(bm,)]),
+            (_use_prop_method, [(bm, 2)]),
+        ):
+            prof = record(fn, samples, calls=3)
+            bdict = builtins.__dict__
+            made = Inputs(
+                tier=OPTIMIZING,
+                profile=prof,
+                dicts=(fn.__globals__, bdict),
+                site_plans=plan_sites(fn.__code__, prof, global_dicts=(id(fn.__globals__), id(bdict))),
+            )
+            # Vault round-trip
+            art = compile_relocatable(fn.__code__, made)
+            assert art is not None and art.validations, fn.__name__
+            mat = materialize_artifact(art, fn.__code__, own_globals=fn.__globals__, own_builtins=bdict)
+            assert mat is not None, fn.__name__
+
+            # Cross-arch amd64 + arm64 codegen
+            for arch in ('amd64', 'arm64'):
+                gen = generate(fn.__code__, made, target=Target(arch, 'linux'))
+                assert len(gen.machine) > 0, (fn.__name__, arch)
+
+        # Vault soundness: adding __getattr__ to _CustomGAOnly MUST reject cached artifact!
+        bdict = builtins.__dict__
+        ga_obj = _CustomGAOnly(7)
+        ga_prof = record(_use_ga_only, [(ga_obj,)], calls=3)
+        ga_made = Inputs(
+            tier=OPTIMIZING,
+            profile=ga_prof,
+            dicts=(_use_ga_only.__globals__, bdict),
+            site_plans=plan_sites(_use_ga_only.__code__, ga_prof),
+        )
+        ga_art = compile_relocatable(_use_ga_only.__code__, ga_made)
+        assert ga_art is not None and ga_art.validations
+        try:
+            _CustomGAOnly.__getattr__ = lambda self, name: 0  # type: ignore[attr-defined]
+            with pytest.raises(LoadError, match='__getattr__ hook mismatch'):
+                materialize_artifact(
+                    ga_art,
+                    _use_ga_only.__code__,
+                    own_globals=_use_ga_only.__globals__,
+                    own_builtins=bdict,
+                )
+        finally:
+            delattr(_CustomGAOnly, '__getattr__')
+
+        # Vault soundness: adding __missing__ to _ContextDict MUST reject cached monomorphic artifact!
+        cd_prof = record(_read_context_dict, [(cd, 'k')], calls=3)
+        cd_made = Inputs(
+            tier=OPTIMIZING,
+            profile=cd_prof,
+            dicts=(_read_context_dict.__globals__, bdict),
+            site_plans=plan_sites(_read_context_dict.__code__, cd_prof),
+        )
+        cd_art = compile_relocatable(_read_context_dict.__code__, cd_made)
+        assert cd_art is not None and cd_art.validations
+        try:
+            _ContextDict.__missing__ = lambda self, k: 0  # type: ignore[attr-defined]
+            with pytest.raises(LoadError, match='plain_dict mismatch'):
+                materialize_artifact(
+                    cd_art,
+                    _read_context_dict.__code__,
+                    own_globals=_read_context_dict.__globals__,
+                    own_builtins=bdict,
+                )
+        finally:
+            delattr(_ContextDict, '__missing__')

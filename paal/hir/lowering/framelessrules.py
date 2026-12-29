@@ -44,7 +44,6 @@ FRAMELESS_MAX_ARGS: int = 7
 
 _DISALLOWED_FRAMELESS_OPS: tuple[type[Op], ...] = (
     CallEx,
-    CallGetter,
     CallMapCtor,
     DeleteField,
     MakeContainer,
@@ -331,6 +330,20 @@ def _fa_call_bound(ctx: FramelessAllowCtx, op: CallBound) -> bool:
     )
 
 
+def _fa_call_getter(ctx: FramelessAllowCtx, op: CallGetter) -> bool:
+    if op.observed or op.code_addr == 0 or (op.state is not None and op.state.callee is not None):
+        return False
+    if op.instr.offset in ctx.despecialized:
+        return False
+    if not (1 <= len(op.args) <= FRAMELESS_MAX_ARGS):
+        return False
+    return not (
+        ctx.self_state_addr and
+        op.state_addr != ctx.self_state_addr and
+        _rt.state_frameless_status(op.state_addr) != 1
+    )
+
+
 def _frameless_allow_rules() -> RuleSet[FramelessAllowCtx, bool]:
     rb: RuleBuilder[FramelessAllowCtx, bool] = RuleBuilder(name='frameless_op_allowed')
     rb.dispatch(_DISALLOWED_FRAMELESS_OPS, _fa_disallow)
@@ -349,6 +362,7 @@ def _frameless_allow_rules() -> RuleSet[FramelessAllowCtx, bool]:
     rb.dispatch((ObjectGetAttr, GetAttrDefault), _fa_site_getattr)
     rb.dispatch(CallKnown, _fa_call_known)
     rb.dispatch(CallBound, _fa_call_bound)
+    rb.dispatch(CallGetter, _fa_call_getter)
     return rb.build()
 
 

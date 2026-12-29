@@ -30,7 +30,9 @@ from ..ir.ops import ByteArrayItem
 from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesItem
 from ..ir.ops import BytesSlice
+from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
+from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -48,6 +50,7 @@ from ..ir.ops import GetIter
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardTupleLen
+from ..ir.ops import GuardVersionSet
 from ..ir.ops import IntCompare
 from ..ir.ops import IsNone
 from ..ir.ops import IsTypeVersion
@@ -88,8 +91,12 @@ from .capabilities.graphemit import GraphEmitter
 from .capabilities.policy import CompilePolicy
 from .capabilities.scopes import LiftScopeStack
 from .inlining.common import LiftInstrFn
+from .plans import exact_plain_params
 from .plans import plan_dunder_method
 from .plans import plan_special_method
+from .subtypes import SubtypeDictPlan
+from .subtypes import is_plain_dict_subclass
+from .subtypes import plan_subtype_dict
 from .tracking import Entry
 from .tracking import TypeFact
 
@@ -360,6 +367,34 @@ class BuiltinRules:
         if not version:
             return False
         frames.guard_type(v, cls, version, state)
+        return True
+
+    def _guard_dict_container(
+            self,
+            container: Value,
+            kind: type,
+            dunder: str,
+            state: FrameState,
+            subtype_plan: SubtypeDictPlan | None = None,
+    ) -> bool:
+        if subtype_plan is not None:
+            self._graph.pin(dict)
+            self._graph.emit(GuardVersionSet(
+                base=dict,
+                attr='',
+                kind=subtype_plan.kind,
+                versions=subtype_plan.versions,
+                mask=subtype_plan.mask,
+                args=[container],
+                state=state,
+            ))
+            return True
+
+        if not self._exactly(container, kind, state):
+            return False
+        if kind not in (dict, frozendict):
+            self._graph.pin(kind)
+            self._graph.record_class_assumption('plain_dict', kind, dunder)
         return True
 
     def truth(self, instr: DecodedInstr) -> bool:
@@ -655,6 +690,7 @@ class BuiltinRules:
             index: Entry,
             kind: type,
             seen: ta.Sequence[type | None],
+            subtype_plan: SubtypeDictPlan | None = None,
     ) -> bool:
         frames = self._frames
         scopes = self._scopes
@@ -670,7 +706,7 @@ class BuiltinRules:
         )
         cold_handler = (
             instr.handler is not None and
-            seen[0] is not None and
+            (seen[0] is not None or subtype_plan is not None) and
             branches.is_cold_exc_handler(instr)
         )
         seen_raw = scopes.profile.read(OperandTypes, instr.offset)
@@ -690,7 +726,7 @@ class BuiltinRules:
             k1_cls = frames.known_type(k1_v)
             if (k0_cls is None or is_pure_key_cls(k0_cls)) and (k1_cls is None or is_pure_key_cls(k1_cls)):
                 state = frames.frame_state(instr)
-                if self._exactly(container.value, kind, state):
+                if self._guard_dict_container(container.value, kind, '__getitem__', state, subtype_plan):
                     item = graph.emit(DictLookupTuple2(
                         mode='item',
                         frozen=kind is frozendict,
@@ -734,7 +770,7 @@ class BuiltinRules:
         elif scopes.inline is not None and scopes.inline.parent_frame is None and instr.handler is None:
             landing = branches.landing(instr, state, 'KeyError')
 
-        if not self._exactly(container.value, kind, state):
+        if not self._guard_dict_container(container.value, kind, '__getitem__', state, subtype_plan):
             return False
         if not use_int_key and key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
             return False
@@ -952,8 +988,15 @@ class BuiltinRules:
 
         seen = self._scopes.profile.operand_types(instr.offset) or (None, None)
         kind = frames.taken_for(container, seen[0])
-        if kind in (dict, frozendict):
+        if kind in (dict, frozendict) or (kind is not None and is_plain_dict_subclass(kind, '__getitem__')):
             return self._subscript_dict(instr, container, index, kind, seen)
+
+        if (
+            kind is None and
+            (samples := self._scopes.profile.receiver_sample_types(instr.offset)) is not None and
+            (dplan := plan_subtype_dict(samples, 'dict_getitem')) is not None
+        ):
+            return self._subscript_dict(instr, container, index, dict, seen, subtype_plan=dplan)
 
         if kind in (bytes, bytearray) and frames.taken_for(index, seen[1]) is int:
             return self._subscript_bytes_or_ba(instr, container, index, kind)
@@ -989,6 +1032,45 @@ class BuiltinRules:
             ):
                 graph.pin(kind)
                 graph.record_class_assumption('dunder', kind, '__getitem__', dunder.func)
+                return True
+
+            if (
+                dunder is not None and
+                not policy.observed and
+                exact_plain_params(dcode := dunder.func.__code__, 2) and
+                (entered := _rt.code_state_addr(dcode)) != 0
+            ):
+                if (
+                    index.local is not None or
+                    index.value.rep is not Rep.REF or
+                    isinstance(index.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
+                ):
+                    index = st.stack[-1] = frames.as_object(index)
+                state = frames.frame_state(instr)
+                frames.guard_type(container.value, kind, dunder.version, state)
+                graph.record_class_assumption('dunder', kind, '__getitem__', dunder.func)
+                self._effects.call_out()
+                c_e, i_e = st.stack[-2], st.stack[-1]
+                then = self._scopes.after(instr)
+                res_gi = graph.emit(CallGetter(
+                    args=[c_e.value, i_e.value],
+                    instr=instr,
+                    func_addr=id(dunder.func),
+                    state_addr=entered,
+                    code_addr=id(dcode),
+                    window=2,
+                    state=frames.frame_state(instr, next_instr=then),
+                    observed=False,
+                ))
+                del st.stack[-2:]
+                st.stack.append(Entry(res_gi, owned=True))
+                for kept in (kind, dunder.func, dcode):
+                    graph.pin(kept)
+                if self._scopes.inline is not None:
+                    self._effects.release(instr, [e.value for e in (c_e, i_e) if e.owned and e.value.rep is Rep.REF])
+                else:
+                    graph.emit(CheckBreaker(instr=instr, state=frames.frame_state(then)))
+                self._effects.ran_python(then)
                 return True
 
         if (
@@ -1067,8 +1149,24 @@ class BuiltinRules:
             dict_cls: type | None = None
             if known_h in (dict, frozendict):
                 dict_cls = known_h
-            elif scopes.inline is None and ht in (dict, frozendict) and self._exactly(haystack.value, ht, state):
-                dict_cls = ht
+            elif known_h is not None and is_plain_dict_subclass(known_h, '__contains__'):
+                if self._guard_dict_container(haystack.value, known_h, '__contains__', state):
+                    dict_cls = dict
+            elif (
+                scopes.inline is None and
+                (ht in (dict, frozendict) or (ht is not None and is_plain_dict_subclass(ht, '__contains__'))) and
+                self._guard_dict_container(haystack.value, ht, '__contains__', state)
+            ):
+                dict_cls = frozendict if ht is frozendict else dict
+            elif (
+                scopes.inline is None and
+                known_h is None and
+                ht is None and
+                (samples := scopes.profile.receiver_sample_types(instr.offset)) is not None and
+                (dplan := plan_subtype_dict(samples, 'dict_contains')) is not None and
+                self._guard_dict_container(haystack.value, dict, '__contains__', state, dplan)
+            ):
+                dict_cls = dict
 
             if dict_cls is not None:
                 nv = self._coercer.int_of(needle, state)
@@ -1090,12 +1188,14 @@ class BuiltinRules:
 
     def _resolve_contains_kind(
             self,
+            instr: DecodedInstr,
             needle: Entry,
             haystack: Entry,
             known_n: type | None,
             known_h: type | None,
             nt: type | None,
             ht: type | None,
+            poly_pure_key: bool,
             state: FrameState,
     ) -> tuple[bool, type | None]:
         inline = self._scopes.inline
@@ -1106,15 +1206,40 @@ class BuiltinRules:
             ok = self._exactly(haystack.value, str, state) and self._exactly(needle.value, str, state)
             return (True, str) if ok else (False, None)
 
-        if known_h in (dict, frozendict) and is_pure_or_tuple_key_cls(nt):
-            ok = nt is None or self._guard_pure_key(needle.value, nt, state)
-            return (True, known_h) if ok else (False, None)
-        if inline is None and ht in (dict, frozendict) and is_pure_or_tuple_key_cls(nt):
-            ok = (
-                self._exactly(haystack.value, ht, state) and
-                self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
-            )
-            return (True, ht) if ok else (False, None)
+        dict_key_ok = is_pure_or_tuple_key_cls(nt) or poly_pure_key
+        if dict_key_ok:
+            if known_h in (dict, frozendict):
+                ok = nt is None or self._guard_pure_key(needle.value, nt, state)
+                return (True, known_h) if ok else (False, None)
+            if known_h is not None and is_plain_dict_subclass(known_h, '__contains__'):
+                ok = (
+                    self._guard_dict_container(haystack.value, known_h, '__contains__', state) and
+                    (nt is None or self._guard_pure_key(needle.value, nt, state))
+                )
+                return (True, dict) if ok else (False, None)
+            if (
+                (inline is None or ht is not None) and
+                (
+                    (inline is None and ht in (dict, frozendict)) or
+                    (ht is not None and is_plain_dict_subclass(ht, '__contains__'))
+                )
+            ):
+                ok = (
+                    self._guard_dict_container(haystack.value, ht, '__contains__', state) and
+                    (nt is None or self._guard_pure_key(needle.value, nt, state))
+                )
+                return (True, frozendict if ht is frozendict else dict) if ok else (False, None)
+            if (
+                known_h is None and
+                ht is None and
+                (samples := self._scopes.profile.receiver_sample_types(instr.offset)) is not None and
+                (dplan := plan_subtype_dict(samples, 'dict_contains')) is not None
+            ):
+                ok = (
+                    self._guard_dict_container(haystack.value, dict, '__contains__', state, dplan) and
+                    (nt is None or self._guard_pure_key(needle.value, nt, state))
+                )
+                return (True, dict) if ok else (False, None)
 
         if self._is_pure_frozenset_val(haystack.value) and is_pure_key_cls(nt):
             ok = self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
@@ -1231,6 +1356,46 @@ class BuiltinRules:
                     graph.pin(nt)
                 return True
 
+            if (
+                dunder is not None and
+                exact_plain_params(ccode := dunder.func.__code__, 2) and
+                (c_entered := _rt.code_state_addr(ccode)) != 0
+            ):
+                if (
+                    needle.local is not None or
+                    needle.value.rep is not Rep.REF or
+                    isinstance(needle.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
+                ):
+                    needle = st.stack[-2] = frames.as_object(needle)
+                c_state = frames.frame_state(instr)
+                frames.guard_type(haystack.value, ht, dunder.version, c_state)
+                graph.record_class_assumption('dunder', ht, '__contains__', dunder.func)
+                self._effects.call_out()
+                n_e, h_e = st.stack[-2], st.stack[-1]
+                then_c = scopes.after(instr)
+                res_ct = graph.emit(CallGetter(
+                    args=[h_e.value, n_e.value],
+                    instr=instr,
+                    func_addr=id(dunder.func),
+                    state_addr=c_entered,
+                    code_addr=id(ccode),
+                    window=2,
+                    result_kind='bool_not' if (instr.oparg & 1) else 'bool',
+                    rep=Rep.BOOL,
+                    state=frames.frame_state(instr, next_instr=then_c),
+                    observed=False,
+                ))
+                del st.stack[-2:]
+                st.stack.append(Entry(res_ct))
+                for kept in (ht, dunder.func, ccode):
+                    graph.pin(kept)
+                if scopes.inline is not None:
+                    self._effects.release(instr, [e.value for e in (n_e, h_e) if e.owned and e.value.rep is Rep.REF])
+                else:
+                    graph.emit(CheckBreaker(instr=instr, state=frames.frame_state(then_c)))
+                self._effects.ran_python(then_c)
+                return True
+
         if needle.value.rep is not Rep.REF or needle.local is not None:
             return False
         if isinstance(needle.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
@@ -1239,7 +1404,18 @@ class BuiltinRules:
         if seen_c_raw is not None and len(seen_c_raw) >= 1 and seen_c_raw[0].impure_tuple:
             return False
 
-        matched, kind = self._resolve_contains_kind(needle, haystack, known_n, known_h, nt, ht, state)
+        poly_pure_key = (
+            nt is None and
+            policy.speculates and
+            not (scopes.inline is not None and isinstance(scopes.profile, EmptyProfile)) and
+            seen_c_raw is not None and
+            len(seen_c_raw) >= 1 and
+            seen_c_raw[0].types > 0 and
+            not seen_c_raw[0].impure_tuple
+        )
+        matched, kind = self._resolve_contains_kind(
+            instr, needle, haystack, known_n, known_h, nt, ht, poly_pure_key, state,
+        )
         if not matched:
             return False
 
@@ -1425,6 +1601,7 @@ class BuiltinRules:
             value: Entry,
             container: Entry,
             index: Entry,
+            kind: type,
             seen: ta.Sequence[type | None],
     ) -> bool:
         frames = self._frames
@@ -1466,7 +1643,7 @@ class BuiltinRules:
             st.stack[-1] = index = frames.as_object(index)
 
         state = frames.frame_state(instr)
-        if not self._exactly(container.value, dict, state):
+        if not self._guard_dict_container(container.value, kind, '__setitem__', state):
             return False
         if not use_int_key and key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
             return False
@@ -1621,8 +1798,8 @@ class BuiltinRules:
 
         seen = scopes.profile.operand_types(instr.offset) or (None, None, None)
         kind = frames.taken_for(container, seen[1])
-        if kind is dict:
-            return self._store_subscript_dict(instr, value, container, index, seen)
+        if kind is dict or (kind is not None and is_plain_dict_subclass(kind, '__setitem__')):
+            return self._store_subscript_dict(instr, value, container, index, kind, seen)
 
         if kind is _ARRAY_TYPE and frames.taken_for(index, seen[2]) is int:
             return self._store_subscript_array(instr, value, container, index, seen)
@@ -1658,6 +1835,55 @@ class BuiltinRules:
             ):
                 graph.pin(kind)
                 graph.record_class_assumption('dunder', kind, '__setitem__', dunder.func)
+                return True
+
+            if (
+                dunder is not None and
+                not self._policy.observed and
+                exact_plain_params(scode := dunder.func.__code__, 3) and
+                (s_entered := _rt.code_state_addr(scode)) != 0
+            ):
+                if (
+                    value.local is not None or
+                    value.value.rep is not Rep.REF or
+                    isinstance(value.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
+                ):
+                    value = st.stack[-3] = frames.as_object(value)
+                if (
+                    index.local is not None or
+                    index.value.rep is not Rep.REF or
+                    isinstance(index.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc))
+                ):
+                    index = st.stack[-1] = frames.as_object(index)
+                s_state = frames.frame_state(instr)
+                frames.guard_type(container.value, kind, dunder.version, s_state)
+                graph.record_class_assumption('dunder', kind, '__setitem__', dunder.func)
+                self._effects.call_out()
+                v_e, c_e, i_e = st.stack[-3], st.stack[-2], st.stack[-1]
+                then_s = scopes.after(instr)
+                graph.emit(CallGetter(
+                    args=[c_e.value, i_e.value, v_e.value],
+                    instr=instr,
+                    func_addr=id(dunder.func),
+                    state_addr=s_entered,
+                    code_addr=id(scode),
+                    window=3,
+                    result_kind='discard',
+                    rep=None,
+                    state=frames.frame_state(instr, next_instr=then_s),
+                    observed=False,
+                ))
+                del st.stack[-3:]
+                for kept in (kind, dunder.func, scode):
+                    graph.pin(kept)
+                if scopes.inline is not None:
+                    self._effects.release(
+                        instr,
+                        [e.value for e in (v_e, c_e, i_e) if e.owned and e.value.rep is Rep.REF],
+                    )
+                else:
+                    graph.emit(CheckBreaker(instr=instr, state=frames.frame_state(then_s)))
+                self._effects.ran_python(then_s)
                 return True
 
         if kind is not list or frames.taken_for(index, seen[2]) is not int:

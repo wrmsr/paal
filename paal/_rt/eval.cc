@@ -645,8 +645,46 @@ vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject 
         }
     }
     size_t nargs = static_cast<size_t>(PyVectorcall_NARGS(nargsf));
-    PyObject *locals =
-        (reinterpret_cast<PyCodeObject *>(f->func_code)->co_flags & CO_OPTIMIZED) ? nullptr : f->func_globals;
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(f->func_code);
+    if (
+        __builtin_expect(
+            kwnames == nullptr &&
+            nargs <= 7 &&
+            tstate->current_frame != nullptr &&
+            code->co_kwonlyargcount == 0 &&
+            static_cast<size_t>(code->co_argcount) == nargs &&
+            (code->co_flags & (
+                CO_OPTIMIZED | CO_VARARGS | CO_VARKEYWORDS |
+                CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
+            )) == CO_OPTIMIZED &&
+            _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) ==
+                _Py_atomic_load_uintptr_relaxed(&clean_ivers),
+            1
+        )
+    ) {
+        RtState *vstate = nullptr;
+        CodeState *vcs = hot_code_state(tstate, code, &vstate);
+        _PyCoMonitoringData *cm = static_cast<_PyCoMonitoringData *>(
+            _Py_atomic_load_ptr_acquire(&code->_co_monitoring));
+        if (
+            vcs != nullptr &&
+            vstate != nullptr &&
+            !_Py_atomic_load_int_relaxed(&vstate->call_stats) &&
+            _Py_atomic_load_int_relaxed(&vstate->sync_pending) == 0 &&
+            (cm == nullptr || !local_monitors_active_tstate(tstate, code, cm))
+        ) {
+            if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&vcs->cold_probe_state) == 1, 0)) {
+                reclaim_touch_code_state(vcs);
+            }
+            PyObject *fl_res = nullptr;
+            if (invoke_frameless_raw(
+                tstate, tstate->current_frame, func, vcs, args, static_cast<int>(nargs), &fl_res
+            )) {
+                return fl_res;
+            }
+        }
+    }
+    PyObject *locals = (code->co_flags & CO_OPTIMIZED) ? nullptr : f->func_globals;
     size_t total_args = nargs + (kwnames != nullptr ? static_cast<size_t>(PyTuple_GET_SIZE(kwnames)) : 0);
     _PyStackRef stack_array[8];
     _PyStackRef *arguments = stack_array;

@@ -969,6 +969,11 @@ class StormReviewer:
         ):
             for off in reprof_candidates:
                 rs.store.merge_miss(miss_store, reprof_map[off], off)
+                if (
+                    reprof_map[off] == PROBE_RECEIVERS and
+                    miss_store.address_and_count(PROBE_OPERAND_TYPES, off)[0] != 0
+                ):
+                    rs.store.merge_miss(miss_store, PROBE_OPERAND_TYPES, off)
 
         # If an inline_attr_site had cold-path miss recording armed and recorded ZERO type misses, the storm was
         # caused by `valid == 0` (materialized managed dict) rather than a new receiver type: promote directly to
@@ -1023,8 +1028,15 @@ class StormReviewer:
                 off
                 for off in reprof_candidates
                 if (
-                    (skey := (off << 2) | _REPROF_BITS[reprof_map[off]]) in compile_snaps and
-                    rs.store.read_bytes(reprof_map[off], off) != compile_snaps[skey]
+                    (
+                        (skey := (off << 2) | _REPROF_BITS[reprof_map[off]]) in compile_snaps and
+                        rs.store.read_bytes(reprof_map[off], off) != compile_snaps[skey]
+                    ) or
+                    (
+                        reprof_map[off] == PROBE_RECEIVERS and
+                        (okey := (off << 2) | _REPROF_BITS[PROBE_OPERAND_TYPES]) in compile_snaps and
+                        rs.store.read_bytes(PROBE_OPERAND_TYPES, off) != compile_snaps[okey]
+                    )
                 )
             )
             if rs.instant_reprofiles < max_inst_reprof else

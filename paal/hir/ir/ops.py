@@ -483,7 +483,7 @@ class GuardVersionSet(Op):
 
     base: type
     attr: str
-    kind: str  # 'member' | 'slot' | 'store_member' | 'store_slot' | 'method'
+    kind: str  # 'member' | 'slot' | 'store_member' | 'store_slot' | 'method' | 'dict_contains' | 'dict_getitem'
     offset: int = 0
     member_kind: str = ''
     method_func: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
@@ -2785,24 +2785,32 @@ class Call(Op):
 @dc.class_options(no_gc=True)
 class CallGetter(Op):
     """
-    A plain read of a property whose getter is called, not spliced (docs/55, docs/82): CPython's LOAD_ATTR_PROPERTY.
-    args[0], the owner - an instance of the type the read was planned for, at the version that pins the property
-    on it (guarded) - is handed to the getter, a plain function of one parameter: its frame is pushed through its
-    code's runtime state (`state_addr`), the owner moved in as its self; where the function (`func_addr`) no longer
-    runs that code, the ordinary call. Either way the owner's stack entry is taken over, as a call's window is.
-    The value is what the getter returned: a reference of the code's own.
+    Direct protocol/dunder call (`@property` getter, `__getattribute__`, `__getitem__`, `__contains__`,
+    `__setitem__`, `__len__`) that was not spliced (docs/55, docs/82, docs/142): `args` are in callee parameter
+    order (`[self, ...]`, 1..3 `Rep.REF` values); `window` is how many entries on the caller's Python stack belong
+    to `instr`. On the hot path (framed and frameless callers), dispatches directly to `state_addr`'s
+    `fast_frameless_entry`; on the cold path, pushes a direct frame through `ll_call_dunder` (or falls back to
+    `PyObject_Vectorcall` if `__code__` changed or not plain).
     """
 
     instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
     func_addr: int
     state_addr: int
+    code_addr: int = 0
+    window: int = 1
+    result_kind: str = ''  # '' | 'push_null' | 'discard' | 'bool' | 'bool_not' | 'len'
+    getattr_hook: bool = False  # LOAD_ATTR __getattribute__ with __getattr__ fallback on AttributeError
     observed: bool = False  # the result is left in the frame as well (the lifter's)
     rep: Rep | None = Rep.REF
 
-    ARG_REPS = (Rep.REF,)
+    MEETS = True
+    MEETS_W = True
+    SCRATCH = 3
 
     def attrs(self) -> str:
-        return f'@{self.instr.offset}'
+        rk = f' {self.result_kind}' if self.result_kind else ''
+        gh = ' getattr_hook' if self.getattr_hook else ''
+        return f'@{self.instr.offset}{rk}{gh}'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

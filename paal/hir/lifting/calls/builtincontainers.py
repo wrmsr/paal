@@ -17,6 +17,8 @@ from ...ir.ops import BuildEmptySet
 from ...ir.ops import BuildList
 from ...ir.ops import ByteArrayExtend
 from ...ir.ops import ByteArrayNew
+from ...ir.ops import CallGetter
+from ...ir.ops import CheckBreaker
 from ...ir.ops import Close
 from ...ir.ops import Const
 from ...ir.ops import ConstInt
@@ -62,6 +64,7 @@ from ..capabilities.graphemit import GraphEmitter
 from ..capabilities.policy import CompilePolicy
 from ..capabilities.scopes import LiftScopeStack
 from ..inlining.common import LiftInstrFn
+from ..plans import exact_plain_params
 from ..plans import plan_delete_via_object
 from ..plans import plan_dunder_method
 from ..plans import plan_member_store
@@ -705,6 +708,44 @@ class BuiltinContainerEmitters:
                     ):
                         graph.pin(target_cls)
                         graph.record_class_assumption('dunder', target_cls, '__len__', dunder.func)
+                        return True
+
+                    if (
+                        dunder is not None and
+                        exact_plain_params(lcode := dunder.func.__code__, 1) and
+                        (l_entered := _rt.code_state_addr(lcode)) != 0
+                    ):
+                        l_state = frames.frame_state(instr)
+                        frames.guard_type(x.value, target_cls, dunder.version, l_state)
+                        graph.record_class_assumption('dunder', target_cls, '__len__', dunder.func)
+                        self._effects.call_out()
+                        callee_e, x_e = st.stack[-3], st.stack[-1]
+                        then_l = scopes.after(instr)
+                        res_ln = graph.emit(CallGetter(
+                            args=[x_e.value],
+                            instr=instr,
+                            func_addr=id(dunder.func),
+                            state_addr=l_entered,
+                            code_addr=id(lcode),
+                            window=3,
+                            result_kind='len',
+                            rep=Rep.REF,
+                            type=int,
+                            state=frames.frame_state(instr, next_instr=then_l),
+                            observed=False,
+                        ))
+                        del st.stack[-3:]
+                        st.stack.append(Entry(res_ln, owned=True))
+                        for kept in (target_cls, dunder.func, lcode):
+                            graph.pin(kept)
+                        if scopes.inline is not None:
+                            self._effects.release(
+                                instr,
+                                [e.value for e in (callee_e, x_e) if e.owned and e.value.rep is Rep.REF],
+                            )
+                        else:
+                            graph.emit(CheckBreaker(instr=instr, state=frames.frame_state(then_l)))
+                        self._effects.ran_python(then_l)
                         return True
 
         if kind is None and scopes.inline is None:

@@ -51,6 +51,36 @@ class SubtypeStorePlan(ta.NamedTuple):
     mask: int
 
 
+class SubtypeDictPlan(ta.NamedTuple):
+    kind: str  # 'dict_contains' | 'dict_getitem'
+    versions: tuple[int, ...]
+    mask: int
+
+
+def is_plain_dict_subclass(cls: type, dunder: str) -> bool:
+    """
+    Whether `cls` is a strict `dict` subclass inheriting `dict.<dunder>` unmodified (and without `__missing__` in its
+    MRO for `'__getitem__'`), so direct `PyDictObject` lookup/containment/store is semantically identical.
+    """
+
+    if cls is dict or not issubclass(cls, dict):
+        return False
+    if dunder == '__getitem__':
+        for base in cls.__mro__:
+            if base is dict or base is object:
+                break
+            if '__missing__' in base.__dict__:
+                return False
+    for base in cls.__mro__:
+        if dunder in base.__dict__:
+            return base is dict
+    return False
+
+
+def is_plain_dict_type(cls: type, dunder: str) -> bool:
+    return cls is dict or is_plain_dict_subclass(cls, dunder)
+
+
 def common_bases(samples: ta.Sequence[type]) -> list[type]:
     """Candidate common base classes of all `samples`, most specific first, excluding `object`."""
 
@@ -132,6 +162,14 @@ def collect_subtype_versions(
                     pm.bound_cls is None and pm.member is method_func
             ):
                 ver = pm.version
+
+        elif kind == 'dict_contains':
+            if is_plain_dict_type(sub, '__contains__'):
+                ver = _rt.type_version(sub)
+
+        elif kind == 'dict_getitem':
+            if is_plain_dict_type(sub, '__getitem__'):
+                ver = _rt.type_version(sub)
 
         if ver and ver not in seen_v:
             seen_v.add(ver)
@@ -280,4 +318,24 @@ def plan_subtype_store(samples: tuple[type, ...], attr: str) -> SubtypeStorePlan
             if sample_set.issubset(vers) and (mask := pick_version_mask(vers)) is not None:
                 return SubtypeStorePlan(base, 'store_slot', sp.offset, '', vers, mask)
 
+    return None
+
+
+def plan_subtype_dict(samples: tuple[type, ...], kind: str) -> SubtypeDictPlan | None:
+    """
+    Attempt to plan a single `GuardVersionSet` covering polymorphic `dict` and plain `dict` subclasses for
+    `CONTAINS_OP` (`'dict_contains'`) or `BINARY_OP 26` (`'dict_getitem'`).
+    """
+
+    if len(samples) < 2:
+        return None
+    dunder = '__contains__' if kind == 'dict_contains' else '__getitem__'
+    if not all(is_plain_dict_type(c, dunder) for c in samples):
+        return None
+    sample_vers = tuple(_rt.type_version(c) for c in samples)
+    if not all(sample_vers):
+        return None
+    vers = collect_subtype_versions(dict, '', kind, 0)
+    if set(sample_vers).issubset(vers) and (mask := pick_version_mask(vers)) is not None:
+        return SubtypeDictPlan(kind, vers, mask)
     return None

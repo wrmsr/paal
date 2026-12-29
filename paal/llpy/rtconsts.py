@@ -113,8 +113,10 @@ KW_KEY_REV_ADDR: int = id(_KW_KEY_REV)
 ERR_MIN_EMPTY_ADDR: int = _pin_cstr(b'min() iterable argument is empty')
 ERR_MAX_EMPTY_ADDR: int = _pin_cstr(b'max() iterable argument is empty')
 ERR_LIST_MODIFIED_ADDR: int = _pin_cstr(b'list modified during sort')
+ERR_LEN_NEG_ADDR: int = _pin_cstr(b'__len__() should return >= 0')
 
 _STR_CLASS = sys.intern('__class__')
+_STR_GETATTR = sys.intern('__getattr__')
 _STR_ORIGIN = sys.intern('__origin__')
 _STR_INSTANCECHECK = sys.intern('__instancecheck__')
 _STR_SUBCLASSCHECK = sys.intern('__subclasscheck__')
@@ -137,6 +139,7 @@ _ERR_RAISE_CALL_PRE = 'calling '
 _ERR_RAISE_CALL_MID = ' should have returned an instance of BaseException, not '
 
 STR_CLASS_ADDR: int = id(_STR_CLASS)
+STR_GETATTR_ADDR: int = id(_STR_GETATTR)
 STR_ORIGIN_ADDR: int = id(_STR_ORIGIN)
 STR_INSTANCECHECK_ADDR: int = id(_STR_INSTANCECHECK)
 STR_SUBCLASSCHECK_ADDR: int = id(_STR_SUBCLASSCHECK)
@@ -172,6 +175,7 @@ EMPTY_TUPLE_ADDR: int = id(())
 TYPE_ERROR_ADDR: int = id(TypeError)
 ATTR_ERROR_ADDR: int = id(AttributeError)
 VALUE_ERROR_ADDR: int = id(ValueError)
+OVERFLOW_ERROR_ADDR: int = id(OverflowError)
 INDEX_ERROR_ADDR: int = id(IndexError)
 NAME_ERROR_ADDR: int = id(NameError)
 RUNTIME_ERROR_ADDR: int = id(RuntimeError)
@@ -245,7 +249,9 @@ RT_CONST_NAMES: tuple[str, ...] = (
     'ERR_MIN_EMPTY_ADDR',
     'ERR_MAX_EMPTY_ADDR',
     'ERR_LIST_MODIFIED_ADDR',
+    'ERR_LEN_NEG_ADDR',
     'STR_CLASS_ADDR',
+    'STR_GETATTR_ADDR',
     'STR_ORIGIN_ADDR',
     'STR_INSTANCECHECK_ADDR',
     'STR_SUBCLASSCHECK_ADDR',
@@ -272,6 +278,7 @@ RT_CONST_NAMES: tuple[str, ...] = (
     'TYPE_ERROR_ADDR',
     'ATTR_ERROR_ADDR',
     'VALUE_ERROR_ADDR',
+    'OVERFLOW_ERROR_ADDR',
     'INDEX_ERROR_ADDR',
     'NAME_ERROR_ADDR',
     'RUNTIME_ERROR_ADDR',

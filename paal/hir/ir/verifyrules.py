@@ -25,6 +25,7 @@ from .ops import BuildList
 from .ops import BuildTuple
 from .ops import BytesConcat
 from .ops import CallBound
+from .ops import CallGetter
 from .ops import CallKnown
 from .ops import Compare
 from .ops import ConstInt
@@ -524,6 +525,14 @@ def _v_extract_out(op: ExtractOut) -> None:
     want_rep = info.out_reps[op.index]
     if op.rep is not want_rep:
         raise VerifyError(f'{_what(op)} has rep {op.rep}, expected {want_rep}')
+
+
+@_rb.on()
+def _v_call_getter(op: CallGetter) -> None:
+    if not (1 <= len(op.args) <= 3) or any(a.rep is not Rep.REF for a in op.args):
+        raise VerifyError(f'{_what(op)} takes 1..3 REF arguments')
+    if op.state is None:
+        raise VerifyError(f'{_what(op)} has no frame state')
 
 
 @_rb.on()

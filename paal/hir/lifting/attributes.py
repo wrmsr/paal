@@ -59,9 +59,11 @@ from .capabilities.policy import CompilePolicy
 from .capabilities.scopes import LiftScopeStack
 from .inlining.common import LiftInstrFn
 from .plans import FieldPlan
+from .plans import exact_plain_params
 from .plans import plan_class_attr
 from .plans import plan_class_member
 from .plans import plan_class_value
+from .plans import plan_dunder_method
 from .plans import plan_field
 from .plans import plan_getset
 from .plans import plan_member
@@ -103,15 +105,6 @@ def _member_py_type(kind: str) -> type:
     if kind in MEMBER_FLOAT_KINDS:
         return float
     return bool
-
-
-def _one_parameter(code: types.CodeType) -> bool:
-    # CO_OPTIMIZED alone of (CO_OPTIMIZED, CO_VARARGS, CO_VARKEYWORDS); not a generator or a coroutine; one
-    # positional parameter and no keyword-only ones (paal.sites.attributes.plan_property_calls' test)
-    return (
-        (code.co_flags & 0x0D) == 0x01 and not (code.co_flags & 0x2A0) and
-        code.co_argcount == 1 and not code.co_kwonlyargcount
-    )
 
 
 class AttributeRules:
@@ -781,7 +774,9 @@ class AttributeRules:
             return False
 
         code = prop.getter.__code__
-        entered = _rt.code_state_addr(code) if _one_parameter(code) and not method_form else 0
+        if method_form and (policy.observed or scopes.inline is not None):
+            return False
+        entered = _rt.code_state_addr(code) if exact_plain_params(code, 1) else 0
         if not entered:
             return False
         frames.guard_type(owner.value, cls, prop.version, state)
@@ -801,11 +796,77 @@ class AttributeRules:
             instr=instr,
             func_addr=id(prop.getter),
             state_addr=entered,
+            code_addr=id(code),
+            window=1,
+            result_kind='push_null' if method_form else '',
             state=frames.frame_state(instr, next_instr=then),
             observed=policy.observed,
         ))
         st.stack[-1] = Entry(result, owned=True)
+        if method_form:
+            st.stack.append(Entry(graph.emit(Null())))
         for kept in (cls, prop.getter, code):
+            graph.pin(kept)
+
+        if scopes.inline is not None:
+            if owner_entry.owned and owner_entry.value.rep is Rep.REF:
+                effects.release(instr, [owner_entry.value])
+        else:
+            graph.emit(CheckBreaker(instr=instr, state=frames.frame_state(then)))
+
+        effects.ran_python(then)
+        return True
+
+    def _off_instance_getattribute(
+            self,
+            instr: DecodedInstr,
+            owner: Entry,
+            name: str,
+            cls: type,
+            state: FrameState,
+            method_form: bool,
+    ) -> bool:
+        graph = self._graph
+        scopes = self._scopes
+        policy = self._policy
+        frames = self._frames
+        effects = self._effects
+        if policy.observed or issubclass(cls, type) or not policy.can_call_out(instr):
+            return False
+        if method_form and scopes.inline is not None:
+            return False
+        dunder = plan_dunder_method(cls, '__getattribute__')
+        if dunder is None:
+            return False
+        code = dunder.func.__code__
+        entered = _rt.code_state_addr(code) if exact_plain_params(code, 2) else 0
+        if not entered:
+            return False
+
+        has_getattr = any('__getattr__' in k.__dict__ for k in cls.__mro__ if k is not object)
+        frames.guard_type(owner.value, cls, dunder.version, state)
+        graph.record_class_assumption('dunder', cls, '__getattribute__', dunder.func, flag=has_getattr)
+        effects.call_out()
+        st = frames.state
+        owner_entry = st.stack[-1]
+        then = scopes.after(instr)
+        name_v = graph.emit(Const(obj=name, type=str))
+        result = graph.emit(CallGetter(
+            args=[owner_entry.value, name_v],
+            instr=instr,
+            func_addr=id(dunder.func),
+            state_addr=entered,
+            code_addr=id(code),
+            window=1,
+            result_kind='push_null' if method_form else '',
+            getattr_hook=has_getattr,
+            state=frames.frame_state(instr, next_instr=then),
+            observed=False,
+        ))
+        st.stack[-1] = Entry(result, owned=True)
+        if method_form:
+            st.stack.append(Entry(graph.emit(Null())))
+        for kept in (cls, dunder.func, code, name):
             graph.pin(kept)
 
         if scopes.inline is not None:
@@ -1073,7 +1134,7 @@ class AttributeRules:
                     self._effects.release(instr, [owner.value])
                 return True
 
-        return False
+        return self._off_instance_getattribute(instr, owner, name, cls, state, method_form)
 
     # an instance's own value, read through its dict
 

@@ -718,6 +718,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("type_itemsize_offset", offsetof(PyTypeObject, tp_itemsize));
     RT_LL("type_hash_offset", offsetof(PyTypeObject, tp_hash));
     RT_LL("type_richcompare_offset", offsetof(PyTypeObject, tp_richcompare));
+    RT_LL("type_descr_get_offset", offsetof(PyTypeObject, tp_descr_get));
     RT_LL("type_name_offset", offsetof(PyTypeObject, tp_name));
     RT_LL("tpflags_long_subclass", Py_TPFLAGS_LONG_SUBCLASS);
     RT_LL("tpflags_type_subclass", Py_TPFLAGS_TYPE_SUBCLASS);

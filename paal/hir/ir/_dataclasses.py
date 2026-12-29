@@ -3797,7 +3797,7 @@ def _process_dataclass__1f4f1924374ded3234c508e738b4bf0547077894():
 
 
 @_register(
-    installer_sha1='c97fc08b096eea925be3ebc0e282264d150668d6',
+    installer_sha1='863ea66fb9e086885966f8e4805dd002a83cd766',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3814,27 +3814,34 @@ def _process_dataclass__1f4f1924374ded3234c508e738b4bf0547077894():
             ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
             "None, False, None), 'instance', 'missing', 'short'), (('func_addr', True, True, None, True, True, None, Fa"
             "lse, None), 'instance', 'missing', False), (('state_addr', True, True, None, True, True, None, False, None"
-            "), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, None), 'instanc"
-            "e', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False"
-            ",), (False,), (None,), (None,)))"
+            "), 'instance', 'missing', False), (('code_addr', True, True, None, True, True, None, False, None), 'instan"
+            "ce', 'value', False), (('window', True, True, None, True, True, None, False, None), 'instance', 'value', F"
+            "alse), (('result_kind', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('"
+            "getattr_hook', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('observed'"
+            ", True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ("
+            "'none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallGetter'),
     ),
 )
-def _process_dataclass__c97fc08b096eea925be3ebc0e282264d150668d6():
+def _process_dataclass__863ea66fb9e086885966f8e4805dd002a83cd766():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__code_addr__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__getattr_hook__ = __dc_gen__spec__.fields[18].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[19].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__result_kind__ = __dc_gen__spec__.fields[17].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__window__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -3852,6 +3859,10 @@ def _process_dataclass__c97fc08b096eea925be3ebc0e282264d150668d6():
             instr,
             func_addr,
             state_addr,
+            code_addr=__dc_gen__init__default__code_addr__,
+            window=__dc_gen__init__default__window__,
+            result_kind=__dc_gen__init__default__result_kind__,
+            getattr_hook=__dc_gen__init__default__getattr_hook__,
             observed=__dc_gen__init__default__observed__,
         ):
             self.rep = rep
@@ -3862,6 +3873,10 @@ def _process_dataclass__c97fc08b096eea925be3ebc0e282264d150668d6():
             self.instr = instr
             self.func_addr = func_addr
             self.state_addr = state_addr
+            self.code_addr = code_addr
+            self.window = window
+            self.result_kind = result_kind
+            self.getattr_hook = getattr_hook
             self.observed = observed
 
         __dc_gen__set_cls_attr__(
@@ -3879,6 +3894,10 @@ def _process_dataclass__c97fc08b096eea925be3ebc0e282264d150668d6():
                 'instr',
                 'func_addr',
                 'state_addr',
+                'code_addr',
+                'window',
+                'result_kind',
+                'getattr_hook',
                 'observed',
             ),
             return_type=None,
@@ -3898,6 +3917,10 @@ def _process_dataclass__c97fc08b096eea925be3ebc0e282264d150668d6():
                 parts.append(f"instr={s}")
             parts.append(f"func_addr={self.func_addr!r}")
             parts.append(f"state_addr={self.state_addr!r}")
+            parts.append(f"code_addr={self.code_addr!r}")
+            parts.append(f"window={self.window!r}")
+            parts.append(f"result_kind={self.result_kind!r}")
+            parts.append(f"getattr_hook={self.getattr_hook!r}")
             parts.append(f"observed={self.observed!r}")
             return (
                 f"{self.__class__.__qualname__}("

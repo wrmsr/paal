@@ -24,6 +24,7 @@ from ..ir.ops import BoxInt
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
+from ..ir.ops import CallGetter
 from ..ir.ops import Const
 from ..ir.ops import LoadLocal
 from ..ir.ops import MaterializeLocal
@@ -41,8 +42,14 @@ from .depstracker import DepsTracker
 from .entries import layout as entry_layout
 from .excpads import ExceptionPads
 from .frameaddr import FrameAddressing
+from .framelessplan import FRAMELESS_BOOL_NOT_RESULT
+from .framelessplan import FRAMELESS_BOOL_RESULT
 from .framelessplan import FRAMELESS_CTOR_RESULT
 from .framelessplan import FRAMELESS_DEOPT
+from .framelessplan import FRAMELESS_DISCARD_RESULT
+from .framelessplan import FRAMELESS_GETATTR_HOOK
+from .framelessplan import FRAMELESS_LEN_RESULT
+from .framelessplan import FRAMELESS_PUSH_NULL
 from .framelessplan import FRAMELESS_RESUME
 from .framelessplan import FRAMELESS_THROW_LEAF
 from .framelessplan import UNBOXED_INT_DEOPT
@@ -258,7 +265,7 @@ class CallDispatchHelper:
 
     def check_pending_frame_obj(
             self,
-            op: Call,
+            op: Call | CallGetter,
             state: FrameState,
             n_in: int,
             res_obj: MirValue,
@@ -516,9 +523,53 @@ class CallDispatchHelper:
         b.block(ub_fail, cold=True)
         self._frames.emit_leave_after_call(op.instr, state, n_in, res2)
 
+    def post_process_getter(
+            self,
+            op: CallGetter,
+            raw_res: MirValue,
+            *,
+            on_error: str,
+            cold: bool = False,
+    ) -> tuple[MirValue | None, MirValue | None, Ty | None]:
+        """
+        Convert raw owned `PyObject*` returned by a `CallGetter` callee according to `op.result_kind`:
+        returns `(mir_out, meet_val, meet_ty)`. Jumps to `on_error` on conversion/validation failure.
+        """
+
+        mir = self._mir
+        b = mir.b
+        rk = op.result_kind
+        if rk == 'discard':
+            b.sr_close(b.sr_steal(raw_res))
+            return None, None, None
+
+        if rk in ('bool', 'bool_not'):
+            brc = check.not_none(b.call(
+                self._assets.helper('ll_result_to_bool'),
+                [(Ty.L, raw_res), (Ty.W, MirConst(1 if rk == 'bool_not' else 0)), (Ty.L, mir.tid)],
+                ty=Ty.W,
+            ))
+            ok = mir.cont(cold=cold)
+            b.jnz(b.cmp('csgew', brc, 0, ty=Ty.W), ok, on_error)
+            b.block(ok, cold=cold)
+            return brc, brc, Ty.W
+
+        if rk == 'len':
+            lref = check.not_none(b.call(
+                self._assets.helper('ll_validate_len_ref'),
+                [(Ty.L, raw_res), (Ty.L, mir.tid)],
+                ty=Ty.L,
+            ))
+            ok = mir.cont(cold=cold)
+            b.jnz_nonnull(lref, ok, on_error)
+            b.block(ok, cold=cold)
+            return b.sr_steal(lref), lref, Ty.L
+
+        return b.sr_steal(raw_res), raw_res, Ty.L
+
     def emit_frameless_resume_path(
             self,
-            op: Call,
+            op: Call | CallGetter,
             state: FrameState,
             n_in: int,
             res: MirValue,
@@ -530,6 +581,7 @@ class CallDispatchHelper:
             unboxed_ret_kind: int = UNBOXED_RET_OBJ,
             out_buf: MirValue | None = None,
             ctor_inst: MirValue | None = None,
+            post_done: str | None = None,
     ) -> None:
         mir = self._mir
         assets = self._assets
@@ -551,13 +603,29 @@ class CallDispatchHelper:
                 if state.callee is not None else
                 callouts.frameless.next_offset_of(op.instr.offset)
             )
+            pdrop: MirValue | None = ctor_inst
             if ctor_inst is not None and fl_next >= 0:
                 fl_next |= FRAMELESS_CTOR_RESULT
+            elif isinstance(op, CallGetter) and fl_next >= 0:
+                rk = op.result_kind
+                if rk == 'push_null':
+                    fl_next |= FRAMELESS_PUSH_NULL
+                elif rk == 'discard':
+                    fl_next |= FRAMELESS_DISCARD_RESULT
+                elif rk == 'bool':
+                    fl_next |= FRAMELESS_BOOL_RESULT
+                elif rk == 'bool_not':
+                    fl_next |= FRAMELESS_BOOL_NOT_RESULT
+                elif rk == 'len':
+                    fl_next |= FRAMELESS_LEN_RESULT
+                if op.getattr_hook:
+                    fl_next |= FRAMELESS_GETATTR_HOOK
+                    pdrop = b.sr_new(mir.obj(op.args[0]))
             callouts.frameless.emit_resume_exit(
                 state,
                 offset=op.instr.offset,
                 next_offset=fl_next,
-                pending_drop=ctor_inst,
+                pending_drop=pdrop,
                 pop_stack=n_in,
                 is_leaf=False,
                 close_popped=state.callee is None,
@@ -571,15 +639,39 @@ class CallDispatchHelper:
             ty=Ty.L,
         ))
         res2_ok, res2_err = mir.cont(cold=True), mir.cont(cold=True)
-        b.jnz_nonnull(res2, res2_ok, res2_err)
+        if isinstance(op, CallGetter) and op.getattr_hook:
+            res2_ok_pre, res2_hook, res2_ga_ok = mir.cont(cold=True), mir.cont(cold=True), mir.cont(cold=True)
+            b.jnz_nonnull(res2, res2_ok_pre, res2_hook)
+            b.block(res2_hook, cold=True)
+            res_ga = check.not_none(b.call(
+                assets.helper('ll_getattr_hook_fallback'),
+                [(Ty.L, mir.obj(op.args[0])), (Ty.L, mir.obj(op.args[1])), (Ty.L, mir.tid)],
+                ty=Ty.L,
+            ))
+            b.jnz_nonnull(res_ga, res2_ga_ok, res2_err)
+            b.block(res2_ok_pre, cold=True)
+            b.jmp(res2_ok)
+            b.block(res2_ga_ok, cold=True)
+            b.jmp(res2_ok)
+        else:
+            b.jnz_nonnull(res2, res2_ok, res2_err)
+            res2_ok_pre = ''
+            res2_ga_ok = ''
+            res_ga = res2
+
         b.block(res2_err, cold=True)
         if ctor_inst is not None:
             b.sr_close(ctor_inst)
         if state.callee is None:
             self.close_active_inputs(state, n_in)
-        b.jmp(self._exc.raised(op.instr, state, taken=n_in))
+        exc_after_close = self._exc.raised(op.instr, state, taken=n_in)
+        b.jmp(exc_after_close)
 
         b.block(res2_ok, cold=True)
+        if isinstance(op, CallGetter) and op.getattr_hook:
+            res2_merged = b.tmp()
+            b.emit(MirPhi(res2_merged, Ty.L, ((res2_ok_pre, res2), (res2_ga_ok, res_ga))))
+            res2 = res2_merged
         if ctor_inst is not None:
             r2_none, r2_bad = mir.cont(cold=True), mir.cont(cold=True)
             b.jnz(b.cmp('ceql', res2, id(None), ty=Ty.W), r2_none, r2_bad)
@@ -594,6 +686,16 @@ class CallDispatchHelper:
 
         if eff_ret_kind == UNBOXED_RET_MULTI:
             self._frames.emit_leave_after_call(op.instr, state, n_in, res2)
+            return
+
+        if isinstance(op, CallGetter):
+            if steals_inputs:
+                self.close_active_inputs(state, n_in)
+            post_out, meet_v, meet_ty = self.post_process_getter(op, res2, on_error=exc_after_close, cold=True)
+            callouts.end_call_out_side(op, post_out, made)
+            if meet_v is not None and meet_ty is not None:
+                b.store(meet_v, mir.meet_w if meet_ty is Ty.W else mir.meet, ty=meet_ty)
+            b.jmp(post_done if post_done is not None else done)
             return
 
         self.check_pending_frame_obj(op, state, n_in, res2, taken=False, cold=True)
@@ -678,7 +780,7 @@ class CallDispatchHelper:
 
     def emit_frameless_prefix(
             self,
-            op: Call,
+            op: Call | CallGetter,
             state: FrameState,
             n_in: int,
             func_val: MirValue,
@@ -695,6 +797,7 @@ class CallDispatchHelper:
             unboxed_ret_kind: int = UNBOXED_RET_OBJ,
             out_buf: MirValue | None = None,
             ctor_inst: MirValue | None = None,
+            post_done: str | None = None,
     ) -> str:
         """
         Emit the fast register-passing frameless (or typed unboxed frameless) call path before `call_out`.
@@ -818,6 +921,7 @@ class CallDispatchHelper:
                 unboxed_ret_kind=eff_ret_kind,
                 out_buf=out_buf,
                 ctor_inst=ctor_inst,
+                post_done=post_done,
             )
 
         return fallback

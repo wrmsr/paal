@@ -27,9 +27,14 @@ from ..layouts import PyObj
 from ..layouts import PyTuple
 from ..layouts import PyType
 from ..layouts import RtCodeState
+from ..rtconsts import ATTR_ERROR_ADDR
+from ..rtconsts import ERR_LEN_NEG_ADDR
 from ..rtconsts import ERR_NOT_ITER_ADDR
 from ..rtconsts import ERR_QUOTE_ADDR
+from ..rtconsts import OVERFLOW_ERROR_ADDR
+from ..rtconsts import STR_GETATTR_ADDR
 from ..rtconsts import STR_SEND_ADDR
+from ..rtconsts import VALUE_ERROR_ADDR
 from ..types import NULL
 from ..types import ScalarInt
 from ..types import atomic_load_i32_relaxed
@@ -102,6 +107,8 @@ if ta.TYPE_CHECKING:
 
 
 NONE_ADDR: int = LL['none_addr']
+TRUE_ADDR: int = LL['true_addr']
+FALSE_ADDR: int = LL['false_addr']
 EMPTY_STR_ADDR: int = id('')
 TYPE_ERROR_ADDR: int = id(TypeError)
 STOP_ITER_ADDR: int = id(StopIteration)
@@ -678,6 +685,127 @@ def ll_call_getter(tstate: ptr, caller: ptr, slot: ptr, fget: ptr, code_state: p
     store_sr(callee + FRAME_LOCALSPLUS_OFF, 0, load_sr(slot, 0))
     PyFrame(caller).stackpointer = slot
     return call_ptr(ptr(RT_EVAL_PUSHED_FRAME_KNOWN_ADDR), ptr, (ptr, tstate), (ptr, callee), (ptr, code_state))
+
+
+# cpy: Objects/typeobject.c:slot_tp_getattr_hook
+@mir_fn
+def ll_getattr_hook_fallback(owner: ptr, name: ptr, tid: u64) -> ptr:
+    if cpy.PyErr_ExceptionMatches(ptr(ATTR_ERROR_ADDR)) == 0:
+        return NULL
+
+    saved: ptr = cpy.PyErr_GetRaisedException()
+    tp: ptr = PyObj(owner).ob_type
+    ga: ptr = cpy.PyType_LookupRef(tp, ptr(STR_GETATTR_ADDR))
+    if ga == NULL:
+        if cpy.PyErr_Occurred() == NULL:
+            cpy.PyErr_SetRaisedException(saved)
+        else:
+            decref(saved, tid)
+        return NULL
+
+    decref(saved, tid)
+    if PyObj(ga).ob_type == FUNC_TYPE_ADDR:
+        vargs: ptr = stack_alloc(16)
+        store_ptr(vargs, 0, owner)
+        store_ptr(vargs, 8, name)
+        res: ptr = cpy.PyObject_Vectorcall(ga, vargs, u64(2), NULL)
+        decref(ga, tid)
+        return res
+
+    dg: ptr = PyType(PyObj(ga).ob_type).tp_descr_get
+    if dg != NULL:
+        bound: ptr = call_ptr(dg, ptr, (ptr, ga), (ptr, owner), (ptr, tp))
+        decref(ga, tid)
+        if bound == NULL:
+            return NULL
+        ga = bound
+
+    res2: ptr = cpy.PyObject_CallOneArg(ga, name)
+    decref(ga, tid)
+    return res2
+
+
+# cpy: Python/bytecodes.c:_LOAD_ATTR_PROPERTY_FRAME, Objects/typeobject.c:slot_mp_subscript
+@mir_fn
+def ll_call_dunder(
+        tstate: ptr,
+        caller: ptr,
+        args: ptr,
+        nargs: i32,
+        fget: ptr,
+        code_state: ptr,
+        getattr_hook: i32,
+) -> ptr:
+    cs = RtCodeState(code_state)
+    code: ptr = cs.code
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+    res: ptr = NULL
+    if unlikely(
+            PyFunction(fget).func_code != code or
+            not _func_is_plain(fget) or
+            not _has_stack_space(tstate, PyCode(code).co_framesize) or
+            PyCode(code).co_argcount != nargs or
+            PyCode(code).co_kwonlyargcount != 0,
+    ):
+        obj_buf: ptr = stack_alloc(24)
+        i: i64 = 0
+        n: i64 = i64(nargs)
+        while i < n:
+            store_ptr(obj_buf, i * 8, sr_as_obj_borrow(load_sr(args, i * 8)))
+            i += 1
+
+        res = cpy.PyObject_Vectorcall(fget, obj_buf, u64(n), NULL)
+    else:
+        callee: ptr = _ll_frame_push(
+            tstate, sr_new(fget, tid), code, cs.framesize, cs.nlocalsplus, nargs, caller, tid,
+        )
+        j: i64 = 0
+        nj: i64 = i64(nargs)
+        while j < nj:
+            store_sr(callee + FRAME_LOCALSPLUS_OFF, j * 8, sr_new(sr_as_obj_borrow(load_sr(args, j * 8)), tid))
+            j += 1
+
+        res = call_ptr(ptr(RT_EVAL_PUSHED_FRAME_KNOWN_ADDR), ptr, (ptr, tstate), (ptr, callee), (ptr, code_state))
+
+    if unlikely(res == NULL and getattr_hook != 0):
+        owner_obj: ptr = sr_as_obj_borrow(load_sr(args, 0))
+        name_obj: ptr = sr_as_obj_borrow(load_sr(args, 8))
+        res = stub_call(ll_getattr_hook_fallback, owner_obj, name_obj, tid)
+
+    return res
+
+
+# cpy: Objects/typeobject.c:slot_sq_contains
+@mir_fn
+def ll_result_to_bool(res: ptr, negate: i32, tid: u64) -> i32:
+    if likely(res == ptr(TRUE_ADDR)):
+        return 0 if negate != 0 else 1
+    if likely(res == ptr(FALSE_ADDR)):
+        return 1 if negate != 0 else 0
+
+    rc: i32 = cpy.PyObject_IsTrue(res)
+    decref(res, tid)
+    if unlikely(rc < 0):
+        return -1
+    return (1 if rc == 0 else 0) if negate != 0 else (1 if rc != 0 else 0)
+
+
+# cpy: Objects/typeobject.c:slot_sq_length, Objects/abstract.c:PyObject_Size
+@mir_fn
+def ll_validate_len_ref(res: ptr, tid: u64) -> ptr:
+    if likely(PyObj(res).ob_type == INT_TYPE_ADDR):
+        tag: u64 = PyLong(res).lv_tag
+        if likely((tag & u64(SIGN_MASK)) != u64(2) and tag < u64((BOTH_COMPACT_LIMIT >> 1) * 3)):
+            return res
+
+    n: i64 = cpy.PyNumber_AsSsize_t(res, ptr(OVERFLOW_ERROR_ADDR))
+    decref(res, tid)
+    if unlikely(n == -1 and cpy.PyErr_Occurred() != NULL):
+        return NULL
+    if unlikely(n < 0):
+        cpy.PyErr_SetString(ptr(VALUE_ERROR_ADDR), ptr(ERR_LEN_NEG_ADDR))
+        return NULL
+    return cpy.PyLong_FromSsize_t(n)
 
 
 ##
@@ -2762,6 +2890,10 @@ def register(reg: StubRegistry) -> None:
             ll_call_known_defaults,
             ll_call_bound,
             ll_call_getter,
+            ll_getattr_hook_fallback,
+            ll_call_dunder,
+            ll_result_to_bool,
+            ll_validate_len_ref,
             ll_getattr,
             ll_getattr_site,
             ll_getattr_site_frameless,

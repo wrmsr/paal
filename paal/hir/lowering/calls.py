@@ -45,6 +45,7 @@ from .frameaddr import FrameAddressing
 from .framelessplan import FRAMELESS_MAX_ARGS
 from .framelessplan import FRAMELESS_RESUME
 from .framelessplan import FRAMELESS_SOFT_DEOPT
+from .framelessplan import FRAMELESS_THROW_LEAF
 from .framesync import FrameSync
 from .guardsink import GuardDeoptSink
 from .mirstate import MirEmitter
@@ -93,30 +94,155 @@ class CallLowering:
     #
     # General & getter Python calls
 
+    def _emit_call_getter_frameless(self, op: CallGetter, state: FrameState, n_in: int) -> MirValue | None:
+        mir = self._mir
+        assets = self._assets
+        callouts = self._callouts
+        dispatch = self._dispatch
+        b = mir.b
+        fl = callouts.frameless
+        func_val = b.copy(op.func_addr)
+        steals_inputs = state.callee is None
+        needs_post = op.result_kind in ('discard', 'bool', 'bool_not', 'len')
+        raw_done = mir.cont()
+        post_done = mir.cont() if needs_post else raw_done
+
+        fallback = dispatch.emit_frameless_prefix(
+            op,
+            state,
+            n_in,
+            func_val,
+            list(op.args),
+            state_addr=op.state_addr,
+            code_addr=op.code_addr,
+            is_function=True,
+            steals_inputs=steals_inputs,
+            done=raw_done,
+            post_done=post_done,
+        )
+        b.block(fallback, cold=True)
+        if fl is not None:
+            fl.emit_resume_exit(state, offset=op.instr.offset, is_leaf=True)
+        else:
+            made = callouts.call_out_side(op.instr, state, pop=n_in)
+            for k, a in enumerate(op.args):
+                b.store(mir.val(a), b.add(mir.scratch, 8 * k), ty=Ty.L)
+            res = check.not_none(b.call(
+                assets.helper('ll_call_dunder'),
+                [
+                    (Ty.L, mir.tstate),
+                    (Ty.L, mir.frame),
+                    (Ty.L, mir.scratch),
+                    (Ty.W, MirConst(len(op.args))),
+                    (Ty.L, b.copy(op.func_addr)),
+                    (Ty.L, b.copy(op.state_addr)),
+                    (Ty.W, MirConst(1 if op.getattr_hook else 0)),
+                ],
+                ty=Ty.L,
+            ))
+            fb_ok, fb_err = mir.cont(cold=True), mir.cont(cold=True)
+            b.jnz_nonnull(res, fb_ok, fb_err)
+            b.block(fb_err, cold=True)
+            if steals_inputs:
+                dispatch.close_active_inputs(state, n_in)
+            exc_lbl = self._exc.raised(op.instr, state, taken=n_in)
+            b.jmp(exc_lbl)
+
+            b.block(fb_ok, cold=True)
+            if steals_inputs:
+                dispatch.close_active_inputs(state, n_in)
+            post_out, meet_v, meet_ty = dispatch.post_process_getter(op, res, on_error=exc_lbl, cold=True)
+            callouts.end_call_out_side(op, post_out, made)
+            if meet_v is not None and meet_ty is not None:
+                b.store(meet_v, mir.meet_w if meet_ty is Ty.W else mir.meet, ty=meet_ty)
+            b.jmp(post_done)
+
+        if needs_post:
+            b.block(raw_done)
+            raw_res = b.load(mir.meet, ty=Ty.L)
+            can_post_err = op.result_kind in ('bool', 'bool_not', 'len')
+            hot_err = mir.cont(cold=True) if can_post_err else ''
+            _, h_meet_v, h_meet_ty = dispatch.post_process_getter(op, raw_res, on_error=hot_err, cold=False)
+            if h_meet_v is not None and h_meet_ty is not None:
+                b.store(h_meet_v, mir.meet_w if h_meet_ty is Ty.W else mir.meet, ty=h_meet_ty)
+            b.jmp(post_done)
+
+            if can_post_err:
+                b.block(hot_err, cold=True)
+                if fl is not None:
+                    fl.emit_resume_exit(
+                        state,
+                        offset=op.instr.offset,
+                        next_offset=FRAMELESS_THROW_LEAF,
+                        pop_stack=n_in,
+                        is_leaf=True,
+                        close_popped=False,
+                    )
+                else:
+                    callouts.call_out_side(op.instr, state, pop=n_in)
+                    b.jmp(self._exc.raised(op.instr, state, taken=n_in))
+
+        b.block(post_done)
+        self._frames.consumed(state, n_in)
+        if op.rep is None:
+            return None
+        if op.rep is Rep.BOOL:
+            return b.load(mir.meet_w, ty=Ty.W)
+        return b.sr_steal(b.load(mir.meet, ty=Ty.L))
+
     def call_getter(self, op: CallGetter) -> MirValue | None:
         mir = self._mir
+        assets = self._assets
+        callouts = self._callouts
+        dispatch = self._dispatch
         b = mir.b
+        fl = callouts.frameless
         state = check.not_none(op.state)
-        self._callouts.call_out(op.instr, state, take=1)
+        n_in = op.window
+
+        can_try_fl = (
+            mir.direct_entries and
+            op.code_addr != 0 and
+            not op.observed and
+            1 <= len(op.args) <= FRAMELESS_MAX_ARGS and
+            (fl is not None or state.callee is not None or not self._frames.has_held_from(len(state.stack) - n_in)) and
+            (fl is not None or op.code_addr == id(mir.code) or _rt.state_frameless_status(op.state_addr) != -1)
+        )
+        if can_try_fl:
+            return self._emit_call_getter_frameless(op, state, n_in)
+
+        callouts.call_out(op.instr, state, pop=n_in)
+        for k, a in enumerate(op.args):
+            b.store(mir.val(a), b.add(mir.scratch, 8 * k), ty=Ty.L)
         res = check.not_none(b.call(
-            self._assets.helper('ll_call_getter'),
+            assets.helper('ll_call_dunder'),
             [
                 (Ty.L, mir.tstate),
                 (Ty.L, mir.frame),
-                (Ty.L, self._addr.stack_slot(state.active_depth() - 1)),
+                (Ty.L, mir.scratch),
+                (Ty.W, MirConst(len(op.args))),
                 (Ty.L, b.copy(op.func_addr)),
                 (Ty.L, b.copy(op.state_addr)),
+                (Ty.W, MirConst(1 if op.getattr_hook else 0)),
             ],
             ty=Ty.L,
         ))
-        ok = mir.cont()
-        b.jnz_nonnull(res, ok, self._exc.raised(op.instr, state, taken=1))
+        ok, err = mir.cont(), mir.cont(cold=True)
+        b.jnz_nonnull(res, ok, err)
+        b.block(err, cold=True)
+        if state.callee is None:
+            dispatch.close_active_inputs(state, n_in)
+        exc_lbl = self._exc.raised(op.instr, state, taken=n_in)
+        b.jmp(exc_lbl)
+
         b.block(ok)
-        ref = b.sr_steal(res)
-        self._frames.consumed(state, 1)
-        if op.observed:
-            self._frames.left(state.active_depth() - 1, op, ref)
-        return ref
+        if state.callee is None:
+            dispatch.close_active_inputs(state, n_in)
+        post_out, _, _ = dispatch.post_process_getter(op, res, on_error=exc_lbl, cold=False)
+        self._frames.consumed(state, n_in)
+        if op.observed and op.rep is Rep.REF and post_out is not None:
+            self._frames.left(state.active_depth() - n_in, op, post_out)
+        return post_out
 
     def _emit_call_dynamic_frameless(self, op: Call) -> MirValue:
         mir = self._mir

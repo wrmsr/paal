@@ -279,3 +279,72 @@ def test_hookless_eager_swap_on_attach_and_wait_jit_idle() -> None:
         assert _rt.pending_swaps() == 0
         assert _rt.has_vectorcall_entry(triple)
         assert triple(10) == 31
+
+
+def test_hookless_vectorcall_frameless_c_callbacks() -> None:
+    """
+    Hookless `vectorcall_entry` invokes `fast_frameless_entry` directly for C-to-Python callbacks
+    (`sorted(key=...)`, `functools.lru_cache` hashing/equality, `operator.call`) and handles deopt and exceptions
+    cleanly without leaks.
+    """
+
+    import functools  # noqa: PLC0415
+
+    class _Item:
+        __slots__ = ('k', 'v')
+
+        def __init__(self, k: int, v: int) -> None:
+            self.k = k
+            self.v = v
+
+    class _AltItem:
+        def __init__(self, k: int) -> None:
+            self.k = k
+
+    def key_fn(x: ta.Any) -> int:
+        return x.k
+
+    class _CallId:
+        __slots__ = ('fn',)
+
+        def __init__(self, fn: object) -> None:
+            self.fn = fn
+
+        def __hash__(self) -> int:
+            return id(self.fn)
+
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, _CallId) and self.fn is other.fn
+
+    @functools.lru_cache(maxsize=64)
+    def classify(ci: _CallId) -> int:
+        return 1 if ci.fn is key_fn else 2
+
+    items = [_Item(5 - i, i) for i in range(6)]
+    c1 = _CallId(key_fn)
+    c2 = _CallId(classify)
+
+    with hir_session(hookless=True):
+        drive(key_fn, [(items[0],), (items[1],)])
+        drive(_CallId.__hash__, [(c1,), (c2,)])
+        drive(_CallId.__eq__, [(c1, c1), (c1, c2)])
+        assert wait_jit_idle()
+
+        for fn in (key_fn, _CallId.__hash__, _CallId.__eq__):
+            md = get_compiled_metadata(fn) or {}
+            assert md.get('frameless_offset') is not None, (fn.__qualname__, md)
+            assert _rt.has_vectorcall_entry(fn), fn.__qualname__
+
+        # Hot frameless C-to-Python callback paths: `sorted(key=...)` and bounded `lru_cache` (__hash__/__eq__).
+        assert [x.k for x in sorted(items, key=key_fn)] == [0, 1, 2, 3, 4, 5]
+        for _ in range(20):
+            assert classify(_CallId(key_fn)) == 1
+            assert classify(_CallId(classify)) == 2
+
+        # Deopt inside frameless vectorcall callback (`_AltItem` misses `_Item` guard -> FRAMELESS_DEOPT -> framed).
+        mixed: list[ta.Any] = [_Item(3, 0), _AltItem(1), _Item(2, 1)]
+        assert [x.k for x in sorted(mixed, key=key_fn)] == [1, 2, 3]
+
+        # Exception inside frameless vectorcall callback (`AttributeError` propagates cleanly).
+        with pytest.raises(AttributeError):
+            sorted([object()], key=key_fn)

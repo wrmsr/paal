@@ -81,6 +81,7 @@ class PyType(CStruct):
     tp_base = Field(LL['type_base_offset'], ptr)
     tp_hash = Field(LL['type_hash_offset'], ptr)
     tp_richcompare = Field(LL['type_richcompare_offset'], ptr)
+    tp_descr_get = Field(LL['type_descr_get_offset'], ptr)
     tp_getattro = Field(ROTE['type_getattro_offset'], ptr)
     tp_dictoffset = Field(ROTE['type_dictoffset_offset'], i64)
     tp_name = Field(LL['type_name_offset'], ptr)

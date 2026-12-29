@@ -429,4 +429,103 @@ enter_ready(
 }
 
 
+// Invoke a callee's frameless register-passing entry (`fast_frameless_entry`) with already-prepared borrowed
+// argument pointers `a[0..total_args-1]` (0..7). Caller keeps all `a[i]` alive across the call.
+__attribute__((always_inline)) _Py_NO_SANITIZE_FUNCTION inline bool
+invoke_frameless_raw(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    PyObject *func,
+    CodeState *code_state,
+    PyObject *const *a,
+    int total_args,
+    PyObject **result_out
+) {
+    if (total_args > 7) {
+        return false;
+    }
+    void *fl = _Py_atomic_load_ptr_acquire(&code_state->fast_frameless_entry);
+    if (fl == nullptr) {
+        return false;
+    }
+    if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) !=
+            _Py_atomic_load_uintptr_relaxed(&clean_ivers)) {
+        return false;
+    }
+
+    uintptr_t tid = _Py_ThreadId();
+    PyObject *res = nullptr;
+    {
+        FramelessGuard fl_guard(tstate);
+        switch (total_args) {
+            case 0:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *, PyObject *, uintptr_t
+                )>(fl)(tstate, func, tid);
+                break;
+
+            case 1:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *, PyObject *, uintptr_t, PyObject *
+                )>(fl)(tstate, func, tid, a[0]);
+                break;
+
+            case 2:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *, PyObject *, uintptr_t, PyObject *, PyObject *
+                )>(fl)(tstate, func, tid, a[0], a[1]);
+                break;
+
+            case 3:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *, PyObject *, uintptr_t, PyObject *, PyObject *, PyObject *
+                )>(fl)(tstate, func, tid, a[0], a[1], a[2]);
+                break;
+
+            case 4:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *, PyObject *, uintptr_t, PyObject *, PyObject *, PyObject *, PyObject *
+                )>(fl)(tstate, func, tid, a[0], a[1], a[2], a[3]);
+                break;
+
+            case 5:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *, PyObject *, uintptr_t,
+                    PyObject *, PyObject *, PyObject *, PyObject *, PyObject *
+                )>(fl)(tstate, func, tid, a[0], a[1], a[2], a[3], a[4]);
+                break;
+
+            case 6:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *, PyObject *, uintptr_t,
+                    PyObject *, PyObject *, PyObject *, PyObject *, PyObject *, PyObject *
+                )>(fl)(tstate, func, tid, a[0], a[1], a[2], a[3], a[4], a[5]);
+                break;
+
+            case 7:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *, PyObject *, uintptr_t,
+                    PyObject *, PyObject *, PyObject *, PyObject *, PyObject *, PyObject *, PyObject *
+                )>(fl)(tstate, func, tid, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+                break;
+
+            default:
+                return false;
+        }
+    }
+
+    uintptr_t rv = reinterpret_cast<uintptr_t>(res);
+    if (__builtin_expect(rv > 4u, 1)) {
+        *result_out = res;
+        return true;
+    }
+    if (rv == 2u) {
+        return false;  // FRAMELESS_DEOPT: fall through to framed path
+    }
+
+    *result_out = hir_frameless_finish(tstate, caller);
+    return true;
+}
+
+
 }  // namespace rt
