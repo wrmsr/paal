@@ -2074,3 +2074,302 @@ def test_close_unique_if_nofin_coro_func_subtypes_wrapper_token_zip_soundness() 
             assert res == 1
             assert observed_locals == [1], f'{label}: frame local acc not visible on release: {observed_locals}'
             wr_refs.clear()
+
+
+def test_close_subtype_if_nofin_c_heap_types_and_member_slots() -> None:
+    """
+    Regression coverage for `ll_close_subtype_if_nofin`: C heap types created via `PyType_FromSpec` /
+    `PyType_FromModuleAndSpec` without `Py_tp_dealloc` inherit `subtype_dealloc` with `tp_base == object`, yet their
+    payload bytes `[sizeof(PyObject) .. tp_basicsize)` are raw C struct fields rather than `PyObject*` slots (e.g.
+    Darwin's `select.kevent`, `_testcapi._test_structmembersType_NewAPI`, `_testcapi.HeapCTypeWithBuffer`,
+    `_testcapi.HeapCTypeVectorcall`, `_testcapi.ManagedDictType`, `_random.Random`, and Python subclasses thereof).
+
+    Verifies:
+    - Non-GC C heap types and GC C heap types (plus Python subclasses with `__slots__` or managed dicts) release
+      cleanly without dereferencing raw C fields or leaking objects.
+    - GC `subtype_dealloc` types still walk `_PyHeapType_GET_MEMBERS(cur)` across the `tp_base` chain (including
+      custom metaclasses and `_Py_AFTER_ITEMS` tuple subclasses) and bail out so dying `_Spy` slot / managed-dict
+      finalizers observe flushed caller frame locals.
+    """
+
+    import _random  # noqa: PLC0415
+    import select  # noqa: PLC0415
+
+    testcapi: ta.Any = pytest.importorskip('_testcapi')
+    kevent_cls: ta.Any = getattr(select, 'kevent', None)
+
+    observed_locals: list[int] = []
+
+    class _Spy:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def __del__(self) -> None:
+            f = sys._getframe(1)
+            observed_locals.append(int(f.f_locals.get('acc', -999)))
+
+    class _Safe:
+        __slots__ = ('v',)
+
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    class _SubBuf(testcapi.HeapCTypeWithBuffer):
+        __slots__ = ('tag',)
+
+        def __init__(self, tag: ta.Any) -> None:
+            self.tag = tag
+
+    class _SubBufDict(testcapi.HeapCTypeWithBuffer):
+        pass
+
+    class _SubRandom(_random.Random):
+        k: ta.Any
+
+    class _SubRandomSlots(_random.Random):
+        __slots__ = ('tag',)
+
+        def __init__(self, tag: ta.Any) -> None:
+            self.tag = tag
+
+    class _SubManagedDict(testcapi.ManagedDictType):
+        __slots__ = ('y',)
+
+        def __init__(self, y: ta.Any) -> None:
+            self.y = y
+
+    class _SlotBase:
+        __slots__ = ('a', 'b')
+
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+    class _SlotChild(_SlotBase):
+        __slots__ = ('c',)
+
+        def __init__(self, a: ta.Any, b: ta.Any, c: ta.Any) -> None:
+            super().__init__(a, b)
+            self.c = c
+
+    class _Meta(type):
+        pass
+
+    class _MetaSlotted(metaclass=_Meta):
+        __slots__ = ('a',)
+
+        def __init__(self, a: ta.Any) -> None:
+            self.a = a
+
+    class _HeapMetaSlotted(metaclass=testcapi.HeapCTypeMetaclass):
+        __slots__ = ('a',)
+
+        def __init__(self, a: ta.Any) -> None:
+            self.a = a
+
+    class _TupSlots(tuple):
+        __slots__ = ('a',)
+        a: ta.Any
+
+        def __new__(cls, items: tuple[ta.Any, ...], a: ta.Any) -> ta.Self:
+            self = super().__new__(cls, items)
+            self.a = a
+            return self
+
+    class _FloatSlots(float):
+        __slots__ = ('a',)
+        a: ta.Any
+
+        def __new__(cls, val: float, a: ta.Any) -> ta.Self:
+            self = super().__new__(cls, val)
+            self.a = a
+            return self
+
+    def exercise_c_heap_safe(n: int, safe: _Safe) -> int:
+        acc = 0
+        for i in range(n):
+            sm = testcapi._test_structmembersType_NewAPI()  # noqa: SLF001
+            sm.T_LONG = 11 + i
+            sm.T_DOUBLE = 3.25
+            sm.T_BYTE = 7
+            acc += sm.T_LONG
+            del sm
+
+            hb = testcapi.HeapCTypeWithBuffer()
+            acc += len(bytes(memoryview(hb)))
+            del hb
+
+            hv = testcapi.HeapCTypeVectorcall()
+            acc += hv.value
+            del hv
+
+            md = testcapi.ManagedDictType()
+            md.k = safe
+            acc += md.k.v
+            del md
+
+            sb = _SubBuf(safe)
+            acc += len(bytes(memoryview(sb))) + sb.tag.v
+            del sb
+
+            sbd = _SubBufDict()
+            sbd.k = safe
+            acc += len(bytes(memoryview(sbd))) + sbd.k.v
+            del sbd
+
+            rnd = _random.Random(i)
+            acc += rnd.getrandbits(4)
+            del rnd
+
+            sr = _SubRandom(i)
+            sr.k = safe
+            acc += sr.getrandbits(4) + sr.k.v
+            del sr
+
+            srs = _SubRandomSlots(safe)
+            acc += srs.getrandbits(4) + srs.tag.v
+            del srs
+
+            smd = _SubManagedDict(safe)
+            smd.k = safe
+            acc += smd.y.v + smd.k.v
+            del smd
+
+            sc = _SlotChild(safe, safe, safe)
+            acc += sc.a.v + sc.c.v
+            del sc
+
+            ms = _MetaSlotted(safe)
+            hms = _HeapMetaSlotted(safe)
+            ts = _TupSlots((1, safe), safe)
+            fs = _FloatSlots(1.5, safe)
+            acc += ms.a.v + hms.a.v + ts.a.v + fs.a.v
+            del ms, hms, ts, fs
+
+            if kevent_cls is not None:
+                ev = kevent_cls(11 + (i & 7))
+                acc += ev.ident
+                del ev
+        return acc
+
+    def drop_box(box: list[ta.Any], n: int) -> int:
+        acc = 0
+        for i in range(n):
+            acc += i + 1
+            box[0] = None
+        return acc
+
+    safe = _Safe(5)
+    with hir_session():
+        drive(exercise_c_heap_safe, [(3, safe), (4, safe)])
+
+        def run_safe_batch() -> None:
+            for _ in range(25):
+                assert exercise_c_heap_safe(3, safe) > 0
+
+        from ...testing import wait_jit_idle  # noqa: PLC0415
+
+        for _ in range(4):
+            run_safe_batch()
+            assert wait_jit_idle()
+
+        n_leaked, sample = _count_leaked(
+            (
+                testcapi._test_structmembersType_NewAPI,  # noqa: SLF001
+                testcapi.HeapCTypeWithBuffer,
+                testcapi.HeapCTypeVectorcall,
+                testcapi.ManagedDictType,
+                _SubBuf,
+                _SubBufDict,
+                _SubRandom,
+                _SubRandomSlots,
+                _SubManagedDict,
+                _SlotChild,
+                _MetaSlotted,
+                _HeapMetaSlotted,
+                _TupSlots,
+                _FloatSlots,
+            ),
+            run_safe_batch,
+        )
+        assert n_leaked == 0, f'C heap subtype safe batch leaked: {n_leaked} {sample}'
+
+        drive(drop_box, [([None], 3), ([(1, 2)], 3)])
+
+        def _mk_subbuf_slot_spy() -> ta.Any:
+            sb = _SubBuf(_Spy(1))
+            _ = bytes(memoryview(sb))  # populate raw C buffer bytes before release
+            return sb
+
+        def _mk_subbuf_dict_spy() -> ta.Any:
+            sbd = _SubBufDict()
+            _ = bytes(memoryview(sbd))
+            sbd.k = _Spy(2)
+            return sbd
+
+        def _mk_subrand_slot_spy() -> ta.Any:
+            return _SubRandomSlots(_Spy(3))
+
+        def _mk_subrand_dict_spy() -> ta.Any:
+            sr = _SubRandom(1)
+            sr.k = _Spy(4)
+            return sr
+
+        def _mk_managed_dict_spy() -> ta.Any:
+            md = testcapi.ManagedDictType()
+            md.k = _Spy(5)
+            return md
+
+        def _mk_sub_managed_dict_slot_spy() -> ta.Any:
+            return _SubManagedDict(_Spy(6))
+
+        def _mk_sub_managed_dict_attr_spy() -> ta.Any:
+            smd = _SubManagedDict(safe)
+            smd.k = _Spy(7)
+            return smd
+
+        def _mk_slotchild_base_spy() -> ta.Any:
+            return _SlotChild(_Spy(8), safe, safe)
+
+        def _mk_slotchild_child_spy() -> ta.Any:
+            return _SlotChild(safe, safe, _Spy(9))
+
+        def _mk_slotbase_aliased_spy() -> ta.Any:
+            s = _Spy(10)
+            return _SlotBase(s, s)
+
+        def _mk_meta_slot_spy() -> ta.Any:
+            return _MetaSlotted(_Spy(11))
+
+        def _mk_heap_meta_slot_spy() -> ta.Any:
+            return _HeapMetaSlotted(_Spy(12))
+
+        def _mk_tup_after_items_slot_spy() -> ta.Any:
+            return _TupSlots((1, 2), _Spy(13))
+
+        def _mk_float_slot_spy() -> ta.Any:
+            return _FloatSlots(2.5, _Spy(14))
+
+        cases: list[tuple[str, ta.Callable[[], ta.Any]]] = [
+            ('subbuf_slot_spy', _mk_subbuf_slot_spy),
+            ('subbuf_dict_spy', _mk_subbuf_dict_spy),
+            ('subrand_slot_spy', _mk_subrand_slot_spy),
+            ('subrand_dict_spy', _mk_subrand_dict_spy),
+            ('managed_dict_spy', _mk_managed_dict_spy),
+            ('sub_managed_dict_slot_spy', _mk_sub_managed_dict_slot_spy),
+            ('sub_managed_dict_attr_spy', _mk_sub_managed_dict_attr_spy),
+            ('slotchild_base_spy', _mk_slotchild_base_spy),
+            ('slotchild_child_spy', _mk_slotchild_child_spy),
+            ('slotbase_aliased_spy', _mk_slotbase_aliased_spy),
+            ('meta_slot_spy', _mk_meta_slot_spy),
+            ('heap_meta_slot_spy', _mk_heap_meta_slot_spy),
+            ('tup_after_items_slot_spy', _mk_tup_after_items_slot_spy),
+            ('float_slot_spy', _mk_float_slot_spy),
+        ]
+
+        for label, mk in cases:
+            observed_locals.clear()
+            box = [mk()]
+            res = drop_box(box, 1)
+            assert res == 1
+            assert observed_locals == [1], f'{label}: frame local acc not visible on release: {observed_locals}'

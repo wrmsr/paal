@@ -27,6 +27,7 @@ from ..layouts import PyFloat
 from ..layouts import PyList
 from ..layouts import PyListIter
 from ..layouts import PyLong
+from ..layouts import PyMemberDef
 from ..layouts import PyObj
 from ..layouts import PyRangeIter
 from ..layouts import PySet
@@ -150,16 +151,21 @@ UNICODE_ASCII_ITER_TYPE_ADDR: int = LL['unicode_ascii_iter_type_addr']
 SENTINEL_TYPE_ADDR: int = OBJ.sentinel_type_addr
 STRUCT_DEALLOC_POD_ADDR: int = LL['struct_dealloc_pod_addr']
 SUBTYPE_DEALLOC_ADDR: int = LL['subtype_dealloc_addr']
+BASEOBJECT_TP_FREE_ADDR: int = LL['baseobject_tp_free_addr']
+TUPLE_TP_FREE_ADDR: int = LL['tuple_tp_free_addr']
 
 OBJECT_SIZE: int = LL['object_size']
 TUPLE_BASICSIZE: int = LL['tuple_basicsize']
-LIST_BASICSIZE: int = LL['list_basicsize']
-DICT_BASICSIZE: int = LL['dict_basicsize']
 UNICODE_BASICSIZE: int = LL['unicode_basicsize']
 BYTES_BASICSIZE: int = LL['bytes_basicsize']
 INT_BASICSIZE: int = LL['int_basicsize']
-FLOAT_BASICSIZE: int = LL['float_basicsize']
 TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
+TPFLAGS_ITEMS_AT_END: int = LL['tpflags_items_at_end']
+MEMBERDEF_SIZE: int = LL['memberdef_size']
+PY_T_OBJECT_EX: int = LL['py_t_object_ex']
+PY_READONLY: int = LL['py_readonly']
+PY_RELATIVE_OFFSET: int = LL['py_relative_offset']
+PY_AFTER_ITEMS: int = LL['py_after_items']
 TPFLAGS_HEAPTYPE: int = ROTE['tpflags_heaptype']
 TPFLAGS_MANAGED_DICT: int = ROTE['tpflags_managed_dict']
 TPFLAGS_INLINE_VALUES: int = ROTE['tpflags_inline_values']
@@ -1825,13 +1831,16 @@ def _nl_scan_dict_keys(nl: ptr, keys: ptr, tid: u64, fast_min: u32) -> bool_:
 def _is_simple_str_sub(el: ptr, tstate: ptr, tid: u64) -> bool_:
     etp: ptr = PyObj(el).ob_type
     et = PyType(etp)
+    etfree: ptr = et.tp_free
     return (
         et.tp_dealloc == SUBTYPE_DEALLOC_ADDR and
         et.tp_finalize == NULL and
         et.tp_del == NULL and
+        (etfree == ptr(BASEOBJECT_TP_FREE_ADDR) or etfree == ptr(TUPLE_TP_FREE_ADDR)) and
         et.tp_weaklistoffset == 0 and
         et.tp_base == ptr(UNICODE_TYPE_ADDR) and
         et.tp_basicsize == UNICODE_BASICSIZE and
+        PyVarObj(etp).ob_size == 0 and
         (et.tp_flags & u64(TPFLAGS_MANAGED_DICT | TPFLAGS_INLINE_VALUES)) == u64(0) and
         et.tp_dictoffset == 0 and
         _type_decref_safe(etp, tstate, tid)
@@ -1971,12 +1980,16 @@ def _nl_scan_seq_iter_child(nl: ptr, it: ptr, tid: u64, fast_min: u32) -> bool_:
     return _nl_push(nl, it, tid, fast_min)
 
 
-# cpy: Objects/typeobject.c:subtype_dealloc, Objects/dictobject.c:PyObject_ClearManagedDict
+# cpy: Objects/typeobject.c:subtype_dealloc, Objects/typeobject.c:clear_slots
+# cpy: Objects/dictobject.c:PyObject_ClearManagedDict
 # cpy: Objects/tupleobject.c:tuple_dealloc, Objects/listobject.c:list_dealloc
 @mir_fn
 def ll_close_subtype_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
     t = PyType(tp)
     if t.tp_finalize != NULL or t.tp_del != NULL:
+        return 1
+    tfree: ptr = t.tp_free
+    if tfree != ptr(BASEOBJECT_TP_FREE_ADDR) and tfree != ptr(TUPLE_TP_FREE_ADDR):
         return 1
     woff: i64 = t.tp_weaklistoffset
     if woff != 0 and load_ptr(obj, woff) != NULL:
@@ -2002,20 +2015,71 @@ def ll_close_subtype_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
 
     bsz: i64 = t.tp_basicsize
     flags: u64 = t.tp_flags
+    is_gc: bool_ = (flags & u64(TPFLAGS_HAVE_GC)) != u64(0)
     has_mdict: bool_ = (flags & u64(TPFLAGS_MANAGED_DICT)) != u64(0)
     has_iv: bool_ = (flags & u64(TPFLAGS_INLINE_VALUES)) != u64(0)
-    if not has_mdict and t.tp_dictoffset != 0:
-        return 1
+    if not is_gc:
+        if has_mdict or has_iv or t.tp_dictoffset != 0:
+            return 1
+        if base in (
+                ptr(BASEOBJECT_TYPE_ADDR),
+                ptr(UNICODE_TYPE_ADDR),
+                ptr(BYTES_TYPE_ADDR),
+                ptr(INT_TYPE_ADDR),
+                ptr(FLOAT_TYPE_ADDR),
+        ):
+            _dealloc_unique(obj)
+            return 0
+    else:
+        if not has_mdict and t.tp_dictoffset != 0:
+            return 1
+        if has_iv and t.tp_itemsize != 0:
+            return 1
 
     nl: ptr = stack_alloc(48)
     _nl_init(nl)
 
     # Conservative upper bound across slots (<=16) + list/tuple/dict items (<=64) + mdict entries (<=64) = 144.
     sub_fm: u32 = u32(144)
+    n_obj_slots: i64 = 0
+    if is_gc:
+        # Mirror CPython `subtype_dealloc` -> `clear_slots`: only `Py_T_OBJECT_EX` non-readonly members in
+        # `_PyHeapType_GET_MEMBERS(cur)` are decref'd. Raw C fields in heap types (e.g. `select.kevent`,
+        # `_testcapi.ManagedDictType`, `_random.Random`) are never object slots.
+        cur: ptr = tp
+        n_members_total: i64 = 0
+        while cur != NULL and PyType(cur).tp_dealloc == SUBTYPE_DEALLOC_ADDR:
+            nm: i64 = PyVarObj(cur).ob_size
+            if nm != 0:
+                if nm < 0 or n_members_total + nm > 64:
+                    return 1
+                meta: ptr = PyObj(cur).ob_type
+                if (PyType(meta).tp_flags & u64(TPFLAGS_ITEMS_AT_END)) == u64(0):
+                    return 1
+                mp_base: ptr = cur + PyType(meta).tp_basicsize
+                mi: i64 = 0
+                while mi < nm:
+                    mp_ptr: ptr = mp_base + mi * MEMBERDEF_SIZE
+                    mp = PyMemberDef(mp_ptr)
+                    if mp.type == i32(PY_T_OBJECT_EX) and (mp.flags & i32(PY_READONLY)) == i32(0):
+                        if (mp.flags & i32(PY_RELATIVE_OFFSET | PY_AFTER_ITEMS)) != i32(0):
+                            return 1
+                        moff: i64 = mp.offset
+                        if moff < OBJECT_SIZE or moff + 8 > bsz:
+                            return 1
+                        n_obj_slots += 1
+                        if n_obj_slots > 16:
+                            return 1
+                        if not _nl_push(nl, load_ptr(obj, moff), tid, sub_fm):
+                            return 1
+                    mi += 1
+                n_members_total += nm
+            cur = PyType(cur).tp_base
+
     if base == ptr(TUPLE_TYPE_ADDR):
         if bsz != TUPLE_BASICSIZE or has_iv:
             return 1
-        if not _nl_scan_tuple(nl, obj, tid, u32(0) if not has_mdict else sub_fm):
+        if not _nl_scan_tuple(nl, obj, tid, u32(0) if (not has_mdict and n_obj_slots == 0) else sub_fm):
             return 1
     elif base == ptr(UNICODE_TYPE_ADDR):
         if bsz != UNICODE_BASICSIZE or has_iv:
@@ -2026,24 +2090,11 @@ def ll_close_subtype_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
     elif base == ptr(INT_TYPE_ADDR):
         if bsz != INT_BASICSIZE or has_iv:
             return 1
-    else:
-        base_sz: i64 = OBJECT_SIZE
-        if base == ptr(LIST_TYPE_ADDR):
-            base_sz = LIST_BASICSIZE
-        elif base == ptr(DICT_TYPE_ADDR):
-            base_sz = DICT_BASICSIZE
-        elif base == ptr(FLOAT_TYPE_ADDR):
-            base_sz = FLOAT_BASICSIZE
-        if bsz < base_sz or bsz > base_sz + 128:
+    elif base == ptr(LIST_TYPE_ADDR):
+        if not _nl_scan_list(nl, obj, tid, sub_fm):
             return 1
-        off_s: i64 = base_sz
-        while off_s < bsz:
-            if not _nl_push(nl, load_ptr(obj, off_s), tid, sub_fm):
-                return 1
-            off_s += 8
-        if base == ptr(LIST_TYPE_ADDR) and not _nl_scan_list(nl, obj, tid, sub_fm):
-            return 1
-        if base == ptr(DICT_TYPE_ADDR) and not _nl_scan_dict(nl, obj, tid, sub_fm):
+    elif base == ptr(DICT_TYPE_ADDR):
+        if not _nl_scan_dict(nl, obj, tid, sub_fm):
             return 1
 
     if has_mdict:

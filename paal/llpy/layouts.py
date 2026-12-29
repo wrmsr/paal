@@ -64,6 +64,7 @@ class PyVarObj(CStruct):
 class PyType(CStruct):
     ob_type = Field(OBJ.ob_type_offset, ptr)
     tp_basicsize = Field(LL['type_basicsize_offset'], i64)
+    tp_itemsize = Field(LL['type_itemsize_offset'], i64)
     tp_flags = Field(LL['type_flags_offset'], u64)
     tp_as_number = Field(LL['type_as_number_offset'], ptr)
     tp_as_sequence = Field(LL['type_as_sequence_offset'], ptr)
@@ -72,6 +73,7 @@ class PyType(CStruct):
     tp_call = Field(LL['type_call_offset'], ptr)
     tp_iter = Field(LL['type_iter_offset'], ptr)
     tp_alloc = Field(LL['type_alloc_offset'], ptr)
+    tp_free = Field(LL['type_free_offset'], ptr)
     tp_dealloc = Field(LL['type_dealloc_offset'], ptr)
     tp_finalize = Field(LL['type_finalize_offset'], ptr)
     tp_del = Field(LL['type_del_offset'], ptr)
@@ -83,6 +85,12 @@ class PyType(CStruct):
     tp_dictoffset = Field(ROTE['type_dictoffset_offset'], i64)
     tp_name = Field(LL['type_name_offset'], ptr)
     tp_version_tag = Field(TYPE['version_offset'], u32, atomic='relaxed')
+
+
+class PyMemberDef(CStruct):
+    type = Field(LL['memberdef_type_offset'], i32)
+    offset = Field(LL['memberdef_offset_offset'], i64)
+    flags = Field(LL['memberdef_flags_offset'], i32)
 
 
 class PyAsyncMethods(CStruct):
