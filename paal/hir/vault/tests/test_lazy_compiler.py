@@ -90,6 +90,8 @@ with open(src_path, 'r', encoding='utf-8') as f:
     src = f.read()
 exec(compile(src, src_path, 'exec'), ns)
 
+expected_a = sum((i * 3) ^ 12 for i in range(12))
+
 paal.install(
     engine='hir',
     threshold=5,
@@ -102,7 +104,7 @@ try:
     box = ns['Box'](7)
     for _ in range(4):
         for _ in range(30):
-            assert ns['compute_a'](12) == sum((i * 3) ^ 12 for i in range(12))
+            assert ns['compute_a'](12) == expected_a
             assert ns['compute_b'](box, 6) == 48
         deadline = time.monotonic() + 60.0
         while not prt._RUNTIME.is_idle() and time.monotonic() < deadline:
@@ -127,6 +129,7 @@ ns = {'__name__': 'lazy_vault_mod', '__file__': src_path}
 with open(src_path, 'r', encoding='utf-8') as f:
     src = f.read()
 exec(compile(src, src_path, 'exec'), ns)
+expected_a = sum((i * 3) ^ 12 for i in range(12))
 
 paal.install(
     engine='hir',
@@ -147,27 +150,32 @@ try:
     box = ns['Box'](7)
     for _ in range(3):
         for _ in range(30):
-            assert ns['compute_a'](12) == sum((i * 3) ^ 12 for i in range(12))
+            assert ns['compute_a'](12) == expected_a
             assert ns['compute_b'](box, 6) == 48
         deadline = time.monotonic() + 30.0
         while not prt._RUNTIME.is_idle() and time.monotonic() < deadline:
             time.sleep(0.01)
     assert prt._RUNTIME.is_idle()
     eng = prt._RUNTIME._engine
-    loaded_heavy = sorted(
-        m for m in sys.modules
-        if any(m == p or m.startswith(p + '.') for p in heavy_prefixes)
-        and m not in ('paal.asm', 'paal.asm.arm64', 'paal.asm.amd64')
-        and not m.startswith(('paal.asm.lite', 'paal.asm.arm64.lite', 'paal.asm.amd64.lite'))
-    )
-    print(json.dumps({
-        'stats': eng.stats.snapshot(),
-        'last_preload': eng.last_preload,
-        'loaded_heavy': loaded_heavy,
-        'compiler_loaded': eng._compiler_loaded,
-    }))
+    stats = eng.stats.snapshot()
+    last_preload = eng.last_preload
+    compiler_loaded = eng._compiler_loaded
+    loaded_mods = tuple(sys.modules)
 finally:
     paal.shutdown()
+
+loaded_heavy = sorted(
+    m for m in loaded_mods
+    if any(m == p or m.startswith(p + '.') for p in heavy_prefixes)
+    and m not in ('paal.asm', 'paal.asm.arm64', 'paal.asm.amd64')
+    and not m.startswith(('paal.asm.lite', 'paal.asm.arm64.lite', 'paal.asm.amd64.lite'))
+)
+print(json.dumps({
+    'stats': stats,
+    'last_preload': last_preload,
+    'loaded_heavy': loaded_heavy,
+    'compiler_loaded': compiler_loaded,
+}))
 """
 
 _LAZY_MISS_DRIVER = r"""
@@ -181,6 +189,7 @@ ns = {'__name__': 'lazy_vault_mod', '__file__': src_path}
 with open(src_path, 'r', encoding='utf-8') as f:
     src = f.read()
 exec(compile(src, src_path, 'exec'), ns)
+expected_cold = 1 + sum(i * i for i in range(1, 11))
 
 paal.install(
     engine='hir',
@@ -200,28 +209,32 @@ paal.install(
 try:
     for _ in range(4):
         for _ in range(30):
-            assert ns['cold_new_fn'](10) == 1 + sum(i * i for i in range(1, 11))
+            assert ns['cold_new_fn'](10) == expected_cold
         deadline = time.monotonic() + 60.0
         while not prt._RUNTIME.is_idle() and time.monotonic() < deadline:
             time.sleep(0.01)
     assert prt._RUNTIME.is_idle()
     eng = prt._RUNTIME._engine
     eng.flush(compact=False)
-    backend_mods = sorted(
-        m for m in sys.modules
-        if (
-            m == 'paal.qbe' or m.startswith('paal.qbe.') or
-            m == 'paal.asm' or m.startswith('paal.asm.') or
-            m == 'paal.mir.render'
-        )
-    )
-    print(json.dumps({
-        'stats': eng.stats.snapshot(),
-        'compiler_loaded': eng._compiler_loaded,
-        'backend_mods': backend_mods,
-    }))
+    stats = eng.stats.snapshot()
+    compiler_loaded = eng._compiler_loaded
+    loaded_mods = tuple(sys.modules)
 finally:
     paal.shutdown()
+
+backend_mods = sorted(
+    m for m in loaded_mods
+    if (
+        m == 'paal.qbe' or m.startswith('paal.qbe.') or
+        m == 'paal.asm' or m.startswith('paal.asm.') or
+        m == 'paal.mir.render'
+    )
+)
+print(json.dumps({
+    'stats': stats,
+    'compiler_loaded': compiler_loaded,
+    'backend_mods': backend_mods,
+}))
 """
 
 
@@ -236,6 +249,8 @@ ns = {'__name__': 'lazy_vault_mod', '__file__': src_path}
 with open(src_path, 'r', encoding='utf-8') as f:
     src = f.read()
 exec(compile(src, src_path, 'exec'), ns)
+expected_a = sum((i * 3) ^ 12 for i in range(12))
+expected_cold = 1 + sum(i * i for i in range(1, 11))
 
 paal.install(
     engine='hir',
@@ -256,30 +271,34 @@ try:
     box = ns['Box'](7)
     for _ in range(4):
         for _ in range(30):
-            assert ns['compute_a'](12) == sum((i * 3) ^ 12 for i in range(12))
+            assert ns['compute_a'](12) == expected_a
             assert ns['compute_b'](box, 6) == 48
-            assert ns['cold_new_fn'](10) == 1 + sum(i * i for i in range(1, 11))
+            assert ns['cold_new_fn'](10) == expected_cold
         deadline = time.monotonic() + 60.0
         while not prt._RUNTIME.is_idle() and time.monotonic() < deadline:
             time.sleep(0.01)
     assert prt._RUNTIME.is_idle()
     eng = prt._RUNTIME._engine
     eng.flush(compact=False)
-    backend_mods = sorted(
-        m for m in sys.modules
-        if (
-            m == 'paal.qbe' or m.startswith('paal.qbe.') or
-            m == 'paal.asm' or m.startswith('paal.asm.') or
-            m == 'paal.mir.render'
-        )
-    )
-    print(json.dumps({
-        'stats': eng.stats.snapshot(),
-        'compiler_loaded': eng._compiler_loaded,
-        'backend_mods': backend_mods,
-    }))
+    stats = eng.stats.snapshot()
+    compiler_loaded = eng._compiler_loaded
+    loaded_mods = tuple(sys.modules)
 finally:
     paal.shutdown()
+
+backend_mods = sorted(
+    m for m in loaded_mods
+    if (
+        m == 'paal.qbe' or m.startswith('paal.qbe.') or
+        m == 'paal.asm' or m.startswith('paal.asm.') or
+        m == 'paal.mir.render'
+    )
+)
+print(json.dumps({
+    'stats': stats,
+    'compiler_loaded': compiler_loaded,
+    'backend_mods': backend_mods,
+}))
 """
 
 
