@@ -210,6 +210,22 @@ class DylinkerCommand:
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_options(no_gc=True)
+class RpathCommand:
+    path: str
+
+    @property
+    def cmdsize(self) -> int:
+        return _align8(_DYLINKER_HDR.size + len(self.path.encode('utf-8')) + 1)
+
+    def pack(self) -> bytes:
+        raw = self.path.encode('utf-8') + b'\x00'
+        sz = _align8(_DYLINKER_HDR.size + len(raw))
+        hdr = _DYLINKER_HDR.pack(consts.LC_RPATH, sz, _DYLINKER_HDR.size)
+        return hdr + raw + bytes(sz - _DYLINKER_HDR.size - len(raw))
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class DylibCommand:
     name: str
     cmd: int = consts.LC_LOAD_DYLIB

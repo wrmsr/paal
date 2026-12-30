@@ -31,6 +31,7 @@ from paal.asm.objfmts.macho.structs import EntryPointCommand
 from paal.asm.objfmts.macho.structs import LinkeditDataCommand
 from paal.asm.objfmts.macho.structs import MachHeader
 from paal.asm.objfmts.macho.structs import Nlist64
+from paal.asm.objfmts.macho.structs import RpathCommand
 from paal.asm.objfmts.macho.structs import Section64
 from paal.asm.objfmts.macho.structs import SegmentCommand64
 from paal.asm.objfmts.macho.structs import SymtabCommand
@@ -514,6 +515,7 @@ class MachoLinker(ObjectLinker):
         dylinker_cmd = DylinkerCommand('/usr/lib/dyld') if not is_dylib else None
         id_dylib_cmd = DylibCommand(config.soname or 'libout.dylib', cmd=mc.LC_ID_DYLIB) if is_dylib else None
         libsystem_cmd = DylibCommand('/usr/lib/libSystem.B.dylib', cmd=mc.LC_LOAD_DYLIB)
+        rpath_cmds = [RpathCommand(p) for p in config.runtime_library_dirs]
         build_ver_cmd = BuildVersionCommand(mc.PLATFORM_MACOS, (12 << 16))
 
         # Precompute total load-command bytes to lay out __TEXT cleanly.
@@ -535,6 +537,8 @@ class MachoLinker(ObjectLinker):
         if not is_dylib:
             cmds_size += EntryPointCommand(0).cmdsize
         cmds_size += libsystem_cmd.cmdsize
+        for rc in rpath_cmds:
+            cmds_size += rc.cmdsize
         cmds_size += LinkeditDataCommand(mc.LC_CODE_SIGNATURE, 0, 0).cmdsize
 
         # 6. Lay out __TEXT and __DATA segments on `page` boundaries!
@@ -895,6 +899,8 @@ class MachoLinker(ObjectLinker):
         if not is_dylib:
             cmd_blobs.append(EntryPointCommand(entry_off).pack())
         cmd_blobs.append(libsystem_cmd.pack())
+        for rc in rpath_cmds:
+            cmd_blobs.append(rc.pack())
         cmd_blobs.append(LinkeditDataCommand(mc.LC_CODE_SIGNATURE, codesig_off, codesig_size).pack())
 
         cmds_blob = b''.join(cmd_blobs)

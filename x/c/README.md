@@ -43,6 +43,7 @@ C Source + Headers (VirtualFs: HostFs / DictFs / ZipFs / OverlayFs)
 | `x/c/link/` | Built-in `paal.asm` CRT stubs (`crt.py`), ELF64 reader/dynamic/linker (`elfread.py`, `elfdyn.py`, `elflink.py`), Mach-O reader/linker (`machoread.py`, `macholink.py`) |
 | `x/c/driver.py` | DI-ready `CompilerDriver` wiring all interfaces with explicit kwargs |
 | `x/c/cli.py` | Structured CLI (`python -m x.c`) — subcommands & bundles, no legacy compiler flag soup |
+| `x/c/args.py` | Isolated outer adapter translating legacy GCC/Clang command-line flags into clean `x/c` configs (never imported by core) |
 
 ## CLI Usage (`python -m x.c`)
 

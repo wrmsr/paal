@@ -532,6 +532,23 @@ class _PpSession:
         self._included.append(path)
         self.process_file(text, path, dir_index=dir_idx)
 
+    def include_prelude(self, header: str) -> None:
+        if self._vfs.is_file(header):
+            path, dir_idx = header, -1
+        else:
+            found = self._resolve_include(header, is_angle=False, is_next=False)
+            if found is None:
+                raise PreprocessError(f'prelude include file not found: {header!r}')
+            path, dir_idx = found
+        if path in self._pragma_once:
+            return
+        guard = self._guard_cache.get(path)
+        if guard is not None and guard in self._macros:
+            return
+        text = self._vfs.read_text(path)
+        self._included.append(path)
+        self.process_file(text, path, dir_index=dir_idx)
+
 
 class NativePreprocessor(Preprocessor):
     """Zero-dependency pure-Python C11 + GNU C preprocessor operating over `VirtualFs`."""
@@ -568,6 +585,8 @@ class NativePreprocessor(Preprocessor):
             target=target,
             config=config,
         )
+        for inc in config.prelude_includes:
+            sess.include_prelude(inc)
         sess.process_file(source, filename)
         return PreprocessResult(
             source=sess.output_text(),

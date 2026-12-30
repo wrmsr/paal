@@ -534,6 +534,10 @@ class ElfLinker(ObjectLinker):
         # 4. Build dynamic string table and hash table (symbol values filled after layout!).
         dynstr = StringTable()
         soname_str_off = dynstr.add(config.soname) if (is_shared and config.soname) else None
+        runpath_str_off = (
+            dynstr.add(':'.join(config.runtime_library_dirs))
+            if (is_dynamic and config.runtime_library_dirs) else None
+        )
         needed_str_offs = [dynstr.add(s) for s in needed_sonames]
         all_dyn_syms = [*undef_dyn_syms, *exported_dyn_syms]
         dynsym_names = ['', *all_dyn_syms]
@@ -729,6 +733,8 @@ class ElfLinker(ObjectLinker):
         if is_dynamic:
             dt_count = len(needed_str_offs) + 7  # HASH, STRTAB, SYMTAB, STRSZ, SYMENT, FLAGS, FLAGS_1
             if soname_str_off is not None:
+                dt_count += 1
+            if runpath_str_off is not None:
                 dt_count += 1
             if rela_dyn_count > 0:
                 dt_count += 3
@@ -1073,6 +1079,8 @@ class ElfLinker(ObjectLinker):
                 dyn_entries.append(Elf64Dyn(ec.DT_SONAME, soname_str_off))
             for s_off in needed_str_offs:
                 dyn_entries.append(Elf64Dyn(ec.DT_NEEDED, s_off))
+            if runpath_str_off is not None:
+                dyn_entries.append(Elf64Dyn(ec.DT_RUNPATH, runpath_str_off))
             dyn_entries.append(Elf64Dyn(ec.DT_HASH, base + hash_off))
             dyn_entries.append(Elf64Dyn(ec.DT_STRTAB, base + dynstr_off))
             dyn_entries.append(Elf64Dyn(ec.DT_SYMTAB, base + dynsym_off))

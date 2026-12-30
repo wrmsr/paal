@@ -44,6 +44,7 @@ class PreprocessConfig:
     include_dirs: tuple[str, ...] = ()
     quote_include_dirs: tuple[str, ...] = ()
     system_include_dirs: tuple[str, ...] = ()
+    prelude_includes: tuple[str, ...] = ()
     defines: tuple[tuple[str, str], ...] = ()
     undefines: tuple[str, ...] = ()
     include_builtin_headers: bool = True
@@ -79,6 +80,7 @@ class LinkConfig:
     target: TargetSpec = dc.field(default_factory=host_target)
     output_kind: OutputKind = OutputKind.EXECUTABLE
     library_dirs: tuple[str, ...] = ()
+    runtime_library_dirs: tuple[str, ...] = ()
     libraries: tuple[str, ...] = ('c',)
     entry_symbol: str = '_start'
     main_symbol: str = 'main'
