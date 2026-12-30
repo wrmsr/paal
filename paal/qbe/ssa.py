@@ -15,6 +15,7 @@ from .cfg import fill_dom
 from .cfg import fill_fron
 from .cfg import new_phi
 from .cfg import sdom
+from .cfg import uniq_blks
 from .check import check
 from .check import die
 from .check import err
@@ -704,7 +705,7 @@ def _renblk1(ctx: Context, b: Blk, stk: list[_Name | None], fn: Fn) -> None:
     t = ref_val(b.jmp.arg)
     if rtype(b.jmp.arg) == RTMP and fn.tmp[t].visit:
         b.jmp.arg = _getstk(t, b, stk)
-    succ = [b.s1, None if b.s2 is b.s1 else b.s2]
+    succ = uniq_blks(b.targets) if b.targets is not None else [b.s1, None if b.s2 is b.s1 else b.s2]
     for s in succ:
         if s is None:
             break

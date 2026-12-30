@@ -214,6 +214,13 @@ def print_fn(ctx: Context, fn: Fn, f: ta.TextIO) -> None:
             if b.s1 is not b.link:
                 f.write(f'\tjmp @{nn(b.s1).name}\n')
 
+        elif jt == J.jmptab:
+            f.write('\tjmptab ')
+            print_ref(ctx, b.jmp.arg, fn, f)
+            for tb in nn(b.targets):
+                f.write(f', @{tb.name}')
+            f.write('\n')
+
         else:
             f.write(f'\t{J(jt).name} ')
             if not req(b.jmp.arg, R):  # (jnz, and its kin after selection: jz, jnzl, jzl)

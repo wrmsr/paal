@@ -14,6 +14,7 @@ import typing as ta
 from ...utils import check
 from ...utils import dataclasses as dc
 from .fields import AddSubImmField
+from .fields import AdrField
 from .fields import AdrpField
 from .fields import Arm64OperandField
 from .fields import BarrierField
@@ -394,6 +395,7 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
 
     # pc-relative
 
+    put(_spec('adr', 0x10000000, _x(0), AdrField()))
     put(_spec('adrp', 0x90000000, _x(0), AdrpField()))
     put(_spec('ldr', 0x58000000, _x(0), BranchField(19)))
     put(_spec('ldr', 0x18000000, _w(0), BranchField(19)))

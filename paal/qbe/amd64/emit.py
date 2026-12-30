@@ -94,6 +94,7 @@ class _E:
         'fp',
         'fsz',
         'nclob',
+        'jt0',
     )
 
     def __init__(self, f: ta.TextIO, fn: Fn) -> None:
@@ -104,6 +105,7 @@ class _E:
         self.fp = 0
         self.fsz = 0
         self.nclob = 0
+        self.jt0 = 0
 
 
 # (cmp code, set suffix, negated suffix)
@@ -701,6 +703,12 @@ class _Amd64Emitfn:
             self._emit_retaddr(i, e)
             return
 
+        if i.op == O.jtaddr:
+            check(is_reg(i.to))
+            jlbl = f'{self._ctx.T.asloc}jt{e.jt0 + rsval(i.arg0)}'
+            e.f.write(f'\tleaq {jlbl}(%rip), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
+            return
+
         if is_xsel(i.op):
             if req(i.to, i.arg1):
                 self._emitf(_CMOV[i.op - OXSEL][0], i, e)
@@ -751,6 +759,9 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
         _default = 0
 
     class _cm0(ContextKey[int]):  # noqa
+        _default = 0
+
+    class _jt0(ContextKey[int]):  # noqa
         _default = 0
 
     _FPR_MASK = (1 << XMM15) - (1 << XMM0)
@@ -892,15 +903,26 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
         tramp_of_site: dict[int, int] = {}
         tramps: list[ColdTramp] = []
         cm0 = self._ctx[self._cm0]
+        jt0 = self._ctx[self._jt0]
+        e.jt0 = jt0
+        jtables: list[tuple[int, list[Blk]]] = []
         if fn.cold_sites:
             tramp_of_site, tramps = plan_coldmaps(
                 self._ctx, fn, lambda ref: self._slot(ref, e), self._FPR_MASK,
             )
 
+        jt_targets: set[int] = set()
+        b_jt = fn.start
+        while b_jt is not None:
+            if b_jt.targets is not None:
+                for tb in b_jt.targets:
+                    jt_targets.add(id(tb))
+            b_jt = b_jt.link
+
         lbl = False
         b: Blk | None = fn.start
         while b is not None:
-            if lbl or b.npred > 1:
+            if lbl or b.npred > 1 or id(b) in jt_targets:
                 if any(pb.id >= b.id for pb in b.pred):
                     f.write('.p2align 4\n')
                 f.write(f'{self._ctx.T.asloc}bb{self._ctx[self._sysv_id0] + b.id}:\n')
@@ -936,6 +958,16 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
                 else:
                     lbl = False
 
+            elif jt == J.jmptab:
+                jtables.append((b.jmp.bit, b.targets or []))
+                ja = b.jmp.arg
+                if is_reg(ja):
+                    f.write(f'\tjmpq *%{self._regtoa(ref_val(ja), _SLONG)}\n')
+                elif rtype(ja) == RSLOT:
+                    f.write(f'\tjmpq *{self._slot(ja, e)}(%{self._regtoa(e.fp, _SLONG)})\n')
+                else:
+                    die(f'invalid jmptab target {ja}')
+
             else:
                 c = jt - JJF
                 if 0 <= c <= NCMP:
@@ -956,6 +988,17 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
             for tr in tramps:
                 self._emit_cold_tramp(tr, f'{self._ctx.T.asloc}cm{cm0 + tr.tid}', e)
             self._ctx[self._cm0] = cm0 + len(tramps)
+
+        if jtables:
+            f.write('.p2align 2\n')
+            bb0 = self._ctx[self._sysv_id0]
+            asloc = self._ctx.T.asloc
+            for jid, tgts in jtables:
+                jlbl = f'{asloc}jt{jt0 + jid}'
+                f.write(f'{jlbl}:\n')
+                for tb in tgts:
+                    f.write(f'\t.long {asloc}bb{bb0 + nn_id(tb)} - {jlbl}\n')
+            self._ctx[self._jt0] = jt0 + max(jid for jid, _ in jtables) + 1
 
         self._ctx[self._sysv_id0] += fn.nblk
         if not self._ctx.T.apple:
@@ -1020,10 +1063,18 @@ class _Amd64WinabiEmitfn(_Amd64Emitfn):
                 self._emitf('pushq %L0', itmp, e)
                 e.nclob += 1
 
+        jt_targets: set[int] = set()
+        b_jt = fn.start
+        while b_jt is not None:
+            if b_jt.targets is not None:
+                for tb in b_jt.targets:
+                    jt_targets.add(id(tb))
+            b_jt = b_jt.link
+
         lbl = False
         b: Blk | None = fn.start
         while b is not None:
-            if lbl or b.npred > 1:
+            if lbl or b.npred > 1 or id(b) in jt_targets:
                 f.write(f'{self._ctx.T.asloc}bb{self._ctx[self._winabi_id0] + b.id}:\n')
             if b.comments:
                 for note in b.comments:

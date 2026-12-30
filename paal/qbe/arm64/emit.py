@@ -585,6 +585,9 @@ class _Arm64Emitfn:
     class _cm0(ContextKey[int]):  # noqa
         _default = 0
 
+    class _jt0(ContextKey[int]):  # noqa
+        _default = 0
+
     _FPR_MASK = (1 << (V30 + 1)) - (1 << V0)
 
     def _can_use_pool(self, fn: Fn) -> bool:
@@ -1043,7 +1046,7 @@ class _Arm64Emitfn:
         b = e.fn.start
         while b is not None:
             offs[b.id] = pos
-            pos += len(b.ins) * 16 + 40
+            pos += len(b.ins) * 16 + 40 + (len(b.targets) * 4 if b.targets is not None else 0)
             b = b.link
 
         offs[-1] = pos
@@ -1229,10 +1232,30 @@ class _Arm64Emitfn:
                 self._ctx, fn, slot_offset, self._FPR_MASK,
             )
 
+        jt0 = self._ctx[self._jt0]
+        jt_next = jt0
+        jtables: list[tuple[str, list[Blk]]] = []
+        est_bytes = 0
+        b_sz = e.fn.start
+        while b_sz is not None:
+            est_bytes += len(b_sz.ins) * 12 + 32 + (len(b_sz.targets) * 4 if b_sz.targets is not None else 0)
+            b_sz = b_sz.link
+        inline_jt = est_bytes >= 700_000
+        asloc = self._ctx.T.asloc
+        bb0 = self._ctx[self._id0]
+
+        jt_targets: set[int] = set()
+        b_jt = e.fn.start
+        while b_jt is not None:
+            if b_jt.targets is not None:
+                for tb in b_jt.targets:
+                    jt_targets.add(id(tb))
+            b_jt = b_jt.link
+
         lbl = False
         b: Blk | None = e.fn.start
         while b is not None:
-            if lbl or b.npred > 1:
+            if lbl or b.npred > 1 or id(b) in jt_targets:
                 e.f.write(f'{self._ctx.T.asloc}{self._ctx[self._id0] + b.id}:\n')
             if b.comments:
                 for note in b.comments:
@@ -1283,6 +1306,25 @@ class _Arm64Emitfn:
                 else:
                     lbl = False
 
+            elif jt == J.jmptab:
+                rn = _rname(self._jzreg(b, KW, e), KW)
+                jlbl = f'{asloc}jt{jt_next}'
+                jt_next += 1
+                tgts = b.targets or []
+                e.f.write(
+                    f'\tadr\tx16, {jlbl}\n'
+                    f'\tmov\tw17, {rn}\n'
+                    f'\tldrsw\tx17, [x16, x17, lsl #2]\n'
+                    f'\tadd\tx16, x16, x17\n'
+                    f'\tbr\tx16\n',
+                )
+                if inline_jt:
+                    e.f.write(f'{jlbl}:\n')
+                    for tb in tgts:
+                        e.f.write(f'\t.word {asloc}{bb0 + self._bid(tb)} - {jlbl}\n')
+                else:
+                    jtables.append((jlbl, tgts))
+
             else:
                 n, target, other = branch_targets(b)
                 dest = f'{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(target)}'
@@ -1322,11 +1364,19 @@ class _Arm64Emitfn:
         self._ctx[self._id0] += e.fn.nblk
         if e.pool_order:
             lit0 = self._ctx[self._lit0]
-            asloc = self._ctx.T.asloc
             e.f.write('\t.balign 8\n')
             for pid, val in enumerate(e.pool_order):
                 e.f.write(f'{asloc}lit{lit0 + pid}:\n\t.quad {val}\n')
             self._ctx[self._lit0] = lit0 + len(e.pool_order)
+
+        if jtables:
+            e.f.write('\t.balign 4\n')
+            for jlbl, tgts in jtables:
+                e.f.write(f'{jlbl}:\n')
+                for tb in tgts:
+                    e.f.write(f'\t.word {asloc}{bb0 + self._bid(tb)} - {jlbl}\n')
+        if jt_next != jt0:
+            self._ctx[self._jt0] = jt_next
 
         if not self._ctx.T.apple:
             elf_emitfnfin(self._ctx, fn.name, out)

@@ -818,6 +818,7 @@ class Fn:
                 b.phi = None
             b.s1 = None
             b.s2 = None
+            b.targets = None
             b.link = None
             b.idom = None
             b.dom = None
@@ -917,6 +918,7 @@ class Blk:
     jmp: Jmp = dc.field(default_factory=Jmp)
     s1: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     s2: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    targets: list[Blk] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     link: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     id: int = dc.field(default=0) | dc.field_options(unboxed='i32')

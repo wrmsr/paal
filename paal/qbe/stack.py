@@ -620,10 +620,12 @@ def _reuse_slots_wide(
                 check_abort()
             b = rpo[ri]
             bid = b.id
+            targets = b.targets
             s1 = b.s1
             s2 = b.s2
             first = seen1[bid] == -1
             if (
+                    targets is None and
                     not first and
                     (s1 is None or seen1[bid] == stamp[s1.id]) and
                     (s2 is None or seen2[bid] == stamp[s2.id])
@@ -631,7 +633,17 @@ def _reuse_slots_wide(
                 continue
             base = bid * nw
             blk_chg = False
-            if s1 is not None:
+            if targets is not None:
+                seen1[bid] = 0
+                for k in range(nw):
+                    o = 0
+                    for tb in targets:
+                        o |= in_w[tb.id * nw + k]
+                    lv = use_w[base + k] | (o & ~kill_w[base + k])
+                    if lv != in_w[base + k]:
+                        in_w[base + k] = lv
+                        blk_chg = True
+            elif s1 is not None:
                 sid1 = s1.id
                 seen1[bid] = stamp[sid1]
                 if s2 is not None:
@@ -659,9 +671,16 @@ def _reuse_slots_wide(
         if check_abort is not None and (bi & 127) == 0:
             check_abort()
         bid = b.id
+        targets = b.targets
         s1 = b.s1
         s2 = b.s2
-        if s1 is not None:
+        if targets is not None:
+            _zero_slice(live_w, nw)
+            for tb in targets:
+                tb_base = tb.id * nw
+                for k in range(nw):
+                    live_w[k] |= in_w[tb_base + k]
+        elif s1 is not None:
             if s2 is not None:
                 _or_copy_slice2(live_w, in_w, s1.id * nw, s2.id * nw, nw)
             else:
@@ -916,10 +935,14 @@ def reuse_slots(
         changed = False
         for b in reversed(fn.rpo):
             out = 0
-            if b.s1 is not None:
-                out |= incoming[b.s1.id]
-            if b.s2 is not None:
-                out |= incoming[b.s2.id]
+            if b.targets is not None:
+                for tb in b.targets:
+                    out |= incoming[tb.id]
+            else:
+                if b.s1 is not None:
+                    out |= incoming[b.s1.id]
+                if b.s2 is not None:
+                    out |= incoming[b.s2.id]
             bid = b.id
             live = use[bid] | (out & ~kill[bid])
             changed |= live != incoming[bid]

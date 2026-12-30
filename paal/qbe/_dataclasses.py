@@ -447,22 +447,23 @@ def _process_dataclass__5ac1e5225af4e1b16a76f647e40eb12fe457c0fe():
 
 
 @_register(
-    installer_sha1='5c6b658f1c9efbe08788ec8191b19aca6c69ec04',
+    installer_sha1='36c7d40737ed8570c1789bcde90e8c6c6ccc74c0',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, True, False, False, False, False"
             ", False, False), ((('type', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False"
             "), (('arg', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('s1', True, "
             "True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('s2', True, True, None, True"
-            ", False, None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('set_none',), (False,"
-            " False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", False, None, False, None), 'instance', 'value', 'short'), (('targets', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.cfg', '_Jmp'),
     ),
 )
-def _process_dataclass__5c6b658f1c9efbe08788ec8191b19aca6c69ec04():
+def _process_dataclass__36c7d40737ed8570c1789bcde90e8c6c6ccc74c0():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -472,6 +473,7 @@ def _process_dataclass__5c6b658f1c9efbe08788ec8191b19aca6c69ec04():
         __dc_gen__init__default__arg__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__s1__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__s2__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__targets__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[0].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
@@ -488,7 +490,8 @@ def _process_dataclass__5c6b658f1c9efbe08788ec8191b19aca6c69ec04():
                     self.type == other.type and
                     self.arg == other.arg and
                     self.s1 == other.s1 and
-                    self.s2 == other.s2
+                    self.s2 == other.s2 and
+                    self.targets == other.targets
                 )
             return NotImplemented
 
@@ -502,11 +505,13 @@ def _process_dataclass__5c6b658f1c9efbe08788ec8191b19aca6c69ec04():
             arg=__dc_gen__init__default__arg__,
             s1=__dc_gen__init__default__s1__,
             s2=__dc_gen__init__default__s2__,
+            targets=__dc_gen__init__default__targets__,
         ):
             self.type = type
             self.arg = arg
             self.s1 = s1
             self.s2 = s2
+            self.targets = targets
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -519,6 +524,7 @@ def _process_dataclass__5c6b658f1c9efbe08788ec8191b19aca6c69ec04():
                 'arg',
                 's1',
                 's2',
+                'targets',
             ),
             return_type=None,
         )
@@ -532,6 +538,8 @@ def _process_dataclass__5c6b658f1c9efbe08788ec8191b19aca6c69ec04():
                 parts.append(f"s1={s}")
             if (s := __dc_gen__short_repr__(self.s2)) is not None:
                 parts.append(f"s2={s}")
+            if (s := __dc_gen__short_repr__(self.targets)) is not None:
+                parts.append(f"targets={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -3122,6 +3130,119 @@ def _process_dataclass__ea341a1c32ea2e74ef97c727b6c6785fddd679c1():
             return (
                 f"{self.__class__.__qualname__}("
                 f"target={self.target!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='47cdeca69ca182d07a1ffef4e93880429fc30d09',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False, False), ((('loc', True, False, None, False, True, None, False, None), 'instance', 'value', False),"
+            " (('index', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('targets',"
+            " True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (),"
+            " ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.qbe.il', 'JmpTab'),
+    ),
+)
+def _process_dataclass__47cdeca69ca182d07a1ffef4e93880429fc30d09():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__loc__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.index == other.index and
+                    self.targets == other.targets
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('loc', 'index', 'targets'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.index,
+                self.targets,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            index,
+            targets,
+            *,
+            loc=__dc_gen__init__default__loc__,
+        ):
+            __dc_gen__object_setattr__(self, 'loc', loc)
+            __dc_gen__object_setattr__(self, 'index', index)
+            __dc_gen__object_setattr__(self, 'targets', targets)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'loc',
+                'index',
+                'targets',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"index={self.index!r}, "
+                f"targets={self.targets!r}"
                 ")"
             )
 
@@ -6906,7 +7027,7 @@ def _process_dataclass__f0d02f22123db020fa4e4bd86a78f62076dcbda7():
 
 
 @_register(
-    installer_sha1='857ac8fb6cb5b9e1f614edc87974b1475f03f4ef',
+    installer_sha1='26588eebe965a54505fe8a7fa4d9927aea76e317',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, True, False, False, False, False"
@@ -6914,58 +7035,60 @@ def _process_dataclass__f0d02f22123db020fa4e4bd86a78f62076dcbda7():
             "), (('ins', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('jmp', T"
             "rue, True, None, True, False, None, False, None), 'instance', 'factory', False), (('s1', True, True, None,"
             " True, False, None, False, None), 'instance', 'value', 'short'), (('s2', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'value', 'short'), (('link', True, True, None, True, False, None, False, Non"
-            "e), 'instance', 'value', 'short'), (('id', True, True, None, True, False, 'i32', False, None), 'instance',"
-            " 'value', False), (('visit', True, True, None, True, False, 'i32', False, None), 'instance', 'value', Fals"
-            "e), (('idom', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('dom', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('dlink', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'value', 'short'), (('fron', True, True, None, True, Fals"
-            "e, None, False, None), 'instance', 'value', 'short'), (('depth', True, True, None, True, False, 'i32', Fal"
-            "se, None), 'instance', 'value', False), (('pred', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'factory', 'short'), (('in_', True, True, None, True, False, None, False, None), 'instance', 'facto"
-            "ry', 'short'), (('out', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short')"
-            ", (('gen', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('nlive0',"
-            " True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('nlive1', True, True, "
-            "None, True, False, 'i32', False, None), 'instance', 'value', False), (('loop', True, True, None, True, Fal"
-            "se, 'i32', False, None), 'instance', 'value', False), (('name', True, True, None, True, False, None, False"
-            ", None), 'instance', 'value', False), (('comments', True, True, None, True, False, None, False, None), 'in"
-            "stance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False),"
-            " (), (False,), (False,), (None,), (None,)))"
+            "ne, False, None), 'instance', 'value', 'short'), (('targets', True, True, None, True, False, None, False, "
+            "None), 'instance', 'value', 'short'), (('link', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', 'short'), (('id', True, True, None, True, False, 'i32', False, None), 'instance', 'value', F"
+            "alse), (('visit', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('idom"
+            "', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('dom', True, True, "
+            "None, True, False, None, False, None), 'instance', 'value', 'short'), (('dlink', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'value', 'short'), (('fron', True, True, None, True, False, None, Fa"
+            "lse, None), 'instance', 'value', 'short'), (('depth', True, True, None, True, False, 'i32', False, None), "
+            "'instance', 'value', False), (('pred', True, True, None, True, False, None, False, None), 'instance', 'fac"
+            "tory', 'short'), (('in_', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short"
+            "'), (('out', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('gen', "
+            "True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('nlive0', True, True"
+            ", None, True, False, 'i32', False, None), 'instance', 'value', False), (('nlive1', True, True, None, True,"
+            " False, 'i32', False, None), 'instance', 'value', False), (('loop', True, True, None, True, False, 'i32', "
+            "False, None), 'instance', 'value', False), (('name', True, True, None, True, False, None, False, None), 'i"
+            "nstance', 'value', False), (('comments', True, True, None, True, False, None, False, None), 'instance', 'v"
+            "alue', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False"
+            ",), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.types', 'Blk'),
     ),
 )
-def _process_dataclass__857ac8fb6cb5b9e1f614edc87974b1475f03f4ef():
+def _process_dataclass__26588eebe965a54505fe8a7fa4d9927aea76e317():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__comments__ = __dc_gen__spec__.fields[21].default
-        __dc_gen__init__default__depth__ = __dc_gen__spec__.fields[12].default
-        __dc_gen__init__default__dlink__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__dom__ = __dc_gen__spec__.fields[9].default
-        __dc_gen__init__default__fron__ = __dc_gen__spec__.fields[11].default
-        __dc_gen__init__default__id__ = __dc_gen__spec__.fields[6].default
-        __dc_gen__init__default__idom__ = __dc_gen__spec__.fields[8].default
-        __dc_gen__init__default__link__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__default__loop__ = __dc_gen__spec__.fields[19].default
-        __dc_gen__init__default__name__ = __dc_gen__spec__.fields[20].default
-        __dc_gen__init__default__nlive0__ = __dc_gen__spec__.fields[17].default
-        __dc_gen__init__default__nlive1__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__comments__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__depth__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__dlink__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__dom__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__fron__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__id__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__idom__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__link__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__loop__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__name__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__nlive0__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__nlive1__ = __dc_gen__spec__.fields[19].default
         __dc_gen__init__default__phi__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__s1__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__default__s2__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__visit__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__factory__gen__ = __dc_gen__spec__.fields[16].default_factory
-        __dc_gen__init__factory__in___ = __dc_gen__spec__.fields[14].default_factory
+        __dc_gen__init__default__targets__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__visit__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__factory__gen__ = __dc_gen__spec__.fields[17].default_factory
+        __dc_gen__init__factory__in___ = __dc_gen__spec__.fields[15].default_factory
         __dc_gen__init__factory__ins__ = __dc_gen__spec__.fields[1].default_factory
         __dc_gen__init__factory__jmp__ = __dc_gen__spec__.fields[2].default_factory
-        __dc_gen__init__factory__out__ = __dc_gen__spec__.fields[15].default_factory
-        __dc_gen__init__factory__pred__ = __dc_gen__spec__.fields[13].default_factory
+        __dc_gen__init__factory__out__ = __dc_gen__spec__.fields[16].default_factory
+        __dc_gen__init__factory__pred__ = __dc_gen__spec__.fields[14].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
@@ -6984,6 +7107,7 @@ def _process_dataclass__857ac8fb6cb5b9e1f614edc87974b1475f03f4ef():
                     self.jmp == other.jmp and
                     self.s1 == other.s1 and
                     self.s2 == other.s2 and
+                    self.targets == other.targets and
                     self.link == other.link and
                     self.id == other.id and
                     self.visit == other.visit and
@@ -7015,6 +7139,7 @@ def _process_dataclass__857ac8fb6cb5b9e1f614edc87974b1475f03f4ef():
             jmp=__dc_gen__HAS_DEFAULT_FACTORY__,
             s1=__dc_gen__init__default__s1__,
             s2=__dc_gen__init__default__s2__,
+            targets=__dc_gen__init__default__targets__,
             link=__dc_gen__init__default__link__,
             id=__dc_gen__init__default__id__,
             visit=__dc_gen__init__default__visit__,
@@ -7038,6 +7163,7 @@ def _process_dataclass__857ac8fb6cb5b9e1f614edc87974b1475f03f4ef():
             self.jmp = __dc_gen__init__factory__jmp__() if jmp is __dc_gen__HAS_DEFAULT_FACTORY__ else jmp
             self.s1 = s1
             self.s2 = s2
+            self.targets = targets
             self.link = link
             self.id = id
             self.visit = visit
@@ -7068,6 +7194,7 @@ def _process_dataclass__857ac8fb6cb5b9e1f614edc87974b1475f03f4ef():
                 'jmp',
                 's1',
                 's2',
+                'targets',
                 'link',
                 'id',
                 'visit',
@@ -7101,6 +7228,8 @@ def _process_dataclass__857ac8fb6cb5b9e1f614edc87974b1475f03f4ef():
                 parts.append(f"s1={s}")
             if (s := __dc_gen__short_repr__(self.s2)) is not None:
                 parts.append(f"s2={s}")
+            if (s := __dc_gen__short_repr__(self.targets)) is not None:
+                parts.append(f"targets={s}")
             if (s := __dc_gen__short_repr__(self.link)) is not None:
                 parts.append(f"link={s}")
             parts.append(f"id={self.id!r}")

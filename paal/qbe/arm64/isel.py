@@ -12,6 +12,7 @@ from ..bits import MASK32
 from ..bits import MASK64
 from ..bits import fits_symbol_offset
 from ..bits import wrap32
+from ..cfg import uniq_blks
 from ..check import check
 from ..check import err
 from ..check import nn
@@ -597,9 +598,26 @@ class _Arm64Isel:
 
         return False
 
-    def _seljmp(self, b: Blk, fn: Fn) -> None:
+    def _seljmp(self, b: Blk, fn: Fn) -> bool:
         if b.jmp.type in (J.ret0, J.jmp, J.hlt):
-            return
+            return False
+        if b.jmp.type == J.jmptab:
+            r = b.jmp.arg
+            targets = nn(b.targets)
+            if rtype(r) == RCON:
+                c = fn.con[ref_val(r)]
+                idx_v = (c.bits & MASK32) if (c.type == CBITS and type(c.bits) is int) else 0
+                if not 0 <= idx_v < len(targets):
+                    idx_v = 0
+                b.jmp.type = J.jmp
+                b.jmp.arg = R
+                b.s1 = targets[idx_v]
+                b.targets = None
+                return True
+            if rtype(r) != RTMP or ref_val(r) < TMP0 or fn.tmp[ref_val(r)].slot != -1:
+                r = self._fixarg(r, KW, True, fn)
+            b.jmp.arg = r
+            return False
         check(b.jmp.type == J.jnz)
         r = b.jmp.arg
         use = -1
@@ -622,20 +640,20 @@ class _Arm64Isel:
                 # Neither stlxrb nor the retry branch changes the comparison's flags.
                 ir.to = R
                 b.jmp.type = J.jfieq
-                return
+                return False
 
             ok, ck, cc = is_cmp(ir.op)
             if ok:
                 if cc in (CIEQ, CINE) and ck in (KW, KL) and (x := self._zerocmp(ir.arg0, ir.arg1, ck, fn)) is not None:
                     if self._try_sel_and_branch(b, x, ck, cc == CIEQ, ir_idx, fn):
                         nopify(ir)
-                        return
+                        return False
 
                     # (not in qbe) whether an integer is zero is a branch's own test - cbz, cbnz: no compare, no flags
                     b.jmp.type = _JZERO[ck][cc]
                     b.jmp.arg = x
                     nopify(ir)
-                    return
+                    return False
 
                 if ck in (KW, KL) and cc in (CISLT, CISGE, CISGT, CISLE):
                     # Sign-bit compare against 0: x < 0 -> tbnz sign bit, x >= 0 -> tbz sign bit (no cmp, no flags).
@@ -659,24 +677,25 @@ class _Arm64Isel:
                         b.jmp.arg = a0
                         b.jmp.bit = 63 if ck == KL else 31
                         nopify(ir)
-                        return
+                        return False
 
                 if self._selcmp(ir.arg0, ir.arg1, ck, fn):
                     cc = cmpop(cc)
                 b.jmp.type = JJF + cc
                 nopify(ir)
-                return
+                return False
 
             if self._try_sel_and_branch(b, r, KW, False, b.nins, fn):
-                return
+                return False
 
         if rt == RTMP and rv >= TMP0 and fn.tmp[rv].slot == -1:
             # (not in qbe) any other value in a register: jnz as it is, its word tested by the branch (cbnz)
             b.jmp.arg = r
-            return
+            return False
 
         self._selcmp(r, CON_Z, KW, fn)
         b.jmp.type = J.jfine
+        return False
 
     def _zerocmp(self, x: Ref, r: Ref, k: int, fn: Fn) -> Ref | None:
         """What an integer (in)equality compares with zero, where that is a temporary a branch can test - or None."""
@@ -1091,13 +1110,17 @@ class _Arm64Isel:
         sel = self._sel
         abort = ctx.check_abort
         blk_i = 0
+        cfg_changed = False
         b_walk = fn.start
         while b_walk is not None:
             if abort is not None and (blk_i & 127) == 0:
                 abort()
             blk_i += 1
             ctx.curi = 0
-            for sb in (b_walk.s1, b_walk.s2):
+            succs_i: ta.Sequence[Blk | None] = (
+                uniq_blks(b_walk.targets) if b_walk.targets is not None else (b_walk.s1, b_walk.s2)
+            )
+            for sb in succs_i:
                 if sb is None:
                     break
                 p = sb.phi
@@ -1110,7 +1133,8 @@ class _Arm64Isel:
                     p.arg[a] = self._fixarg(p.arg[a], p.cls, True, fn)
                     p = p.link
 
-            self._seljmp(b_walk, fn)
+            if self._seljmp(b_walk, fn):
+                cfg_changed = True
             ins = b_walk.ins
             idx = len(ins)
             while idx != 0:
@@ -1132,7 +1156,7 @@ class _Arm64Isel:
         if self._ctx.debug['I']:
             sys.stderr.write('\n> After instruction selection:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
-        return False
+        return cfg_changed
 
 
 def arm64_isel(ctx: Context, fn: Fn) -> bool:

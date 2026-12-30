@@ -13,6 +13,7 @@ as the text's do.
 All of that happens once for an Ins: what it assembled to is kept (asmemit.py's memo), and the block loop takes the
 bytes from there when the same Ins comes again.
 """
+import struct
 import typing as ta
 
 from ...asm.arm64.assembler import Arm64Assembler
@@ -126,9 +127,12 @@ _REGISTERS: ta.Mapping[str, Arm64Register] = frozendict({
 })
 
 _X16 = Arm64Registers.X16
+_X17 = Arm64Registers.X17
+_W17 = Arm64Registers.W17
 _X29 = Arm64Registers.X29
 _X30 = Arm64Registers.X30
 _SP = Arm64Registers.SP
+_PACK_I32 = struct.Struct('<i').pack
 
 _CONDITIONS: ta.Mapping[str, Arm64Condition] = frozendict({c.name.lower(): c for c in Arm64Condition})
 _BARRIERS: ta.Mapping[str, Arm64Barrier] = frozendict({b.name.lower(): b for b in Arm64Barrier})
@@ -819,6 +823,14 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         memo: InsMemo = ins_memo(self._ctx, ('arm64', self._ctx.T.apple, self._ctx.T.lse, e.use_pool))
         buf = asm.buffer
 
+        est_bytes = 0
+        b_sz = e.fn.start
+        while b_sz is not None:
+            est_bytes += len(b_sz.ins) * 12 + 32 + (len(b_sz.targets) * 4 if b_sz.targets is not None else 0)
+            b_sz = b_sz.link
+        inline_jt = est_bytes >= 700_000
+        jtables: list[tuple[Label, list[Blk]]] = []
+
         abort = self._ctx.check_abort
         blk_i = 0
         b: Blk | None = e.fn.start
@@ -928,6 +940,32 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 if b.s1 is not b.link:
                     asm.emit('b', self._label(b.s1))
 
+            elif jt == J.jmptab:
+                rn = _reg(self._jzreg(b, KW, e), KW)
+                jlbl = Label()
+                tgts = b.targets or []
+                asm.emit('adr', _X16, jlbl)
+                emit('mov', _W17, rn)
+                emit('ldrsw', _X17, Arm64MemReg(_X16, _X17, shift=2))
+                emit('add', _X16, _X16, _X17)
+                emit('br', _X16)
+                if inline_jt:
+                    buf.bind(jlbl)
+                    for tb in tgts:
+                        tlbl = self._label(tb)
+
+                        def _patch_jt_entry_inline(
+                                pc: int,
+                                resolve: ta.Callable[[Label], int],
+                                _t: Label = tlbl,
+                                _base: Label = jlbl,
+                        ) -> bytes:
+                            return _PACK_I32(resolve(_t) - resolve(_base))
+
+                        buf.put_patch(4, _patch_jt_entry_inline)
+                else:
+                    jtables.append((jlbl, tgts))
+
             else:
                 n, target, other = branch_targets(b)
                 dest = self._label(target)
@@ -967,6 +1005,23 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             for pid, val in enumerate(e.pool_order):
                 buf.bind(self._lit_label(pid))
                 self._put(val.to_bytes(8, 'little'))
+
+        if jtables:
+            asm.align(4)
+            for jlbl, tgts in jtables:
+                buf.bind(jlbl)
+                for tb in tgts:
+                    tlbl = self._label(tb)
+
+                    def _patch_jt_entry(
+                            pc: int,
+                            resolve: ta.Callable[[Label], int],
+                            _t: Label = tlbl,
+                            _base: Label = jlbl,
+                    ) -> bytes:
+                        return _PACK_I32(resolve(_t) - resolve(_base))
+
+                    buf.put_patch(4, _patch_jt_entry)
 
         self._out.end_function()
 

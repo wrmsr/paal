@@ -36,6 +36,7 @@ def _snapshot_cfg(fn: Fn) -> tuple[ta.Any, ...]:
             b.id,
             id(b.s1) if b.s1 is not None else 0,
             id(b.s2) if b.s2 is not None else 0,
+            tuple(id(tb) for tb in b.targets) if b.targets is not None else (),
             tuple(id(pb) for pb in b.pred),
             tuple(phis),
         ))

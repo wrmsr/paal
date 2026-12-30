@@ -219,6 +219,7 @@ class Builder:
             il.Label: cls._label,
             il.Jnz: cls._jnz,
             il.Jmp: cls._jmp,
+            il.JmpTab: cls._jmptab,
             il.Phi: cls._phi,
             il.Comment: cls._comment,
             il.Ret: cls._ret,
@@ -655,6 +656,21 @@ class Builder:
         self._closeblk()
         self._ps = PLBL
 
+    def _jmptab(self, rec: il.JmpTab) -> None:
+        self._expect_body()
+        if not rec.targets:
+            self.err('jmptab requires at least one target')
+        cb = nn(self._curb)
+        cb.jmp.type = J.jmptab
+        cb.jmp.arg = self._ref(rec.index)
+        targets = [self._findblk(t) for t in rec.targets]
+        for tb in targets:
+            if tb is self._curf.start:
+                self.err('invalid jump to the start block')
+        cb.targets = targets
+        self._closeblk()
+        self._ps = PLBL
+
     def _hlt(self, rec: il.Hlt) -> None:
         self._expect_body()
         nn(self._curb).jmp.type = J.hlt
@@ -871,7 +887,7 @@ class Builder:
                 if not self.usecheck(rr, k, fn):
                     bad = True
 
-            if b.jmp.type == J.jnz and not self.usecheck(rr, KW, fn):
+            if b.jmp.type in (J.jnz, J.jmptab) and not self.usecheck(rr, KW, fn):
                 bad = True
             if bad:
                 self.err(f'invalid type for jump argument %{fn.tmp[ref_val(rr)].name} in block @{b.name}')
@@ -879,6 +895,10 @@ class Builder:
                 self.err(f'block @{b.s1.name} is used undefined')
             if b.s2 is not None and b.s2.jmp.type == J.xxx:
                 self.err(f'block @{b.s2.name} is used undefined')
+            if b.targets is not None:
+                for tb in b.targets:
+                    if tb.jmp.type == J.xxx:
+                        self.err(f'block @{tb.name} is used undefined')
 
     # Types (qbe parsetyp/parsefields).
 

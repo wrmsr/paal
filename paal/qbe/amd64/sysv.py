@@ -16,6 +16,7 @@ from ..abi import AXXX
 from ..abi import load_aggregate
 from ..cfg import new_blk
 from ..cfg import new_phi
+from ..cfg import uniq_blks
 from ..check import check
 from ..check import die
 from ..check import err
@@ -718,10 +719,15 @@ class _Amd64SysvAbi:
         b0.jmp.arg = b.jmp.arg
         b0.s1 = b.s1
         b0.s2 = b.s2
-        if b.s1 is not None:
-            self._chpred(b.s1, b, b0)
-        if b.s2 is not None and b.s2 is not b.s1:
-            self._chpred(b.s2, b, b0)
+        b0.targets = b.targets
+        b.targets = None
+        if b0.s1 is not None:
+            self._chpred(b0.s1, b, b0)
+        if b0.s2 is not None and b0.s2 is not b0.s1:
+            self._chpred(b0.s2, b, b0)
+        if b0.targets is not None:
+            for tb in uniq_blks(b0.targets):
+                self._chpred(tb, b, b0)
 
         lreg = new_tmp(self._ctx, 'abi', KL, fn)
         nr = new_tmp(self._ctx, 'abi', KL, fn)

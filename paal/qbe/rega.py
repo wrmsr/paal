@@ -14,6 +14,7 @@ from . import dump
 from .bits import bit
 from .bits import wrap32
 from .cfg import new_blk
+from .cfg import uniq_blks
 from .check import check
 from .check import die
 from .check import nn
@@ -587,29 +588,34 @@ class _Rega:
         cold is asked first, then the one deeper in loops.
         """
 
-        s1 = b.s1
-        s2 = b.s2
-        sb0: Blk | None = s1 if (s1 is not None and done[s1.id]) else None
-        sb1: Blk | None = s2 if (s2 is not None and done[s2.id] and s2 is not s1) else None
-        if sb0 is None:
-            sb0 = sb1
-            sb1 = None
-        elif sb1 is not None:
-            c0 = is_cold[sb0.id]
-            c1 = is_cold[sb1.id]
-            if c1 < c0 or (c1 == c0 and sb1.loop > sb0.loop):
-                sb0, sb1 = sb1, sb0
-        if sb0 is None:
-            return
+        targets = b.targets
+        if targets is not None:
+            seed_blks: list[Blk] = [tb for tb in uniq_blks(targets) if done[tb.id]]
+            if not seed_blks:
+                return
+            seed_blks.sort(key=lambda tb: (is_cold[tb.id], -tb.loop))
+        else:
+            s1 = b.s1
+            s2 = b.s2
+            sb0: Blk | None = s1 if (s1 is not None and done[s1.id]) else None
+            sb1: Blk | None = s2 if (s2 is not None and done[s2.id] and s2 is not s1) else None
+            if sb0 is None:
+                sb0 = sb1
+                sb1 = None
+            elif sb1 is not None:
+                c0 = is_cold[sb0.id]
+                c1 = is_cold[sb1.id]
+                if c1 < c0 or (c1 == c0 and sb1.loop > sb0.loop):
+                    sb0, sb1 = sb1, sb0
+            if sb0 is None:
+                return
+            seed_blks = [sb0] if sb1 is None else [sb0, sb1]
 
         cur_reg = cur.reg
         outs = b.out.s
         sts = self._snap_ts
         srs = self._snap_rs
-        for sel in (0, 1):
-            sb = sb0 if sel == 0 else sb1
-            if sb is None:
-                break
+        for sb in seed_blks:
             m = nn(beg[sb.id])
             moff = m.off
             mn = m.n
@@ -1174,11 +1180,16 @@ class _Rega:
             stop = start + end_b.n
             for k in range(start, stop):
                 out_idx[sts[k]] = k
-            for sel in (0, 1):
-                sb = b.s1 if sel == 0 else b.s2
-                if sb is None:
-                    break
-                s = sb
+            b_targets = b.targets
+            if b_targets is not None:
+                edge_succs: list[tuple[int, Blk]] = [(-1, tb) for tb in uniq_blks(b_targets)]
+            else:
+                edge_succs = []
+                if b.s1 is not None:
+                    edge_succs.append((0, b.s1))
+                    if b.s2 is not None:
+                        edge_succs.append((1, b.s2))
+            for sel, s in edge_succs:
                 beg_s = nn(beg[s.id])
                 self._npm = 0
                 p = s.phi
@@ -1241,7 +1252,13 @@ class _Rega:
 
                 if self._ctx.curi != 0:
                     edge_ins.extend(self._ctx.get_ins())
-                if is_cold[s.id] and s.npred == 1 and s is not fn.start and b.s1 is not b.s2:
+                if (
+                        sel >= 0 and
+                        is_cold[s.id] and
+                        s.npred == 1 and
+                        s is not fn.start and
+                        b.s1 is not b.s2
+                ):
                     self._stmov += len(edge_ins)
                     s.ins = [ins.copy() for ins in edge_ins] + s.ins
                     continue
@@ -1261,7 +1278,12 @@ class _Rega:
                 idup(b1, edge_ins)
                 b1.jmp.type = J.jmp
                 b1.s1 = s
-                if sel == 0:
+                if sel == -1:
+                    bt = nn(b_targets)
+                    for ti, tb in enumerate(bt):
+                        if tb is s:
+                            bt[ti] = b1
+                elif sel == 0:
                     b.s1 = b1
                 else:
                     b.s2 = b1

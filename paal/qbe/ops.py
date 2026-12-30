@@ -225,6 +225,7 @@ class O(enum.IntEnum):
     xcmpxchgw = enum.auto()
     xcmpxchgl = enum.auto()
     coldmap = enum.auto()  # generic cold stackmap exit / call (arg0 = INT(cold_site_idx), arg1 = R | RCALL)
+    jtaddr = enum.auto()  # PC-relative address of jump table INT(jt_id) (internal, amd64 isel)
 
 
 NOP = len(O)  # qbe NOp
@@ -277,6 +278,7 @@ class J(enum.IntEnum):
     jzl = enum.auto()  # a long that is zero
     jtbz = enum.auto()  # bit b.jmp.bit of arg is zero (arm64 tbz/tbnz)
     jtbnz = enum.auto()  # bit b.jmp.bit of arg is not zero (arm64 tbz/tbnz)
+    jmptab = enum.auto()  # dense jump table indexed by b.jmp.arg into b.targets
 
 
 NJMP = len(J)  # qbe NJmp
@@ -508,6 +510,7 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('xcmpxchgw', 'meeeweee', '0000000001', (0, 1, 0), 0),
     ('xcmpxchgl', 'emeeelee', '0000000001', (0, 1, 0), 0),
     ('coldmap', 'eeeeeeee', '0000000001', (0, 0, 0), 0),
+    ('jtaddr', 'exeeexee', '0000000001', (0, 0, 1), 0),
 )
 
 ALL_OPS: tuple[OpRow, ...] = OPS + PAAL_OPS

@@ -581,6 +581,21 @@ class Jnz(Record):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_options(no_gc=True)
+class JmpTab(Record):
+    """Dense jump-table branch: ``jmptab %idx, @lbl0, @lbl1, ...`` (0 <= %idx < len(targets))."""
+
+    index: Operand
+    targets: tuple[str, ...]
+
+    def render(self) -> str:
+        if not self.targets:
+            raise RenderError('jmptab requires at least one target')
+        tgts = ', '.join(_ident('@', t) for t in self.targets)
+        return f'jmptab {self.index.render()}, {tgts}'
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class Ret(Record):
     value: Operand | None = None
 

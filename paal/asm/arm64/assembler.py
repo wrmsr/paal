@@ -36,6 +36,7 @@ _PACK_U32 = struct.Struct('<I').pack
 
 # the branch/pc-relative mnemonics whose final operand is a (label) target
 _BRANCH_TARGET_LAST: ta.AbstractSet[str] = frozenset([
+    'adr',
     'b',
     'bl',
     'cbz',
@@ -109,6 +110,24 @@ class _Arm64BranchPatch:
         return _PACK_U32(self._base_word | (((delta >> 2) & self._mask) << self._shift))
 
 
+@ta.final
+class _Arm64AdrPatch:
+    """Fixed-width arm64 PC-relative byte-offset patch for `adr Xd, label`."""
+
+    __slots__ = ('_base_word', '_target')
+
+    def __init__(self, rd_index: int, target: Label) -> None:
+        self._base_word = 0x10000000 | rd_index
+        self._target = target
+
+    def __call__(self, offset: int, resolve: LabelResolver) -> bytes:
+        delta = resolve(self._target) - offset
+        if not (-0x100000 <= delta < 0x100000):
+            raise EncodingError(f"no encodable form of 'adr' for PC-relative displacement {delta}")
+        imm = delta & 0x1fffff
+        return _PACK_U32(self._base_word | ((imm & 0b11) << 29) | ((imm >> 2) << 5))
+
+
 def make_arm64_branch_patch(
         mnemonic: str,
         head: ta.Sequence[Arm64Operand],
@@ -117,6 +136,10 @@ def make_arm64_branch_patch(
     """Pre-encode an arm64 label-targeted branch or literal load into a direct word-patching callback."""
 
     nh = len(head)
+    if mnemonic == 'adr' and nh == 1:
+        o0 = head[0]
+        if type(o0) is Arm64Register and o0.kind is Arm64RegisterKind.X:
+            return _Arm64AdrPatch(o0.index, target)
     if nh == 0:
         if (info0 := _BRANCH0.get(mnemonic)) is not None:
             base_word, lim, mask, shift = info0

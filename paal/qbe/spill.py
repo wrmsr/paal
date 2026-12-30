@@ -14,6 +14,7 @@ from . import dump
 from .bits import MASK64
 from .bits import wrap32
 from .cfg import loopiter
+from .cfg import uniq_blks
 from .check import check
 from .check import nn
 from .live import liveon
@@ -477,13 +478,19 @@ class _Spill:
     def _spill_blk_out(self, b: Blk, u: BSet, v: BSet, w: BSet, need_buf: array.array) -> None:
         # 1. find temporaries in registers at the end of the block (put them in v)
         t_ = self._ctx.T
+        targets = b.targets
         s1 = b.s1
         s2 = b.s2
         hd: Blk | None = None
-        if s1 is not None and s1.id <= b.id:
-            hd = s1
-        if s2 is not None and s2.id <= b.id and (hd is None or s2.id >= hd.id):
-            hd = s2
+        if targets is not None:
+            for tb in targets:
+                if tb.id <= b.id and (hd is None or tb.id >= hd.id):
+                    hd = tb
+        else:
+            if s1 is not None and s1.id <= b.id:
+                hd = s1
+            if s2 is not None and s2.id <= b.id and (hd is None or s2.id >= hd.id):
+                hd = s2
 
         if hd is not None:
             # back-edge
@@ -519,6 +526,17 @@ class _Spill:
                     self._limit(u, n, None)
 
                 v.union(u)
+
+        elif targets is not None:
+            v.zero()
+            utgts = uniq_blks(targets)
+            liveon(w, b, utgts[0])
+            self._merge(v, b, w, utgts[0])
+            for tb in utgts[1:]:
+                liveon(u, b, tb)
+                self._merge(v, b, u, tb)
+                w.inter(u)
+            self._limit2(v, 0, 0, w)
 
         elif s1 is not None:
             # avoid reloading temporaries in the middle of loops; at a hot/cold branch protect the hot
@@ -1003,7 +1021,8 @@ def sink_cold_spills(
             p = p.link
 
         b_out_s = b.out.s
-        for succ in (b.s1, b.s2):
+        succs_s: ta.Sequence[Blk | None] = uniq_blks(b.targets) if b.targets is not None else (b.s1, b.s2)
+        for succ in succs_s:
             if succ is None or succ.in_.s.issubset(b_out_s):
                 continue
 
@@ -1137,7 +1156,8 @@ def sink_cold_spills(
         b for b in reversed(rpo)
         if is_cold[b.id] and (
             (b.s1 is not None and is_cold[b.s1.id]) or
-            (b.s2 is not None and is_cold[b.s2.id])
+            (b.s2 is not None and is_cold[b.s2.id]) or
+            (b.targets is not None and any(is_cold[tb.id] for tb in b.targets))
         )
     ]
     if cold_with_succ:
@@ -1151,12 +1171,17 @@ def sink_cold_spills(
             for b in cold_with_succ:
                 bid = b.id
                 out_bs.clear()
-                s1 = b.s1
-                if s1 is not None and is_cold[s1.id]:
-                    out_bs.union_update(nn(live_in[s1.id]))
-                s2 = b.s2
-                if s2 is not None and is_cold[s2.id]:
-                    out_bs.union_update(nn(live_in[s2.id]))
+                if b.targets is not None:
+                    for tb in b.targets:
+                        if is_cold[tb.id]:
+                            out_bs.union_update(nn(live_in[tb.id]))
+                else:
+                    s1 = b.s1
+                    if s1 is not None and is_cold[s1.id]:
+                        out_bs.union_update(nn(live_in[s1.id]))
+                    s2 = b.s2
+                    if s2 is not None and is_cold[s2.id]:
+                        out_bs.union_update(nn(live_in[s2.id]))
 
                 new_in.copy_from(nn(cold_use[bid]))
                 new_in.ior_sub(out_bs, nn(cold_def[bid]))
@@ -1172,10 +1197,11 @@ def sink_cold_spills(
         if is_cold[b.id]:
             continue
         b_out_s = b.out.s
-        for sc in (b.s1, b.s2):
+        succs_c: ta.Sequence[Blk | None] = uniq_blks(b.targets) if b.targets is not None else (b.s1, b.s2)
+        for sc in succs_c:
             if sc is None or not is_cold[sc.id]:
                 continue
-            if sc is b.s2 and b.s1 is b.s2:
+            if b.targets is None and sc is b.s2 and b.s1 is b.s2:
                 continue
             n_hit = nn(live_in[sc.id]).inter_diff_into(cand_bs, bad_bs, hit_buf)
             if n_hit == 0:

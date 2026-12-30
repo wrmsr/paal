@@ -31,6 +31,17 @@ from .util import phiargn
 ##
 
 
+def uniq_blks(blks: ta.Sequence[Blk]) -> list[Blk]:
+    out: list[Blk] = []
+    seen: set[int] = set()
+    for b in blks:
+        bid = id(b)
+        if bid not in seen:
+            seen.add(bid)
+            out.append(b)
+    return out
+
+
 def new_blk(fn: Fn | None = None) -> Blk:
     b = Blk()
     if fn is not None:
@@ -70,6 +81,7 @@ def _free_blk(b: Blk) -> None:
     b.phi = None
     b.s1 = None
     b.s2 = None
+    b.targets = None
     b.link = None
     b.idom = None
     b.dom = None
@@ -108,7 +120,11 @@ def fix_phis(f: Fn) -> None:
             n0 = 0
             for n in range(p.narg):
                 bp = p.blk[n]
-                if bp.id != -1 and (bp.s1 is b or bp.s2 is b):
+                if bp.id != -1 and (
+                    bp.s1 is b
+                    or bp.s2 is b
+                    or (bp.targets is not None and b in bp.targets)
+                ):
                     p.blk[n0] = bp
                     p.arg[n0] = p.arg[n]
                     n0 += 1
@@ -141,6 +157,13 @@ def fill_preds(f: Fn) -> None:
             b.s1.pred.append(b)
         if b.s2 is not None and b.s2 is not b.s1:
             b.s2.pred.append(b)
+        if b.targets is not None:
+            seen_t: set[int] = set()
+            for tb in b.targets:
+                tid = id(tb)
+                if tid not in seen_t:
+                    seen_t.add(tid)
+                    tb.pred.append(b)
         b = b.link
 
 
@@ -157,24 +180,53 @@ def _porec(b: Blk | None, f: Fn) -> None:
         return
     b.id = 0  # marker
     nblk = f.nblk
-    # Parallel stacks: (block, its second successor still to walk - None once it has been) — zero 2-tuple allocs.
+    # Parallel stacks: (block, remaining successor(s) still to walk - None once done, or a reversed list for jmptab).
     sb_stk: list[Blk] = []
-    s2_stk: list[Blk | None] = []
+    s2_stk: list[Blk | list[Blk] | None] = []
     while True:
-        s1 = b.s1
-        s2 = b.s2
-        if s1 is not None and s2 is not None and s1.loop > s2.loop:
-            s1, s2 = s2, s1
+        if b.targets is not None:
+            rem: list[Blk] = list(reversed(b.targets))
+            entered = False
+            while rem:
+                nxt = rem.pop()
+                if nxt.id == -1:
+                    sb_stk.append(b)
+                    s2_stk.append(rem)
+                    nxt.id = 0
+                    b = nxt
+                    entered = True
+                    break
+            if entered:
+                continue
+            s2: Blk | list[Blk] | None = None
+        else:
+            s1 = b.s1
+            s2 = b.s2
+            if s1 is not None and s2 is not None and s1.loop > s2.loop:
+                s1, s2 = s2, s1
 
-        if s1 is not None and s1.id == -1:
-            sb_stk.append(b)
-            s2_stk.append(s2)
-            s1.id = 0
-            b = s1
-            continue
+            if s1 is not None and s1.id == -1:
+                sb_stk.append(b)
+                s2_stk.append(s2)
+                s1.id = 0
+                b = s1
+                continue
 
         while True:
-            if s2 is not None and s2.id == -1:
+            if isinstance(s2, list):
+                entered = False
+                while s2:
+                    nxt = s2.pop()
+                    if nxt.id == -1:
+                        sb_stk.append(b)
+                        s2_stk.append(s2)
+                        nxt.id = 0
+                        b = nxt
+                        entered = True
+                        break
+                if entered:
+                    break
+            elif s2 is not None and s2.id == -1:
                 sb_stk.append(b)
                 s2_stk.append(None)
                 s2.id = 0
@@ -362,6 +414,17 @@ def fill_fron(fn: Fn) -> None:
             while not sdom(a, b.s2):
                 _addfron(a, b.s2)
                 a = nn(a.idom)
+        if b.targets is not None:
+            seen_f: set[int] = set()
+            for tb in b.targets:
+                tid = id(tb)
+                if tid in seen_f:
+                    continue
+                seen_f.add(tid)
+                a = b
+                while not sdom(a, tb):
+                    _addfron(a, tb)
+                    a = nn(a.idom)
         b = b.link
 
 
@@ -524,6 +587,8 @@ def simpl_jmp(fn: Fn) -> None:
             b_walk.s1 = _uffind(b_walk.s1, uf)
         if b_walk.s2 is not None:
             b_walk.s2 = _uffind(b_walk.s2, uf)
+        if b_walk.targets is not None:
+            b_walk.targets = [_uffind(tb, uf) for tb in b_walk.targets]
 
         if b_walk.s1 is not None and b_walk.s1 is b_walk.s2:
             b_walk.jmp.type = J.jmp
@@ -543,6 +608,9 @@ def simpl_jmp(fn: Fn) -> None:
             pred_cnt[b_walk.s1.id] = pred_cnt.get(b_walk.s1.id, 0) + 1
         if b_walk.s2 is not None:
             pred_cnt[b_walk.s2.id] = pred_cnt.get(b_walk.s2.id, 0) + 1
+        if b_walk.targets is not None:
+            for tb in b_walk.targets:
+                pred_cnt[tb.id] = pred_cnt.get(tb.id, 0) + 2
         b_walk = b_walk.link
 
     absorbed: set[int] = set()
@@ -573,6 +641,7 @@ def simpl_jmp(fn: Fn) -> None:
             a.jmp = b.jmp
             a.s1 = b.s1
             a.s2 = b.s2
+            a.targets = b.targets
             absorbed.add(b.id)
         a = a.link
 
@@ -595,17 +664,30 @@ def _reach(b: Blk | None, to: Blk) -> bool:
             return True
 
         next_b: Blk | None = None
-        if s1 is not None and not s1.visit:
-            s1.visit = 1
-            next_b = s1
-        if s2 is not None and not s2.visit:
-            s2.visit = 1
-            if next_b is None:
-                next_b = s2
-            elif stk is None:
-                stk = [s2]
-            else:
-                stk.append(s2)
+        if cur.targets is not None:
+            for tb in cur.targets:
+                if tb is to:
+                    return True
+                if not tb.visit:
+                    tb.visit = 1
+                    if next_b is None:
+                        next_b = tb
+                    elif stk is None:
+                        stk = [tb]
+                    else:
+                        stk.append(tb)
+        else:
+            if s1 is not None and not s1.visit:
+                s1.visit = 1
+                next_b = s1
+            if s2 is not None and not s2.visit:
+                s2.visit = 1
+                if next_b is None:
+                    next_b = s2
+                elif stk is None:
+                    stk = [s2]
+                else:
+                    stk.append(s2)
 
         if next_b is not None:
             cur = next_b
@@ -682,6 +764,7 @@ class _Jmp:
     arg: Ref = R
     s1: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     s2: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    targets: list[Blk] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 def _jmpeq(a: _Jmp, b: _Jmp) -> bool:
@@ -689,7 +772,9 @@ def _jmpeq(a: _Jmp, b: _Jmp) -> bool:
         a.type == b.type and
         req(a.arg, b.arg) and
         a.s1 is b.s1 and
-        a.s2 is b.s2
+        a.s2 is b.s2 and
+        a.targets is None and
+        b.targets is None
     )
 
 
@@ -697,6 +782,8 @@ def _jmpnophi(j: _Jmp) -> bool:
     if j.s1 is not None and j.s1.phi is not None:
         return False
     if j.s2 is not None and j.s2.phi is not None:
+        return False
+    if j.targets is not None and any(tb.phi is not None for tb in j.targets):
         return False
     return True
 
@@ -729,6 +816,7 @@ def simpl_cfg(ctx: Context, fn: Fn) -> bool:
         jmp[b.id].arg = b.jmp.arg
         jmp[b.id].s1 = b.s1
         jmp[b.id].s2 = b.s2
+        jmp[b.id].targets = b.targets
         empty[b.id] = b.phi is None
         for i in b.ins:
             if i.op != O.nop and i.op != O.dbgloc:
@@ -755,7 +843,10 @@ def simpl_cfg(ctx: Context, fn: Fn) -> bool:
                         b.comments += j.s1.comments  # (options['comments']: the merged block's notes follow b's)
                 empty[b.id] = empty[b.id] and empty[j.s1.id]
                 jj = jmp[j.s1.id]
-                for sb in (jj.s1, jj.s2):
+                succs_jj: ta.Sequence[Blk | None] = (
+                    uniq_blks(jj.targets) if jj.targets is not None else (jj.s1, jj.s2)
+                )
+                for sb in succs_jj:
                     if sb is None:
                         break
                     p = sb.phi
@@ -770,6 +861,7 @@ def simpl_cfg(ctx: Context, fn: Fn) -> bool:
                 j.arg = jj.arg
                 j.s1 = jj.s1
                 j.s2 = jj.s2
+                j.targets = jj.targets
                 done = False
                 cfg_changed = True
 
@@ -803,8 +895,10 @@ def simpl_cfg(ctx: Context, fn: Fn) -> bool:
                 b.jmp.arg = j.arg
                 b.s1 = j.s1
                 b.s2 = j.s2
+                b.targets = j.targets
                 check(j.s1 is None or j.s1.id != -1)
                 check(j.s2 is None or j.s2.id != -1)
+                check(j.targets is None or all(tb.id != -1 for tb in j.targets))
             b = b.link
 
         fill_cfg(fn)

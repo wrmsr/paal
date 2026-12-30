@@ -11,6 +11,7 @@ from ...tests.tools.llvmmc import assemble_encodings
 from ..decoding import decode_arm64_instruction
 from ..encoding import encode_arm64_instruction
 from ..fields import AddSubImmField
+from ..fields import AdrField
 from ..fields import AdrpField
 from ..fields import BarrierField
 from ..fields import BitHighField
@@ -29,6 +30,7 @@ from ..fields import MovWideAliasField
 from ..fields import RegField
 from ..fields import RegShiftField
 from ..fields import ShiftAmountField
+from ..fields import SysRegField
 from ..instructions import Arm64Instruction
 from ..operands import Arm64Barrier
 from ..operands import Arm64BtiKind
@@ -38,6 +40,7 @@ from ..operands import Arm64MemReg
 from ..operands import Arm64RegShift
 from ..operands import Arm64ShiftedImmediate
 from ..operands import Arm64ShiftKind
+from ..operands import Arm64SysReg
 from ..printing import format_arm64_instruction
 from ..registers import Arm64RegisterKind as K  # noqa: N817
 from ..registers import find_register
@@ -89,6 +92,8 @@ def _field_samples(f):  # noqa: PLR0911
     if isinstance(f, BranchField):
         lim = (1 << (f.bits - 1)) * 4
         return [4, -4, lim - 4, -lim]
+    if isinstance(f, AdrField):
+        return [0, 4, -4, 16, -1024, 0xfffff, -0x100000]
     if isinstance(f, AdrpField):
         return [0, 4096, -4096, 0x12345000, -(1 << 32)]
     if isinstance(f, MemUImm12Field):
@@ -118,6 +123,8 @@ def _field_samples(f):  # noqa: PLR0911
         return list(Arm64Barrier)
     if isinstance(f, BtiField):
         return list(Arm64BtiKind)
+    if isinstance(f, SysRegField):
+        return list(Arm64SysReg)
     raise TypeError(f)
 
 

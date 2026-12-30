@@ -211,6 +211,8 @@ def thread_phi_branches(fn: Fn) -> int:
         ):
             continue
         for pred, r in zip(p.blk, p.arg):
+            if pred.targets is not None:
+                break
             if ref_type(r) == RCON and fn.con[ref_val(r)].type == CBITS:
                 continue
             if pred.jmp.type != J.jmp or not TMP0 <= r < TMP_LIMIT:

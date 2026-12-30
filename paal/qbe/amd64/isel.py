@@ -11,7 +11,9 @@ import sys
 import typing as ta
 
 from .. import dump
+from ..bits import MASK32
 from ..bits import fits_symbol_offset
+from ..cfg import uniq_blks
 from ..check import check
 from ..check import die
 from ..check import err
@@ -42,6 +44,7 @@ from ..types import CIEQ
 from ..types import CINE
 from ..types import CON_Z
 from ..types import CUNDEF
+from ..types import INT
 from ..types import KD
 from ..types import KL
 from ..types import KS
@@ -363,6 +366,7 @@ class _Amd64Isel:
         super().__init__()
 
         self._ctx = ctx
+        self._next_jt = 0
 
     def _fixarg(self, r0: Ref, k: int, i: Ins | None, n: int, fn: Fn) -> Ref:
         """qbe fixarg(); n identifies which arg slot r0 came from (C compares the Ref pointer), -1 for phi args."""
@@ -1400,6 +1404,37 @@ class _Amd64Isel:
     def _seljmp(self, b: Blk, tn: ta.Mapping[int, Num], fn: Fn) -> bool:
         if b.jmp.type in (J.ret0, J.jmp, J.hlt):
             return False
+        if b.jmp.type == J.jmptab:
+            r = b.jmp.arg
+            targets = nn(b.targets)
+            if rtype(r) == RCON:
+                jc = fn.con[ref_val(r)]
+                idx_v = (jc.bits & MASK32) if (jc.type == CBITS and type(jc.bits) is int) else 0
+                if not 0 <= idx_v < len(targets):
+                    idx_v = 0
+                b.jmp.type = J.jmp
+                b.jmp.arg = R
+                b.s1 = targets[idx_v]
+                b.targets = None
+                return True
+            jt_id = self._next_jt
+            self._next_jt += 1
+            b.jmp.bit = jt_id
+            idx64 = new_tmp(self._ctx, 'jti', KL, fn)
+            base = new_tmp(self._ctx, 'jtb', KL, fn)
+            off = new_tmp(self._ctx, 'jto', KL, fn)
+            tgt = new_tmp(self._ctx, 'jtt', KL, fn)
+            m = Addr(offset=Con(), base=base, index=idx64, scale=4)
+            fn.mem.append(m)
+            mref = MEM(len(fn.mem) - 1)
+            b.jmp.arg = tgt
+            # Emitted in reverse order because `isel` walks backwards into `ctx.insb`.
+            emit(self._ctx, O.add, KL, tgt, off, base)
+            emit(self._ctx, O.loadsw, KL, off, mref, R)
+            emit(self._ctx, O.jtaddr, KL, base, INT(jt_id), R)
+            emit(self._ctx, O.extuw, KL, idx64, r, R)
+            self._fixarg_at(self._ctx.insb[self._ctx.curi], 0, KW, fn)
+            return False
         check(b.jmp.type == J.jnz)
         r = b.jmp.arg
         t = fn.tmp[ref_val(r)]
@@ -1743,13 +1778,17 @@ class _Amd64Isel:
         abort = ctx.check_abort
         blk_i = 0
         cfg_changed = False
+        self._next_jt = 0
         b_walk = fn.start
         while b_walk is not None:
             if abort is not None and (blk_i & 127) == 0:
                 abort()
             blk_i += 1
             ctx.curi = 0
-            for sb in (b_walk.s1, b_walk.s2):
+            succs_i: ta.Sequence[Blk | None] = (
+                uniq_blks(b_walk.targets) if b_walk.targets is not None else (b_walk.s1, b_walk.s2)
+            )
+            for sb in succs_i:
                 if sb is None:
                     break
                 p = sb.phi

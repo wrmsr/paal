@@ -379,13 +379,14 @@ class _SparseLive:
 
     def fixpoint_blk(self, b: Blk) -> bool:
         bid = b.id
+        targets = b.targets
         s1 = b.s1
         s2 = b.s2
         seen1 = self.seen1
         seen2 = self.seen2
         stamp = self.stamp
         first = seen1[bid] == -1
-        if not first and (s1 is None or seen1[bid] == stamp[s1.id]) and \
+        if targets is None and not first and (s1 is None or seen1[bid] == stamp[s1.id]) and \
                 (s2 is None or seen2[bid] == stamp[s2.id]):
             return False
 
@@ -402,15 +403,14 @@ class _SparseLive:
         nblk = self.nblk
         out_chg = False
 
-        s_idx = 0
-        while s_idx < 2:
-            succ = s1 if s_idx == 0 else s2
-            if succ is not None:
-                sid = succ.id
-                if s_idx == 0:
-                    seen1[bid] = stamp[sid]
-                else:
-                    seen2[bid] = stamp[sid]
+        if targets is not None:
+            seen1[bid] = 0
+            seen_t: set[int] = set()
+            for tsucc in targets:
+                sid = tsucc.id
+                if sid in seen_t:
+                    continue
+                seen_t.add(sid)
                 s_in = in_s[sid]
                 if not has_phi[sid]:
                     outr |= in_r[sid]
@@ -432,9 +432,40 @@ class _SparseLive:
                     pa_s = phiarg_s.get(ekey)
                     if pa_s is not None and outs.union_update_changed(pa_s):
                         out_chg = True
-            elif s_idx == 0:
-                seen1[bid] = 0
-            s_idx += 1
+        else:
+            s_idx = 0
+            while s_idx < 2:
+                succ = s1 if s_idx == 0 else s2
+                if succ is not None:
+                    sid = succ.id
+                    if s_idx == 0:
+                        seen1[bid] = stamp[sid]
+                    else:
+                        seen2[bid] = stamp[sid]
+                    s_in = in_s[sid]
+                    if not has_phi[sid]:
+                        outr |= in_r[sid]
+                        if not s_in.is_empty() and outs.union_update_changed(s_in):
+                            out_chg = True
+                    else:
+                        outr |= in_r[sid] & ~phidef_r[sid]
+                        ekey = bid * nblk + sid
+                        par = phiarg_r.get(ekey)
+                        if par is not None:
+                            outr |= par
+                        if not s_in.is_empty():
+                            pd = phidef_s[sid]
+                            if pd is None:
+                                if outs.union_update_changed(s_in):
+                                    out_chg = True
+                            elif outs.ior_sub_changed(s_in, pd):
+                                out_chg = True
+                        pa_s = phiarg_s.get(ekey)
+                        if pa_s is not None and outs.union_update_changed(pa_s):
+                            out_chg = True
+                elif s_idx == 0:
+                    seen1[bid] = 0
+                s_idx += 1
 
         if first or outr != out_r[bid] or out_chg:
             out_r[bid] = outr
@@ -1048,13 +1079,14 @@ class _DenseLive:
 
     def fixpoint_blk(self, b: Blk) -> bool:
         bid = b.id
+        targets = b.targets
         s1 = b.s1
         s2 = b.s2
         seen1 = self.seen1
         seen2 = self.seen2
         stamp = self.stamp
         first = seen1[bid] == -1
-        if not first and (s1 is None or seen1[bid] == stamp[s1.id]) and \
+        if targets is None and not first and (s1 is None or seen1[bid] == stamp[s1.id]) and \
                 (s2 is None or seen2[bid] == stamp[s2.id]):
             return False
 
@@ -1073,53 +1105,81 @@ class _DenseLive:
         outr = out_r[bid]
         out_chg = False
 
-        if s1 is not None:
-            sid = s1.id
-            seen1[bid] = stamp[sid]
-            sbase = sid * nw
-            if not has_phi[sid]:
-                outr |= in_r[sid]
-                if nw > 0 and _or_words(out_w, base, in_w, sbase, nw):
-                    out_chg = True
-            else:
-                outr |= in_r[sid] & ~phidef_r[sid]
-                ekey = bid * nblk + sid
-                par = phiarg_r.get(ekey)
-                if par is not None:
-                    outr |= par
-                if nw > 0:
-                    pd1 = nn(phidef_w[sid])
-                    pa1 = phiarg_w.get(ekey)
-                    if pa1 is None:
-                        if _or_phi_words(out_w, base, in_w, sbase, pd1, nw):
-                            out_chg = True
-                    elif _or_phi_arg_words(out_w, base, in_w, sbase, pd1, pa1, nw):
-                        out_chg = True
-        else:
+        if targets is not None:
             seen1[bid] = 0
-
-        if s2 is not None:
-            sid = s2.id
-            seen2[bid] = stamp[sid]
-            sbase = sid * nw
-            if not has_phi[sid]:
-                outr |= in_r[sid]
-                if nw > 0 and _or_words(out_w, base, in_w, sbase, nw):
-                    out_chg = True
-            else:
-                outr |= in_r[sid] & ~phidef_r[sid]
-                ekey = bid * nblk + sid
-                par = phiarg_r.get(ekey)
-                if par is not None:
-                    outr |= par
-                if nw > 0:
-                    pd2 = nn(phidef_w[sid])
-                    pa2 = phiarg_w.get(ekey)
-                    if pa2 is None:
-                        if _or_phi_words(out_w, base, in_w, sbase, pd2, nw):
-                            out_chg = True
-                    elif _or_phi_arg_words(out_w, base, in_w, sbase, pd2, pa2, nw):
+            seen_t_d: set[int] = set()
+            for succ in targets:
+                sid = succ.id
+                if sid in seen_t_d:
+                    continue
+                seen_t_d.add(sid)
+                sbase = sid * nw
+                if not has_phi[sid]:
+                    outr |= in_r[sid]
+                    if nw > 0 and _or_words(out_w, base, in_w, sbase, nw):
                         out_chg = True
+                else:
+                    outr |= in_r[sid] & ~phidef_r[sid]
+                    ekey = bid * nblk + sid
+                    par = phiarg_r.get(ekey)
+                    if par is not None:
+                        outr |= par
+                    if nw > 0:
+                        pdt = nn(phidef_w[sid])
+                        pat = phiarg_w.get(ekey)
+                        if pat is None:
+                            if _or_phi_words(out_w, base, in_w, sbase, pdt, nw):
+                                out_chg = True
+                        elif _or_phi_arg_words(out_w, base, in_w, sbase, pdt, pat, nw):
+                            out_chg = True
+        else:
+            if s1 is not None:
+                sid = s1.id
+                seen1[bid] = stamp[sid]
+                sbase = sid * nw
+                if not has_phi[sid]:
+                    outr |= in_r[sid]
+                    if nw > 0 and _or_words(out_w, base, in_w, sbase, nw):
+                        out_chg = True
+                else:
+                    outr |= in_r[sid] & ~phidef_r[sid]
+                    ekey = bid * nblk + sid
+                    par = phiarg_r.get(ekey)
+                    if par is not None:
+                        outr |= par
+                    if nw > 0:
+                        pd1 = nn(phidef_w[sid])
+                        pa1 = phiarg_w.get(ekey)
+                        if pa1 is None:
+                            if _or_phi_words(out_w, base, in_w, sbase, pd1, nw):
+                                out_chg = True
+                        elif _or_phi_arg_words(out_w, base, in_w, sbase, pd1, pa1, nw):
+                            out_chg = True
+            else:
+                seen1[bid] = 0
+
+            if s2 is not None:
+                sid = s2.id
+                seen2[bid] = stamp[sid]
+                sbase = sid * nw
+                if not has_phi[sid]:
+                    outr |= in_r[sid]
+                    if nw > 0 and _or_words(out_w, base, in_w, sbase, nw):
+                        out_chg = True
+                else:
+                    outr |= in_r[sid] & ~phidef_r[sid]
+                    ekey = bid * nblk + sid
+                    par = phiarg_r.get(ekey)
+                    if par is not None:
+                        outr |= par
+                    if nw > 0:
+                        pd2 = nn(phidef_w[sid])
+                        pa2 = phiarg_w.get(ekey)
+                        if pa2 is None:
+                            if _or_phi_words(out_w, base, in_w, sbase, pd2, nw):
+                                out_chg = True
+                        elif _or_phi_arg_words(out_w, base, in_w, sbase, pd2, pa2, nw):
+                            out_chg = True
 
         if first or outr != out_r[bid] or out_chg:
             out_r[bid] = outr

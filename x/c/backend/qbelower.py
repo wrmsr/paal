@@ -476,7 +476,21 @@ class IrToQbeLowerer:
             return
 
         if isinstance(inst, Blit):
-            if inst.size > 0:
+            if inst.size in (1, 2, 4, 8):
+                # Lower 1/2/4/8-byte copies to scalar load+store so QBE's `mem.promote` promotes small aggregates
+                # (such as 8-byte tagged-pointer unions like CPython's `_PyStackRef`) into SSA registers.
+                if inst.size == 1:
+                    load_op, store_op, cls = O.loadub, O.storeb, il.Cls.W
+                elif inst.size == 2:
+                    load_op, store_op, cls = O.loaduh, O.storeh, il.Cls.W
+                elif inst.size == 4:
+                    load_op, store_op, cls = O.loaduw, O.storew, il.Cls.W
+                else:
+                    load_op, store_op, cls = O.load, O.storel, il.Cls.L
+                tmp = self._fresh_tmp()
+                out.append(il.Ins(load_op, (self._val_operand(inst.src),), il.Def(tmp, cls)))
+                out.append(il.Ins(store_op, (il.Temp(tmp), self._val_operand(inst.dst))))
+            elif inst.size > 0:
                 out.append(il.Blit(
                     src=self._val_operand(inst.src),
                     dst=self._val_operand(inst.dst),
@@ -513,10 +527,11 @@ class IrToQbeLowerer:
             return
 
         if isinstance(inst, Copy):
+            dst_cls = il.Cls.L if isinstance(inst.result.ty, AggType) else _qbe_base_cls(inst.result.ty)
             out.append(il.Ins(
                 O.copy,
                 (self._val_operand(inst.src),),
-                il.Def(inst.result.name, _qbe_base_cls(inst.result.ty)),
+                il.Def(inst.result.name, dst_cls),
             ))
             return
 
@@ -535,7 +550,8 @@ class IrToQbeLowerer:
         if isinstance(inst, Phi):
             inc = tuple((lbl, self._val_operand(v)) for lbl, v in inst.incoming)
             self._orig_phi_indices.add(len(out))
-            out.append(il.Phi(il.Def(inst.result.name, _qbe_base_cls(inst.result.ty)), inc))
+            dst_cls = il.Cls.L if isinstance(inst.result.ty, AggType) else _qbe_base_cls(inst.result.ty)
+            out.append(il.Phi(il.Def(inst.result.name, dst_cls), inc))
             return
 
         if isinstance(inst, VaStart):
@@ -911,29 +927,94 @@ class IrToQbeLowerer:
             return
         val_op = self._val_operand(term.value)
         vty = check.isinstance(term.value.ir_type(), ScalarType)
+        if vty.byte_size < 4:
+            ext_op = check.not_none(_qbe_ext_op(vty))
+            ext_t = self._fresh_tmp()
+            out.append(il.Ins(ext_op, (val_op,), il.Def(ext_t, il.Cls.W)))
+            val_op = il.Temp(ext_t)
         wide = vty.byte_size == 8
         eq_op = O.ceql if wide else O.ceqw
-        if len(term.cases) < 8:
+        if len(term.cases) < 6:
             self._lower_switch_linear(val_op, eq_op, term.cases, term.default, out)
             return
 
-        # Large switch (>= 8 cases): emit an O(log N) balanced binary decision tree.
         bits = 64 if wide else 32
         mask = (1 << bits) - 1
         sign_bit = 1 << (bits - 1)
 
-        def sort_key(pair: tuple[int, str]) -> int:
-            raw = pair[0] & mask
+        def norm_key(v: int) -> int:
+            raw = v & mask
             if vty.is_signed and raw >= sign_bit:
                 return raw - (1 << bits)
             return raw
 
-        sorted_cases = sorted(term.cases, key=sort_key)
+        dedup: dict[int, str] = {}
+        for cv, clbl in term.cases:
+            dedup.setdefault(norm_key(cv), clbl)
+        sorted_cases = sorted(dedup.items(), key=lambda p: p[0])
+
+        if self._try_lower_switch_jmptab(val_op, wide, sorted_cases, term.default, out):
+            return
+
+        if len(sorted_cases) < 8:
+            self._lower_switch_linear(val_op, eq_op, sorted_cases, term.default, out)
+            return
+
+        # Large sparse switch: emit an O(log N) balanced binary decision tree (with jump tables for dense sub-ranges).
         if wide:
             lt_op = O.csltl if vty.is_signed else O.cultl
         else:
             lt_op = O.csltw if vty.is_signed else O.cultw
-        self._lower_switch_tree(val_op, eq_op, lt_op, sorted_cases, term.default, out)
+        self._lower_switch_tree(val_op, wide, eq_op, lt_op, sorted_cases, term.default, out)
+
+    def _try_lower_switch_jmptab(
+            self,
+            val_op: il.Operand,
+            wide: bool,
+            sorted_cases: ta.Sequence[tuple[int, str]],
+            default: str,
+            out: list[il.Record],
+    ) -> bool:
+        """Emit an O(1) bounds-checked `jmptab` when `sorted_cases` is sufficiently dense."""
+
+        n_cases = len(sorted_cases)
+        if n_cases < 6:
+            return False
+        lo = sorted_cases[0][0]
+        hi = sorted_cases[-1][0]
+        span = hi - lo + 1
+        if span <= 0 or span > 2048 or n_cases * 4 < span:
+            return False
+
+        # Compute `diff = val - lo` in the scrutinee width; unsigned `diff < span` holds iff `lo <= val <= hi`.
+        cmp_cls = il.Cls.L if wide else il.Cls.W
+        if lo == 0:
+            diff_op = val_op
+        else:
+            diff_tmp = self._fresh_tmp()
+            out.append(il.Ins(O.sub, (val_op, il.Int(_to_s64(lo))), il.Def(diff_tmp, cmp_cls)))
+            diff_op = il.Temp(diff_tmp)
+
+        ok_tmp = self._fresh_tmp()
+        ult_op = O.cultl if wide else O.cultw
+        jt_lbl = self._fresh_lbl('sw_jt_')
+        out.append(il.Ins(ult_op, (diff_op, il.Int(span)), il.Def(ok_tmp, il.Cls.W)))
+        out.append(il.Jnz(il.Temp(ok_tmp), jt_lbl, default))
+
+        out.append(il.Label(jt_lbl))
+        self._cur_lbl = jt_lbl
+        if wide:
+            idx_tmp = self._fresh_tmp()
+            out.append(il.Ins(O.copy, (diff_op,), il.Def(idx_tmp, il.Cls.W)))
+            idx_op: il.Operand = il.Temp(idx_tmp)
+        else:
+            idx_op = diff_op
+
+        table = [default] * span
+        for cv, clbl in sorted_cases:
+            table[cv - lo] = clbl
+        out.append(il.JmpTab(idx_op, tuple(table)))
+        return True
 
     def _lower_switch_linear(
             self,
@@ -957,12 +1038,15 @@ class IrToQbeLowerer:
     def _lower_switch_tree(
             self,
             val_op: il.Operand,
+            wide: bool,
             eq_op: O,
             lt_op: O,
             cases: ta.Sequence[tuple[int, str]],
             default: str,
             out: list[il.Record],
     ) -> None:
+        if self._try_lower_switch_jmptab(val_op, wide, cases, default, out):
+            return
         if len(cases) <= 3:
             self._lower_switch_linear(val_op, eq_op, cases, default, out)
             return
@@ -987,8 +1071,8 @@ class IrToQbeLowerer:
         if left:
             out.append(il.Label(left_lbl))
             self._cur_lbl = left_lbl
-            self._lower_switch_tree(val_op, eq_op, lt_op, left, default, out)
+            self._lower_switch_tree(val_op, wide, eq_op, lt_op, left, default, out)
         if right:
             out.append(il.Label(right_lbl))
             self._cur_lbl = right_lbl
-            self._lower_switch_tree(val_op, eq_op, lt_op, right, default, out)
+            self._lower_switch_tree(val_op, wide, eq_op, lt_op, right, default, out)

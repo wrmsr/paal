@@ -39,6 +39,7 @@ IMPLEMENTATION_KEY = '6edd1e1376cc776e4aa3debbfad8eeba96364f413a2e407e2e770a9887
     ),
     cls_names=(
         ('paal.asm.arm64.fields', 'AddSubImmField'),
+        ('paal.asm.arm64.fields', 'AdrField'),
         ('paal.asm.arm64.fields', 'AdrpField'),
         ('paal.asm.arm64.fields', 'BarrierField'),
         ('paal.asm.arm64.fields', 'BitHighField'),

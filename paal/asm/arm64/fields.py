@@ -439,6 +439,27 @@ class BranchField(Arm64OperandField):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_options(no_gc=True, unboxed='auto')
+class AdrField(Arm64OperandField):
+    """The adr PC-relative byte offset operand (21-bit signed delta, +-1 MiB)."""
+
+    @property
+    def bit_mask(self) -> int:
+        return (0b11 << 29) | (0x7ffff << 5)
+
+    def matches(self, v: ta.Any) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool) and fits_sint(v, 21)
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        imm = to_unsigned(check.isinstance(v, int), 21)
+        return ((imm & 0b11) << 29) | ((imm >> 2) << 5), None
+
+    def decode(self, word: int) -> ta.Any:
+        imm = (((word >> 5) & 0x7ffff) << 2) | ((word >> 29) & 0b11)
+        return sign_extend(imm, 21)
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
 class AdrpField(Arm64OperandField):
     """
     The adrp page operand: a page/got-page symbol reference (becoming an ADR_PAGE21/GOT_PAGE21 relocation), or an

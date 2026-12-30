@@ -8,6 +8,7 @@ from . import dump
 from .alias import STORESZ
 from .bits import MASK64
 from .cfg import loopiter
+from .cfg import uniq_blks
 from .check import check
 from .check import die
 from .check import err
@@ -350,7 +351,7 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
     ip = 2**31 - 2  # INT_MAX - 1
     for n in range(fn.nblk - 1, -1, -1):
         b = fn.rpo[n]
-        succ = [b.s1, b.s2]
+        succ = uniq_blks(b.targets) if b.targets is not None else [b.s1, b.s2]
         br[n].b = ip
         ip -= 1
         for s in sl:

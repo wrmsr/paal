@@ -22,6 +22,7 @@ from ..relocations import Relocation
 from ..relocations import SymbolRef
 from ..relocations import SymbolRefModifier
 from .fields import AddSubImmField
+from .fields import AdrField
 from .fields import AdrpField
 from .fields import Arm64OperandField
 from .fields import BarrierField
@@ -150,6 +151,13 @@ def _enc_addsub_sym(v: SymbolRef) -> tuple[int, Relocation] | None:
         return 1 << 22, Relocation(0, Arm64RelocationKind.TLSLE_ADD_TPREL_HI12, v.name, v.addend)
     if mod is SymbolRefModifier.TPREL_LO12_NC:
         return 0, Relocation(0, Arm64RelocationKind.TLSLE_ADD_TPREL_LO12_NC, v.name, v.addend)
+    return None
+
+
+def _enc_adr_int(v: int) -> int | None:
+    if -0x100000 <= v < 0x100000:
+        imm = v & 0x1fffff
+        return ((imm & 0b11) << 29) | ((imm >> 2) << 5)
     return None
 
 
@@ -428,6 +436,11 @@ def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _
     if ft is CondField:
         cf = ta.cast(CondField, f)
         return {Arm64Condition: (None, _make_cond_enc(cf.shift, cf.invert))}
+
+    if ft is AdrField:
+        return {
+            int: (None, _enc_adr_int),
+        }
 
     if ft is AdrpField:
         return {

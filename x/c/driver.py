@@ -77,6 +77,13 @@ def build_default_pass_manager(
             passes.append(ConstantFoldingPass())
         if optimize.simplify_cfg:
             passes.append(SimplifyCfgPass())
+        if optimize.inline:
+            # Second inlining round catches transitive `static inline` chains exposed by round 1.
+            passes.append(InlinePass())
+            if optimize.fold_constants:
+                passes.append(ConstantFoldingPass())
+            if optimize.simplify_cfg:
+                passes.append(SimplifyCfgPass())
         if optimize.dce:
             passes.append(DeadCodeElimPass())
         if optimize.strip_dead_globals:

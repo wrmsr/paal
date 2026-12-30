@@ -14,6 +14,7 @@ $N>>32, 4+slot`` half of a 64-bit constant's store is computed here, not written
 All of that happens once for an Ins: what it assembled to is kept (asmemit.py's memo), and the block loop takes the
 bytes from there when the same Ins comes again.
 """
+import struct
 import typing as ta
 
 from ...asm.amd64.assembler import Amd64Assembler
@@ -110,6 +111,7 @@ from .types import XMM15
 _REGISTERS: ta.Mapping[str, Amd64Register] = frozendict({
     r.name: r for r in vars(Amd64Registers).values() if isinstance(r, Amd64Register)
 })
+_PACK_I32 = struct.Struct('<i').pack
 
 _GPR = Amd64RegisterClass.GPR
 _WIDTH_SUFFIXES: ta.Mapping[int, str] = frozendict({
@@ -237,6 +239,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         self._asm = ta.cast(Amd64Assembler, out.assembler)
         self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
+        self._jt_labels: dict[int, Label] = {}
 
         # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
         self._rec: bytes | None = None
@@ -245,6 +248,11 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         bid = nn_id(b)
         if (l := self._labels.get(bid)) is None:
             l = self._labels[bid] = Label()
+        return l
+
+    def _jt_label(self, jid: int) -> Label:
+        if (l := self._jt_labels.get(jid)) is None:
+            l = self._jt_labels[jid] = Label()
         return l
 
     def _emit_ops(self, mnemonic: str, operands: tuple[ta.Any, ...]) -> None:
@@ -691,6 +699,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         buf = asm.buffer
 
         lbl = False
+        jtables: list[tuple[int, list[Blk]]] = []
         abort = self._ctx.check_abort
         blk_i = 0
         b: Blk | None = fn.start
@@ -709,6 +718,23 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 op_i = i.op
                 if op_i == O.dbgloc:
                     self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
+                    run_data = None
+                    continue
+
+                if op_i == O.jtaddr:
+                    check(is_reg(i.to))
+                    jt_lbl = self._jt_label(rsval(i.arg0))
+                    dst_reg = _reg(ref_val(i.to), _SLONG)
+
+                    def _patch_jtaddr(
+                            pc: int,
+                            resolve: ta.Callable[[Label], int],
+                            _l: Label = jt_lbl,
+                            _r: Amd64Register = dst_reg,
+                    ) -> bytes:
+                        return encode_amd64('leaq', (Amd64Memory(RIP, None, 1, resolve(_l) - (pc + 7)), _r))[0]
+
+                    buf.put_patch(7, _patch_jtaddr)
                     run_data = None
                     continue
 
@@ -793,6 +819,16 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 else:
                     lbl = False
 
+            elif jt == J.jmptab:
+                jtables.append((b.jmp.bit, b.targets or []))
+                ja = b.jmp.arg
+                if is_reg(ja):
+                    self._emit('jmpq', _reg(ref_val(ja), _SLONG))
+                elif rtype(ja) == RSLOT:
+                    self._emit('jmpq', self._slot_mem(ja, e))
+                else:
+                    die(f'invalid jmptab target {ja}')
+
             else:
                 c = jt - JJF
                 if 0 <= c <= NCMP:
@@ -809,6 +845,24 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         for tr, tlbl in zip(tramps, cm_labels):
             self._emit_cold_tramp_asm(tr, tlbl, e)
+
+        if jtables:
+            asm.align(4)
+            for jid, tgts in jtables:
+                jlbl = self._jt_label(jid)
+                buf.bind(jlbl)
+                for tb in tgts:
+                    tlbl = self._label(tb)
+
+                    def _patch_jt_entry(
+                            pc: int,
+                            resolve: ta.Callable[[Label], int],
+                            _t: Label = tlbl,
+                            _base: Label = jlbl,
+                    ) -> bytes:
+                        return _PACK_I32(resolve(_t) - resolve(_base))
+
+                    buf.put_patch(4, _patch_jt_entry)
 
         self._ctx[self._sysv_id0] += fn.nblk
         self._out.end_function()

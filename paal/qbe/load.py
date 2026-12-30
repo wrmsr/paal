@@ -518,7 +518,7 @@ class _LoadOpt:
                 if cur_b.npred == 1:
                     bp = cur_b.pred[0]
                     check(bp.loop >= nn(cur_l.blk).loop)
-                    if bp.s2 is not None and cur_l.type != LNOLOAD:
+                    if (bp.s2 is not None or bp.targets is not None) and cur_l.type != LNOLOAD:
                         cur_l = _Loc(LNOLOAD, cur_l.off, cur_l.blk)
                     cur_b = bp
                     continue
@@ -534,7 +534,7 @@ class _LoadOpt:
                 )
                 ilog.append(ist)
                 bp0 = cur_b.pred[0]
-                if bp0.s2 is None and cur_l.type != LNOLOAD and bp0.loop < nn(cur_l.blk).loop:
+                if bp0.s2 is None and bp0.targets is None and cur_l.type != LNOLOAD and bp0.loop < nn(cur_l.blk).loop:
                     ltype = LLOAD
                 else:
                     ltype = LNOLOAD
@@ -588,7 +588,12 @@ class _LoadOpt:
                     nxt_np = f_np + 1
                     if nxt_np < f_b.npred:
                         bp = f_b.pred[nxt_np]
-                        if bp.s2 is None and f_cur_l.type != LNOLOAD and bp.loop < nn(f_cur_l.blk).loop:
+                        if (
+                            bp.s2 is None
+                            and bp.targets is None
+                            and f_cur_l.type != LNOLOAD
+                            and bp.loop < nn(f_cur_l.blk).loop
+                        ):
                             ltype = LLOAD
                         else:
                             ltype = LNOLOAD

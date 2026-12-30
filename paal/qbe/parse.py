@@ -97,6 +97,7 @@ TCOLDEXIT = NOP + 54
 TSPARSE = NOP + 55
 TPRESERVE_GPR = NOP + 56
 TPRESERVE_ALL = NOP + 57
+TJMPTAB = NOP + 58
 
 
 def _build_kwmap() -> ta.Mapping[str, int]:
@@ -113,6 +114,7 @@ def _build_kwmap() -> ta.Mapping[str, int]:
         'phi': TPHI,
         'jmp': TJMP,
         'jnz': TJNZ,
+        'jmptab': TJMPTAB,
         'ret': TRET,
         'hlt': THLT,
         'coldmap': TCOLDMAP,
@@ -637,6 +639,20 @@ class Parser:
             self.expect(TCOMMA)
             self.expect(TLBL)
             sink(il.Jnz(cond, s1, self._str, loc=loc))
+            self.expect(TNL)
+            return False
+
+        elif t == TJMPTAB:
+            if (idx := self._ref()) is None:
+                self.err('invalid index for jmptab jump')
+            targets: list[str] = []
+            while True:
+                self.expect(TCOMMA)
+                self.expect(TLBL)
+                targets.append(self._str)
+                if self._peek() != TCOMMA:
+                    break
+            sink(il.JmpTab(idx, tuple(targets), loc=loc))
             self.expect(TNL)
             return False
 
