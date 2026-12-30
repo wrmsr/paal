@@ -12,7 +12,7 @@ from .base import PrecheckContext
 ##
 
 
-class ScriptDepsPrecheck(Precheck['ScriptDepsPrecheck.Config']):
+class ScriptPrecheck(Precheck['ScriptPrecheck.Config']):
     @dc.dataclass(frozen=True)
     class Config(Precheck.Config):
         pass

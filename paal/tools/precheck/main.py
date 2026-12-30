@@ -16,6 +16,7 @@ from .caches import TokensCache
 from .git import GitBlacklistPrecheck
 from .imports import RootRelativeImportPrecheck
 from .manifests import ManifestsPrecheck
+from .scripts import ScriptPrecheck
 from .unicode import UnicodePrecheck
 
 
@@ -68,6 +69,7 @@ def _check_cmd(args) -> None:
         GitBlacklistPrecheck.Config(),
         ManifestsPrecheck.Config(),
         RootRelativeImportPrecheck.Config(),
+        ScriptPrecheck.Config(),
         UnicodePrecheck.Config(),
     ]
 
