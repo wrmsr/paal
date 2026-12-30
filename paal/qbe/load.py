@@ -334,7 +334,19 @@ class _LoadOpt:
 
             rem = f_msk & (f_msk1 ^ MASK64)
             if rem != 0:
-                stk.append((1, f_sl, f_msk, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, r))
+                stk.append((
+                    1,
+                    f_sl,
+                    f_msk,
+                    f_orig_il,
+                    f_cur_l,
+                    f_oldl,
+                    f_oldt,
+                    f_cls,
+                    f_msks,
+                    r,
+                ))
+
                 return None, (f_sl, rem, f_b, f_i, f_cur_l)
 
             if f_msk == f_msks:
@@ -451,14 +463,40 @@ class _LoadOpt:
 
                         if ins.op == O.blit0:
                             stk.append((
-                                0, cur_sl, cur_msk, cur_b, i, orig_il, cur_l, oldl, oldt, cls, msks, off, sh_op, msk1,
+                                0,
+                                cur_sl,
+                                cur_msk,
+                                cur_b,
+                                i,
+                                orig_il,
+                                cur_l,
+                                oldl,
+                                oldt,
+                                cls,
+                                msks,
+                                off,
+                                sh_op,
+                                msk1,
                             ))
                             next_call = (sl1, _mask(sz), cur_b, i, cur_l)
                             found_action = True
                             break
 
                         ret, next_call = _finish_must_alias(
-                            cur_sl, cur_msk, cur_b, i, orig_il, cur_l, oldl, oldt, cls, msks, off, sh_op, msk1, r,
+                            cur_sl,
+                            cur_msk,
+                            cur_b,
+                            i,
+                            orig_il,
+                            cur_l,
+                            oldl,
+                            oldt,
+                            cls,
+                            msks,
+                            off,
+                            sh_op,
+                            msk1,
+                            r,
                         )
                         found_action = True
                         break
@@ -538,7 +576,23 @@ class _LoadOpt:
                     ltype = LLOAD
                 else:
                     ltype = LNOLOAD
-                stk.append((2, cur_sl, cur_msk, cur_b, orig_il, cur_l, oldl, oldt, cls, msks, r, p, 0))
+
+                stk.append((
+                    2,
+                    cur_sl,
+                    cur_msk,
+                    cur_b,
+                    orig_il,
+                    cur_l,
+                    oldl,
+                    oldt,
+                    cls,
+                    msks,
+                    r,
+                    p,
+                    0,
+                ))
+
                 next_call = (cur_sl, msks, bp0, None, _Loc(ltype, bp0.nins, bp0))
                 break
 
@@ -553,55 +607,132 @@ class _LoadOpt:
             while stk:
                 frame = stk.pop()
                 fkind = frame[0]
+
                 if fkind == 0:
-                    _, f_sl, f_msk, f_b, f_i, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, f_off, f_op, f_msk1 = (
+                    (
+                        _,
+                        f_sl,
+                        f_msk,
+                        f_b,
+                        f_i,
+                        f_orig_il,
+                        f_cur_l,
+                        f_oldl,
+                        f_oldt,
+                        f_cls,
+                        f_msks,
+                        f_off,
+                        f_op,
+                        f_msk1,
+                    ) = (
                         frame
                     )
+
                     if req(val, R):
                         val = self._bail(f_sl, f_msk, f_orig_il, f_oldl, f_oldt)
                         continue
+
                     r_fin, nc = _finish_must_alias(
-                        f_sl, f_msk, f_b, f_i, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, f_off, f_op, f_msk1,
+                        f_sl,
+                        f_msk,
+                        f_b,
+                        f_i,
+                        f_orig_il,
+                        f_cur_l,
+                        f_oldl,
+                        f_oldt,
+                        f_cls,
+                        f_msks,
+                        f_off,
+                        f_op,
+                        f_msk1,
                         val,
                     )
                     if nc is not None:
                         resumed_call = nc
                         break
+
                     check(r_fin is not None)
                     val = nn(r_fin)
+
                 elif fkind == 1:
-                    _, f_sl, f_msk, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, f_r = frame
+                    (
+                        _,
+                        f_sl,
+                        f_msk,
+                        f_orig_il,
+                        f_cur_l,
+                        f_oldl,
+                        f_oldt,
+                        f_cls,
+                        f_msks,
+                        f_r,
+                    ) = frame
+
                     if req(val, R):
                         val = self._bail(f_sl, f_msk, f_orig_il, f_oldl, f_oldt)
                         continue
+
                     r_comb = self._iins(f_cls, O.or_, f_r, val, f_cur_l)
                     if f_msk == f_msks:
                         r_comb = self._cast(r_comb, f_sl.cls, f_cur_l)
                     val = r_comb
+
                 else:
-                    _, f_sl, f_msk, f_b, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, f_r, f_p, f_np = frame
+                    (
+                        _,
+                        f_sl,
+                        f_msk,
+                        f_b,
+                        f_orig_il,
+                        f_cur_l,
+                        f_oldl,
+                        f_oldt,
+                        f_cls,
+                        f_msks,
+                        f_r,
+                        f_p,
+                        f_np,
+                    ) = frame
+
                     if req(val, R):
                         val = self._bail(f_sl, f_msk, f_orig_il, f_oldl, f_oldt)
                         continue
+
                     f_p.arg.append(val)
                     f_p.blk.append(f_b.pred[f_np])
                     nxt_np = f_np + 1
                     if nxt_np < f_b.npred:
                         bp = f_b.pred[nxt_np]
                         if (
-                            bp.s2 is None
-                            and bp.targets is None
-                            and f_cur_l.type != LNOLOAD
-                            and bp.loop < nn(f_cur_l.blk).loop
+                            bp.s2 is None and
+                            bp.targets is None and
+                            f_cur_l.type != LNOLOAD and
+                            bp.loop < nn(f_cur_l.blk).loop
                         ):
                             ltype = LLOAD
                         else:
                             ltype = LNOLOAD
+
                         stk.append((
-                            2, f_sl, f_msk, f_b, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, f_r, f_p, nxt_np,
+                            2,
+                            f_sl,
+                            f_msk,
+                            f_b,
+                            f_orig_il,
+                            f_cur_l,
+                            f_oldl,
+                            f_oldt,
+                            f_cls,
+                            f_msks,
+                            f_r,
+                            f_p,
+                            nxt_np,
                         ))
+
                         resumed_call = (f_sl, f_msks, bp, None, _Loc(ltype, bp.nins, bp))
                         break
+
                     if f_msk != f_msks:
                         val = self._maskref(f_cls, f_r, f_msk, f_cur_l)
                     else:
