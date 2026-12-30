@@ -62,6 +62,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             'hir-hookless-selfaccel',
             'hir-hookless-vault',
             'hir-full-combo',
+            'hir-reloc-worker',
+            'hir-relaxed',
         ]
     else:
         for raw in args.modes.split(','):
@@ -90,6 +92,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
             modes.append('hir-hookless-vault')
         if args.full_combo and 'hir-full-combo' not in modes:
             modes.append('hir-full-combo')
+        if args.reloc_worker and 'hir-reloc-worker' not in modes:
+            modes.append('hir-reloc-worker')
+        if args.relaxed and 'hir-relaxed' not in modes:
+            modes.append('hir-relaxed')
 
     profiles = tuple(p.strip() for p in args.profiles.split(',') if p.strip()) if args.profiles else ()
     cfg = RunConfig(
@@ -359,6 +365,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--hookless-self-accel', action='store_true', help='add hir-hookless-selfaccel mode')
     r.add_argument('--hookless-vault', action='store_true', help='add hir-hookless-vault 2-process mode')
     r.add_argument('--full-combo', action='store_true', help='add hir-full-combo (reclaim+gc+selfaccel) mode')
+    r.add_argument('--reloc-worker', action='store_true', help='add hir-reloc-worker (lazy Vault + worker MirStage)')
+    r.add_argument('--relaxed', action='store_true', help='add hir-relaxed (memory_model=relaxed) mode')
     r.add_argument('--vault', action='store_true', help='add 2-process hir-vault cross-ASLR reload mode')
     r.add_argument('--no-adaptive', action='store_true', help='disable decaying-score adaptive mutation learning')
     r.add_argument('--ast-transform-rate', type=float, default=0.50, help='AST transform share on fallback mutations')

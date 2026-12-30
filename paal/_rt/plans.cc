@@ -114,8 +114,8 @@ is_generic_or_getattr_hook(PyTypeObject *tp)
     if (tp->tp_getattro == PyObject_GenericGetAttr) {
         return true;
     }
-    getattrofunc hook = getattr_hook_fn.load(std::memory_order_relaxed);
-    PyObject *obj_ga = object_getattribute_descr.load(std::memory_order_relaxed);
+    getattrofunc hook = getattr_hook_fn.load(std::memory_order_acquire);
+    PyObject *obj_ga = object_getattribute_descr.load(std::memory_order_acquire);
     if (hook == nullptr || obj_ga == nullptr || tp->tp_getattro != hook || tp->tp_getattr != nullptr) {
         return false;
     }
@@ -1064,12 +1064,12 @@ RT_METHOD(
 
 
 // The getter of `__dict__` every class with a dict of its instances has (typeobject.c's subtype_dict, static there).
-static getter instance_dict_getter = nullptr;
+static std::atomic<getter> instance_dict_getter{nullptr};
 
 static int
 find_instance_dict_getter(void)
 {
-    if (instance_dict_getter != nullptr) {
+    if (instance_dict_getter.load(std::memory_order_acquire) != nullptr) {
         return 0;
     }
     PyObject *probe = PyObject_CallFunction(
@@ -1079,7 +1079,8 @@ find_instance_dict_getter(void)
     }
     PyObject *descr = _PyType_LookupRef(reinterpret_cast<PyTypeObject *>(probe), &_Py_ID(__dict__));
     if (descr != nullptr && Py_TYPE(descr) == &PyGetSetDescr_Type) {
-        instance_dict_getter = reinterpret_cast<PyGetSetDescrObject *>(descr)->d_getset->get;
+        instance_dict_getter.store(
+            reinterpret_cast<PyGetSetDescrObject *>(descr)->d_getset->get, std::memory_order_release);
     }
     Py_XDECREF(descr);
     Py_DECREF(probe);
@@ -1102,10 +1103,11 @@ py_plan_own_value(PyObject *module, PyObject *args)
     if (find_instance_dict_getter() < 0) {
         return nullptr;
     }
+    getter dict_getter = instance_dict_getter.load(std::memory_order_acquire);
     PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
     if (
         !PyUnicode_CheckExact(name) ||
-        instance_dict_getter == nullptr ||
+        dict_getter == nullptr ||
         !is_inline_managed_heap(type)
     ) {
         Py_RETURN_NONE;
@@ -1119,7 +1121,7 @@ py_plan_own_value(PyObject *module, PyObject *args)
         return nullptr;
     }
     bool own_dict = descr != nullptr && Py_TYPE(descr) == &PyGetSetDescr_Type &&
-        reinterpret_cast<PyGetSetDescrObject *>(descr)->d_getset->get == instance_dict_getter;
+        reinterpret_cast<PyGetSetDescrObject *>(descr)->d_getset->get == dict_getter;
     Py_XDECREF(descr);
     if (!own_dict) {
         Py_RETURN_NONE;

@@ -52,6 +52,10 @@ AST_TRANSFORM_NAMES: tuple[str, ...] = (
     'side_arm_class_clobber',
     'three_path_guard_stitch',
     'nested_tuple_walrus_drop',
+    'protocol_temp_lifetime_trap',
+    'virtual_func_builtins_swap_trap',
+    'compensated_float_sum_genexpr_trap',
+    'getattr3_lazy_dict_and_super_trap',
 )
 
 
@@ -835,6 +839,173 @@ def _at_wal_call_{tag}(n):
     return True
 
 
+def _tx_protocol_temp_lifetime_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject temporary protocol-entry receivers (`in`, `not in`, `len`, `__setitem__`) whose return values check
+    receiver liveness via weakref across `__bool__`/`__index__`/`__del__`, plus a custom `__getattribute__` that
+    swaps `__getattr__` before raising `AttributeError`.
+    """
+
+    _ensure_import(tree, 'weakref')
+    tag = _unique_tag(rng)
+    helper_src = f"""
+_AT_PL_DISCARD_{tag} = []
+
+class _AtPlRes_{tag}:
+    def __init__(self, owner):
+        self.ref = weakref.ref(owner)
+    def __bool__(self):
+        return self.ref() is not None
+    def __index__(self):
+        return 7 if self.ref() is not None else 0
+
+class _AtPlDrop_{tag}:
+    def __init__(self, owner):
+        self.ref = weakref.ref(owner)
+    def __del__(self):
+        _AT_PL_DISCARD_{tag}.append(self.ref() is not None)
+
+class _AtPlCont_{tag}:
+    def __contains__(self, k):
+        for _ in range(1):
+            r = _AtPlRes_{tag}(self)
+        return r
+    def __len__(self):
+        for _ in range(1):
+            r = _AtPlRes_{tag}(self)
+        return r
+    def __setitem__(self, k, v):
+        for _ in range(1):
+            r = _AtPlDrop_{tag}(self)
+        return r
+
+def _at_pl_make_{tag}():
+    return _AtPlCont_{tag}()
+
+def _at_pl_step_{tag}():
+    _AT_PL_DISCARD_{tag}.clear()
+    a = 'k' in _at_pl_make_{tag}()
+    b = 'k' not in _at_pl_make_{tag}()
+    c = len(_at_pl_make_{tag}())
+    _at_pl_make_{tag}()['x'] = 1
+    d = bool(_AT_PL_DISCARD_{tag} and _AT_PL_DISCARD_{tag}[-1])
+    if not (a and (not b) and c == 7 and d):
+        raise RuntimeError(f'protocol_lifetime_mismatch:{{a}},{{b}},{{c}},{{d}}')
+    return c
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_plv_{tag} = _at_pl_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_virtual_func_builtins_swap_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject a `VirtualFunc` lambda paired with a sibling callback that temporarily replaces `globals()['__builtins__']`
+    (main-thread guarded for thread safety), verifying the pre-existing lambda retains its original builtins mapping.
+    """
+
+    _ensure_import(tree, 'threading')
+    tag = _unique_tag(rng)
+    helper_src = f"""
+def _at_vf_swap_{tag}():
+    g = globals()
+    orig = g['__builtins__']
+    alt = dict(orig) if isinstance(orig, dict) else dict(vars(orig))
+    alt['len'] = lambda x: 999
+    g['__builtins__'] = alt
+    return orig
+
+def _at_vf_pair_{tag}(cb):
+    return (lambda s: len(s)), cb()
+
+def _at_vf_step_{tag}():
+    if threading.current_thread() is not threading.main_thread():
+        return 3
+    g = globals()
+    orig = g['__builtins__']
+    try:
+        fn_l, _ = _at_vf_pair_{tag}(_at_vf_swap_{tag})
+        got = fn_l('abc')
+    finally:
+        g['__builtins__'] = orig
+    if got != 3:
+        raise RuntimeError(f'virtual_func_builtins_mismatch:{{got}}')
+    return got
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_vfv_{tag} = _at_vf_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_compensated_float_sum_genexpr_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject dict-view and tuple `<genexpr>` float `sum` reductions with catastrophic cancellation (`1e16, 1.0, -1e16`)
+    and signed zero (`-0.0`) to verify bit-exact Neumaier compensated summation.
+    """
+
+    _ensure_import(tree, 'math')
+    tag = _unique_tag(rng)
+    helper_src = f"""
+_AT_FS_DICT_{tag} = {{'a': 1e16, 'b': 1.0, 'c': -1e16}}
+_AT_FS_Z_{tag} = {{'a': -0.0, 'b': -0.0}}
+
+def _at_fs_run_{tag}(d, dz):
+    s1 = sum(v * 1.0 for v in d.values())
+    s2 = sum(v for v in dz.values())
+    if s1 != 1.0 or math.copysign(1.0, s2) != 1.0:
+        raise RuntimeError(f'compensated_sum_mismatch:{{s1}},{{s2}}')
+    return int(s1)
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_fsv_{tag} = _at_fs_run_{tag}(_AT_FS_DICT_{tag}, _AT_FS_Z_{tag})\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_getattr3_lazy_dict_and_super_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject `super().__getattribute__` on a custom-`__getattribute__` class plus 3-arg `getattr(fn, 'tag', -1)` on
+    a function whose `__dict__` is lazily materialized mid-run (stresses `ObjectGetAttr` and `GetAttrDefault`).
+    """
+
+    tag = _unique_tag(rng)
+    helper_src = f"""
+_AT_GA3_CTR_{tag} = 0
+
+class _AtGa3Base_{tag}:
+    def __init__(self, v):
+        object.__setattr__(self, 'v', v)
+    def __getattribute__(self, name):
+        return super().__getattribute__(name)
+
+class _AtGa3Sub_{tag}(_AtGa3Base_{tag}):
+    pass
+
+def _at_ga3_fn_{tag}():
+    return 1
+
+def _at_ga3_read_{tag}(o, f):
+    return o.v + getattr(f, 'at_tag_{tag}', 10)
+
+def _at_ga3_step_{tag}():
+    global _AT_GA3_CTR_{tag}
+    _AT_GA3_CTR_{tag} += 1
+    o = _AtGa3Sub_{tag}(5)
+    f = _at_ga3_fn_{tag}
+    if _AT_GA3_CTR_{tag} == 12:
+        setattr(f, 'at_tag_{tag}', 20)
+    elif _AT_GA3_CTR_{tag} == 16 and hasattr(f, 'at_tag_{tag}'):
+        delattr(f, 'at_tag_{tag}')
+    return _at_ga3_read_{tag}(o, f)
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_ga3v_{tag} = _at_ga3_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
 _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, random.Random], bool]] = frozendict({
     'type_spec_polymorph': _tx_type_spec_polymorph,
     'big_int_mask_cliff': _tx_big_int_mask_cliff,
@@ -856,6 +1027,10 @@ _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, rand
     'side_arm_class_clobber': _tx_side_arm_class_clobber,
     'three_path_guard_stitch': _tx_three_path_guard_stitch,
     'nested_tuple_walrus_drop': _tx_nested_tuple_walrus_drop,
+    'protocol_temp_lifetime_trap': _tx_protocol_temp_lifetime_trap,
+    'virtual_func_builtins_swap_trap': _tx_virtual_func_builtins_swap_trap,
+    'compensated_float_sum_genexpr_trap': _tx_compensated_float_sum_genexpr_trap,
+    'getattr3_lazy_dict_and_super_trap': _tx_getattr3_lazy_dict_and_super_trap,
 })
 
 

@@ -88,6 +88,10 @@ def test_all_ast_transforms_parse_compile_and_match_ceval():
         'side_arm_class_clobber',
         'three_path_guard_stitch',
         'nested_tuple_walrus_drop',
+        'protocol_temp_lifetime_trap',
+        'virtual_func_builtins_swap_trap',
+        'compensated_float_sum_genexpr_trap',
+        'getattr3_lazy_dict_and_super_trap',
     ):
         res = apply_ast_transform(base.source, tx_name, random.Random(42))
         assert res is not None

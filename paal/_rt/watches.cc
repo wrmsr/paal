@@ -736,6 +736,31 @@ deps_release(uintptr_t addr)
 }
 
 
+static void
+global_watch_unregister(
+    GlobalWatch *w,
+    PyObject *dict,
+    PyObject *name,
+    Py_hash_t hash,
+    uint64_t *ref
+) {
+    auto dit = w->dicts.find(dict);
+    if (dit == w->dicts.end()) {
+        return;
+    }
+    auto nit = dit->second.names.find(hash);
+    if (nit == dit->second.names.end()) {
+        return;
+    }
+    for (WatchedName &wn : nit->second) {
+        if (wn.name == name) {
+            wn.refs.erase(ref);
+            wn.live_refs.erase(ref);
+        }
+    }
+}
+
+
 static int
 deps_watch_global(
     uintptr_t addr,
@@ -757,8 +782,21 @@ deps_watch_global(
     ) {
         return 0;
     }
+    // Pre-reserve b->dict_keys before touching GlobalWatch so recording tracked keys cannot throw after registration.
+    try {
+        b->dict_keys.reserve(b->dict_keys.size() + 2);
+    } catch (...) {
+        return 0;
+    }
     GlobalWatch *w = static_cast<GlobalWatch *>(_Py_atomic_load_ptr_acquire(&global_watch));
     Py_hash_t hash = PyObject_Hash(name);
+    bool globals_already_tracked = false;
+    for (const DepDictKey &dk : b->dict_keys) {
+        if (dk.dict == globals && dk.hash == hash && dk.name == name) {
+            globals_already_tracked = true;
+            break;
+        }
+    }
     bool ok = false;
     bool from_builtins = false;
     Py_BEGIN_CRITICAL_SECTION2(globals, builtins);
@@ -780,20 +818,24 @@ deps_watch_global(
     }
     if (value != nullptr && value == expected && !PyLazyImport_CheckExact(value)) {
         PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
-        ok = global_watch_register(w, globals, name, hash, &b->valid) &&
-            (!from_builtins || global_watch_register(w, builtins, name, hash, &b->valid));
+        bool reg_globals = global_watch_register(w, globals, name, hash, &b->valid);
+        if (reg_globals) {
+            if (!from_builtins || global_watch_register(w, builtins, name, hash, &b->valid)) {
+                ok = true;
+            }
+            else if (!globals_already_tracked) {
+                // Roll back the globals watch so deps_release cannot leave a dangling &b->valid in w->dicts[globals].
+                global_watch_unregister(w, globals, name, hash, &b->valid);
+            }
+        }
         PyMutex_Unlock(&w->mutex);
     }
     Py_END_CRITICAL_SECTION2();
     PyErr_Clear();
     if (ok) {
-        try {
-            b->dict_keys.push_back(DepDictKey{globals, hash, name});
-            if (from_builtins) {
-                b->dict_keys.push_back(DepDictKey{builtins, hash, name});
-            }
-        } catch (...) {
-            ok = false;
+        b->dict_keys.push_back(DepDictKey{globals, hash, name});
+        if (from_builtins) {
+            b->dict_keys.push_back(DepDictKey{builtins, hash, name});
         }
     }
     return ok ? 1 : 0;
@@ -817,6 +859,7 @@ deps_watch_type(uintptr_t addr, PyObject *cls_obj, uint32_t expected_version)
     bool ok = false;
     PyMutex_LockFlags(&tw->mutex, _Py_LOCK_DONT_DETACH);
     try {
+        b->types.reserve(b->types.size() + 1);
         auto &refs = tw->types[cls];
         bool inserted = refs.insert(&b->valid).second;
         if (FT_ATOMIC_LOAD_UINT_RELAXED(cls->tp_version_tag) == expected_version) {
@@ -859,6 +902,7 @@ deps_watch_func(
     bool ok = false;
     PyMutex_LockFlags(&fw->mutex, _Py_LOCK_DONT_DETACH);
     try {
+        b->funcs.reserve(b->funcs.size() + 1);
         auto &refs = fw->funcs[fn];
         bool inserted = refs.insert(&b->valid).second;
         _Py_atomic_store_uintptr_relaxed(&fw->count, fw->funcs.size());

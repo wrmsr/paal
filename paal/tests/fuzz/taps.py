@@ -212,6 +212,9 @@ class EngineTap:
                 cache_dir=self._vault_dir,
                 single_pass=True,
                 use_profiles=True,
+                use_reloc_worker=self._mode.use_reloc_worker,
+                worker_preload_cache=False,
+                lazy_compiler=bool(self._mode.use_reloc_worker),
                 flush_entries=8,
                 compact_threshold=4,
             )
@@ -233,6 +236,10 @@ class EngineTap:
         if self._mode.sync_debug:
             debug_cfg = DebugConfig(sync=True, raise_on_error=True)
 
+        install_kwargs: dict[str, ta.Any] = {}
+        if eng_name == 'hir':
+            install_kwargs['memory_model'] = self._mode.memory_model
+
         paal_install(
             threshold=self._mode.threshold,
             engine=eng_name,
@@ -243,6 +250,7 @@ class EngineTap:
             reclaim=reclaim_cfg,
             debug=debug_cfg,
             vault=vault_cfg,
+            **install_kwargs,
         )
         self._installed = True
         # Disable JIT on this thread BEFORE resolving the lazily-loaded engine so `import paal.hir` never

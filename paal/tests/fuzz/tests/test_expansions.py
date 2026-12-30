@@ -22,6 +22,8 @@ from ..chaos import run_module_chaos
 from ..cli import main as cli_main
 from ..models import CEVAL_MODE
 from ..models import HIR_MODE
+from ..models import HIR_RELAXED_MODE
+from ..models import HIR_RELOC_WORKER_MODE
 from ..models import CanonicalOutcome
 from ..models import FuzzCase
 from ..models import PhaseRun
@@ -30,11 +32,14 @@ from ..oom import BUILTIN_OOM_SCENARIO_MAP
 from ..oom import has_testcapi_oom
 from ..oracle import compare_phases
 from ..oracle import execute_case
+from ..session import POLLUTER_NAMES
+from ..session import generate_polluter_case
 from ..sourcegen import DEFAULT_REGISTRY
 from ..sourcegen import generate_source_case
 from ..synthgen import SYNTH_SOURCE_PROFILES
 from ..taps import EngineTap
 from ..workers import run_standalone
+from ..workers import run_vault_roundtrip
 
 
 ##
@@ -48,6 +53,10 @@ def test_synth_profiles_registered_and_deterministic_in_ceval():
         'synth_varargs_guards',
         'synth_ownership_pea',
         'synth_signals_gens',
+        'synth_protocol_lifetimes',
+        'synth_virtualfunc_genexpr',
+        'synth_super_getattr3_xclose',
+        'synth_strict_relaxed_races',
     }
     for name in names:
         assert name in DEFAULT_REGISTRY.names()
@@ -73,6 +82,10 @@ def test_new_ast_transforms_registered_and_valid_in_ceval():
         'side_arm_class_clobber',
         'three_path_guard_stitch',
         'nested_tuple_walrus_drop',
+        'protocol_temp_lifetime_trap',
+        'virtual_func_builtins_swap_trap',
+        'compensated_float_sum_genexpr_trap',
+        'getattr3_lazy_dict_and_super_trap',
     )
     base = generate_source_case(5, profile='arith')
     tap = EngineTap(CEVAL_MODE)
@@ -89,6 +102,54 @@ def test_new_ast_transforms_registered_and_valid_in_ceval():
         )
         out = execute_case(case, tap, refcount_calls=2)
         assert out.ok and out.phases is not None, (tx_name, out.failure_kind, out.failure_detail)
+
+
+def test_new_synth_profiles_polluters_and_modes_match_ceval_under_hir():
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    for prof in (
+        'synth_protocol_lifetimes',
+        'synth_virtualfunc_genexpr',
+        'synth_super_getattr3_xclose',
+        'synth_strict_relaxed_races',
+    ):
+        case = generate_source_case(17, profile=prof)
+        ref, ref_err = run_standalone(case, CEVAL_MODE, refcount_calls=4)
+        assert ref.ok and ref.phases is not None, (prof, ref, ref_err)
+        got, got_err = run_standalone(case, HIR_MODE, expected=ref.phases, refcount_calls=4, timeout_s=90.0)
+        assert got.ok, (prof, got.failure_kind, got.failure_detail, got_err)
+
+    for polluter_kind in ('protocol_getattr_polluter', 'xclose_coro_func_churn'):
+        assert polluter_kind in POLLUTER_NAMES
+        pcase = generate_polluter_case(9, kind=polluter_kind)
+        ref, ref_err = run_standalone(pcase, CEVAL_MODE, refcount_calls=2)
+        assert ref.ok and ref.phases is not None, (polluter_kind, ref, ref_err)
+        got, got_err = run_standalone(pcase, HIR_MODE, expected=ref.phases, refcount_calls=2, timeout_s=90.0)
+        assert got.ok, (polluter_kind, got.failure_kind, got.failure_detail, got_err)
+
+    # Verify hir-relaxed (MemoryModel='relaxed') and hir-reloc-worker (2-proc Vault + reloc worker) modes.
+    mm_case = generate_source_case(13, profile='synth_strict_relaxed_races')
+    mm_ref, mm_ref_err = run_standalone(mm_case, CEVAL_MODE, refcount_calls=4)
+    assert mm_ref.ok and mm_ref.phases is not None, (mm_ref, mm_ref_err)
+
+    got_rel, err_rel = run_standalone(
+        mm_case,
+        HIR_RELAXED_MODE,
+        expected=mm_ref.phases,
+        refcount_calls=4,
+        timeout_s=90.0,
+    )
+    assert got_rel.ok, (got_rel.failure_kind, got_rel.failure_detail, err_rel)
+
+    got_rw, err_rw = run_vault_roundtrip(
+        mm_case,
+        HIR_RELOC_WORKER_MODE,
+        expected=mm_ref.phases,
+        refcount_calls=4,
+        timeout_s=90.0,
+    )
+    assert got_rw.ok, (got_rw.failure_kind, got_rw.failure_detail, err_rw)
 
 
 def test_whole_module_refcount_oracle_detects_function_and_default_leaks():

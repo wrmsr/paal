@@ -321,3 +321,46 @@ def caller(x):
         for _ in range(50):
             assert caller(5) == 205
         assert api.get_code_state(caller)['deopts'] == steady_before
+
+
+def test_deps_watch_global_rolls_back_globals_on_builtins_failure() -> None:
+    """
+    Regression (docs/143): when a builtin name hits GLOBAL_WATCH_MAX_MUTATIONS, `deps_watch_global` registers
+    `&b->valid` in `globals` before failing on `builtins`; it must roll back the `globals` registration so
+    `deps_release(b)` followed by mutating `globals[name]` cannot write to a freed `DepBlock` (heap-use-after-free).
+    """
+
+    from ... import _rt  # noqa: PLC0415
+
+    name = sys.intern('_paal_deps_watch_rollback_test_key')
+    b_dict: dict[str, int] = {name: 0}
+    g_dict: dict[str, int] = {}
+
+    d0 = _rt.deps_alloc()
+    try:
+        assert _rt.deps_watch_global(d0, {}, b_dict, name, 0)
+        for i in range(1, 12):
+            b_dict[name] = i
+    finally:
+        _rt.deps_release(d0)
+
+    # Now `b_dict[name]` has exceeded GLOBAL_WATCH_MAX_MUTATIONS, so watching (g_dict, b_dict, name) fails after
+    # tentatively registering in `g_dict`. Releasing `d1` and mutating `g_dict[name]` must not UAF.
+    for round_i in range(4):
+        d1 = _rt.deps_alloc()
+        assert not _rt.deps_watch_global(d1, g_dict, b_dict, name, 11)
+        _rt.deps_release(d1)
+        g_dict[name] = 100 + round_i
+        del g_dict[name]
+
+    # Also verify rollback when `d2` already legitimately watches `(g_dict, name)` for another lookup.
+    g_dict2: dict[str, int] = {name: 7}
+    d2 = _rt.deps_alloc()
+    try:
+        assert _rt.deps_watch_global(d2, g_dict2, b_dict, name, 7)
+        assert _rt.deps_is_valid(d2)
+        g_dict2[name] = 8
+        assert not _rt.deps_is_valid(d2)
+    finally:
+        _rt.deps_release(d2)
+    g_dict2[name] = 9

@@ -45,6 +45,8 @@ POLLUTER_NAMES: tuple[str, ...] = (
     'virtpool_freelist_churn',
     'monitoring_gc_polluter',
     'polymorphic_pic_polluter',
+    'protocol_getattr_polluter',
+    'xclose_coro_func_churn',
 )
 
 
@@ -241,6 +243,108 @@ def run_typical(step):
 
 def run_adversarial(step):
     return mon_gc_step(0)
+"""
+    elif chosen == 'protocol_getattr_polluter':
+        src = f"""
+import abc
+
+class _PgAbc_{tag}(abc.ABC):
+    pass
+
+class _PgPlainDict_{tag}(dict):
+    pass
+
+class _PgMissMixin_{tag}:
+    def __missing__(self, k):
+        return f'miss:{{k}}'
+
+class _PgMissDict_{tag}(dict, _PgMissMixin_{tag}):
+    pass
+
+class _PgProxy_{tag}:
+    def __getattribute__(self, name):
+        if name == 'ok':
+            return 11
+        raise AttributeError(name)
+    def __getattr__(self, name):
+        return len(name) + 3
+
+_PG_D1 = _PgPlainDict_{tag}(a=1)
+_PG_D2 = _PgMissDict_{tag}(a=2)
+_PG_P = _PgProxy_{tag}()
+
+def pg_step(step):
+    tot = _PG_D1['a'] + _PG_D2['a'] + len(_PG_D2['nope']) + _PG_P.ok + _PG_P.missing
+    tot += 1 if issubclass(_PgPlainDict_{tag}, (_PgAbc_{tag}, dict, list)) else 0
+    return tot + step
+
+TARGETS = ('pg_step',)
+TYPICAL_STEPS = 3
+ADVERSARIAL_STEPS = 2
+MUTATE_PHASES = 1
+
+def run_typical(step):
+    return pg_step(step)
+
+def run_adversarial(step):
+    return pg_step(step + 5)
+
+def mutate_state(phase):
+    _PgProxy_{tag}.__getattr__ = lambda self, name: len(name) + 10 + phase
+    _PgAbc_{tag}.register(_PgPlainDict_{tag})
+"""
+    elif chosen == 'xclose_coro_func_churn':
+        src = """
+import contextvars
+import gc
+
+_XC_VAR = contextvars.ContextVar('_xc_poll_var', default=0)
+
+class _XcDict(dict):
+    pass
+
+class _XcStr(str):
+    pass
+
+async def _xc_coro(x):
+    return x + 1
+
+def _xc_gen(x):
+    yield x
+    yield x + 1
+
+def xclose_step(step):
+    acc = 0
+    for i in range(16):
+        c = _xc_coro(i + step)
+        try:
+            c.send(None)
+        except StopIteration as e:
+            acc += e.value
+        g = _xc_gen(i)
+        acc += next(g)
+        d = _XcDict(k=_XcStr('v'))
+        z = zip((1, 2), (3, 4))
+        tok = _XC_VAR.set(i)
+        _XC_VAR.reset(tok)
+        fn = lambda y, k=i: y + k
+        pair = [d, d, (fn, fn), z, g]
+        acc += len(pair)
+        del pair, d, z, tok, fn, g, c
+    if step == 1:
+        gc.collect(0)
+    return acc
+
+TARGETS = ('xclose_step', '_xc_coro', '_xc_gen')
+TYPICAL_STEPS = 3
+ADVERSARIAL_STEPS = 1
+MUTATE_PHASES = 0
+
+def run_typical(step):
+    return xclose_step(step)
+
+def run_adversarial(step):
+    return xclose_step(step + 4)
 """
     else:
         # polymorphic_pic_polluter
