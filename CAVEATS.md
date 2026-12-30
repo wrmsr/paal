@@ -84,11 +84,12 @@ each entry gets added when a case is met, without waiting for a full audit.
 - **Deferred freeing.** paal may release an object a little later than the interpreter would. Reference counts stay
   exact; only the moment changes. A finalizer can run slightly later or at a different point. QSBR quiescent-state
   reports are less frequent in long jitted loops (docs/40).
-- **Replaced compiles are kept.** When a function is recompiled (tier-up, re-tier), the code it replaces and that
-  code's metadata - which pins the classes, functions and cells whose addresses it baked in - are retained until the
-  code object dies: another thread may still be running the old code, and there is no safe point to free it. So a
-  class referenced by a recompiled function's caches holds a few extra references for as long as that function's
-  code object lives (at most a handful of compiles per function). `get_code_state(fn)['retired']` counts them.
+- **Replaced compiles are kept by default.** When a function is recompiled (tier-up, re-tier), the code it replaces
+  and that code's metadata - which pins the classes, functions and cells whose addresses it baked in - are retained
+  until the code object dies unless opt-in zero-STW code-memory reclamation (`reclaim_code` /
+  `_rt.reclaim_code_memory()`, docs/118) is enabled. So by default a class referenced by a recompiled function's caches
+  holds a few extra references for as long as that function's code object lives (at most a handful of compiles per
+  function). `get_code_state(fn)['retired']` counts them.
 - **What compiled code names, it keeps.** A function, class, builtin or module that code compiled by the hir
   engine read as a global is held by that code (docs/76: the read is a guard and the object itself) - as the
   built-in tier's caches hold the functions and classes they guard for. Rebinding or deleting the global is seen
@@ -142,8 +143,8 @@ each entry gets added when a case is met, without waiting for a full audit.
 - **Deep recursion uses the machine stack.** The interpreter makes a Python-to-Python call inside its own loop, on
   no machine stack at all, so with `sys.setrecursionlimit(100_000)` it recurses 90,000 deep in an 8 MB thread
   stack. Compiled code makes each call on the machine stack - about 150 bytes a level once the caller and callee
-  are both at the optimizing tier (about 230 under hir's direct entries, which are off: docs/81), several times
-  that while calls still alternate with the interpreter - and at
+  are both at the optimizing tier (about 230 under hir's direct entries, which are on by default: docs/81), several
+  times that while calls still alternate with the interpreter - and at
   the stack's end raises `RecursionError: Stack overflow`, as the interpreter does for recursion through C. With
   the default limit of 1,000 nothing changes; a program that raises the limit past some tens of thousands and
   relies on reaching it needs a larger thread stack under paal (CPython's `test_call.test_super_deep`, docs/72).
@@ -165,8 +166,11 @@ each entry gets added when a case is met, without waiting for a full audit.
 
 ## The compiler shares the interpreter
 
-The compiler is Python, on threads of its own, in the program's interpreter - with the program's builtins and its
-standard library. That is by design, and nothing guards it.
+HIR lifting, optimization, and metadata commits are Python running on background threads (`jit-worker-*`, lazy
+ephemeral `jit-scratch-*` threads that retire after ~150 ms idle to return mimalloc segments to the OS, and a single
+`jit-clean` committer thread when `compile_workers > 1`) in the program's interpreter - with the program's builtins and
+standard library. (In installed releases, QBE+ASM backend compilation is offloaded to isolated worker subprocesses by
+default; see below.) Nothing guards the in-process frontend against monkey-patching the interpreter.
 
 - **A program that replaces what the compiler calls can break a compile.** `builtins.len` swapped for something
   else while a compile runs gives the compiler that something else: wrong code, not a refusal. CPython's
@@ -180,6 +184,34 @@ standard library. That is by design, and nothing guards it.
   take the next number and put it on a queue, which is then expected in order) and it fails under the JIT when a
   collection on the compile thread runs those `__del__`s - docs/87; `x/finalizerthread.py` shows the same failure
   with no JIT and a thread that only allocates, and none in a run where no other thread collected.
+
+## Subprocesses, bundled prepack, and `os.fork()`
+
+- **Installed-release defaults vs. dev checkouts (`self_accel='prepack'`).** In an installed wheel release (where
+  `paal.__about__.__revision__` is stamped at build time), bare `paal.install()` defaults to `self_accel='prepack'`
+  with a frozen, read-only bundled Vault (`use_bundled=True`, `read_only=True`, `use_reloc_worker=True`,
+  `worker_preload_cache=True`, `preload_self=True`, `lazy_compiler=True`). `paal` preloads precompiled native code for
+  its own Vault/compiler modules from the wheel and never writes to disk unless explicitly configured with a writable
+  `cache_dir` and `read_only=False`. Unstamped dev checkouts keep `self_accel='off'` and `vault=None`. Because Vault
+  artifacts are keyed by `entry_mode` and the bundled prepack targets `entry_mode='hook'` (the default), running with
+  `hookless=True` (`entry_mode='vectorcall'`) still accelerates QBE+ASM inside the worker subprocess (which runs in
+  hooked mode) while parent-process HIR frontend passes run interpreted.
+- **Lazy compiler worker subprocesses.** When `use_reloc_worker=True` (default in installed releases) or
+  `compile_workers > 0` with `self_accel='off'`, the first cold compile miss lazily spawns a persistent backend worker
+  subprocess (`python -m paal.hir.vault.worker` or `python -m paal.mir.worker`) in its own session
+  (`start_new_session=True`, ignoring `SIGINT`, and guarded by a zero-poll `pidfd_open`/`kqueue` parent-death
+  watchdog). This adds a child Python process to `ps`, container memory, and `RLIMIT_NPROC` accounting; the worker
+  inherits `os.environ` (with `PAAL_CONFIG=false`) and `sys.path`, and shares `stderr` for diagnostics. Opt out via
+  `vault=False` or `VaultConfig(use_reloc_worker=False)`.
+- **`os.fork()` quiescing and child behavior.** `paal` registers an `os.register_at_fork` hook (`paal.workers.fork`).
+  Before `fork()`, it cooperatively cancels in-flight compiles (re-enqueuing them so none are marked failed), aborts
+  only actively mid-RPC worker subprocesses while keeping idle parent workers warm, and OS-joins all `jit-worker`,
+  `jit-scratch`, and `jit-clean` threads so single-threaded programs fork without CPython's multi-threaded
+  `DeprecationWarning`. If compiles are actively in flight at `fork()`, this adds a brief quiesce pause (typically a
+  few milliseconds; up to ~50 ms if another user thread delays QSBR drain during scratch-thread retirement). In the
+  child process, parent's already-compiled native code stays live, inherited worker pipe FDs are closed without
+  disturbing the parent's workers, and the child restarts its own `jit-worker` threads (lazily spawning its own worker
+  subprocesses if it compiles new functions).
 
 ## The hir engine (`install(engine='hir')`, docs/74)
 

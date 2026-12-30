@@ -26,7 +26,7 @@ The code has really only thus far been developed and tested on my M4 Max and my 
 The main areas I'm working on at the moment:
 - Stability and correctness above all
 - Extensibility and maintainability of the HIR codebase
-- Enabling self-acceleration and the persistent JIT cache
+- Hardening self-acceleration, the wheel-bundled Vault prepack, and the persistent JIT cache
 
 I'm currently less worried about raw performance of user workloads than I am about having a solid scalable foundation on
 which to then stack ever crazier performance work.
@@ -35,11 +35,11 @@ which to then stack ever crazier performance work.
 
 Performance-wise, the last pyperformance run on my Zen2 performed 1.45x as fast as PGO+LTO ceval.
 
-However, that geomean currently excludes both startup-time-dependent and GC-heavy workloads: our startup times will be
-addressed by our yet-to-be-enabled (but implemented) JIT caching system, and we still explicitly run compilations in the
-same python process/runtime as the workloads (stressing the GC). We do this to be on "hard mode" - to force the issue of
-compiler performance and GC politeness. It's trivial to run the compiler tasks in subprocesses, and this will probably
-be a preferred configuration irl, but for now we're not taking shortcuts.
+However, that geomean excludes startup-time-dependent and GC-heavy workloads. Installed wheel releases now ship a
+frozen, read-only bundled Vault prepack (`self_accel='prepack'`) with lazy relocatable QBE+ASM worker subprocesses
+(`use_reloc_worker=True`, `lazy_compiler=True`) by default to speed up compiler startup and keep backend codegen out of
+the host process's GC heap. Unstamped dev checkouts still default to in-process compilation (`self_accel='off'`,
+`vault=None`) to stay on "hard mode" and keep forcing compiler performance and GC politeness.
 
 Similarly, the aggressive free-threaded-ness deserves note here: we're ft-only not only because of the necessary
 background work the JIT does even with compiler subprocesses, but because I believe it's the future of CPython. The
@@ -115,10 +115,11 @@ python -m paal path/to/script.py --script-arg 1
 python -m paal -m mypkg.server --port 8080
 python -m paal -c "print(sum(range(1000)))"
 
-# Engine and entry-mode options
+# Engine, entry-mode, and Vault / self-acceleration options
 python -m paal --hir --hookless path/to/script.py   # hookless vectorcall + sys.monitoring mode (HIR only)
 python -m paal --rote path/to/script.py             # template-style rote engine
 python -m paal --threshold 5 --compile-workers 2 path/to/script.py
+python -m paal --self-accel prepack --vault-dir /tmp/paal-vault path/to/script.py
 ```
 
 ### Programmatic API
@@ -126,8 +127,9 @@ python -m paal --threshold 5 --compile-workers 2 path/to/script.py
 ```python
 import paal
 
-paal.install()                      # default engine ('hir')
+paal.install()                      # default engine ('hir'; installed releases enable read-only bundled prepack + lazy reloc workers)
 # paal.install(engine='hir', hookless=True)
+# paal.install(engine='hir', self_accel='off', vault=False)
 # paal.install(engine='rote')
 
 # ... run application code ...
@@ -156,9 +158,14 @@ Everything lives under the `paal/` package:
 - **`paal/hir/`** — The primary optimizing JIT engine (default). Lifts CPython 3.15 bytecode into a typed SSA graph with
   deopt frame states (`ir/`, `lifting/`), runs optimization passes (inlining, escape analysis / `VirtualRecord` &
   virtual container elimination, guard/refcount/box elimination, PICs, coroutine/generator specialization, `passes/`),
-  profiles via tiered instrumentation (`profiling/`, `runtime/`), and lowers to MIR (`lowering/`). -
-  **`paal/hir/vault/`** — Opt-in persistent disk code cache (relocatable native artifacts, validation records, and
-  profiles; off by default and never imported eagerly).
+  profiles via tiered instrumentation (`profiling/`, `runtime/`), and lowers to MIR (`lowering/`).
+- **`paal/hir/vault/`** — Persistent disk code cache and frozen wheel-bundled prepack (relocatable native artifacts,
+  validation records, profiles, and isolated relocatable QBE+ASM subprocess workers; enabled read-only by default in
+  installed releases and never imported eagerly when disabled).
+- **`paal/workers/`** — Unified runtime worker infrastructure: joinable runtime threads (`CleanRunner`,
+  `ScratchRunner`, `ThreadRpcWorker`), hardened subprocess RPC clients & workers (`SubprocWorkerClient`,
+  `run_subproc_worker`, zero-poll `pidfd_open`/`kqueue` parent-death watchdog, `SIGINT`/session isolation), reusable
+  checkout pools (`WorkerPool`), and `os.register_at_fork` quiescing (`PaalForkHook`).
 - **`paal/llpy/`** — Low-level pure-Python AST → MIR intrinsic compiler and immortal native stub library (~269 stubs).
   Compiles type-checked Python functions into shared `CodeMemory` stubs or inline MIR directly, progressively shrinking
   C++ helper code in `paal/_rt/`.
