@@ -1,7 +1,7 @@
 """
-Dual-backend proof for `x.llpy2`: translates `x.c.ir.IrFunction` directly into `paal.mir.Function` /
-`paal.mir.FunctionBuilder` (so the **exact same** `x.c.ir` pipeline can feed BOTH AOT `QbeCodeGenerator`/`ElfLinker`
-AND live JIT-inlined `paal.mir` / `CodeMemory`, superseding `paal/llpy`).
+Dual-backend proof for `x.llpy2`: translates `paal.tools.c.ir.IrFunction` directly into `paal.mir.Function` /
+`paal.mir.FunctionBuilder` (so the **exact same** `paal.tools.c.ir` pipeline can feed BOTH AOT
+`QbeCodeGenerator`/`ElfLinker` AND live JIT-inlined `paal.mir` / `CodeMemory`, superseding `paal/llpy`).
 """
 import struct
 import typing as ta
@@ -17,41 +17,41 @@ from paal.mir.nodes import ScalarConst
 from paal.mir.nodes import Temp
 from paal.mir.nodes import Ty
 from paal.mir.nodes import Value
+from paal.tools.c.ir import IR_PTR
+from paal.tools.c.ir import Alloca
+from paal.tools.c.ir import AtomicLoad
+from paal.tools.c.ir import AtomicStore
+from paal.tools.c.ir import BinOp
+from paal.tools.c.ir import BinOpKind
+from paal.tools.c.ir import Branch
+from paal.tools.c.ir import Call
+from paal.tools.c.ir import Cast
+from paal.tools.c.ir import CmpOp
+from paal.tools.c.ir import CmpPred
+from paal.tools.c.ir import Copy
+from paal.tools.c.ir import FloatConst
+from paal.tools.c.ir import IntConst
+from paal.tools.c.ir import IrFunction
+from paal.tools.c.ir import IrType
+from paal.tools.c.ir import IrValue
+from paal.tools.c.ir import Jump
+from paal.tools.c.ir import Load
+from paal.tools.c.ir import MemoryOrder
+from paal.tools.c.ir import Phi
+from paal.tools.c.ir import PtrAdd
+from paal.tools.c.ir import Reg
+from paal.tools.c.ir import Return
+from paal.tools.c.ir import ScalarKind
+from paal.tools.c.ir import ScalarType
+from paal.tools.c.ir import Store
+from paal.tools.c.ir import Switch
+from paal.tools.c.ir import SymAddr
+from paal.tools.c.ir import UnaryOp
+from paal.tools.c.ir import UnaryOpKind
+from paal.tools.c.ir import Unreachable
+from paal.tools.c.ir import ZeroMem
 from paal.utils import check
 
-from ..c.ir import IR_PTR
-from ..c.ir import Alloca
-from ..c.ir import AtomicLoad
-from ..c.ir import AtomicStore
-from ..c.ir import BinOp
-from ..c.ir import BinOpKind
-from ..c.ir import Branch
-from ..c.ir import Call
-from ..c.ir import Cast
-from ..c.ir import CmpOp
-from ..c.ir import CmpPred
-from ..c.ir import Copy
-from ..c.ir import FloatConst
-from ..c.ir import IntConst
-from ..c.ir import IrFunction
-from ..c.ir import IrType
-from ..c.ir import IrValue
-from ..c.ir import Jump
-from ..c.ir import Load
-from ..c.ir import MemoryOrder
-from ..c.ir import Phi
-from ..c.ir import PtrAdd
-from ..c.ir import Reg
-from ..c.ir import Return
-from ..c.ir import ScalarKind
-from ..c.ir import ScalarType
-from ..c.ir import Store
-from ..c.ir import Switch
-from ..c.ir import SymAddr
-from ..c.ir import UnaryOp
-from ..c.ir import UnaryOpKind
-from ..c.ir import Unreachable
-from ..c.ir import ZeroMem
 from .errors import LowerError
 
 
@@ -143,7 +143,7 @@ def _cmp_op(pred: CmpPred, ty: ScalarType) -> str:
 
 
 class IrToMirEmitter:
-    """Emits an `x.c.ir.IrFunction` as either a standalone `paal.mir.Function` or inline into a `FunctionBuilder`."""
+    """Emits a `paal.tools.c.ir.IrFunction` as a standalone `paal.mir.Function` or inline into a `FunctionBuilder`."""
 
     def emit_function(
             self,

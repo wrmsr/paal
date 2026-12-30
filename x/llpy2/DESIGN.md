@@ -1,8 +1,8 @@
 # `x.llpy2` — Unified Low-Level Typed Python Compiler (Design Braindump & Exploration)
 
 > **Status:** Early ground-breaking prototype & design exploration.
-> **Non-goal:** Never transpile to C source text. `x.llpy2` lowers typed Python ASTs **directly** into `x.c.ir`
-> (our typed SSA IR) and feeds `paal.qbe` + `paal.asm` + `x.c.link` (for AOT) and `paal.mir` (for JIT inlining).
+> **Non-goal:** Never transpile to C source text. `x.llpy2` lowers typed Python ASTs **directly** into `paal.tools.c.ir`
+> (our typed SSA IR) and feeds `paal.qbe` + `paal.asm` + `paal.tools.c.link` (for AOT) and `paal.mir` (for JIT inlining).
 
 ## 1. The Thesis: One Language, One IR, Three Jobs
 
@@ -18,12 +18,12 @@ Today `paal` maintains two separate low-level worlds — plus hand-written glue 
    - Mostly C11-level systems code + tiny RAII guards (`ActiveCodeGuard`, `FramelessGuard`), thread-local pointers,
      atomics, lock-free tables, and lots of repetitive CPython C-API boilerplate (`PyArg_ParseTuple`, `PyLong_As*` +
      `PyErr_Occurred()`, `PyMethodDef`, `PyType_Spec`, `RT_METHOD` / `RT_HELPER` constructors).
-3. **`x/c/`** (pure-Python C11+GNU frontend, typed SSA `x.c.ir` + passes, `paal.qbe` + `paal.asm` backend, pure-Python
+3. **`paal/tools/c/`** (pure-Python C11+GNU frontend, typed SSA `paal.tools.c.ir` + passes, `paal.qbe` + `paal.asm` backend, pure-Python
    ELF64 & Mach-O linkers):
    - Already compiles & links full CPython 3.15.3 / 3.15.3t (and free-threaded `.so` extensions) on `amd64-linux` and
      `arm64-linux` with zero external compiler/linker.
 
-**Key question:** Can one typed-Python systems language (`llpy2`) sitting directly on `x.c.types` + `x.c.ir` serve **all
+**Key question:** Can one typed-Python systems language (`llpy2`) sitting directly on `paal.tools.c.types` + `paal.tools.c.ir` serve **all
 three** roles cleanly?
 
 ```
@@ -31,17 +31,17 @@ three** roles cleanly?
                                               │
   C Headers (<Python.h>, pycore_*.h, ...)     │
          │                                    ▼
-         ▼  x.c.{preprocess,parsing,types}   x.llpy2.lowering
+         ▼  paal.tools.c.{preprocess,parsing,types}   x.llpy2.lowering
   x.llpy2.cimport (exact ABI layouts,  ───►  (with optional spec=/exact= partial eval)
    #defines, enums, extern prototypes)        │
                                               ▼
-                                      x.c.ir.IrModule   (+ x.llpy2.pyglue for @pyfunc/@pyclass)
+                                      paal.tools.c.ir.IrModule   (+ x.llpy2.pyglue for @pyfunc/@pyclass)
                                               │
-                                    x.c.ir.passes (inline, fold, cfg, dce, strip)
+                                    paal.tools.c.ir.passes (inline, fold, cfg, dce, strip)
                                        ┌──────┴─────────────────────────┐
                                        ▼                                ▼
                           AOT / _rt / C-Ext Backend               JIT-Inline Backend
-                        x.c.backend.QbeCodeGenerator          x.llpy2.mir_backend.IrToMirEmitter
+                        paal.tools.c.backend.QbeCodeGenerator          x.llpy2.mir_backend.IrToMirEmitter
                           -> paal.qbe -> paal.asm               -> paal.mir.FunctionBuilder
                           -> ElfLinker / MachoLinker            -> HIR/MIR opt + legalize
                           -> .o / .a / .so / .dylib / exe       -> CodeMemory (replaces paal/llpy)
@@ -114,11 +114,11 @@ We literally just built a pure-Python C11+GNU preprocessor + parser + LP64 layou
     header mtime/hash) OR bind to a pre-generated static layout snapshot so user-process startup stays instant
     (respecting `paal`'s `lite` / lazy-compiler startup budget!).
 
-### Axis C: Sharing `x.c.ir` vs Having a Separate IR
+### Axis C: Sharing `paal.tools.c.ir` vs Having a Separate IR
 
-**Verdict from prototyping: sharing `x.c.ir` directly is a MASSIVE win, with only 3 small JIT-facing additions needed:**
+**Verdict from prototyping: sharing `paal.tools.c.ir` directly is a MASSIVE win, with only 3 small JIT-facing additions needed:**
 
-What `x.c.ir` **already gives `llpy2` for free:**
+What `paal.tools.c.ir` **already gives `llpy2` for free:**
 - Typed SSA instructions (`Alloca`, `Load`, `Store`, `Blit`, `ZeroMem`, `BinOp`, `UnaryOp`, `CmpOp`, `Cast`, `PtrAdd`,
   `Copy`, `Call`, `Phi`, `Switch`, `Branch`, `Jump`, `Return`, `DynAlloca`, `VaStart`/`VaArg`, `DbgLoc`).
 - Full 1/2/4/8B C11 atomics (`AtomicLoad`, `AtomicStore`, `AtomicRmw`, `AtomicCas`, `AtomicFence`) across amd64 & arm64.
@@ -127,13 +127,13 @@ What `x.c.ir` **already gives `llpy2` for free:**
   `DeadGlobalStripPass`).
 - Full AOT backend (`QbeCodeGenerator` -> `paal.qbe` -> `paal.asm`) + pure-Python linkers (`ElfLinker`, `MachoLinker`).
 
-What `paal/llpy` (JIT-inlining into HIR/MIR) needs on top of `x.c.ir`:
+What `paal/llpy` (JIT-inlining into HIR/MIR) needs on top of `paal.tools.c.ir`:
 1. **Hot/cold block hints (`IrBlock.cold: bool = False`)**: tiny optional field on `IrBlock`; AOT can ignore or forward
    to QBE cold placement, MIR emitter sets `b.block(lbl, cold=blk.cold)`!
 2. **Scalar vs Address constant distinction (for Vault relocation)**: `IntConst.is_addr: bool = False` (or `ScalarConst`
    preservation in MIR emitter) so Vault knows which 64-bit constants are process addresses vs pure integer literals.
 3. **CPython MIR Macro intrinsics (`Incref`, `Decref`, `SrNew`, `SrClose`, `SrBorrow`, `SrDup`, `SrTryNewCompare`, ...)**:
-   Represented in `x.c.ir` as calls to reserved `@__llpy_cpy_*` intrinsics (or a dedicated `IrIntrinsic` op):
+   Represented in `paal.tools.c.ir` as calls to reserved `@__llpy_cpy_*` intrinsics (or a dedicated `IrIntrinsic` op):
    - **MIR JIT backend (`IrToMirEmitter`)** translates them 1-to-1 into `paal.cpy.ops.*` MIR `Macro` nodes so HIR/MIR
      optimizations and `cpy.pipeline.legalize` work identically to `paal/llpy` today!
    - **AOT `_rt` backend** expands them directly into inline biased-refcount IR (or CPython C-API calls)!
@@ -141,7 +141,7 @@ What `paal/llpy` (JIT-inlining into HIR/MIR) needs on top of `x.c.ir`:
 ### Axis D: Replacing `paal/_rt`'s C++ with `llpy2` — What Actually Needs Language Support?
 
 Auditing all 17 `.cc` files in `paal/_rt/`:
-- **Already trivial in `llpy2` on `x.c.ir`:**
+- **Already trivial in `llpy2` on `paal.tools.c.ir`:**
   - `layout.cc` (~800 LOC): **entirely eliminated** by `cimport`!
   - `words.cc` (RawWords + atomic read/write helpers), `virtpool.cc`, `codememory.cc` (`mmap`/`mprotect`/bump arena),
     `reclaim.cc` (`ThreadCodeState` + `ActiveCodeGuard` + `FramelessGuard` + QSBR sweep), `helpers.cc`, `eval.cc`,
@@ -151,7 +151,7 @@ Auditing all 17 `.cc` files in `paal/_rt/`:
      - In Python syntax, **`with guard:`** is *born* for this!
      - Lower `with LockGuard(addr_of(lock)) as g:` directly to stack-allocated `g`, inline `__enter__`, and emit
        `__exit__` on EVERY scope exit (fallthrough, `return`, `break`, `continue`) using the exact same cleanup-scope
-       unwinding mechanism we just built for `__attribute__((cleanup))` in `x.c`! Zero heap allocation, zero exceptions!
+       unwinding mechanism we just built for `__attribute__((cleanup))` in `paal.tools.c`! Zero heap allocation, zero exceptions!
   2. **Simple generic containers** (`Vec[T]`, `HashMap[K, V]` — replacing `std::vector` / `std::unordered_map`):
      - Can be written ONCE in pure `llpy2` with compile-time monomorphization (`@ll.generic` / type-parameter
        specialization, just like `spec=` specialization!). No STL, no exceptions, no RTTI, zero C++ runtime dependency!
@@ -162,11 +162,11 @@ Auditing all 17 `.cc` files in `paal/_rt/`:
        (while still supporting `@ll.fn(constructor=True, priority=...)` whenever real init hooks are wanted!).
   4. **Atomic operations & thread-locals**:
      - First-class `Atomic[T]` + `atomic_load/store/fetch_add/xchg/cas/fence` and `ThreadLocal[T]` — already native in
-       `x.c.ir` + `paal.qbe`!
+       `paal.tools.c.ir` + `paal.qbe`!
   5. **CPython C-extension glue (`@ll.pyfunc`, `@ll.pyclass`, `@ll.pymodule`)**:
      - Eliminates 80% of `_rt`'s boilerplate (`PyArg_ParseTuple`, `PyLong_As*` + `PyErr_Occurred()`, `PyType_Spec`,
        `PyModuleDef`, `Py_MOD_GIL_NOT_USED` slot)!
-     - Auto-generated wrappers live directly in `x.c.ir` (no C codegen!) and call the same underlying native `@ll.fn`!
+     - Auto-generated wrappers live directly in `paal.tools.c.ir` (no C codegen!) and call the same underlying native `@ll.fn`!
 
 ### Axis E: CPython Interop Glue (`@ll.pyfunc` / `@ll.pyclass`) — How Far Should It Go?
 
@@ -188,12 +188,12 @@ Worth brainstorming carefully:
 1. **Pointer ergonomics vs mypy strictness:** Do you prefer `Ref[T]` (aliases `T` under `TYPE_CHECKING` so `obj.field` is
    100% mypy-checked without `.deref`) + `Ptr[T]` (raw nullable/indexable pointer), or `Ptr[T]` only with `.deref` /
    auto-deref?
-2. **Where does `x.c.ir` live long-term?** If both `x.c` and `x.llpy2` emit the exact same IR, does `x.c.ir` eventually
-   get lifted into a shared `paal/cir` (or `x/ir`), or stay inside `x.c.ir` for now?
-3. **One IR vs two IRs for JIT:** Should `llpy2` emit `x.c.ir` -> `IrToMirEmitter` -> `paal.mir` (unifying everything,
+2. **Where does `paal.tools.c.ir` live long-term?** If both `paal.tools.c` and `x.llpy2` emit the exact same IR, does `paal.tools.c.ir` eventually
+   get lifted into a shared `paal/cir` (or `x/ir`), or stay inside `paal.tools.c.ir` for now?
+3. **One IR vs two IRs for JIT:** Should `llpy2` emit `paal.tools.c.ir` -> `IrToMirEmitter` -> `paal.mir` (unifying everything,
    one lowerer to maintain), OR emit `paal.mir` directly for `@mir_inline` hot paths (zero translation overhead during
    JIT compilation)? (We can benchmark `IrToMirEmitter` overhead — for small inline helpers it's microseconds, and
-   specializing directly on `x.c.ir` can even cache the unspecialized IR!)
+   specializing directly on `paal.tools.c.ir` can even cache the unspecialized IR!)
 4. **C header parsing vs checked-in layout snapshots:** For `paal` user-process startup speed, should `cimport` be an
    AOT/build-time step (generating a `.py` / `.json` ABI snapshot + `.pyi` stub), or also run lazily in compiler worker
    subprocesses?
@@ -214,14 +214,14 @@ Worth brainstorming carefully:
    - `x/llpy2/cpy` sits strictly on top: `@cpy.pyclass` simply composes core `@ll.struct(prefix_fields=('ob_base', 'PyObject'))`, and `PyRef` (owned RAII `PyObject *` that auto-`Py_DecRef`s on error unless `.steal()`ed) is itself a 12-line pure-`llpy2` `@struct` with `__enter__`/`__exit__` — zero core compiler magic!
 2. **Direct AST -> `paal.mir` fast-path (`x/llpy2/mir_fast.py`):**
    - Shares the exact same `x.llpy2` types, `CHeaderModule` layouts, `spec=`, `with` RAII, and `Ref`/`Ptr` semantics, plus adds `likely()`/`unlikely()` -> `b.mark_cold(...)` and `ScalarConst` vs address `Const`.
-   - Warm compile benchmark (`mir_fib`): **~303 us/fn** direct vs **~1095 us/fn** via `x.c.ir -> passes -> IrToMirEmitter` (**~3.6x faster**), with identical native `CodeMemory` execution.
+   - Warm compile benchmark (`mir_fib`): **~303 us/fn** direct vs **~1095 us/fn** via `paal.tools.c.ir -> passes -> IrToMirEmitter` (**~3.6x faster**), with identical native `CodeMemory` execution.
 3. **Build-time JSON ABI snapshots + live `cimport` (`x/llpy2/cimport.py`):**
    - `CHeaderModule.to_json(structs=..., functions=..., constants=...)` computes the compact transitive closure of referenced C records.
    - Full CPython 3.15t glue ABI (`PyObject`, `PyTypeObject`, `PyType_Spec`, `PyType_Slot`, `PyGetSetDef`, `PyMethodDef`, `PyModuleDef`, `PyModuleDef_Slot`, macros, functions) compacts to **~42.6 KB JSON** and reloads via `CHeaderModule.from_json(...)` in **~2.9 ms** vs **~2535 ms** live `<Python.h>` preprocess+parse (**~862x faster**), with zero C preprocessing during extension builds.
 4. **Runtime dual-mode execution IS genuinely doable (`x/llpy2/sim.py`):**
-   - `Llpy2Simulator` executes the exact same `@ll.fn`/`@ll.struct` ASTs directly in pure Python backed by `bytearray` memory regions laid out with `x.c.types.LayoutCalculator`!
+   - `Llpy2Simulator` executes the exact same `@ll.fn`/`@ll.struct` ASTs directly in pure Python backed by `bytearray` memory regions laid out with `paal.tools.c.types.LayoutCalculator`!
    - Gives bit-for-bit C ABI layout (`sizeof`/`alignof`/`offsetof`, byte-level pointer type punning `cast(Ptr[u8], addr_of(s))`, fixed-width integer wrapping, C truncation-toward-zero division), `addr_of` on locals/fields/globals/TLS, `threading.local()` TLS, lock-synchronized atomics, full `with` RAII unwinding, pluggable `externs={...}` hooks, AND Miri-style safety traps (NULL deref, intra-struct `Array[T, N]` OOB, and use-after-scope dangling stack pointers!).
    - **Honest boundary:** pure-Python simulation stops at external native C calls unless mocked/bridged via `externs={...}`, and executes via an AST evaluator (ideal for unit testing, debugging, and 4-way differential testing `sim == mir_fast == ir_to_mir == aot_elf`, not for production speed).
 5. **`paal/_rt` conversion experiment (`RawWords` + `MiniThreadCodeState` + `MiniActiveCodeGuard` + `PyRef`):**
    - Ported `RawWords` (`paal/_rt/words.cc`: `calloc`/`free`, `ValueError`/`IndexError`, `addr`/`nwords` properties, relaxed-atomic `read_u64`/`write_u64`), `atomic_read_u64`/`atomic_write_u64`, `MiniThreadCodeState` + `MiniActiveCodeGuard` (`paal/_rt/reclaim.hh`), and `PyRef` RAII into a live free-threaded CPython 3.15.3t `.so` built from the JSON ABI snapshot (zero C codegen!).
-   - **Real gap uncovered by the experiment:** `thread_local` currently emits ELF Local-Exec TLS (`%fs:tpoff`), which works in AOT executables and `Llpy2Simulator`, but `dlopen()`-ed `.so` shared libraries on multi-threaded Linux require **Initial-Exec (`GOTTPOFF` + `DF_STATIC_TLS`)** or **General-Dynamic (`__tls_get_addr`)** TLS in `x/c` + `ElfLinker(SHARED_LIB)`! Using a cache-line-aligned `g_tcs_table` (matching `_rt`'s `g_tcs_fast[]`) passes 4-thread free-threaded stress cleanly today, and adding `GOTTPOFF`/`DF_STATIC_TLS` to `x/c` will unlock true `thread_local` in `dlopen()` `.so`s too.
+   - **Real gap uncovered by the experiment:** `thread_local` currently emits ELF Local-Exec TLS (`%fs:tpoff`), which works in AOT executables and `Llpy2Simulator`, but `dlopen()`-ed `.so` shared libraries on multi-threaded Linux require **Initial-Exec (`GOTTPOFF` + `DF_STATIC_TLS`)** or **General-Dynamic (`__tls_get_addr`)** TLS in `paal/tools/c` + `ElfLinker(SHARED_LIB)`! Using a cache-line-aligned `g_tcs_table` (matching `_rt`'s `g_tcs_fast[]`) passes 4-thread free-threaded stress cleanly today, and adding `GOTTPOFF`/`DF_STATIC_TLS` to `paal/tools/c` will unlock true `thread_local` in `dlopen()` `.so`s too.

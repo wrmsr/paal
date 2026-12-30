@@ -4,7 +4,7 @@ End-to-end tests for `x.llpy2` (strictly CPython-agnostic core) and `x.llpy2.cpy
   2. 4-way differential execution: Pure-Python ABI Simulator (`Llpy2Simulator`, incl. bounds/NULL/use-after-scope
      safety checks + bit-level type punning) vs AOT ELF64 executable (`@struct(align=64)`, methods, `Ref[T]`,
      `Array[T, Literal[N]]`, `Atomic[T]`, `with` RAII, `match`, `thread_local`, `spec=`).
-  3. Direct AST -> `paal.mir` fast-path (`Llpy2MirFastLowerer`): parity with `x.c.ir -> MIR` & Simulator,
+  3. Direct AST -> `paal.mir` fast-path (`Llpy2MirFastLowerer`): parity with `paal.tools.c.ir -> MIR` & Simulator,
      `unlikely()` -> `cold=True` block layout, `emit_inline`, and compile-time benchmark.
   4. Build-time JSON ABI snapshots + live C header introspection (`CHeaderImporter` + `to_json`/`from_json` + `.pyi`).
   5. Real `paal/_rt` port experiment strictly via `x.llpy2.cpy` (from JSON snapshot, zero C codegen!):
@@ -26,10 +26,10 @@ from paal import _rt
 from paal.mir.backend import assemble as mir_assemble
 from paal.mir.builder import FunctionBuilder
 from paal.mir.nodes import Ty
+from paal.tools.c.ir import format_module
+from paal.tools.c.probe import HostToolchainProber
+from paal.tools.c.targets import host_target
 
-from ...c.ir import format_module
-from ...c.probe import HostToolchainProber
-from ...c.targets import host_target
 from ..cimport import CHeaderImporter
 from ..cimport import CHeaderModule
 from ..cpy import CPYTHON_GLUE_FUNCTIONS
@@ -349,7 +349,7 @@ def test_llpy2_mir_fast_path_parity_cold_and_speed() -> None:
     arch = host_target().arch.value
     sim = Llpy2Simulator(structs=(DepthGuard,), functions=(mir_fib, mir_spec_affine, mir_cold_raii_sum))
 
-    # 1. Parity across Simulator, MIR fast-path, and x.c.ir -> MIR!
+    # 1. Parity across Simulator, MIR fast-path, and paal.tools.c.ir -> MIR!
     for code_bytes in (
         compiler.assemble_mir_bytes(mir_fib, arch=arch),
         compiler.assemble_mir_fast_bytes(mir_fib, arch=arch),
@@ -414,7 +414,7 @@ def test_llpy2_mir_fast_path_parity_cold_and_speed() -> None:
     bi_c = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_int64, ctypes.c_int64)(bi_mem.addr)
     assert bi_c(10, 12) == 55 + 144
 
-    # 5. Warm compile-time benchmark: MIR fast-path vs x.c.ir -> MIR!
+    # 5. Warm compile-time benchmark: MIR fast-path vs paal.tools.c.ir -> MIR!
     compiler.compile_to_mir_fast(mir_fib)
     compiler.compile_to_mir(mir_fib)
     t0 = time.perf_counter()
@@ -450,7 +450,7 @@ def use_c_pair(p: Ref[CPair]) -> i64:
 def test_llpy2_cimport_live_and_json_snapshot() -> None:
     importer = CHeaderImporter()
 
-    # 1. Custom C header -> JSON snapshot -> reload -> compile via Simulator, MIR fast-path, and x.c.ir -> MIR!
+    # 1. Custom C header -> JSON snapshot -> reload -> compile via Simulator, MIR fast-path, and paal.tools.c.ir -> MIR!
     custom_h = """
     #define MAGIC_ADD 7
     enum Mode { MODE_A = 1, MODE_B = 4 };
@@ -480,7 +480,7 @@ def test_llpy2_cimport_live_and_json_snapshot() -> None:
     pair_ptr = sim.alloc_struct('CPair', left=6, right=5)
     assert sim.call(use_c_pair, pair_ptr) == 72
 
-    # MIR fast-path AND x.c.ir -> MIR against reloaded JSON snapshot!
+    # MIR fast-path AND paal.tools.c.ir -> MIR against reloaded JSON snapshot!
     compiler = Llpy2Compiler()
     arch = host_target().arch.value
 

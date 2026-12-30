@@ -1,5 +1,5 @@
 """
-Mypy/PyCharm-friendly low-level type system for `x.llpy2` with direct zero-cost mapping to `x.c.types.CType`.
+Mypy/PyCharm-friendly low-level type system for `x.llpy2` with direct zero-cost mapping to `paal.tools.c.types.CType`.
 
 Design highlights:
 - Scalar types (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool_`, `void`, `usize`, `isize`, `c_char`) alias Python
@@ -14,29 +14,29 @@ Design highlights:
 """
 import typing as ta
 
+from paal.tools.c.types import C_BOOL
+from paal.tools.c.types import C_DOUBLE
+from paal.tools.c.types import C_FLOAT
+from paal.tools.c.types import C_INT
+from paal.tools.c.types import C_LONG
+from paal.tools.c.types import C_SCHAR
+from paal.tools.c.types import C_SHORT
+from paal.tools.c.types import C_UCHAR
+from paal.tools.c.types import C_UINT
+from paal.tools.c.types import C_ULONG
+from paal.tools.c.types import C_USHORT
+from paal.tools.c.types import C_VOID
+from paal.tools.c.types import ArrayType
+from paal.tools.c.types import CType
+from paal.tools.c.types import FieldDecl
+from paal.tools.c.types import FuncParamType
+from paal.tools.c.types import FuncType
+from paal.tools.c.types import PtrType
+from paal.tools.c.types import RecordRefType
+from paal.tools.c.types import RecordRegistry
+from paal.tools.c.types import make_atomic
 from paal.utils import dataclasses as dc
 
-from ..c.types import C_BOOL
-from ..c.types import C_DOUBLE
-from ..c.types import C_FLOAT
-from ..c.types import C_INT
-from ..c.types import C_LONG
-from ..c.types import C_SCHAR
-from ..c.types import C_SHORT
-from ..c.types import C_UCHAR
-from ..c.types import C_UINT
-from ..c.types import C_ULONG
-from ..c.types import C_USHORT
-from ..c.types import C_VOID
-from ..c.types import ArrayType
-from ..c.types import CType
-from ..c.types import FieldDecl
-from ..c.types import FuncParamType
-from ..c.types import FuncType
-from ..c.types import PtrType
-from ..c.types import RecordRefType
-from ..c.types import RecordRegistry
-from ..c.types import make_atomic
 from .errors import TypeAnnotationError
 
 
@@ -45,7 +45,7 @@ N = ta.TypeVar('N')
 
 
 ##
-# Runtime type descriptor objects (mapped 1-to-1 to `x.c.types.CType`).
+# Runtime type descriptor objects (mapped 1-to-1 to `paal.tools.c.types.CType`).
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -315,11 +315,11 @@ def get_struct_spec(obj: ta.Any) -> StructSpec | None:
 
 
 ##
-# Type bridge: `llpy2` type descriptor -> `x.c.types.CType` (+ `RecordRegistry`).
+# Type bridge: `llpy2` type descriptor -> `paal.tools.c.types.CType` (+ `RecordRegistry`).
 
 
 class LlTypeBridge:
-    """Converts `x.llpy2` type descriptors and `@struct` classes into canonical `x.c.types.CType`."""
+    """Converts `x.llpy2` type descriptors and `@struct` classes into canonical `paal.tools.c.types.CType`."""
 
     def __init__(self, records: RecordRegistry) -> None:
         super().__init__()

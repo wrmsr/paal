@@ -1,0 +1,284 @@
+"""Compile-time C11 integer constant expression evaluator over native `paal.tools.c.parsing.ast` nodes."""
+import typing as ta
+
+from ..errors import TypeCheckError
+from ..parsing import AlignofExpr
+from ..parsing import BinaryExpr
+from ..parsing import BuiltinOffsetofExpr
+from ..parsing import BuiltinTypesCompatExpr
+from ..parsing import CastExpr
+from ..parsing import CharLitExpr
+from ..parsing import CommaExpr
+from ..parsing import ExprNode
+from ..parsing import GenericExpr
+from ..parsing import IdentExpr
+from ..parsing import IntLitExpr
+from ..parsing import LabelAddrExpr
+from ..parsing import MemberExpr
+from ..parsing import SizeofExpr
+from ..parsing import StringLitExpr
+from ..parsing import TernaryExpr
+from ..parsing import TypeNameNode
+from ..parsing import UnaryExpr
+from ..types import ArrayType
+from ..types import CType
+from ..types import LayoutCalculator
+from ..types import PtrType
+from ..types import RecordRefType
+from ..types import as_int_type
+from ..types import strip_quals
+from ..types import types_compatible
+from .literals import parse_char_literal
+from .literals import parse_int_literal
+from .literals import parse_string_parts_typed
+from .scopes import ScopeStack
+from .scopes import SymKind
+
+
+##
+
+
+class ConstExprEvaluator:
+    """Evaluates C11 integer constant expressions (enum values, array lengths, case labels, static initializers)."""
+
+    def __init__(
+            self,
+            *,
+            layout: LayoutCalculator,
+            scopes: ScopeStack,
+            resolve_type_name: ta.Callable[[TypeNameNode], CType],
+            infer_expr_type: ta.Callable[[ExprNode], CType] | None = None,
+            select_generic: ta.Callable[[GenericExpr], ExprNode] | None = None,
+            resolve_label_addr: ta.Callable[[str], int] | None = None,
+    ) -> None:
+        super().__init__()
+
+        self._layout = layout
+        self._scopes = scopes
+        self._resolve_type_name = resolve_type_name
+        self._infer_expr_type = infer_expr_type
+        self._select_generic = select_generic
+        self._resolve_label_addr = resolve_label_addr
+
+    def set_infer_expr_type(self, fn: ta.Callable[[ExprNode], CType]) -> None:
+        self._infer_expr_type = fn
+
+    def set_select_generic(self, fn: ta.Callable[[GenericExpr], ExprNode]) -> None:
+        self._select_generic = fn
+
+    def set_resolve_label_addr(self, fn: ta.Callable[[str], int]) -> None:
+        self._resolve_label_addr = fn
+
+    def eval_int(self, node: ExprNode) -> int:
+        if isinstance(node, IntLitExpr):
+            val, _ = parse_int_literal(node.raw, self._layout.target)
+            return val
+
+        if isinstance(node, CharLitExpr):
+            return parse_char_literal(node.raw, char_signed=self._layout.target.char_signed)
+
+        if isinstance(node, LabelAddrExpr):
+            if self._resolve_label_addr is not None:
+                return self._resolve_label_addr(node.label)
+            raise TypeCheckError(
+                f'label address &&{node.label} outside a function',
+                location=node.span.to_location(),
+            )
+
+        if isinstance(node, IdentExpr):
+            sym = self._scopes.lookup_symbol(node.name)
+            if sym is not None and sym.kind is SymKind.ENUM_CONST and sym.enum_value is not None:
+                return sym.enum_value
+            raise TypeCheckError(
+                f'non-constant identifier in constant expression: {node.name!r}',
+                location=node.span.to_location(),
+            )
+
+        if isinstance(node, SizeofExpr):
+            return self._eval_sizeof(node)
+
+        if isinstance(node, AlignofExpr):
+            return self._eval_alignof(node)
+
+        if isinstance(node, BuiltinOffsetofExpr):
+            return self._eval_builtin_offsetof(node)
+
+        if isinstance(node, BuiltinTypesCompatExpr):
+            ta_ty = strip_quals(self._resolve_type_name(node.type_a))
+            tb_ty = strip_quals(self._resolve_type_name(node.type_b))
+            return 1 if types_compatible(ta_ty, tb_ty) else 0
+
+        if isinstance(node, GenericExpr):
+            if self._select_generic is None:
+                raise TypeCheckError('cannot evaluate _Generic in constant context', location=node.span.to_location())
+            return self.eval_int(self._select_generic(node))
+
+        if isinstance(node, UnaryExpr):
+            if node.op == '&':
+                off = self._eval_zero_member_offset(node.operand)
+                if off is not None:
+                    return off
+            val = self.eval_int(node.operand)
+            if node.op == '+':
+                return val
+            if node.op == '-':
+                return -val
+            if node.op == '~':
+                return ~val
+            if node.op == '!':
+                return 0 if val else 1
+            raise TypeCheckError(
+                f'unsupported unary operator in constant expression: {node.op!r}',
+                location=node.span.to_location(),
+            )
+
+        if isinstance(node, BinaryExpr):
+            op = node.op
+            lhs = self.eval_int(node.left)
+            if op == '&&':
+                return 1 if (lhs != 0 and self.eval_int(node.right) != 0) else 0
+            if op == '||':
+                return 1 if (lhs != 0 or self.eval_int(node.right) != 0) else 0
+            rhs = self.eval_int(node.right)
+            if op == '+':
+                return lhs + rhs
+            if op == '-':
+                return lhs - rhs
+            if op == '*':
+                return lhs * rhs
+            if op == '/':
+                if rhs == 0:
+                    raise TypeCheckError('division by zero in constant expression', location=node.span.to_location())
+                return int(lhs / rhs) if (lhs < 0) != (rhs < 0) and lhs % rhs != 0 else lhs // rhs
+            if op == '%':
+                if rhs == 0:
+                    raise TypeCheckError('modulo by zero in constant expression', location=node.span.to_location())
+                q = int(lhs / rhs) if (lhs < 0) != (rhs < 0) and lhs % rhs != 0 else lhs // rhs
+                return lhs - q * rhs
+            if op == '&':
+                return lhs & rhs
+            if op == '|':
+                return lhs | rhs
+            if op == '^':
+                return lhs ^ rhs
+            if op == '<<':
+                return lhs << rhs
+            if op == '>>':
+                return lhs >> rhs
+            if op == '==':
+                return 1 if lhs == rhs else 0
+            if op == '!=':
+                return 1 if lhs != rhs else 0
+            if op == '<':
+                return 1 if lhs < rhs else 0
+            if op == '<=':
+                return 1 if lhs <= rhs else 0
+            if op == '>':
+                return 1 if lhs > rhs else 0
+            if op == '>=':
+                return 1 if lhs >= rhs else 0
+            raise TypeCheckError(
+                f'unsupported binary operator in constant expression: {op!r}',
+                location=node.span.to_location(),
+            )
+
+        if isinstance(node, CommaExpr):
+            return self.eval_int(node.exprs[-1])
+
+        if isinstance(node, TernaryExpr):
+            cond = self.eval_int(node.cond)
+            if cond != 0:
+                return cond if node.if_true is None else self.eval_int(node.if_true)
+            return self.eval_int(node.if_false)
+
+        if isinstance(node, CastExpr):
+            if isinstance(node.expr, UnaryExpr) and node.expr.op == '&':
+                off = self._eval_zero_member_offset(node.expr.operand)
+                if off is not None:
+                    return off
+            val = self.eval_int(node.expr)
+            dst_ty = self._resolve_type_name(node.type_name)
+            it = as_int_type(dst_ty)
+            if it is not None:
+                if it.is_bool:
+                    return 1 if val != 0 else 0
+                bits = self._layout.int_size(it) * 8
+                mask = (1 << bits) - 1
+                raw = val & mask
+                if it.signed and raw >= (1 << (bits - 1)):
+                    return raw - (1 << bits)
+                return raw
+            return val
+
+        raise TypeCheckError(f'unsupported constant expression node: {type(node).__name__}')
+
+    def _eval_sizeof(self, node: SizeofExpr) -> int:
+        if isinstance(node.target, TypeNameNode):
+            return self._layout.size_of(self._resolve_type_name(node.target))
+        if isinstance(node.target, StringLitExpr):
+            raw, esz = parse_string_parts_typed(node.target.parts)
+            return len(raw) + esz
+        if self._infer_expr_type is not None:
+            return self._layout.size_of(self._infer_expr_type(node.target))
+        raise TypeCheckError('cannot evaluate sizeof(expr) in constant context', location=node.span.to_location())
+
+    def _eval_alignof(self, node: AlignofExpr) -> int:
+        if isinstance(node.target, TypeNameNode):
+            return self._layout.align_of(self._resolve_type_name(node.target))
+        if self._infer_expr_type is not None:
+            return self._layout.align_of(self._infer_expr_type(node.target))
+        raise TypeCheckError('cannot evaluate _Alignof(expr)', location=node.span.to_location())
+
+    def _eval_builtin_offsetof(self, node: BuiltinOffsetofExpr) -> int:
+        cur_ty: CType = self._resolve_type_name(node.type_name)
+        offset = 0
+        for step in node.path:
+            if isinstance(step, str):
+                if not isinstance(cur_ty, RecordRefType):
+                    raise TypeCheckError('offsetof field access on non-record type', location=node.span.to_location())
+                fl = self._layout.record_layout(cur_ty.record_id).by_name.get(step)
+                if fl is None:
+                    raise TypeCheckError(f'offsetof unknown field {step!r}', location=node.span.to_location())
+                offset += fl.offset
+                cur_ty = fl.ty
+            else:
+                if not isinstance(cur_ty, ArrayType):
+                    raise TypeCheckError('offsetof index on non-array type', location=node.span.to_location())
+                idx = self.eval_int(step)
+                offset += idx * self._layout.size_of(cur_ty.elem)
+                cur_ty = cur_ty.elem
+        return offset
+
+    def _eval_zero_member_offset(self, node: ExprNode) -> int | None:
+        if isinstance(node, MemberExpr):
+            if node.via_ptr:
+                if isinstance(node.base, CastExpr):
+                    ptr_ty = self._resolve_type_name(node.base.type_name)
+                    if isinstance(ptr_ty, PtrType) and isinstance(ptr_ty.pointee, RecordRefType):
+                        fl = self._layout.record_layout(ptr_ty.pointee.record_id).by_name.get(node.member)
+                        if fl is not None:
+                            return fl.offset
+            else:
+                base_off = self._eval_zero_member_offset(node.base)
+                if base_off is not None:
+                    if isinstance(node.base, MemberExpr):
+                        # Resolve chained `((T *)0)->a.b`.
+                        inner_ty = self._zero_member_type(node.base)
+                        if isinstance(inner_ty, RecordRefType):
+                            fl = self._layout.record_layout(inner_ty.record_id).by_name.get(node.member)
+                            if fl is not None:
+                                return base_off + fl.offset
+        return None
+
+    def _zero_member_type(self, node: ExprNode) -> CType | None:
+        if isinstance(node, MemberExpr):
+            if node.via_ptr and isinstance(node.base, CastExpr):
+                ptr_ty = self._resolve_type_name(node.base.type_name)
+                if isinstance(ptr_ty, PtrType) and isinstance(ptr_ty.pointee, RecordRefType):
+                    fl = self._layout.record_layout(ptr_ty.pointee.record_id).by_name.get(node.member)
+                    return fl.ty if fl is not None else None
+            base_ty = self._zero_member_type(node.base)
+            if isinstance(base_ty, RecordRefType):
+                fl = self._layout.record_layout(base_ty.record_id).by_name.get(node.member)
+                return fl.ty if fl is not None else None
+        return None

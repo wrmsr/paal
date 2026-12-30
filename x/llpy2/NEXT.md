@@ -10,9 +10,9 @@
   `mir_fast`, `sim`, `driver`) is 100% CPython-agnostic; `x/llpy2/cpy` (`PyObj`, `PyRef`, `@pyfunc`, `@pyclass`,
   `@pymethod`, `@pyprop`, `PyExtensionGlueBuilder`, `PyExtensionCompiler`) sits cleanly on top.
 - **Four working execution / compilation paths from the exact same typed Python AST:**
-  1. **AOT Native ELF64 / Mach-O** (`Llpy2Lowerer` -> `x.c.ir` -> `QbeCodeGenerator` -> `ElfLinker` / `MachoLinker`).
+  1. **AOT Native ELF64 / Mach-O** (`Llpy2Lowerer` -> `paal.tools.c.ir` -> `QbeCodeGenerator` -> `ElfLinker` / `MachoLinker`).
   2. **Shared IR -> `paal.mir`** (`IrToMirEmitter`, standalone `CodeMemory` stub and `emit_inline`).
-  3. **Direct AST -> `paal.mir` fast-path** (`Llpy2MirFastLowerer`: ~303 us/fn vs ~1095 us/fn via `x.c.ir`, ~3.6x
+  3. **Direct AST -> `paal.mir` fast-path** (`Llpy2MirFastLowerer`: ~303 us/fn vs ~1095 us/fn via `paal.tools.c.ir`, ~3.6x
      faster, with AST caching and `likely()`/`unlikely()` -> `cold=True` block placement).
   4. **Pure-Python ABI Simulator / Mini-Miri** (`Llpy2Simulator`: `bytearray` + `LayoutCalculator` bit-exact C ABI,
      NULL/OOB/use-after-scope traps, thread-safe atomics & TLS, pluggable `externs={...}`).
@@ -39,9 +39,9 @@ Goal: Make `x.llpy2` capable of superseding `paal/llpy` cleanly with zero startu
 - **Side-by-side port & benchmark:** Port 2–3 hot `paal/llpy` helpers (e.g., `PyList` fast path, `PyDict` lookup,
   comparison helpers) to `x.llpy2` and diff the emitted QBE/machine code + JIT compile latency against `paal/llpy`.
 
-### 2. Shared-Library TLS for `dlopen()`-ed `.so` / `.dylib` Extensions (`x/c` + `paal.qbe`)
+### 2. Shared-Library TLS for `dlopen()`-ed `.so` / `.dylib` Extensions (`paal/tools/c` + `paal.qbe`)
 Goal: Fix the real TLS gap uncovered when porting `reclaim.hh`'s `thread_local ThreadCodeState *tls_tcs` into a `.so`.
-- Today `x/c` emits ELF Local-Exec TLS (`%fs:tpoff`), which works in main executables and `Llpy2Simulator`, but
+- Today `paal/tools/c` emits ELF Local-Exec TLS (`%fs:tpoff`), which works in main executables and `Llpy2Simulator`, but
   multi-threaded `dlopen()`-ed `.so` shared libraries collide with pthread TCBs.
 - Implement **Initial-Exec TLS** (matching `_rt`'s `RT_TLS_FAST` / `tls_model("initial-exec")`):
   - `amd64-linux`: `R_X86_64_GOTTPOFF` GOT entry + `PT_TLS` + `DT_FLAGS = DF_STATIC_TLS` + `R_X86_64_TPOFF64`.
@@ -63,7 +63,7 @@ RTTI, and zero `libstdc++`/`libc++` dependency.
 Goal: Make `<Python.h>` + `<internal/pycore_*.h>` introspection completely invisible to user-process startup.
 - Add a clean CLI (`python -m x.llpy2.cimport`) that takes a `PlatformBundle` (host or cross-target) and a header
   manifest and emits BOTH:
-  - A compact `.abi.json` snapshot (reloads in a few ms with zero C preprocessing / `x.c.parsing` imports — safe for
+  - A compact `.abi.json` snapshot (reloads in a few ms with zero C preprocessing / `paal.tools.c.parsing` imports — safe for
     `lite` user-process mode).
   - A matching `.pyi` stub module checked into or generated for mypy/PyCharm autocomplete on `PyObject`,
     `_PyThreadStateImpl`, `PyDictKeysObject`, `_qsbr_thread_state`, etc.
@@ -101,8 +101,8 @@ with `ElfLinker`/`MachoLinker` + zero host C++ compiler!):
 - **Wave 3 (core runtime):**
   - `codestate.cc`, `plans.cc`, `calls.cc`, `hir_frames.cc`, `eval.cc`, `deopt_vm.cc`, `rt.cc`.
 
-### 7. Shared IR Promotion & Optimization Passes (`x/c/ir` -> Shared IR)
-- Once both `x/c` and `x/llpy2` stabilize, consider lifting `x.c.types` + `x.c.ir` into a shared package (`x/ir` or
+### 7. Shared IR Promotion & Optimization Passes (`paal/tools/c/ir` -> Shared IR)
+- Once both `paal/tools/c` and `x/llpy2` stabilize, consider lifting `paal.tools.c.types` + `paal.tools.c.ir` into a shared package (`x/ir` or
   `paal/cir`) while preserving strict `paal/{qbe,asm}/lite` separation.
 - **High-leverage IR passes for `llpy2`:**
   - **`mem2reg` (SSA promotion):** Promote non-address-taken stack `Alloca`s to SSA `Phi`s before QBE — improves both
@@ -113,7 +113,7 @@ with `ElfLinker`/`MachoLinker` + zero host C++ compiler!):
     tail-call lowering for interpreter/deopt dispatch loops (`deopt_vm.cc`).
 
 ### 8. Debugging & Verification Tooling (DWARF + Simulator Power-Ups)
-- **Source-level DWARF for `.py` files:** Thread Python AST `(filename, lineno, col_offset)` into `x.c.ir.DbgLoc` ->
+- **Source-level DWARF for `.py` files:** Thread Python AST `(filename, lineno, col_offset)` into `paal.tools.c.ir.DbgLoc` ->
   `paal.qbe` -> `paal.asm` DWARF line tables so `gdb`, `lldb`, and `perf` resolve stack frames directly to `llpy2` `.py`
   lines!
 - **Pure-Python Miri power-ups in [sim.py](file:///work/git/x/llpy2/sim.py):**
@@ -141,7 +141,7 @@ A single typed-Python implementation of a core runtime primitive (e.g., `dict_lo
 `deopt_materialize`) becomes the **single source of truth** compiled into:
 1. Inline MIR inside JITted hot traces (`mir_fast`),
 2. Out-of-line preserve-CC native stubs in `CodeMemory` / Vault,
-3. Exported C/Python symbols in `_rt.so` (`x.c.ir` -> AOT), and
+3. Exported C/Python symbols in `_rt.so` (`paal.tools.c.ir` -> AOT), and
 4. Memory-safe pure-Python simulation (`Llpy2Simulator`) for unit testing & concurrency fuzzing.
 
 ### 11. Zero-Cost Safety Checks & Sanitizer Modes (`--safety=debug|release`)
@@ -153,7 +153,7 @@ Compile-time safety mode in `Llpy2Lowerer` emitting:
 
 ### 12. Self-Accelerating `paal` Compiler / Toolchain Hotspots
 Use `x/llpy2` + `x/llpy2/cpy` to compile hot pure-Python subsystems of `paal` itself (e.g., `paal.qbe` register
-allocator / instruction selection, `paal.asm` encoder, `x.c` lexer/preprocessor, or `ElfLinker` relocation loops) into
+allocator / instruction selection, `paal.asm` encoder, `paal.tools.c` lexer/preprocessor, or `ElfLinker` relocation loops) into
 native free-threaded `.so` extensions — staying 100% pure typed Python in the repo with zero external C/C++ build
 toolchain!
 

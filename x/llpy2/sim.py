@@ -2,7 +2,7 @@
 Runtime dual-mode execution & pure-Python ABI simulator (`Llpy2Simulator`) for `x.llpy2`!
 
 Executes `@ll.fn` / `@ll.struct` code directly in Python WITHOUT compiling to machine code — backed by real
-`bytearray` memory regions laid out with the exact target `x.c.types.LayoutCalculator` ABI:
+`bytearray` memory regions laid out with the exact target `paal.tools.c.types.LayoutCalculator` ABI:
 - Bit-for-bit C ABI struct/union/array layout (`sizeof`, `alignof`, `offsetof`, pointer arithmetic, type-punning casts)
 - Exact fixed-width signed/unsigned integer wrapping & C truncation-toward-zero division
 - Full `addr_of(...)` on stack locals, struct fields, array elements, `global_var`, and `thread_local`
@@ -20,36 +20,36 @@ import threading
 import types
 import typing as ta
 
+from paal.tools.c.targets import TargetSpec
+from paal.tools.c.targets import host_target
+from paal.tools.c.types import C_BOOL
+from paal.tools.c.types import C_DOUBLE
+from paal.tools.c.types import C_FLOAT
+from paal.tools.c.types import C_LONG
+from paal.tools.c.types import C_SCHAR
+from paal.tools.c.types import C_ULONG
+from paal.tools.c.types import C_VOID
+from paal.tools.c.types import C_VOID_PTR
+from paal.tools.c.types import ArrayType
+from paal.tools.c.types import CType
+from paal.tools.c.types import FloatKind
+from paal.tools.c.types import FloatType
+from paal.tools.c.types import FuncParamType
+from paal.tools.c.types import FuncType
+from paal.tools.c.types import IntType
+from paal.tools.c.types import LayoutCalculator
+from paal.tools.c.types import PtrType
+from paal.tools.c.types import RecordRefType
+from paal.tools.c.types import RecordRegistry
+from paal.tools.c.types import VoidType
+from paal.tools.c.types import as_int_type
+from paal.tools.c.types import decay_type
+from paal.tools.c.types import is_float_type
+from paal.tools.c.types import is_integer_type
+from paal.tools.c.types import strip_atomic
 from paal.utils import check
 from paal.utils import dataclasses as dc
 
-from ..c.targets import TargetSpec
-from ..c.targets import host_target
-from ..c.types import C_BOOL
-from ..c.types import C_DOUBLE
-from ..c.types import C_FLOAT
-from ..c.types import C_LONG
-from ..c.types import C_SCHAR
-from ..c.types import C_ULONG
-from ..c.types import C_VOID
-from ..c.types import C_VOID_PTR
-from ..c.types import ArrayType
-from ..c.types import CType
-from ..c.types import FloatKind
-from ..c.types import FloatType
-from ..c.types import FuncParamType
-from ..c.types import FuncType
-from ..c.types import IntType
-from ..c.types import LayoutCalculator
-from ..c.types import PtrType
-from ..c.types import RecordRefType
-from ..c.types import RecordRegistry
-from ..c.types import VoidType
-from ..c.types import as_int_type
-from ..c.types import decay_type
-from ..c.types import is_float_type
-from ..c.types import is_integer_type
-from ..c.types import strip_atomic
 from .cimport import CHeaderModule
 from .decls import GlobalVar
 from .decls import get_fn_meta

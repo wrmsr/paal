@@ -1,6 +1,6 @@
 """
-CPython 3.15 / 3.15t C-extension glue emitted **directly** into `x.c.ir` (zero C source codegen!), strictly layered
-on top of core `x.llpy2`.
+CPython 3.15 / 3.15t C-extension glue emitted **directly** into `paal.tools.c.ir` (zero C source codegen!), strictly
+layered on top of core `x.llpy2`.
 
 Supports:
 - `@cpy.pyfunc` -> `METH_FASTCALL` arity/type-checked boxing/unboxing wrappers + module `PyMethodDef[]`
@@ -12,50 +12,50 @@ Supports:
 import sysconfig
 import typing as ta
 
+from paal.tools.c.configs import CrtMode
+from paal.tools.c.configs import LinkConfig
+from paal.tools.c.configs import OptimizeConfig
+from paal.tools.c.configs import OutputKind
+from paal.tools.c.configs import PlatformBundle
+from paal.tools.c.frontend.builder import FunctionIrBuilder
+from paal.tools.c.ir import IR_F32
+from paal.tools.c.ir import IR_F64
+from paal.tools.c.ir import IR_I32
+from paal.tools.c.ir import IR_I64
+from paal.tools.c.ir import IR_PTR
+from paal.tools.c.ir import IR_U64
+from paal.tools.c.ir import IR_VOID
+from paal.tools.c.ir import Branch
+from paal.tools.c.ir import Call
+from paal.tools.c.ir import CallArg
+from paal.tools.c.ir import Cast
+from paal.tools.c.ir import CmpOp
+from paal.tools.c.ir import CmpPred
+from paal.tools.c.ir import DataBytes
+from paal.tools.c.ir import DataInt
+from paal.tools.c.ir import DataItem
+from paal.tools.c.ir import DataSymRef
+from paal.tools.c.ir import DataZero
+from paal.tools.c.ir import IntConst
+from paal.tools.c.ir import IrFunction
+from paal.tools.c.ir import IrGlobal
+from paal.tools.c.ir import IrModule
+from paal.tools.c.ir import IrParam
+from paal.tools.c.ir import IrValue
+from paal.tools.c.ir import Linkage
+from paal.tools.c.ir import Load
+from paal.tools.c.ir import PtrAdd
+from paal.tools.c.ir import Reg
+from paal.tools.c.ir import Return
+from paal.tools.c.ir import ScalarKind
+from paal.tools.c.ir import ScalarType
+from paal.tools.c.ir import SymAddr
+from paal.tools.c.link import LinkInput
+from paal.tools.c.link import LinkOutput
+from paal.tools.c.probe import HostToolchainProber
 from paal.utils import check
 from paal.utils import dataclasses as dc
 
-from ...c.configs import CrtMode
-from ...c.configs import LinkConfig
-from ...c.configs import OptimizeConfig
-from ...c.configs import OutputKind
-from ...c.configs import PlatformBundle
-from ...c.frontend.builder import FunctionIrBuilder
-from ...c.ir import IR_F32
-from ...c.ir import IR_F64
-from ...c.ir import IR_I32
-from ...c.ir import IR_I64
-from ...c.ir import IR_PTR
-from ...c.ir import IR_U64
-from ...c.ir import IR_VOID
-from ...c.ir import Branch
-from ...c.ir import Call
-from ...c.ir import CallArg
-from ...c.ir import Cast
-from ...c.ir import CmpOp
-from ...c.ir import CmpPred
-from ...c.ir import DataBytes
-from ...c.ir import DataInt
-from ...c.ir import DataItem
-from ...c.ir import DataSymRef
-from ...c.ir import DataZero
-from ...c.ir import IntConst
-from ...c.ir import IrFunction
-from ...c.ir import IrGlobal
-from ...c.ir import IrModule
-from ...c.ir import IrParam
-from ...c.ir import IrValue
-from ...c.ir import Linkage
-from ...c.ir import Load
-from ...c.ir import PtrAdd
-from ...c.ir import Reg
-from ...c.ir import Return
-from ...c.ir import ScalarKind
-from ...c.ir import ScalarType
-from ...c.ir import SymAddr
-from ...c.link import LinkInput
-from ...c.link import LinkOutput
-from ...c.probe import HostToolchainProber
 from ..cimport import CHeaderImporter
 from ..cimport import CHeaderModule
 from ..decls import ExternFn
@@ -162,7 +162,7 @@ class _PyCallableSpec:
 
 
 class _StructImage:
-    """Sparse static-struct byte/reloc builder producing flat `x.c.ir.DataItem` sequences."""
+    """Sparse static-struct byte/reloc builder producing flat `paal.tools.c.ir.DataItem` sequences."""
 
     def __init__(self, size: int) -> None:
         self._size = size
@@ -539,7 +539,7 @@ class PyExtensionGlueBuilder:
             intern_str: ta.Callable[[str], str],
             externs: set[str],
     ) -> IrFunction:
-        """Emit `PyObject *tp_new(PyTypeObject *tp, PyObject *args, PyObject *kwds)` directly in `x.c.ir`."""
+        """Emit `PyObject *tp_new(PyTypeObject *tp, PyObject *args, PyObject *kwds)` directly in `paal.tools.c.ir`."""
 
         externs.update(('PyTuple_Size', 'PyTuple_GetItem', 'PyType_GenericAlloc', 'PyErr_Occurred', 'Py_DecRef'))
         fb = FunctionIrBuilder(
@@ -690,7 +690,7 @@ class PyExtensionGlueBuilder:
             ret_is_bool: bool,
             externs: set[str],
     ) -> IrFunction:
-        """Emit `PyObject *getter(PyObject *obj, void *closure)` directly in `x.c.ir`."""
+        """Emit `PyObject *getter(PyObject *obj, void *closure)` directly in `paal.tools.c.ir`."""
 
         fb = FunctionIrBuilder(
             name=wrapper_name,

@@ -2,9 +2,8 @@
 import types
 import typing as ta
 
+from paal.tools.c.ir import MemoryOrder
 from paal.utils import dataclasses as dc
-
-from ..c.ir import MemoryOrder
 
 
 F = ta.TypeVar('F', bound=ta.Callable[..., ta.Any])
@@ -12,7 +11,7 @@ T = ta.TypeVar('T')
 
 
 ##
-# Memory ordering constants (1-to-1 with `x.c.ir.MemoryOrder`).
+# Memory ordering constants (1-to-1 with `paal.tools.c.ir.MemoryOrder`).
 
 
 relaxed: ta.Final[MemoryOrder] = MemoryOrder.RELAXED
@@ -52,7 +51,7 @@ def fn(
         destructor_priority: int | None = None,
         name: str | None = None,
 ) -> ta.Any:
-    """Mark a typed Python function for direct AST -> `x.c.ir` compilation."""
+    """Mark a typed Python function for direct AST -> `paal.tools.c.ir` compilation."""
 
     def _wrap(f: F) -> F:
         if not isinstance(f, types.FunctionType):

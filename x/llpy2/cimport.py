@@ -1,5 +1,5 @@
 """
-Pure-Python C header introspector for `x.llpy2`, built directly on `x.c.{preprocess,parsing,frontend,types}`.
+Pure-Python C header introspector for `x.llpy2`, built directly on `paal.tools.c.{preprocess,parsing,frontend,types}`.
 
 Parses real C headers (including `<Python.h>`, `<internal/pycore_*.h>`, `<stdint.h>`, or custom `.h` files) for any
 `TargetSpec` — extracting exact target-accurate `sizeof`/`alignof`/`offsetof`, struct/union layouts, `enum` values,
@@ -8,40 +8,40 @@ integer `#define` macro constants, and `extern` C function signatures — plus g
 import json
 import typing as ta
 
+from paal.tools.c.configs import PreprocessConfig
+from paal.tools.c.frontend.constexpr import ConstExprEvaluator
+from paal.tools.c.frontend.scopes import ScopeStack
+from paal.tools.c.frontend.scopes import SymKind
+from paal.tools.c.frontend.typeresolve import TypeResolver
+from paal.tools.c.parsing import DeclGroup
+from paal.tools.c.parsing import FuncDefNode
+from paal.tools.c.parsing import NativeCParser
+from paal.tools.c.parsing import declarator_name
+from paal.tools.c.preprocess import NativePreprocessor
+from paal.tools.c.targets import TargetSpec
+from paal.tools.c.targets import host_target
+from paal.tools.c.targets import parse_target
+from paal.tools.c.types import ArrayType
+from paal.tools.c.types import CType
+from paal.tools.c.types import EnumType
+from paal.tools.c.types import FieldDecl
+from paal.tools.c.types import FloatKind
+from paal.tools.c.types import FloatType
+from paal.tools.c.types import FuncParamType
+from paal.tools.c.types import FuncType
+from paal.tools.c.types import IntRank
+from paal.tools.c.types import IntType
+from paal.tools.c.types import LayoutCalculator
+from paal.tools.c.types import PtrType
+from paal.tools.c.types import RecordLayout
+from paal.tools.c.types import RecordRefType
+from paal.tools.c.types import RecordRegistry
+from paal.tools.c.types import VoidType
+from paal.tools.c.types import strip_atomic
+from paal.tools.c.vfs import HostFs
+from paal.tools.c.vfs import VirtualFs
 from paal.utils import dataclasses as dc
 
-from ..c.configs import PreprocessConfig
-from ..c.frontend.constexpr import ConstExprEvaluator
-from ..c.frontend.scopes import ScopeStack
-from ..c.frontend.scopes import SymKind
-from ..c.frontend.typeresolve import TypeResolver
-from ..c.parsing import DeclGroup
-from ..c.parsing import FuncDefNode
-from ..c.parsing import NativeCParser
-from ..c.parsing import declarator_name
-from ..c.preprocess import NativePreprocessor
-from ..c.targets import TargetSpec
-from ..c.targets import host_target
-from ..c.targets import parse_target
-from ..c.types import ArrayType
-from ..c.types import CType
-from ..c.types import EnumType
-from ..c.types import FieldDecl
-from ..c.types import FloatKind
-from ..c.types import FloatType
-from ..c.types import FuncParamType
-from ..c.types import FuncType
-from ..c.types import IntRank
-from ..c.types import IntType
-from ..c.types import LayoutCalculator
-from ..c.types import PtrType
-from ..c.types import RecordLayout
-from ..c.types import RecordRefType
-from ..c.types import RecordRegistry
-from ..c.types import VoidType
-from ..c.types import strip_atomic
-from ..c.vfs import HostFs
-from ..c.vfs import VirtualFs
 from .errors import CImportError
 
 
@@ -469,7 +469,7 @@ def _ctype_to_pyi_inner(ty: CType, layout: LayoutCalculator, known_structs: set[
 
 
 class CHeaderImporter:
-    """Introspects C headers into a `CHeaderModule` using `x.c`'s pure-Python frontend."""
+    """Introspects C headers into a `CHeaderModule` using `paal.tools.c`'s pure-Python frontend."""
 
     def __init__(
             self,

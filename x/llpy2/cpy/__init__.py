@@ -2,7 +2,8 @@
 CPython C-API layer (`x.llpy2.cpy`) built strictly ON TOP of core `x.llpy2`.
 
 Zero CPython knowledge leaks into core `x.llpy2`: this subpackage composes `Llpy2Compiler`, `CHeaderImporter` /
-`CHeaderModule` snapshots, and `x.c.ir` to emit native free-threaded CPython 3.15t `.so` extensions directly in IR.
+`CHeaderModule` snapshots, and `paal.tools.c.ir` to emit native free-threaded CPython 3.15t `.so` extensions directly
+in IR.
 """
 from .glue import CPYTHON_GLUE_FUNCTIONS
 from .glue import CPYTHON_GLUE_MACROS

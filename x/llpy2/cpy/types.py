@@ -5,9 +5,9 @@ strictly layered on top of core `x.llpy2`.
 import types
 import typing as ta
 
+from paal.tools.c.types import C_VOID_PTR
 from paal.utils import dataclasses as dc
 
-from ...c.types import C_VOID_PTR
 from ..decls import cast
 from ..decls import extern_fn
 from ..decls import extern_var

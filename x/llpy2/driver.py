@@ -1,7 +1,7 @@
 """
 DI-ready core compiler driver for `x.llpy2` (strictly CPython-agnostic!) wiring:
-  Python AST -> `x.c.ir.IrModule` -> `x.c.ir.passes` ->
-    (A) `x.c.backend.QbeCodeGenerator` -> `x.c.link.{ElfLinker, MachoLinker}` (.o / .so / .dylib / exe)
+  Python AST -> `paal.tools.c.ir.IrModule` -> `paal.tools.c.ir.passes` ->
+    (A) `paal.tools.c.backend.QbeCodeGenerator` -> `paal.tools.c.link.{ElfLinker, MachoLinker}` (.o/.so/.dylib/exe)
     (B) `x.llpy2.mir_backend.IrToMirEmitter` -> `paal.mir.Function` / `CodeMemory`
 """
 import typing as ta
@@ -10,33 +10,33 @@ from paal.asm.objfmts.elf.writing import ElfWriter
 from paal.asm.objfmts.macho.writing import MachoWriter
 from paal.mir.backend import assemble as mir_assemble
 from paal.mir.nodes import Function as MirFunction
+from paal.tools.c.backend import CodeGenerator
+from paal.tools.c.backend import CompiledUnit
+from paal.tools.c.backend import QbeCodeGenerator
+from paal.tools.c.configs import LinkConfig
+from paal.tools.c.configs import OptimizeConfig
+from paal.tools.c.configs import PlatformBundle
+from paal.tools.c.ir import IrModule
+from paal.tools.c.ir import IrVerifier
+from paal.tools.c.ir.passes import ConstantFoldingPass
+from paal.tools.c.ir.passes import DeadCodeElimPass
+from paal.tools.c.ir.passes import DeadGlobalStripPass
+from paal.tools.c.ir.passes import InlinePass
+from paal.tools.c.ir.passes import IrPass
+from paal.tools.c.ir.passes import PassManager
+from paal.tools.c.ir.passes import SimplifyCfgPass
+from paal.tools.c.link import ElfLinker
+from paal.tools.c.link import LinkInput
+from paal.tools.c.link import LinkOutput
+from paal.tools.c.link import MachoLinker
+from paal.tools.c.link import ObjectLinker
+from paal.tools.c.targets import ObjFormat
+from paal.tools.c.targets import TargetSpec
+from paal.tools.c.targets import host_target
+from paal.tools.c.vfs import HostFs
+from paal.tools.c.vfs import VirtualFs
 from paal.utils import dataclasses as dc
 
-from ..c.backend import CodeGenerator
-from ..c.backend import CompiledUnit
-from ..c.backend import QbeCodeGenerator
-from ..c.configs import LinkConfig
-from ..c.configs import OptimizeConfig
-from ..c.configs import PlatformBundle
-from ..c.ir import IrModule
-from ..c.ir import IrVerifier
-from ..c.ir.passes import ConstantFoldingPass
-from ..c.ir.passes import DeadCodeElimPass
-from ..c.ir.passes import DeadGlobalStripPass
-from ..c.ir.passes import InlinePass
-from ..c.ir.passes import IrPass
-from ..c.ir.passes import PassManager
-from ..c.ir.passes import SimplifyCfgPass
-from ..c.link import ElfLinker
-from ..c.link import LinkInput
-from ..c.link import LinkOutput
-from ..c.link import MachoLinker
-from ..c.link import ObjectLinker
-from ..c.targets import ObjFormat
-from ..c.targets import TargetSpec
-from ..c.targets import host_target
-from ..c.vfs import HostFs
-from ..c.vfs import VirtualFs
 from .cimport import CHeaderModule
 from .decls import ExternFn
 from .decls import GlobalVar
@@ -57,7 +57,7 @@ class Llpy2CompileResult:
 
 
 class Llpy2Compiler:
-    """Unified DI-ready core driver compiling `x.llpy2` modules to `x.c.ir`, native objects/exes/libs, or `paal.mir`."""
+    """Unified DI-ready driver compiling `x.llpy2` modules to `paal.tools.c.ir`, native binaries, or `paal.mir`."""
 
     def __init__(
             self,
@@ -214,7 +214,7 @@ class Llpy2Compiler:
             syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
             target: TargetSpec | None = None,
     ) -> MirFunction:
-        """Direct AST -> `paal.mir.Function` fast-path (skips `x.c.ir` construction + passes)."""
+        """Direct AST -> `paal.mir.Function` fast-path (skips `paal.tools.c.ir` construction + passes)."""
 
         lowerer = Llpy2MirFastLowerer(
             target=target,
@@ -257,7 +257,7 @@ class Llpy2Compiler:
             syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
             target: TargetSpec | None = None,
     ) -> MirFunction:
-        """Lower a `@ll.fn` through `x.c.ir` and emit a `paal.mir.Function` for JIT/CodeMemory execution."""
+        """Lower a `@ll.fn` through `paal.tools.c.ir` and emit a `paal.mir.Function` for JIT/CodeMemory execution."""
 
         eff_target = target if target is not None else host_target()
         meta = get_fn_meta(fn_obj)

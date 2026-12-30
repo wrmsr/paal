@@ -13,11 +13,11 @@ class TypeAnnotationError(Llpy2Error):
 
 
 class LowerError(Llpy2Error):
-    """Error lowering typed Python AST into `x.c.ir`."""
+    """Error lowering typed Python AST into `paal.tools.c.ir`."""
 
 
 class CImportError(Llpy2Error):
-    """Error introspecting C headers via `x.c`."""
+    """Error introspecting C headers via `paal.tools.c`."""
 
 
 class GlueError(Llpy2Error):

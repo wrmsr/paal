@@ -1,8 +1,8 @@
 """
-Direct typed-Python AST -> `x.c.ir.IrModule` lowerer for `x.llpy2` (zero C text generation!).
+Direct typed-Python AST -> `paal.tools.c.ir.IrModule` lowerer for `x.llpy2` (zero C text generation!).
 
-Reuses `x.c.types` (`RecordRegistry`, `LayoutCalculator`), `x.c.frontend` (`TypeConverter`, `FunctionIrBuilder`),
-and `x.c.ir` directly, supporting:
+Reuses `paal.tools.c.types` (`RecordRegistry`, `LayoutCalculator`), `paal.tools.c.frontend` (`TypeConverter`,
+`FunctionIrBuilder`), and `paal.tools.c.ir` directly, supporting:
 - `@ll.fn` / `@ll.pyfunc` functions with optional compile-time `spec={...}` partial evaluation & dead-arm pruning
 - `@ll.struct` value structs, nested structs, arrays, `Ptr[T]` / `Ref[T]` auto-deref & indexing, and `@ll.method`s
 - `with Guard(...) as g:` zero-overhead RAII scope guards (`__enter__`/`__exit__` on fallthrough, return, break,
@@ -20,82 +20,82 @@ import textwrap
 import types
 import typing as ta
 
+from paal.tools.c.frontend.builder import FunctionIrBuilder
+from paal.tools.c.frontend.typeconv import TypeConverter
+from paal.tools.c.ir import IR_F64
+from paal.tools.c.ir import IR_I32
+from paal.tools.c.ir import IR_I64
+from paal.tools.c.ir import IR_PTR
+from paal.tools.c.ir import AggType
+from paal.tools.c.ir import AtomicCas
+from paal.tools.c.ir import AtomicFence
+from paal.tools.c.ir import AtomicLoad
+from paal.tools.c.ir import AtomicRmw
+from paal.tools.c.ir import AtomicRmwKind
+from paal.tools.c.ir import AtomicStore
+from paal.tools.c.ir import BinOp
+from paal.tools.c.ir import BinOpKind
+from paal.tools.c.ir import Blit
+from paal.tools.c.ir import Branch
+from paal.tools.c.ir import Call
+from paal.tools.c.ir import CallArg
+from paal.tools.c.ir import Cast
+from paal.tools.c.ir import CmpOp
+from paal.tools.c.ir import CmpPred
+from paal.tools.c.ir import DataBytes
+from paal.tools.c.ir import DataFloat
+from paal.tools.c.ir import DataInt
+from paal.tools.c.ir import DataItem
+from paal.tools.c.ir import DataZero
+from paal.tools.c.ir import FloatConst
+from paal.tools.c.ir import IntConst
+from paal.tools.c.ir import IrFunction
+from paal.tools.c.ir import IrGlobal
+from paal.tools.c.ir import IrModule
+from paal.tools.c.ir import IrParam
+from paal.tools.c.ir import IrValue
+from paal.tools.c.ir import Jump
+from paal.tools.c.ir import Linkage
+from paal.tools.c.ir import Load
+from paal.tools.c.ir import MemoryOrder
+from paal.tools.c.ir import PtrAdd
+from paal.tools.c.ir import Reg
+from paal.tools.c.ir import Return
+from paal.tools.c.ir import ScalarType
+from paal.tools.c.ir import Store
+from paal.tools.c.ir import Switch
+from paal.tools.c.ir import SymAddr
+from paal.tools.c.ir import UnaryOp
+from paal.tools.c.ir import UnaryOpKind
+from paal.tools.c.ir import ZeroMem
+from paal.tools.c.targets import TargetSpec
+from paal.tools.c.targets import host_target
+from paal.tools.c.types import C_BOOL
+from paal.tools.c.types import C_DOUBLE
+from paal.tools.c.types import C_FLOAT
+from paal.tools.c.types import C_LONG
+from paal.tools.c.types import C_SCHAR
+from paal.tools.c.types import C_ULONG
+from paal.tools.c.types import C_VOID
+from paal.tools.c.types import C_VOID_PTR
+from paal.tools.c.types import ArrayType
+from paal.tools.c.types import CType
+from paal.tools.c.types import FloatType
+from paal.tools.c.types import FuncParamType
+from paal.tools.c.types import FuncType
+from paal.tools.c.types import LayoutCalculator
+from paal.tools.c.types import PtrType
+from paal.tools.c.types import RecordRefType
+from paal.tools.c.types import RecordRegistry
+from paal.tools.c.types import VoidType
+from paal.tools.c.types import as_int_type
+from paal.tools.c.types import decay_type
+from paal.tools.c.types import is_float_type
+from paal.tools.c.types import is_integer_type
+from paal.tools.c.types import strip_atomic
 from paal.utils import check
 from paal.utils import dataclasses as dc
 
-from ..c.frontend.builder import FunctionIrBuilder
-from ..c.frontend.typeconv import TypeConverter
-from ..c.ir import IR_F64
-from ..c.ir import IR_I32
-from ..c.ir import IR_I64
-from ..c.ir import IR_PTR
-from ..c.ir import AggType
-from ..c.ir import AtomicCas
-from ..c.ir import AtomicFence
-from ..c.ir import AtomicLoad
-from ..c.ir import AtomicRmw
-from ..c.ir import AtomicRmwKind
-from ..c.ir import AtomicStore
-from ..c.ir import BinOp
-from ..c.ir import BinOpKind
-from ..c.ir import Blit
-from ..c.ir import Branch
-from ..c.ir import Call
-from ..c.ir import CallArg
-from ..c.ir import Cast
-from ..c.ir import CmpOp
-from ..c.ir import CmpPred
-from ..c.ir import DataBytes
-from ..c.ir import DataFloat
-from ..c.ir import DataInt
-from ..c.ir import DataItem
-from ..c.ir import DataZero
-from ..c.ir import FloatConst
-from ..c.ir import IntConst
-from ..c.ir import IrFunction
-from ..c.ir import IrGlobal
-from ..c.ir import IrModule
-from ..c.ir import IrParam
-from ..c.ir import IrValue
-from ..c.ir import Jump
-from ..c.ir import Linkage
-from ..c.ir import Load
-from ..c.ir import MemoryOrder
-from ..c.ir import PtrAdd
-from ..c.ir import Reg
-from ..c.ir import Return
-from ..c.ir import ScalarType
-from ..c.ir import Store
-from ..c.ir import Switch
-from ..c.ir import SymAddr
-from ..c.ir import UnaryOp
-from ..c.ir import UnaryOpKind
-from ..c.ir import ZeroMem
-from ..c.targets import TargetSpec
-from ..c.targets import host_target
-from ..c.types import C_BOOL
-from ..c.types import C_DOUBLE
-from ..c.types import C_FLOAT
-from ..c.types import C_LONG
-from ..c.types import C_SCHAR
-from ..c.types import C_ULONG
-from ..c.types import C_VOID
-from ..c.types import C_VOID_PTR
-from ..c.types import ArrayType
-from ..c.types import CType
-from ..c.types import FloatType
-from ..c.types import FuncParamType
-from ..c.types import FuncType
-from ..c.types import LayoutCalculator
-from ..c.types import PtrType
-from ..c.types import RecordRefType
-from ..c.types import RecordRegistry
-from ..c.types import VoidType
-from ..c.types import as_int_type
-from ..c.types import decay_type
-from ..c.types import is_float_type
-from ..c.types import is_integer_type
-from ..c.types import strip_atomic
 from .cimport import CHeaderModule
 from .decls import ExternFn
 from .decls import FnMeta
@@ -195,7 +195,7 @@ def _cmp_pred(op: ast.cmpop) -> CmpPred:
 
 
 class Llpy2Lowerer:
-    """Lowers a collection of `x.llpy2` structs, globals, externs, and functions directly into `x.c.ir.IrModule`."""
+    """Lowers `x.llpy2` structs, globals, externs, and functions directly into `paal.tools.c.ir.IrModule`."""
 
     def __init__(
             self,
@@ -841,7 +841,7 @@ class Llpy2Lowerer:
         fb.switch_to(end_lbl)
 
     def _lower_match(self, stmt: ast.Match) -> None:
-        """Lower integer `match x: case 1 | 2: ... case _: ...` directly into `x.c.ir.Switch`."""
+        """Lower integer `match x: case 1 | 2: ... case _: ...` directly into `paal.tools.c.ir.Switch`."""
 
         fb = self._cur_fb()
         subj = self._convert(self._lower_expr(stmt.subject), C_LONG)
