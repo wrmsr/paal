@@ -60,7 +60,7 @@ class FieldTypeTagging(TypeTagging):
 
 type SimpleTypeTagging = ta.Literal['wrapper']
 
-_SIMPLE_TYPE_TAGGING_MAP: ta.Final[ta.Mapping[SimpleTypeTagging, TypeTagging]] = frozendict({
+_SIMPLE_TYPE_TAGGING_MAP: ta.Final[ta.Mapping[SimpleTypeTagging, TypeTagging]] = frozendict({  # noqa
     'wrapper': WrapperTypeTagging(),
 })
 
@@ -99,7 +99,7 @@ class SuffixStripping(Config):
 
 type SimpleSuffixStripping = SuffixStrippingMode
 
-_SIMPLE_SUFFIX_STRIPPING_MAP: ta.Final[ta.Mapping[SimpleSuffixStripping, SuffixStripping]] = frozendict({
+_SIMPLE_SUFFIX_STRIPPING_MAP: ta.Final[ta.Mapping[SimpleSuffixStripping, SuffixStripping]] = frozendict({  # noqa
     'required': SuffixStripping(mode='required'),
     'if_all': SuffixStripping(mode='if_all'),
     'if_present': SuffixStripping(mode='if_present'),
@@ -454,7 +454,7 @@ class ManifestsSubtypeSource(SubtypeSource):
 
 type SimpleSubtypeSource = ta.Literal['subclasses', 'configs', 'manifests']
 
-_SIMPLE_SUBTYPE_SOURCE_MAP: ta.Final[ta.Mapping[SimpleSubtypeSource, SubtypeSource]] = frozendict({
+_SIMPLE_SUBTYPE_SOURCE_MAP: ta.Final[ta.Mapping[SimpleSubtypeSource, SubtypeSource]] = frozendict({  # noqa
     'subclasses': SubclassesSubtypeSource(),
     'configs': ConfigsSubtypeSource(),
     'manifests': ManifestsSubtypeSource(),
