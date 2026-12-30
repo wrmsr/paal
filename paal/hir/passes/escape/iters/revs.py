@@ -3,6 +3,7 @@ import typing as ta
 
 from ....ir.graphs import Block
 from ....ir.graphs import Graph
+from ....ir.graphs import is_graph_immortal
 from ....ir.ops import Call
 from ....ir.ops import CheckBreaker
 from ....ir.ops import Const
@@ -20,7 +21,6 @@ from ....ir.ops import VirtualSeqIter
 from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
 from ....ir.values import Value
-from ..common import is_immortal
 from .common import rewrite_iter_holders
 from .common import scan_iter_uses
 
@@ -116,7 +116,7 @@ def _try_virtualize_reversed_iter(graph: Graph, order: list[Block], def_block: B
             iter_val = nxt
 
     replaced_ops = skip_ops | {call_op}
-    seq_immortal = isinstance(seq, Const) and is_immortal(seq.obj)
+    seq_immortal = isinstance(seq, Const) and is_graph_immortal(graph, seq.obj)
     scan = scan_iter_uses(
         order,
         iter_val,

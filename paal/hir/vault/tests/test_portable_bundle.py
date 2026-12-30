@@ -985,3 +985,241 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
     assert p_cli2.returncode == 0, p_cli2.stderr
     cli_reps = json.loads(p_cli2.stdout)
     assert len(cli_reps) == 1 and cli_reps[0]['bundled_packs'] == 1
+
+
+def test_pyc_compiled_artifact_loads_cleanly_under_no_bytecode(tmp_path: pathlib.Path) -> None:
+    """
+    Artifacts compiled from `.pyc`-imported modules (where CPython 3.15t immortalizes `tuple`/`bytes`/`slice`/
+    `frozenset`/`float`/large-`int` `co_consts`) must load with zero `ImmortalCheck` failures and sound refcounts
+    in a cold `python -B` target process where those `co_consts` are mortal (`uv pip install` / no-`.pyc` scenario).
+    """
+
+    mod_dir = tmp_path / 'modpkg'
+    mod_dir.mkdir()
+    mod_path = mod_dir / 'mortal_consts_mod.py'
+    mod_path.write_text(
+        textwrap.dedent("""
+            def fn_tuple_iter(n):
+                total = 0
+                for _ in range(n):
+                    for x in (1000, 2000, 3000, 4000):
+                        total += x
+                return total
+
+            def fn_tuple_ret(flag):
+                if flag:
+                    return (10001, 20002, 30003)
+                return ()
+
+            def fn_bytes_iter(n):
+                total = 0
+                for _ in range(n):
+                    for b in b'abcdefgh':
+                        total += b
+                return total
+
+            def fn_slice_const(seq):
+                return seq[1:7:2]
+
+            def fn_frozenset_in(x):
+                return x in {'alpha', 'beta', 'gamma'}
+
+            def fn_numeric_phi(flag, x):
+                if flag:
+                    v = 3.1415926535
+                else:
+                    v = x + 1.5
+                return v * 2.0
+
+            def fn_bigint_phi(flag, x):
+                if flag:
+                    v = 1000000
+                else:
+                    v = x + 500000
+                return v + 1
+
+            ALL_FUNCS = (
+                fn_tuple_iter,
+                fn_tuple_ret,
+                fn_bytes_iter,
+                fn_slice_const,
+                fn_frozenset_in,
+                fn_numeric_phi,
+                fn_bigint_phi,
+            )
+        """).lstrip(),
+        encoding='utf-8',
+    )
+
+    cache_dir = tmp_path / 'vault_cache'
+    cache_dir.mkdir()
+
+    # Phase 1: compile `.pyc` first so every co_const is immortalized by marshal in Process 1, then populate Vault.
+    train_script = textwrap.dedent("""
+        import json
+        import py_compile
+        import sys
+        import paal
+        from paal.testing import wait_jit_idle
+
+        mod_dir, mod_path, cache_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+        py_compile.compile(mod_path, doraise=True)
+        sys.path.insert(0, mod_dir)
+        import mortal_consts_mod as m
+
+        # Sanity-check Process-1 precondition: marshal-loaded co_consts ARE immortalized in CPython 3.15t.
+        imm_types = set()
+        for fn in m.ALL_FUNCS:
+            for c in fn.__code__.co_consts:
+                if sys._is_immortal(c) and type(c) in (tuple, bytes, slice, frozenset, float, int):
+                    if (
+                        (type(c) is tuple and len(c) > 0) or
+                        (type(c) is bytes and len(c) > 0) or
+                        type(c) in (slice, frozenset, float) or
+                        (type(c) is int and c > 1000)
+                    ):
+                        imm_types.add(type(c).__name__)
+
+        paal.install_from_config(paal.InstallConfig(
+            threshold=3,
+            vault=paal.VaultConfig(
+                enabled=True,
+                cache_dir=cache_dir,
+                read_only=False,
+                use_reloc_worker=False,
+                preload_self=False,
+            ),
+        ))
+        try:
+            for _ in range(4):
+                for _ in range(25):
+                    assert m.fn_tuple_iter(3) == 30000
+                    assert m.fn_tuple_ret(True) == (10001, 20002, 30003)
+                    assert m.fn_tuple_ret(False) == ()
+                    assert m.fn_bytes_iter(3) == 3 * sum(b'abcdefgh')
+                    assert m.fn_slice_const([0, 1, 2, 3, 4, 5, 6, 7]) == [1, 3, 5]
+                    assert m.fn_frozenset_in('beta') is True
+                    assert m.fn_frozenset_in('delta') is False
+                    assert m.fn_numeric_phi(True, 2.0) == 3.1415926535 * 2.0
+                    assert m.fn_numeric_phi(False, 2.0) == 7.0
+                    assert m.fn_bigint_phi(True, 10) == 1000001
+                    assert m.fn_bigint_phi(False, 10) == 500011
+                assert wait_jit_idle(timeout=30.0)
+            import paal.runtime as prt
+            vs = prt._RUNTIME._engine.stats
+            print(json.dumps({
+                'imm_types': sorted(imm_types),
+                'saved': vs.saved,
+                'uncacheable': vs.uncacheable,
+                'uncacheable_reasons': dict(vs.uncacheable_reasons),
+            }))
+        finally:
+            paal.shutdown()
+    """)
+    p1 = subprocess.run(
+        [sys.executable, '-c', train_script, str(mod_dir), str(mod_path), str(cache_dir)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert p1.returncode == 0, (p1.stdout, p1.stderr)
+    out1 = json.loads(p1.stdout.strip().splitlines()[-1])
+    assert {'tuple', 'bytes', 'slice', 'frozenset', 'float', 'int'} <= set(out1['imm_types']), out1
+    assert out1['saved'] >= 7, out1
+
+    # Remove `.pyc` so Phase 2 imports from raw `.py` under `-B` (`builtins.compile()` leaves co_consts mortal!).
+    pycache = mod_dir / '__pycache__'
+    if pycache.exists():
+        for f in pycache.iterdir():
+            f.unlink()
+        pycache.rmdir()
+
+    load_script = textwrap.dedent("""
+        import json
+        import sys
+        import paal
+        from paal import _rt
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir = sys.argv[1], sys.argv[2]
+        sys.path.insert(0, mod_dir)
+        import mortal_consts_mod as m
+
+        # Sanity-check Process-2 precondition: cold `-B` source-compiled co_consts ARE mortal!
+        mortal_objs = []
+        mortal_types = set()
+        for fn in m.ALL_FUNCS:
+            for c in fn.__code__.co_consts:
+                if not sys._is_immortal(c) and type(c) in (tuple, bytes, slice, frozenset, float, int):
+                    mortal_objs.append(c)
+                    mortal_types.add(type(c).__name__)
+
+        paal.install_from_config(paal.InstallConfig(
+            threshold=3,
+            vault=paal.VaultConfig(
+                enabled=True,
+                cache_dir=cache_dir,
+                read_only=True,
+                use_reloc_worker=False,
+                preload_self=False,
+            ),
+        ))
+        try:
+            def run_once():
+                assert m.fn_tuple_iter(3) == 30000
+                assert m.fn_tuple_ret(True) == (10001, 20002, 30003)
+                assert m.fn_tuple_ret(False) == ()
+                assert m.fn_bytes_iter(3) == 3 * sum(b'abcdefgh')
+                assert m.fn_slice_const([0, 1, 2, 3, 4, 5, 6, 7]) == [1, 3, 5]
+                assert m.fn_frozenset_in('beta') is True
+                assert m.fn_frozenset_in('delta') is False
+                assert m.fn_numeric_phi(True, 2.0) == 3.1415926535 * 2.0
+                assert m.fn_numeric_phi(False, 2.0) == 7.0
+                assert m.fn_bigint_phi(True, 10) == 1000001
+                assert m.fn_bigint_phi(False, 10) == 500011
+
+            for _ in range(3):
+                for _ in range(10):
+                    run_once()
+                assert wait_jit_idle(timeout=30.0)
+
+            states = {fn.__name__: _rt.get_code_state(fn.__code__)['state'] for fn in m.ALL_FUNCS}
+            # Exercise compiled native code 200 times and confirm mortal co_const refcounts never drift!
+            rc_before = [sys.getrefcount(o) for o in mortal_objs]
+            for _ in range(200):
+                run_once()
+            rc_after = [sys.getrefcount(o) for o in mortal_objs]
+
+            import paal.runtime as prt
+            vs = prt._RUNTIME._engine.stats
+            print(json.dumps({
+                'mortal_types': sorted(mortal_types),
+                'states': states,
+                'rc_drifted': [
+                    (type(o).__name__, b, a)
+                    for o, b, a in zip(mortal_objs, rc_before, rc_after)
+                    if b != a
+                ],
+                'hits': vs.hits,
+                'load_failures': vs.load_failures,
+                'load_failure_reasons': dict(vs.load_failure_reasons),
+            }))
+        finally:
+            paal.shutdown()
+    """)
+    p2 = subprocess.run(
+        [sys.executable, '-B', '-c', load_script, str(mod_dir), str(cache_dir)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert p2.returncode == 0, (p2.stdout, p2.stderr)
+    out2 = json.loads(p2.stdout.strip().splitlines()[-1])
+    assert {'tuple', 'bytes', 'slice', 'frozenset', 'float', 'int'} <= set(out2['mortal_types']), out2
+    assert all(st == 'READY' for st in out2['states'].values()), out2['states']
+    assert out2['hits'] >= 7, out2
+    assert out2['load_failures'] == 0, out2
+    assert not out2['load_failure_reasons'], out2
+    assert not out2['rc_drifted'], out2['rc_drifted']

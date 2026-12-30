@@ -13,6 +13,7 @@ import typing as ta
 from ...utils.cached import locked_cached_nullary
 from ..ir.graphs import Block
 from ..ir.graphs import Graph
+from ..ir.graphs import is_graph_immortal
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
 from ..ir.ops import BoolToInt
@@ -734,7 +735,7 @@ def _fold_close_noop(ctx: FoldCtx, op: Close, a: Null | BoxBool) -> FoldResult:
 
 
 def _fold_close_immortal_const(ctx: FoldCtx, op: Close, a: Const) -> FoldResult | None:
-    if _is_immortal(a.obj):
+    if is_graph_immortal(ctx.graph, a.obj):
         return DROP_OP
     return None
 

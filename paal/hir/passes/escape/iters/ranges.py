@@ -4,6 +4,7 @@ import typing as ta
 from ....ir.graphs import Block
 from ....ir.graphs import ForIter
 from ....ir.graphs import Graph
+from ....ir.graphs import is_graph_immortal
 from ....ir.ops import BuildEmptyDict
 from ....ir.ops import BuildEmptySet
 from ....ir.ops import BuildList
@@ -31,7 +32,6 @@ from ....ir.reps import Rep
 from ....ir.states import StackEntry
 from ....ir.values import Value
 from ..common import COMPACT_INT_LIMIT
-from ..common import is_immortal
 from ..common import is_single_kill
 from .common import delete_kill_locs
 from .common import rewrite_iter_holders
@@ -150,6 +150,7 @@ def _is_comp_setup_op(op: Op) -> bool:
 
 
 def _match_range_call_span(
+        graph: Graph,
         def_block: Block,
         i_def: int,
         call_op: Call | CallC,
@@ -165,7 +166,7 @@ def _match_range_call_span(
     if type(call_op) is CallC:
         rem_closes: dict[Value, int] = {}
         for ent in arg_ents:
-            if ent.owned and not (isinstance(ent.value, Const) and is_immortal(ent.value.obj)):
+            if ent.owned and not (isinstance(ent.value, Const) and is_graph_immortal(graph, ent.value.obj)):
                 rem_closes[ent.value] = rem_closes.get(ent.value, 0) + 1
         while k < len(def_block.ops) and rem_closes:
             op_k = def_block.ops[k]
@@ -246,7 +247,7 @@ def _try_virtualize_range_iter(
         ):
             return False
 
-    matched = _match_range_call_span(def_block, i_def, call_op, arg_ents)
+    matched = _match_range_call_span(graph, def_block, i_def, call_op, arg_ents)
     if matched is None:
         return False
     gi, mid_ops, null_op, end_del = matched
@@ -301,7 +302,7 @@ def _try_virtualize_range_iter(
     )))
     insert_ops.append(vri)
     for ent in arg_ents:
-        if ent.owned and not (isinstance(ent.value, Const) and is_immortal(ent.value.obj)):
+        if ent.owned and not (isinstance(ent.value, Const) and is_graph_immortal(graph, ent.value.obj)):
             insert_ops.append(ta.cast(Op, graph.add(Close(args=[ent.value]))))
     insert_ops.extend(mid_ops)
     if null_op is not None:

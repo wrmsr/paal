@@ -3,6 +3,7 @@ import typing as ta
 
 from ....ir.graphs import Block
 from ....ir.graphs import Graph
+from ....ir.graphs import is_graph_immortal
 from ....ir.ops import BoxInt
 from ....ir.ops import Call
 from ....ir.ops import CheckBreaker
@@ -21,7 +22,6 @@ from ....ir.ops import VirtualFunc
 from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
 from ....ir.values import Value
-from ..common import is_immortal
 from .common import plan_pair_unpack_bodies
 from .common import rewrite_iter_holders
 from .common import scan_iter_uses
@@ -99,7 +99,7 @@ def _try_virtualize_enum_iter(graph: Graph, order: list[Block], def_block: Block
         if isinstance(maybe_gt, GuardType) and maybe_gt.cls is enumerate and maybe_gt.args[0] is call_op:
             skip_ops.add(maybe_gt)
 
-    seq_immortal = isinstance(seq, Const) and is_immortal(seq.obj)
+    seq_immortal = isinstance(seq, Const) and is_graph_immortal(graph, seq.obj)
     scan = scan_iter_uses(
         order,
         call_op,

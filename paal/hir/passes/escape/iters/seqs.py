@@ -6,6 +6,7 @@ from .....cpy.layout import array_layout
 from ....ir.graphs import Block
 from ....ir.graphs import ForIter
 from ....ir.graphs import Graph
+from ....ir.graphs import is_graph_immortal
 from ....ir.ops import Const
 from ....ir.ops import Dup
 from ....ir.ops import GetIter
@@ -19,7 +20,6 @@ from ....ir.ops import UnboxInt
 from ....ir.ops import UnboxNumber
 from ....ir.ops import VirtualSeqIter
 from ....ir.values import Value
-from ..common import is_immortal
 from .common import find_steal_kill_after
 from .common import rewrite_iter_holders
 from .common import rewrite_range_body_loads
@@ -104,7 +104,7 @@ def _try_virtualize_seq_iter(graph: Graph, order: list[Block], def_block: Block,
         return False
 
     seq = gi.args[0]
-    seq_immortal = isinstance(seq, Const) and is_immortal(seq.obj)
+    seq_immortal = isinstance(seq, Const) and is_graph_immortal(graph, seq.obj)
     steal_next, steal_idx = find_steal_kill_after(def_block, i_def, seq)
     skip_ops: set[Op] = {steal_next} if steal_next is not None else set()
 

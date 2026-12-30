@@ -436,6 +436,7 @@ def build_graph(
         passes: ta.Sequence[Pass] | None = None,
         direct_entries: bool = True,
         strict_heap: bool = True,
+        relocating: bool = False,
         check_abort: ta.Callable[[], None] | None = None,
 ) -> Graph:
     """The graph of `code` as it is lowered: lifted, then every pass, verified after each."""
@@ -489,6 +490,7 @@ def build_graph(
     )
 
     try:
+        graph.relocating = relocating
         verify(graph)
 
         run_passes = (

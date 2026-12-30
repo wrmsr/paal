@@ -23,6 +23,7 @@ from ...utils import check
 from ...workers.base import check_compile_cancelled
 from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
+from ..ir.graphs import is_portably_immortal
 from ..ir.ops import Generic
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardUnshadowed
@@ -117,8 +118,8 @@ _REPROF_ARITH_OPS: frozenset[int] = frozenset({
 
 def _filter_immortal_meta(ir: MirFunction, analysis: _Analysis) -> None:
     """
-    Record `ImmortalCheck`s for objects whose refcounts `legalize` may elide, dropping non-immortal value-reconstructed
-    `PrimitiveRef`s from `ir.meta['immortal']` before `legalize` runs.
+    Record `ImmortalCheck`s for objects whose refcounts `legalize` may elide, dropping non-portably-immortal objects
+    and non-immortal value-reconstructed `PrimitiveRef`s from `ir.meta['immortal']` before `legalize` runs.
     """
 
     imm_set = ir.meta.get('immortal')
@@ -128,6 +129,9 @@ def _filter_immortal_meta(ir: MirFunction, analysis: _Analysis) -> None:
     for imm_addr in list(imm_set):
         imm_obj = analysis.obj_by_id.get(imm_addr)
         if imm_obj is None:
+            continue
+        if not is_portably_immortal(imm_obj):
+            drop_imm.add(imm_addr)
             continue
         imm_ref = analysis.sym.symbolize(imm_obj, allow_value=True)
         if not _is_immortal_primitive_ref(imm_ref, imm_obj):
@@ -461,6 +465,7 @@ def compile_relocatable(
         made,
         direct_entries=direct_entries,
         strict_heap=(memory_model == 'strict'),
+        relocating=True,
         check_abort=check_compile_cancelled,
     )
     try:

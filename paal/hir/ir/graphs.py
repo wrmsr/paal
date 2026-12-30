@@ -1,7 +1,9 @@
+import sys
 import typing as ta
 
 from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import DecodedInstr
+from ...cpy.layout import object_layout
 from ...utils import dataclasses as dc
 from .ops import Op
 from .states import FrameState
@@ -319,6 +321,9 @@ class Graph:
     class_assumptions: list[tuple[str, type, str, ta.Any, bool, ta.Any, str]] = (
         dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     )
+    # True when compiling a relocatable Vault artifact: passes restrict immortality assumptions to objects
+    # guaranteed immortal in every CPython 3.15t process (both `.pyc` and cold `.py` source imports).
+    relocating: bool = False
 
     def __post_init__(self) -> None:
         if self.blocks:
@@ -482,3 +487,53 @@ def dominates(idom: ta.Mapping[Block, Block | None], a: Block, b: Block) -> bool
         cur = idom.get(cur)
 
     return False
+
+
+##
+# Immortality checks (live vs portable across `.pyc` and cold `.py` imports)
+
+
+_RAW_IS_IMMORTAL: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
+_OBJ_LAYOUT = object_layout()
+_SMALL_INT_LO: int = -_OBJ_LAYOUT.small_int_neg_count
+_SMALL_INT_HI: int = _OBJ_LAYOUT.small_int_pos_count
+
+
+def is_portably_immortal(obj: object) -> bool:
+    """
+    True iff `obj` is guaranteed immortal in every CPython 3.15t process, regardless of whether modules were imported
+    from precompiled `.pyc` files (where `marshal` immortalizes `co_consts`) or cold `.py` sources (where
+    `builtins.compile()` suppresses `co_consts` immortalization for `tuple`/`bytes`/`slice`/`frozenset`/`float`/
+    `complex`/non-small `int`).
+    """
+
+    if not _RAW_IS_IMMORTAL(obj):
+        return False
+
+    if obj is None or obj is True or obj is False or obj is Ellipsis or obj is NotImplemented:
+        return True
+
+    tp = type(obj)
+    if tp is int:
+        return _SMALL_INT_LO <= ta.cast(int, obj) < _SMALL_INT_HI
+
+    if tp is str:
+        return sys.intern(ta.cast(str, obj)) is obj
+
+    if tp is tuple:
+        return len(ta.cast('tuple[object, ...]', obj)) == 0
+
+    if tp is bytes:
+        return len(ta.cast(bytes, obj)) == 0
+
+    # Static C types (`int`, `str`, `list`, `dict`, ...) are statically immortal across all processes;
+    # heap types fail `_RAW_IS_IMMORTAL(obj)` above unless marked `Py_TPFLAGS_IMMORTALTYPE`.
+    return isinstance(obj, type)
+
+
+def is_graph_immortal(graph: Graph, obj: object) -> bool:
+    """Immortality check respecting `graph.relocating` (portable subset for Vault compiles, live check otherwise)."""
+
+    if graph.relocating:
+        return is_portably_immortal(obj)
+    return _RAW_IS_IMMORTAL(obj)

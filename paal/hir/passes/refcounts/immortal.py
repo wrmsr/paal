@@ -10,6 +10,7 @@ from ...ir.graphs import Graph
 from ...ir.graphs import Raise
 from ...ir.graphs import Return
 from ...ir.graphs import dominators
+from ...ir.graphs import is_portably_immortal
 from ...ir.ops import AllocInstance
 from ...ir.ops import BoxBool
 from ...ir.ops import BoxFloat
@@ -123,6 +124,7 @@ def _add_branch_facts(
         dom_pure: set[Value],
         added_pure: list[Value],
         dup_cache: dict[Value, Value],
+        imm_check: ta.Callable[[ta.Any], bool],
 ) -> None:
     if len(b.preds) != 1 or not isinstance(b.preds[0].term, Branch):
         return
@@ -147,9 +149,9 @@ def _add_branch_facts(
         return
 
     s_arg, s_const = c_pair
-    if dom_immortal is not None and added_imm is not None and is_immortal(s_const.obj):
+    if dom_immortal is not None and added_imm is not None and imm_check(s_const.obj):
         _add_with_stripped(s_arg, immortal, dom_immortal, added_imm, dup_cache)
-    if type(s_const.obj) in NO_FINALIZER or is_immortal(s_const.obj):
+    if type(s_const.obj) in NO_FINALIZER or imm_check(s_const.obj):
         _add_with_stripped(s_arg, pure_dtor, dom_pure, added_pure, dup_cache)
 
     s_base = strip_dup_cached(s_arg, dup_cache)
@@ -167,6 +169,7 @@ def _record_op_pure_facts(
         dom_pure: set[Value],
         added_pure: list[Value],
         dup_cache: dict[Value, Value],
+        imm_check: ta.Callable[[ta.Any], bool],
         immortal: set[Value] | None = None,
         dom_immortal: set[Value] | None = None,
         added_imm: list[Value] | None = None,
@@ -177,7 +180,7 @@ def _record_op_pure_facts(
 
     if isinstance(op, GuardIs):
         arg = op.args[0]
-        if immortal is not None and dom_immortal is not None and added_imm is not None and is_immortal(op.obj):
+        if immortal is not None and dom_immortal is not None and added_imm is not None and imm_check(op.obj):
             if arg not in immortal and arg not in dom_immortal:
                 dom_immortal.add(arg)
                 added_imm.append(arg)
@@ -240,6 +243,7 @@ def _compute_exit_pure(
         order: list[Block],
         children: dict[Block, list[Block]],
         dup_cache: dict[Value, Value],
+        imm_check: ta.Callable[[ta.Any], bool],
 ) -> tuple[dict[Block, set[Value]], set[Op]]:
     # Compute per-block exit pure_dtor facts (dominator-inherited) so Phis whose incoming edges each prove
     # NO_FINALIZER (e.g. `Null` on one arm and `UnboxInt`-ed `int` on the other) become `pure_dtor`.
@@ -265,6 +269,7 @@ def _compute_exit_pure(
             dom_pure=cur_pure,
             added_pure=added,
             dup_cache=dup_cache,
+            imm_check=imm_check,
         )
         for op in b.ops:
             if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in cur_pure:
@@ -275,6 +280,7 @@ def _compute_exit_pure(
                 dom_pure=cur_pure,
                 added_pure=added,
                 dup_cache=dup_cache,
+                imm_check=imm_check,
                 strip_guard_arg=True,
             )
 
@@ -295,6 +301,7 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
     - non-observed `Release(pure_dtor)` -> `Close(pure_dtor)`
     """
 
+    imm_check: ta.Callable[[ta.Any], bool] = is_portably_immortal if graph.relocating else is_immortal
     immortal: set[Value] = set()
     pure_dtor: set[Value] = set()
     small_int_lo = -object_layout().small_int_neg_count
@@ -303,7 +310,7 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
     def is_base_immortal(v: Value) -> bool:
         if isinstance(v, (Null, BoxBool)):
             return True
-        if isinstance(v, Const) and is_immortal(v.obj):
+        if isinstance(v, Const) and imm_check(v.obj):
             return True
         if (
                 isinstance(v, BoxInt) and
@@ -445,7 +452,7 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
                 pure_dtor.add(op)
 
     dup_cache: dict[Value, Value] = {}
-    exit_pure, store_pure_before = _compute_exit_pure(order, children, dup_cache)
+    exit_pure, store_pure_before = _compute_exit_pure(order, children, dup_cache, imm_check)
     _propagate_fixed_point(
         all_dups=all_dups,
         all_phis=all_phis,
@@ -461,7 +468,7 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
         dup_cache=dup_cache,
     )
 
-    return _walk_dom_elide(graph, order, children, immortal, pure_dtor, scalar_no_fin, dup_cache)
+    return _walk_dom_elide(graph, order, children, immortal, pure_dtor, scalar_no_fin, dup_cache, imm_check)
 
 
 def _propagate_fixed_point(
@@ -551,6 +558,7 @@ def _walk_dom_elide(
         pure_dtor: set[Value],
         scalar_no_fin: set[Value],
         dup_cache: dict[Value, Value],
+        imm_check: ta.Callable[[ta.Any], bool],
 ) -> bool:
     dom_immortal: set[Value] = set()
     dom_pure: set[Value] = set()
@@ -579,6 +587,7 @@ def _walk_dom_elide(
             dom_pure=dom_pure,
             added_pure=added_pure,
             dup_cache=dup_cache,
+            imm_check=imm_check,
         )
 
         kept: list[Op] = []
@@ -589,6 +598,7 @@ def _walk_dom_elide(
                     dom_pure=dom_pure,
                     added_pure=added_pure,
                     dup_cache=dup_cache,
+                    imm_check=imm_check,
                     immortal=immortal,
                     dom_immortal=dom_immortal,
                     added_imm=added_imm,

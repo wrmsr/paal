@@ -4,7 +4,6 @@ Phi-level jump-threading and numeric-phi unboxing passes used by `FoldConstants`
 Separated from `folding.py` into small, focused helper stages so every function stays well under the 4 KB live
 self-acceleration cap and QBE's CFG recursion ceiling.
 """
-import sys
 import typing as ta
 
 from ..ir.graphs import Block
@@ -14,6 +13,7 @@ from ..ir.graphs import Graph
 from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.graphs import dominators
+from ..ir.graphs import is_graph_immortal
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import CallRecord
@@ -47,9 +47,6 @@ from .guards import is_non_clobbering
 
 
 _COMPACT_LIMIT = 1 << 59
-
-
-_is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 
 def _remove_pred(target: Block, pred: Block) -> None:
@@ -458,6 +455,7 @@ def _count_value_uses(order: ta.Sequence[Block]) -> dict[Value, int]:
 
 
 def _classify_number_phi_incoming(
+        graph: Graph,
         b: Block,
         phi: Phi,
         use_counts: ta.Mapping[Value, int],
@@ -471,12 +469,12 @@ def _classify_number_phi_incoming(
             kinds.append(('float', inc.args[0]))
         elif isinstance(inc, BoxInt) and use_counts.get(inc, 0) == 1:
             kinds.append(('int', inc.args[0]))
-        elif isinstance(inc, Const) and type(inc.obj) is float and _is_immortal(inc.obj):
+        elif isinstance(inc, Const) and type(inc.obj) is float and is_graph_immortal(graph, inc.obj):
             kinds.append(('cfloat', inc.obj))
         elif (
                 isinstance(inc, Const) and
                 type(inc.obj) is int and
-                _is_immortal(inc.obj) and
+                is_graph_immortal(graph, inc.obj) and
                 -_COMPACT_LIMIT < inc.obj < _COMPACT_LIMIT
         ):
             kinds.append(('cint', inc.obj))
@@ -711,7 +709,7 @@ def unbox_number_phis(graph: Graph, order: list[Block]) -> bool:
             ):
                 continue
 
-            kinds = _classify_number_phi_incoming(b, phi, use_counts)
+            kinds = _classify_number_phi_incoming(graph, b, phi, use_counts)
             if kinds is None:
                 continue
 

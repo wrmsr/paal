@@ -7,6 +7,7 @@ from ...ir.graphs import Block
 from ...ir.graphs import Branch
 from ...ir.graphs import Graph
 from ...ir.graphs import Leave
+from ...ir.graphs import is_graph_immortal
 from ...ir.ops import BoxBool
 from ...ir.ops import BuildDict
 from ...ir.ops import BuildList
@@ -45,7 +46,6 @@ from ...ir.values import Value
 from ...lifting.tracking import fixed_type
 from ..guards import is_non_clobbering
 from .common import PURE_NO_LEAVE
-from .common import is_immortal
 from .common import is_kill_op
 from .common import op_borrows_arg
 from .common import op_has_ref
@@ -487,7 +487,7 @@ def fuse_guard_field_is(graph: Graph, order: list[Block]) -> bool:
 
             gi = ta.cast(GuardIs, ops[j])
             target = gi.obj
-            imm = is_immortal(target)
+            imm = is_graph_immortal(graph, target)
 
             # Verify all uses of `lf` after `gi` are only FrameState / Release.args[1:] up to a single kill op.
             kill_idx = -1

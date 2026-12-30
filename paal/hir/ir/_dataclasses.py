@@ -388,7 +388,7 @@ def _process_dataclass__46a7d365a7642de6c0b514ebfb5fc00f1978bf4d():
 
 
 @_register(
-    installer_sha1='688e089f3bff10ce753906e706c8a66430b75c66',
+    installer_sha1='15a2d02493f1623cca2cf924da89fc906e6748e8',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, False, None, False, False, False, Fals"
@@ -407,15 +407,16 @@ def _process_dataclass__46a7d365a7642de6c0b514ebfb5fc00f1978bf4d():
             "('spliced', True, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('_all_blo"
             "cks', True, False, None, False, True, None, False, None), 'instance', 'factory', False), (('_all_phis', Tr"
             "ue, False, None, False, True, None, False, None), 'instance', 'factory', False), (('class_assumptions', Tr"
-            "ue, True, None, True, True, None, False, None), 'instance', 'factory', 'short')), False), ((False,), (), ("
-            "'none',), (False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "ue, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('relocating', True, Tru"
+            "e, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), ("
+            "False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Graph'),
     ),
 )
-def _process_dataclass__688e089f3bff10ce753906e706c8a66430b75c66():
+def _process_dataclass__15a2d02493f1623cca2cf924da89fc906e6748e8():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -429,6 +430,7 @@ def _process_dataclass__688e089f3bff10ce753906e706c8a66430b75c66():
         __dc_gen__init__default__never_profiled__ = __dc_gen__spec__.fields[11].default
         __dc_gen__init__default__next_value__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__relocating__ = __dc_gen__spec__.fields[17].default
         __dc_gen__init__factory___all_blocks__ = __dc_gen__spec__.fields[14].default_factory
         __dc_gen__init__factory___all_phis__ = __dc_gen__spec__.fields[15].default_factory
         __dc_gen__init__factory__blocks__ = __dc_gen__spec__.fields[4].default_factory
@@ -461,6 +463,7 @@ def _process_dataclass__688e089f3bff10ce753906e706c8a66430b75c66():
             _all_blocks=__dc_gen__HAS_DEFAULT_FACTORY__,
             _all_phis=__dc_gen__HAS_DEFAULT_FACTORY__,
             class_assumptions=__dc_gen__HAS_DEFAULT_FACTORY__,
+            relocating=__dc_gen__init__default__relocating__,
         ):
             self.decoded = decoded
             self.nlocalsplus = nlocalsplus
@@ -479,6 +482,7 @@ def _process_dataclass__688e089f3bff10ce753906e706c8a66430b75c66():
             self._all_blocks = __dc_gen__init__factory___all_blocks__() if _all_blocks is __dc_gen__HAS_DEFAULT_FACTORY__ else _all_blocks
             self._all_phis = __dc_gen__init__factory___all_phis__() if _all_phis is __dc_gen__HAS_DEFAULT_FACTORY__ else _all_phis
             self.class_assumptions = __dc_gen__init__factory__class_assumptions__() if class_assumptions is __dc_gen__HAS_DEFAULT_FACTORY__ else class_assumptions
+            self.relocating = relocating
             self.__post_init__()
 
         __dc_gen__set_cls_attr__(
@@ -505,6 +509,7 @@ def _process_dataclass__688e089f3bff10ce753906e706c8a66430b75c66():
                 '_all_blocks',
                 '_all_phis',
                 'class_assumptions',
+                'relocating',
             ),
             return_type=None,
         )
@@ -537,6 +542,7 @@ def _process_dataclass__688e089f3bff10ce753906e706c8a66430b75c66():
                 parts.append(f"spliced={s}")
             if (s := __dc_gen__short_repr__(self.class_assumptions)) is not None:
                 parts.append(f"class_assumptions={s}")
+            parts.append(f"relocating={self.relocating!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

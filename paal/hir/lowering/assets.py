@@ -17,6 +17,7 @@ from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import dataclasses as dc
 from ...utils.abstract import Abstract
+from ..ir.graphs import is_portably_immortal
 from ..ir.ops import GuardVersionSet
 from ..lifting.subtypes import populate_version_table
 from .deoptvm import DEOPT_TABLE_PLACEHOLDER
@@ -209,7 +210,8 @@ class StandardRuntimeAssets(RuntimeAssets):
             cell_addr = self._deferred_tuple_cell(obj)
             return mir.b.sr_borrow(mir.b.load(mir.b.copy(cell_addr), ty=Ty.L))
 
-        return mir.b.sr_pinned(id(obj), immortal=_is_immortal(obj))
+        imm = is_portably_immortal(obj) if mir.relocating else _is_immortal(obj)
+        return mir.b.sr_pinned(id(obj), immortal=imm)
 
     def site_words(self, count: int = 1, initial: int = 0) -> int:
         addr = self._words.words(count, initial)
