@@ -1,9 +1,45 @@
-### General / Specific
+### General / Specific / Misc. / Read These First
 
+These points are the most frequently forgotten / violated pieces of advice, at the top for emphasis.
+
+- **Add blank lines between code 'paragraphs' / small groups of tightly related functionality - *especially* for example
+  between more-or-less symmetric cases in long `if`/`elif` runs.**
+  - **DENSE CODE IS GENERALLY NOT A VIRTUE, EASY TO READ CODE IS!**
+- Be **aggressive** about decomposition of code at all layers.
+  - Packages: 10 modules is a good limit before at least something deserves to be broken out into a subpackage.
+  - Modules: shoot for few hundred / under a thousand lines of code per module before breaking into multiple modules or
+    a new subpackage. Longer files are acceptable but generally considered debt.
+  - Classes: 20 methods / 300 lines is a good target limit before decomposition.
+  - Methods / Functions: 150 lines is a good target limit before decomposition.
+  - Dataclasses: Up to about 20 fields is a good target limit before decomposition, but there's no lower bound: this is
+    more about semantic grouping. An utter failure here is to have a 300 field single `Config` or `Context` class passed
+    throughout the whole codebase, in which exist clusters of interrelated fields. Those clusters should become their
+    own separate dataclasses.
+  - None of these are *hard rules*, just (strongly encouraged) general guidelines.
+- It's said below, but to restate for emphasis: **generally write your code 'dependency-injector-ready'**:
+  - Plain functions are still perfectly fine, but past some low number of the same kwargs being shuffled around between
+    the same functions it might be worth grouping them together into a class.
+  - Strongly avoid transitive dependencies, 'god objects', kitchen sinks, 'Context' objects, etc: ideally code should
+    explicitly ask for only what it needs. And in general the question of 'how does it get that' can be punted ever
+    higher up in the stack.
+  - Avoid mutable global state at almost all costs, including shared caches and threadlocals (a global threadlocal is
+    still mutable global state). Very rare exceptions to this rule do exist, but they are unusually rare.
+    - **Especially** given our particular runtime environment - in which accidentally allocating long-lived objects on
+      the wrong threads can cause unbounded, ever-growing, process-permanent memory fragmentation, which is why we have
+      a whole 'clean' thread system.
+- Past tuples of 3 elements, **strongly** and **eagerly** consider a `ta.NamedTuple`, or even just a named type alias,
+  for things like collection items and return values. Performance-wise these are generally heavily optimized by our jit
+  anyway.
+- If you have more than about 4 classes in an `isinstance` tuple it should be expanded to a single class per line, not
+  as many classes will fit on a line.
+- For if statements with compound expressions, if the whole expression doesn't fit on one line then each expression
+  should be alone on its own line, with the `and` / `or` and the **end** of each line.
 - Module global collections should be of frozen types by default (without good reason to be otherwise): `tuple[T, ...]`,
   `frozenset`, `frozendict`, etc.
   - They can (and often should) be annotated via the more generic `ta.Sequence` / `ta.AbstractSet` / `ta.Mapping` rather
     than their actual impl types, but that's not the important part.
+- **Seriously, space out your code more! Blank lines between semantic chunks and branches of multi-span if statements!**
+
 
 ### Environment
 
@@ -17,6 +53,8 @@
 
 - Outside of a dev and test code, **there are no external dependencies of any kind to rely on**. Use the standard
   library liberally, use `paal.utils` for everything else.
+- A small number of dev tools are blessed for use here (`mypy` and `ruff` most importantly, `flake8` too still,
+  `pytest`) - but beyond that for dev niceties we write our own tools to be placed either in `x/` or `paal/tools`.
 
 
 ### Project Structure
