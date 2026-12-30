@@ -20,6 +20,7 @@ from .elfread import (
 )
 
 from .interfaces import (
+    LinkInput,
     LinkOutput,
     ObjectLinker,
 )
