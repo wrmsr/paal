@@ -1,4 +1,4 @@
-"""Common ABI helper — the translation of qbe's ``abi.c``."""
+"""Common ABI helper - the translation of qbe's ``abi.c``."""
 import typing as ta
 
 from .check import check

@@ -258,10 +258,10 @@ def test_extended_modes_reclaim_sync_gc_and_new_profiles():
 def test_lifter_handles_unhashable_code_consts():
     """Regression (fuzz Campaign E): `CodeType` with unhashable `co_consts` must not crash `lifter` via `hash(code)`."""
 
-    from paal.hir.runtime.compiling import Inputs
-    from paal.hir.runtime.compiling import build_graph
-    from paal.hir.runtime.tiers import OPTIMIZING
-    from paal.tests.fuzz.taps import check_malformed_code
+    from ....hir.runtime.compiling import Inputs
+    from ....hir.runtime.compiling import build_graph
+    from ....hir.runtime.tiers import OPTIMIZING
+    from ..taps import check_malformed_code
 
     def sample(x: int) -> int:
         return x + 1

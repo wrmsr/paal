@@ -1,5 +1,5 @@
 """
-The AAPCS64 ABI lowering — the translation of qbe's ``arm64/abi.c``.
+The AAPCS64 ABI lowering - the translation of qbe's ``arm64/abi.c``.
 
 Classifies aggregates (HFA detection included), lowers calls/params/returns to register copies and stack
 loads/stores/blits, expands vastart/vaarg (apple and standard variants), and provides the apple pre-pass that

@@ -2,7 +2,7 @@
 Zero-mock, zero-patch JIT verification suite for `paal.utils.collections`.
 
 Uses the explicit `on_compile` instrumentation hook on `HirEngine` (`hir_session(on_compile=...)`) to inspect the
-ACTUAL optimized HIR graphs and native machine code emitted by the real JIT compiler — verifying:
+ACTUAL optimized HIR graphs and native machine code emitted by the real JIT compiler - verifying:
 1. Optimizing-tier (`kind == 'hir'`) native compilation (`code_bytes > 0`) for every collection type.
 2. Zero `Generic`, zero `Leaf`, and zero `BoxInt` on hot unboxed loops/operations.
 3. Presence of native unboxed HIR ops (`ArrayIntItem`, `StoreArrayInt`, `ArrayBuf`/`ArrayLen`,

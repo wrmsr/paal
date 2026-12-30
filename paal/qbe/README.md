@@ -6,7 +6,7 @@ A pure-Python compiler backend that began as a translation of [qbe](https://c9x.
 backend (upstream `e786f06`), and is now its own: it no longer tracks the C sources, and nothing here needs a clone
 of them.
 
-It compiles qbe IL to assembly for all six targets qbe supports — `amd64_sysv`, `amd64_apple`, `amd64_win`,
+It compiles qbe IL to assembly for all six targets qbe supports - `amd64_sysv`, `amd64_apple`, `amd64_win`,
 `arm64`, `arm64_apple`, and `rv64`. Up to the point it stopped being compared with a qbe built from source its output
 was **byte-identical** to qbe's across qbe's entire test corpus, every stage; that output is kept as the suite's
 golden files, so a change to what qbe emits is a visible, deliberate one.
@@ -43,7 +43,7 @@ docs/65 describes function ownership, compilation-local memos, the growing instr
 dominance indices, with runtime and memory measurements on CPython 3.15.2t.
 
 The one structural departure is `parse.c`, split into three modules that keep text parsing off the JIT path:
-`build.py` (`Builder`: `il.py` records to the IR, the typecheck, the callbacks — zero parser imports), `dump.py`
+`build.py` (`Builder`: `il.py` records to the IR, the typecheck, the callbacks - zero parser imports), `dump.py`
 (`print_con` / `print_ref` / `print_fn`, imported by the passes for `-d` dumps without cycles), and `parse.py`
 (`Parser`: `parse.c`'s lexer and grammar, IL text to `il.Record` events fed to a `Builder` or any sink, lazily imported
 by `Driver.parse` only when compiling text). `parse()` keeps `parse.c`'s signature; `Driver.build` feeds a `Builder`
@@ -69,22 +69,22 @@ the assembly for every case and target and the dump of every stage, first writte
 and since then by `python -m paal.qbe.tests.golden`, which rewrites them from what qbe does now and lists what
 changed (`--check` only lists).
 
-- `test_units.py` — foundation pieces, and the ops table against the snapshot of `ops.h` as its C macros expanded it.
-- `test_lifetime.py` — graph release after success and failure, Context-local caches and concurrent compiles.
-- `test_gvn.py` — dominance-indexed uses preserve order across appends and eliminated temporaries.
-- `test_roundtrip.py` — parser/printer vs the golden `-d P` dump over the corpus.
-- `test_asmemit.py` — the asm emitters over the corpus on the four targets that have them: each compile, assembled
+- `test_units.py` - foundation pieces, and the ops table against the snapshot of `ops.h` as its C macros expanded it.
+- `test_lifetime.py` - graph release after success and failure, Context-local caches and concurrent compiles.
+- `test_gvn.py` - dominance-indexed uses preserve order across appends and eliminated temporaries.
+- `test_roundtrip.py` - parser/printer vs the golden `-d P` dump over the corpus.
+- `test_asmemit.py` - the asm emitters over the corpus on the four targets that have them: each compile, assembled
   by the emitter and through the asm text and asm's text frontend, links to the same image.
-- `test_il.py` — the parser/Builder split over the corpus: records render to text that reads back the same, a
+- `test_il.py` - the parser/Builder split over the corpus: records render to text that reads back the same, a
   Builder fed records builds what `parse()` builds, and records compile to the same assembly; plus the record contract.
-- `test_diff.py` — the dump of every stage (`-d PMNCGKAILSR`) vs the golden one, exact equality; a failure names
+- `test_diff.py` - the dump of every stage (`-d PMNCGKAILSR`) vs the golden one, exact equality; a failure names
   the function and the stage where the two part.
-- `test_targets.py` — emitted assembly vs the golden assembly for the corpus × all six targets, byte-for-byte; plus
+- `test_targets.py` - emitted assembly vs the golden assembly for the corpus × all six targets, byte-for-byte; plus
   cross execution under qemu when an `aarch64`/`riscv64` cross gcc and qemu are installed (skipped otherwise,
   like `tools/test.sh`'s exit 77).
-- `test_exec.py` — `tools/test.sh` semantics natively: compile with qbe, link against each test's embedded C
+- `test_exec.py` - `tools/test.sh` semantics natively: compile with qbe, link against each test's embedded C
   driver, run, and compare the embedded expected output.
-- `test_jitcases.py` — 43 functions captured from paal's JIT (`tests/jitcases`, 21 IL lines to 51,453),
+- `test_jitcases.py` - 43 functions captured from paal's JIT (`tests/jitcases`, 21 IL lines to 51,453),
   compiled as paal's backend compiles them for amd64 and arm64: assembly vs golden assembly, machine code vs its
   golden hash.
 

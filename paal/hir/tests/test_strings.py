@@ -1,4 +1,5 @@
 # ruff: noqa: ANN001, ANN201, ANN202, ANN204, S101
+# @paal-precheck-allow-any-unicode
 """
 `==` and `!=` of two strs as an instruction of the graph (ops.StrEqual, docs/86): a flag where the instruction
 left as it was made a bool in the frame - held to the interpreter on every way out, with operands that are not

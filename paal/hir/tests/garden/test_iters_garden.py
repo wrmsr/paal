@@ -1,6 +1,6 @@
 # ruff: noqa: S101
 """
-Optimization Garden — Virtual Iterators (`range`, sequences, slices, `enumerate`, `reversed`, `dict`, `set`, tuples).
+Optimization Garden - Virtual Iterators (`range`, sequences, slices, `enumerate`, `reversed`, `dict`, `set`, tuples).
 """
 import array
 

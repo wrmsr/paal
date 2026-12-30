@@ -1,3 +1,4 @@
+# @paal-precheck-allow-any-unicode
 """Run alongside tokens.py with Python 3.15+ and python -m pytest -q test_tokens.py."""
 import ast
 import io

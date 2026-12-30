@@ -4901,7 +4901,7 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             deferred_stripped += vo.deferred_stripped;
             brc_queued_skipped += vo.brc_queued_skipped;
 
-            // Phase 3: Outside STW — fire weakref callbacks and reclaim `delete_now`.
+            // Phase 3: Outside STW - fire weakref callbacks and reclaim `delete_now`.
             int64_t tr0 = now_ns();
             for (size_t i = 0; i < vo.live_unpins.len; i++) {
                 Py_DECREF(vo.live_unpins.data[i]);

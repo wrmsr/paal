@@ -1,4 +1,3 @@
-# @om-lite
 """
 TODO:
  - https://github.com/python/cpython/issues/50970

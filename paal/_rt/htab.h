@@ -10,7 +10,7 @@
 
 
 // Open-addressed hash sets and maps with an explicit slot-state byte array (`0=empty`, `1=occupied`, `2=tombstone`)
-// so every key value — including 0 and -1 — is valid without reserved sentinels.
+// so every key value - including 0 and -1 - is valid without reserved sentinels.
 
 
 enum {

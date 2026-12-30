@@ -19,7 +19,7 @@ Modes & lifecycle:
 
 2. Eager boot-time preloading (`preload_modules` / `preload_paal`):
    Walk already-imported modules (e.g. `paal.hir`, `paal.qbe`, `paal.asm`, `paal.mir`, or user/stdlib modules),
-   collect their live `types.CodeType` objects (functions, methods, properties — zero imports, zero heap scans!),
+   collect their live `types.CodeType` objects (functions, methods, properties - zero imports, zero heap scans!),
    and immediately validate + materialize + attach every cached artifact BEFORE the first compilation request!
 """
 import functools

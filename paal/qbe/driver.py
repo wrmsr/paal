@@ -1,5 +1,5 @@
 """
-The per-function pass pipeline — the translation of qbe's ``main.c``.
+The per-function pass pipeline - the translation of qbe's ``main.c``.
 
 The pass sequence in ``_compile_func`` is the contract the passes rely on: each requires invariants the interleaved
 fill_cfg/fill_use/fill_dom/ssacheck calls establish. Unchanged instructions can keep their use lists. The original

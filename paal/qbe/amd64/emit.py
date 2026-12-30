@@ -1,5 +1,5 @@
 """
-amd64 assembly emission — the translation of qbe's ``amd64/emit.c``.
+amd64 assembly emission - the translation of qbe's ``amd64/emit.c``.
 
 Most instructions render through the format table ``_OMAP`` interpreted by ``_emitf`` (with the 2-address conversion
 prefixes ``+``/``-``); the special cases (mul/sub/neg/div/copy/addr/call/salloc/swap/cmov) are handled in ``_emitins``.

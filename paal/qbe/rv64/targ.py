@@ -1,4 +1,4 @@
-"""rv64 target definitions — the translation of qbe's ``rv64/targ.c``."""
+"""rv64 target definitions - the translation of qbe's ``rv64/targ.c``."""
 import threading
 
 from ...utils import dataclasses as dc

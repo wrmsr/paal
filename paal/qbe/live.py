@@ -1,5 +1,5 @@
 """
-Liveness analysis — the translation of qbe's ``live.c``.
+Liveness analysis - the translation of qbe's ``live.c``.
 
 Backward dataflow to a fixpoint over rpo, filling Blk.in_/out/gen and the per-class max-live counts nlive[2]. The low
 bitset word t[0] carries the machine-register liveness (registers are bit indices 0..63), which is where the target's

@@ -1,8 +1,8 @@
 """
-The IR builder and typechecker — the non-textual half of qbe's ``parse.c``.
+The IR builder and typechecker - the non-textual half of qbe's ``parse.c``.
 
-``Builder`` consumes ``il.Record`` streams directly — from paal's MIR in normal JIT compilation, or from
-``parse.Parser`` when reading IL text — without importing or touching any lexer/parser code. It resolves names into
+``Builder`` consumes ``il.Record`` streams directly - from paal's MIR in normal JIT compilation, or from
+``parse.Parser`` when reading IL text - without importing or touching any lexer/parser code. It resolves names into
 constants and types against a ``Context``, fills the instruction buffer, builds and typechecks each ``Fn``, and runs
 the ``dbgfile`` / ``data`` / ``func`` callbacks.
 
@@ -964,7 +964,7 @@ class Builder:
             al = 0
             v = rec.align
             while True:
-                # C: for (al=0; tokval.num /= 2; al++) — truncating division
+                # C: for (al=0; tokval.num /= 2; al++) - truncating division
                 v = -((-v) // 2) if v < 0 else v // 2
                 if not v:
                     break

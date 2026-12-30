@@ -1,5 +1,5 @@
 """
-Register allocation — the translation of qbe's ``rega.c``.
+Register allocation - the translation of qbe's ``rega.c``.
 
 Maps spilled-and-limited temporaries onto physical registers block by block (loop nests inside-out), propagating
 hints, resolving parallel moves at block boundaries into copy/swap chains, and inserting new blocks on edges that

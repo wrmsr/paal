@@ -1,6 +1,6 @@
 # ruff: noqa: S101
 """
-Optimization Garden — Escape Analysis & Object Virtualization.
+Optimization Garden - Escape Analysis & Object Virtualization.
 
 Section A guards baseline escape/virtualization idioms (plus soundness traps that MUST NOT be broken). Section B
 guards CFG-wide partial escape analysis (PEA) capabilities (cold-branch sinking, cross-type nested virtualization,
@@ -111,7 +111,7 @@ class _SlotHolder:
 
 
 ##
-# Section A — Existing escape / virtualization guarantees
+# Section A - Existing escape / virtualization guarantees
 
 
 def test_garden_frozen_callrecord_chained_virtualization() -> None:
@@ -324,7 +324,7 @@ def test_garden_soundness_finalizer_weakref_identity_and_overwrite() -> None:
 
 
 ##
-# Section B — CFG-wide Partial Escape Analysis (PEA)
+# Section B - CFG-wide Partial Escape Analysis (PEA)
 
 
 def test_garden_pea_cold_branch_alloc_instance() -> None:

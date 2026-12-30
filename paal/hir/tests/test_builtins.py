@@ -1,4 +1,5 @@
 # ruff: noqa: ANN001, ANN201, ANN202, ANN204, S101
+# @paal-precheck-allow-any-unicode
 """
 Truth tests and subscripts of the builtin types as instructions of the graph (ops.Truth, ops.Item; docs/87): a
 list's, a tuple's, a str's, a dict's truth a word read off the object, an int's its sign, None's a constant; `x[i]`

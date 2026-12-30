@@ -1,5 +1,5 @@
 """
-Spill-cost evaluation and spill-code insertion — the translation of qbe's ``spill.c``.
+Spill-cost evaluation and spill-code insertion - the translation of qbe's ``spill.c``.
 
 Walks blocks in reverse rpo keeping the set of temps that must be in registers, evicting the cheapest (loop-weighted)
 ones to packed 4/8-byte stack slots when pressure exceeds the target's register counts, inserting reloads/stores.

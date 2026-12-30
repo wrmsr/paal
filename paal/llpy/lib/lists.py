@@ -296,7 +296,7 @@ def ll_list_item(lst: ptr, idx: i64, tid: u64) -> ptr:
 def ll_list_item_status(lst: ptr, idx: i64, tid: u64) -> ptr:
     """
     Exact `list[idx]` for `IndexError` landings: returns a new ref on hit, or `NULL` strictly on out-of-bounds
-    (never on contention — falls back to `PyCriticalSection` for shared lists).
+    (never on contention - falls back to `PyCriticalSection` for shared lists).
     """
 
     hdr = PyObj(lst)

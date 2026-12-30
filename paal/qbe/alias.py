@@ -1,5 +1,5 @@
 """
-Pointer alias analysis — the translation of qbe's ``alias.c``.
+Pointer alias analysis - the translation of qbe's ``alias.c``.
 
 Classifies every temp's provenance (stack local / escaping local / constant / symbol / unknown) with base+offset
 tracking, answers may/must-alias queries, and records per-slot store masks for the memory passes.

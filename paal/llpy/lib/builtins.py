@@ -924,7 +924,7 @@ def ll_builtin_sum(tstate: ptr, iterable: ptr, start: ptr) -> ptr:
 
 
 ##
-# `list(iterable)`, `tuple(iterable)`, `set(iterable)` — fast gen / map / filter / seq materialization
+# `list(iterable)`, `tuple(iterable)`, `set(iterable)` - fast gen / map / filter / seq materialization
 
 
 # cpy: Objects/abstract.c:PySequence_List, Objects/listobject.c:_list_extend

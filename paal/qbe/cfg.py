@@ -1,5 +1,5 @@
 """
-Control-flow graph construction and manipulation — the translation of qbe's ``cfg.c``.
+Control-flow graph construction and manipulation - the translation of qbe's ``cfg.c``.
 
 RPO numbering (pruning unreachable blocks), predecessors, Cooper-Harvey-Kennedy dominators, dominance frontiers,
 loop nesting, dominator-tree depth/LCA, reachability, if-graph recognition, and the two jump simplification passes.

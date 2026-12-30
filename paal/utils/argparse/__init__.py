@@ -1,5 +1,5 @@
 # ruff: noqa: I001
-# @om-recommended-import-alias "ap"
+# @paal-recommended-import-alias "ap"
 import argparse
 
 lazy from .cli import (

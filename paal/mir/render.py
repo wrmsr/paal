@@ -1,7 +1,7 @@
 """
 Render a MIR Function for qbe: as qbe IL records (``render_records``), which ``qbe.build.Builder`` takes directly with
 no text in the middle, and as QBE IL text (``render_function``), which renders those exact records via ``qbe.il.render``
-— the form a worker process is sent, and the one to read. Because ``render_function`` formats ``render_records``, there
+- the form a worker process is sent, and the one to read. Because ``render_function`` formats ``render_records``, there
 is one renderer and the text always parses back to the exact same records.
 """
 import typing as ta

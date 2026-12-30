@@ -1,5 +1,5 @@
 """
-The System V AMD64 ABI lowering — the translation of qbe's ``amd64/sysv.c``.
+The System V AMD64 ABI lowering - the translation of qbe's ``amd64/sysv.c``.
 
 Classifies arguments/returns into INTEGER/SSE eightbytes (or memory), lowers calls/params/returns into register copies,
 loads/stores and stack blits, and expands vastart/vaarg against the register-save area.

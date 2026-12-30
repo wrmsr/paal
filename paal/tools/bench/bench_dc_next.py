@@ -6,7 +6,7 @@ Develops against **hand-written expansions** of what future dataclass codegen co
 `paal/utils/dataclasses/`), comparing stock Python slotted classes and PAAL's current `no_gc`+unboxed
 self-accel champion against pure-Python (zero `__paal__` annotations) candidates:
 
-  1. `ins_vec`   — Block instruction lists (`Blk.ins`, QBE-realistic ~4.1 ins/block distribution:
+  1. `ins_vec`   - Block instruction lists (`Blk.ins`, QBE-realistic ~4.1 ins/block distribution:
                    85% 1-4 ins, 12% 5-8 ins, 3% 9-40 ins):
                      - `slot_dc`:         pure-Python slotted `InsSlot` inside `list`
                      - `nogc_unboxed`:    current self-accel champion (`no_gc` + unboxed C members)
@@ -19,10 +19,10 @@ self-accel champion against pure-Python (zero `__paal__` annotations) candidates
                      - `dense_vec8_flat`: pure-Python flattened-column inline `SmallVec8` (8 `Ins` inline scalars +
                                           `FlatSoA` overflow; covers 97% of QBE blocks with 0 secondary allocs)
 
-  2. `tmp_table` — Dense large record table (`Fn.tmp`, 10,000 entries, 14 int fields + `name: str`):
+  2. `tmp_table` - Dense large record table (`Fn.tmp`, 10,000 entries, 14 int fields + `name: str`):
                      - `slot_dc`, `nogc_unboxed`, `flat_soa_view`, `adaptive_soa_view`, `flat_soa_idx`
 
-  3. `replace`   — Immutable value updates (`Jmp(type, arg, bit, flags)` + `Node8` + inlined parent `Blk.jmp`):
+  3. `replace`   - Immutable value updates (`Jmp(type, arg, bit, flags)` + `Node8` + inlined parent `Blk.jmp`):
                      - `stdlib_dc_replace`:        `dataclasses.replace(obj, ...)`
                      - `kwargs_replace`:           hand-written `def replace(self, **kw)`
                      - `sentinel_replace`:         specialized non-`**kwargs` `replace(*, type=_MISSING, ...)`
@@ -31,7 +31,7 @@ self-accel champion against pure-Python (zero `__paal__` annotations) candidates
                      - `inlined_parent_sentinel`:  `blk.jmp = blk.jmp.replace(type=..., arg=...)` on inline-expanded
                                                    parent `Blk` (testing 0-alloc PEA + sentinel folding!)
 
-  4. `synth_qbe` — End-to-end synthetic QBE mini-compiler pipeline (build -> fill_use -> live_scan ->
+  4. `synth_qbe` - End-to-end synthetic QBE mini-compiler pipeline (build -> fill_use -> live_scan ->
                    isel_mutate -> jmp_replace -> rega_reset -> dispose) + GC object delta & `gc.collect()` pause:
                      - `baseline_py` vs `current_nogc` vs `pure_py_next_sv4` vs `pure_py_next_sv8`
 

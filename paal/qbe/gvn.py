@@ -1,5 +1,5 @@
 """
-Global value numbering — the translation of qbe's ``gvn.c``.
+Global value numbering - the translation of qbe's ``gvn.c``.
 
 Subsumes copy elimination and constant folding: per instruction (in rpo) it canonicalizes, reassociates constant
 adds (``_assoccon``), tries ``copyref``/``foldref``, then dedups through a table of the live instructions (the dedup

@@ -12,7 +12,7 @@ Each `CachedArtifact` stores:
 - `pin_refs` (objects to pin in `md['pins']` for the lifetime of the attached code)
 
 Serialization uses a compact versioned binary envelope `[MAGIC | VERSION | FLAGS | CRC32 | PAYLOAD]` with optional
-zlib compression (and safe custom tagged encoding — no `pickle` execution of arbitrary callables!).
+zlib compression (and safe custom tagged encoding - no `pickle` execution of arbitrary callables!).
 """
 import compression.zstd as _zstd
 import hashlib

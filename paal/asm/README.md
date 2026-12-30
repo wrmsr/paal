@@ -4,23 +4,23 @@ A pure-Python, zero-dependency assembly toolbox: an assembler, a disassembler, a
 and readers for **amd64** and **arm64** (rv64 is a planned sibling), targeting **Linux (ELF)** and **Darwin
 (Mach-O)** as peers. Standard library only; the sole test dependency is pytest.
 
-It exists to be the assembly layer of a pure-Python JIT — but it goes further than a JIT strictly needs, all the way
+It exists to be the assembly layer of a pure-Python JIT - but it goes further than a JIT strictly needs, all the way
 to linkable `.o` files, because objects that gcc/clang can link are invaluable for testing, disassembly, analysis,
 and storage. The same machinery serves both: a JIT resolves relocations into executable memory, an object writer
-serializes them for a linker — one set of records, two consumers.
+serializes them for a linker - one set of records, two consumers.
 
 ## What it does
 
 - **Encode** instructions to machine code, from a fluent assembler or a structured `Instruction` value.
-- **Decode** machine code back to instructions — a real in-house disassembler, so debugging never shells out to an
+- **Decode** machine code back to instructions - a real in-house disassembler, so debugging never shells out to an
   external tool.
 - **Assemble** gas-dialect assembly text (the dialect a textual compiler back end emits) into a module.
 - **Write and read** ELF and Mach-O relocatable objects.
-- **Link** in memory — resolve a module's relocations against an address map, the JIT seam.
+- **Link** in memory - resolve a module's relocations against an address map, the JIT seam.
 
 Every instruction encoding is proven byte-for-byte against `llvm-mc` (and the GNU assembler) by differential sweep
 tests; nothing is trusted by transcription. The whole thing **fails closed**: anything it does not positively
-recognize — an unencodable operand, an unknown opcode, an unsupported relocation or object feature — raises.
+recognize - an unencodable operand, an unknown opcode, an unsupported relocation or object feature - raises.
 
 ## A taste
 
@@ -85,7 +85,7 @@ object writers, and the in-memory linker together.
 
 ## Scope
 
-Supported: the instruction subset a non-mathy general-purpose JIT needs — integer and basic SSE/FP arithmetic,
+Supported: the instruction subset a non-mathy general-purpose JIT needs - integer and basic SSE/FP arithmetic,
 moves and conversions, loads/stores and addressing modes, branches and calls, and a starter set of atomics (amd64
 `lock`-prefixed RMW + fences; arm64 acquire/release, exclusives, and LSE). Deliberately **out of scope**: TLS,
 privileged/IO instructions, vector/AVX-512, and Windows objects.

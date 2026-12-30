@@ -133,7 +133,7 @@ def native_target() -> str:
 @functools.cache
 def find_cross(target: str) -> tuple[list[str], list[str]] | None:
     """
-    Locate a cross compiler and qemu for the target, like tools/test.sh's find_cc_and_qemu (sans sysroot probing —
+    Locate a cross compiler and qemu for the target, like tools/test.sh's find_cc_and_qemu (sans sysroot probing -
     we only use static linking). Returns (cc argv prefix, qemu argv prefix), or None when the toolchain is missing.
     """
 

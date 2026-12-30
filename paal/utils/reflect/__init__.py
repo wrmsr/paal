@@ -1,5 +1,6 @@
 # ruff: noqa: I001
 # flake8: noqa: E402
+# @paal-recommended-import-alias "rfl"
 from .. import dataclasses as _dc
 
 

@@ -1,5 +1,5 @@
 """
-amd64 instruction selection — the translation of qbe's ``amd64/isel.c``.
+amd64 instruction selection - the translation of qbe's ``amd64/isel.c``.
 
 Checks constant placement, keeps immediates in 32 bits, exposes machine register constraints (division, shifts),
 implements fast locals, and recognizes complex addressing modes through the mgen-generated matcher tables (transcribed

@@ -1,4 +1,3 @@
-
 from ...utils.enum import Enum
 
 

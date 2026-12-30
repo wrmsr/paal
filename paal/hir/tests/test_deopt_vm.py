@@ -108,7 +108,7 @@ def test_deopt_vm_box_containers_bound_method_and_refcounts() -> None:
     t_lst = prog.mat_list([t_i, t_f])
     t_dct = prog.mat_dict([v_key, t_b])
     t_tup = prog.mat_tuple([t_lst, t_dct, vo])
-    # Close intermediate owned temps (t_i, t_f, t_lst, t_dct) — t_tup holds its own refs!
+    # Close intermediate owned temps (t_i, t_f, t_lst, t_dct) - t_tup holds its own refs!
     prog.xclose_many([t_i, t_f, t_lst, t_dct])
     t_out = prog.sr_op(t_tup, SR_SUB_AS_OBJ_STEAL)
     prog.ret(t_out)

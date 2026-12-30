@@ -1,5 +1,5 @@
 """
-amd64 target definitions — the translation of qbe's ``amd64/targ.c``.
+amd64 target definitions - the translation of qbe's ``amd64/targ.c``.
 
 The isel/emitfn callbacks are filled in by the isel/emit modules as they land; the Target instances are constructed
 lazily so this module stays import-light.

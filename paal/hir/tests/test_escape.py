@@ -1818,7 +1818,7 @@ def test_wave2_nested_loop_local_and_mutable_virtual_records(monkeypatch) -> Non
         assert 'VirtualRecord' in gm and 'CallRecord' not in gm, gm
         assert 'StoreField' not in gm, gm
         assert mutable_rec(1.0, 2.0, 3.0, 2.0) == 10.0
-        # Trigger cold deopt AFTER `p.x = p.x + dx` (`k` is int instead of float) — must materialize updated `p.x`!
+        # Trigger cold deopt AFTER `p.x = p.x + dx` (`k` is int instead of float) - must materialize updated `p.x`!
         assert mutable_rec(1.0, 2.0, 3.0, 3) == 14.0
 
 

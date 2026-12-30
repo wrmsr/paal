@@ -2,7 +2,7 @@
 Typed-Python AST -> SSA MIR compiler (`paal/llpy/compiler.py`).
 
 Parses `@mir_fn` / `@mir_inline` Python functions strictly from AST (never executing them as Python) and lowers them
-to `paal.mir.Function` SSA IR — emitting either immortal native stubs in `CodeMemory` or inline MIR directly into a
+to `paal.mir.Function` SSA IR - emitting either immortal native stubs in `CodeMemory` or inline MIR directly into a
 caller's `FunctionBuilder` / `FrameFunctionBuilder`.
 """
 import threading

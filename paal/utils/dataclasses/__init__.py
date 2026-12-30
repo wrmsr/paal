@@ -1,4 +1,5 @@
 # ruff: noqa: SLF001 I001
+# @paal-recommended-import-alias "dc"
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
     FrozenInstanceError,
 

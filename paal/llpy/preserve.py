@@ -367,7 +367,7 @@ def assemble_preserve_wrapper_relocatable(
 ) -> tuple[bytes, int]:
     """
     Assemble a relocatable preserve wrapper reading its target pointer from an 8-byte patch table at `pt_offset`
-    via PC-relative addressing (`rip` on amd64, `ldr x16, #lit` on arm64 — zero runtime relocations).
+    via PC-relative addressing (`rip` on amd64, `ldr x16, #lit` on arm64 - zero runtime relocations).
     """
 
     if arch == 'amd64':

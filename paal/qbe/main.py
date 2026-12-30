@@ -1,5 +1,5 @@
 """
-The CLI — the translation of qbe's ``main.c`` entry point.
+The CLI - the translation of qbe's ``main.c`` entry point.
 
 Each invocation makes its own Context and Driver. The per-function pass pipeline and owned-IR cleanup live in
 ``driver.py``; library callers use that Driver directly for text or IL records.

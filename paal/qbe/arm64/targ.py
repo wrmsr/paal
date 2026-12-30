@@ -1,4 +1,4 @@
-"""arm64 target definitions — the translation of qbe's ``arm64/targ.c``."""
+"""arm64 target definitions - the translation of qbe's ``arm64/targ.c``."""
 import sys
 import threading
 

@@ -1,4 +1,5 @@
 # ruff: noqa: S101
+# @paal-precheck-allow-any-unicode
 """
 The forms over plain data (paal.rote.uops: compare, tobool, subscr, contains, unpack, and arith's str and
 BINARY_OP_EXTEND forms) - each against the interpreter: on what it was specialized for, then on what its guards must

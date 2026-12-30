@@ -110,7 +110,7 @@ cmake-build:
 fix: fix-docstrings fix-ruff
 
 .PHONY: check
-check: flake8 ruff mypy
+check: flake8 ruff mypy precheck
 
 .PHONY: fix-docstrings
 fix-docstrings: venv
@@ -150,6 +150,10 @@ ruff-stats: venv
 .PHONY: mypy
 mypy: venv
 	${PYTHON} -m mypy ${SRCS}
+
+.PHONY: precheck
+precheck: venv
+	${PYTHON} -m paal.tools.precheck check paal
 
 CLANG_TIDY?=clang-tidy
 CLANG_TIDY_OPTS?=

@@ -914,7 +914,7 @@ def test_managed_dict_overflow_attrs_and_methods_no_deopt() -> None:
         assert get_code_state(r_call)['deopts'] == d_cn
 
         # Shadowing ONLY inner method `inc` (NOT outer `twice`) on a `valid == 0` instance must still deopt and call
-        # the shadowed attribute — proving `GuardUnshadowed(managed_dict=True)` is keyed per attribute name!
+        # the shadowed attribute - proving `GuardUnshadowed(managed_dict=True)` is keyed per attribute name!
         sh = make_rep(4)
         sh.inc = lambda k: 500 + k  # type: ignore[method-assign]
         assert r_call(sh, 5) == 545
@@ -2410,7 +2410,7 @@ def test_getattr3_default_and_attr_absent_cache(tmp_path) -> None:
             # lazy-dict PyFunction_Type: func_dict == NULL (fast ATTR_ABSENT) vs func_dict != NULL (slow hit)
             assert probe_mask(normal_fn) is True
             assert probe_mask(masked_fn) is False
-            # __getattr__ hook MUST NOT be cached as ATTR_ABSENT — __getattr__ must still run!
+            # __getattr__ hook MUST NOT be cached as ATTR_ABSENT - __getattr__ must still run!
             assert probe_mask(hook_obj) is False
             # @property raising AttributeError returns default; ValueError propagates!
             assert probe_mask(prop_obj) is True

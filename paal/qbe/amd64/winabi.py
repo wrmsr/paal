@@ -1,5 +1,5 @@
 """
-The Windows x64 ABI lowering — the translation of qbe's ``amd64/winabi.c``.
+The Windows x64 ABI lowering - the translation of qbe's ``amd64/winabi.c``.
 
 Major differences from SysV (see the C source comments): only 4 int + 4 float register slots sharing one counter;
 structs not sized 1/2/4/8 are passed by pointer to a local copy; varargs calls duplicate float args into the integer

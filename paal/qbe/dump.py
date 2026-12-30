@@ -1,5 +1,5 @@
 """
-Textual IR printers — the dump half of qbe's ``parse.c`` (``printcon``, ``printref``, ``printfn``).
+Textual IR printers - the dump half of qbe's ``parse.c`` (``printcon``, ``printref``, ``printfn``).
 
 Kept separate from ``parse.py`` and ``build.py`` so every pass can print a function for ``-d`` dumps without pulling in
 the IL lexer, parser, or builder (and without circular imports).

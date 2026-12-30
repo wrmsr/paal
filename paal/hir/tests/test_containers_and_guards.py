@@ -762,7 +762,7 @@ def test_truth_float_and_polymorphic_number_truth() -> None:
 
 def test_contains_set_empty_fastpath_and_ft_lockfree_dict_reads() -> None:
     """
-    `Contains(set)` inline empty-set fast path (scalar pure keys only — unhashable tuples must still raise
+    `Contains(set)` inline empty-set fast path (scalar pure keys only - unhashable tuples must still raise
     TypeError even on an empty set), plus multithreaded free-threaded lock-free owned-dict reads (`ob_tid == tid`
     with `GC_BITS_SHARED == 0` while multiple threads run concurrently).
     """

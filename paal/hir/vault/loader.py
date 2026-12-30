@@ -8,7 +8,7 @@ On load in Process 2:
    and verify every watched global / type / function / record constructor still matches.
 4. Resolve every `PatchSlot` into its 64-bit Process-2 value and write the `.rodata` `$__pt` table.
 5. On `arm64`, patch `.text` relocations against `CodeMemory.addr` using `Arm64Linker`. (On `amd64`, `.text` is
-   already 100% PIC — zero instruction patching needed!)
+   already 100% PIC - zero instruction patching needed!)
 6. Write `[text | pt]` into `_rt.CodeMemory`, mark executable, and return `(CodeMemory, metadata)`.
 
 If ANY step fails, all newly allocated native C resources (`DepSet`, `GlobalCacheCells`) are released immediately

@@ -1,4 +1,5 @@
 # ruff: noqa: ANN001, ANN201, ANN202, S101
+# @paal-precheck-allow-any-unicode
 """
 What the graph has established of an object's type reaches the `paal/llpy` helper inlined for it (docs/104): the
 helper is compiled for that type (`emit_inline`'s `exact`), and its own look at `ob_type` is not in the code.

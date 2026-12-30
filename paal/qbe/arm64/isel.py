@@ -1,5 +1,5 @@
 """
-arm64 instruction selection — the translation of qbe's ``arm64/isel.c``.
+arm64 instruction selection - the translation of qbe's ``arm64/isel.c``.
 
 Classifies immediates (12-bit, shifted, cmn-negatable), recognizes logical immediates, fixes constant/slot
 arguments into registers, and lowers comparisons/conditional jumps onto cmp/cmn/fcmpe + flag reads.

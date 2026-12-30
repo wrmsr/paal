@@ -1,5 +1,5 @@
 """
-Global code motion — the translation of qbe's ``gcm.c``.
+Global code motion - the translation of qbe's ``gcm.c``.
 
 Computes earliest (dominator-legal) and latest (use-legal) blocks per value, places each at the shallowest loop depth in
 between, removes unused eliminable instructions, sinks cheap ops to their point of use, and re-schedules instructions

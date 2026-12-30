@@ -863,7 +863,7 @@ class RefSymbolizer:
                 return fref
 
         # 6b. Code objects (`types.CodeType`): look up owning function in `own_globals` or loaded module matching
-        # `co_filename` (zero heap scan — only inspects dicts of already-loaded modules matching that filename).
+        # `co_filename` (zero heap scan - only inspects dicts of already-loaded modules matching that filename).
         if tp is types.CodeType:
             cref = self._symbolize_code(ta.cast(types.CodeType, obj))
             if cref is not None:
@@ -897,7 +897,7 @@ class RefSymbolizer:
             if sref is not None:
                 return sref
 
-        # 10. Enum members (`enum.Enum` / `enum.IntEnum` / `enum.Flag` — ubiquitous in `paal/qbe` & `paal/asm`!)
+        # 10. Enum members (`enum.Enum` / `enum.IntEnum` / `enum.Flag` - ubiquitous in `paal/qbe` & `paal/asm`!)
         eref = self._symbolize_enum_member(obj, tp)
         if eref is not None:
             return eref

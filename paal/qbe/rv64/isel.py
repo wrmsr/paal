@@ -1,5 +1,5 @@
 """
-rv64 instruction selection — the translation of qbe's ``rv64/isel.c``.
+rv64 instruction selection - the translation of qbe's ``rv64/isel.c``.
 
 Fixes immediates (12-bit signed range per the rv64 op table) and slots, sign-extends l temps used as w, and lowers
 comparisons onto slt/sltu/seqz/snez/xor combinations and the float compare primitives.

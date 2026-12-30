@@ -1,4 +1,4 @@
-"""Memory optimizations — the translation of qbe's ``mem.c``: slot promotion and stack-slot coalescing."""
+"""Memory optimizations - the translation of qbe's ``mem.c``: slot promotion and stack-slot coalescing."""
 import functools
 import sys
 import typing as ta

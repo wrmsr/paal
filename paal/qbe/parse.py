@@ -1,5 +1,5 @@
 """
-The IL lexer and grammar — the textual front end of qbe's ``parse.c``.
+The IL lexer and grammar - the textual front end of qbe's ``parse.c``.
 
 ``Parser`` reads IL text into ``il.Record`` events and hands each to a ``Builder`` (``build.py``) or any record sink,
 and that is all: no Context, no IR. Normal JIT compilation feeds records straight to ``Builder`` and never imports this

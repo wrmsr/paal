@@ -1,5 +1,5 @@
 """
-Core data structures and constants — the translation of qbe's ``all.h``.
+Core data structures and constants - the translation of qbe's ``all.h``.
 
 This is the "header" shared by the whole backend: the ``Ref`` operand value type and its helpers, the small enum-like
 integer constants (classes, ref kinds, comparison codes, ...), and the mutable record types (``Ins``, ``Phi``,
@@ -202,7 +202,7 @@ DZ = 6
 
 
 ##
-# Ref — the universal operand: a 3-bit kind + 29-bit payload packed into a u32 int.
+# Ref - the universal operand: a 3-bit kind + 29-bit payload packed into a u32 int.
 #
 # Layout: `(type << 29) | (val & 0x1FFFFFFF)`.
 # Because `RTMP == 0`, `R == 0`, `TMP(t) == t`, and `0 < r < TMP0` iff `r` is a physical register.
@@ -225,9 +225,9 @@ def ref_val(r: Ref) -> int:
 
 
 # Sentinels and constructors (qbe macros).
-R: Ref = 0  # make_ref(RTMP, 0) — "no ref"
-UNDEF: Ref = 0x20000000  # make_ref(RCON, 0) — uninitialized data
-CON_Z: Ref = 0x20000001  # make_ref(RCON, 1) — the constant 0
+R: Ref = 0  # make_ref(RTMP, 0) - "no ref"
+UNDEF: Ref = 0x20000000  # make_ref(RCON, 0) - uninitialized data
+CON_Z: Ref = 0x20000001  # make_ref(RCON, 1) - the constant 0
 
 
 def TMP(x: int) -> Ref:  # noqa: N802
@@ -504,7 +504,7 @@ class Ins:
         return Ins(self.op, self.cls, self.to, self.arg0, self.arg1, self.iid)
 
     def set_from(self, o: Ins) -> None:
-        """C struct assignment `*i = *o` — but iid stays, since it tracks this object's position."""
+        """C struct assignment `*i = *o` - but iid stays, since it tracks this object's position."""
 
         self.op = o.op
         self.cls = o.cls
@@ -689,7 +689,7 @@ class Tmp:
     hint_w: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     hint_m_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
     hint_m_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
-    # Flattened Alias (`alias_slot == -1` means None; non-negative is an index into `fn.tmp` — zero cycles!)
+    # Flattened Alias (`alias_slot == -1` means None; non-negative is an index into `fn.tmp` - zero cycles!)
     alias_type: int = dc.field(default=ABOT) | dc.field_options(unboxed='i32')
     alias_base: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     alias_offset: int = dc.field(default=0) | dc.field_options(unboxed='i64')

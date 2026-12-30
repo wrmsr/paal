@@ -1,6 +1,6 @@
 # ruff: noqa: SLF001
 """
-Shared machinery — the translation of qbe's ``util.c`` (plus the globals from ``main.c``).
+Shared machinery - the translation of qbe's ``util.c`` (plus the globals from ``main.c``).
 
 Each Context owns its instruction scratch buffer, aggregate type table, interned strings, target and debug flags.
 Backward emission decrements ``curi`` from zero: a negative index into ``insb``. The buffer grows at its front, so
@@ -394,7 +394,7 @@ def emiti(ctx: Context, i: Ins, *, copy: bool = True) -> None:
 
 
 def nopify(i: Ins) -> None:
-    """C's `*i = (Ins){.op = Onop}` — zero the instruction in place (iid is positional, so it survives)."""
+    """C's `*i = (Ins){.op = Onop}` - zero the instruction in place (iid is positional, so it survives)."""
 
     i.op = O.nop
     i.cls = 0

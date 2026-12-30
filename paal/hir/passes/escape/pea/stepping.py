@@ -372,7 +372,7 @@ class _Stepper:
 
         # Non-observed `Release` always flushes `state.pending` on its slow path and closes any materialized
         # stack virtuals; other ops are allowed when `is_pending_safe_call` classifies them as `'fl'` (anywhere)
-        # or `'framed'` (cold block, locals only — framed `sync` would re-materialize stack virtuals on every hit).
+        # or `'framed'` (cold block, locals only - framed `sync` would re-materialize stack virtuals on every hit).
         if isinstance(op, Release) and not op.observed:
             return
 
@@ -595,7 +595,7 @@ class _Stepper:
         if blk is ost.desc.alloc_block and vid not in tr.folded_vids:
             tr.escaped_at_def_only[vid] = True
 
-        # Check if any live local holds `vid` — if so, write materialized object into that local too
+        # Check if any live local holds `vid` - if so, write materialized object into that local too
         # so `f_locals[idx] is escaped_obj` holds even on later deopt! Reject conditional (`live_flag`) locals
         # since an unconditional `StoreLocal` here would clobber the real object when `live_flag == False`.
         bound_entries = [(idx, lb) for idx, lb in st.locals_.items() if lb.vid == vid]

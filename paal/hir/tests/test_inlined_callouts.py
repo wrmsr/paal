@@ -638,7 +638,7 @@ def pipeline(d, inc, x):
         drive(pipeline, [(d, inc, 5)])
         graph = graph_of(pipeline)
         assert pipeline(d, inc, 5) == 11
-        # Both Base.__call__ AND each subclass's _transform are spliced completely — ZERO Call ops left!
+        # Both Base.__call__ AND each subclass's _transform are spliced completely - ZERO Call ops left!
         assert 'Call' not in graph, graph
 
 

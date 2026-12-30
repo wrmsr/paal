@@ -1,4 +1,4 @@
-"""arm64 registers — the translation of qbe's ``arm64/all.h``."""
+"""arm64 registers - the translation of qbe's ``arm64/all.h``."""
 from ..check import check
 from ..types import TMP0
 

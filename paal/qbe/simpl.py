@@ -1,5 +1,5 @@
 """
-Late simplifications — the translation of qbe's ``simpl.c``: lower blits into load/store runs and turn unsigned
+Late simplifications - the translation of qbe's ``simpl.c``: lower blits into load/store runs and turn unsigned
 division/remainder by powers of two into shifts/masks.
 """
 import typing as ta

@@ -1,5 +1,5 @@
 """
-If-conversion — the translation of qbe's ``ifopt.c``: replace small if-then[-else] graphlets with sel instructions.
+If-conversion - the translation of qbe's ``ifopt.c``: replace small if-then[-else] graphlets with sel instructions.
 """
 import sys
 

@@ -1,6 +1,6 @@
 # ruff: noqa: S101
 """
-Optimization Garden — `no_gc`/`PyMemberDef`, `struct` Ops, `ForwardLoads`, Container Fusions,
+Optimization Garden - `no_gc`/`PyMemberDef`, `struct` Ops, `ForwardLoads`, Container Fusions,
 and Multi-Optimization Combinations.
 """
 import array

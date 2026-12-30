@@ -1321,7 +1321,7 @@ def test_wave6c_call_safe_hoisting_and_never_called_frameless() -> None:
 
     import typing as _ta  # noqa: PLC0415
 
-    import paal  # noqa: PLC0415
+    from ... import api  # noqa: PLC0415
 
     ns: dict[str, _ta.Any] = {}
     exec(
@@ -1424,7 +1424,7 @@ def cond_unbox_in_loop(xs, opt):
         # 3a. Cold `never_called` error helper allows frameless compilation and raises cleanly if taken.
         fn_die = ns['hot_with_never_called']
         drive(fn_die, [(1, 2), (5, 7)])
-        md_die = paal.get_compiled_metadata(fn_die.__code__) or {}
+        md_die = api.get_compiled_metadata(fn_die.__code__) or {}
         assert md_die.get('frameless_offset') is not None, md_die
         assert fn_die(4, 3) == 15
         with pytest.raises(RuntimeError, match='neg'):
@@ -1433,7 +1433,7 @@ def cond_unbox_in_loop(xs, opt):
         # 3b. Cold `never_called` branch that later turns hot (>=40 calls) self-heals cleanly.
         fn_warm = ns['hot_with_later_warm_cold_call']
         drive(fn_warm, [(1, 2), (3, 4)])
-        md_warm = paal.get_compiled_metadata(fn_warm.__code__) or {}
+        md_warm = api.get_compiled_metadata(fn_warm.__code__) or {}
         assert md_warm.get('frameless_offset') is not None, md_warm
         for k in range(50):
             assert fn_warm(-1, k) == k + 100

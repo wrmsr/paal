@@ -1,5 +1,5 @@
 """
-Post-RA arm64 load/store pairing (`ldp`/`stp`) — not in C qbe.
+Post-RA arm64 load/store pairing (`ldp`/`stp`) - not in C qbe.
 
 Scans each basic block after register allocation and stack-slot reuse to pair 64-bit GPR (`KL`) and FPR (`KD`)
 loads or stores targeting adjacent 8-byte offsets from the same base register (within `stp`/`ldp`'s 7-bit signed

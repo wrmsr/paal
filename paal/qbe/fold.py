@@ -1,5 +1,5 @@
 """
-Constant folding — the translation of qbe's ``fold.c`` (helpers consumed by GVN; "boring folding code").
+Constant folding - the translation of qbe's ``fold.c`` (helpers consumed by GVN; "boring folding code").
 
 The arithmetic must reproduce C/x86 semantics exactly: two's-complement wraparound, truncating signed division,
 x86-style float-to-int conversion for out-of-range values (the reference binary is built for x86-64), and

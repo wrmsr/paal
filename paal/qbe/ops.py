@@ -1,5 +1,5 @@
 """
-The operation table — the translation of qbe's ``ops.h`` X-macro file.
+The operation table - the translation of qbe's ``ops.h`` X-macro file.
 
 ``OPS`` transcribes one row per operation, in ops.h order: (name, argcls letters, flag bits, amd64 X(nmem, zflag,
 lflag), rv64 V(imm)). From it we build the core ``optab`` (indexed by ``O``); the per-arch columns are consumed by

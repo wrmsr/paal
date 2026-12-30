@@ -1,5 +1,5 @@
 # ruff: noqa: S101
-"""Optimization Garden — Loop-Invariant Hoisting, `ArrayBuf` Lock Elision, `ArrayCache`, and Native Int Collections."""
+"""Optimization Garden - Loop-Invariant Hoisting, `ArrayBuf` Lock Elision, `ArrayCache`, and Native Int Collections."""
 import array
 import typing as ta
 

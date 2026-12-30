@@ -1,6 +1,6 @@
 # ruff: noqa: S101
 """
-Optimization Garden — Entries (`[FL]` frameless, `[UB]` unboxed), Splicing, Polymorphic PICs, Pure `CallC`, ABC Cache.
+Optimization Garden - Entries (`[FL]` frameless, `[UB]` unboxed), Splicing, Polymorphic PICs, Pure `CallC`, ABC Cache.
 """
 import abc
 import struct

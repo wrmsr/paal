@@ -1,5 +1,5 @@
 """
-arm64 assembly emission — the translation of qbe's ``arm64/emit.c``.
+arm64 assembly emission - the translation of qbe's ``arm64/emit.c``.
 
 The ``_emitf`` interpreter turns the first space of each format into a tab (qbe's column convention), handles the
 %W/%L/%S/%D class overrides and the %? scratch register (ip1 / v31), and prints arm64 immediates with the lsl-12

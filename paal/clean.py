@@ -5,7 +5,7 @@ CPython 3.15t allocates GC-tracked objects from per-thread mimalloc heaps (`_Py_
 `_Py_MIMALLOC_HEAP_GC_PRE`) backed by 32 MiB segments (64 KiB pages on 64-bit), and stop-the-world `gc.collect()`
 linearly scans every block slot of every live page in every non-empty segment. If a compile thread allocates tens of
 thousands of ephemeral compiler IR objects and retains even a handful of GC-tracked metadata objects on the same thread
-heap, those survivors pin peak scratch segments forever — inflating `gc.collect()` pauses 5-15x.
+heap, those survivors pin peak scratch segments forever - inflating `gc.collect()` pauses 5-15x.
 
 The structural boundary here inverts that:
 - Clean `paal-jit` threads own runtime state, `CodeMap`, `codedicts`, `ProfileStore`, lazy compiler imports, and commit

@@ -1,4 +1,4 @@
-"""rv64 registers — the translation of qbe's ``rv64/all.h``."""
+"""rv64 registers - the translation of qbe's ``rv64/all.h``."""
 from ..check import check
 from ..types import TMP0
 

@@ -1,5 +1,5 @@
 """
-The RISC-V LP64D ABI lowering — the translation of qbe's ``rv64/abi.c``.
+The RISC-V LP64D ABI lowering - the translation of qbe's ``rv64/abi.c``.
 
 Flattens small float-bearing structs onto FP registers (``_fpstruct``), classifies the rest onto integer registers
 or the stack (``Cstk1``/``Cstk2`` halves, ``Cptr`` for large), and lowers calls/params/returns/varargs.

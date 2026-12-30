@@ -1,4 +1,4 @@
-"""rv64 assembly emission — the translation of qbe's ``rv64/emit.c``."""
+"""rv64 assembly emission - the translation of qbe's ``rv64/emit.c``."""
 import typing as ta
 
 from ..bits import bit

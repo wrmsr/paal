@@ -1,5 +1,5 @@
 """
-Load elimination — the translation of qbe's ``load.c``.
+Load elimination - the translation of qbe's ``load.c``.
 
 For each load, ``_def`` walks backward through stores/loads/blits (and recursively across the CFG, creating phis)
 trying to reassemble the loaded slice from known values, shifting/masking/casting partial overlaps together. New

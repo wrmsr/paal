@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# @om-script
-# @om-precheck-allow-any-unicode
+# @paal-script
+# @paal-precheck-allow-any-unicode
 """
 Pure-stdlib JUnit XML -> GitHub Actions job summary + optional annotations.
 

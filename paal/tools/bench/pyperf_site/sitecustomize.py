@@ -107,7 +107,7 @@ def _activate_cinderx_inprocess() -> None:
 
 
 def _activate_paal_command_child(engine: str) -> None:
-    import paal  # noqa: PLC0415
+    import paal  # noqa
 
     threshold = int(os.environ.get('PAAL_PYPERF_THRESHOLD', '2'))
     compile_workers = int(os.environ.get('PAAL_PYPERF_WORKERS', '0'))

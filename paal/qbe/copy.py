@@ -1,5 +1,5 @@
 """
-Copy/extension detection helpers — the translation of qbe's ``copy.c``.
+Copy/extension detection helpers - the translation of qbe's ``copy.c``.
 
 Not a standalone pass in this qbe version: exports ``copyref``/``phicopyref`` (consumed by GVN) and ``narrowpars``
 (inserts early zero-extensions for narrowly-used parameters, helping extension hoisting out of loops). Built on two

@@ -311,7 +311,7 @@ def _run_scenario_in_process(scenario: str, k: int, watchdog_s: float) -> int:
                 paal_shutdown()
 
         elif scenario == 'gc_collect_oom':
-            import paal.gc as pgc
+            from ... import gc as pgc
 
             class _GcBox:
                 def __init__(self, v: int) -> None:

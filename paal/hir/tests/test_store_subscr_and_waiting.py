@@ -260,7 +260,7 @@ def test_waiting_wakes_outer_caller_when_callee_optimizes() -> None:
     """
     An outer caller compiled to `hir` before its callee has profiled records `held_back > 0` and registers in
     `HirEngine._waiting`. When the callee later finishes its optimizing compile, `_waiting` wakes the caller via
-    `request_tier_up` immediately — even if the caller is never called `RETIER_AFTER` (64) more times.
+    `request_tier_up` immediately - even if the caller is never called `RETIER_AFTER` (64) more times.
     """
 
     def outer(xs: list[int], flag: bool) -> int:
@@ -304,7 +304,7 @@ def test_waiting_wakes_outer_caller_when_callee_optimizes() -> None:
         md_inner = get_compiled_metadata(_waiting_inner)
         assert md_inner is not None and md_inner.get('kind') == 'hir', md_inner
 
-        # 5. `_waiting` must have woken and recompiled `outer` with `_waiting_inner` spliced — 0 calls to `outer`!
+        # 5. `_waiting` must have woken and recompiled `outer` with `_waiting_inner` spliced - 0 calls to `outer`!
         md_after = get_compiled_metadata(outer)
         assert md_after is not None and md_after.get('kind') == 'hir', md_after
         assert md_after.get('retiers', 0) >= 1, md_after

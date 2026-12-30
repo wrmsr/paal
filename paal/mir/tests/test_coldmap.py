@@ -176,7 +176,7 @@ def test_native_coldexit_and_coldcall_execution() -> None:
     assert res_exit == 1 * 10000 + 20 * 100 + 45 + 999
     assert captured[-1] == (ctx_magic, 102, [1, 20, 21, 999], 4.5)
 
-    # 3. Resuming ColdCall (site 101) — returns 1000 + int(d*10), then JIT adds preserved `s = a + b`!
+    # 3. Resuming ColdCall (site 101) - returns 1000 + int(d*10), then JIT adds preserved `s = a + b`!
     res_call = fn(2, 30, 4.5)
     # d = 4.5 + 2.0 = 6.5 -> handler returns 1065; JIT resumes and adds s = 32 -> 1097!
     assert res_call == 1065 + 32

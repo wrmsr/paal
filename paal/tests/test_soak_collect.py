@@ -7,8 +7,6 @@ import os.path
 import subprocess
 import sys
 
-import paal
-
 
 _SCRIPT = """
 import gc
@@ -55,6 +53,8 @@ other.join()
 
 
 def _run(mode: str) -> str:
+    import paal  # noqa
+
     root = os.path.dirname(os.path.dirname(os.path.abspath(paal.__file__)))
     proc = subprocess.run(
         [sys.executable, '-c', _SCRIPT, mode],
