@@ -5,6 +5,7 @@ Parses real C headers (including `<Python.h>`, `<internal/pycore_*.h>`, `<stdint
 `TargetSpec` — extracting exact target-accurate `sizeof`/`alignof`/`offsetof`, struct/union layouts, `enum` values,
 integer `#define` macro constants, and `extern` C function signatures — plus generating mypy/PyCharm `.pyi` stubs!
 """
+import json
 import typing as ta
 
 from paal.utils import dataclasses as dc
@@ -21,12 +22,16 @@ from ..c.parsing import declarator_name
 from ..c.preprocess import NativePreprocessor
 from ..c.targets import TargetSpec
 from ..c.targets import host_target
+from ..c.targets import parse_target
 from ..c.types import ArrayType
 from ..c.types import CType
 from ..c.types import EnumType
+from ..c.types import FieldDecl
 from ..c.types import FloatKind
 from ..c.types import FloatType
+from ..c.types import FuncParamType
 from ..c.types import FuncType
+from ..c.types import IntRank
 from ..c.types import IntType
 from ..c.types import LayoutCalculator
 from ..c.types import PtrType
@@ -165,6 +170,269 @@ class CHeaderModule:
             lines.append(f'def {fname}({", ".join(p_strs)}) -> {ret_s}: ...')
 
         return '\n'.join(lines) + '\n'
+
+    ##
+    # Build-time ABI snapshot serialization (compact JSON with transitive record-closure pruning!).
+
+    def to_snapshot(
+            self,
+            *,
+            structs: ta.Sequence[str] | None = None,
+            functions: ta.Sequence[str] | None = None,
+            constants: ta.Sequence[str] | None = None,
+    ) -> dict[str, ta.Any]:
+        """
+        Export a portable, zero-parser build-time ABI snapshot dict. When `structs` / `functions` / `constants` are
+        given, only the requested items and the transitive closure of their referenced records are retained!
+        """
+
+        sel_typedefs: dict[str, CType] = {}
+        sel_tags: dict[str, RecordRefType] = {}
+        if structs is None:
+            sel_typedefs = dict(self.typedefs)
+            sel_tags = dict(self.struct_tags)
+        else:
+            for sname in structs:
+                if sname in self.typedefs:
+                    sel_typedefs[sname] = self.typedefs[sname]
+                if sname in self.struct_tags:
+                    sel_tags[sname] = self.struct_tags[sname]
+                elif sname not in sel_typedefs:
+                    sel_tags[sname] = self.resolve_record(sname)
+
+        sel_funcs: dict[str, FuncType] = (
+            dict(self.functions)
+            if functions is None
+            else {fname: self.func_sig(fname) for fname in functions}
+        )
+        sel_consts: dict[str, int] = (
+            dict(self.constants)
+            if constants is None
+            else {cname: self.const(cname) for cname in constants if cname in self.constants}
+        )
+
+        # Compute compact transitive closure of referenced record IDs -> contiguous 0..K-1 IDs.
+        rid_remap: dict[int, int] = {}
+        queue: list[int] = []
+
+        def visit_type(ty: CType) -> None:
+            if isinstance(ty, RecordRefType):
+                if ty.record_id not in rid_remap:
+                    rid_remap[ty.record_id] = len(rid_remap)
+                    queue.append(ty.record_id)
+            elif isinstance(ty, PtrType):
+                visit_type(ty.pointee)
+            elif isinstance(ty, ArrayType):
+                visit_type(ty.elem)
+            elif isinstance(ty, FuncType):
+                visit_type(ty.ret)
+                for p in ty.params:
+                    visit_type(p.ty)
+
+        for ty in sel_typedefs.values():
+            visit_type(ty)
+        for ref in sel_tags.values():
+            visit_type(ref)
+        for fn_ty in sel_funcs.values():
+            visit_type(fn_ty)
+
+        qi = 0
+        while qi < len(queue):
+            old_rid = queue[qi]
+            qi += 1
+            rdef = self.records.get(old_rid)
+            if rdef.fields is not None:
+                for fl in rdef.fields:
+                    visit_type(fl.ty)
+
+        records_out: list[dict[str, ta.Any]] = []
+        for old_rid in queue:
+            rdef = self.records.get(old_rid)
+            fields_json: list[dict[str, ta.Any]] | None = None
+            if rdef.fields is not None:
+                fields_json = [
+                    {
+                        'name': fl.name,
+                        'ty': _encode_ctype(fl.ty, rid_remap),
+                        **({'bit_width': fl.bit_width} if fl.bit_width is not None else {}),
+                    }
+                    for fl in rdef.fields
+                ]
+            records_out.append({
+                'tag': rdef.tag,
+                'is_union': rdef.is_union,
+                'fields': fields_json,
+                'align_override': rdef.align_override,
+                'is_packed': rdef.is_packed,
+            })
+
+        return {
+            'schema': 1,
+            'target': self.target.name,
+            'records': records_out,
+            'typedefs': {k: _encode_ctype(v, rid_remap) for k, v in sorted(sel_typedefs.items())},
+            'struct_tags': {k: _encode_ctype(v, rid_remap) for k, v in sorted(sel_tags.items())},
+            'functions': {k: _encode_ctype(v, rid_remap) for k, v in sorted(sel_funcs.items())},
+            'constants': dict(sorted(sel_consts.items())),
+        }
+
+    def to_json(
+            self,
+            *,
+            structs: ta.Sequence[str] | None = None,
+            functions: ta.Sequence[str] | None = None,
+            constants: ta.Sequence[str] | None = None,
+            indent: int | None = None,
+    ) -> str:
+        return json.dumps(
+            self.to_snapshot(structs=structs, functions=functions, constants=constants),
+            indent=indent,
+            sort_keys=True,
+        )
+
+    @classmethod
+    def from_snapshot(cls, data: ta.Mapping[str, ta.Any]) -> CHeaderModule:
+        """Reconstruct a `CHeaderModule` in sub-millisecond time without invoking the C preprocessor or parser."""
+
+        if data.get('schema') != 1:
+            raise CImportError(f'unsupported CHeaderModule snapshot schema: {data.get("schema")!r}')
+        target = parse_target(str(data['target']))
+        records = RecordRegistry()
+        raw_recs = data['records']
+        for rec in raw_recs:
+            records.declare(rec['tag'], is_union=bool(rec['is_union']))
+        for rid, rec in enumerate(raw_recs):
+            if rec['fields'] is not None:
+                flds = [
+                    FieldDecl(
+                        name=fl['name'],
+                        ty=_decode_ctype(fl['ty']),
+                        bit_width=fl.get('bit_width'),
+                    )
+                    for fl in rec['fields']
+                ]
+                records.define(
+                    rid,
+                    flds,
+                    align_override=rec.get('align_override'),
+                    is_packed=bool(rec.get('is_packed', False)),
+                )
+
+        typedefs = {k: _decode_ctype(v) for k, v in data['typedefs'].items()}
+        struct_tags: dict[str, RecordRefType] = {}
+        for k, v in data['struct_tags'].items():
+            dt = _decode_ctype(v)
+            if not isinstance(dt, RecordRefType):
+                raise CImportError(f'invalid struct tag in snapshot: {k!r}')
+            struct_tags[k] = dt
+        functions: dict[str, FuncType] = {}
+        for k, v in data['functions'].items():
+            ft = _decode_ctype(v)
+            if not isinstance(ft, FuncType):
+                raise CImportError(f'invalid function type in snapshot: {k!r}')
+            functions[k] = ft
+        constants = {str(k): int(v) for k, v in data['constants'].items()}
+        layout = LayoutCalculator(target, records)
+        return cls(
+            target=target,
+            records=records,
+            layout=layout,
+            typedefs=typedefs,
+            struct_tags=struct_tags,
+            functions=functions,
+            constants=constants,
+        )
+
+    @classmethod
+    def from_json(cls, text: str) -> CHeaderModule:
+        return cls.from_snapshot(json.loads(text))
+
+
+def _encode_ctype(ty: CType, rid_remap: ta.Mapping[int, int]) -> dict[str, ta.Any]:
+    if isinstance(ty, VoidType):
+        return {'k': 'void'}
+    if isinstance(ty, IntType):
+        d: dict[str, ta.Any] = {'k': 'int', 'rank': int(ty.rank), 'signed': ty.signed}
+        if ty.is_atomic:
+            d['atomic'] = True
+        if ty.is_volatile:
+            d['volatile'] = True
+        return d
+    if isinstance(ty, FloatType):
+        d = {'k': 'float', 'fk': ty.kind.value}
+        if ty.is_atomic:
+            d['atomic'] = True
+        if ty.is_volatile:
+            d['volatile'] = True
+        return d
+    if isinstance(ty, PtrType):
+        d = {'k': 'ptr', 'to': _encode_ctype(ty.pointee, rid_remap)}
+        if ty.is_const:
+            d['const'] = True
+        if ty.is_atomic:
+            d['atomic'] = True
+        if ty.is_volatile:
+            d['volatile'] = True
+        return d
+    if isinstance(ty, ArrayType):
+        return {'k': 'arr', 'elem': _encode_ctype(ty.elem, rid_remap), 'len': ty.length}
+    if isinstance(ty, FuncType):
+        return {
+            'k': 'fn',
+            'ret': _encode_ctype(ty.ret, rid_remap),
+            'params': [[p.name, _encode_ctype(p.ty, rid_remap)] for p in ty.params],
+            'vararg': ty.vararg,
+            'unproto': ty.unprototyped,
+        }
+    if isinstance(ty, RecordRefType):
+        return {'k': 'rec', 'id': rid_remap[ty.record_id], 'tag': ty.tag, 'union': ty.is_union}
+    if isinstance(ty, EnumType):
+        return {'k': 'enum', 'tag': ty.tag, 'under': _encode_ctype(ty.underlying, rid_remap)}
+    raise CImportError(f'cannot serialize CType: {ty!r}')
+
+
+def _decode_ctype(d: ta.Mapping[str, ta.Any]) -> CType:
+    k = d['k']
+    if k == 'void':
+        return VoidType()
+    if k == 'int':
+        return IntType(
+            rank=IntRank(d['rank']),
+            signed=bool(d['signed']),
+            is_atomic=bool(d.get('atomic', False)),
+            is_volatile=bool(d.get('volatile', False)),
+        )
+    if k == 'float':
+        return FloatType(
+            kind=FloatKind(d['fk']),
+            is_atomic=bool(d.get('atomic', False)),
+            is_volatile=bool(d.get('volatile', False)),
+        )
+    if k == 'ptr':
+        return PtrType(
+            pointee=_decode_ctype(d['to']),
+            is_const=bool(d.get('const', False)),
+            is_atomic=bool(d.get('atomic', False)),
+            is_volatile=bool(d.get('volatile', False)),
+        )
+    if k == 'arr':
+        return ArrayType(elem=_decode_ctype(d['elem']), length=d['len'])
+    if k == 'fn':
+        params = tuple(FuncParamType(name=p[0], ty=_decode_ctype(p[1])) for p in d['params'])
+        return FuncType(
+            ret=_decode_ctype(d['ret']),
+            params=params,
+            vararg=bool(d.get('vararg', False)),
+            unprototyped=bool(d.get('unproto', False)),
+        )
+    if k == 'rec':
+        return RecordRefType(record_id=int(d['id']), tag=d['tag'], is_union=bool(d['union']))
+    if k == 'enum':
+        under = _decode_ctype(d['under'])
+        if not isinstance(under, IntType):
+            raise CImportError(f'invalid enum underlying type: {under!r}')
+        return EnumType(tag=d['tag'], underlying=under)
+    raise CImportError(f'unknown serialized CType kind: {k!r}')
 
 
 def _ctype_to_pyi(ty: CType, layout: LayoutCalculator, known_structs: set[str]) -> str:

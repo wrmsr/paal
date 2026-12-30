@@ -28,7 +28,6 @@ from ..c.types import C_UINT
 from ..c.types import C_ULONG
 from ..c.types import C_USHORT
 from ..c.types import C_VOID
-from ..c.types import C_VOID_PTR
 from ..c.types import ArrayType
 from ..c.types import CType
 from ..c.types import FieldDecl
@@ -97,6 +96,7 @@ class StructSpec:
     name: str
     cls: type
     fields: tuple[StructFieldSpec, ...]
+    prefix_fields: tuple[StructFieldSpec, ...] = ()
     align: int | None = None
     packed: bool = False
     is_union: bool = False
@@ -161,9 +161,6 @@ if ta.TYPE_CHECKING:
 
         def __call__(self, *args: ta.Any) -> ta.Any: ...
 
-    class PyObj:
-        """Opaque `PyObject *` handle (owned or borrowed depending on API contract)."""
-
     SCALAR_TYPES: ta.Mapping[str, LlScalarType]
 else:
     i8 = LlScalarType('i8', C_SCHAR)
@@ -227,7 +224,6 @@ else:
             return LlFnPtrType(params=ptup, ret=ret)
 
     FnPtr = _FnPtrFactory()
-    PyObj = LlScalarType('PyObj', C_VOID_PTR)
 
     SCALAR_TYPES = frozendict({
         'i8': i8,
@@ -247,7 +243,6 @@ else:
         'bool': bool_,
         'void': void,
         'None': void,
-        'PyObj': PyObj,
     })
 
 
@@ -274,6 +269,7 @@ def struct(
         align: int | None = None,
         packed: bool = False,
         union: bool = False,
+        prefix_fields: ta.Sequence[StructFieldSpec] = (),
 ) -> ta.Callable[[type[T]], type[T]]:
     ...
 
@@ -285,6 +281,7 @@ def struct(
         align: int | None = None,
         packed: bool = False,
         union: bool = False,
+        prefix_fields: ta.Sequence[StructFieldSpec] = (),
 ) -> ta.Any:
     """Decorate a Python class to define a native C-ABI `struct` (or `union`) with optional methods."""
 
@@ -295,12 +292,13 @@ def struct(
         for attr_name, attr_val in target_cls.__dict__.items():
             if callable(attr_val) and not attr_name.startswith('__'):
                 methods[attr_name] = attr_val
-            elif attr_name in ('__enter__', '__exit__') and callable(attr_val):
+            elif attr_name in ('__enter__', '__exit__', '__init__', '__del__') and callable(attr_val):
                 methods[attr_name] = attr_val
         spec = StructSpec(
             name=target_cls.__name__,
             cls=target_cls,
             fields=fields,
+            prefix_fields=tuple(prefix_fields),
             align=align,
             packed=packed,
             is_union=union,
@@ -357,7 +355,7 @@ class LlTypeBridge:
         local_ns = dict(ns)
         local_ns[spec.name] = spec.cls
         c_fields: list[FieldDecl] = []
-        for f in spec.fields:
+        for f in (*spec.prefix_fields, *spec.fields):
             fty = self.to_ctype(f.type_expr, local_ns)
             c_fields.append(FieldDecl(name=f.name, ty=fty))
         self._records.define(ref.record_id, c_fields, align_override=spec.align, is_packed=spec.packed)

@@ -380,6 +380,10 @@ class Llpy2Lowerer:
         if gv.name in self._globals_map:
             return
         cty = self._bridge.to_ctype(gv.type_expr, ns)
+        if gv.extern:
+            self._extern_syms.add(gv.name)
+            self._globals_map[gv.name] = (gv.name, cty, gv)
+            return
         al = max(self._layout.align_of(cty), gv.align or 1)
         sz = self._layout.size_of(cty)
         items: tuple[DataItem, ...]
@@ -946,12 +950,12 @@ class Llpy2Lowerer:
                 return _LVal(lv.slot, lv.ty)
             if node.id in self._globals_map:
                 gname, gty, gv = self._globals_map[node.id]
-                return _LVal(SymAddr(gname, extern=False, thread_local=gv.thread_local), gty)
+                return _LVal(SymAddr(gname, extern=gv.extern, thread_local=gv.thread_local), gty)
             obj = self._cur_ns.get(node.id)
             if isinstance(obj, GlobalVar):
                 self._register_global(obj, self._cur_ns)
                 gname, gty, gv = self._globals_map[obj.name]
-                return _LVal(SymAddr(gname, extern=False, thread_local=gv.thread_local), gty)
+                return _LVal(SymAddr(gname, extern=gv.extern, thread_local=gv.thread_local), gty)
             raise LowerError(f'undeclared lvalue variable: {node.id!r}')
 
         if isinstance(node, ast.Attribute):
@@ -1422,6 +1426,15 @@ class Llpy2Lowerer:
             sz = self._eval_const_expr(args[0], self._cur_ns)
             al = self._eval_const_expr(args[1], self._cur_ns) if len(args) > 1 else 16
             return _Val(fb.alloca(sz, al, prefix='sa_'), C_VOID_PTR)
+        if name == 'zero_init':
+            zty = self._resolve_ann(args[0], self._cur_ns)
+            sz = self._layout.size_of(zty)
+            al = self._layout.align_of(zty)
+            slot = fb.alloca(sz, al, prefix='z_')
+            fb.emit(ZeroMem(slot, sz))
+            if isinstance(zty, (RecordRefType, ArrayType)):
+                return _Val(slot, zty)
+            return self._load_from_lval(_LVal(slot, zty))
         if name in ('likely', 'unlikely'):
             v = self._lower_expr(args[0])
             return _Val(self._to_cond_i32(v), C_BOOL, bool(v.cval) if v.cval is not None else None)

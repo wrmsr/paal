@@ -1,10 +1,9 @@
 """
-DI-ready compiler driver for `x.llpy2` wiring:
-  Python AST -> `x.c.ir.IrModule` (+ optional CPython glue) -> `x.c.ir.passes` ->
+DI-ready core compiler driver for `x.llpy2` (strictly CPython-agnostic!) wiring:
+  Python AST -> `x.c.ir.IrModule` -> `x.c.ir.passes` ->
     (A) `x.c.backend.QbeCodeGenerator` -> `x.c.link.{ElfLinker, MachoLinker}` (.o / .so / .dylib / exe)
     (B) `x.llpy2.mir_backend.IrToMirEmitter` -> `paal.mir.Function` / `CodeMemory`
 """
-import sysconfig
 import typing as ta
 
 from paal.asm.objfmts.elf.writing import ElfWriter
@@ -16,10 +15,8 @@ from paal.utils import dataclasses as dc
 from ..c.backend import CodeGenerator
 from ..c.backend import CompiledUnit
 from ..c.backend import QbeCodeGenerator
-from ..c.configs import CrtMode
 from ..c.configs import LinkConfig
 from ..c.configs import OptimizeConfig
-from ..c.configs import OutputKind
 from ..c.configs import PlatformBundle
 from ..c.ir import IrModule
 from ..c.ir import IrVerifier
@@ -35,22 +32,18 @@ from ..c.link import LinkInput
 from ..c.link import LinkOutput
 from ..c.link import MachoLinker
 from ..c.link import ObjectLinker
-from ..c.probe import HostToolchainProber
 from ..c.targets import ObjFormat
 from ..c.targets import TargetSpec
 from ..c.targets import host_target
 from ..c.vfs import HostFs
 from ..c.vfs import VirtualFs
-from .cimport import CHeaderImporter
 from .cimport import CHeaderModule
 from .decls import ExternFn
-from .decls import FnMeta
 from .decls import GlobalVar
 from .decls import get_fn_meta
 from .lowering import Llpy2Lowerer
 from .mir_backend import IrToMirEmitter
-from .pyglue import CPYTHON_GLUE_MACROS
-from .pyglue import PyExtensionGlueBuilder
+from .mir_fast import Llpy2MirFastLowerer
 
 
 ##
@@ -64,16 +57,14 @@ class Llpy2CompileResult:
 
 
 class Llpy2Compiler:
-    """Unified DI-ready driver compiling `x.llpy2` modules to `x.c.ir`, native objects/exes/`.so`, or `paal.mir`."""
+    """Unified DI-ready core driver compiling `x.llpy2` modules to `x.c.ir`, native objects/exes/libs, or `paal.mir`."""
 
     def __init__(
             self,
             *,
             codegen: CodeGenerator | None = None,
             verifier: IrVerifier | None = None,
-            glue_builder: PyExtensionGlueBuilder | None = None,
             mir_emitter: IrToMirEmitter | None = None,
-            header_importer: CHeaderImporter | None = None,
             elf_linker: ObjectLinker | None = None,
             macho_linker: ObjectLinker | None = None,
     ) -> None:
@@ -81,9 +72,7 @@ class Llpy2Compiler:
 
         self._codegen = codegen if codegen is not None else QbeCodeGenerator()
         self._verifier = verifier if verifier is not None else IrVerifier()
-        self._glue = glue_builder if glue_builder is not None else PyExtensionGlueBuilder()
         self._mir = mir_emitter if mir_emitter is not None else IrToMirEmitter()
-        self._importer = header_importer if header_importer is not None else CHeaderImporter()
         self._elf_linker = elf_linker if elf_linker is not None else ElfLinker()
         self._macho_linker = macho_linker if macho_linker is not None else MachoLinker()
 
@@ -107,6 +96,30 @@ class Llpy2Compiler:
         self._verifier.verify_module(out)
         return out
 
+    def lower_to_ir(
+            self,
+            *,
+            module_name: str,
+            target: TargetSpec | None = None,
+            structs: ta.Sequence[type] = (),
+            globals_: ta.Sequence[GlobalVar] = (),
+            externs: ta.Sequence[ExternFn] = (),
+            functions: ta.Sequence[ta.Callable[..., ta.Any]] = (),
+            cheaders: ta.Sequence[CHeaderModule] = (),
+            specs: ta.Mapping[str, ta.Mapping[str, int | float | bool]] | None = None,
+    ) -> IrModule:
+        """Lower to unoptimized `IrModule` (useful for layering plugins like `x.llpy2.cpy` before optimization!)."""
+
+        lowerer = Llpy2Lowerer(target=target, cheaders=cheaders)
+        return lowerer.lower_module(
+            module_name=module_name,
+            structs=structs,
+            globals_=globals_,
+            externs=externs,
+            functions=functions,
+            specs=specs,
+        )
+
     def compile_to_ir(
             self,
             *,
@@ -120,13 +133,14 @@ class Llpy2Compiler:
             specs: ta.Mapping[str, ta.Mapping[str, int | float | bool]] | None = None,
             optimize: OptimizeConfig | None = None,
     ) -> IrModule:
-        lowerer = Llpy2Lowerer(target=target, cheaders=cheaders)
-        ir_mod = lowerer.lower_module(
+        ir_mod = self.lower_to_ir(
             module_name=module_name,
+            target=target,
             structs=structs,
             globals_=globals_,
             externs=externs,
             functions=functions,
+            cheaders=cheaders,
             specs=specs,
         )
         return self.optimize_ir(ir_mod, optimize=optimize)
@@ -189,81 +203,49 @@ class Llpy2Compiler:
         )
         return comp, linked
 
-    def build_py_extension(
+    def compile_to_mir_fast(
             self,
+            fn_obj: ta.Callable[..., ta.Any],
             *,
-            py_module_name: str,
-            bundle: PlatformBundle | None = None,
             structs: ta.Sequence[type] = (),
-            globals_: ta.Sequence[GlobalVar] = (),
+            cheaders: ta.Sequence[CHeaderModule] = (),
             externs: ta.Sequence[ExternFn] = (),
-            functions: ta.Sequence[ta.Callable[..., ta.Any]] = (),
-            module_doc: str = '',
-            optimize: OptimizeConfig | None = None,
-            python_include_dir: str | None = None,
-    ) -> tuple[Llpy2CompileResult, LinkOutput]:
-        """
-        Compile `@ll.pyfunc` + `@ll.fn` Python functions directly into a live `dlopen()`-able CPython `.so` extension
-        module (zero C codegen, zero external compiler/linker!), auto-introspecting the host `<Python.h>` ABI!
-        """
+            spec: ta.Mapping[str, int | float | bool] | None = None,
+            syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
+            target: TargetSpec | None = None,
+    ) -> MirFunction:
+        """Direct AST -> `paal.mir.Function` fast-path (skips `x.c.ir` construction + passes)."""
 
-        eff_bundle = bundle if bundle is not None else HostToolchainProber().probe()
-        inc_py = python_include_dir or sysconfig.get_path('include')
-        pp_cfg = dc.replace(
-            eff_bundle.preprocess,
-            include_dirs=(inc_py, *eff_bundle.preprocess.include_dirs),
-        )
-        vfs = eff_bundle.build_vfs()
-        py_hdr = self._importer.load_header(
-            '#define PY_SSIZE_T_CLEAN\n#include <Python.h>\n',
-            target=eff_bundle.target,
-            preprocess=pp_cfg,
-            vfs=vfs,
-            filename='<Python.h>',
-            const_macros=CPYTHON_GLUE_MACROS,
-        )
-
-        # Lower native functions first, then attach CPython METH_FASTCALL + PyModuleDef + PyInit_* glue directly in IR.
-        raw_ir = Llpy2Lowerer(target=eff_bundle.target, cheaders=(py_hdr,)).lower_module(
-            module_name=py_module_name,
+        lowerer = Llpy2MirFastLowerer(
+            target=target,
             structs=structs,
-            globals_=globals_,
+            cheaders=cheaders,
             externs=externs,
-            functions=functions,
+            syms=syms,
         )
-        py_metas: list[FnMeta] = []
-        for fn_obj in functions:
-            m = get_fn_meta(fn_obj)
-            if m is not None and m.is_pyfunc:
-                py_metas.append(m)
+        return lowerer.compile_function(fn_obj, spec=spec)
 
-        glued_ir = self._glue.attach_module_glue(
-            raw_ir,
-            py_module_name=py_module_name,
-            py_funcs=py_metas,
-            py_header=py_hdr,
-            module_doc=module_doc,
+    def assemble_mir_fast_bytes(
+            self,
+            fn_obj: ta.Callable[..., ta.Any],
+            *,
+            structs: ta.Sequence[type] = (),
+            cheaders: ta.Sequence[CHeaderModule] = (),
+            externs: ta.Sequence[ExternFn] = (),
+            spec: ta.Mapping[str, int | float | bool] | None = None,
+            syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
+            arch: str | None = None,
+    ) -> bytes:
+        mir_fn = self.compile_to_mir_fast(
+            fn_obj,
+            structs=structs,
+            cheaders=cheaders,
+            externs=externs,
+            spec=spec,
+            syms=syms,
         )
-        opt_ir = self.optimize_ir(glued_ir, optimize=optimize)
-        comp = self.compile_object(opt_ir, optimize=optimize)
-
-        ext_suffix = sysconfig.get_config_var('EXT_SUFFIX') or '.so'
-        so_name = f'{py_module_name}{ext_suffix}'
-        link_cfg = LinkConfig(
-            target=eff_bundle.target,
-            output_kind=OutputKind.SHARED_LIB,
-            library_dirs=eff_bundle.effective_link.library_dirs,
-            libraries=('c',),
-            crt_mode=CrtMode.NONE,
-            soname=so_name,
-            allow_undefined=True,
-        )
-        linked = self.link(
-            [LinkInput(name=f'{py_module_name}.o', asm_module=comp.unit.asm_module)],
-            config=link_cfg,
-            vfs=vfs,
-        )
-        return comp, linked
+        eff_arch = arch if arch is not None else host_target().arch.value
+        return mir_assemble(mir_fn, arch=eff_arch)
 
     def compile_to_mir(
             self,

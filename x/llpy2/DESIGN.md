@@ -204,3 +204,24 @@ Worth brainstorming carefully:
    unless stolen (`move(r)`), or explicit `with DecrefGuard(obj):`?
 7. **Dual-mode execution (testing):** Should pure computational `@ll.fn`s optionally also remain runnable as plain
    Python for quick unit debugging, or stay AST-only (never executed as Python, like `llpy`)?
+
+---
+
+## 4. Round-2 Experimental Findings (Measured & Validated)
+
+1. **Strict layering (`x/llpy2` core vs `x/llpy2/cpy`):**
+   - Core `x/llpy2` is now 100% CPython-agnostic (zero `PyObj`, `pyfunc`, `pyclass`, or glue references).
+   - `x/llpy2/cpy` sits strictly on top: `@cpy.pyclass` simply composes core `@ll.struct(prefix_fields=('ob_base', 'PyObject'))`, and `PyRef` (owned RAII `PyObject *` that auto-`Py_DecRef`s on error unless `.steal()`ed) is itself a 12-line pure-`llpy2` `@struct` with `__enter__`/`__exit__` — zero core compiler magic!
+2. **Direct AST -> `paal.mir` fast-path (`x/llpy2/mir_fast.py`):**
+   - Shares the exact same `x.llpy2` types, `CHeaderModule` layouts, `spec=`, `with` RAII, and `Ref`/`Ptr` semantics, plus adds `likely()`/`unlikely()` -> `b.mark_cold(...)` and `ScalarConst` vs address `Const`.
+   - Warm compile benchmark (`mir_fib`): **~303 us/fn** direct vs **~1095 us/fn** via `x.c.ir -> passes -> IrToMirEmitter` (**~3.6x faster**), with identical native `CodeMemory` execution.
+3. **Build-time JSON ABI snapshots + live `cimport` (`x/llpy2/cimport.py`):**
+   - `CHeaderModule.to_json(structs=..., functions=..., constants=...)` computes the compact transitive closure of referenced C records.
+   - Full CPython 3.15t glue ABI (`PyObject`, `PyTypeObject`, `PyType_Spec`, `PyType_Slot`, `PyGetSetDef`, `PyMethodDef`, `PyModuleDef`, `PyModuleDef_Slot`, macros, functions) compacts to **~42.6 KB JSON** and reloads via `CHeaderModule.from_json(...)` in **~2.9 ms** vs **~2535 ms** live `<Python.h>` preprocess+parse (**~862x faster**), with zero C preprocessing during extension builds.
+4. **Runtime dual-mode execution IS genuinely doable (`x/llpy2/sim.py`):**
+   - `Llpy2Simulator` executes the exact same `@ll.fn`/`@ll.struct` ASTs directly in pure Python backed by `bytearray` memory regions laid out with `x.c.types.LayoutCalculator`!
+   - Gives bit-for-bit C ABI layout (`sizeof`/`alignof`/`offsetof`, byte-level pointer type punning `cast(Ptr[u8], addr_of(s))`, fixed-width integer wrapping, C truncation-toward-zero division), `addr_of` on locals/fields/globals/TLS, `threading.local()` TLS, lock-synchronized atomics, full `with` RAII unwinding, pluggable `externs={...}` hooks, AND Miri-style safety traps (NULL deref, intra-struct `Array[T, N]` OOB, and use-after-scope dangling stack pointers!).
+   - **Honest boundary:** pure-Python simulation stops at external native C calls unless mocked/bridged via `externs={...}`, and executes via an AST evaluator (ideal for unit testing, debugging, and 4-way differential testing `sim == mir_fast == ir_to_mir == aot_elf`, not for production speed).
+5. **`paal/_rt` conversion experiment (`RawWords` + `MiniThreadCodeState` + `MiniActiveCodeGuard` + `PyRef`):**
+   - Ported `RawWords` (`paal/_rt/words.cc`: `calloc`/`free`, `ValueError`/`IndexError`, `addr`/`nwords` properties, relaxed-atomic `read_u64`/`write_u64`), `atomic_read_u64`/`atomic_write_u64`, `MiniThreadCodeState` + `MiniActiveCodeGuard` (`paal/_rt/reclaim.hh`), and `PyRef` RAII into a live free-threaded CPython 3.15.3t `.so` built from the JSON ABI snapshot (zero C codegen!).
+   - **Real gap uncovered by the experiment:** `thread_local` currently emits ELF Local-Exec TLS (`%fs:tpoff`), which works in AOT executables and `Llpy2Simulator`, but `dlopen()`-ed `.so` shared libraries on multi-threaded Linux require **Initial-Exec (`GOTTPOFF` + `DF_STATIC_TLS`)** or **General-Dynamic (`__tls_get_addr`)** TLS in `x/c` + `ElfLinker(SHARED_LIB)`! Using a cache-line-aligned `g_tcs_table` (matching `_rt`'s `g_tcs_fast[]`) passes 4-thread free-threaded stress cleanly today, and adding `GOTTPOFF`/`DF_STATIC_TLS` to `x/c` will unlock true `thread_local` in `dlopen()` `.so`s too.

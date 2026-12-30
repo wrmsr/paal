@@ -1,4 +1,4 @@
-"""Function, global, CPython-glue decorators, and low-level intrinsic markers for `x.llpy2`."""
+"""Function, global, and low-level intrinsic declarations for core `x.llpy2` (strictly CPython-agnostic)."""
 import types
 import typing as ta
 
@@ -39,9 +39,6 @@ class FnMeta:
     destructor: bool = False
     destructor_priority: int | None = None
     symbol_name: str | None = None
-    is_pyfunc: bool = False
-    py_name: str | None = None
-    py_doc: str = ''
 
 
 def fn(
@@ -76,33 +73,6 @@ def fn(
     return _wrap(func) if func is not None else _wrap
 
 
-def pyfunc(
-        func: F | None = None,
-        *,
-        name: str | None = None,
-        doc: str = '',
-) -> ta.Any:
-    """
-    Mark a typed Python function to compile natively AND auto-generate CPython `METH_FASTCALL` glue directly in
-    `x.c.ir` (unboxing Python args, checking `PyErr_Occurred()`, calling the native function, and boxing the result).
-    """
-
-    def _wrap(f: F) -> F:
-        if not isinstance(f, types.FunctionType):
-            raise TypeError(f'@ll.pyfunc requires a Python function, got {type(f).__name__}')
-        meta = FnMeta(
-            fn=f,
-            export=True,
-            is_pyfunc=True,
-            py_name=name or f.__name__,
-            py_doc=doc or (f.__doc__ or '').strip(),
-        )
-        setattr(f, _FN_META_ATTR, meta)
-        return f
-
-    return _wrap(func) if func is not None else _wrap
-
-
 def method(func: F) -> F:
     """Marker decorator for methods on `@ll.struct` classes (compiled as `StructName__method`)."""
 
@@ -125,6 +95,7 @@ class GlobalVar:
     thread_local: bool = False
     const: bool = False
     export: bool = False
+    extern: bool = False
     align: int | None = None
 
 
@@ -140,6 +111,17 @@ def global_var(
     """Declare a module-level static/global variable."""
 
     return GlobalVar(name=name, type_expr=type_expr, init=init, const=const, export=export, align=align)
+
+
+def extern_var(
+        name: str,
+        type_expr: ta.Any,
+        *,
+        thread_local: bool = False,
+) -> ta.Any:
+    """Declare an external C global variable (e.g. `extern PyObject *PyExc_ValueError;`)."""
+
+    return GlobalVar(name=name, type_expr=type_expr, thread_local=thread_local, extern=True)
 
 
 def thread_local(
@@ -270,4 +252,9 @@ def likely(cond: ta.Any) -> bool:  # pragma: no cover
 
 def unlikely(cond: ta.Any) -> bool:  # pragma: no cover
     """Branch prediction hint (marks then arm cold in JIT MIR)."""
+    raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
+
+
+def zero_init(ty: type[T]) -> T:  # pragma: no cover
+    """Zero-initialize a stack value of type `ty` (100% mypy-friendly struct zero constructor)."""
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')

@@ -1,5 +1,6 @@
 """
-`x.llpy2` — Unified low-level typed Python compiler built directly on `x.c.ir`, `paal.qbe`, `paal.asm`, and `paal.mir`.
+`x.llpy2` — Unified low-level typed Python compiler (strictly CPython-agnostic core).
+CPython extension glue lives strictly as a separate layer in `x.llpy2.cpy`.
 """
 from .cimport import CHeaderImporter
 from .cimport import CHeaderModule
@@ -21,12 +22,12 @@ from .decls import cast
 from .decls import cstr
 from .decls import deref
 from .decls import extern_fn
+from .decls import extern_var
 from .decls import fn
 from .decls import global_var
 from .decls import likely
 from .decls import method
 from .decls import offsetof
-from .decls import pyfunc
 from .decls import relaxed
 from .decls import release
 from .decls import seq_cst
@@ -34,6 +35,7 @@ from .decls import sizeof
 from .decls import stack_alloc
 from .decls import thread_local
 from .decls import unlikely
+from .decls import zero_init
 from .driver import Llpy2Compiler
 from .driver import Llpy2CompileResult
 from .errors import CImportError
@@ -43,16 +45,19 @@ from .errors import LowerError
 from .errors import TypeAnnotationError
 from .lowering import Llpy2Lowerer
 from .mir_backend import IrToMirEmitter
-from .pyglue import CPYTHON_GLUE_MACROS
-from .pyglue import PyExtensionGlueBuilder
+from .mir_fast import Llpy2MirFastLowerer
+from .sim import Llpy2Simulator
+from .sim import SimMemoryError
+from .sim import SimPtr
 from .types import NULL
 from .types import Array
 from .types import Atomic
 from .types import ConstPtr
 from .types import FnPtr
 from .types import Ptr
-from .types import PyObj
 from .types import Ref
+from .types import StructFieldSpec
+from .types import StructSpec
 from .types import bool_
 from .types import c_char
 from .types import f32
