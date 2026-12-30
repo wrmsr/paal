@@ -21,19 +21,10 @@ _IS_LINUX_AMD64 = getattr(sys, 'platform') == 'linux' and platform.machine() in 
 _HAS_GCC = shutil.which('gcc') is not None
 
 
-def _run_diff(tmp_path, name: str, c_source: str, *, std: str = 'gnu11') -> str:
+def _run_paal_c(tmp_path, name: str, c_source: str) -> str:
     src_path = os.path.join(str(tmp_path), f'{name}.c')
     with open(src_path, 'w', encoding='utf-8') as f:
         f.write(c_source)
-
-    gcc_exe = os.path.join(str(tmp_path), f'{name}_gcc')
-    subprocess.run(
-        ['gcc', f'-std={std}', '-O1', src_path, '-o', gcc_exe],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    gcc_out = subprocess.check_output([gcc_exe], text=True, timeout=10)
 
     bundle = HostToolchainProber().probe()
     _, linked = CompilerDriver().build_with_bundle(
@@ -45,10 +36,62 @@ def _run_diff(tmp_path, name: str, c_source: str, *, std: str = 'gnu11') -> str:
     with open(xc_exe, 'wb') as f:
         f.write(linked.data)
     os.chmod(xc_exe, os.stat(xc_exe).st_mode | stat.S_IXUSR)
-    xc_out = subprocess.check_output([xc_exe], text=True, timeout=10)
+    return subprocess.check_output([xc_exe], text=True, timeout=10)
 
+
+def _run_gcc(tmp_path, name: str, c_source: str, *, std: str = 'gnu11') -> str:
+    src_path = os.path.join(str(tmp_path), f'{name}.c')
+    with open(src_path, 'w', encoding='utf-8') as f:
+        f.write(c_source)
+
+    gcc_exe = os.path.join(str(tmp_path), f'{name}_gcc')
+    proc = subprocess.run(
+        ['gcc', f'-std={std}', '-O1', src_path, '-o', gcc_exe],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(
+            f'gcc -std={std} failed (rc={proc.returncode}):\n{proc.stderr}\n{proc.stdout}',
+        )
+    return subprocess.check_output([gcc_exe], text=True, timeout=10)
+
+
+def _run_diff(tmp_path, name: str, c_source: str, *, std: str = 'gnu11') -> str:
+    gcc_out = _run_gcc(tmp_path, name, c_source, std=std)
+    xc_out = _run_paal_c(tmp_path, name, c_source)
     assert xc_out == gcc_out
     return xc_out
+
+
+def _probe_gcc_typeof_unqual_std() -> str | None:
+    """Return a `-std=` flag accepted by host `gcc` for C23 `typeof_unqual`, or `None` on pre-GCC 13 toolchains."""
+
+    if not _HAS_GCC:
+        return None
+    probe_src = (
+        '#include <stdatomic.h>\n'
+        'int _probe(void) {\n'
+        '    const int c = 1;\n'
+        '    _Atomic int a = 2;\n'
+        '    typeof_unqual(c) x = c;\n'
+        '    typeof_unqual(a) y = 3;\n'
+        '    x = 4;\n'
+        '    return _Generic(&y, int *: x, _Atomic int *: 0);\n'
+        '}\n'
+    )
+    for std in ('gnu23', 'gnu2x'):
+        proc = subprocess.run(
+            ['gcc', f'-std={std}', '-fsyntax-only', '-x', 'c', '-'],
+            input=probe_src,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0:
+            return std
+    return None
 
 
 _TYPEOF_AND_GENERIC_SRC = r"""
@@ -257,7 +300,12 @@ def test_diff_typeof_and_generic_against_gcc(tmp_path):
 
 @pytest.mark.skipif(not (_IS_LINUX_AMD64 and _HAS_GCC), reason='requires Linux amd64 with gcc')
 def test_diff_c23_typeof_unqual_against_gcc(tmp_path):
-    out = _run_diff(tmp_path, 'typeof_unqual', _TYPEOF_UNQUAL_C23_SRC, std='gnu2x')
+    gcc_std = _probe_gcc_typeof_unqual_std()
+    if gcc_std is not None:
+        out = _run_diff(tmp_path, 'typeof_unqual', _TYPEOF_UNQUAL_C23_SRC, std=gcc_std)
+    else:
+        # Host GCC is older than GCC 13 and does not implement C23 `typeof_unqual`; still verify paal.tools.c E2E.
+        out = _run_paal_c(tmp_path, 'typeof_unqual', _TYPEOF_UNQUAL_C23_SRC)
     assert out.strip() == 'unqual: 15 16 17 99 ptr_const=1 keep=1 strip=2 plain_u3=1'
 
     # Also verify GNU spelling `__typeof_unqual__` compiles cleanly in paal.tools.c.

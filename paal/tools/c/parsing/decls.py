@@ -148,22 +148,38 @@ class DeclParser:
             return tok.text
         saved = self._s.save()
         try:
-            return self._parse_assignment()
+            expr = self._parse_assignment()
+            if self._s.peek().kind in (TokenKind.COMMA, TokenKind.RPAREN):
+                return expr
+            self._s.restore(saved)
         except ParseError:
             self._s.restore(saved)
-            # Fall back to balanced raw token capture for exotic GNU attribute arguments.
-            depth = 0
-            parts: list[str] = []
-            while not self._s.at_eof():
-                t = self._s.peek()
-                if depth == 0 and t.kind in (TokenKind.COMMA, TokenKind.RPAREN):
-                    break
-                if t.kind is TokenKind.LPAREN:
-                    depth += 1
-                elif t.kind is TokenKind.RPAREN:
-                    depth -= 1
-                parts.append(self._s.advance().text)
-            return ' '.join(parts)
+        # Fall back to balanced raw token capture for exotic GNU/Clang attribute arguments
+        # (e.g. macOS SDK `availability(macos, introduced=10.12.1)`).
+        depth = 0
+        parts: list[str] = []
+        while not self._s.at_eof():
+            t = self._s.peek()
+            if depth == 0 and t.kind in (TokenKind.COMMA, TokenKind.RPAREN):
+                break
+            if t.kind is TokenKind.LPAREN:
+                depth += 1
+            elif t.kind is TokenKind.RPAREN:
+                depth -= 1
+            parts.append(self._s.advance().text)
+        return ' '.join(parts)
+
+    def _parse_decl_suffix_asm_and_attrs(self) -> tuple[str | None, tuple[GnuAttr, ...]]:
+        asm_label: str | None = None
+        attrs: list[GnuAttr] = []
+        while True:
+            if self._s.at(TokenKind.KW_ASM):
+                asm_label = self.parse_optional_asm_label()
+            elif self._s.at(TokenKind.KW_ATTRIBUTE):
+                attrs.extend(self.parse_gnu_attrs())
+            else:
+                break
+        return asm_label, tuple(attrs)
 
     def parse_optional_asm_label(self) -> str | None:
         if not self._s.at(TokenKind.KW_ASM):
@@ -228,8 +244,7 @@ class DeclParser:
 
         is_typedef = 'typedef' in specs.storage
         first_decl = self.parse_declarator(allow_abstract=False)
-        first_asm = self.parse_optional_asm_label()
-        first_attrs = self.parse_gnu_attrs()
+        first_asm, first_attrs = self._parse_decl_suffix_asm_and_attrs()
 
         # Check for function definition (`specs declarator [kr_decls] { ... }`).
         if allow_funcdef and not is_typedef and first_asm is None:
@@ -295,8 +310,8 @@ class DeclParser:
                 break
             lead_attrs = self.parse_gnu_attrs()
             cur_decl = self.parse_declarator(allow_abstract=False)
-            cur_asm = self.parse_optional_asm_label()
-            cur_attrs = (*lead_attrs, *self.parse_gnu_attrs())
+            cur_asm, tail_attrs = self._parse_decl_suffix_asm_and_attrs()
+            cur_attrs = (*lead_attrs, *tail_attrs)
 
         end_tok = self._s.expect(TokenKind.SEMI, context='declaration')
         return DeclGroup(specs, tuple(declarators), span=start_span.merge(end_tok.span))
@@ -487,10 +502,11 @@ class DeclParser:
                     fdecl: DeclaratorNode | None = None
                     if not self._s.at(TokenKind.COLON):
                         fdecl = self.parse_declarator(allow_abstract=False)
+                    pre_attrs = self.parse_gnu_attrs()
                     bwidth: ExprNode | None = None
                     if self._s.match(TokenKind.COLON) is not None:
                         bwidth = self._parse_conditional()
-                    fattrs = self.parse_gnu_attrs()
+                    fattrs = (*pre_attrs, *self.parse_gnu_attrs())
                     members.append(FieldDeclNode(fspecs, fdecl, bwidth, fattrs, span=fspecs.span))
                     if self._s.match(TokenKind.COMMA) is None:
                         break
@@ -523,6 +539,7 @@ class DeclParser:
                 eval_expr: ExprNode | None = None
                 if self._s.match(TokenKind.ASSIGN) is not None:
                     eval_expr = self._parse_conditional()
+                eattrs = (*eattrs, *self.parse_gnu_attrs())
                 enumerators.append(EnumeratorNode(ename.text, eval_expr, eattrs, span=ename.span))
                 if self._s.match(TokenKind.COMMA) is None:
                     break

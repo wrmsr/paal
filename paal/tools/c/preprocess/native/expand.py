@@ -106,6 +106,32 @@ class MacroExpander:
                 out.append(PpTok(PpKind.NUMBER, str(val), tok.line, space=tok.space))
                 continue
 
+            if name == '_Pragma' and not in_if_expr and self._peek_lparen(q, refill):
+                while q and q[0].kind is PpKind.NEWLINE:
+                    q.popleft()
+                q.popleft()  # consume '('
+                depth = 1
+                while depth > 0:
+                    while not q:
+                        if refill is None:
+                            raise PreprocessError(
+                                'unterminated _Pragma(...) operator',
+                                location=SourceLocation(self._cur_file(), tok.line),
+                            )
+                        more = refill()
+                        if more is None:
+                            raise PreprocessError(
+                                'unterminated _Pragma(...) operator',
+                                location=SourceLocation(self._cur_file(), tok.line),
+                            )
+                        q.extend(more)
+                    pt = q.popleft()
+                    if pt.text == '(':
+                        depth += 1
+                    elif pt.text == ')':
+                        depth -= 1
+                continue
+
             if name in tok.hide:
                 out.append(tok)
                 continue

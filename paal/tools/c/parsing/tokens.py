@@ -119,11 +119,16 @@ class TokenKind(Enum):
     KW_ASM = '__asm__'
     KW_LABEL = '__label__'
     KW_INT128 = '__int128'
+    KW_FLOAT16 = '_Float16'
     KW_FLOAT32 = '_Float32'
     KW_FLOAT64 = '_Float64'
     KW_FLOAT128 = '_Float128'
     KW_FLOAT32X = '_Float32x'
     KW_FLOAT64X = '_Float64x'
+    KW_NONNULL = '_Nonnull'
+    KW_NULLABLE = '_Nullable'
+    KW_NULL_UNSPECIFIED = '_Null_unspecified'
+    KW_NULLABLE_RESULT = '_Nullable_result'
     KW_BUILTIN_VA_ARG = '__builtin_va_arg'
     KW_BUILTIN_OFFSETOF = '__builtin_offsetof'
     KW_BUILTIN_TYPES_COMPAT = '__builtin_types_compatible_p'
@@ -203,11 +208,21 @@ KEYWORDS: ta.Mapping[str, TokenKind] = frozendict({
     '__label__': TokenKind.KW_LABEL,
     '__int128': TokenKind.KW_INT128,
     '__int128_t': TokenKind.KW_INT128,
+    '_Float16': TokenKind.KW_FLOAT16,
+    '__fp16': TokenKind.KW_FLOAT16,
+    '__bf16': TokenKind.KW_FLOAT16,
     '_Float32': TokenKind.KW_FLOAT32,
     '_Float64': TokenKind.KW_FLOAT64,
     '_Float128': TokenKind.KW_FLOAT128,
+    '_Float128x': TokenKind.KW_FLOAT128,
+    '__float80': TokenKind.KW_FLOAT128,
+    '__float128': TokenKind.KW_FLOAT128,
     '_Float32x': TokenKind.KW_FLOAT32X,
     '_Float64x': TokenKind.KW_FLOAT64X,
+    '_Nonnull': TokenKind.KW_NONNULL,
+    '_Nullable': TokenKind.KW_NULLABLE,
+    '_Null_unspecified': TokenKind.KW_NULL_UNSPECIFIED,
+    '_Nullable_result': TokenKind.KW_NULLABLE_RESULT,
     '__builtin_va_arg': TokenKind.KW_BUILTIN_VA_ARG,
     '__builtin_offsetof': TokenKind.KW_BUILTIN_OFFSETOF,
     '__builtin_types_compatible_p': TokenKind.KW_BUILTIN_TYPES_COMPAT,
@@ -228,6 +243,10 @@ TYPE_QUAL_TOKENS: frozenset[TokenKind] = frozenset({
     TokenKind.KW_RESTRICT,
     TokenKind.KW_VOLATILE,
     TokenKind.KW_ATOMIC,
+    TokenKind.KW_NONNULL,
+    TokenKind.KW_NULLABLE,
+    TokenKind.KW_NULL_UNSPECIFIED,
+    TokenKind.KW_NULLABLE_RESULT,
 })
 
 FUNC_SPEC_TOKENS: frozenset[TokenKind] = frozenset({
@@ -249,6 +268,7 @@ BUILTIN_TYPE_TOKENS: frozenset[TokenKind] = frozenset({
     TokenKind.KW_COMPLEX,
     TokenKind.KW_IMAGINARY,
     TokenKind.KW_INT128,
+    TokenKind.KW_FLOAT16,
     TokenKind.KW_FLOAT32,
     TokenKind.KW_FLOAT64,
     TokenKind.KW_FLOAT128,

@@ -2,6 +2,7 @@
 import sysconfig
 
 from ..configs import PreprocessConfig
+from ..frontend.literals import parse_float_literal
 from ..parsing import AsmStmt
 from ..parsing import BuiltinOffsetofExpr
 from ..parsing import CaseStmt
@@ -15,6 +16,11 @@ from ..parsing import StmtExpr
 from ..parsing import SwitchStmt
 from ..preprocess import NativePreprocessor
 from ..probe import HostToolchainProber
+from ..targets import target_darwin_arm64
+from ..types import C_DOUBLE
+from ..types import C_FLOAT
+from ..types import C_LDOUBLE
+from ..vfs import DictFs
 from ..vfs import HostFs
 
 
@@ -69,6 +75,61 @@ def test_parse_c11_and_gnu_extensions():
     assert isinstance(sw, SwitchStmt) and isinstance(sw.body, CompoundStmt)
     first_case = sw.body.items[0]
     assert isinstance(first_case, CaseStmt) and isinstance(first_case.stmt, ComputedGotoStmt)
+
+
+def test_parse_darwin_sdk_extensions():
+    """
+    Verify macOS 15+ SDK idioms (`_Float16`, availability versions, interleaved `__asm__`, nullability, `_Pragma`).
+    """
+
+    raw_src = r"""
+    _Pragma("clang diagnostic push")
+    _Pragma("clang diagnostic ignored \"-Wdeprecated-declarations\"")
+    extern _Float16 __fabsf16(_Float16) __attribute__((availability(macos, introduced=15.0, deprecated=15.2.1)));
+    extern __fp16 half_add(__fp16 a, __bf16 b);
+    extern __float128 quad_mul(__float128 a, _Float128x b);
+    extern int darwin_printf(const char * _Nonnull __restrict fmt, ...)
+        __attribute__((__format__(__printf__, 1, 2)))
+        __asm("_" "darwin_printf" "$UNIX2003")
+        __attribute__((__cold__));
+    extern void * _Nullable_result darwin_alloc(unsigned long n)
+        __asm("_" "darwin_alloc")
+        __attribute__((__malloc__));
+    extern int takes_arr(int buf[_Nonnull 4], char * _Nullable out, void * _Null_unspecified ctx);
+    struct BitAttrs {
+        unsigned flags __attribute__((__deprecated__)) : 3;
+    };
+    enum Tagged {
+        TAG_A = 1 __attribute__((__deprecated__)),
+        TAG_B __attribute__((__deprecated__)) = 2,
+    };
+    static inline _Float16 use_f16(_Float16 x) {
+        return __fabsf16(x);
+    }
+    _Pragma("clang diagnostic pop")
+    """
+    pp = NativePreprocessor().preprocess(
+        raw_src,
+        filename='darwin_sdk_smoke.c',
+        target=target_darwin_arm64(),
+        config=PreprocessConfig(include_builtin_headers=False),
+        vfs=DictFs({}),
+    )
+    assert '_Pragma' not in pp.source
+    tu = NativeCParser().parse(pp.source, filename='darwin_sdk_smoke.c')
+    assert len(tu.decls) == 9
+    assert isinstance(tu.decls[0], DeclGroup)
+    assert tu.decls[0].declarators[0].attrs[0].name == 'availability'
+    assert isinstance(tu.decls[3], DeclGroup)
+    assert tu.decls[3].declarators[0].asm_label == '_darwin_printf$UNIX2003'
+    assert len(tu.decls[3].declarators[0].attrs) == 2
+    assert isinstance(tu.decls[-1], FuncDefNode)
+
+    assert parse_float_literal('1.5f16') == (1.5, C_FLOAT)
+    assert parse_float_literal('2.25F32') == (2.25, C_FLOAT)
+    assert parse_float_literal('3.5f64') == (3.5, C_DOUBLE)
+    assert parse_float_literal('4.5f128') == (4.5, C_LDOUBLE)
+    assert parse_float_literal('0x1.8p+1f16') == (3.0, C_FLOAT)
 
 
 def test_parse_real_cpython_header():

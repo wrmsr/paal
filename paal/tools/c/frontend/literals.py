@@ -268,14 +268,25 @@ def parse_int_literal(raw: str, target: TargetSpec) -> tuple[int, CType]:
 
 
 def parse_float_literal(raw: str) -> tuple[float, CType]:
-    s = raw.strip()
+    s = raw.strip().replace("'", '')
+    s_low = s.lower()
     ty: CType = C_DOUBLE
-    if s.endswith(('f', 'F')):
-        ty = C_FLOAT
-        s = s[:-1]
-    elif s.endswith(('l', 'L')):
-        ty = C_LDOUBLE
-        s = s[:-1]
+    for sfx, sty in (
+        ('f128x', C_LDOUBLE),
+        ('f128', C_LDOUBLE),
+        ('f64x', C_LDOUBLE),
+        ('f32x', C_DOUBLE),
+        ('f64', C_DOUBLE),
+        ('f32', C_FLOAT),
+        ('f16', C_FLOAT),
+        ('l', C_LDOUBLE),
+        ('f', C_FLOAT),
+        ('d', C_DOUBLE),
+    ):
+        if s_low.endswith(sfx):
+            ty = sty
+            s = s[:-len(sfx)]
+            break
     if s.startswith(('0x', '0X')):
         return float.fromhex(s), ty
     return float(s), ty

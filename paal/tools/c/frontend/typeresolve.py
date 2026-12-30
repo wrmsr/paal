@@ -156,7 +156,7 @@ class TypeResolver:
         if '_Bool' in counts:
             return C_BOOL
 
-        if 'float' in counts or '_Float32' in counts:
+        if 'float' in counts or '_Float16' in counts or '_Float32' in counts:
             return C_FLOAT
 
         if 'double' in counts or '_Float64' in counts or '_Float32x' in counts:
