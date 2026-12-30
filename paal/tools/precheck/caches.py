@@ -1,13 +1,8 @@
-import ast
 import os
 import typing as ta
 
 from ...utils import dataclasses as dc
-from ...utils import tokens as tks
 from ...utils.cached import cached_function
-from ...utils.filecache import TextFileCache
-from ...utils.srcheaders import PyHeaderLine
-from ...utils.srcheaders import get_py_header_lines
 
 
 ##
@@ -26,51 +21,3 @@ class DirWalkCache:
             self.Entry(root, list(dirs), list(files))
             for root, dirs, files in os.walk(path)
         ]
-
-
-##
-
-
-@dc.dataclass(frozen=True)
-class AstCache:
-    _tfc: TextFileCache = dc.field(repr=False)
-
-    @cached_function
-    def get_file_ast(self, path: str) -> ast.AST | Exception:
-        try:
-            tfe = self._tfc.get_entry(path)
-            return ast.parse(tfe.text(), path)
-        except Exception as e:  # noqa
-            return e
-
-
-##
-
-
-@dc.dataclass(frozen=True)
-class TokensCache:
-    _tfc: TextFileCache = dc.field(repr=False)
-
-    @cached_function
-    def get_file_tokens(self, path: str) -> tks.Tokens | Exception:
-        try:
-            tfe = self._tfc.get_entry(path)
-            return tks.src_to_tokens(tfe.text())
-        except Exception as e:  # noqa
-            return e
-
-
-##
-
-
-@dc.dataclass(frozen=True)
-class HeadersCache:
-    _tfc: TextFileCache = dc.field(repr=False)
-
-    @cached_function
-    def get_file_headers(self, path: str) -> ta.Sequence[PyHeaderLine] | Exception:
-        try:
-            tfe = self._tfc.get_entry(path)
-            return get_py_header_lines(tfe.text())
-        except Exception as e:  # noqa
-            return e

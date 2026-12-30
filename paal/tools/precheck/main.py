@@ -5,16 +5,18 @@ import typing as ta
 
 from ...utils import inject as inj
 from ...utils import logs
+from ...utils.filecache import TextFileCache
+from ...utils.srccaches import AstCache
+from ...utils.srccaches import HeadersCache
+from ...utils.srccaches import TokensCache
+from ..imports import ImportAnalyzer
 from .base import Precheck
 from .base import PrecheckContext
 from .blanklines import BlankLinesPrecheck
-from .caches import AstCache
 from .caches import DirWalkCache
-from .caches import HeadersCache
-from .caches import TextFileCache
-from .caches import TokensCache
 from .git import GitBlacklistPrecheck
 from .imports import RootRelativeImportPrecheck
+from .imports import TransitiveImportPrecheck
 from .manifests import ManifestsPrecheck
 from .scripts import ScriptPrecheck
 from .unicode import UnicodePrecheck
@@ -38,6 +40,8 @@ def bind_main(
         inj.bind(AstCache, singleton=True),
         inj.bind(DirWalkCache, singleton=True),
         inj.bind(HeadersCache, singleton=True),
+        inj.bind(ImportAnalyzer.Config(search_paths=ctx.src_roots)),
+        inj.bind(ImportAnalyzer, singleton=True),
         inj.bind(TextFileCache, singleton=True),
         inj.bind(TokensCache, singleton=True),
     ]
@@ -70,6 +74,7 @@ def _check_cmd(args) -> None:
         ManifestsPrecheck.Config(),
         RootRelativeImportPrecheck.Config(),
         ScriptPrecheck.Config(),
+        TransitiveImportPrecheck.Config(),
         UnicodePrecheck.Config(),
     ]
 
