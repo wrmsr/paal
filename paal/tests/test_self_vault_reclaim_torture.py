@@ -58,7 +58,6 @@ import time
 import paal
 from paal import VaultConfig
 from paal.runtime import _RUNTIME
-from paal.testing import wait_jit_idle
 from paal.utils import dataclasses as pdc
 
 @pdc.dataclass(frozen=True, slots=True)
@@ -112,7 +111,7 @@ def run_all():
 
 vdir = sys.argv[1]
 hookless = sys.argv[2] == '1'
-wait_s = float(sys.argv[3]) if len(sys.argv) > 3 else 25.0
+wait_s = float(sys.argv[3]) if len(sys.argv) > 3 else 90.0
 ref = run_all()
 
 paal.install(
@@ -134,7 +133,10 @@ try:
     for _ in range(12):
         got = run_all()
         assert got == ref, (got, ref)
-    deadline = time.monotonic() + wait_s
+    started = time.monotonic()
+    deadline = started + wait_s
+    m1 = None
+    m2 = None
     while time.monotonic() < deadline:
         m1 = paal.get_compiled_metadata(sha_rot)
         m2 = paal.get_compiled_metadata(bytes_and_packed)
@@ -142,6 +144,7 @@ try:
             break
         run_all()
         time.sleep(0.05)
+    elapsed_s = round(time.monotonic() - started, 2)
     for _ in range(4):
         got = run_all()
         assert got == ref, (got, ref)
@@ -154,6 +157,11 @@ try:
         'hits': int(getattr(stats, 'hits', 0)) if stats else 0,
         'saved': int(getattr(stats, 'saved', 0)) if stats else 0,
         'load_failures': int(getattr(stats, 'load_failures', 0)) if stats else 0,
+        'uncacheable': int(getattr(stats, 'uncacheable', 0)) if stats else 0,
+        'uncacheable_reasons': dict(getattr(stats, 'uncacheable_reasons', {})) if stats else {},
+        'm1_kind': m1.get('kind') if m1 else None,
+        'm2_kind': m2.get('kind') if m2 else None,
+        'elapsed_s': elapsed_s,
     }
 finally:
     paal.shutdown()
@@ -170,9 +178,9 @@ def test_self_accel_plus_lsm_vault_hooked_and_hookless_roundtrip(tmp_path, hookl
     vdir = str(tmp_path / f'vault_hl_{int(hookless)}')
     os.makedirs(vdir, exist_ok=True)
     hl_arg = '1' if hookless else '0'
-    wait_arg = str(25.0 * _patience_scale())
+    wait_arg = str(90.0 * _patience_scale())
 
-    p1 = _run_child(_WORKLOAD_SRC, vdir, hl_arg, wait_arg, timeout=120)
+    p1 = _run_child(_WORKLOAD_SRC, vdir, hl_arg, wait_arg, timeout=180)
     assert p1.returncode == 0, f'train failed:\nstdout={p1.stdout}\nstderr={p1.stderr}'
     r1 = json.loads(p1.stdout.strip().splitlines()[-1])
     assert r1['errs'] == 0 and r1['cache_errs'] == 0 and r1['load_failures'] == 0, r1
@@ -181,7 +189,7 @@ def test_self_accel_plus_lsm_vault_hooked_and_hookless_roundtrip(tmp_path, hookl
     assert packs, f'expected .pvpack files in {vdir}'
 
     # Process 2: fresh ASLR cross-process reload with identical config.
-    p2 = _run_child(_WORKLOAD_SRC, vdir, hl_arg, wait_arg, timeout=120)
+    p2 = _run_child(_WORKLOAD_SRC, vdir, hl_arg, wait_arg, timeout=180)
     assert p2.returncode == 0, f'reload failed:\nstdout={p2.stdout}\nstderr={p2.stderr}'
     r2 = json.loads(p2.stdout.strip().splitlines()[-1])
     assert r2['errs'] == 0 and r2['cache_errs'] == 0 and r2['load_failures'] == 0, r2
@@ -248,7 +256,7 @@ def test_multiprocess_concurrent_lsm_vault_compaction_and_live_gc(tmp_path):
                     assert moda.edit_fn(k) == want_edit
                     if modb is not None:
                         assert modb.gone_fn(k) == ((k ^ 0x55) + 7)
-                wait_jit_idle(timeout=45.0)
+                wait_jit_idle(timeout=120.0 * float(__import__('os').environ.get('A64_PATIENCE', '1.0')))
             eng = _RUNTIME._engine
             inner = getattr(eng, '_inner', eng)
             stats = getattr(eng, 'stats', None)

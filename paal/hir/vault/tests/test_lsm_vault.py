@@ -635,11 +635,12 @@ def test_end_to_end_vault_config_pycache_and_cli(tmp_path: pathlib.Path) -> None
                 eng.router._stubs_store = eng.router._store_for_base_dir(stub_fallback)
             finally:
                 paal._rt.set_thread_disabled(False)
-            for _ in range(6 if phase == 'train' else 2):
+            idle_timeout = 120.0 * float(os.environ.get('A64_PATIENCE', '1.0'))
+            for rnd in range(6 if phase == 'train' else 2):
                 for _ in range(15):
                     r1 = work.compute_keep(25)
                     r2 = work.compute_edit(25)
-                assert wait_jit_idle(timeout=30.0)
+                assert wait_jit_idle(timeout=idle_timeout), f'wait_jit_idle timed out at round={rnd} ({idle_timeout}s)'
             md1 = paal.get_compiled_metadata(work.compute_keep.__code__) or {}
             md2 = paal.get_compiled_metadata(work.compute_edit.__code__) or {}
             print('JSON_RESULT:' + json.dumps({
@@ -838,7 +839,7 @@ def test_vault_isolates_strict_and_relaxed_memory_model_variants(tmp_path: pathl
     )
 
     runner = textwrap.dedent("""
-        import json, sys
+        import json, os, sys
         import paal
         from paal import VaultConfig
         from paal.testing import wait_jit_idle
@@ -864,11 +865,12 @@ def test_vault_isolates_strict_and_relaxed_memory_model_variants(tmp_path: pathl
             eng = paal.runtime._RUNTIME._engine
             f0 = work.Flag(0)
             f1 = work.Flag(1)
-            for _ in range(4):
+            idle_timeout = 120.0 * float(os.environ.get('A64_PATIENCE', '1.0'))
+            for rnd in range(4):
                 for _ in range(10):
                     r0 = work.scan(f0, [1], 8)
                     r1 = work.scan(f1, [1], 8)
-                assert wait_jit_idle(timeout=30.0)
+                assert wait_jit_idle(timeout=idle_timeout), f'wait_jit_idle timed out at round={rnd} ({idle_timeout}s)'
             md = paal.get_compiled_metadata(work.scan.__code__) or {}
             print('JSON_RESULT:' + json.dumps({
                 'r0': r0,

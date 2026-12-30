@@ -37,6 +37,7 @@ from ..session import generate_polluter_case
 from ..session import render_session_repro_script
 from ..sourcegen import generate_source_case
 from ..taps import EngineTap
+from ..workers import WorkerHandle
 from ..workers import merge_sanitizer_options
 from ..workers import run_standalone
 from ..workers import run_vault_roundtrip
@@ -45,7 +46,7 @@ from ..workers import run_vault_roundtrip
 ##
 
 
-def test_all_ast_transforms_parse_compile_and_match_ceval():
+def test_all_ast_transforms_parse_compile_and_match_ceval(tmp_path):
     if not native_backend():
         pytest.skip('no native backend for this arch')
 
@@ -69,43 +70,60 @@ def test_all_ast_transforms_parse_compile_and_match_ceval():
         ref = execute_case(case, EngineTap(CEVAL_MODE), refcount_calls=0)
         assert ref.ok and ref.phases is not None, (tx_name, ref.failure_kind, ref.failure_detail)
 
-    # Spot-check differential parity under HIR on several high-stress transforms.
-    for tx_name in (
-        'type_spec_polymorph',
-        'big_int_mask_cliff',
-        'loop_tuple_unpack_rotate',
-        'pic_receiver_thrash',
-        'pic_callee_thrash',
-        'global_guard_churn',
-        'descriptor_override_trap',
-        'code_swap_trap',
-        'closure_cell_mutation',
-        'frame_introspection_probe',
-        'traceback_deopt_probe',
-        'pea_escape_split',
-        'spliced_cold_resumed_range_trap',
-        'cross_field_alias_loop',
-        'side_arm_class_clobber',
-        'three_path_guard_stitch',
-        'nested_tuple_walrus_drop',
-        'protocol_temp_lifetime_trap',
-        'virtual_func_builtins_swap_trap',
-        'compensated_float_sum_genexpr_trap',
-        'getattr3_lazy_dict_and_super_trap',
-    ):
-        res = apply_ast_transform(base.source, tx_name, random.Random(42))
-        assert res is not None
-        case = FuzzCase(
-            case_id=f'diff_tx_{tx_name}',
-            seed=42,
-            kind='source',
-            profile='arith',
-            source=res[0],
-        )
-        ref, ref_err = run_standalone(case, CEVAL_MODE, refcount_calls=2)
-        assert ref.ok and ref.phases is not None, (tx_name, ref, ref_err)
-        got, got_err = run_standalone(case, HIR_MODE, expected=ref.phases, refcount_calls=2)
-        assert got.ok, (tx_name, got.failure_kind, got.failure_detail, got_err)
+    # Spot-check differential parity under HIR on several high-stress transforms using persistent workers
+    # so the suite pays one compiler/stub warmup instead of 42 cold subprocess startups.
+    ceval_w = WorkerHandle(
+        CEVAL_MODE,
+        work_dir=str(tmp_path / 'ceval_w'),
+        worker_id='ceval',
+        startup_timeout_s=120.0,
+    )
+    hir_w = WorkerHandle(
+        HIR_MODE,
+        work_dir=str(tmp_path / 'hir_w'),
+        worker_id='hir',
+        startup_timeout_s=120.0,
+    )
+    try:
+        for tx_name in (
+            'type_spec_polymorph',
+            'big_int_mask_cliff',
+            'loop_tuple_unpack_rotate',
+            'pic_receiver_thrash',
+            'pic_callee_thrash',
+            'global_guard_churn',
+            'descriptor_override_trap',
+            'code_swap_trap',
+            'closure_cell_mutation',
+            'frame_introspection_probe',
+            'traceback_deopt_probe',
+            'pea_escape_split',
+            'spliced_cold_resumed_range_trap',
+            'cross_field_alias_loop',
+            'side_arm_class_clobber',
+            'three_path_guard_stitch',
+            'nested_tuple_walrus_drop',
+            'protocol_temp_lifetime_trap',
+            'virtual_func_builtins_swap_trap',
+            'compensated_float_sum_genexpr_trap',
+            'getattr3_lazy_dict_and_super_trap',
+        ):
+            res = apply_ast_transform(base.source, tx_name, random.Random(42))
+            assert res is not None
+            case = FuzzCase(
+                case_id=f'diff_tx_{tx_name}',
+                seed=42,
+                kind='source',
+                profile='arith',
+                source=res[0],
+            )
+            ref, ref_err = ceval_w.run_case(case, timeout_s=90.0, refcount_calls=2)
+            assert ref.ok and ref.phases is not None, (tx_name, ref, ref_err)
+            got, got_err = hir_w.run_case(case, expected=ref.phases, timeout_s=90.0, refcount_calls=2)
+            assert got.ok, (tx_name, got.failure_kind, got.failure_detail, got_err)
+    finally:
+        ceval_w.close()
+        hir_w.close()
 
 
 def test_adaptive_mutator_engine_learns_and_decays():
