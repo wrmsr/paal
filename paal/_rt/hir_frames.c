@@ -350,10 +350,13 @@ static PyObject *const HIR_NO_RESULT = (PyObject *)(1);
 #define HIR_BOOL_NOT_RESULT (INT64_C(1) << 32)
 #define HIR_LEN_RESULT (INT64_C(1) << 33)
 #define HIR_GETATTR_HOOK (INT64_C(1) << 34)
+#define HIR_POST_RESULT_MASK \
+    (HIR_DISCARD_RESULT | HIR_BOOL_RESULT | HIR_BOOL_NOT_RESULT | HIR_LEN_RESULT)
 #define HIR_POST_POP_SHIFT 35
 #define HIR_POST_POP_MASK INT64_C(7)
 #define HIR_OFFSET_MASK (HIR_CTOR_RESULT - 1)
 #define HIR_FINISH_ALREADY_OWNED 4
+#define HIR_FINISH_POST_LEAF 8
 
 
 // CPython slot_tp_getattr_hook cold fallback: when a custom __getattribute__ raised AttributeError inside a
@@ -445,7 +448,7 @@ hir_finish_pushed(
         hir_own_pushed(caller, callee);
     }
     int stride = (flags & 2) ? 2 : 1;
-    if (result != NULL) {
+    if (result != NULL && !(flags & HIR_FINISH_POST_LEAF)) {
         if (pops > 0) {
             _PyStackRef *base = callee->stackpointer - pops;
             for (int i = pops - 1; i >= 0; i--) {
@@ -483,10 +486,11 @@ hir_finish_pushed(
         ptrdiff_t off_idx = (ptrdiff_t)level * stride;
         int64_t raw = next_offsets[off_idx];
         PyObject *aux_obj = (flags & 2) ? (PyObject *)(next_offsets[off_idx + 1]) : NULL;
-        int post_pops = ((level > 0 || result == NULL) && raw >= 0)
+        bool post_leaf = (level == 0) && ((flags & HIR_FINISH_POST_LEAF) != 0);
+        int post_pops = ((level > 0 || post_leaf || result == NULL) && raw >= 0)
             ? (int)((raw >> HIR_POST_POP_SHIFT) & HIR_POST_POP_MASK)
             : 0;
-        if (level > 0 && result != NULL) {
+        if ((level > 0 || post_leaf) && result != NULL) {
             if (raw & HIR_DISCARD_RESULT) {
                 Py_DECREF(result);
                 result = HIR_NO_RESULT;
@@ -533,7 +537,7 @@ hir_finish_pushed(
             }
             f->stackpointer = base;
         }
-        if (level > 0 && result != NULL) {
+        if ((level > 0 || post_leaf) && result != NULL) {
             if (result != HIR_NO_RESULT) {
                 *f->stackpointer++ = PyStackRef_FromPyObjectSteal(result);
                 result = HIR_NO_RESULT;
@@ -866,6 +870,16 @@ hir_frameless_finish(
         PyStackRef_XCLOSE(leaf_drop);
         return hir_finish_pushed(
             tstate, caller, prev, NULL, 0, next_offs, finish_flags);
+    }
+    if (
+        prev != caller &&
+        !PyStackRef_IsNull(leaf_drop) &&
+        leaf_next_offset >= 0 &&
+        (leaf_next_offset & HIR_POST_RESULT_MASK) != 0
+    ) {
+        PyObject *leaf_res = PyStackRef_AsPyObjectSteal(leaf_drop);
+        return hir_finish_pushed(
+            tstate, caller, prev, leaf_res, 0, next_offs, finish_flags | HIR_FINISH_POST_LEAF);
     }
     if (!PyStackRef_IsNull(leaf_drop)) {
         PyStackRef_XCLOSE(leaf_drop);

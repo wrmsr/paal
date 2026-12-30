@@ -1173,3 +1173,64 @@ def test_warm_vault_warms_preserve_wrappers() -> None:
         check=False,
     )
     assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+
+
+def test_runtime_shutdown_and_stop_signal_do_not_deadlock_under_oom() -> None:
+    """
+    Regression (docs/143): `test.test_bytes` injects global OOM via `_testcapi.set_nomemory` while the background
+    `paal-jit` worker polls idle (`stop.wait(...)`) and retires `paal-scratch`. `_StopSignal` and `ScratchRunner.retire`
+    must be allocation-free so OOM never kills the worker while holding a lock or deadlocks `paal.shutdown()`.
+    """
+
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    script = (
+        'import sys, time\n'
+        'try:\n'
+        '    import _testcapi\n'
+        'except ImportError:\n'
+        '    sys.exit(0)\n'
+        'import paal\n'
+        'from paal.runtime import _StopSignal\n'
+        'from paal.testing import keep_allocation_hook_in\n'
+        'keep_allocation_hook_in()\n'
+        '# 1. Direct _StopSignal OOM test: wait/set must succeed with zero allocations.\n'
+        'sig = _StopSignal()\n'
+        '_testcapi.set_nomemory(0)\n'
+        'try:\n'
+        '    assert not sig.wait(0.001)\n'
+        '    sig.set()\n'
+        '    assert sig.is_set()\n'
+        '    assert sig.wait(0.001)\n'
+        'finally:\n'
+        '    _testcapi.remove_mem_hooks()\n'
+        '# 2. Live JIT session under repeated OOM bursts while worker polls idle and retires scratch.\n'
+        'keep_allocation_hook_in()\n'
+        'paal.install(engine="hir", threshold=1, direct_entries=True)\n'
+        'try:\n'
+        '    def f(x):\n'
+        '        return x * 3 + 1\n'
+        '    for i in range(20):\n'
+        '        assert f(i) == i * 3 + 1\n'
+        '    for _ in range(150):\n'
+        '        _testcapi.set_nomemory(0, 1)\n'
+        '        try:\n'
+        '            bytearray(16)\n'
+        '        except MemoryError:\n'
+        '            pass\n'
+        '        finally:\n'
+        '            _testcapi.set_nomemory(10**9)\n'
+        '        time.sleep(0.002)\n'
+        'finally:\n'
+        '    _testcapi.set_nomemory(10**9)\n'
+        '    paal.shutdown()\n'
+    )
+    r = subprocess.run(  # noqa: S603
+        [sys.executable, '-W', 'ignore', '-c', script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)

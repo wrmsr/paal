@@ -42,10 +42,14 @@ from .entries import CALL_KNOWN
 from .entries import CALL_VEC
 from .excpads import ExceptionPads
 from .frameaddr import FrameAddressing
+from .framelessplan import FRAMELESS_BOOL_NOT_RESULT
+from .framelessplan import FRAMELESS_BOOL_RESULT
+from .framelessplan import FRAMELESS_DISCARD_RESULT
+from .framelessplan import FRAMELESS_LEN_RESULT
 from .framelessplan import FRAMELESS_MAX_ARGS
+from .framelessplan import FRAMELESS_POST_POP_SHIFT
 from .framelessplan import FRAMELESS_RESUME
 from .framelessplan import FRAMELESS_SOFT_DEOPT
-from .framelessplan import FRAMELESS_THROW_LEAF
 from .framesync import FrameSync
 from .guardsink import GuardDeoptSink
 from .mirstate import MirEmitter
@@ -60,6 +64,7 @@ if ta.TYPE_CHECKING:
 
 
 _OBJ = object_layout()
+_LONG = _rt.get_long_layout()
 
 
 class CallLowering:
@@ -160,31 +165,94 @@ class CallLowering:
         if needs_post:
             b.block(raw_done)
             raw_res = b.load(mir.meet, ty=Ty.L)
-            can_post_err = op.result_kind in ('bool', 'bool_not', 'len')
-            hot_err = mir.cont(cold=True) if can_post_err else ''
-            _, h_meet_v, h_meet_ty = dispatch.post_process_getter(op, raw_res, on_error=hot_err, cold=False)
-            if h_meet_v is not None and h_meet_ty is not None:
-                b.store(h_meet_v, mir.meet_w if h_meet_ty is Ty.W else mir.meet, ty=h_meet_ty)
+            rk = op.result_kind
+            fast_ok = mir.cont()
+            cold_post = mir.cont(cold=True)
+            if rk == 'discard':
+                chk_close = mir.cont()
+                b.jnz(b.cmp('ceql', raw_res, MirConst(id(None)), ty=Ty.W), fast_ok, chk_close)
+                b.block(chk_close)
+                need = check.not_none(b.call(
+                    assets.helper('ll_close_sr_if_nofin'),
+                    [(Ty.L, b.sr_steal(raw_res)), (Ty.L, mir.tstate), (Ty.L, mir.tid)],
+                    ty=Ty.W,
+                ))
+                b.jnz(need, cold_post, fast_ok)
+            elif rk in ('bool', 'bool_not'):
+                is_true = mir.cont()
+                chk_false = mir.cont()
+                is_false = mir.cont()
+                b.jnz(b.cmp('ceql', raw_res, MirConst(id(True)), ty=Ty.W), is_true, chk_false)
+                b.block(is_true)
+                b.store(MirConst(0 if rk == 'bool_not' else 1), mir.meet_w, ty=Ty.W)
+                b.jmp(fast_ok)
+                b.block(chk_false)
+                b.jnz(b.cmp('ceql', raw_res, MirConst(id(False)), ty=Ty.W), is_false, cold_post)
+                b.block(is_false)
+                b.store(MirConst(1 if rk == 'bool_not' else 0), mir.meet_w, ty=Ty.W)
+                b.jmp(fast_ok)
+            else:
+                chk_tag = mir.cont()
+                chk_lim = mir.cont()
+                tp = b.load(b.add(raw_res, _OBJ.ob_type_offset), ty=Ty.L)
+                b.jnz(b.cmp('ceql', tp, MirConst(id(int)), ty=Ty.W), chk_tag, cold_post)
+                b.block(chk_tag)
+                tag = b.load(b.add(raw_res, _LONG['tag_offset']), ty=Ty.L)
+                sign = b.and_(tag, ScalarConst(_LONG['sign_mask']), ty=Ty.L)
+                b.jnz(b.cmp('cnel', sign, ScalarConst(2), ty=Ty.W), chk_lim, cold_post)
+                b.block(chk_lim)
+                three_digit_limit = (_LONG['both_compact_limit'] >> 1) * 3
+                b.jnz(b.cmp('cultl', tag, ScalarConst(three_digit_limit), ty=Ty.W), fast_ok, cold_post)
+
+            b.block(fast_ok)
             if steals_inputs:
                 dispatch.close_active_inputs(state, n_in)
             b.jmp(post_done)
 
-            if can_post_err:
-                b.block(hot_err, cold=True)
-                if fl is not None:
-                    fl.emit_resume_exit(
-                        state,
-                        offset=op.instr.offset,
-                        next_offset=FRAMELESS_THROW_LEAF,
-                        pop_stack=n_in,
-                        is_leaf=True,
-                        close_popped=steals_inputs,
-                    )
+            b.block(cold_post, cold=True)
+            if fl is not None:
+                fl_next = fl.next_offset_of(op.instr.offset)
+                if rk == 'discard':
+                    fl_next |= FRAMELESS_DISCARD_RESULT
+                elif rk == 'bool':
+                    fl_next |= FRAMELESS_BOOL_RESULT
+                elif rk == 'bool_not':
+                    fl_next |= FRAMELESS_BOOL_NOT_RESULT
                 else:
-                    callouts.call_out_side(op.instr, state, pop=n_in)
+                    fl_next |= FRAMELESS_LEN_RESULT
+                fl_next |= n_in << FRAMELESS_POST_POP_SHIFT
+                fl.emit_resume_exit(
+                    state,
+                    offset=op.instr.offset,
+                    next_offset=fl_next,
+                    pending_drop=b.sr_steal(raw_res),
+                    pop_stack=0,
+                    is_leaf=True,
+                    close_popped=True,
+                )
+            else:
+                made_c = callouts.call_out_side(op.instr, state, pop=n_in)
+                can_post_err = rk in ('bool', 'bool_not', 'len')
+                cold_err = mir.cont(cold=True) if can_post_err else ''
+                cold_ok = mir.cont(cold=True)
+                post_out, c_meet_v, c_meet_ty = dispatch.post_process_getter(
+                    op, raw_res, on_error=cold_err, cold=True,
+                )
+                b.jmp(cold_ok)
+
+                if can_post_err:
+                    b.block(cold_err, cold=True)
                     if steals_inputs:
                         dispatch.close_active_inputs(state, n_in)
                     b.jmp(self._exc.raised(op.instr, state, taken=n_in))
+
+                b.block(cold_ok, cold=True)
+                if steals_inputs:
+                    dispatch.close_active_inputs(state, n_in)
+                callouts.end_call_out_side(op, post_out, made_c)
+                if c_meet_v is not None and c_meet_ty is not None:
+                    b.store(c_meet_v, mir.meet_w if c_meet_ty is Ty.W else mir.meet, ty=c_meet_ty)
+                b.jmp(post_done)
 
         b.block(post_done)
         self._frames.consumed(state, n_in)

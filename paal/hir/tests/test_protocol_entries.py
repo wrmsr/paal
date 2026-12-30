@@ -1282,3 +1282,227 @@ def read_temp():
             p2.mode = 2
             assert read_proxy_resume(p2) == 'old:missing'
             assert read_proxy_resume(p2) == 'new:missing'
+
+
+def test_call_getter_fast_post_processing_preserves_frames_and_lifetimes() -> None:
+    """
+    Fast-path CallGetter post-processing (`__bool__` for `in`/`not in`, `__index__` for `len`, and `__del__` for
+    discarded `__setitem__` returns) must sync framed/spliced callers and materialize frameless callers before
+    executing user Python so `sys._getframe(1)`, `f_lineno`, `f_locals`, exception tracebacks, and temporary
+    receiver lifetimes match CPython exactly.
+    """
+
+    mod = types.ModuleType('_test_call_getter_post_frame_mod')
+    exec(
+        compile(
+            """
+import sys
+import weakref
+
+seen = []
+
+class Res:
+    def __init__(self, owner, capture, boom=False, val=7):
+        self.ref = weakref.ref(owner)
+        self.capture = capture
+        self.boom = boom
+        self.val = val
+
+    def __bool__(self):
+        alive = self.ref() is not None
+        if self.boom:
+            raise ValueError(f'boom_bool:{sys._getframe(1).f_code.co_name}:{alive}')
+        if self.capture:
+            f = sys._getframe(1)
+            seen.append(('bool', f.f_code.co_name, f.f_lineno, f.f_locals.get('tag'), alive))
+        return True
+
+    def __index__(self):
+        alive = self.ref() is not None
+        if self.boom:
+            raise ValueError(f'boom_index:{sys._getframe(1).f_code.co_name}:{alive}')
+        if self.capture:
+            f = sys._getframe(1)
+            seen.append(('index', f.f_code.co_name, f.f_lineno, f.f_locals.get('tag'), alive))
+        return self.val
+
+class Drop:
+    def __init__(self, owner, capture):
+        self.ref = weakref.ref(owner)
+        self.capture = capture
+
+    def __del__(self):
+        if self.capture:
+            f = sys._getframe(1)
+            seen.append(('del', f.f_code.co_name, f.f_lineno, f.f_locals.get('tag'), self.ref() is not None))
+
+class Cont:
+    def __init__(self, capture=False, boom=False, len_val=7, custom=False):
+        self.capture = capture
+        self.boom = boom
+        self.len_val = len_val
+        self.custom = custom
+        self.drop = Drop(self, capture) if custom else None
+
+    def __contains__(self, k):
+        for _ in range(1):
+            pass
+        if self.custom:
+            return Res(self, self.capture, self.boom, self.len_val)
+        return True
+
+    def __len__(self):
+        for _ in range(1):
+            pass
+        if self.custom:
+            return Res(self, self.capture, self.boom, self.len_val)
+        return 7
+
+    def __setitem__(self, k, v):
+        for _ in range(1):
+            pass
+        r = self.drop
+        self.drop = None
+        return r
+
+def make_cont(capture, boom, len_val, custom):
+    return Cont(capture, boom, len_val, custom)
+
+def framed_caller(c, n, *extra):
+    tag = n + 100
+    a = 'k' in c
+    tag = n + 200
+    b = 'k' not in c
+    tag = n + 300
+    ln = len(c)
+    tag = n + 400
+    c['x'] = 1
+    return (a, b, ln, tag)
+
+def fl_caller(c, n):
+    tag = n + 100
+    a = 'k' in c
+    tag = n + 200
+    b = 'k' not in c
+    tag = n + 300
+    ln = len(c)
+    tag = n + 400
+    c['x'] = 1
+    return (a, b, ln, tag)
+
+def run_fl(c, n, *extra):
+    return fl_caller(c, n)
+
+def mid_proto(c, n):
+    tag = n + 500
+    a = 'k' in c
+    b = 'k' not in c
+    ln = len(c)
+    c['x'] = 1
+    return (a, b, ln, tag)
+
+def outer_spliced(c, n, *extra):
+    return mid_proto(c, n)
+
+def fl_temp_lifetime(capture, boom, len_val, custom):
+    tag = 777
+    a = 'k' in make_cont(capture, boom, len_val, custom)
+    b = 'k' not in make_cont(capture, boom, len_val, custom)
+    ln = len(make_cont(capture, boom, len_val, custom))
+    make_cont(capture, boom, len_val, custom)['x'] = 1
+    return (a, b, ln, tag)
+
+def run_fl_temp(capture, boom, len_val, custom, *extra):
+    return fl_temp_lifetime(capture, boom, len_val, custom)
+""",
+            '<_test_call_getter_post_frame_mod>',
+            'exec',
+        ),
+        mod.__dict__,
+    )
+    ns = mod.__dict__
+    cont_cls = ns['Cont']
+    drop_cls = ns['Drop']
+    seen: list[ta.Any] = ns['seen']
+    framed_caller = ns['framed_caller']
+    fl_caller = ns['fl_caller']
+    run_fl = ns['run_fl']
+    outer_spliced = ns['outer_spliced']
+    fl_temp_lifetime = ns['fl_temp_lifetime']
+    run_fl_temp = ns['run_fl_temp']
+
+    c = cont_cls(capture=True, custom=True)
+    seen.clear()
+    assert framed_caller(c, 5) == (True, False, 7, 405)
+    c.drop = drop_cls(c, True)
+    assert run_fl(c, 5) == (True, False, 7, 405)
+    c.drop = drop_cls(c, True)
+    assert outer_spliced(c, 5) == (True, False, 7, 505)
+    assert run_fl_temp(True, False, 7, True) == (True, False, 7, 777)
+    ceval_seen = list(seen)
+
+    c.capture = False
+    c.custom = False
+    c.drop = None
+    reports: dict[str, ta.Any] = {}
+    with hir_session(
+        threshold=2,
+        fresh=True,
+        direct_entries=True,
+        on_compile=lambda co, r: reports.__setitem__(co.co_qualname, r),
+    ):
+        for _ in range(300):
+            cont_cls.__contains__(c, 'k')
+            cont_cls.__len__(c)
+            cont_cls.__setitem__(c, 'x', 1)
+        wait_jit_idle()
+        for _ in range(300):
+            assert framed_caller(c, 5) == (True, False, 7, 405)
+            assert run_fl(c, 5) == (True, False, 7, 405)
+            assert outer_spliced(c, 5) == (True, False, 7, 505)
+            assert run_fl_temp(False, False, 7, False) == (True, False, 7, 777)
+        wait_jit_idle()
+        for _ in range(300):
+            assert framed_caller(c, 5) == (True, False, 7, 405)
+            assert run_fl(c, 5) == (True, False, 7, 405)
+            assert outer_spliced(c, 5) == (True, False, 7, 505)
+            assert run_fl_temp(False, False, 7, False) == (True, False, 7, 777)
+        wait_jit_idle()
+
+        for fn in (fl_caller, fl_temp_lifetime):
+            rep = reports.get(fn.__qualname__)
+            assert rep is not None and rep.frameless is True and 'CallGetter' in rep.graph_text, rep
+
+        c.capture = True
+        c.custom = True
+        seen.clear()
+        c.drop = drop_cls(c, True)
+        assert framed_caller(c, 5) == (True, False, 7, 405)
+        c.drop = drop_cls(c, True)
+        assert run_fl(c, 5) == (True, False, 7, 405)
+        c.drop = drop_cls(c, True)
+        assert outer_spliced(c, 5) == (True, False, 7, 505)
+        assert run_fl_temp(True, False, 7, True) == (True, False, 7, 777)
+        assert seen == ceval_seen
+
+        # Negative __len__ raises ValueError cleanly across framed, frameless, and spliced callers.
+        c.capture = False
+        c.len_val = -1
+        for fn in (framed_caller, run_fl, outer_spliced):
+            with pytest.raises(ValueError, match='__len__'):
+                fn(c, 5)
+        with pytest.raises(ValueError, match='__len__'):
+            run_fl_temp(False, False, -1, True)
+
+        # Exception inside __bool__ must see the immediate caller frame and live temporary receiver.
+        c.len_val = 7
+        c.boom = True
+        for fn, exp in (
+            (framed_caller, 'boom_bool:framed_caller:True'),
+            (run_fl, 'boom_bool:fl_caller:True'),
+            (outer_spliced, 'boom_bool:mid_proto:True'),
+        ):
+            with pytest.raises(ValueError, match=exp):
+                fn(c, 5)
+        with pytest.raises(ValueError, match='boom_bool:fl_temp_lifetime:True'):
+            run_fl_temp(False, True, 7, True)

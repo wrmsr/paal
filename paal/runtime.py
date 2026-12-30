@@ -1,3 +1,4 @@
+import _thread
 import atexit
 import sys
 import threading
@@ -66,6 +67,47 @@ _SCRATCH_IDLE_RETIRE = 15
 _BUILD_INFO = _rt.get_build_info()
 _SHUTDOWN_JOIN_TIMEOUT_S = 120.0 if (_BUILD_INFO['asan'] or _BUILD_INFO['tsan']) else 30.0
 _WORKER_TLS = threading.local()
+
+
+class _StopSignal:
+    """
+    Allocation-free, OOM-safe stop signal backed by a single C `_thread.allocate_lock()`.
+
+    Replaces `threading.Event` for `JitRuntime._stop_event`: `threading.Event.wait(timeout)` allocates a fresh
+    condition waiter lock on every idle poll and its `Condition.__exit__(self, *args)` can fail to allocate `*args`
+    under transient OOM (`_testcapi.set_nomemory`), leaking `_cond._lock` permanently and deadlocking `shutdown()`.
+    """
+
+    __slots__ = ('_lock', '_flag')
+
+    def __init__(self) -> None:
+        super().__init__()
+
+        self._lock = _thread.allocate_lock()
+        self._lock.acquire()
+        self._flag = False
+
+    def is_set(self) -> bool:
+        return self._flag
+
+    def set(self) -> None:
+        self._flag = True
+        try:
+            self._lock.release()
+        except RuntimeError:
+            pass
+
+    def wait(self, timeout: float) -> bool:
+        if self._flag:
+            return True
+        if self._lock.acquire(True, timeout):
+            # Cascade wakeup to any other waiting workers.
+            try:
+                self._lock.release()
+            except RuntimeError:
+                pass
+            return True
+        return self._flag
 
 
 ##
@@ -440,7 +482,7 @@ class JitRuntime:
         self._failures: CodeMap[CompileFailure] = CodeMap()
         self._compiled_metadata: CodeMap[ta.Mapping] = CodeMap()
 
-        self._stop_event = threading.Event()
+        self._stop_event = _StopSignal()
         self._thread: threading.Thread | None = None
 
         self._busy = 0  # compile threads with a compile in flight (docs/54: there may be several)
@@ -642,7 +684,7 @@ class JitRuntime:
 
     def _run(
             self,
-            stop: threading.Event,
+            stop: _StopSignal,
             worker: bool,
             slot: int,
             ready: threading.Event,
@@ -737,12 +779,18 @@ class JitRuntime:
                             not stop.is_set() and
                             self._busy == 0
                     ):
-                        runner.retire()
+                        try:
+                            runner.retire()
+                        except MemoryError:
+                            pass
 
                     has_pending_swaps = first and self.hookless_session.is_active() and _rt.pending_swaps() > 0
-                    stop.wait(
-                        _IDLE_POLL_S if (idle < _IDLE_SETTLED_AFTER or has_pending_swaps) else _IDLE_SETTLED_POLL_S,
-                    )
+                    try:
+                        stop.wait(
+                            _IDLE_POLL_S if (idle < _IDLE_SETTLED_AFTER or has_pending_swaps) else _IDLE_SETTLED_POLL_S,
+                        )
+                    except MemoryError:
+                        pass
                     continue
 
                 idle = 0
@@ -826,7 +874,10 @@ class JitRuntime:
             _WORKER_TLS.in_worker = False
             _WORKER_TLS.scratch = None
             _WORKER_TLS.stage = None
-            runner.retire()
+            try:
+                runner.retire()
+            except MemoryError:
+                pass
             if stage is not None:
                 set_stage(None)
                 if not self._fork_quiescing:
@@ -1106,7 +1157,7 @@ class JitRuntime:
             return self._compiled_metadata.get(code)
 
     def _spawn_workers_locked(self, *, reuse_stages: bool) -> None:
-        self._stop_event = threading.Event()
+        self._stop_event = _StopSignal()
         # In self-accel mode (`'prepack'` or `'dynamic'`), keep QBE+ASM in-process (or on Vault's own
         # `RelocWorkerPool`) rather than offloading over pipes to unaccelerated `paal.mir.worker` subprocesses.
         use_subproc = self._workers > 0 and self._self_accel_mode == 'off'
@@ -1173,7 +1224,7 @@ class JitRuntime:
                 register_fork_target(self)
 
             if debug is not None and debug.sync:
-                self._stop_event = threading.Event()
+                self._stop_event = _StopSignal()
                 self._workers = 0
                 self._self_accel_mode = 'off'
                 return
@@ -1233,6 +1284,7 @@ class JitRuntime:
 
     def reset_after_fork_child(self) -> None:
         self._lock = threading.RLock()
+        self._stop_event = _StopSignal()
         self._failures._lock = threading.RLock()  # noqa: SLF001
         self._compiled_metadata._lock = threading.RLock()  # noqa: SLF001
         self.code_dicts._lock = threading.RLock()  # noqa: SLF001
@@ -1390,6 +1442,9 @@ _RUNTIME_CONTROL_FUNCS: tuple[ta.Any, ...] = (
     JitRuntime.flush_swaps,
     JitRuntime.get_compile_failure,
     JitRuntime.get_compiled_metadata,
+    _StopSignal.is_set,
+    _StopSignal.set,
+    _StopSignal.wait,
     _ForkHookManager._before_fork,  # noqa: SLF001
     _ForkHookManager._after_fork_in_parent,  # noqa: SLF001
     _ForkHookManager._after_fork_in_child,  # noqa: SLF001

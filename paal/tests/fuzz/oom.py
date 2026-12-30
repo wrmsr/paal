@@ -121,9 +121,13 @@ def _run_scenario_in_process(scenario: str, k: int, watchdog_s: float) -> int:
     sync_dbg = DebugConfig(sync=True)
 
     faulthandler.enable()
-    faulthandler.dump_traceback_later(max(1.0, watchdog_s), exit=True)
+
+    def _arm_watchdog() -> None:
+        # Arm the short deadlock watchdog only around the OOM-injected window (not cold llpy stub compilation).
+        faulthandler.dump_traceback_later(max(1.0, watchdog_s), exit=True)
 
     def _with_oom(fn: ta.Callable[..., ta.Any], *args: ta.Any, **kwargs: ta.Any) -> tuple[str, ta.Any]:
+        _arm_watchdog()
         testcapi.set_nomemory(k, 1)
         try:
             res = fn(*args, **kwargs)
@@ -169,7 +173,7 @@ def _run_scenario_in_process(scenario: str, k: int, watchdog_s: float) -> int:
         if scenario == 'first_sight_entry':
             paal_install(engine='hir', threshold=100, compile_workers=0, debug=sync_dbg)
             try:
-                # Warm `_with_oom` itself? No: call `_f_outer` directly under set_nomemory without wrapper frame.
+                _arm_watchdog()
                 testcapi.set_nomemory(k, 1)
                 try:
                     val = _f_outer(5)
@@ -191,6 +195,7 @@ def _run_scenario_in_process(scenario: str, k: int, watchdog_s: float) -> int:
             try:
                 _f_outer(1)
                 _f_outer(2)
+                _arm_watchdog()
                 testcapi.set_nomemory(k, 1)
                 try:
                     val = _f_outer(3)
@@ -214,6 +219,7 @@ def _run_scenario_in_process(scenario: str, k: int, watchdog_s: float) -> int:
                 for i in range(12):
                     _outer_calls(cgen, i)
                 wait_jit_idle(timeout=5.0)
+                _arm_watchdog()
                 testcapi.set_nomemory(k, 1)
                 try:
                     val = _outer_calls(cgen, 5)
@@ -244,11 +250,14 @@ def _run_scenario_in_process(scenario: str, k: int, watchdog_s: float) -> int:
 
         elif scenario == 'install_and_teardown':
             st, _ = _with_oom(paal_install, engine='hir', threshold=2, compile_workers=0, debug=sync_dbg)
+            faulthandler.cancel_dump_traceback_later()
             if st == 'ok':
                 if _f_outer(4) != 13:
                     status, detail = 'mismatch', f'expected 13, got {_f_outer(4)!r}'
+                _arm_watchdog()
                 paal_shutdown()
             elif is_installed():
+                _arm_watchdog()
                 paal_shutdown()
         else:
             status, detail = 'harness_error', f'unknown OOM scenario {scenario!r}'

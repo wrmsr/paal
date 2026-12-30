@@ -390,6 +390,7 @@ class ThreadRpcWorker:
                 self._stop = True
                 self._req_lock.release()
             handle.join(timeout)
+            joined = handle.is_done()
             self._handle = None
             self._alive = False
             self._tid = 0
@@ -400,10 +401,16 @@ class ThreadRpcWorker:
             self._is_call = False
             self._res = None
             self._err = None
-            self._req_lock = _thread.allocate_lock()
-            self._req_lock.acquire()
-            self._done_lock = _thread.allocate_lock()
-            self._done_lock.acquire()
+            if joined:
+                if not self._req_lock.locked():
+                    self._req_lock.acquire()
+                if not self._done_lock.locked():
+                    self._done_lock.acquire()
+            else:
+                self._req_lock = _thread.allocate_lock()
+                self._req_lock.acquire()
+                self._done_lock = _thread.allocate_lock()
+                self._done_lock.acquire()
             return True
 
     def close(self) -> None:
@@ -671,6 +678,7 @@ class ScratchRunner:
             self._stop = True
             self._req_lock.release()
         handle.join(timeout)
+        joined = handle.is_done()
         self._handle = None
         self._alive = False
         self._stop = False
@@ -679,10 +687,18 @@ class ScratchRunner:
         self._err = None
         self._deferred = None
         self._needs_drop = False
-        self._req_lock = _thread.allocate_lock()
-        self._req_lock.acquire()
-        self._done_lock = _thread.allocate_lock()
-        self._done_lock.acquire()
+        if joined:
+            # Scratch thread exited cleanly and cannot touch `_req_lock`/`_done_lock` again; re-lock in place with
+            # zero heap allocations so `retire()` cannot raise `MemoryError` under OOM.
+            if not self._req_lock.locked():
+                self._req_lock.acquire()
+            if not self._done_lock.locked():
+                self._done_lock.acquire()
+        else:
+            self._req_lock = _thread.allocate_lock()
+            self._req_lock.acquire()
+            self._done_lock = _thread.allocate_lock()
+            self._done_lock.acquire()
         return True
 
     def close(self) -> None:

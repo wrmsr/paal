@@ -849,8 +849,6 @@ def _tx_protocol_temp_lifetime_trap(tree: ast.Module, fn: ast.FunctionDef, rng: 
     _ensure_import(tree, 'weakref')
     tag = _unique_tag(rng)
     helper_src = f"""
-_AT_PL_DISCARD_{tag} = []
-
 class _AtPlRes_{tag}:
     def __init__(self, owner):
         self.ref = weakref.ref(owner)
@@ -860,12 +858,16 @@ class _AtPlRes_{tag}:
         return 7 if self.ref() is not None else 0
 
 class _AtPlDrop_{tag}:
-    def __init__(self, owner):
+    def __init__(self, owner, log):
         self.ref = weakref.ref(owner)
+        self.log = log
     def __del__(self):
-        _AT_PL_DISCARD_{tag}.append(self.ref() is not None)
+        if hasattr(self, 'log'):
+            self.log.append(self.ref() is not None)
 
 class _AtPlCont_{tag}:
+    def __init__(self, log):
+        self.log = log
     def __contains__(self, k):
         for _ in range(1):
             r = _AtPlRes_{tag}(self)
@@ -876,21 +878,23 @@ class _AtPlCont_{tag}:
         return r
     def __setitem__(self, k, v):
         for _ in range(1):
-            r = _AtPlDrop_{tag}(self)
+            r = _AtPlDrop_{tag}(self, self.log)
         return r
 
-def _at_pl_make_{tag}():
-    return _AtPlCont_{tag}()
+def _at_pl_make_{tag}(log):
+    return _AtPlCont_{tag}(log)
 
 def _at_pl_step_{tag}():
-    _AT_PL_DISCARD_{tag}.clear()
-    a = 'k' in _at_pl_make_{tag}()
-    b = 'k' not in _at_pl_make_{tag}()
-    c = len(_at_pl_make_{tag}())
-    _at_pl_make_{tag}()['x'] = 1
-    d = bool(_AT_PL_DISCARD_{tag} and _AT_PL_DISCARD_{tag}[-1])
+    log = []
+    a = 'k' in _at_pl_make_{tag}(log)
+    b = 'k' not in _at_pl_make_{tag}(log)
+    c = len(_at_pl_make_{tag}(log))
+    _at_pl_make_{tag}(log)['x'] = 1
+    d = bool(log and log[-1])
+    if log and not log[-1]:
+        raise RuntimeError(f'protocol_lifetime_early_drop:{{a}},{{b}},{{c}},{{log}}')
     if not (a and (not b) and c == 7 and d):
-        raise RuntimeError(f'protocol_lifetime_mismatch:{{a}},{{b}},{{c}},{{d}}')
+        raise ValueError(f'protocol_lifetime_mismatch:{{a}},{{b}},{{c}},{{d}}')
     return c
 """
     tree.body.extend(_parse_stmts(helper_src))
@@ -967,13 +971,11 @@ def _at_fs_run_{tag}(d, dz):
 def _tx_getattr3_lazy_dict_and_super_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
     """
     Inject `super().__getattribute__` on a custom-`__getattribute__` class plus 3-arg `getattr(fn, 'tag', -1)` on
-    a function whose `__dict__` is lazily materialized mid-run (stresses `ObjectGetAttr` and `GetAttrDefault`).
+    a fresh function whose `__dict__` is lazily materialized mid-run (stresses `ObjectGetAttr` and `GetAttrDefault`).
     """
 
     tag = _unique_tag(rng)
     helper_src = f"""
-_AT_GA3_CTR_{tag} = 0
-
 class _AtGa3Base_{tag}:
     def __init__(self, v):
         object.__setattr__(self, 'v', v)
@@ -983,22 +985,19 @@ class _AtGa3Base_{tag}:
 class _AtGa3Sub_{tag}(_AtGa3Base_{tag}):
     pass
 
-def _at_ga3_fn_{tag}():
-    return 1
-
 def _at_ga3_read_{tag}(o, f):
     return o.v + getattr(f, 'at_tag_{tag}', 10)
 
 def _at_ga3_step_{tag}():
-    global _AT_GA3_CTR_{tag}
-    _AT_GA3_CTR_{tag} += 1
     o = _AtGa3Sub_{tag}(5)
-    f = _at_ga3_fn_{tag}
-    if _AT_GA3_CTR_{tag} == 12:
-        setattr(f, 'at_tag_{tag}', 20)
-    elif _AT_GA3_CTR_{tag} == 16 and hasattr(f, 'at_tag_{tag}'):
-        delattr(f, 'at_tag_{tag}')
-    return _at_ga3_read_{tag}(o, f)
+    def f():
+        return 1
+    r0 = _at_ga3_read_{tag}(o, f)
+    setattr(f, 'at_tag_{tag}', 20)
+    r1 = _at_ga3_read_{tag}(o, f)
+    delattr(f, 'at_tag_{tag}')
+    r2 = _at_ga3_read_{tag}(o, f)
+    return r0 + r1 + r2
 """
     tree.body.extend(_parse_stmts(helper_src))
     inject = _parse_stmts(f'_at_ga3v_{tag} = _at_ga3_step_{tag}()\n')
