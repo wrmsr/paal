@@ -20,13 +20,13 @@ from .fork import register_fork_target
 from .fork import register_subproc_client
 from .fork import register_worker_pool
 from .fork import unregister_fork_target
-from .subproc import DEFAULT_REQUEST_TIMEOUT_S
-from .subproc import WORKER_PPID_ENV_VAR
-from .subproc import SubprocWorkerClient
-from .subproc import read_framed_message
-from .subproc import run_subproc_worker
-from .subproc import start_parent_watchdog
-from .subproc import write_framed_message
+lazy from .subproc import DEFAULT_REQUEST_TIMEOUT_S
+lazy from .subproc import WORKER_PPID_ENV_VAR
+lazy from .subproc import SubprocWorkerClient
+lazy from .subproc import read_framed_message
+lazy from .subproc import run_subproc_worker
+lazy from .subproc import start_parent_watchdog
+lazy from .subproc import write_framed_message
 from .threads import CleanRunner
 from .threads import ScratchRunner
 from .threads import ThreadRpcWorker

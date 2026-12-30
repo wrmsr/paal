@@ -514,6 +514,7 @@ def test_fork_keeps_idle_parent_reloc_worker_warm_and_child_spawns_own() -> None
             eng = prt._RUNTIME._serving()
             pool = eng._worker_pool
             assert pool is not None
+            parent_client_ids = [id(c) for c in pool.clients]
             pids_before = [c.pid for c in pool.clients if c.pid is not None]
             assert len(pids_before) >= 1
 
@@ -522,14 +523,19 @@ def test_fork_keeps_idle_parent_reloc_worker_warm_and_child_spawns_own() -> None
             if pid == 0:
                 os.close(r_fd)
                 try:
-                    # Child pool must have been detached cleanly with zero parent clients.
-                    child_clients_immediately = len(pool.clients)
+                    # Child pool must have detached every parent client (zero parent client identities or PIDs).
+                    # Note: the child's restarted `jit-worker` may already have spawned a brand-new child worker if
+                    # CPython's own `threading._after_fork()` triggered a compile at low threshold.
+                    imm_clients = pool.clients
+                    child_client_ids_immediately = [id(c) for c in imm_clients]
+                    child_pids_immediately = [c.pid for c in imm_clients if c.pid is not None]
                     for _ in range(10):
                         assert fn_b(25) == sum(i * 3 + 5 for i in range(25))
                     idle_ok = wait_jit_idle(timeout=20.0)
                     child_pids = [c.pid for c in pool.clients if c.pid is not None]
                     os.write(w_fd, json.dumps({
-                        'clients_immediately': child_clients_immediately,
+                        'client_ids_immediately': child_client_ids_immediately,
+                        'pids_immediately': child_pids_immediately,
                         'idle_ok': idle_ok,
                         'st_a': _rt.get_code_state(fn_a.__code__)['state'],
                         'st_b': _rt.get_code_state(fn_b.__code__)['state'],
@@ -560,6 +566,7 @@ def test_fork_keeps_idle_parent_reloc_worker_warm_and_child_spawns_own() -> None
 
             child_out = json.loads(b''.join(chunks).decode())
             print(json.dumps({
+                'parent_client_ids': parent_client_ids,
                 'pids_before': pids_before,
                 'pids_after_fork': pids_after_fork,
                 'pids_after_parent_compile': pids_after_parent_compile,
@@ -576,7 +583,8 @@ def test_fork_keeps_idle_parent_reloc_worker_warm_and_child_spawns_own() -> None
     assert out['pids_before'] == out['pids_after_fork']
     assert out['pids_before'] == out['pids_after_parent_compile']
     assert out['st_c'] == 'READY'
-    assert out['child']['clients_immediately'] == 0
+    assert set(out['child']['client_ids_immediately']).isdisjoint(set(out['parent_client_ids']))
+    assert set(out['child']['pids_immediately']).isdisjoint(set(out['pids_before']))
     assert out['child']['idle_ok'] is True
     assert out['child']['st_a'] == 'READY'
     assert out['child']['st_b'] == 'READY'

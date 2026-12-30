@@ -3,6 +3,7 @@ import sys
 import types
 import typing as ta
 
+from . import __about__ as _about
 from . import _rt
 from .clean import disable_scratch_runner_code
 from .engines import DEFAULT_ENGINE
@@ -17,15 +18,12 @@ from .runtime import start_runtime
 lazy from . import diag
 lazy from .codeinfo import CodeInfo
 lazy from .compiler import CompileFailure
-lazy from .config import DEFAULT_DEV_SELF_ACCEL
-lazy from .config import DEFAULT_RELEASE_SELF_ACCEL
 lazy from .config import DEFAULT_RELEASE_VAULT_CONFIG
 lazy from .config import CodeReclaimConfig
 lazy from .config import DebugConfig
 lazy from .config import InstallConfig
 lazy from .config import SelfAccelMode
 lazy from .config import VaultConfig
-lazy from .config import is_installed_release
 lazy from .config import normalize_self_accel
 lazy from .utils import dataclasses as dc
 
@@ -252,16 +250,21 @@ def install(
     if hookless and not supports_hookless:
         raise ValueError('hookless=True is for an engine whose code can be entered with no hook (engine="hir")')
 
-    release_defaults = is_installed_release() and engine_name == 'hir' and not dbg_sync
-    vault_explicit_off = (vault is False) or (isinstance(vault, VaultConfig) and not vault.enabled)
-    if self_accel is None:
-        self_accel_mode: SelfAccelMode = (
-            DEFAULT_RELEASE_SELF_ACCEL
-            if (release_defaults and not vault_explicit_off) else
-            DEFAULT_DEV_SELF_ACCEL
-        )
+    raw_sa: object = self_accel
+    release_defaults = bool(_about.__revision__) and engine_name == 'hir' and not dbg_sync
+    vault_explicit_off = (vault is False) or (
+        vault is not None and vault is not True and isinstance(vault, VaultConfig) and not vault.enabled
+    )
+    if raw_sa is None:
+        self_accel_mode: SelfAccelMode = 'prepack' if (release_defaults and not vault_explicit_off) else 'off'
+    elif raw_sa is False:
+        self_accel_mode = 'off'
+    elif raw_sa is True:
+        self_accel_mode = 'dynamic'
+    elif raw_sa == 'off' or raw_sa == 'prepack' or raw_sa == 'dynamic':
+        self_accel_mode = raw_sa
     else:
-        self_accel_mode = normalize_self_accel(self_accel)
+        self_accel_mode = normalize_self_accel(raw_sa)  # type: ignore[arg-type]
     self_accel_active = self_accel_mode != 'off'
     self_accel_dynamic = self_accel_mode == 'dynamic'
 

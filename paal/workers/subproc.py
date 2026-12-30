@@ -27,13 +27,13 @@ import time
 import typing as ta
 import weakref
 
-from ..config import CONFIG_ENV_VAR
 from .base import CompileCancelled
 from .base import WorkerAbortedError
 from .base import WorkerClosedError
 from .base import WorkerCrashedError
 from .base import WorkerTimeoutError
 from .base import is_compile_cancelled
+lazy from ..config import CONFIG_ENV_VAR
 
 
 ##

@@ -22,10 +22,12 @@ from .engines import DEFAULT_ENGINE
 from .engines import Engine
 from .engines import EngineRegistry
 from .hookless import HooklessSession
+from .utils.forkhooks import _ForkHookManager
 from .workers.base import CompileCancelled
 from .workers.base import begin_compile_cancel
 from .workers.base import end_compile_cancel
 from .workers.base import is_compile_cancelled
+from .workers.fork import PaalForkHook
 from .workers.fork import abort_all_active_subprocs
 from .workers.fork import register_fork_target
 lazy from .compiler import CompileFailure
@@ -942,6 +944,8 @@ class JitRuntime:
         """
 
         while True:
+            if self.is_stopping or is_compile_cancelled():
+                return
             _rt.settle_noted_types()
             taken = _rt.take_compile_request_for_worker()
             if taken is None:
@@ -950,6 +954,7 @@ class JitRuntime:
             code: types.CodeType = taken[0]
             is_tier_up = bool(taken[4])
             is_self = bool(taken[5])
+            cancelled = False
             with self._lock:
                 self._busy += 1
                 if not is_self:
@@ -961,6 +966,14 @@ class JitRuntime:
                     code,
                     _dicts_of(self.code_dicts, CompileRequest(taken[0], taken[1], taken[2], taken[3])),
                 )
+            except CompileCancelled:
+                cancelled = True
+                try:
+                    self.engine_compiled_nothing()
+                    _rt.requeue_compile_request(code, is_tier_up, is_self, taken[1], taken[2], taken[3])
+                except Exception:  # noqa: BLE001, S110
+                    pass
+                return
             except Exception:  # noqa: BLE001
                 try:
                     self._record_internal_failure(code)
@@ -970,7 +983,7 @@ class JitRuntime:
                     raise
             finally:
                 _WORKER_TLS.compiling_self = False
-                if is_tier_up:
+                if is_tier_up and not cancelled:
                     try:
                         _rt.finish_compile_request(code)
                     except Exception:  # noqa: BLE001, S110
@@ -1169,7 +1182,15 @@ class JitRuntime:
                 return
 
             self._workers = max(0, compile_workers)
-            self._self_accel_mode = normalize_self_accel(self_accel)
+            raw_sa: object = self_accel
+            if raw_sa is False:
+                self._self_accel_mode = 'off'
+            elif raw_sa is True:
+                self._self_accel_mode = 'dynamic'
+            elif raw_sa == 'off' or raw_sa == 'prepack' or raw_sa == 'dynamic':
+                self._self_accel_mode = raw_sa
+            else:
+                self._self_accel_mode = normalize_self_accel(raw_sa)  # type: ignore[arg-type]
             self._spawn_workers_locked(reuse_stages=False)
 
     def prepare_quiesce_before_fork(self) -> None:
@@ -1238,54 +1259,68 @@ class JitRuntime:
             pass
 
     def shutdown(self) -> None:
-        begin_compile_cancel()
+        prev_disabled = _rt.is_thread_disabled()
+        if not prev_disabled:
+            _rt.set_thread_disabled(True)
         try:
             with self._lock:
                 self._fork_quiescing = False
                 self._fork_had_threads = False
                 self._stop_event.set()
-            abort_all_active_subprocs()
+                has_threads = bool(self._threads)
 
-            while True:
+            if has_threads:
+                begin_compile_cancel()
+                try:
+                    abort_all_active_subprocs()
+                    while True:
+                        with self._lock:
+                            threads = self._threads
+                            self._thread = None
+                            self._threads = []
+                            self._runners = []
+                        if not threads:
+                            break
+                        for thread in threads:
+                            thread.join(timeout=_SHUTDOWN_JOIN_TIMEOUT_S)
+                            if thread.is_alive():
+                                raise RuntimeError('JIT worker thread did not stop')
+                finally:
+                    end_compile_cancel()
+            else:
                 with self._lock:
-                    threads = self._threads
                     self._thread = None
                     self._threads = []
                     self._runners = []
-                if not threads:
-                    break
-                for thread in threads:
-                    thread.join(timeout=_SHUTDOWN_JOIN_TIMEOUT_S)
-                    if thread.is_alive():
-                        raise RuntimeError('JIT worker thread did not stop')
-        finally:
-            end_compile_cancel()
 
-        with self._lock:
-            stages = self._stages
-            self._stages = []
-        for st in stages:
-            if st is not None:
+            with self._lock:
+                stages = self._stages
+                self._stages = []
+            for st in stages:
+                if st is not None:
+                    try:
+                        st.close()
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+
+            self.flush_engine()
+            with self._lock:
+                clean_runner = self._clean_runner
+                self._clean_runner = None
+                self._self_accel_mode = 'off'
+                reclaim_on_shutdown = self._reclaim_code
+                self._reclaim_code = False
+                self._debug = None
+            if clean_runner is not None:
+                clean_runner.stop()
+            if reclaim_on_shutdown:
                 try:
-                    st.close()
+                    _rt.reclaim_code_memory(force_poll=True, release_reserve=False)
                 except Exception:  # noqa: BLE001, S110
                     pass
-
-        self.flush_engine()
-        with self._lock:
-            clean_runner = self._clean_runner
-            self._clean_runner = None
-            self._self_accel_mode = 'off'
-            reclaim_on_shutdown = self._reclaim_code
-            self._reclaim_code = False
-            self._debug = None
-        if clean_runner is not None:
-            clean_runner.stop()
-        if reclaim_on_shutdown:
-            try:
-                _rt.reclaim_code_memory(force_poll=True, release_reserve=False)
-            except Exception:  # noqa: BLE001, S110
-                pass
+        finally:
+            if not prev_disabled:
+                _rt.set_thread_disabled(False)
 
 
 _RUNTIME: JitRuntime = JitRuntime()
@@ -1350,10 +1385,17 @@ _RUNTIME_CONTROL_FUNCS: tuple[ta.Any, ...] = (
     JitRuntime.join_before_fork,
     JitRuntime.resume_after_fork_parent,
     JitRuntime.reset_after_fork_child,
+    JitRuntime.shutdown,
     JitRuntime.is_idle,
     JitRuntime.flush_swaps,
     JitRuntime.get_compile_failure,
     JitRuntime.get_compiled_metadata,
+    _ForkHookManager._before_fork,  # noqa: SLF001
+    _ForkHookManager._after_fork_in_parent,  # noqa: SLF001
+    _ForkHookManager._after_fork_in_child,  # noqa: SLF001
+    PaalForkHook._before_fork,  # noqa: SLF001
+    PaalForkHook._after_fork_in_parent,  # noqa: SLF001
+    PaalForkHook._after_fork_in_child,  # noqa: SLF001
     CodeMap.get,
     HooklessSession.is_active,
     is_runtime_idle,
