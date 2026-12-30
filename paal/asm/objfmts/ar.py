@@ -1,6 +1,4 @@
-"""
-Unix `ar` static archive reader and writer (GNU / BSD `!<arch>\\n` format) shared by ELF and Mach-O toolchains.
-"""
+"""Unix `ar` static archive reader and writer (GNU / BSD `!<arch>\\n` format) shared by ELF and Mach-O toolchains."""
 import typing as ta
 
 from ..errors import ObjectFormatError
