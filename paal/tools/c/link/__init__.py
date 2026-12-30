@@ -14,7 +14,6 @@ from .elfread import (
     SharedLibraryInfo,
     link_object_from_module,
     parse_gnu_ld_script_paths,
-    read_ar_archive,
     read_elf_relocatable,
     read_elf_shared_library,
 )

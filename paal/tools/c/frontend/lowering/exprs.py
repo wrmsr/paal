@@ -173,15 +173,19 @@ class ExprLowerer:
         if isinstance(node, IntLitExpr):
             _, ity = parse_int_literal(node.raw, self._s.target)
             return ity
+
         if isinstance(node, FloatLitExpr):
             _, fty = parse_float_literal(node.raw)
             return fty
+
         if isinstance(node, CharLitExpr):
             return C_INT
+
         if isinstance(node, StringLitExpr):
             raw, esz = parse_string_parts_typed(node.parts)
             elem_ty = C_INT if esz == 4 else (C_USHORT if esz == 2 else self._s.layout.char_type())
             return ArrayType(elem_ty, len(raw) // esz + 1)
+
         if isinstance(node, IdentExpr):
             if node.name in ('__func__', '__FUNCTION__', '__PRETTY_FUNCTION__'):
                 return ArrayType(
@@ -192,6 +196,7 @@ class ExprLowerer:
             if sym is None:
                 raise TypeCheckError(f'undeclared identifier: {node.name!r}', location=node.span.to_location())
             return sym.ty
+
         if isinstance(node, IndexExpr):
             bt = decay_type(self.infer_expr_type(node.base))
             if isinstance(bt, PtrType):
@@ -200,6 +205,7 @@ class ExprLowerer:
             if isinstance(it, PtrType):
                 return it.pointee
             raise TypeCheckError('subscripted value is not a pointer or array', location=node.span.to_location())
+
         if isinstance(node, MemberExpr):
             base = self.infer_expr_type(node.base)
             if node.via_ptr:
@@ -218,6 +224,7 @@ class ExprLowerer:
             if is_volatile_type(base):
                 fty = make_volatile(fty)
             return fty
+
         if isinstance(node, UnaryExpr):
             if node.op == '*':
                 pty = decay_type(self.infer_expr_type(node.operand))
@@ -232,16 +239,22 @@ class ExprLowerer:
             if node.op in ('+', '-', '~') and is_integer_type(op_ty):
                 return self._s.layout.promote_int(op_ty)
             return op_ty
+
         if isinstance(node, (SizeofExpr, AlignofExpr, BuiltinOffsetofExpr)):
             return self._s.layout.size_t()
+
         if isinstance(node, BuiltinTypesCompatExpr):
             return C_INT
+
         if isinstance(node, BuiltinVaArgExpr):
             return self._s.type_resolver.resolve_type_name(node.type_name)
+
         if isinstance(node, CastExpr):
             return self._s.type_resolver.resolve_type_name(node.type_name)
+
         if isinstance(node, CompoundLitExpr):
             return self._s.type_resolver.resolve_type_name(node.type_name)
+
         if isinstance(node, CallExpr):
             if isinstance(node.callee, IdentExpr):
                 bty = self._builtins.infer_builtin_return_type(node.callee.name, node.args)
@@ -251,8 +264,10 @@ class ExprLowerer:
             if isinstance(fty, PtrType) and isinstance(fty.pointee, FuncType):
                 return fty.pointee.ret
             return C_INT
+
         if isinstance(node, LabelAddrExpr):
             return C_VOID_PTR
+
         if isinstance(node, BinaryExpr):
             if node.op in ('==', '!=', '<', '<=', '>', '>=', '&&', '||'):
                 return C_INT
@@ -267,8 +282,10 @@ class ExprLowerer:
             if node.op in ('<<', '>>'):
                 return self._s.layout.promote_int(lt)
             return self._s.layout.usual_arith_type(lt, rt)
+
         if isinstance(node, AssignExpr):
             return strip_quals(self.infer_expr_type(node.target))
+
         if isinstance(node, TernaryExpr):
             lt = strip_quals(decay_type(self.infer_expr_type(node.if_true if node.if_true is not None else node.cond)))
             rt = strip_quals(decay_type(self.infer_expr_type(node.if_false)))
@@ -287,14 +304,18 @@ class ExprLowerer:
             if isinstance(rt, PtrType) and is_integer_type(lt):
                 return rt
             return lt
+
         if isinstance(node, CommaExpr):
             return self.infer_expr_type(node.exprs[-1])
+
         if isinstance(node, GenericExpr):
             return self.infer_expr_type(self.select_generic(node))
+
         if isinstance(node, StmtExpr):
             if node.body.items and isinstance(node.body.items[-1], ExprStmt):
                 return self.infer_expr_type(node.body.items[-1].expr)
             return C_VOID
+
         return C_INT
 
     ##

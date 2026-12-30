@@ -105,16 +105,21 @@ class BuiltinLowerer:
         if name == '__builtin_choose_expr' and len(args) >= 3:
             cond = self._s.const_eval.eval_int(args[0])
             return self._infer_expr_type(args[1] if cond != 0 else args[2])
+
         if name in ('__atomic_load_n', *ATOMIC_RMW_BUILTINS) and args:
             pty = decay_type(self._infer_expr_type(args[0]))
             if isinstance(pty, PtrType):
                 return strip_atomic(pty.pointee)
+
         if name == '__builtin_bswap16':
             return C_USHORT
+
         if name == '__builtin_bswap32':
             return C_UINT
+
         if name == '__builtin_bswap64':
             return C_ULONG
+
         if name in (
             '__builtin_thread_pointer',
             '__builtin_frame_address',
@@ -122,19 +127,25 @@ class BuiltinLowerer:
             '__builtin_assume_aligned',
         ):
             return C_VOID_PTR
+
         if name in ('__builtin_inff', '__builtin_huge_valf', '__builtin_nanf'):
             return C_FLOAT
+
         if name in (
             '__builtin_inf', '__builtin_infl', '__builtin_huge_val',
             '__builtin_huge_vall', '__builtin_nan', '__builtin_nanl',
         ):
             return C_DOUBLE
+
         if name in ('__builtin_signbit', '__builtin_signbitf', '__builtin_signbitl'):
             return C_INT
+
         if name in ('__builtin_expect', '__builtin_expect_with_probability'):
             return C_LONG
+
         if name == '__builtin___clear_cache':
             return C_VOID
+
         return None
 
     def try_lower_call(
@@ -144,10 +155,12 @@ class BuiltinLowerer:
             span: SourceSpan,
     ) -> TypedVal | None:
         fb = self._s.cur_fb()
+
         if name == '__builtin_va_start':
             ap_val = self._va_list_ptr(args[0])
             fb.emit(VaStart(ap_val))
             return TypedVal(IntConst(0, IR_I32), C_VOID)
+
         if name == '__builtin_va_copy':
             dst_lv = self._lower_lvalue(args[0])
             dst_ptr = self._va_list_ptr(args[0])
@@ -158,47 +171,64 @@ class BuiltinLowerer:
                 copy_sz = self._s.layout.size_of(dst_lv.ty)
             fb.emit(Blit(dst=dst_ptr, src=src_ptr, size=copy_sz))
             return TypedVal(IntConst(0, IR_I32), C_VOID)
+
         if name in ('__builtin_expect', '__builtin_expect_with_probability'):
             return self._s.convert(self._lower_expr(args[0]), C_LONG)
+
         if name == '__builtin_unreachable':
             fb.terminate(Unreachable())
             return TypedVal(IntConst(0, IR_I32), C_VOID)
+
         if name == '__builtin_constant_p':
             return TypedVal(IntConst(0, IR_I32), C_INT)
+
         if name in ('__builtin_prefetch', '__builtin_assume'):
             return TypedVal(IntConst(0, IR_I32), C_VOID)
+
         if name == '__builtin___clear_cache':
             return self._lower_clear_cache(args)
+
         if name == '__builtin_assume_aligned':
             return self._s.convert(self._lower_expr(args[0]), C_VOID_PTR)
+
         if name == '__builtin_thread_pointer':
             reg = fb.fresh_reg(IR_PTR, prefix='tp_')
             fb.emit(ReadTp(reg))
             return TypedVal(reg, C_VOID_PTR)
+
         if name == '__builtin_frame_address':
             slot = fb.alloca(8, 8, prefix='fp_')
             return TypedVal(slot, C_VOID_PTR)
+
         if name in ('__builtin_inff', '__builtin_huge_valf'):
             return TypedVal(FloatConst(float('inf'), IR_F32), C_FLOAT)
+
         if name in ('__builtin_inf', '__builtin_infl', '__builtin_huge_val', '__builtin_huge_vall'):
             return TypedVal(FloatConst(float('inf'), IR_F64), C_DOUBLE)
+
         if name == '__builtin_nanf':
             return TypedVal(FloatConst(float('nan'), IR_F32), C_FLOAT)
+
         if name in ('__builtin_nan', '__builtin_nanl'):
             return TypedVal(FloatConst(float('nan'), IR_F64), C_DOUBLE)
+
         if name in ('__builtin_signbit', '__builtin_signbitf', '__builtin_signbitl'):
             return self._lower_signbit(name, args[0])
+
         if name == '__builtin_alloca':
             sz_tv = self._s.convert(self._lower_expr(args[0]), C_LONG)
             reg = fb.fresh_reg(IR_PTR, prefix='alloca_')
             fb.emit(DynAlloca(reg, sz_tv.val, 16))
             return TypedVal(reg, C_VOID_PTR)
+
         if name == '__builtin_trap':
             fb.terminate(Unreachable())
             return TypedVal(IntConst(0, IR_I32), C_VOID)
+
         if name == '__builtin_choose_expr':
             cond = self._s.const_eval.eval_int(args[0])
             return self._lower_expr(args[1] if cond != 0 else args[2])
+
         if name in (
             '__builtin_memcpy',
             '__builtin_memmove',
@@ -207,12 +237,16 @@ class BuiltinLowerer:
             '__builtin_strlen',
         ):
             return self._lower_libc_call(name[len('__builtin_'):], args)
+
         if name in ('__builtin_bswap16', '__builtin_bswap32', '__builtin_bswap64'):
             return self._lower_bswap(name, args[0])
+
         if name in ('__builtin_clz', '__builtin_clzl', '__builtin_clzll'):
             return self._lower_bitcount('clz', name, args[0])
+
         if name in ('__builtin_ctz', '__builtin_ctzl', '__builtin_ctzll'):
             return self._lower_bitcount('ctz', name, args[0])
+
         if name in ('__builtin_popcount', '__builtin_popcountl', '__builtin_popcountll'):
             return self._lower_bitcount('popcount', name, args[0])
 
@@ -278,6 +312,7 @@ class BuiltinLowerer:
             span: SourceSpan,
     ) -> TypedVal | None:
         fb = self._s.cur_fb()
+
         if name in ('__atomic_thread_fence', '__atomic_signal_fence'):
             order = parse_mem_order(self._s.const_eval.eval_int(args[0])) if args else MemoryOrder.SEQ_CST
             fb.emit(AtomicFence(order))
@@ -392,8 +427,10 @@ class BuiltinLowerer:
     def _lower_libc_call(self, libc_name: str, args: ta.Sequence[ExprNode]) -> TypedVal:
         fb = self._s.cur_fb()
         sym = self._s.scopes.lookup_symbol(libc_name)
+
         if sym is not None and isinstance(sym.ty, FuncType):
             ftype = sym.ty
+
         elif libc_name in ('memcpy', 'memmove'):
             ftype = FuncType(
                 PtrType(C_VOID),
@@ -404,12 +441,14 @@ class BuiltinLowerer:
                 ),
                 False,
             )
+
         elif libc_name == 'memset':
             ftype = FuncType(
                 PtrType(C_VOID),
                 (FuncParamType(None, PtrType(C_VOID)), FuncParamType(None, C_INT), FuncParamType(None, C_ULONG)),
                 False,
             )
+
         elif libc_name == 'memcmp':
             ftype = FuncType(
                 C_INT,
@@ -420,8 +459,10 @@ class BuiltinLowerer:
                 ),
                 False,
             )
+
         else:  # strlen
             ftype = FuncType(C_ULONG, (FuncParamType(None, PtrType(self._s.layout.char_type())),), False)
+
         call_args = []
         for idx, arg_node in enumerate(args):
             av = self._lower_expr(arg_node)
@@ -436,6 +477,7 @@ class BuiltinLowerer:
 
     def _lower_bswap(self, name: str, arg: ExprNode) -> TypedVal:
         fb = self._s.cur_fb()
+
         if name == '__builtin_bswap16':
             v = self._s.convert(self._lower_expr(arg), C_UINT).val
             lo = fb.fresh_reg(IR_U32)
@@ -447,6 +489,7 @@ class BuiltinLowerer:
             masked = fb.fresh_reg(IR_U32)
             fb.emit(BinOp(masked, BinOpKind.AND, or_r, IntConst(0xFFFF, IR_U32)))
             return self._s.convert(TypedVal(masked, C_UINT), C_USHORT)
+
         if name == '__builtin_bswap32':
             v = self._s.convert(self._lower_expr(arg), C_UINT).val
             acc: IrValue | None = None
@@ -466,6 +509,7 @@ class BuiltinLowerer:
                     fb.emit(BinOp(nx, BinOpKind.OR, acc, p))
                     acc = nx
             return TypedVal(acc if acc is not None else IntConst(0, IR_U32), C_UINT)
+
         v64 = self._s.convert(self._lower_expr(arg), C_ULONG).val
         acc64: IrValue | None = None
         for i in range(8):
@@ -483,6 +527,7 @@ class BuiltinLowerer:
                 nx = fb.fresh_reg(IR_U64)
                 fb.emit(BinOp(nx, BinOpKind.OR, acc64, p))
                 acc64 = nx
+
         return TypedVal(acc64 if acc64 is not None else IntConst(0, IR_U64), C_ULONG)
 
     def _lower_bitcount(self, kind: str, name: str, arg: ExprNode) -> TypedVal:

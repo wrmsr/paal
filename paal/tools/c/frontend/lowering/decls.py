@@ -108,26 +108,32 @@ def _prescan_labels(node: ta.Any, path: tuple[int, ...], out: dict[str, tuple[in
 
     if node is None:
         return
+
     if isinstance(node, CompoundStmt):
         sub_path = (*path, id(node))
         for item in node.items:
             _prescan_labels(item, sub_path, out)
         return
+
     if isinstance(node, ForStmt):
         sub_path = (*path, id(node))
         _prescan_labels(node.body, sub_path, out)
         return
+
     if isinstance(node, LabelStmt):
         out[node.name] = path
         _prescan_labels(node.stmt, path, out)
         return
+
     if isinstance(node, IfStmt):
         _prescan_labels(node.then_body, path, out)
         _prescan_labels(node.else_body, path, out)
         return
+
     if isinstance(node, (WhileStmt, DoWhileStmt, SwitchStmt)):
         _prescan_labels(node.body, path, out)
         return
+
     if isinstance(node, (CaseStmt, DefaultStmt)):
         _prescan_labels(node.stmt, path, out)
         return

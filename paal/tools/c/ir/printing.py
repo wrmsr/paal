@@ -53,102 +53,139 @@ from .ops import ZeroMem
 def format_value(v: IrValue) -> str:
     if isinstance(v, Reg):
         return f'%{v.name}'
+
     if isinstance(v, IntConst):
         return f'{v.value}:{v.ty.format()}'
+
     if isinstance(v, FloatConst):
         return f'{v.value!r}:{v.ty.format()}'
+
     if isinstance(v, SymAddr):
         pref = ('extern ' if v.extern else '') + ('thread ' if v.thread_local else '')
         return f'{pref}${v.name}'
+
     return repr(v)
 
 
 def format_inst(inst: IrInst) -> str:
     if isinstance(inst, Alloca):
         return f'%{inst.result.name} = alloca size={inst.size} align={inst.align}'
+
     if isinstance(inst, DynAlloca):
         return f'%{inst.result.name} = dynalloca size={format_value(inst.size)} align={inst.align}'
+
     if isinstance(inst, Load):
         vol = ' volatile' if inst.volatile else ''
         return f'%{inst.result.name} = load.{inst.load_ty.format()}{vol} {format_value(inst.addr)}'
+
     if isinstance(inst, Store):
         vol = ' volatile' if inst.volatile else ''
         return f'store.{inst.store_ty.format()}{vol} {format_value(inst.value)}, {format_value(inst.addr)}'
+
     if isinstance(inst, Blit):
         return f'blit {format_value(inst.dst)}, {format_value(inst.src)}, {inst.size}'
+
     if isinstance(inst, ZeroMem):
         return f'zeromem {format_value(inst.dst)}, {inst.size}'
+
     if isinstance(inst, BinOp):
         lhs_s = format_value(inst.lhs)
         rhs_s = format_value(inst.rhs)
         return f'%{inst.result.name} = {inst.op.value}.{inst.result.ty.format()} {lhs_s}, {rhs_s}'
+
     if isinstance(inst, UnaryOp):
         return f'%{inst.result.name} = {inst.op.value}.{inst.result.ty.format()} {format_value(inst.operand)}'
+
     if isinstance(inst, CmpOp):
         return f'%{inst.result.name} = cmp.{inst.pred.value} {format_value(inst.lhs)}, {format_value(inst.rhs)}'
+
     if isinstance(inst, Cast):
         kind = 'boolcast' if inst.to_bool else 'cast'
         return f'%{inst.result.name} = {kind}.{inst.dst_ty.format()} {format_value(inst.src)}'
+
     if isinstance(inst, PtrAdd):
         return f'%{inst.result.name} = ptradd {format_value(inst.base)}, {format_value(inst.offset)}'
+
     if isinstance(inst, Copy):
         return f'%{inst.result.name} = copy {format_value(inst.src)}'
+
     if isinstance(inst, Call):
         args_s = ', '.join(f'{a.ty.format()} {format_value(a.value)}' for a in inst.args)
         head = f'%{inst.result.name} = ' if inst.result is not None else ''
         return f'{head}call.{inst.ret_ty.format()} {format_value(inst.callee)}({args_s})'
+
     if isinstance(inst, Phi):
         inc = ', '.join(f'@{lbl}: {format_value(v)}' for lbl, v in inst.incoming)
         return f'%{inst.result.name} = phi.{inst.result.ty.format()} [{inc}]'
+
     if isinstance(inst, VaStart):
         return f'vastart {format_value(inst.ap)}'
+
     if isinstance(inst, VaArg):
         return f'%{inst.result.name} = vaarg.{inst.arg_ty.format()} {format_value(inst.ap)}'
+
     if isinstance(inst, AtomicLoad):
         return f'%{inst.result.name} = atomic.load.{inst.load_ty.format()} {format_value(inst.addr)}'
+
     if isinstance(inst, AtomicStore):
         return f'atomic.store.{inst.store_ty.format()} {format_value(inst.value)}, {format_value(inst.addr)}'
+
     if isinstance(inst, AtomicRmw):
         val_s = format_value(inst.value)
         return f'%{inst.result.name} = atomic.{inst.op.value}.{inst.val_ty.format()} {format_value(inst.addr)}, {val_s}'
+
     if isinstance(inst, AtomicCas):
         args_s = f'{format_value(inst.addr)}, {format_value(inst.expected_ptr)}, {format_value(inst.desired)}'
         return f'%{inst.result.name} = atomic.cas.{inst.val_ty.format()} {args_s}'
+
     if isinstance(inst, AtomicFence):
         return f'atomic.fence {inst.order.name.lower()}'
+
     if isinstance(inst, ReadTp):
         return f'%{inst.result.name} = readtp'
+
     if isinstance(inst, DbgLoc):
         return f'dbgloc {inst.line}, {inst.col}'
+
     return repr(inst)
 
 
 def format_term(term: IrTerm) -> str:
     if isinstance(term, Jump):
         return f'jmp @{term.target}'
+
     if isinstance(term, Branch):
         return f'br {format_value(term.cond)}, @{term.if_true}, @{term.if_false}'
+
     if isinstance(term, Switch):
         cases = ', '.join(f'{val} -> @{lbl}' for val, lbl in term.cases)
         return f'switch {format_value(term.value)} [{cases}], default @{term.default}'
+
     if isinstance(term, Return):
         return 'ret' if term.value is None else f'ret {format_value(term.value)}'
+
     if isinstance(term, Unreachable):
         return 'unreachable'
+
     return repr(term)
 
 
 def _format_data_item(item: DataItem) -> str:
     if isinstance(item, DataZero):
         return f'zero {item.size}'
+
     if isinstance(item, DataBytes):
         return f'bytes {item.data!r}'
+
     if isinstance(item, DataInt):
         return f'i{item.size * 8} {item.value}'
+
     if isinstance(item, DataFloat):
         return f'f{item.size * 8} {item.value!r}'
+
     if isinstance(item, DataSymRef):
         return f'${item.symbol} + {item.offset}' if item.offset else f'${item.symbol}'
+
     return repr(item)
 
 

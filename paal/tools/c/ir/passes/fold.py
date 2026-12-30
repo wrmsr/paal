@@ -67,12 +67,16 @@ def _trunc_f32(val: float) -> float:
 def _fold_binop(op: BinOpKind, lhs: IrValue, rhs: IrValue, res_ty: ScalarType) -> IrValue | None:
     if isinstance(lhs, IntConst) and isinstance(rhs, IntConst) and res_ty.is_int:
         a, b = lhs.value, rhs.value
+
         if op is BinOpKind.ADD:
             return IntConst(_mask_int(a + b, res_ty), res_ty)
+
         if op is BinOpKind.SUB:
             return IntConst(_mask_int(a - b, res_ty), res_ty)
+
         if op is BinOpKind.MUL:
             return IntConst(_mask_int(a * b, res_ty), res_ty)
+
         if op is BinOpKind.DIV:
             if b == 0:
                 return None
@@ -82,6 +86,7 @@ def _fold_binop(op: BinOpKind, lhs: IrValue, rhs: IrValue, res_ty: ScalarType) -
                 q = int(a / b) if (a < 0) != (b < 0) and a % b != 0 else a // b
                 return IntConst(_mask_int(q, res_ty), res_ty)
             return IntConst(_mask_int(a // b, res_ty), res_ty)
+
         if op is BinOpKind.REM:
             if b == 0:
                 return None
@@ -91,15 +96,20 @@ def _fold_binop(op: BinOpKind, lhs: IrValue, rhs: IrValue, res_ty: ScalarType) -
                 q = int(a / b) if (a < 0) != (b < 0) and a % b != 0 else a // b
                 return IntConst(_mask_int(a - q * b, res_ty), res_ty)
             return IntConst(_mask_int(a % b, res_ty), res_ty)
+
         if op is BinOpKind.AND:
             return IntConst(_mask_int(a & b, res_ty), res_ty)
+
         if op is BinOpKind.OR:
             return IntConst(_mask_int(a | b, res_ty), res_ty)
+
         if op is BinOpKind.XOR:
             return IntConst(_mask_int(a ^ b, res_ty), res_ty)
+
         if op is BinOpKind.SHL:
             sh = b & (res_ty.bit_width - 1)
             return IntConst(_mask_int(a << sh, res_ty), res_ty)
+
         if op is BinOpKind.SHR:
             sh = b & (res_ty.bit_width - 1)
             if res_ty.is_signed:
@@ -109,20 +119,27 @@ def _fold_binop(op: BinOpKind, lhs: IrValue, rhs: IrValue, res_ty: ScalarType) -
 
     if isinstance(lhs, FloatConst) and isinstance(rhs, FloatConst) and res_ty.is_float:
         fa, fb = lhs.value, rhs.value
+
         if op is BinOpKind.ADD:
             r = fa + fb
+
         elif op is BinOpKind.SUB:
             r = fa - fb
+
         elif op is BinOpKind.MUL:
             r = fa * fb
+
         elif op is BinOpKind.DIV:
             if fb == 0.0:
                 return None
             r = fa / fb
+
         else:
             return None
+
         if res_ty.kind is ScalarKind.F32:
             r = _trunc_f32(r)
+
         return FloatConst(r, res_ty)
 
     # Simple algebraic identities when one side is constant.
@@ -132,15 +149,20 @@ def _fold_binop(op: BinOpKind, lhs: IrValue, rhs: IrValue, res_ty: ScalarType) -
             rhs.value == 0
         ):
             return lhs
+
         if op is BinOpKind.MUL and rhs.value == 1:
             return lhs
+
         if op in (BinOpKind.MUL, BinOpKind.AND) and rhs.value == 0:
             return IntConst(0, res_ty)
+
     if res_ty.is_int and isinstance(lhs, IntConst):
         if op in (BinOpKind.ADD, BinOpKind.OR, BinOpKind.XOR) and lhs.value == 0:
             return rhs
+
         if op is BinOpKind.MUL and lhs.value == 1:
             return rhs
+
         if op in (BinOpKind.MUL, BinOpKind.AND) and lhs.value == 0:
             return IntConst(0, res_ty)
 
@@ -148,6 +170,7 @@ def _fold_binop(op: BinOpKind, lhs: IrValue, rhs: IrValue, res_ty: ScalarType) -
     if res_ty.is_int and isinstance(lhs, Reg) and lhs == rhs:
         if op in (BinOpKind.SUB, BinOpKind.XOR):
             return IntConst(0, res_ty)
+
         if op in (BinOpKind.AND, BinOpKind.OR):
             return lhs
 
@@ -159,19 +182,25 @@ def _strength_reduce_binop(inst: BinOp, res_ty: ScalarType) -> BinOp | None:
 
     if not res_ty.is_int or not isinstance(inst.rhs, IntConst):
         return None
+
     v = inst.rhs.value
     if v <= 1 or (v & (v - 1)) != 0:
         return None
+
     shift = v.bit_length() - 1
     if shift >= res_ty.bit_width:
         return None
+
     if inst.op is BinOpKind.MUL:
         return BinOp(inst.result, BinOpKind.SHL, inst.lhs, IntConst(shift, res_ty))
+
     if not res_ty.is_signed:
         if inst.op is BinOpKind.DIV:
             return BinOp(inst.result, BinOpKind.SHR, inst.lhs, IntConst(shift, res_ty))
+
         if inst.op is BinOpKind.REM:
             return BinOp(inst.result, BinOpKind.AND, inst.lhs, IntConst(v - 1, res_ty))
+
     return None
 
 
@@ -190,25 +219,33 @@ def _fold_unary(op: UnaryOpKind, operand: IrValue, res_ty: ScalarType) -> IrValu
 def _fold_cmp(pred: CmpPred, lhs: IrValue, rhs: IrValue) -> IrValue | None:
     if isinstance(lhs, IntConst) and isinstance(rhs, IntConst):
         a, b = lhs.value, rhs.value
+
     elif isinstance(lhs, FloatConst) and isinstance(rhs, FloatConst):
         if math.isnan(lhs.value) or math.isnan(rhs.value):
             return IntConst(1 if pred is CmpPred.NE else 0, IR_I32)
         a, b = lhs.value, rhs.value  # type: ignore[assignment]
+
     else:
         return None
 
     if pred is CmpPred.EQ:
         res = a == b
+
     elif pred is CmpPred.NE:
         res = a != b
+
     elif pred is CmpPred.LT:
         res = a < b
+
     elif pred is CmpPred.LE:
         res = a <= b
+
     elif pred is CmpPred.GT:
         res = a > b
+
     else:
         res = a >= b
+
     return IntConst(1 if res else 0, IR_I32)
 
 
@@ -216,20 +253,27 @@ def _fold_cast(src: IrValue, dst_ty: ScalarType, to_bool: bool) -> IrValue | Non
     if to_bool:
         if isinstance(src, IntConst):
             return IntConst(1 if src.value != 0 else 0, dst_ty)
+
         if isinstance(src, FloatConst):
             return IntConst(1 if src.value != 0.0 else 0, dst_ty)
+
         return None
+
     if isinstance(src, IntConst):
         if dst_ty.is_int or dst_ty.is_ptr:
             return IntConst(_mask_int(src.value, dst_ty), dst_ty)
+
         if dst_ty.is_float:
             f = float(src.value)
             return FloatConst(_trunc_f32(f) if dst_ty.kind is ScalarKind.F32 else f, dst_ty)
+
     if isinstance(src, FloatConst):
         if dst_ty.is_float:
             return FloatConst(_trunc_f32(src.value) if dst_ty.kind is ScalarKind.F32 else float(src.value), dst_ty)
+
         if dst_ty.is_int and math.isfinite(src.value):
             return IntConst(_mask_int(int(src.value), dst_ty), dst_ty)
+
     return None
 
 
@@ -247,44 +291,62 @@ def _sub(v: IrValue, repl: ta.Mapping[str, IrValue]) -> IrValue:
 def _rewrite_inst(inst: IrInst, repl: ta.Mapping[str, IrValue]) -> IrInst:
     if isinstance(inst, DynAlloca):
         return dc.replace(inst, size=_sub(inst.size, repl))
+
     if isinstance(inst, Load):
         return dc.replace(inst, addr=_sub(inst.addr, repl))
+
     if isinstance(inst, Store):
         return dc.replace(inst, addr=_sub(inst.addr, repl), value=_sub(inst.value, repl))
+
     if isinstance(inst, Blit):
         return dc.replace(inst, dst=_sub(inst.dst, repl), src=_sub(inst.src, repl))
+
     if isinstance(inst, ZeroMem):
         return dc.replace(inst, dst=_sub(inst.dst, repl))
+
     if isinstance(inst, BinOp):
         return dc.replace(inst, lhs=_sub(inst.lhs, repl), rhs=_sub(inst.rhs, repl))
+
     if isinstance(inst, UnaryOp):
         return dc.replace(inst, operand=_sub(inst.operand, repl))
+
     if isinstance(inst, CmpOp):
         return dc.replace(inst, lhs=_sub(inst.lhs, repl), rhs=_sub(inst.rhs, repl))
+
     if isinstance(inst, Cast):
         return dc.replace(inst, src=_sub(inst.src, repl))
+
     if isinstance(inst, PtrAdd):
         return dc.replace(inst, base=_sub(inst.base, repl), offset=_sub(inst.offset, repl))
+
     if isinstance(inst, Copy):
         return dc.replace(inst, src=_sub(inst.src, repl))
+
     if isinstance(inst, Call):
         return dc.replace(
             inst,
             callee=_sub(inst.callee, repl),
             args=tuple(CallArg(_sub(a.value, repl), a.ty) for a in inst.args),
         )
+
     if isinstance(inst, Phi):
         return dc.replace(inst, incoming=tuple((lbl, _sub(v, repl)) for lbl, v in inst.incoming))
+
     if isinstance(inst, VaStart):
         return dc.replace(inst, ap=_sub(inst.ap, repl))
+
     if isinstance(inst, VaArg):
         return dc.replace(inst, ap=_sub(inst.ap, repl))
+
     if isinstance(inst, AtomicLoad):
         return dc.replace(inst, addr=_sub(inst.addr, repl))
+
     if isinstance(inst, AtomicStore):
         return dc.replace(inst, addr=_sub(inst.addr, repl), value=_sub(inst.value, repl))
+
     if isinstance(inst, AtomicRmw):
         return dc.replace(inst, addr=_sub(inst.addr, repl), value=_sub(inst.value, repl))
+
     if isinstance(inst, AtomicCas):
         return dc.replace(
             inst,
@@ -292,6 +354,7 @@ def _rewrite_inst(inst: IrInst, repl: ta.Mapping[str, IrValue]) -> IrInst:
             expected_ptr=_sub(inst.expected_ptr, repl),
             desired=_sub(inst.desired, repl),
         )
+
     return inst
 
 
@@ -301,6 +364,7 @@ def _rewrite_term(term: IrTerm, repl: ta.Mapping[str, IrValue]) -> IrTerm:
         if isinstance(cond, IntConst):
             return Jump(term.if_true if cond.value != 0 else term.if_false)
         return Branch(cond, term.if_true, term.if_false)
+
     if isinstance(term, Switch):
         val = _sub(term.value, repl)
         if isinstance(val, IntConst):
@@ -309,10 +373,12 @@ def _rewrite_term(term: IrTerm, repl: ta.Mapping[str, IrValue]) -> IrTerm:
                     return Jump(lbl)
             return Jump(term.default)
         return Switch(val, term.cases, term.default)
+
     if isinstance(term, Return):
         if term.value is not None:
             return Return(_sub(term.value, repl))
         return term
+
     return term
 
 
@@ -347,25 +413,32 @@ def _find_single_store_allocas(fn: IrFunction) -> dict[str, IrValue]:
         for ii, inst in enumerate(blk.insts):
             if isinstance(inst, Alloca):
                 continue
+
             if isinstance(inst, Store):
                 if isinstance(inst.value, Reg) and inst.value.name in allocas:
                     disqualified.add(inst.value.name)
+
                 if isinstance(inst.addr, Reg) and inst.addr.name in allocas:
                     if inst.volatile:
                         disqualified.add(inst.addr.name)
                     else:
                         stores.setdefault(inst.addr.name, []).append((bi, ii, inst.value, inst.store_ty))
+
                 continue
+
             if isinstance(inst, Load):
                 if isinstance(inst.addr, Reg) and inst.addr.name in allocas:
                     if inst.volatile:
                         disqualified.add(inst.addr.name)
                     else:
                         loads.setdefault(inst.addr.name, []).append((bi, ii, inst.load_ty))
+
                 continue
+
             for op in inst.operands():
                 if isinstance(op, Reg) and op.name in allocas:
                     disqualified.add(op.name)
+
         for op in blk.term.operands():
             if isinstance(op, Reg) and op.name in allocas:
                 disqualified.add(op.name)
@@ -466,42 +539,52 @@ class ConstantFoldingPass(IrPass):
         promoted_slots = _find_single_store_allocas(fn)
         repl: dict[str, IrValue] = {}
         new_blocks: list[IrBlock] = []
+
         for blk in fn.blocks:
             out_insts: list[IrInst] = []
+
             for raw_inst in blk.insts:
                 if promoted_slots:
                     if isinstance(raw_inst, Alloca) and raw_inst.result.name in promoted_slots:
                         continue
+
                     if (
-                        isinstance(raw_inst, Store)
-                        and isinstance(raw_inst.addr, Reg)
-                        and raw_inst.addr.name in promoted_slots
+                        isinstance(raw_inst, Store) and
+                        isinstance(raw_inst.addr, Reg) and
+                        raw_inst.addr.name in promoted_slots
                     ):
                         continue
+
                     if (
-                        isinstance(raw_inst, Load)
-                        and isinstance(raw_inst.addr, Reg)
-                        and raw_inst.addr.name in promoted_slots
+                        isinstance(raw_inst, Load) and
+                        isinstance(raw_inst.addr, Reg) and
+                        raw_inst.addr.name in promoted_slots
                     ):
                         repl[raw_inst.result.name] = _sub(promoted_slots[raw_inst.addr.name], repl)
                         continue
 
                 inst = _rewrite_inst(raw_inst, repl)
                 folded: IrValue | None = None
+
                 if isinstance(inst, Copy):
                     folded = inst.src
+
                 elif isinstance(inst, BinOp) and isinstance(inst.result.ty, ScalarType):
                     folded = _fold_binop(inst.op, inst.lhs, inst.rhs, inst.result.ty)
                     if folded is None:
                         reduced = _strength_reduce_binop(inst, inst.result.ty)
                         if reduced is not None:
                             inst = reduced
+
                 elif isinstance(inst, UnaryOp) and isinstance(inst.result.ty, ScalarType):
                     folded = _fold_unary(inst.op, inst.operand, inst.result.ty)
+
                 elif isinstance(inst, CmpOp):
                     folded = _fold_cmp(inst.pred, inst.lhs, inst.rhs)
+
                 elif isinstance(inst, Cast):
                     folded = _fold_cast(inst.src, inst.dst_ty, inst.to_bool)
+
                 elif isinstance(inst, PtrAdd) and isinstance(inst.offset, IntConst) and inst.offset.value == 0:
                     folded = inst.base
 
@@ -523,6 +606,8 @@ class ConstantFoldingPass(IrPass):
                     _rewrite_term(blk.term, repl),
                 ))
             return dc.replace(fn, blocks=tuple(final_blocks))
+
         if promoted_slots:
             return dc.replace(fn, blocks=tuple(new_blocks))
+
         return dc.replace(fn, blocks=tuple(new_blocks))

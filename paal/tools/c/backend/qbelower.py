@@ -938,18 +938,23 @@ class IrToQbeLowerer:
         if isinstance(term, Jump):
             out.append(il.Jmp(term.target))
             return
+
         if isinstance(term, Branch):
             out.append(il.Jnz(self._val_operand(term.cond), term.if_true, term.if_false))
             return
+
         if isinstance(term, Switch):
             self._lower_switch(term, out)
             return
+
         if isinstance(term, Return):
             out.append(il.Ret(None if term.value is None else self._val_operand(term.value)))
             return
+
         if isinstance(term, Unreachable):
             out.append(il.Hlt())
             return
+
         raise CodeGenError(f'unsupported IR terminator: {term!r}')
 
     def _lower_switch(self, term: Switch, out: list[il.Record]) -> None:

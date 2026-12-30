@@ -13,7 +13,6 @@ from ....asm.arches import Arch
 from ....asm.arm64.lite.fields import Arm64RelocationKind
 from ....asm.lite.relocations import RelocationKind
 from ....asm.modules import Module
-from ....asm.objfmts.ar import read_ar_archive
 from ....asm.objfmts.elf import consts as ec
 from ....asm.objfmts.elf.structs import DYN_SIZE
 from ....asm.objfmts.elf.structs import RELA_SIZE
@@ -509,17 +508,3 @@ def parse_gnu_ld_script_paths(text: str) -> tuple[str, ...]:
             if tok and (tok.startswith('/') or tok.endswith(('.so', '.a')) or '.so.' in tok):
                 out.append(tok)
     return tuple(out)
-
-
-__all__ = [
-    'LinkObject',
-    'LinkReloc',
-    'LinkSection',
-    'LinkSymbol',
-    'SharedLibraryInfo',
-    'link_object_from_module',
-    'parse_gnu_ld_script_paths',
-    'read_ar_archive',
-    'read_elf_relocatable',
-    'read_elf_shared_library',
-]

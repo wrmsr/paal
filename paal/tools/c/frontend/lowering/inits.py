@@ -209,9 +209,11 @@ class InitLowerer:
     def infer_array_length(self, ty: ArrayType, init: InitList | ExprNode) -> ArrayType:
         if isinstance(init, GenericExpr):
             init = self._unwrap_generic(init)
+
         if isinstance(init, StringLitExpr):
             bs, esz = parse_string_parts_typed(init.parts)
             return ArrayType(ty.elem, len(bs) // esz + 1)
+
         if isinstance(init, InitList):
             if _is_char_array(ty) and len(init.items) == 1 and isinstance(init.items[0].value, StringLitExpr):
                 bs, esz = parse_string_parts_typed(init.items[0].value.parts)
@@ -233,24 +235,32 @@ class InitLowerer:
                 cur += 1
                 max_idx = max(max_idx, cur)
             return ArrayType(ty.elem, max_idx)
+
         raise LowerError('cannot infer array length from initializer')
 
     def _needs_brace_elision(self, target_ty: CType, item: InitItem) -> bool:
         if item.designators:
             return False
+
         if not isinstance(target_ty, (ArrayType, RecordRefType)):
             return False
+
         if isinstance(item.value, InitList):
             return False
+
         val = self._unwrap_generic(item.value) if isinstance(item.value, GenericExpr) else item.value
+
         if _is_char_array(target_ty) and isinstance(val, StringLitExpr):
             return False
+
         if isinstance(target_ty, RecordRefType):
             if isinstance(val, CompoundLitExpr):
                 return False
+
             vty = self._infer_static_expr_type(val)
             if isinstance(vty, RecordRefType) and vty.record_id == target_ty.record_id:
                 return False
+
         return True
 
     def _skip_brace_elided(self, ty: CType, items: ta.Sequence[InitItem], pos: int) -> int:
@@ -258,9 +268,11 @@ class InitLowerer:
 
         if pos >= len(items) or items[pos].designators:
             return pos
+
         if isinstance(ty, ArrayType):
             if _is_char_array(ty) and isinstance(items[pos].value, StringLitExpr):
                 return pos + 1
+
             count = ty.length if ty.length is not None else 0
             for _ in range(count):
                 if pos >= len(items) or items[pos].designators:
@@ -270,8 +282,10 @@ class InitLowerer:
                 else:
                     pos += 1
             return pos
+
         if isinstance(ty, RecordRefType):
             rl = self._s.layout.record_layout(ty.record_id)
+
             if self._s.records.get(ty.record_id).is_union:
                 if rl.fields:
                     fl = rl.fields[0]
@@ -279,6 +293,7 @@ class InitLowerer:
                         return self._skip_brace_elided(fl.ty, items, pos)
                     return pos + 1
                 return pos
+
             for fl in rl.fields:
                 if pos >= len(items) or items[pos].designators:
                     break
@@ -288,7 +303,9 @@ class InitLowerer:
                     pos = self._skip_brace_elided(fl.ty, items, pos)
                 else:
                     pos += 1
+
             return pos
+
         return pos + 1
 
     ##
@@ -309,6 +326,7 @@ class InitLowerer:
     ) -> None:
         if isinstance(init, GenericExpr):
             init = self._unwrap_generic(init)
+
         if isinstance(init, CompoundLitExpr) and isinstance(ty, (RecordRefType, ArrayType)):
             self._fill_static(img, base_off, ty, init.init)
             return
@@ -475,12 +493,14 @@ class InitLowerer:
         for k, cand in enumerate(rl.fields):
             if cand.name == fname:
                 return k + 1
+
         # Promoted anonymous record field: advance past its enclosing anonymous member.
         for k, cand in enumerate(rl.fields):
             if cand.name is None and isinstance(cand.ty, RecordRefType):
                 sz = self._s.layout.size_of(cand.ty)
                 if cand.offset <= fl_offset < cand.offset + sz:
                     return k + 1
+
         return len(rl.fields)
 
     def _fill_static_field(
@@ -494,6 +514,7 @@ class InitLowerer:
         if rest_des:
             self._fill_static_designated(img, rec_base + fl.offset, fl.ty, rest_des, val)
             return
+
         if fl.bit_width is not None:
             raw_val = val
             if isinstance(raw_val, InitList):
@@ -511,6 +532,7 @@ class InitLowerer:
                 ival,
             )
             return
+
         self._fill_static(img, rec_base + fl.offset, fl.ty, val)
 
     def _fill_static_designated(
@@ -524,11 +546,14 @@ class InitLowerer:
         if not rest:
             self._fill_static(img, base_off, ty, val)
             return
+
         head = rest[0]
+
         if isinstance(head, FieldDesignator) and isinstance(ty, RecordRefType):
             fl = self._s.layout.record_layout(ty.record_id).by_name[head.name]
             self._fill_static_field(img, base_off, fl, rest[1:], val)
             return
+
         if isinstance(head, IndexDesignator) and isinstance(ty, ArrayType):
             lo = self._s.const_eval.eval_int(head.index)
             hi = self._s.const_eval.eval_int(head.end_index) if head.end_index is not None else lo
@@ -536,6 +561,7 @@ class InitLowerer:
             for k in range(lo, hi + 1):
                 self._fill_static_designated(img, base_off + k * elem_sz, ty.elem, rest[1:], val)
             return
+
         raise LowerError(f'invalid nested static designator {head!r} for type {ty!r}')
 
     def _fill_static_brace_elided(
@@ -548,6 +574,7 @@ class InitLowerer:
     ) -> int:
         if pos >= len(items) or items[pos].designators:
             return pos
+
         if isinstance(ty, ArrayType):
             if _is_char_array(ty) and isinstance(items[pos].value, StringLitExpr):
                 self._fill_static(img, base_off, ty, items[pos].value)
@@ -566,6 +593,7 @@ class InitLowerer:
                     self._fill_static(img, sub_off, ty.elem, items[pos].value)
                     pos += 1
             return pos
+
         if isinstance(ty, RecordRefType):
             rl = self._s.layout.record_layout(ty.record_id)
             if self._s.records.get(ty.record_id).is_union:
@@ -587,15 +615,18 @@ class InitLowerer:
                     self._fill_static_field(img, base_off, fl, (), items[pos].value)
                     pos += 1
             return pos
+
         self._fill_static(img, base_off, ty, items[pos].value)
         return pos + 1
 
     def _eval_static_float(self, node: ExprNode) -> float:
         if isinstance(node, GenericExpr):
             return self._eval_static_float(self._unwrap_generic(node))
+
         if isinstance(node, FloatLitExpr):
             val, _ = parse_float_literal(node.raw)
             return val
+
         if isinstance(node, CallExpr) and isinstance(node.callee, IdentExpr):
             nm = node.callee.name
             if nm in (
@@ -605,19 +636,25 @@ class InitLowerer:
                 return float('inf')
             if nm in ('__builtin_nan', '__builtin_nanf', '__builtin_nanl'):
                 return float('nan')
+
         if isinstance(node, UnaryExpr) and node.op == '-':
             return -self._eval_static_float(node.operand)
+
         if isinstance(node, UnaryExpr) and node.op == '+':
             return self._eval_static_float(node.operand)
+
         if isinstance(node, CastExpr):
             return self._eval_static_float(node.expr)
+
         if isinstance(node, CommaExpr):
             return self._eval_static_float(node.exprs[-1])
+
         if isinstance(node, TernaryExpr):
             cond = self._s.const_eval.eval_int(node.cond)
             if cond != 0:
                 return float(cond) if node.if_true is None else self._eval_static_float(node.if_true)
             return self._eval_static_float(node.if_false)
+
         if isinstance(node, BinaryExpr) and node.op in ('+', '-', '*', '/'):
             lhs = self._eval_static_float(node.left)
             rhs = self._eval_static_float(node.right)
@@ -630,15 +667,19 @@ class InitLowerer:
             if rhs == 0.0:
                 return float('inf') if lhs > 0.0 else (float('-inf') if lhs < 0.0 else float('nan'))
             return lhs / rhs
+
         return float(self._s.const_eval.eval_int(node))
 
     def _try_eval_static_addr(self, node: ExprNode) -> DataSymRef | None:
         if isinstance(node, GenericExpr):
             return self._try_eval_static_addr(self._unwrap_generic(node))
+
         if isinstance(node, CastExpr):
             return self._try_eval_static_addr(node.expr)
+
         if isinstance(node, CommaExpr):
             return self._try_eval_static_addr(node.exprs[-1])
+
         if isinstance(node, TernaryExpr):
             try:
                 cond = self._s.const_eval.eval_int(node.cond)
@@ -646,9 +687,11 @@ class InitLowerer:
                 return None
             branch = node.if_true if cond != 0 else node.if_false
             return self._try_eval_static_addr(branch) if branch is not None else None
+
         if isinstance(node, StringLitExpr):
             raw, esz = parse_string_parts_typed(node.parts)
             return DataSymRef(self._s.intern_string(raw, elem_size=esz), 0)
+
         if isinstance(node, CompoundLitExpr):
             ty = self._s.type_resolver.resolve_type_name(node.type_name)
             if isinstance(ty, ArrayType) and ty.length is None:
@@ -665,17 +708,21 @@ class InitLowerer:
             ))
             self._s.defined_symbols.add(ir_name)
             return DataSymRef(ir_name, 0)
+
         if isinstance(node, IdentExpr):
             sym = self._s.scopes.lookup_symbol(node.name)
             if sym is not None and sym.kind in (SymKind.GLOBAL, SymKind.FUNC, SymKind.STATIC_LOCAL):
                 if isinstance(sym.ty, (ArrayType, FuncType)):
                     return DataSymRef(sym.ir_name, 0)
+
         if isinstance(node, UnaryExpr) and node.op == '&':
             return self._try_eval_static_lvalue_addr(node.operand)
+
         if isinstance(node, (MemberExpr, IndexExpr)):
             lv_ty = self._static_lvalue_type(node)
             if isinstance(lv_ty, ArrayType):
                 return self._try_eval_static_lvalue_addr(node)
+
         if isinstance(node, BinaryExpr) and node.op in ('+', '-'):
             base = self._try_eval_static_addr(node.left)
             if base is not None:
@@ -685,6 +732,7 @@ class InitLowerer:
                 if node.op == '-':
                     off = -off
                 return DataSymRef(base.symbol, base.offset + off * stride)
+
         return None
 
     def _static_ptr_stride(self, node: ExprNode) -> int:
@@ -693,24 +741,31 @@ class InitLowerer:
             ty = infer(node) if infer is not None else None
         except (TypeCheckError, LowerError):
             return 1
+
         if isinstance(ty, ArrayType):
             return self._s.layout.size_of(ty.elem)
+
         if isinstance(ty, PtrType):
             return self._s.layout.size_of(ty.pointee)
+
         return 1
 
     def _try_eval_static_lvalue_addr(self, node: ExprNode) -> DataSymRef | None:
         if isinstance(node, GenericExpr):
             return self._try_eval_static_lvalue_addr(self._unwrap_generic(node))
+
         if isinstance(node, IdentExpr):
             sym = self._s.scopes.lookup_symbol(node.name)
             if sym is not None and sym.kind in (SymKind.GLOBAL, SymKind.FUNC, SymKind.STATIC_LOCAL):
                 return DataSymRef(sym.ir_name, 0)
             return None
+
         if isinstance(node, CompoundLitExpr):
             return self._try_eval_static_addr(node)
+
         if isinstance(node, UnaryExpr) and node.op == '*':
             return self._try_eval_static_addr(node.operand)
+
         if isinstance(node, MemberExpr):
             if node.via_ptr:
                 base = self._try_eval_static_addr(node.base)
@@ -731,6 +786,7 @@ class InitLowerer:
                 if fl is not None:
                     return DataSymRef(base.symbol, base.offset + fl.offset)
             return None
+
         if isinstance(node, IndexExpr):
             base = self._try_eval_static_lvalue_addr(node.base)
             if base is None:
@@ -747,6 +803,7 @@ class InitLowerer:
                 idx = self._s.const_eval.eval_int(node.index)
                 return DataSymRef(base.symbol, base.offset + idx * self._s.layout.size_of(base_ty.pointee))
             return None
+
         return None
 
     def _infer_static_expr_type(self, node: ExprNode) -> CType | None:
@@ -759,14 +816,17 @@ class InitLowerer:
     def _static_lvalue_type(self, node: ExprNode) -> CType | None:
         if isinstance(node, GenericExpr):
             return self._static_lvalue_type(self._unwrap_generic(node))
+
         if isinstance(node, IdentExpr):
             sym = self._s.scopes.lookup_symbol(node.name)
             return sym.ty if sym is not None else None
+
         if isinstance(node, UnaryExpr) and node.op == '*':
             pt = self._infer_static_expr_type(node.operand)
             if isinstance(pt, PtrType):
                 return pt.pointee
             return None
+
         if isinstance(node, MemberExpr):
             if node.via_ptr:
                 pt = self._infer_static_expr_type(node.base)
@@ -776,12 +836,14 @@ class InitLowerer:
             if isinstance(bt, RecordRefType):
                 fl = self._s.layout.record_layout(bt.record_id).by_name.get(node.member)
                 return fl.ty if fl is not None else None
+
         if isinstance(node, IndexExpr):
             bt = self._static_lvalue_type(node.base) or self._infer_static_expr_type(node.base)
             if isinstance(bt, ArrayType):
                 return bt.elem
             if isinstance(bt, PtrType):
                 return bt.pointee
+
         return None
 
     ##
@@ -790,9 +852,12 @@ class InitLowerer:
     def emit_local_init(self, addr: IrValue, ty: CType, init: InitList | ExprNode) -> None:
         if isinstance(init, GenericExpr):
             init = self._unwrap_generic(init)
+
         fb = self._s.cur_fb()
+
         if isinstance(ty, ArrayType):
             fb.emit(ZeroMem(addr, self._s.layout.size_of(ty)))
+
             if isinstance(init, StringLitExpr):
                 bs, esz = parse_string_parts_typed(init.parts)
                 elem_sz = self._s.layout.size_of(ty.elem)
@@ -800,6 +865,7 @@ class InitLowerer:
                 for i, b in enumerate(bs[:limit]):
                     fb.emit(Store(self._s.ptr_add_const(addr, i), IntConst(b, IR_U8), IR_U8))
                 return
+
             if isinstance(init, InitList):
                 if _is_char_array(ty) and len(init.items) == 1 and not init.items[0].designators:
                     if isinstance(init.items[0].value, StringLitExpr):
@@ -911,6 +977,7 @@ class InitLowerer:
     ) -> int:
         if pos >= len(items) or items[pos].designators:
             return pos
+
         if isinstance(ty, ArrayType):
             if _is_char_array(ty) and isinstance(items[pos].value, StringLitExpr):
                 self.emit_local_init(addr, ty, items[pos].value)
@@ -927,6 +994,7 @@ class InitLowerer:
                     self.emit_local_init(sub_addr, ty.elem, items[pos].value)
                     pos += 1
             return pos
+
         if isinstance(ty, RecordRefType):
             rl = self._s.layout.record_layout(ty.record_id)
             if self._s.records.get(ty.record_id).is_union:
@@ -957,6 +1025,7 @@ class InitLowerer:
                     self.emit_local_init(sub_addr, fl.ty, items[pos].value)
                     pos += 1
             return pos
+
         self.emit_local_init(addr, ty, items[pos].value)
         return pos + 1
 
@@ -970,7 +1039,9 @@ class InitLowerer:
         if not rest:
             self.emit_local_init(addr, ty, val)
             return
+
         head = rest[0]
+
         if isinstance(head, FieldDesignator) and isinstance(ty, RecordRefType):
             fl = self._s.layout.record_layout(ty.record_id).by_name[head.name]
             sub_addr = self._s.ptr_add_const(addr, fl.offset)
@@ -982,6 +1053,7 @@ class InitLowerer:
                 return
             self._emit_designated_tail(sub_addr, fl.ty, rest[1:], val)
             return
+
         if isinstance(head, IndexDesignator) and isinstance(ty, ArrayType):
             lo = self._s.const_eval.eval_int(head.index)
             hi = self._s.const_eval.eval_int(head.end_index) if head.end_index is not None else lo
@@ -990,4 +1062,5 @@ class InitLowerer:
                 sub_addr = self._s.ptr_add_const(addr, k * elem_sz)
                 self._emit_designated_tail(sub_addr, ty.elem, rest[1:], val)
             return
+
         raise LowerError(f'invalid nested designator {head!r} for type {ty!r}')

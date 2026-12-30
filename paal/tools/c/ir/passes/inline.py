@@ -60,8 +60,10 @@ def _fn_inst_count(fn: IrFunction) -> int:
 def _types_compatible(a: IrType, b: IrType) -> bool:
     if isinstance(a, AggType) or isinstance(b, AggType):
         return isinstance(a, AggType) and isinstance(b, AggType) and a.size == b.size
+
     if isinstance(a, ScalarType) and isinstance(b, ScalarType):
         return a.byte_size == b.byte_size and a.is_float == b.is_float
+
     return False
 
 
@@ -74,14 +76,18 @@ def _agg_param_is_readonly(fn: IrFunction, param_name: str) -> bool:
                 if isinstance(inst.dst, Reg) and inst.dst.name == param_name:
                     return False
                 continue
+
             if isinstance(inst, Load):
                 continue
+
             for op in inst.operands():
                 if isinstance(op, Reg) and op.name == param_name:
                     return False
+
         for op in blk.term.operands():
             if isinstance(op, Reg) and op.name == param_name:
                 return False
+
     return True
 
 
@@ -95,17 +101,22 @@ def _fn_is_inlineable(
 ) -> tuple[bool, int]:
     if fn.vararg or fn.is_noinline or not fn.blocks:
         return False, 0
+
     if fn.linkage is not Linkage.INTERNAL and not fn.is_inline and not fn.is_always_inline:
         return False, 0
+
     n_insts = _fn_inst_count(fn)
+
     if fn.is_always_inline:
         limit = max_always_inline_insts
     elif fn.is_inline:
         limit = max(max_inline_insts, max_spec_insts)
     else:
         limit = max(max_insts, max_spec_insts)
+
     if n_insts > limit:
         return False, 0
+
     # Reject directly recursive callees and callees with dynamic stack allocations (VLA / alloca) or varargs.
     for blk in fn.blocks:
         if (
@@ -115,11 +126,14 @@ def _fn_is_inlineable(
             and blk.term.value is None
         ):
             return False, 0
+
         for inst in blk.insts:
             if isinstance(inst, (DynAlloca, VaStart, VaArg)):
                 return False, 0
+
             if isinstance(inst, Call) and isinstance(inst.callee, SymAddr) and inst.callee.name == fn.name:
                 return False, 0
+
     return True, n_insts
 
 
@@ -143,55 +157,86 @@ def _rename_inst(
 
     if isinstance(inst, Alloca):
         return Alloca(rreg(inst.result), inst.size, inst.align)
+
     if isinstance(inst, DynAlloca):
         return DynAlloca(rreg(inst.result), _rename_val(inst.size, reg_map), inst.align)
+
     if isinstance(inst, Load):
         return Load(rreg(inst.result), _rename_val(inst.addr, reg_map), inst.load_ty, inst.volatile)
+
     if isinstance(inst, Store):
         return Store(_rename_val(inst.addr, reg_map), _rename_val(inst.value, reg_map), inst.store_ty, inst.volatile)
+
     if isinstance(inst, Blit):
         return Blit(_rename_val(inst.dst, reg_map), _rename_val(inst.src, reg_map), inst.size)
+
     if isinstance(inst, ZeroMem):
         return ZeroMem(_rename_val(inst.dst, reg_map), inst.size)
+
     if isinstance(inst, BinOp):
         return BinOp(rreg(inst.result), inst.op, _rename_val(inst.lhs, reg_map), _rename_val(inst.rhs, reg_map))
+
     if isinstance(inst, UnaryOp):
         return UnaryOp(rreg(inst.result), inst.op, _rename_val(inst.operand, reg_map))
+
     if isinstance(inst, CmpOp):
         return CmpOp(rreg(inst.result), inst.pred, _rename_val(inst.lhs, reg_map), _rename_val(inst.rhs, reg_map))
+
     if isinstance(inst, Cast):
         return Cast(rreg(inst.result), _rename_val(inst.src, reg_map), inst.dst_ty, inst.to_bool)
+
     if isinstance(inst, PtrAdd):
         return PtrAdd(rreg(inst.result), _rename_val(inst.base, reg_map), _rename_val(inst.offset, reg_map))
+
     if isinstance(inst, Copy):
         return Copy(rreg(inst.result), _rename_val(inst.src, reg_map))
+
     if isinstance(inst, Call):
         new_res = rreg(inst.result) if inst.result is not None else None
         new_args = tuple(CallArg(_rename_val(a.value, reg_map), a.ty) for a in inst.args)
         return Call(new_res, _rename_val(inst.callee, reg_map), new_args, inst.ret_ty, inst.vararg_start)
+
     if isinstance(inst, Phi):
         inc = tuple((lbl_map.get(lbl, lbl), _rename_val(v, reg_map)) for lbl, v in inst.incoming)
         return Phi(rreg(inst.result), inc)
+
     if isinstance(inst, VaStart):
         return VaStart(_rename_val(inst.ap, reg_map))
+
     if isinstance(inst, VaArg):
         return VaArg(rreg(inst.result), _rename_val(inst.ap, reg_map), inst.arg_ty)
+
     if isinstance(inst, AtomicLoad):
         return AtomicLoad(rreg(inst.result), _rename_val(inst.addr, reg_map), inst.load_ty, inst.order)
+
     if isinstance(inst, AtomicStore):
         return AtomicStore(_rename_val(inst.addr, reg_map), _rename_val(inst.value, reg_map), inst.store_ty, inst.order)
+
     if isinstance(inst, AtomicRmw):
         return AtomicRmw(
-            rreg(inst.result), inst.op, _rename_val(inst.addr, reg_map),
-            _rename_val(inst.value, reg_map), inst.val_ty, inst.order,
+            rreg(inst.result),
+            inst.op,
+            _rename_val(inst.addr, reg_map),
+            _rename_val(inst.value, reg_map),
+            inst.val_ty,
+            inst.order,
         )
+
     if isinstance(inst, AtomicCas):
         return AtomicCas(
-            rreg(inst.result), _rename_val(inst.addr, reg_map), _rename_val(inst.expected_ptr, reg_map),
-            _rename_val(inst.desired, reg_map), inst.val_ty, inst.weak, inst.succ_order, inst.fail_order,
+            rreg(inst.result),
+            _rename_val(inst.addr, reg_map),
+            _rename_val(inst.expected_ptr, reg_map),
+            _rename_val(inst.desired, reg_map),
+            inst.val_ty,
+            inst.weak,
+            inst.succ_order,
+            inst.fail_order,
         )
+
     if isinstance(inst, ReadTp):
         return ReadTp(rreg(inst.result))
+
     return inst
 
 
@@ -205,25 +250,30 @@ def _rename_term(
 ) -> IrTerm:
     if isinstance(term, Jump):
         return Jump(lbl_map.get(term.target, term.target))
+
     if isinstance(term, Branch):
         return Branch(
             _rename_val(term.cond, reg_map),
             lbl_map.get(term.if_true, term.if_true),
             lbl_map.get(term.if_false, term.if_false),
         )
+
     if isinstance(term, Switch):
         cases = tuple((val, lbl_map.get(lbl, lbl)) for val, lbl in term.cases)
         return Switch(_rename_val(term.value, reg_map), cases, lbl_map.get(term.default, term.default))
+
     if isinstance(term, Return):
         if term.value is not None:
             ret_entries.append((cur_lbl, _rename_val(term.value, reg_map)))
         return Jump(ret_target)
+
     return term
 
 
 def _zero_for_type(ty: IrType) -> IrValue:
     if isinstance(ty, ScalarType) and ty.kind in (ScalarKind.F32, ScalarKind.F64):
         return FloatConst(0.0, ty)
+
     return IntConst(0, ty if isinstance(ty, ScalarType) else IR_I64)
 
 
@@ -621,30 +671,40 @@ class InlinePass(IrPass):
             non_inline_sites: int,
     ) -> bool:
         callee = cand.fn
+
         if len(inst.args) != len(callee.params):
             return False
+
         if not all(_types_compatible(a.ty, p.ty) for a, p in zip(inst.args, callee.params)):
             return False
+
         if not _types_compatible(inst.ret_ty, callee.ret_ty):
             return False
+
         if caller_insts + cand.n_insts > self._max_caller_insts:
             return False
+
         # Prevent large multi-block helpers (even `always_inline`) from blowing up caller CFG block count into
         # thousands of blocks where downstream SSA/load-opt passes go quadratic, while still letting small helpers
         # (<= 8 blocks) inline freely into large dispatch functions.
         if len(callee.blocks) > 8 and caller_blocks + len(callee.blocks) > self._max_caller_blocks:
             return False
+
         if callee.is_always_inline:
             return cand.n_insts <= self._max_always_inline_insts
+
         has_sym_arg = any(isinstance(a.value, SymAddr) for a in inst.args)
+
         if not callee.is_inline:
             lim = self._max_spec_callee_insts if has_sym_arg else self._max_callee_insts
             if cand.n_insts > lim or non_inline_sites >= self._max_non_inline_sites_per_fn:
                 return False
+
         else:
             lim = self._max_spec_callee_insts if has_sym_arg else self._max_inline_callee_insts
             if cand.n_insts > lim:
                 return False
             if cand.n_insts > self._tiny_inline_insts and medium_sites >= self._max_medium_sites_per_fn:
                 return False
+
         return True

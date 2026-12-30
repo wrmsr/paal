@@ -393,6 +393,7 @@ def _opt_config_for_flag(flag: str) -> OptimizeConfig | None:
             strip_dead_globals=False,
             qbe_fast=True,
         )
+
     if flag == '-Og':
         return OptimizeConfig(
             level=1,
@@ -403,6 +404,7 @@ def _opt_config_for_flag(flag: str) -> OptimizeConfig | None:
             strip_dead_globals=True,
             qbe_fast=False,
         )
+
     if flag in ('-O', '-O1'):
         return OptimizeConfig(
             level=1,
@@ -413,6 +415,7 @@ def _opt_config_for_flag(flag: str) -> OptimizeConfig | None:
             strip_dead_globals=True,
             qbe_fast=False,
         )
+
     if flag in ('-O2', '-Os', '-Oz'):
         return OptimizeConfig(
             level=2,
@@ -423,6 +426,7 @@ def _opt_config_for_flag(flag: str) -> OptimizeConfig | None:
             strip_dead_globals=True,
             qbe_fast=False,
         )
+
     if flag in ('-O3', '-Ofast'):
         return OptimizeConfig(
             level=3,
@@ -433,12 +437,14 @@ def _opt_config_for_flag(flag: str) -> OptimizeConfig | None:
             strip_dead_globals=True,
             qbe_fast=False,
         )
+
     return None
 
 
 def _debug_flag_value(flag: str) -> bool | None:
     if flag in ('-g0', '-ggdb0', '-gdwarf-0'):
         return False
+
     if flag in (
         '-g',
         '-g1',
@@ -456,6 +462,7 @@ def _debug_flag_value(flag: str) -> bool | None:
         '-gline-tables-only',
     ):
         return True
+
     return None
 
 
@@ -464,7 +471,13 @@ def _dedupe(items: ta.Iterable[str]) -> tuple[str, ...]:
 
 
 def _is_special_rpath_token(path: str) -> bool:
-    return path.startswith(('$ORIGIN', '${ORIGIN}', '@loader_path', '@executable_path', '@rpath'))
+    return path.startswith((
+        '$ORIGIN',
+        '${ORIGIN}',
+        '@loader_path',
+        '@executable_path',
+        '@rpath',
+    ))
 
 
 ##

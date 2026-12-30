@@ -94,12 +94,16 @@ class TypeResolver:
 
     def resolve_specs(self, specs: DeclSpecs) -> CType:
         ty = self._resolve_specs_inner(specs)
+
         if 'const' in specs.quals:
             ty = make_const(ty)
+
         if '_Atomic' in specs.quals:
             ty = make_atomic(ty)
+
         if 'volatile' in specs.quals:
             ty = make_volatile(ty)
+
         return ty
 
     def _resolve_specs_inner(self, specs: DeclSpecs) -> CType:
@@ -109,14 +113,19 @@ class TypeResolver:
         # Single non-builtin specifier (struct/union/enum/typedef/typeof/_Atomic(T)).
         if len(specs.type_specs) == 1:
             ts = specs.type_specs[0]
+
             if isinstance(ts, TypedefNameSpec):
                 return self._lookup_typedef(ts)
+
             if isinstance(ts, RecordSpec):
                 return self._resolve_record(ts, extra_attrs=specs.attrs)
+
             if isinstance(ts, EnumSpec):
                 return self._resolve_enum(ts)
+
             if isinstance(ts, AtomicTypeSpec):
                 return make_atomic(self.resolve_type_name(ts.type_name))
+
             if isinstance(ts, TypeofSpec):
                 return self._resolve_typeof(ts)
 
@@ -125,25 +134,34 @@ class TypeResolver:
         for ts in specs.type_specs:
             if isinstance(ts, BuiltinTypeSpec):
                 counts[ts.name] = counts.get(ts.name, 0) + 1
+
             elif isinstance(ts, TypedefNameSpec):
                 return self._lookup_typedef(ts)
+
             elif isinstance(ts, RecordSpec):
                 return self._resolve_record(ts, extra_attrs=specs.attrs)
+
             elif isinstance(ts, EnumSpec):
                 return self._resolve_enum(ts)
+
             elif isinstance(ts, AtomicTypeSpec):
                 return make_atomic(self.resolve_type_name(ts.type_name))
+
             elif isinstance(ts, TypeofSpec):
                 return self._resolve_typeof(ts)
 
         if 'void' in counts:
             return C_VOID
+
         if '_Bool' in counts:
             return C_BOOL
+
         if 'float' in counts or '_Float32' in counts:
             return C_FLOAT
+
         if 'double' in counts or '_Float64' in counts or '_Float32x' in counts:
             return C_LDOUBLE if 'long' in counts else C_DOUBLE
+
         if '_Float128' in counts or '_Float64x' in counts:
             return C_LDOUBLE
 
@@ -156,13 +174,18 @@ class TypeResolver:
             if signed:
                 return C_SCHAR
             return self._layout.char_type()
+
         if 'short' in counts:
             return C_USHORT if unsigned else C_SHORT
+
         longs = counts.get('long', 0)
+
         if longs >= 2 or '__int128' in counts:
             return C_ULLONG if unsigned else C_LLONG
+
         if longs == 1:
             return C_ULONG if unsigned else C_LONG
+
         if 'int' in counts or unsigned or signed:
             return C_UINT if unsigned else C_INT
 
@@ -173,9 +196,11 @@ class TypeResolver:
 
         cur = base_ty
         node = decl
+
         while node is not None:
             if isinstance(node, IdentDeclarator):
                 return cur
+
             if isinstance(node, PtrDeclarator):
                 cur = PtrType(
                     cur,
@@ -184,27 +209,33 @@ class TypeResolver:
                     is_volatile='volatile' in node.quals,
                 )
                 node = node.inner
+
             elif isinstance(node, ArrayDeclarator):
                 length: int | None = None
                 if node.size is not None:
                     length = self._eval_const(node.size)
                 cur = ArrayType(cur, length)
                 node = node.inner
+
             elif isinstance(node, FuncDeclarator):
                 cur = self._build_func_type(cur, node)
                 node = node.inner
+
             else:
                 raise TypeCheckError(f'unsupported declarator node: {type(node).__name__}')
+
         return cur
 
     def extract_align_override(self, specs: DeclSpecs, attrs: ta.Sequence[GnuAttr] = ()) -> int | None:
         align_ov: int | None = None
+
         for al in specs.alignas:
             if isinstance(al.target, TypeNameNode):
                 v = self._layout.align_of(self.resolve_type_name(al.target))
             else:
                 v = self._eval_const(al.target)
             align_ov = v if align_ov is None else max(align_ov, v)
+
         for attr in (*specs.attrs, *attrs):
             if attr.name == 'aligned':
                 if attr.args and isinstance(attr.args[0], ExprNode):
@@ -212,12 +243,15 @@ class TypeResolver:
                 else:
                     v = self._layout.target.max_align
                 align_ov = v if align_ov is None else max(align_ov, v)
+
         return align_ov
 
     def _lookup_typedef(self, ts: TypedefNameSpec) -> CType:
         td = self._scopes.lookup_typedef(ts.name)
+
         if td is not None:
             return td
+
         if ts.name == '__builtin_va_list':
             # Default builtin va_list representation if `<stdarg.h>` wasn't included yet.
             t = self._layout.target
@@ -236,17 +270,22 @@ class TypeResolver:
                 ))
                 return ref
             return PtrType(C_VOID)
+
         if ts.name == '__uint128_t':
             return C_ULLONG
+
         if ts.name == '__int128_t':
             return C_LLONG
+
         raise TypeCheckError(f'unknown typedef name: {ts.name!r}', location=ts.span.to_location())
 
     def _resolve_typeof(self, ts: TypeofSpec) -> CType:
         if isinstance(ts.target, TypeNameNode):
             ty = self.resolve_type_name(ts.target)
+
         elif self._infer_expr_type is not None:
             ty = self._infer_expr_type(ts.target)
+
         else:
             raise TypeCheckError(
                 'cannot resolve typeof(expr) without expression type inference',
@@ -257,8 +296,10 @@ class TypeResolver:
     def _build_func_type(self, ret_ty: CType, fdecl: FuncDeclarator) -> FuncType:
         if fdecl.unprototyped:
             return FuncType(ret=ret_ty, params=(), vararg=False, unprototyped=True)
+
         if not fdecl.params:
             return FuncType(ret=ret_ty, params=(), vararg=fdecl.vararg, unprototyped=False)
+
         if (
             len(fdecl.params) == 1 and
             declarator_name(fdecl.params[0].declarator) is None and

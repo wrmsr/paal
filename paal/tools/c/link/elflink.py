@@ -607,13 +607,13 @@ class ElfLinker(ObjectLinker):
         rel_data_abs_relocs: list[tuple[int, SectionKind, int, LinkReloc]] = []
         for oi, sk, m_off, r in all_relocs:
             if (
-                r.symbol in undef_dyn_set
-                and not _is_got_reloc(r.kind)
-                and not _is_plt_call_reloc(r.kind)
-                and not _is_tls_ie_reloc(r.kind)
-                and not _is_tls_gd_reloc(r.kind)
-                and not _is_tls_ld_reloc(r.kind)
-                and not _is_tls_dtpoff_reloc(r.kind)
+                r.symbol in undef_dyn_set and
+                not _is_got_reloc(r.kind) and
+                not _is_plt_call_reloc(r.kind) and
+                not _is_tls_ie_reloc(r.kind) and
+                not _is_tls_gd_reloc(r.kind) and
+                not _is_tls_ld_reloc(r.kind) and
+                not _is_tls_dtpoff_reloc(r.kind)
             ):
                 if _is_abs64_reloc(r.kind):
                     dyn_data_abs_relocs.append((sk, m_off, r.symbol, r.addend))

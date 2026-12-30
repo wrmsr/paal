@@ -109,84 +109,117 @@ class LayoutCalculator:
 
     def int_size(self, ty: IntType) -> int:
         r = ty.rank
+
         if r is IntRank.BOOL or r is IntRank.CHAR:
             return 1
+
         if r is IntRank.SHORT:
             return self._target.short_size
+
         if r is IntRank.INT:
             return self._target.int_size
+
         if r is IntRank.LONG:
             return self._target.long_size
+
         return self._target.long_long_size
 
     def int_align(self, ty: IntType) -> int:
         r = ty.rank
+
         if r is IntRank.BOOL or r is IntRank.CHAR:
             return 1
+
         if r is IntRank.SHORT:
             return self._target.short_align
+
         if r is IntRank.INT:
             return self._target.int_align
+
         if r is IntRank.LONG:
             return self._target.long_align
+
         return self._target.long_long_align
 
     def size_of(self, ty: CType) -> int:
         if isinstance(ty, VoidType):
             # GNU extension allows sizeof(void) == 1 in some contexts; fail closed unless explicitly handled.
             return 1
+
         if isinstance(ty, IntType):
             return self.int_size(ty)
+
         if isinstance(ty, EnumType):
             return self.int_size(ty.underlying)
+
         if isinstance(ty, FloatType):
             if ty.kind is FloatKind.FLOAT:
                 return self._target.float_size
+
             if ty.kind is FloatKind.DOUBLE:
                 return self._target.double_size
+
             return self._target.long_double_size
+
         if isinstance(ty, PtrType):
             return self._target.ptr_size
+
         if isinstance(ty, ArrayType):
             if ty.length is None:
                 raise TypeCheckError('sizeof applied to incomplete array type')
+
             return ty.length * self.size_of(ty.elem)
+
         if isinstance(ty, RecordRefType):
             return self.record_layout(ty.record_id).size
+
         if isinstance(ty, FuncType):
             raise TypeCheckError('sizeof applied to function type')
+
         raise TypeCheckError(f'cannot compute sizeof for {ty!r}')
 
     def align_of(self, ty: CType) -> int:
         if isinstance(ty, VoidType):
             return 1
+
         if isinstance(ty, IntType):
             return self.int_align(ty)
+
         if isinstance(ty, EnumType):
             return self.int_align(ty.underlying)
+
         if isinstance(ty, FloatType):
             if ty.kind is FloatKind.FLOAT:
                 return self._target.float_align
+
             if ty.kind is FloatKind.DOUBLE:
                 return self._target.double_align
+
             return self._target.long_double_align
+
         if isinstance(ty, PtrType):
             return self._target.ptr_align
+
         if isinstance(ty, ArrayType):
             return self.align_of(ty.elem)
+
         if isinstance(ty, RecordRefType):
             return self.record_layout(ty.record_id).align
+
         if isinstance(ty, FuncType):
             return self._target.ptr_align
+
         raise TypeCheckError(f'cannot compute alignof for {ty!r}')
 
     def record_layout(self, record_id: int) -> RecordLayout:
         cached = self._cache.get(record_id)
         if cached is not None:
             return cached
+
         rdef = self._records.get(record_id)
         if not rdef.is_complete or rdef.fields is None:
             raise TypeCheckError(f'incomplete record type: {rdef.tag or "<anonymous>"}')
+
         layout = self._compute_record_layout(rdef)
         self._cache[record_id] = layout
         return layout

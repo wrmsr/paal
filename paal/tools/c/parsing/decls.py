@@ -51,6 +51,7 @@ def _splice_declarator(outer: DeclaratorNode, replacement: DeclaratorNode) -> De
 
     if isinstance(outer, IdentDeclarator):
         return replacement if outer.name is None else outer
+
     if isinstance(outer, PtrDeclarator):
         return PtrDeclarator(
             inner=_splice_declarator(outer.inner, replacement),
@@ -58,6 +59,7 @@ def _splice_declarator(outer: DeclaratorNode, replacement: DeclaratorNode) -> De
             attrs=outer.attrs,
             span=outer.span,
         )
+
     if isinstance(outer, ArrayDeclarator):
         return ArrayDeclarator(
             inner=_splice_declarator(outer.inner, replacement),
@@ -67,6 +69,7 @@ def _splice_declarator(outer: DeclaratorNode, replacement: DeclaratorNode) -> De
             quals=outer.quals,
             span=outer.span,
         )
+
     if isinstance(outer, FuncDeclarator):
         return FuncDeclarator(
             inner=_splice_declarator(outer.inner, replacement),
@@ -76,6 +79,7 @@ def _splice_declarator(outer: DeclaratorNode, replacement: DeclaratorNode) -> De
             kr_names=outer.kr_names,
             span=outer.span,
         )
+
     return outer
 
 

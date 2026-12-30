@@ -118,6 +118,7 @@ class CLexer:
                 end = src.find('\n', pos)
                 if end < 0:
                     end = n
+
                 directive_line = src[pos + 1:end].strip()
                 new_line, new_file = self._parse_line_directive(directive_line)
                 if new_line is not None:
@@ -128,6 +129,7 @@ class CLexer:
                     col = 1
                     at_line_start = True
                     continue
+
                 # Skip `#pragma`, `#ident`, etc.
                 pos = end + 1 if end < n else n
                 line += 1
@@ -138,6 +140,7 @@ class CLexer:
             # Comments (in case un-preprocessed source is fed directly).
             if ch == '/' and pos + 1 < n:
                 nxt = src[pos + 1]
+
                 if nxt == '/':
                     end = src.find('\n', pos + 2)
                     if end < 0:
@@ -145,6 +148,7 @@ class CLexer:
                     else:
                         pos = end
                     continue
+
                 if nxt == '*':
                     close = src.find('*/', pos + 2)
                     if close < 0:
@@ -200,6 +204,7 @@ class CLexer:
                     col += 3
                     tokens.append(Token(op3, text, SourceSpan(cur_file, start_line, start_col, line, col)))
                     continue
+
             if pos + 2 <= n:
                 op2 = _TWO_CHAR_OPS.get(src[pos:pos + 2])
                 if op2 is not None:
@@ -208,6 +213,7 @@ class CLexer:
                     col += 2
                     tokens.append(Token(op2, text, SourceSpan(cur_file, start_line, start_col, line, col)))
                     continue
+
             op1 = _ONE_CHAR_OPS.get(ch)
             if op1 is not None:
                 pos += 1
@@ -224,11 +230,13 @@ class CLexer:
         parts = body.split()
         if not parts:
             return None, None
+
         idx = 0
         if parts[0] == 'line':
             idx = 1
         if idx >= len(parts) or not parts[idx].isdigit():
             return None, None
+
         new_line = int(parts[idx])
         new_file: str | None = None
         if idx + 1 < len(parts) and parts[idx + 1].startswith('"'):
@@ -236,6 +244,7 @@ class CLexer:
             qend = body.find('"', qstart + 1)
             if qstart >= 0 and qend > qstart:
                 new_file = body[qstart + 1:qend]
+
         return new_line, new_file
 
     def _scan_quoted(
@@ -263,9 +272,11 @@ class CLexer:
         col += 1
         while pos < n:
             ch = src[pos]
+
             if ch == '\\':
                 if pos + 1 >= n:
                     break
+
                 if src[pos + 1] == '\n':
                     pos += 2
                     line += 1
@@ -273,15 +284,19 @@ class CLexer:
                 else:
                     pos += 2
                     col += 2
+
                 continue
+
             if ch == quote:
                 pos += 1
                 col += 1
                 text = src[start:pos]
                 kind = TokenKind.STR_LIT if quote == '"' else TokenKind.CHAR_LIT
                 return Token(kind, text, SourceSpan(cur_file, start_line, start_col, line, col)), pos, line, col
+
             if ch == '\n':
                 raise ParseError('unterminated literal', location=SourceLocation(cur_file, start_line, start_col))
+
             pos += 1
             col += 1
 
@@ -303,14 +318,17 @@ class CLexer:
 
         if src[pos] == '0' and pos + 1 < n and src[pos + 1] in ('x', 'X'):
             is_hex = True
+
             pos += 2
             while pos < n and (src[pos] in _HEX_DIGITS or src[pos] == "'"):
                 pos += 1
+
             if pos < n and src[pos] == '.':
                 is_float = True
                 pos += 1
                 while pos < n and (src[pos] in _HEX_DIGITS or src[pos] == "'"):
                     pos += 1
+
             if pos < n and src[pos] in ('p', 'P'):
                 is_float = True
                 pos += 1
@@ -318,18 +336,22 @@ class CLexer:
                     pos += 1
                 while pos < n and (src[pos].isdigit() or src[pos] == "'"):
                     pos += 1
+
         elif src[pos] == '0' and pos + 1 < n and src[pos + 1] in ('b', 'B'):
             pos += 2
             while pos < n and src[pos] in ('0', '1', "'"):
                 pos += 1
+
         else:
             while pos < n and (src[pos].isdigit() or src[pos] == "'"):
                 pos += 1
+
             if pos < n and src[pos] == '.':
                 is_float = True
                 pos += 1
                 while pos < n and (src[pos].isdigit() or src[pos] == "'"):
                     pos += 1
+
             if pos < n and src[pos] in ('e', 'E'):
                 is_float = True
                 pos += 1

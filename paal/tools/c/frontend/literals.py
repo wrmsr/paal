@@ -19,7 +19,7 @@ from ..types import CType
 ##
 
 
-_SIMPLE_ESCAPES: ta.Mapping[str, int] = {
+_SIMPLE_ESCAPES: ta.Mapping[str, int] = frozendict({
     'a': 7,
     'b': 8,
     'f': 12,
@@ -31,7 +31,7 @@ _SIMPLE_ESCAPES: ta.Mapping[str, int] = {
     "'": 39,
     '"': 34,
     '?': 63,
-}
+})
 
 
 def decode_c_escapes(raw: str) -> bytes:

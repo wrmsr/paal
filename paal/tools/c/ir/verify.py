@@ -36,18 +36,18 @@ class IrVerifier:
         for blk in fn.blocks:
             for succ in blk.term.successors():
                 if succ not in labels:
-                    raise IrVerifyError(
-                        f'block @{blk.label} in {fn.name!r} jumps to unknown label @{succ}',
-                    )
+                    raise IrVerifyError(f'block @{blk.label} in {fn.name!r} jumps to unknown label @{succ}')
 
             seen_non_phi = False
             for inst in blk.insts:
                 if isinstance(inst, Phi):
                     if seen_non_phi:
                         raise IrVerifyError(f'phi after non-phi instruction in @{blk.label} of {fn.name!r}')
+
                     for pred, _ in inst.incoming:
                         if pred not in labels:
                             raise IrVerifyError(f'phi references unknown predecessor @{pred} in {fn.name!r}')
+
                 else:
                     seen_non_phi = True
 
@@ -60,6 +60,7 @@ class IrVerifier:
             if isinstance(blk.term, Return):
                 if fn.ret_ty == IR_VOID and blk.term.value is not None:
                     raise IrVerifyError(f'void function {fn.name!r} returns a value in @{blk.label}')
+
                 if fn.ret_ty != IR_VOID and blk.term.value is None:
                     raise IrVerifyError(f'non-void function {fn.name!r} returns void in @{blk.label}')
 
@@ -69,6 +70,7 @@ class IrVerifier:
                 for op in inst.operands():
                     if isinstance(op, Reg) and op.name not in defined:
                         raise IrVerifyError(f'use of undefined register %{op.name} in {fn.name!r}@{blk.label}')
+
             for op in blk.term.operands():
                 if isinstance(op, Reg) and op.name not in defined:
                     raise IrVerifyError(f'terminator uses undefined register %{op.name} in {fn.name!r}@{blk.label}')

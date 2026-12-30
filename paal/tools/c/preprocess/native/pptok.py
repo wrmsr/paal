@@ -28,11 +28,38 @@ class PpTok:
     hide: frozenset[str] = frozenset()
 
 
-_PUNCT_3 = frozenset({'...', '<<=', '>>='})
+_PUNCT_3 = frozenset({
+    '...',
+    '<<=',
+    '>>=',
+})
+
 _PUNCT_2 = frozenset({
-    '##', '<=', '>=', '==', '!=', '&&', '||', '++', '--', '->',
-    '<<', '>>', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=',
-    '<:', ':>', '<%', '%>', '%:',
+    '##',
+    '<=',
+    '>=',
+    '==',
+    '!=',
+    '&&',
+    '||',
+    '++',
+    '--',
+    '->',
+    '<<',
+    '>>',
+    '+=',
+    '-=',
+    '*=',
+    '/=',
+    '%=',
+    '&=',
+    '|=',
+    '^=',
+    '<:',
+    ':>',
+    '<%',
+    '%>',
+    '%:',
 })
 
 
@@ -110,6 +137,7 @@ def tokenize_pp(source: str, *, start_line: int = 1) -> list[PpTok]:
                 while i < n and text[i] != '\n':
                     i += 1
                 continue
+
             if nxt == '*':
                 has_space = True
                 i += 2
@@ -129,6 +157,7 @@ def tokenize_pp(source: str, *, start_line: int = 1) -> list[PpTok]:
                 pref_len = 2
             elif i + 1 < n and text[i + 1] in ('"', "'"):
                 pref_len = 1
+
             if pref_len:
                 quote = text[i + pref_len]
                 start = i

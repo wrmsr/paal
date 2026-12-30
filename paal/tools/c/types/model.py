@@ -301,42 +301,56 @@ def types_compatible(
     """C11 6.2.7 type compatibility check (for `_Generic` and `__builtin_types_compatible_p`)."""
 
     if (
-        is_const_type(a) != is_const_type(b)
-        or is_volatile_type(a) != is_volatile_type(b)
-        or is_atomic_type(a) != is_atomic_type(b)
+        is_const_type(a) != is_const_type(b) or
+        is_volatile_type(a) != is_volatile_type(b) or
+        is_atomic_type(a) != is_atomic_type(b)
     ):
         return False
 
     ua = strip_quals(a)
     ub = strip_quals(b)
+
     if isinstance(ua, VoidType) and isinstance(ub, VoidType):
         return True
+
     if isinstance(ua, IntType) and isinstance(ub, IntType):
         return ua.rank is ub.rank and ua.signed == ub.signed and ua.is_plain_char == ub.is_plain_char
+
     if isinstance(ua, EnumType) and isinstance(ub, EnumType):
         return ua.tag == ub.tag and ua.underlying == ub.underlying
+
     if enum_compat_with_underlying:
         if isinstance(ua, EnumType) and isinstance(ub, IntType):
             return types_compatible(ua.underlying, ub, enum_compat_with_underlying=False)
+
         if isinstance(ua, IntType) and isinstance(ub, EnumType):
             return types_compatible(ua, ub.underlying, enum_compat_with_underlying=False)
+
     if isinstance(ua, FloatType) and isinstance(ub, FloatType):
         return ua.kind is ub.kind
+
     if isinstance(ua, PtrType) and isinstance(ub, PtrType):
         return types_compatible(ua.pointee, ub.pointee, enum_compat_with_underlying=enum_compat_with_underlying)
+
     if isinstance(ua, ArrayType) and isinstance(ub, ArrayType):
         if not types_compatible(ua.elem, ub.elem, enum_compat_with_underlying=enum_compat_with_underlying):
             return False
+
         return ua.length is None or ub.length is None or ua.length == ub.length
+
     if isinstance(ua, RecordRefType) and isinstance(ub, RecordRefType):
         return ua.record_id == ub.record_id
+
     if isinstance(ua, FuncType) and isinstance(ub, FuncType):
         if not types_compatible(ua.ret, ub.ret, enum_compat_with_underlying=enum_compat_with_underlying):
             return False
+
         if ua.unprototyped or ub.unprototyped:
             return True
+
         if ua.vararg != ub.vararg or len(ua.params) != len(ub.params):
             return False
+
         return all(
             types_compatible(
                 strip_quals(pa.ty),
@@ -345,4 +359,5 @@ def types_compatible(
             )
             for pa, pb in zip(ua.params, ub.params)
         )
+
     return False

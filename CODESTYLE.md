@@ -1,3 +1,10 @@
+### General / Specific
+
+- Module global collections should be of frozen types by default (without good reason to be otherwise): `tuple[T, ...]`,
+  `frozenset`, `frozendict`, etc.
+  - They can (and often should) be annotated via the more generic `ta.Sequence` / `ta.AbstractSet` / `ta.Mapping` rather
+    than their actual impl types, but that's not the important part.
+
 ### Environment
 
 - Target CPython 3.15 - use the modern language and library features it includes.

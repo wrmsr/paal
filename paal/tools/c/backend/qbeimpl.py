@@ -79,22 +79,26 @@ def _apply_weak_bindings(asm_module: AsmModule, ir_module: IrModule, qbe_target:
     """Propagate `Linkage.WEAK` from C-IR globals and functions to `SymbolBinding.WEAK` on `asm_module`."""
 
     pref = qbe_target.assym
+
     for g in ir_module.globals_:
         if g.linkage is Linkage.WEAK:
             sname = f'{pref}{g.name}'
             if sname in asm_module.symbols:
                 asm_module.set_symbol_binding(sname, SymbolBinding.WEAK)
+
     for fn in ir_module.functions:
         if fn.linkage is Linkage.WEAK:
             sname = f'{pref}{fn.name}'
             if sname in asm_module.symbols:
                 asm_module.set_symbol_binding(sname, SymbolBinding.WEAK)
+
     if ir_module.weak_extern_symbols:
         undefs = set(asm_module.undefined_symbol_names())
         for wname in ir_module.weak_extern_symbols:
             sname = f'{pref}{wname}'
             if sname in undefs and sname not in asm_module.symbols:
                 asm_module.add_symbol(Symbol(sname, SymbolBinding.WEAK, SymbolKind.NONE, UndefinedSymbolDef()))
+
     # Propagate constructor/destructor priorities onto INIT_ARRAY/FINI_ARRAY for targets (like Mach-O)
     # whose section names cannot carry a `.NNNNN` suffix.
     for fn in ir_module.functions:
@@ -102,6 +106,7 @@ def _apply_weak_bindings(asm_module: AsmModule, ir_module: IrModule, qbe_target:
             csym = asm_module.symbols.get(f'{pref}__paal_ctor_{fn.name}')
             if csym is not None and isinstance(csym.defn, SectionSymbolDef):
                 csym.defn.section.set_entry_priority(csym.defn.offset, fn.constructor_priority)
+
         if fn.is_destructor and fn.destructor_priority is not None:
             dsym = asm_module.symbols.get(f'{pref}__paal_dtor_{fn.name}')
             if dsym is not None and isinstance(dsym.defn, SectionSymbolDef):

@@ -110,9 +110,11 @@ class StmtLowerer:
     def lower_item(self, item: ta.Any) -> None:
         if item is None or isinstance(item, (EmptyStmt, LocalLabelDecl)):
             return
+
         if isinstance(item, StaticAssertNode):
             self._lower_static_assert(item)
             return
+
         if self._s.debug_info and not isinstance(item, CompoundStmt):
             span = getattr(item, 'span', None)
             if (
@@ -123,36 +125,47 @@ class StmtLowerer:
             ):
                 self._s.last_dbg_line = span.line
                 self._s.cur_fb().emit(DbgLoc(span.line, max(0, span.column)))
+
         if isinstance(item, DeclGroup):
             self._lower_local_decl(item)
             return
+
         if isinstance(item, CompoundStmt):
             self.lower_compound(item, push_scope=True)
             return
+
         if isinstance(item, ExprStmt):
             self._lower_expr(item.expr)
             return
+
         if isinstance(item, IfStmt):
             self._lower_if(item)
             return
+
         if isinstance(item, WhileStmt):
             self._lower_while(item)
             return
+
         if isinstance(item, DoWhileStmt):
             self._lower_dowhile(item)
             return
+
         if isinstance(item, ForStmt):
             self._lower_for(item)
             return
+
         if isinstance(item, SwitchStmt):
             self._lower_switch(item)
             return
+
         if isinstance(item, CaseStmt):
             self._lower_case(item)
             return
+
         if isinstance(item, DefaultStmt):
             self._lower_default(item)
             return
+
         if isinstance(item, BreakStmt):
             if not self._s.break_stack:
                 raise LowerError('break statement outside loop or switch', location=item.span.to_location())
@@ -160,6 +173,7 @@ class StmtLowerer:
             self._s.emit_cleanups_down_to(brk_depth)
             self._s.cur_fb().terminate(Jump(brk_lbl))
             return
+
         if isinstance(item, ContinueStmt):
             if not self._s.continue_stack:
                 raise LowerError('continue statement outside loop', location=item.span.to_location())
@@ -167,9 +181,11 @@ class StmtLowerer:
             self._s.emit_cleanups_down_to(cnt_depth)
             self._s.cur_fb().terminate(Jump(cnt_lbl))
             return
+
         if isinstance(item, ReturnStmt):
             self._lower_return(item)
             return
+
         if isinstance(item, LabelStmt):
             fb = self._s.cur_fb()
             lbl = self._s.goto_labels.setdefault(item.name, fb.fresh_label(f'lbl_{item.name}_'))
@@ -181,12 +197,14 @@ class StmtLowerer:
                 self._s.visited_label_cleanup_counts[item.name] = (cur_sc.scope_id, len(cur_sc.entries))
             self.lower_item(item.stmt)
             return
+
         if isinstance(item, GotoStmt):
             fb = self._s.cur_fb()
             lbl = self._s.goto_labels.setdefault(item.label, fb.fresh_label(f'lbl_{item.label}_'))
             self._s.emit_goto_cleanups(item.label)
             fb.terminate(Jump(lbl))
             return
+
         if isinstance(item, ComputedGotoStmt):
             fb = self._s.cur_fb()
             target_tv = self._s.convert(self._lower_expr(item.target), C_LONG)
@@ -196,31 +214,37 @@ class StmtLowerer:
             fb.emit(Store(self._s.computed_goto_slot, target_tv.val, IR_I64))
             fb.terminate(Jump(check.not_none(self._s.computed_goto_dispatch_lbl)))
             return
+
         if isinstance(item, AsmStmt):
             self._lower_asm_stmt(item)
             return
+
         raise LowerError(f'unsupported statement node: {type(item).__name__}')
 
     def _lower_asm_stmt(self, stmt: AsmStmt) -> None:
         # Handle pure compiler/memory barriers (`__asm__ volatile("" ::: "memory")`), pause hints, and thread-pointer
         # reads (`movq %%fs:0, %0` / `movq %%gs:0, %0` / `mrs %0, tpidr_el0` / `mrs %0, tpidrro_el0`).
         tmpl = stmt.template.strip('" \t\n')
+
         if not tmpl and not stmt.outputs and not stmt.inputs:
             if any('memory' in c for c in stmt.clobbers):
                 self._s.cur_fb().emit(AtomicFence(MemoryOrder.ACQ_REL))
             return
+
         if tmpl in ('dmb ish', 'mfence') and not stmt.outputs and not stmt.inputs:
             self._s.cur_fb().emit(AtomicFence(MemoryOrder.SEQ_CST))
             return
+
         if tmpl in ('pause', 'rep; nop', 'yield', 'isb', 'nop') and not stmt.outputs and not stmt.inputs:
             order = MemoryOrder.ACQ_REL if any('memory' in c for c in stmt.clobbers) else MemoryOrder.RELAXED
             self._s.cur_fb().emit(AtomicFence(order))
             return
+
         lower_tmpl = tmpl.lower()
         if (
-            len(stmt.outputs) == 1
-            and not stmt.inputs
-            and any(m in lower_tmpl for m in _TP_READ_MARKERS)
+            len(stmt.outputs) == 1 and
+            not stmt.inputs and
+            any(m in lower_tmpl for m in _TP_READ_MARKERS)
         ):
             fb = self._s.cur_fb()
             reg = fb.fresh_reg(IR_PTR, prefix='tp_')
@@ -233,11 +257,12 @@ class StmtLowerer:
             lv = self._lower_lvalue(stmt.outputs[0].expr)
             self._store_lvalue(lv, TypedVal(out_val, C_VOID_PTR))
             return
+
         norm_tmpl = ' '.join(lower_tmpl.replace(',', ', ').split())
         if (
-            len(stmt.outputs) == 1
-            and len(stmt.inputs) == 1
-            and norm_tmpl in ('movq %%fs:%1, %0', 'movq %%gs:%1, %0', 'movq %fs:%1, %0', 'movq %gs:%1, %0')
+            len(stmt.outputs) == 1 and
+            len(stmt.inputs) == 1 and
+            norm_tmpl in ('movq %%fs:%1, %0', 'movq %%gs:%1, %0', 'movq %fs:%1, %0', 'movq %gs:%1, %0')
         ):
             # Read qword from thread-pointer base + byte offset (`"m" (*((void **)ofs))` -> address is `ofs`).
             fb = self._s.cur_fb()
@@ -251,10 +276,11 @@ class StmtLowerer:
             lv = self._lower_lvalue(stmt.outputs[0].expr)
             self._store_lvalue(lv, TypedVal(val, C_VOID_PTR))
             return
+
         if (
-            len(stmt.outputs) == 1
-            and len(stmt.inputs) == 1
-            and norm_tmpl in ('movq %1, %%fs:%0', 'movq %1, %%gs:%0', 'movq %1, %fs:%0', 'movq %1, %gs:%0')
+            len(stmt.outputs) == 1 and
+            len(stmt.inputs) == 1 and
+            norm_tmpl in ('movq %1, %%fs:%0', 'movq %1, %%gs:%0', 'movq %1, %fs:%0', 'movq %1, %gs:%0')
         ):
             # Write qword to thread-pointer base + byte offset (`"=m" (*((void **)ofs))`).
             fb = self._s.cur_fb()
@@ -266,14 +292,17 @@ class StmtLowerer:
             fb.emit(PtrAdd(slot_ptr, tp, ofs_lv.addr))
             fb.emit(Store(slot_ptr, val_tv.val, IR_PTR))
             return
+
         if len(stmt.outputs) == 1 and not stmt.inputs and lower_tmpl.startswith('fnstcw'):
             # QBE uses SSE2 exclusively on amd64; report standard 53-bit round-to-even x87 control word (0x027f).
             lv = self._lower_lvalue(stmt.outputs[0].expr)
             self._store_lvalue(lv, TypedVal(IntConst(0x027F, IR_I16), C_USHORT))
             return
+
         if not stmt.outputs and len(stmt.inputs) == 1 and lower_tmpl.startswith('fldcw'):
             # No-op on SSE2-only codegen.
             return
+
         if len(stmt.outputs) == 1 and len(stmt.inputs) == 1 and lower_tmpl in ('bswapl %0', 'bswap %0'):
             fb = self._s.cur_fb()
             src = self._s.convert(self._lower_expr(stmt.inputs[0].expr), C_UINT).val
@@ -298,6 +327,7 @@ class StmtLowerer:
             lv = self._lower_lvalue(stmt.outputs[0].expr)
             self._store_lvalue(lv, TypedVal(res, C_UINT))
             return
+
         if len(stmt.outputs) == 1 and len(stmt.inputs) == 1 and lower_tmpl == 'bswapq %0':
             fb = self._s.cur_fb()
             src = self._s.convert(self._lower_expr(stmt.inputs[0].expr), C_ULONG).val
@@ -323,6 +353,7 @@ class StmtLowerer:
             lv = self._lower_lvalue(stmt.outputs[0].expr)
             self._store_lvalue(lv, TypedVal(check.not_none(acc), C_ULONG))
             return
+
         raise LowerError(f'unsupported inline asm statement: {stmt.template!r}', location=stmt.span.to_location())
 
     def _lower_if(self, stmt: IfStmt) -> None:
@@ -440,6 +471,7 @@ class StmtLowerer:
             fb.switch_to(end_lbl)
             if not fb.is_terminated:
                 self._s.emit_current_scope_cleanups()
+
         finally:
             self._s.pop_cleanup_scope()
             self._s.scopes.pop()
@@ -447,7 +479,9 @@ class StmtLowerer:
     def _collect_switch_cases(self, stmt: StmtNode, ctx: SwitchCtx) -> None:
         if isinstance(stmt, SwitchStmt):
             return
+
         fb = self._s.cur_fb()
+
         if isinstance(stmt, CaseStmt):
             lo = self._s.const_eval.eval_int(stmt.value)
             hi = self._s.const_eval.eval_int(stmt.end_value) if stmt.end_value is not None else lo
@@ -457,25 +491,30 @@ class StmtLowerer:
             ctx.case_node_labels[id(stmt)] = lbl
             self._collect_switch_cases(stmt.stmt, ctx)
             return
+
         if isinstance(stmt, DefaultStmt):
             lbl = fb.fresh_label('sw_default_')
             ctx.default_label = lbl
             ctx.case_node_labels[id(stmt)] = lbl
             self._collect_switch_cases(stmt.stmt, ctx)
             return
+
         if isinstance(stmt, CompoundStmt):
             for it in stmt.items:
                 if isinstance(it, StmtNode):
                     self._collect_switch_cases(it, ctx)
             return
+
         if isinstance(stmt, IfStmt):
             self._collect_switch_cases(stmt.then_body, ctx)
             if stmt.else_body is not None:
                 self._collect_switch_cases(stmt.else_body, ctx)
             return
+
         if isinstance(stmt, (WhileStmt, DoWhileStmt, ForStmt)):
             self._collect_switch_cases(stmt.body, ctx)
             return
+
         if isinstance(stmt, LabelStmt):
             self._collect_switch_cases(stmt.stmt, ctx)
 
@@ -527,15 +566,19 @@ class StmtLowerer:
 
     def _lower_return(self, stmt: ReturnStmt) -> None:
         fb = self._s.cur_fb()
+
         if stmt.value is None:
             self._s.emit_cleanups_down_to(0)
             fb.terminate(Return(None))
             return
+
         val = self._lower_expr(stmt.value)
+
         if isinstance(self._s.cur_fn_ret, VoidType):
             self._s.emit_cleanups_down_to(0)
             fb.terminate(Return(None))
             return
+
         if isinstance(self._s.cur_fn_ret, RecordRefType):
             ret_val = val.val
             if self._s.has_active_cleanups():
@@ -548,6 +591,7 @@ class StmtLowerer:
             self._s.emit_cleanups_down_to(0)
             fb.terminate(Return(ret_val))
             return
+
         conv = self._s.convert(val, self._s.cur_fn_ret)
         self._s.emit_cleanups_down_to(0)
         fb.terminate(Return(conv.val))
