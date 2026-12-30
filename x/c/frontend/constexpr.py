@@ -10,6 +10,7 @@ from ..parsing import CastExpr
 from ..parsing import CharLitExpr
 from ..parsing import CommaExpr
 from ..parsing import ExprNode
+from ..parsing import GenericExpr
 from ..parsing import IdentExpr
 from ..parsing import IntLitExpr
 from ..parsing import LabelAddrExpr
@@ -25,6 +26,8 @@ from ..types import LayoutCalculator
 from ..types import PtrType
 from ..types import RecordRefType
 from ..types import as_int_type
+from ..types import strip_quals
+from ..types import types_compatible
 from .literals import parse_char_literal
 from .literals import parse_int_literal
 from .literals import parse_string_parts_typed
@@ -45,6 +48,7 @@ class ConstExprEvaluator:
             scopes: ScopeStack,
             resolve_type_name: ta.Callable[[TypeNameNode], CType],
             infer_expr_type: ta.Callable[[ExprNode], CType] | None = None,
+            select_generic: ta.Callable[[GenericExpr], ExprNode] | None = None,
             resolve_label_addr: ta.Callable[[str], int] | None = None,
     ) -> None:
         super().__init__()
@@ -53,10 +57,14 @@ class ConstExprEvaluator:
         self._scopes = scopes
         self._resolve_type_name = resolve_type_name
         self._infer_expr_type = infer_expr_type
+        self._select_generic = select_generic
         self._resolve_label_addr = resolve_label_addr
 
     def set_infer_expr_type(self, fn: ta.Callable[[ExprNode], CType]) -> None:
         self._infer_expr_type = fn
+
+    def set_select_generic(self, fn: ta.Callable[[GenericExpr], ExprNode]) -> None:
+        self._select_generic = fn
 
     def set_resolve_label_addr(self, fn: ta.Callable[[str], int]) -> None:
         self._resolve_label_addr = fn
@@ -96,9 +104,14 @@ class ConstExprEvaluator:
             return self._eval_builtin_offsetof(node)
 
         if isinstance(node, BuiltinTypesCompatExpr):
-            ta_ty = self._resolve_type_name(node.type_a)
-            tb_ty = self._resolve_type_name(node.type_b)
-            return 1 if ta_ty == tb_ty else 0
+            ta_ty = strip_quals(self._resolve_type_name(node.type_a))
+            tb_ty = strip_quals(self._resolve_type_name(node.type_b))
+            return 1 if types_compatible(ta_ty, tb_ty) else 0
+
+        if isinstance(node, GenericExpr):
+            if self._select_generic is None:
+                raise TypeCheckError('cannot evaluate _Generic in constant context', location=node.span.to_location())
+            return self.eval_int(self._select_generic(node))
 
         if isinstance(node, UnaryExpr):
             if node.op == '&':

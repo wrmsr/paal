@@ -51,7 +51,9 @@ from ..types import RecordRegistry
 from ..types import VoidType
 from ..types import decay_type
 from ..types import make_atomic
+from ..types import make_const
 from ..types import make_volatile
+from ..types import strip_quals
 from .scopes import ScopeStack
 from .scopes import SymbolEntry
 from .scopes import SymKind
@@ -93,6 +95,8 @@ class TypeResolver:
 
     def resolve_specs(self, specs: DeclSpecs) -> CType:
         ty = self._resolve_specs_inner(specs)
+        if 'const' in specs.quals:
+            ty = make_const(ty)
         if '_Atomic' in specs.quals:
             ty = make_atomic(ty)
         if 'volatile' in specs.quals:
@@ -241,13 +245,15 @@ class TypeResolver:
 
     def _resolve_typeof(self, ts: TypeofSpec) -> CType:
         if isinstance(ts.target, TypeNameNode):
-            return self.resolve_type_name(ts.target)
-        if self._infer_expr_type is not None:
-            return self._infer_expr_type(ts.target)
-        raise TypeCheckError(
-            'cannot resolve typeof(expr) without expression type inference',
-            location=ts.span.to_location(),
-        )
+            ty = self.resolve_type_name(ts.target)
+        elif self._infer_expr_type is not None:
+            ty = self._infer_expr_type(ts.target)
+        else:
+            raise TypeCheckError(
+                'cannot resolve typeof(expr) without expression type inference',
+                location=ts.span.to_location(),
+            )
+        return strip_quals(ty) if ts.unqual else ty
 
     def _build_func_type(self, ret_ty: CType, fdecl: FuncDeclarator) -> FuncType:
         if fdecl.unprototyped:

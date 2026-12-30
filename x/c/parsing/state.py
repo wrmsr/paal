@@ -117,6 +117,7 @@ class ParseState:
             TokenKind.KW_UNION,
             TokenKind.KW_ENUM,
             TokenKind.KW_TYPEOF,
+            TokenKind.KW_TYPEOF_UNQUAL,
             TokenKind.KW_ALIGNAS,
             TokenKind.KW_ATTRIBUTE,
             TokenKind.KW_EXTENSION,
@@ -138,6 +139,7 @@ class ParseState:
             TokenKind.KW_UNION,
             TokenKind.KW_ENUM,
             TokenKind.KW_TYPEOF,
+            TokenKind.KW_TYPEOF_UNQUAL,
             TokenKind.KW_ATTRIBUTE,
             TokenKind.KW_EXTENSION,
         ):

@@ -54,6 +54,7 @@ from ...types import FuncType
 from ...types import PtrType
 from ...types import decay_type
 from ...types import is_atomic_type
+from ...types import is_const_type
 from ...types import is_volatile_type
 from ..builder import FunctionIrBuilder
 from ..scopes import SymbolEntry
@@ -74,11 +75,11 @@ def _is_readonly_object(ty: CType, quals: ta.Sequence[str], *, is_tls: bool) -> 
     cur = ty
     while isinstance(cur, ArrayType):
         cur = cur.elem
-    if isinstance(cur, PtrType):
-        return cur.is_const and not cur.is_volatile and not cur.is_atomic
     if is_atomic_type(cur) or is_volatile_type(cur):
         return False
-    return 'const' in quals
+    if isinstance(cur, PtrType):
+        return cur.is_const
+    return is_const_type(cur) or 'const' in quals
 
 
 def _attr_str_arg(attrs: ta.Sequence[GnuAttr], name: str) -> str | None:

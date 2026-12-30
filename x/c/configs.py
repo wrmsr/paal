@@ -4,13 +4,13 @@ import os
 import typing as ta
 import zipfile
 
+import paal.utils.marshal as msh
 from paal.utils import dataclasses as dc
 from paal.utils.enum import Enum
 
 from .errors import ConfigError
 from .targets import TargetSpec
 from .targets import host_target
-from .targets import parse_target
 from .vfs import DictFs
 from .vfs import HostFs
 from .vfs import OverlayFs
@@ -21,6 +21,8 @@ from .vfs import ZipFs
 ##
 
 
+@msh.set_marshal_via(msh.EnumMarshalerFactory(msh.EnumMode.VALUE))
+@msh.set_unmarshal_via(msh.EnumUnmarshalerFactory(msh.EnumMode.VALUE))
 class OutputKind(Enum):
     EXECUTABLE = 'executable'
     SHARED_LIB = 'shared_lib'
@@ -28,6 +30,8 @@ class OutputKind(Enum):
     OBJECT = 'object'
 
 
+@msh.set_marshal_via(msh.EnumMarshalerFactory(msh.EnumMode.VALUE))
+@msh.set_unmarshal_via(msh.EnumUnmarshalerFactory(msh.EnumMode.VALUE))
 class CrtMode(Enum):
     BUILTIN_LIBC = 'builtin_libc'
     BUILTIN_SYSCALL = 'builtin_syscall'
@@ -45,37 +49,6 @@ class PreprocessConfig:
     include_builtin_headers: bool = True
     gnu_compat_shims: bool = False
 
-    def to_json_dict(self) -> dict[str, ta.Any]:
-        return {
-            'include_dirs': list(self.include_dirs),
-            'quote_include_dirs': list(self.quote_include_dirs),
-            'system_include_dirs': list(self.system_include_dirs),
-            'defines': [[k, v] for k, v in self.defines],
-            'undefines': list(self.undefines),
-            'include_builtin_headers': self.include_builtin_headers,
-            'gnu_compat_shims': self.gnu_compat_shims,
-        }
-
-    @classmethod
-    def from_json_dict(cls, data: ta.Mapping[str, ta.Any]) -> PreprocessConfig:
-        raw_defs = data.get('defines', ())
-        defs: list[tuple[str, str]] = []
-        if isinstance(raw_defs, ta.Mapping):
-            for k, v in raw_defs.items():
-                defs.append((str(k), str(v)))
-        else:
-            for item in raw_defs:
-                defs.append((str(item[0]), str(item[1])))
-        return cls(
-            include_dirs=tuple(str(p) for p in data.get('include_dirs', ())),
-            quote_include_dirs=tuple(str(p) for p in data.get('quote_include_dirs', ())),
-            system_include_dirs=tuple(str(p) for p in data.get('system_include_dirs', ())),
-            defines=tuple(defs),
-            undefines=tuple(str(u) for u in data.get('undefines', ())),
-            include_builtin_headers=bool(data.get('include_builtin_headers', True)),
-            gnu_compat_shims=bool(data.get('gnu_compat_shims', False)),
-        )
-
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)
 class OptimizeConfig:
@@ -86,29 +59,6 @@ class OptimizeConfig:
     dce: bool = True
     strip_dead_globals: bool = True
     qbe_fast: bool = False
-
-    def to_json_dict(self) -> dict[str, ta.Any]:
-        return {
-            'level': self.level,
-            'inline': self.inline,
-            'fold_constants': self.fold_constants,
-            'simplify_cfg': self.simplify_cfg,
-            'dce': self.dce,
-            'strip_dead_globals': self.strip_dead_globals,
-            'qbe_fast': self.qbe_fast,
-        }
-
-    @classmethod
-    def from_json_dict(cls, data: ta.Mapping[str, ta.Any]) -> OptimizeConfig:
-        return cls(
-            level=int(data.get('level', 1)),
-            inline=bool(data.get('inline', True)),
-            fold_constants=bool(data.get('fold_constants', True)),
-            simplify_cfg=bool(data.get('simplify_cfg', True)),
-            dce=bool(data.get('dce', True)),
-            strip_dead_globals=bool(data.get('strip_dead_globals', True)),
-            qbe_fast=bool(data.get('qbe_fast', False)),
-        )
 
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)
@@ -151,40 +101,6 @@ class LinkConfig:
             return self.base_addr
         return self.target.default_base_addr
 
-    def to_json_dict(self) -> dict[str, ta.Any]:
-        return {
-            'output_kind': self.output_kind.value,
-            'library_dirs': list(self.library_dirs),
-            'libraries': list(self.libraries),
-            'entry_symbol': self.entry_symbol,
-            'main_symbol': self.main_symbol,
-            'dynamic_linker': self.dynamic_linker,
-            'base_addr': self.base_addr,
-            'crt_mode': self.crt_mode.value,
-            'extra_objects': list(self.extra_objects),
-            'soname': self.soname,
-            'allow_undefined': self.allow_undefined,
-            'export_dynamic': self.export_dynamic,
-        }
-
-    @classmethod
-    def from_json_dict(cls, data: ta.Mapping[str, ta.Any], *, target: TargetSpec) -> LinkConfig:
-        return cls(
-            target=target,
-            output_kind=OutputKind(data.get('output_kind', OutputKind.EXECUTABLE.value)),
-            library_dirs=tuple(str(p) for p in data.get('library_dirs', ())),
-            libraries=tuple(str(lib) for lib in data.get('libraries', ('c',))),
-            entry_symbol=str(data.get('entry_symbol', '_start')),
-            main_symbol=str(data.get('main_symbol', 'main')),
-            dynamic_linker=data.get('dynamic_linker'),
-            base_addr=data.get('base_addr'),
-            crt_mode=CrtMode(data.get('crt_mode', CrtMode.BUILTIN_LIBC.value)),
-            extra_objects=tuple(str(p) for p in data.get('extra_objects', ())),
-            soname=data.get('soname'),
-            allow_undefined=bool(data.get('allow_undefined', False)),
-            export_dynamic=bool(data.get('export_dynamic', False)),
-        )
-
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)
 class PlatformBundle:
@@ -197,8 +113,16 @@ class PlatformBundle:
     target: TargetSpec
     preprocess: PreprocessConfig = dc.field(default_factory=PreprocessConfig)
     link: LinkConfig | None = None
-    overlay_fs: VirtualFs | None = dc.field(default=None, compare=False, repr=False)
+    overlay_fs: VirtualFs | None = (
+        dc.field(default=None, compare=False, repr=False)
+        | msh.dc_field_options(no_marshal=True, no_unmarshal=True)
+    )
     use_host_fs: bool = True
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        if self.schema_version != 1:
+            raise ConfigError(f'unsupported platform bundle schema_version: {self.schema_version}')
 
     @property
     def effective_link(self) -> LinkConfig:
@@ -216,36 +140,6 @@ class PlatformBundle:
             return layers[0]
         return OverlayFs(layers)
 
-    def to_json_dict(self) -> dict[str, ta.Any]:
-        return {
-            'schema_version': 1,
-            'name': self.name,
-            'target': self.target.name,
-            'use_host_fs': self.use_host_fs,
-            'preprocess': self.preprocess.to_json_dict(),
-            'link': self.effective_link.to_json_dict(),
-        }
-
-    @classmethod
-    def from_json_dict(
-            cls,
-            data: ta.Mapping[str, ta.Any],
-            *,
-            overlay_fs: VirtualFs | None = None,
-    ) -> PlatformBundle:
-        version = int(data.get('schema_version', 1))
-        if version != 1:
-            raise ConfigError(f'unsupported platform bundle schema_version: {version}')
-        target = parse_target(str(data['target']))
-        return cls(
-            name=str(data.get('name', target.name)),
-            target=target,
-            preprocess=PreprocessConfig.from_json_dict(data.get('preprocess', {})),
-            link=LinkConfig.from_json_dict(data.get('link', {}), target=target),
-            overlay_fs=overlay_fs,
-            use_host_fs=bool(data.get('use_host_fs', True)),
-        )
-
 
 BUNDLE_MANIFEST_NAME = 'platform.json'
 BUNDLE_OVERLAY_PREFIX = 'overlay/'
@@ -259,7 +153,7 @@ def save_platform_bundle(
 ) -> None:
     """Save a PlatformBundle either as a standalone JSON file or as a `.zip` containing `platform.json` + overlay."""
 
-    manifest = json.dumps(bundle.to_json_dict(), indent=2, sort_keys=True) + '\n'
+    manifest = json.dumps(msh.marshal(bundle, PlatformBundle), indent=2, sort_keys=True) + '\n'
     if path.endswith('.zip'):
         with zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr(BUNDLE_MANIFEST_NAME, manifest)
@@ -297,8 +191,8 @@ def load_platform_bundle(path: str) -> PlatformBundle:
             vpath = '/' + info.filename[len(BUNDLE_OVERLAY_PREFIX):]
             files[vpath] = zip_fs.read_bytes(vpath)
         zf.close()
-        return PlatformBundle.from_json_dict(data, overlay_fs=DictFs(files))
+        return dc.replace(msh.unmarshal(data, PlatformBundle), overlay_fs=DictFs(files))
 
     with open(path, encoding='utf-8') as f:
         data = json.loads(f.read())
-    return PlatformBundle.from_json_dict(data)
+    return msh.unmarshal(data, PlatformBundle)

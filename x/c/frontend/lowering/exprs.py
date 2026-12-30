@@ -81,9 +81,14 @@ from ...types import VoidType
 from ...types import decay_type
 from ...types import is_arithmetic_type
 from ...types import is_atomic_type
+from ...types import is_const_type
 from ...types import is_integer_type
 from ...types import is_volatile_type
+from ...types import make_const
+from ...types import make_volatile
 from ...types import strip_atomic
+from ...types import strip_quals
+from ...types import types_compatible
 from ..literals import parse_char_literal
 from ..literals import parse_float_literal
 from ..literals import parse_int_literal
@@ -139,13 +144,6 @@ _ATOMIC_COMPOUND_RMW: ta.Mapping[str, AtomicRmwKind] = frozendict({
 })
 
 
-def _strip_generic_quals(ty: CType) -> CType:
-    ty = strip_atomic(ty)
-    if isinstance(ty, PtrType) and ty.is_const:
-        return PtrType(ty.pointee, is_const=False, is_atomic=False)
-    return ty
-
-
 class ExprLowerer:
     """Lowers C11 + GNU C expressions, lvalues, calls, `_Generic`, and builtins into C-IR."""
 
@@ -186,7 +184,10 @@ class ExprLowerer:
             return ArrayType(elem_ty, len(raw) // esz + 1)
         if isinstance(node, IdentExpr):
             if node.name in ('__func__', '__FUNCTION__', '__PRETTY_FUNCTION__'):
-                return ArrayType(self._s.layout.char_type(), len(self._s.cur_fn_name.encode('utf-8')) + 1)
+                return ArrayType(
+                    make_const(self._s.layout.char_type()),
+                    len(self._s.cur_fn_name.encode('utf-8')) + 1,
+                )
             sym = self._s.scopes.lookup_symbol(node.name)
             if sym is None:
                 raise TypeCheckError(f'undeclared identifier: {node.name!r}', location=node.span.to_location())
@@ -211,7 +212,12 @@ class ExprLowerer:
             fl = self._s.layout.record_layout(base.record_id).by_name.get(node.member)
             if fl is None:
                 raise TypeCheckError(f'unknown member {node.member!r}', location=node.span.to_location())
-            return fl.ty
+            fty = fl.ty
+            if is_const_type(base):
+                fty = make_const(fty)
+            if is_volatile_type(base):
+                fty = make_volatile(fty)
+            return fty
         if isinstance(node, UnaryExpr):
             if node.op == '*':
                 pty = decay_type(self.infer_expr_type(node.operand))
@@ -250,8 +256,8 @@ class ExprLowerer:
         if isinstance(node, BinaryExpr):
             if node.op in ('==', '!=', '<', '<=', '>', '>=', '&&', '||'):
                 return C_INT
-            lt = decay_type(self.infer_expr_type(node.left))
-            rt = decay_type(self.infer_expr_type(node.right))
+            lt = strip_quals(decay_type(self.infer_expr_type(node.left)))
+            rt = strip_quals(decay_type(self.infer_expr_type(node.right)))
             if isinstance(lt, PtrType) and isinstance(rt, PtrType):
                 return self._s.layout.ptrdiff_t()
             if isinstance(lt, PtrType):
@@ -262,18 +268,29 @@ class ExprLowerer:
                 return self._s.layout.promote_int(lt)
             return self._s.layout.usual_arith_type(lt, rt)
         if isinstance(node, AssignExpr):
-            return self.infer_expr_type(node.target)
+            return strip_quals(self.infer_expr_type(node.target))
         if isinstance(node, TernaryExpr):
-            lt = decay_type(self.infer_expr_type(node.if_true if node.if_true is not None else node.cond))
-            rt = decay_type(self.infer_expr_type(node.if_false))
+            lt = strip_quals(decay_type(self.infer_expr_type(node.if_true if node.if_true is not None else node.cond)))
+            rt = strip_quals(decay_type(self.infer_expr_type(node.if_false)))
             if is_arithmetic_type(lt) and is_arithmetic_type(rt):
                 return self._s.layout.usual_arith_type(lt, rt)
+            if isinstance(lt, PtrType) and isinstance(rt, PtrType):
+                # Merge pointee qualifiers per C11 6.5.15p6.
+                pt = lt.pointee
+                if isinstance(strip_quals(pt), VoidType):
+                    pt = rt.pointee
+                if is_const_type(lt.pointee) or is_const_type(rt.pointee):
+                    pt = make_const(pt)
+                if is_volatile_type(lt.pointee) or is_volatile_type(rt.pointee):
+                    pt = make_volatile(pt)
+                return PtrType(pt)
+            if isinstance(rt, PtrType) and is_integer_type(lt):
+                return rt
             return lt
         if isinstance(node, CommaExpr):
             return self.infer_expr_type(node.exprs[-1])
         if isinstance(node, GenericExpr):
-            chosen = self._select_generic(node)
-            return self.infer_expr_type(chosen)
+            return self.infer_expr_type(self.select_generic(node))
         if isinstance(node, StmtExpr):
             if node.body.items and isinstance(node.body.items[-1], ExprStmt):
                 return self.infer_expr_type(node.body.items[-1].expr)
@@ -303,7 +320,7 @@ class ExprLowerer:
             raw, esz = parse_string_parts_typed(node.parts)
             sym = self._s.intern_string(raw, elem_size=esz)
             elem_ty = C_INT if esz == 4 else (C_USHORT if esz == 2 else self._s.layout.char_type())
-            return TypedVal(SymAddr(sym, extern=False), PtrType(elem_ty, is_const=True))
+            return TypedVal(SymAddr(sym, extern=False), PtrType(elem_ty))
 
         if isinstance(node, IdentExpr):
             return self._lower_ident(node)
@@ -375,7 +392,7 @@ class ExprLowerer:
             return self._lower_stmt_expr(node)
 
         if isinstance(node, GenericExpr):
-            return self.lower_expr(self._select_generic(node))
+            return self.lower_expr(self.select_generic(node))
 
         if isinstance(node, LabelAddrExpr):
             lid = self._s.get_label_addr_id(node.label)
@@ -383,16 +400,33 @@ class ExprLowerer:
 
         raise LowerError(f'unsupported expression node: {type(node).__name__}')
 
-    def _select_generic(self, node: GenericExpr) -> ExprNode:
-        ctrl_ty = _strip_generic_quals(decay_type(self.infer_expr_type(node.control)))
+    def select_generic(self, node: GenericExpr) -> ExprNode:
+        """Select the matching C11 6.5.1.1 `_Generic` association without evaluating the controlling expression."""
+
+        ctrl_ty = strip_quals(decay_type(self.infer_expr_type(node.control)))
         default_expr: ExprNode | None = None
+        seen_types: list[CType] = []
+        matched: ExprNode | None = None
+
         for assoc in node.assocs:
             if assoc.type_name is None:
+                if default_expr is not None:
+                    raise TypeCheckError('duplicate default association in _Generic', location=assoc.span.to_location())
                 default_expr = assoc.expr
             else:
-                cand_ty = _strip_generic_quals(self._s.type_resolver.resolve_type_name(assoc.type_name))
-                if cand_ty == ctrl_ty:
-                    return assoc.expr
+                cand_ty = self._s.type_resolver.resolve_type_name(assoc.type_name)
+                for prev in seen_types:
+                    if types_compatible(prev, cand_ty):
+                        raise TypeCheckError(
+                            f'duplicate compatible type {cand_ty!r} in _Generic',
+                            location=assoc.span.to_location(),
+                        )
+                seen_types.append(cand_ty)
+                if matched is None and types_compatible(ctrl_ty, cand_ty):
+                    matched = assoc.expr
+
+        if matched is not None:
+            return matched
         if default_expr is not None:
             return default_expr
         raise TypeCheckError(f'no matching _Generic association for {ctrl_ty!r}', location=node.span.to_location())
@@ -434,7 +468,7 @@ class ExprLowerer:
         if node.name in ('__func__', '__FUNCTION__', '__PRETTY_FUNCTION__'):
             raw = self._s.cur_fn_name.encode('utf-8')
             sym_name = self._s.intern_string(raw)
-            return TypedVal(SymAddr(sym_name, extern=False), PtrType(self._s.layout.char_type(), is_const=True))
+            return TypedVal(SymAddr(sym_name, extern=False), PtrType(make_const(self._s.layout.char_type())))
         sym = self._s.scopes.lookup_symbol(node.name)
         if sym is None:
             raise TypeCheckError(f'undeclared identifier: {node.name!r}', location=node.span.to_location())
@@ -495,7 +529,7 @@ class ExprLowerer:
                 rec_ty = bty.pointee
             else:
                 is_lv_base = (
-                    isinstance(node.base, (IdentExpr, IndexExpr, MemberExpr, CompoundLitExpr))
+                    isinstance(node.base, (IdentExpr, IndexExpr, MemberExpr, CompoundLitExpr, GenericExpr))
                     or (isinstance(node.base, UnaryExpr) and node.base.op == '*')
                 )
                 if is_lv_base:
@@ -525,6 +559,9 @@ class ExprLowerer:
                 bit_width=fl.bit_width,
                 bit_storage_bytes=fl.bit_storage_bytes,
             )
+
+        if isinstance(node, GenericExpr):
+            return self.lower_lvalue(self.select_generic(node))
 
         if isinstance(node, CompoundLitExpr):
             ty = self._s.type_resolver.resolve_type_name(node.type_name)

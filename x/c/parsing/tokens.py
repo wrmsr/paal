@@ -116,6 +116,7 @@ class TokenKind(Enum):
     KW_ATTRIBUTE = '__attribute__'
     KW_EXTENSION = '__extension__'
     KW_TYPEOF = '__typeof__'
+    KW_TYPEOF_UNQUAL = 'typeof_unqual'
     KW_ASM = '__asm__'
     KW_LABEL = '__label__'
     KW_INT128 = '__int128'
@@ -194,6 +195,9 @@ KEYWORDS: ta.Mapping[str, TokenKind] = frozendict({
     'typeof': TokenKind.KW_TYPEOF,
     '__typeof': TokenKind.KW_TYPEOF,
     '__typeof__': TokenKind.KW_TYPEOF,
+    'typeof_unqual': TokenKind.KW_TYPEOF_UNQUAL,
+    '__typeof_unqual': TokenKind.KW_TYPEOF_UNQUAL,
+    '__typeof_unqual__': TokenKind.KW_TYPEOF_UNQUAL,
     'asm': TokenKind.KW_ASM,
     '__asm': TokenKind.KW_ASM,
     '__asm__': TokenKind.KW_ASM,

@@ -79,6 +79,7 @@ class AtomicTypeSpec(TypeSpecNode):
 @dc.dataclass(frozen=True, slots=True)
 class TypeofSpec(TypeSpecNode):
     target: TypeNameNode | ExprNode
+    unqual: bool = False
     span: SourceSpan = EMPTY_SPAN
 
 

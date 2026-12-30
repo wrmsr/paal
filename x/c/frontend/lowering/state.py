@@ -35,7 +35,7 @@ from ...types import RecordRegistry
 from ...types import VoidType
 from ...types import as_int_type
 from ...types import decay_type
-from ...types import strip_atomic
+from ...types import strip_quals
 from ..builder import FunctionIrBuilder
 from ..constexpr import ConstExprEvaluator
 from ..scopes import ScopeStack
@@ -273,8 +273,8 @@ class LoweringState:
         return res
 
     def convert(self, tv: TypedVal, dst_ty: CType) -> TypedVal:
-        src_ty = strip_atomic(decay_type(tv.ty))
-        clean_dst = strip_atomic(dst_ty)
+        src_ty = strip_quals(decay_type(tv.ty))
+        clean_dst = strip_quals(dst_ty)
         if isinstance(clean_dst, RecordRefType):
             return TypedVal(tv.val, clean_dst)
         if src_ty == clean_dst:

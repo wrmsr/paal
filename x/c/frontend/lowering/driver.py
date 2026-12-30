@@ -35,6 +35,7 @@ class AstLowerer:
             self._s,
             lower_expr=lambda e: exprs.lower_expr(e),
             store_lvalue=lambda lv, v: exprs.store_lvalue(lv, v),
+            select_generic=lambda g: exprs.select_generic(g),
         )
         exprs = ExprLowerer(
             self._s,
@@ -57,6 +58,7 @@ class AstLowerer:
         )
 
         self._s.const_eval.set_infer_expr_type(exprs.infer_expr_type)
+        self._s.const_eval.set_select_generic(exprs.select_generic)
         self._s.type_resolver.set_infer_expr_type(exprs.infer_expr_type)
         self._decls = decls
 

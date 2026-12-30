@@ -31,15 +31,18 @@ class CType(Abstract):
 
 @dc.dataclass(frozen=True, slots=True)
 class VoidType(CType):
-    pass
+    is_const: bool = False
+    is_volatile: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)
 class IntType(CType):
     rank: IntRank
     signed: bool
+    is_const: bool = False
     is_atomic: bool = False
     is_volatile: bool = False
+    is_plain_char: bool = False
 
     @property
     def is_bool(self) -> bool:
@@ -49,6 +52,7 @@ class IntType(CType):
 @dc.dataclass(frozen=True, slots=True)
 class FloatType(CType):
     kind: FloatKind
+    is_const: bool = False
     is_atomic: bool = False
     is_volatile: bool = False
 
@@ -97,6 +101,9 @@ class RecordRefType(CType):
     record_id: int
     tag: str | None
     is_union: bool
+    is_const: bool = False
+    is_atomic: bool = False
+    is_volatile: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -117,6 +124,9 @@ class RecordDef:
 class EnumType(CType):
     tag: str | None
     underlying: IntType
+    is_const: bool = False
+    is_atomic: bool = False
+    is_volatile: bool = False
 
 
 ##
@@ -221,43 +231,118 @@ def decay_type(ty: CType) -> CType:
     return ty
 
 
+def is_const_type(ty: CType) -> bool:
+    if isinstance(ty, (VoidType, IntType, FloatType, PtrType, RecordRefType, EnumType)):
+        return ty.is_const
+    return False
+
+
 def is_atomic_type(ty: CType) -> bool:
-    if isinstance(ty, (IntType, FloatType, PtrType)):
+    if isinstance(ty, (IntType, FloatType, PtrType, RecordRefType, EnumType)):
         return ty.is_atomic
     return False
 
 
 def is_volatile_type(ty: CType) -> bool:
-    if isinstance(ty, (IntType, FloatType, PtrType)):
+    if isinstance(ty, (VoidType, IntType, FloatType, PtrType, RecordRefType, EnumType)):
         return ty.is_volatile
     return False
 
 
+def make_const(ty: CType) -> CType:
+    if isinstance(ty, (VoidType, IntType, FloatType, PtrType, RecordRefType, EnumType)):
+        return dc.replace(ty, is_const=True)
+    if isinstance(ty, ArrayType):
+        return ArrayType(make_const(ty.elem), ty.length)
+    return ty
+
+
 def make_atomic(ty: CType) -> CType:
-    if isinstance(ty, IntType):
-        return IntType(ty.rank, ty.signed, is_atomic=True, is_volatile=ty.is_volatile)
-    if isinstance(ty, FloatType):
-        return FloatType(ty.kind, is_atomic=True, is_volatile=ty.is_volatile)
-    if isinstance(ty, PtrType):
-        return PtrType(ty.pointee, is_const=ty.is_const, is_atomic=True, is_volatile=ty.is_volatile)
+    if isinstance(ty, (IntType, FloatType, PtrType, RecordRefType, EnumType)):
+        return dc.replace(ty, is_atomic=True)
     return ty
 
 
 def make_volatile(ty: CType) -> CType:
-    if isinstance(ty, IntType):
-        return IntType(ty.rank, ty.signed, is_atomic=ty.is_atomic, is_volatile=True)
-    if isinstance(ty, FloatType):
-        return FloatType(ty.kind, is_atomic=ty.is_atomic, is_volatile=True)
-    if isinstance(ty, PtrType):
-        return PtrType(ty.pointee, is_const=ty.is_const, is_atomic=ty.is_atomic, is_volatile=True)
+    if isinstance(ty, (VoidType, IntType, FloatType, PtrType, RecordRefType, EnumType)):
+        return dc.replace(ty, is_volatile=True)
+    if isinstance(ty, ArrayType):
+        return ArrayType(make_volatile(ty.elem), ty.length)
     return ty
 
 
 def strip_atomic(ty: CType) -> CType:
-    if isinstance(ty, IntType) and (ty.is_atomic or ty.is_volatile):
-        return IntType(ty.rank, ty.signed, is_atomic=False, is_volatile=False)
-    if isinstance(ty, FloatType) and (ty.is_atomic or ty.is_volatile):
-        return FloatType(ty.kind, is_atomic=False, is_volatile=False)
-    if isinstance(ty, PtrType) and (ty.is_atomic or ty.is_volatile):
-        return PtrType(ty.pointee, is_const=ty.is_const, is_atomic=False, is_volatile=False)
+    if isinstance(ty, VoidType) and ty.is_volatile:
+        return dc.replace(ty, is_volatile=False)
+    if isinstance(ty, (IntType, FloatType, PtrType, RecordRefType, EnumType)) and (ty.is_atomic or ty.is_volatile):
+        return dc.replace(ty, is_atomic=False, is_volatile=False)
     return ty
+
+
+def strip_quals(ty: CType) -> CType:
+    """Strip top-level `const`, `volatile`, and `_Atomic` qualifiers (C11 lvalue conversion / C23 `typeof_unqual`)."""
+
+    if isinstance(ty, VoidType) and (ty.is_const or ty.is_volatile):
+        return VoidType()
+    if (
+        isinstance(ty, (IntType, FloatType, PtrType, RecordRefType, EnumType))
+        and (ty.is_const or ty.is_atomic or ty.is_volatile)
+    ):
+        return dc.replace(ty, is_const=False, is_atomic=False, is_volatile=False)
+    return ty
+
+
+def types_compatible(
+        a: CType,
+        b: CType,
+        *,
+        enum_compat_with_underlying: bool = True,
+) -> bool:
+    """C11 6.2.7 type compatibility check (for `_Generic` and `__builtin_types_compatible_p`)."""
+
+    if (
+        is_const_type(a) != is_const_type(b)
+        or is_volatile_type(a) != is_volatile_type(b)
+        or is_atomic_type(a) != is_atomic_type(b)
+    ):
+        return False
+
+    ua = strip_quals(a)
+    ub = strip_quals(b)
+    if isinstance(ua, VoidType) and isinstance(ub, VoidType):
+        return True
+    if isinstance(ua, IntType) and isinstance(ub, IntType):
+        return ua.rank is ub.rank and ua.signed == ub.signed and ua.is_plain_char == ub.is_plain_char
+    if isinstance(ua, EnumType) and isinstance(ub, EnumType):
+        return ua.tag == ub.tag and ua.underlying == ub.underlying
+    if enum_compat_with_underlying:
+        if isinstance(ua, EnumType) and isinstance(ub, IntType):
+            return types_compatible(ua.underlying, ub, enum_compat_with_underlying=False)
+        if isinstance(ua, IntType) and isinstance(ub, EnumType):
+            return types_compatible(ua, ub.underlying, enum_compat_with_underlying=False)
+    if isinstance(ua, FloatType) and isinstance(ub, FloatType):
+        return ua.kind is ub.kind
+    if isinstance(ua, PtrType) and isinstance(ub, PtrType):
+        return types_compatible(ua.pointee, ub.pointee, enum_compat_with_underlying=enum_compat_with_underlying)
+    if isinstance(ua, ArrayType) and isinstance(ub, ArrayType):
+        if not types_compatible(ua.elem, ub.elem, enum_compat_with_underlying=enum_compat_with_underlying):
+            return False
+        return ua.length is None or ub.length is None or ua.length == ub.length
+    if isinstance(ua, RecordRefType) and isinstance(ub, RecordRefType):
+        return ua.record_id == ub.record_id
+    if isinstance(ua, FuncType) and isinstance(ub, FuncType):
+        if not types_compatible(ua.ret, ub.ret, enum_compat_with_underlying=enum_compat_with_underlying):
+            return False
+        if ua.unprototyped or ub.unprototyped:
+            return True
+        if ua.vararg != ub.vararg or len(ua.params) != len(ub.params):
+            return False
+        return all(
+            types_compatible(
+                strip_quals(pa.ty),
+                strip_quals(pb.ty),
+                enum_compat_with_underlying=enum_compat_with_underlying,
+            )
+            for pa, pb in zip(ua.params, ub.params)
+        )
+    return False

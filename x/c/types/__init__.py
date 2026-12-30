@@ -37,10 +37,14 @@ from .model import as_int_type
 from .model import decay_type
 from .model import is_arithmetic_type
 from .model import is_atomic_type
+from .model import is_const_type
 from .model import is_float_type
 from .model import is_integer_type
 from .model import is_scalar_type
 from .model import is_volatile_type
 from .model import make_atomic
+from .model import make_const
 from .model import make_volatile
 from .model import strip_atomic
+from .model import strip_quals
+from .model import types_compatible

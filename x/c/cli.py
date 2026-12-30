@@ -6,6 +6,7 @@ import stat
 import sys
 import typing as ta
 
+import paal.utils.marshal as msh
 from paal.utils import dataclasses as dc
 
 from .configs import CompileConfig
@@ -57,7 +58,7 @@ def _cmd_probe(ns: argparse.Namespace) -> int:
         save_platform_bundle(bundle, ns.output)
         print(f'wrote platform bundle to {ns.output}')
     else:
-        print(json.dumps(bundle.to_json_dict(), indent=2, sort_keys=True))
+        print(json.dumps(msh.marshal(bundle, PlatformBundle), indent=2, sort_keys=True))
     return 0
 
 

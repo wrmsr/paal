@@ -397,7 +397,7 @@ class DeclParser:
                 has_type_spec = True
                 continue
 
-            if k is TokenKind.KW_TYPEOF:
+            if k in (TokenKind.KW_TYPEOF, TokenKind.KW_TYPEOF_UNQUAL):
                 if has_type_spec:
                     break
                 type_specs.append(self._parse_typeof_spec())
@@ -434,8 +434,9 @@ class DeclParser:
         return AlignasSpec(target, span=kw.span.merge(end.span))
 
     def _parse_typeof_spec(self) -> TypeofSpec:
-        kw = self._s.expect(TokenKind.KW_TYPEOF)
-        self._s.expect(TokenKind.LPAREN, context='typeof')
+        kw = self._s.advance()
+        unqual = kw.kind is TokenKind.KW_TYPEOF_UNQUAL
+        self._s.expect(TokenKind.LPAREN, context='typeof_unqual' if unqual else 'typeof')
         target: TypeNameNode | ExprNode
         if self._s.is_type_name_start():
             saved = self._s.save()
@@ -451,8 +452,8 @@ class DeclParser:
                 target = self._parse_expr()
         else:
             target = self._parse_expr()
-        end = self._s.expect(TokenKind.RPAREN, context='typeof')
-        return TypeofSpec(target, span=kw.span.merge(end.span))
+        end = self._s.expect(TokenKind.RPAREN, context='typeof_unqual' if unqual else 'typeof')
+        return TypeofSpec(target, unqual=unqual, span=kw.span.merge(end.span))
 
     def _parse_record_spec(self) -> RecordSpec:
         kw = self._s.advance()

@@ -23,7 +23,7 @@ from .model import RecordRefType
 from .model import RecordRegistry
 from .model import VoidType
 from .model import as_int_type
-from .model import strip_atomic
+from .model import strip_quals
 
 
 ##
@@ -100,7 +100,7 @@ class LayoutCalculator:
         return self._records
 
     def char_type(self) -> IntType:
-        return IntType(IntRank.CHAR, self._target.char_signed)
+        return IntType(IntRank.CHAR, self._target.char_signed, is_plain_char=True)
 
     def size_t(self) -> IntType:
         return IntType(IntRank.LONG, False)
@@ -292,7 +292,7 @@ class LayoutCalculator:
     # C11 integer promotions and usual arithmetic conversions.
 
     def promote_int(self, ty: CType) -> IntType:
-        it = as_int_type(strip_atomic(ty))
+        it = as_int_type(strip_quals(ty))
         if it is None:
             raise TypeCheckError(f'expected integer type for promotion, got {ty!r}')
         if it.rank < IntRank.INT:
@@ -300,8 +300,8 @@ class LayoutCalculator:
         return it
 
     def usual_arith_type(self, lhs: CType, rhs: CType) -> CType:
-        lhs = strip_atomic(lhs)
-        rhs = strip_atomic(rhs)
+        lhs = strip_quals(lhs)
+        rhs = strip_quals(rhs)
         if isinstance(lhs, FloatType) or isinstance(rhs, FloatType):
             if lhs == C_LDOUBLE or rhs == C_LDOUBLE:
                 return C_LDOUBLE

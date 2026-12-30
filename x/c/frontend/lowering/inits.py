@@ -33,6 +33,7 @@ from ...parsing import CompoundLitExpr
 from ...parsing import ExprNode
 from ...parsing import FieldDesignator
 from ...parsing import FloatLitExpr
+from ...parsing import GenericExpr
 from ...parsing import IdentExpr
 from ...parsing import IndexDesignator
 from ...parsing import IndexExpr
@@ -191,14 +192,23 @@ class InitLowerer:
             *,
             lower_expr: ta.Callable[[ExprNode], TypedVal],
             store_lvalue: ta.Callable[[LValue, TypedVal], TypedVal],
+            select_generic: ta.Callable[[GenericExpr], ExprNode],
     ) -> None:
         super().__init__()
 
         self._s = state
         self._lower_expr = lower_expr
         self._store_lvalue = store_lvalue
+        self._select_generic = select_generic
+
+    def _unwrap_generic(self, node: ExprNode) -> ExprNode:
+        while isinstance(node, GenericExpr):
+            node = self._select_generic(node)
+        return node
 
     def infer_array_length(self, ty: ArrayType, init: InitList | ExprNode) -> ArrayType:
+        if isinstance(init, GenericExpr):
+            init = self._unwrap_generic(init)
         if isinstance(init, StringLitExpr):
             bs, esz = parse_string_parts_typed(init.parts)
             return ArrayType(ty.elem, len(bs) // esz + 1)
@@ -232,10 +242,15 @@ class InitLowerer:
             return False
         if isinstance(item.value, InitList):
             return False
-        if _is_char_array(target_ty) and isinstance(item.value, StringLitExpr):
+        val = self._unwrap_generic(item.value) if isinstance(item.value, GenericExpr) else item.value
+        if _is_char_array(target_ty) and isinstance(val, StringLitExpr):
             return False
-        if isinstance(target_ty, RecordRefType) and isinstance(item.value, CompoundLitExpr):
-            return False
+        if isinstance(target_ty, RecordRefType):
+            if isinstance(val, CompoundLitExpr):
+                return False
+            vty = self._infer_static_expr_type(val)
+            if isinstance(vty, RecordRefType) and vty.record_id == target_ty.record_id:
+                return False
         return True
 
     def _skip_brace_elided(self, ty: CType, items: ta.Sequence[InitItem], pos: int) -> int:
@@ -292,6 +307,8 @@ class InitLowerer:
             ty: CType,
             init: InitList | ExprNode,
     ) -> None:
+        if isinstance(init, GenericExpr):
+            init = self._unwrap_generic(init)
         if isinstance(init, CompoundLitExpr) and isinstance(ty, (RecordRefType, ArrayType)):
             self._fill_static(img, base_off, ty, init.init)
             return
@@ -574,6 +591,8 @@ class InitLowerer:
         return pos + 1
 
     def _eval_static_float(self, node: ExprNode) -> float:
+        if isinstance(node, GenericExpr):
+            return self._eval_static_float(self._unwrap_generic(node))
         if isinstance(node, FloatLitExpr):
             val, _ = parse_float_literal(node.raw)
             return val
@@ -614,6 +633,8 @@ class InitLowerer:
         return float(self._s.const_eval.eval_int(node))
 
     def _try_eval_static_addr(self, node: ExprNode) -> DataSymRef | None:
+        if isinstance(node, GenericExpr):
+            return self._try_eval_static_addr(self._unwrap_generic(node))
         if isinstance(node, CastExpr):
             return self._try_eval_static_addr(node.expr)
         if isinstance(node, CommaExpr):
@@ -679,6 +700,8 @@ class InitLowerer:
         return 1
 
     def _try_eval_static_lvalue_addr(self, node: ExprNode) -> DataSymRef | None:
+        if isinstance(node, GenericExpr):
+            return self._try_eval_static_lvalue_addr(self._unwrap_generic(node))
         if isinstance(node, IdentExpr):
             sym = self._s.scopes.lookup_symbol(node.name)
             if sym is not None and sym.kind in (SymKind.GLOBAL, SymKind.FUNC, SymKind.STATIC_LOCAL):
@@ -734,6 +757,8 @@ class InitLowerer:
             return None
 
     def _static_lvalue_type(self, node: ExprNode) -> CType | None:
+        if isinstance(node, GenericExpr):
+            return self._static_lvalue_type(self._unwrap_generic(node))
         if isinstance(node, IdentExpr):
             sym = self._s.scopes.lookup_symbol(node.name)
             return sym.ty if sym is not None else None
@@ -763,6 +788,8 @@ class InitLowerer:
     # Local stack initializers (supports nested `.a.b[i].c`, `[lo ... hi]`, and brace elision).
 
     def emit_local_init(self, addr: IrValue, ty: CType, init: InitList | ExprNode) -> None:
+        if isinstance(init, GenericExpr):
+            init = self._unwrap_generic(init)
         fb = self._s.cur_fb()
         if isinstance(ty, ArrayType):
             fb.emit(ZeroMem(addr, self._s.layout.size_of(ty)))

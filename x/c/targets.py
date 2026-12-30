@@ -3,7 +3,9 @@ import platform
 import sys
 import typing as ta
 
+import paal.utils.marshal as msh
 from paal.asm.arches import Arch
+from paal.utils import check
 from paal.utils import dataclasses as dc
 from paal.utils.enum import Enum
 
@@ -28,6 +30,8 @@ class ByteOrder(Enum):
     BIG = 'big'
 
 
+@msh.set_marshal_via(msh.FuncMarshaler(lambda _ctx, o: check.isinstance(o, TargetSpec).name))
+@msh.set_unmarshal_via(msh.FuncUnmarshaler(lambda _ctx, v: parse_target(check.isinstance(v, str))))
 @dc.dataclass(frozen=True, slots=True)
 class TargetSpec:
     """Complete target architecture, OS, and C data-model specification (LP64)."""
