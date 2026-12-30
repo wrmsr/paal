@@ -334,8 +334,7 @@ DOCKER_WHEEL_ARCHS?=\
 	amd64 \
 	arm64 \
 
-DOCKER_WHEEL_PYTHONS?=\
-	cp315-cp315t \
+DOCKER_WHEEL_PYTHON?=cp315-cp315t
 
 .PHONY: docker-pull-wheel-builder
 docker-pull-wheel-builder:
@@ -375,7 +374,7 @@ _docker-build-wheel:
 	| docker buildx build \
 		--platform "linux/$$DOCKER_WHEEL_ARCH" \
 		--file docker/wheel/Dockerfile \
-		--build-arg "PY=$(DOCKER_WHEEL_PYTHONS)" \
+		--build-arg "PY=$(DOCKER_WHEEL_PYTHON)" \
 		--build-arg "PAAL_REVISION=$$REV" \
 		--build-arg "BUNDLE_VAULT=$(BUNDLE_VAULT)" \
 		--build-arg "BUNDLE_WORKERS=$(BUNDLE_WORKERS)" \
