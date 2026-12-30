@@ -1,50 +1,55 @@
-from .layout import FieldLayout
-from .layout import LayoutCalculator
-from .layout import RecordLayout
-from .layout import align_up
-from .model import C_BOOL
-from .model import C_DOUBLE
-from .model import C_FLOAT
-from .model import C_INT
-from .model import C_LDOUBLE
-from .model import C_LLONG
-from .model import C_LONG
-from .model import C_SCHAR
-from .model import C_SHORT
-from .model import C_UCHAR
-from .model import C_UINT
-from .model import C_ULLONG
-from .model import C_ULONG
-from .model import C_USHORT
-from .model import C_VOID
-from .model import C_VOID_PTR
-from .model import ArrayType
-from .model import CType
-from .model import EnumType
-from .model import FieldDecl
-from .model import FloatKind
-from .model import FloatType
-from .model import FuncParamType
-from .model import FuncType
-from .model import IntRank
-from .model import IntType
-from .model import PtrType
-from .model import RecordDef
-from .model import RecordRefType
-from .model import RecordRegistry
-from .model import VoidType
-from .model import as_int_type
-from .model import decay_type
-from .model import is_arithmetic_type
-from .model import is_atomic_type
-from .model import is_const_type
-from .model import is_float_type
-from .model import is_integer_type
-from .model import is_scalar_type
-from .model import is_volatile_type
-from .model import make_atomic
-from .model import make_const
-from .model import make_volatile
-from .model import strip_atomic
-from .model import strip_quals
-from .model import types_compatible
+from .layout import (
+    FieldLayout,
+    LayoutCalculator,
+    RecordLayout,
+    align_up,
+)
+
+from .model import (
+    C_BOOL,
+    C_DOUBLE,
+    C_FLOAT,
+    C_INT,
+    C_LDOUBLE,
+    C_LLONG,
+    C_LONG,
+    C_SCHAR,
+    C_SHORT,
+    C_UCHAR,
+    C_UINT,
+    C_ULLONG,
+    C_ULONG,
+    C_USHORT,
+    C_VOID,
+    C_VOID_PTR,
+    ArrayType,
+    CType,
+    EnumType,
+    FieldDecl,
+    FloatKind,
+    FloatType,
+    FuncParamType,
+    FuncType,
+    IntRank,
+    IntType,
+    PtrType,
+    RecordDef,
+    RecordRefType,
+    RecordRegistry,
+    VoidType,
+    as_int_type,
+    decay_type,
+    is_arithmetic_type,
+    is_atomic_type,
+    is_const_type,
+    is_float_type,
+    is_integer_type,
+    is_scalar_type,
+    is_volatile_type,
+    make_atomic,
+    make_const,
+    make_volatile,
+    strip_atomic,
+    strip_quals,
+    types_compatible,
+)

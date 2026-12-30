@@ -1,75 +1,104 @@
-from .module import DataBytes
-from .module import DataFloat
-from .module import DataInt
-from .module import DataItem
-from .module import DataSymRef
-from .module import DataZero
-from .module import IrBlock
-from .module import IrFunction
-from .module import IrGlobal
-from .module import IrModule
-from .module import IrParam
-from .module import IrTypeDef
-from .module import IrTypeField
-from .module import Linkage
-from .ops import Alloca
-from .ops import AtomicCas
-from .ops import AtomicFence
-from .ops import AtomicLoad
-from .ops import AtomicRmw
-from .ops import AtomicRmwKind
-from .ops import AtomicStore
-from .ops import BinOp
-from .ops import BinOpKind
-from .ops import Blit
-from .ops import Branch
-from .ops import Call
-from .ops import CallArg
-from .ops import Cast
-from .ops import CmpOp
-from .ops import CmpPred
-from .ops import Copy
-from .ops import DbgLoc
-from .ops import DynAlloca
-from .ops import FloatConst
-from .ops import IntConst
-from .ops import IrInst
-from .ops import IrTerm
-from .ops import IrValue
-from .ops import Jump
-from .ops import Load
-from .ops import MemoryOrder
-from .ops import Phi
-from .ops import PtrAdd
-from .ops import ReadTp
-from .ops import Reg
-from .ops import Return
-from .ops import Store
-from .ops import Switch
-from .ops import SymAddr
-from .ops import UnaryOp
-from .ops import UnaryOpKind
-from .ops import Unreachable
-from .ops import VaArg
-from .ops import VaStart
-from .ops import ZeroMem
-from .printing import format_block
-from .printing import format_function
-from .printing import format_module
-from .types import IR_F32
-from .types import IR_F64
-from .types import IR_I8
-from .types import IR_I16
-from .types import IR_I32
-from .types import IR_I64
-from .types import IR_PTR
-from .types import IR_U8
-from .types import IR_U16
-from .types import IR_U32
-from .types import IR_U64
-from .types import IR_VOID
-from .types import AggType
-from .types import IrType
-from .types import ScalarKind
-from .types import ScalarType
-from .verify import IrVerifier
+# ruff: noqa: I001
+# flake8: noqa: E402
+from ....utils import dataclasses as _dc
+
+
+_dc.init_package(
+    globals(),
+    codegen=True,
+    codegen_inproc=True,
+)
+
+
+##
+
+
+from .module import (
+    DataBytes,
+    DataFloat,
+    DataInt,
+    DataItem,
+    DataSymRef,
+    DataZero,
+    IrBlock,
+    IrFunction,
+    IrGlobal,
+    IrModule,
+    IrParam,
+    IrTypeDef,
+    IrTypeField,
+    Linkage,
+)
+
+from .ops import (
+    Alloca,
+    AtomicCas,
+    AtomicFence,
+    AtomicLoad,
+    AtomicRmw,
+    AtomicRmwKind,
+    AtomicStore,
+    BinOp,
+    BinOpKind,
+    Blit,
+    Branch,
+    Call,
+    CallArg,
+    Cast,
+    CmpOp,
+    CmpPred,
+    Copy,
+    DbgLoc,
+    DynAlloca,
+    FloatConst,
+    IntConst,
+    IrInst,
+    IrTerm,
+    IrValue,
+    Jump,
+    Load,
+    MemoryOrder,
+    Phi,
+    PtrAdd,
+    ReadTp,
+    Reg,
+    Return,
+    Store,
+    Switch,
+    SymAddr,
+    UnaryOp,
+    UnaryOpKind,
+    Unreachable,
+    VaArg,
+    VaStart,
+    ZeroMem,
+)
+
+from .printing import (
+    format_block,
+    format_function,
+    format_module,
+)
+
+from .types import (
+    IR_F32,
+    IR_F64,
+    IR_I8,
+    IR_I16,
+    IR_I32,
+    IR_I64,
+    IR_PTR,
+    IR_U8,
+    IR_U16,
+    IR_U32,
+    IR_U64,
+    IR_VOID,
+    AggType,
+    IrType,
+    ScalarKind,
+    ScalarType,
+)
+
+from .verify import (
+    IrVerifier,
+)

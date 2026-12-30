@@ -1,86 +1,118 @@
-from .ast import AlignasSpec
-from .ast import AlignofExpr
-from .ast import ArrayDeclarator
-from .ast import AsmOperand
-from .ast import AsmStmt
-from .ast import AssignExpr
-from .ast import AstNode
-from .ast import AtomicTypeSpec
-from .ast import BinaryExpr
-from .ast import BreakStmt
-from .ast import BuiltinOffsetofExpr
-from .ast import BuiltinTypeSpec
-from .ast import BuiltinTypesCompatExpr
-from .ast import BuiltinVaArgExpr
-from .ast import CallExpr
-from .ast import CaseStmt
-from .ast import CastExpr
-from .ast import CharLitExpr
-from .ast import CommaExpr
-from .ast import CompoundLitExpr
-from .ast import CompoundStmt
-from .ast import ComputedGotoStmt
-from .ast import ContinueStmt
-from .ast import DeclaratorNode
-from .ast import DeclGroup
-from .ast import DeclNode
-from .ast import DeclSpecs
-from .ast import DefaultStmt
-from .ast import DesignatorNode
-from .ast import DoWhileStmt
-from .ast import EmptyStmt
-from .ast import EnumeratorNode
-from .ast import EnumSpec
-from .ast import ExprNode
-from .ast import ExprStmt
-from .ast import FieldDeclNode
-from .ast import FieldDesignator
-from .ast import FloatLitExpr
-from .ast import ForStmt
-from .ast import FuncDeclarator
-from .ast import FuncDefNode
-from .ast import GenericAssoc
-from .ast import GenericExpr
-from .ast import GnuAttr
-from .ast import GotoStmt
-from .ast import IdentDeclarator
-from .ast import IdentExpr
-from .ast import IfStmt
-from .ast import IndexDesignator
-from .ast import IndexExpr
-from .ast import InitDeclarator
-from .ast import InitItem
-from .ast import InitList
-from .ast import InitNode
-from .ast import IntLitExpr
-from .ast import LabelAddrExpr
-from .ast import LabelStmt
-from .ast import LocalLabelDecl
-from .ast import MemberExpr
-from .ast import ParamDeclNode
-from .ast import PtrDeclarator
-from .ast import RecordSpec
-from .ast import ReturnStmt
-from .ast import SizeofExpr
-from .ast import StaticAssertNode
-from .ast import StmtExpr
-from .ast import StmtNode
-from .ast import StringLitExpr
-from .ast import SwitchStmt
-from .ast import TernaryExpr
-from .ast import TopLevelAsmNode
-from .ast import TranslationUnit
-from .ast import TypedefNameSpec
-from .ast import TypeNameNode
-from .ast import TypeofSpec
-from .ast import TypeSpecNode
-from .ast import UnaryExpr
-from .ast import WhileStmt
-from .ast import declarator_name
-from .interfaces import CParser
-from .lexer import CLexer
-from .parser import NativeCParser
-from .spans import EMPTY_SPAN
-from .spans import SourceSpan
-from .tokens import Token
-from .tokens import TokenKind
+# ruff: noqa: I001
+# flake8: noqa: E402
+from ....utils import dataclasses as _dc
+
+
+_dc.init_package(
+    globals(),
+    codegen=True,
+    codegen_inproc=True,
+)
+
+
+##
+
+
+from .ast import (
+    AlignasSpec,
+    AlignofExpr,
+    ArrayDeclarator,
+    AsmOperand,
+    AsmStmt,
+    AssignExpr,
+    AstNode,
+    AtomicTypeSpec,
+    BinaryExpr,
+    BreakStmt,
+    BuiltinOffsetofExpr,
+    BuiltinTypeSpec,
+    BuiltinTypesCompatExpr,
+    BuiltinVaArgExpr,
+    CallExpr,
+    CaseStmt,
+    CastExpr,
+    CharLitExpr,
+    CommaExpr,
+    CompoundLitExpr,
+    CompoundStmt,
+    ComputedGotoStmt,
+    ContinueStmt,
+    DeclaratorNode,
+    DeclGroup,
+    DeclNode,
+    DeclSpecs,
+    DefaultStmt,
+    DesignatorNode,
+    DoWhileStmt,
+    EmptyStmt,
+    EnumeratorNode,
+    EnumSpec,
+    ExprNode,
+    ExprStmt,
+    FieldDeclNode,
+    FieldDesignator,
+    FloatLitExpr,
+    ForStmt,
+    FuncDeclarator,
+    FuncDefNode,
+    GenericAssoc,
+    GenericExpr,
+    GnuAttr,
+    GotoStmt,
+    IdentDeclarator,
+    IdentExpr,
+    IfStmt,
+    IndexDesignator,
+    IndexExpr,
+    InitDeclarator,
+    InitItem,
+    InitList,
+    InitNode,
+    IntLitExpr,
+    LabelAddrExpr,
+    LabelStmt,
+    LocalLabelDecl,
+    MemberExpr,
+    ParamDeclNode,
+    PtrDeclarator,
+    RecordSpec,
+    ReturnStmt,
+    SizeofExpr,
+    StaticAssertNode,
+    StmtExpr,
+    StmtNode,
+    StringLitExpr,
+    SwitchStmt,
+    TernaryExpr,
+    TopLevelAsmNode,
+    TranslationUnit,
+    TypedefNameSpec,
+    TypeNameNode,
+    TypeofSpec,
+    TypeSpecNode,
+    UnaryExpr,
+    WhileStmt,
+    declarator_name,
+)
+
+from .interfaces import (
+    CParser,
+)
+
+from .lexer import (
+    CLexer,
+)
+
+from .parser import (
+    NativeCParser,
+)
+
+from .spans import (
+    EMPTY_SPAN,
+    SourceSpan,
+)
+
+from .tokens import (
+    Token,
+    TokenKind,
+)
