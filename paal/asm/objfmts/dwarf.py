@@ -365,6 +365,7 @@ DW_CFA_ADVANCE_LOC1 = 0x02
 DW_CFA_ADVANCE_LOC2 = 0x03
 DW_CFA_ADVANCE_LOC4 = 0x04
 DW_CFA_OFFSET_EXTENDED = 0x05
+DW_CFA_RESTORE_EXTENDED = 0x06
 DW_CFA_REMEMBER_STATE = 0x0A
 DW_CFA_RESTORE_STATE = 0x0B
 DW_CFA_DEF_CFA = 0x0C
@@ -410,6 +411,12 @@ class CfiOffset:
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_options(no_gc=True)
+class CfiRestore:
+    reg: int
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class CfiRememberState:
     pass
 
@@ -420,7 +427,15 @@ class CfiRestoreState:
     pass
 
 
-CfiOp = CfiDefCfa | CfiDefCfaRegister | CfiDefCfaOffset | CfiOffset | CfiRememberState | CfiRestoreState
+CfiOp = (
+    CfiDefCfa |
+    CfiDefCfaRegister |
+    CfiDefCfaOffset |
+    CfiOffset |
+    CfiRestore |
+    CfiRememberState |
+    CfiRestoreState
+)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -478,6 +493,14 @@ def _emit_cfi_op(buf: bytearray, op: CfiOp) -> None:
             buf.append(DW_CFA_OFFSET_EXTENDED)
             buf.extend(encode_uleb128(op.reg))
         buf.extend(encode_uleb128(factored))
+
+    elif isinstance(op, CfiRestore):
+        if op.reg < 64:
+            buf.append(0xC0 | op.reg)
+        else:
+            buf.append(DW_CFA_RESTORE_EXTENDED)
+            buf.extend(encode_uleb128(op.reg))
+
     elif isinstance(op, CfiRememberState):
         buf.append(DW_CFA_REMEMBER_STATE)
     elif isinstance(op, CfiRestoreState):

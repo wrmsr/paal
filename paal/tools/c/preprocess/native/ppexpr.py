@@ -220,18 +220,25 @@ class _ExprParser:
                         'division by zero in #if',
                         location=SourceLocation(self._filename, self._line),
                     )
+
                 if u:
                     lv, lu = _norm(a // b, True)
                 else:
-                    q = int(a / b) if (a < 0) != (b < 0) and a % b != 0 else a // b
+                    q = abs(a) // abs(b)
+                    if (a < 0) != (b < 0):
+                        q = -q
                     lv, lu = _norm(q, False)
+
             else:
                 if b == 0:
                     raise PreprocessError('modulo by zero in #if', location=SourceLocation(self._filename, self._line))
+
                 if u:
                     lv, lu = _norm(a % b, True)
                 else:
-                    q = int(a / b) if (a < 0) != (b < 0) and a % b != 0 else a // b
+                    q = abs(a) // abs(b)
+                    if (a < 0) != (b < 0):
+                        q = -q
                     lv, lu = _norm(a - q * b, False)
 
     def _parse_unary(self) -> tuple[int, bool]:

@@ -1796,22 +1796,23 @@ def _process_dataclass__5c47ae1767ae86147a5a6add0337f395ac590b48():
 
 
 @_register(
-    installer_sha1='2a9532e0911b88eba8e6fc25f47cefdf948ac363',
+    installer_sha1='c03df45711eda6b588ff2b21e82a2c1c5fe46ff9',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
             ", False, False), ((('result', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
             "lse), (('addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('load_"
             "ty', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('order', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), "
-            "(False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "ue, None, True, False, None, False, None), 'instance', 'value', False), (('volatile', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, Fals"
+            "e), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.tools.c.ir.ops', 'AtomicLoad'),
     ),
 )
-def _process_dataclass__2a9532e0911b88eba8e6fc25f47cefdf948ac363():
+def _process_dataclass__c03df45711eda6b588ff2b21e82a2c1c5fe46ff9():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1819,6 +1820,7 @@ def _process_dataclass__2a9532e0911b88eba8e6fc25f47cefdf948ac363():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__order__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__volatile__ = __dc_gen__spec__.fields[4].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -1835,13 +1837,14 @@ def _process_dataclass__2a9532e0911b88eba8e6fc25f47cefdf948ac363():
                     self.result == other.result and
                     self.addr == other.addr and
                     self.load_ty == other.load_ty and
-                    self.order == other.order
+                    self.order == other.order and
+                    self.volatile == other.volatile
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('result', 'addr', 'load_ty', 'order'))
+        __dc_gen__frozen_field_names__ = frozenset(('result', 'addr', 'load_ty', 'order', 'volatile'))
 
         def __setattr__(
             self,
@@ -1870,6 +1873,7 @@ def _process_dataclass__2a9532e0911b88eba8e6fc25f47cefdf948ac363():
                 self.addr,
                 self.load_ty,
                 self.order,
+                self.volatile,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -1880,11 +1884,13 @@ def _process_dataclass__2a9532e0911b88eba8e6fc25f47cefdf948ac363():
             addr,
             load_ty,
             order=__dc_gen__init__default__order__,
+            volatile=__dc_gen__init__default__volatile__,
         ):
             __dc_gen__object_setattr__(self, 'result', result)
             __dc_gen__object_setattr__(self, 'addr', addr)
             __dc_gen__object_setattr__(self, 'load_ty', load_ty)
             __dc_gen__object_setattr__(self, 'order', order)
+            __dc_gen__object_setattr__(self, 'volatile', volatile)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -1897,6 +1903,7 @@ def _process_dataclass__2a9532e0911b88eba8e6fc25f47cefdf948ac363():
                 'addr',
                 'load_ty',
                 'order',
+                'volatile',
             ),
             return_type=None,
         )
@@ -1908,7 +1915,8 @@ def _process_dataclass__2a9532e0911b88eba8e6fc25f47cefdf948ac363():
                 f"result={self.result!r}, "
                 f"addr={self.addr!r}, "
                 f"load_ty={self.load_ty!r}, "
-                f"order={self.order!r}"
+                f"order={self.order!r}, "
+                f"volatile={self.volatile!r}"
                 ")"
             )
 
@@ -2054,22 +2062,23 @@ def _process_dataclass__e19d904d5d9c9c1b835f5b8e617126ffab70411f():
 
 
 @_register(
-    installer_sha1='8102ef65261780a4410e28a42908cb6484eab6d0',
+    installer_sha1='93026c633c278f156483ec11803b541d6419abfe',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
             ", False, False), ((('addr', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
             "e), (('value', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('store_"
             "ty', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('order', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), "
-            "(False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "ue, None, True, False, None, False, None), 'instance', 'value', False), (('volatile', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, Fals"
+            "e), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.tools.c.ir.ops', 'AtomicStore'),
     ),
 )
-def _process_dataclass__8102ef65261780a4410e28a42908cb6484eab6d0():
+def _process_dataclass__93026c633c278f156483ec11803b541d6419abfe():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2077,6 +2086,7 @@ def _process_dataclass__8102ef65261780a4410e28a42908cb6484eab6d0():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__order__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__volatile__ = __dc_gen__spec__.fields[4].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -2093,13 +2103,14 @@ def _process_dataclass__8102ef65261780a4410e28a42908cb6484eab6d0():
                     self.addr == other.addr and
                     self.value == other.value and
                     self.store_ty == other.store_ty and
-                    self.order == other.order
+                    self.order == other.order and
+                    self.volatile == other.volatile
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('addr', 'value', 'store_ty', 'order'))
+        __dc_gen__frozen_field_names__ = frozenset(('addr', 'value', 'store_ty', 'order', 'volatile'))
 
         def __setattr__(
             self,
@@ -2128,6 +2139,7 @@ def _process_dataclass__8102ef65261780a4410e28a42908cb6484eab6d0():
                 self.value,
                 self.store_ty,
                 self.order,
+                self.volatile,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -2138,11 +2150,13 @@ def _process_dataclass__8102ef65261780a4410e28a42908cb6484eab6d0():
             value,
             store_ty,
             order=__dc_gen__init__default__order__,
+            volatile=__dc_gen__init__default__volatile__,
         ):
             __dc_gen__object_setattr__(self, 'addr', addr)
             __dc_gen__object_setattr__(self, 'value', value)
             __dc_gen__object_setattr__(self, 'store_ty', store_ty)
             __dc_gen__object_setattr__(self, 'order', order)
+            __dc_gen__object_setattr__(self, 'volatile', volatile)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -2155,6 +2169,7 @@ def _process_dataclass__8102ef65261780a4410e28a42908cb6484eab6d0():
                 'value',
                 'store_ty',
                 'order',
+                'volatile',
             ),
             return_type=None,
         )
@@ -2166,7 +2181,8 @@ def _process_dataclass__8102ef65261780a4410e28a42908cb6484eab6d0():
                 f"addr={self.addr!r}, "
                 f"value={self.value!r}, "
                 f"store_ty={self.store_ty!r}, "
-                f"order={self.order!r}"
+                f"order={self.order!r}, "
+                f"volatile={self.volatile!r}"
                 ")"
             )
 

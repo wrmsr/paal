@@ -21,6 +21,7 @@ from .check import nn
 from .ops import NOP
 from .ops import J
 from .ops import O
+from .ops import is_atomic_load
 from .ops import is_atomic_rmw
 from .ops import optab
 from .types import KL
@@ -1472,8 +1473,15 @@ class _Rega:
                         rf = self._rfree(cur, r)
                         if rf == -1:
                             check(not r < TMP0)  # not is_reg(i.to)
-                            if is_atomic_rmw(op):
+                            if is_atomic_load(op):
+                                # Must-execute volatile/atomic loads need a real scratch destination register
+                                # disjoint from live-after registers (`spill` already budgeted `dead_to`).
+                                i.to = self._ralloc(cur, r)
+                                self._rfree(cur, r)
+
+                            elif is_atomic_rmw(op):
                                 i.to = R
+
                             else:
                                 ctx.curi += 1
                                 continue

@@ -25,12 +25,14 @@ from ..targets import TargetOs
 from ..types import C_BOOL
 from ..types import C_DOUBLE
 from ..types import C_FLOAT
+from ..types import C_I128
 from ..types import C_INT
 from ..types import C_LDOUBLE
 from ..types import C_LLONG
 from ..types import C_LONG
 from ..types import C_SCHAR
 from ..types import C_SHORT
+from ..types import C_U128
 from ..types import C_UCHAR
 from ..types import C_UINT
 from ..types import C_ULLONG
@@ -180,7 +182,10 @@ class TypeResolver:
 
         longs = counts.get('long', 0)
 
-        if longs >= 2 or '__int128' in counts:
+        if '__int128' in counts:
+            return C_U128 if unsigned else C_I128
+
+        if longs >= 2:
             return C_ULLONG if unsigned else C_LLONG
 
         if longs == 1:
@@ -271,11 +276,11 @@ class TypeResolver:
                 return ref
             return PtrType(C_VOID)
 
-        if ts.name == '__uint128_t':
-            return C_ULLONG
-
         if ts.name == '__int128_t':
-            return C_LLONG
+            return C_I128
+
+        if ts.name == '__uint128_t':
+            return C_U128
 
         raise TypeCheckError(f'unknown typedef name: {ts.name!r}', location=ts.span.to_location())
 

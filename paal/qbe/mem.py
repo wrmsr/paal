@@ -30,6 +30,7 @@ from .types import ALOC
 from .types import CON_Z
 from .types import INT
 from .types import KL
+from .types import KS
 from .types import RCON
 from .types import RINT
 from .types import RTMP
@@ -80,6 +81,7 @@ def promote_ex(ctx: Context, fn: Fn) -> tuple[bool, bool]:
             continue
         k = -1
         s = -1
+        has_wide_int_load = False
         ok = True
         use_tag = fn.use_tag
         use_obj = fn.use_obj
@@ -93,6 +95,8 @@ def promote_ex(ctx: Context, fn: Fn) -> tuple[bool, bool]:
             l = ta.cast(Ins, nn(use_obj[uidx]))
             if is_load(l.op) and (s == -1 or s == loadsz(l)):
                 s = loadsz(l)
+                if l.op in (O.loadsw, O.loaduw) and l.cls == KL:
+                    has_wide_int_load = True
                 continue
 
             if (
@@ -109,7 +113,9 @@ def promote_ex(ctx: Context, fn: Fn) -> tuple[bool, bool]:
             ok = False
             break
 
-        if not ok:
+        # A single instruction cannot both bitcast `KS -> KW` and sign/zero-extend `KW -> KL`;
+        # leave float-stored slots reloaded as 64-bit integers for `load_opt` / memory.
+        if not ok or (k == KS and has_wide_int_load):
             continue
         # Record operands before `nopify` to verify dead-only local repair eligibility (docs/137 §7.3).
         dead_repairable = (
@@ -147,7 +153,7 @@ def promote_ex(ctx: Context, fn: Fn) -> tuple[bool, bool]:
                     err(ctx, f'slot %{fn.tmp[ref_val(l.arg0)].name} is read but never stored to')
 
                 # try to turn loads into copies so we can eliminate them later
-                if l.op in (O.loadsw, O.loaduw) and k == KL:
+                if l.op in (O.loadsw, O.loaduw) and l.cls == KL:
                     l.op = O.extsb + (l.op - O.loadsb)
 
                 elif l.op in (O.loadsw, O.loaduw, O.load):

@@ -16,12 +16,17 @@ from ...asm.linking import Arm64Linker
 from ...asm.linking import Linker
 from ...asm.linking import link_module
 from ...asm.lite.errors import RelocationError
+from ...asm.objfmts.dwarf import CfiRestore
+from ...asm.objfmts.dwarf import FdeSpec
+from ...asm.objfmts.dwarf import encode_eh_frame
 from ...asm.objfmts.elf.writing import ElfWriter
 from ...asm.objfmts.macho.writing import MachoWriter
 from ...asm.relocations import Relocation
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
+from .. import cfg
 from .. import il
+from .. import load
 from .. import parse
 from .. import util
 from ..amd64 import targ as amd64_targ
@@ -609,3 +614,392 @@ export function l $fold_consts() {
             mod_txt = assemble_text(asm_text, arch, dialect=AsmDialect.ELF)
             txt_txt = next(s for s in mod_txt.sections if s.kind is SectionKind.TEXT)
             assert txt_bin.data == txt_txt.data, f'text vs binary mismatch (fast={fast})'
+
+
+_DEAD_ATOMIC_LOADS_IL = """
+export function $dead_loads(l %p) {
+@start
+\t%b =w ldarb %p
+\t%h =w ldarh %p
+\t%w =w ldarw %p
+\t%l =l ldarl %p
+\tret
+}
+
+export function l $dead_loads_high_pressure(l %p, l %a, l %b, l %c, l %d, l %e, l %f) {
+@start
+\t%v1 =l add %a, 1
+\t%v2 =l add %b, 2
+\t%v3 =l add %c, 3
+\t%v4 =l add %d, 4
+\t%v5 =l add %e, 5
+\t%v6 =l add %f, 6
+\t%v7 =l xor %a, %b
+\t%v8 =l xor %c, %d
+\t%v9 =l xor %e, %f
+\t%v10 =l add %v1, %v7
+\t%v11 =l add %v2, %v8
+\t%v12 =l add %v3, %v9
+\t%v13 =l sub %v4, %v7
+\t%v14 =l sub %v5, %v8
+\t%v15 =l sub %v6, %v9
+\t%db =w ldarb %p
+\t%dh =w ldarh %p
+\t%dw =w ldarw %p
+\t%dl =l ldarl %p
+\t%s1 =l add %v1, %v2
+\t%s2 =l add %v3, %v4
+\t%s3 =l add %v5, %v6
+\t%s4 =l add %v7, %v8
+\t%s5 =l add %v9, %v10
+\t%s6 =l add %v11, %v12
+\t%s7 =l add %v13, %v14
+\t%s8 =l add %v15, %s1
+\t%t1 =l add %s2, %s3
+\t%t2 =l add %s4, %s5
+\t%t3 =l add %s6, %s7
+\t%t4 =l add %s8, %t1
+\t%t5 =l add %t2, %t3
+\t%res =l add %t4, %t5
+\tret %res
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ('targ_fn', 'arch', 'dialect'),
+    [
+        (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),
+        (amd64_targ.t_amd64_apple, Arch.AMD64, AsmDialect.MACHO),
+        (lambda: arm64_targ.t_arm64(lse=False), Arch.ARM64, AsmDialect.ELF),
+        (lambda: arm64_targ.t_arm64(lse=True), Arch.ARM64, AsmDialect.ELF),
+        (arm64_targ.t_arm64_apple, Arch.ARM64, AsmDialect.MACHO),
+    ],
+)
+@pytest.mark.parametrize('fast', [False, True])
+def test_dead_atomic_loads_preserved_under_pressure(targ_fn, arch, dialect, fast):
+    """Unused `ldar*` loads must never be elided by `rega`, even under high register pressure."""
+
+    ctx_t = Context()
+    util.set_target(ctx_t, targ_fn())
+    ctx_t.options['fast'] = fast
+    sio = io.StringIO()
+    Driver(ctx_t, sio).parse(io.StringIO(_DEAD_ATOMIC_LOADS_IL), '-')
+    nn(ctx_t.T.emitfin)(ctx_t, sio)
+    asm_text = sio.getvalue()
+
+    if arch is Arch.ARM64:
+        assert asm_text.count('ldarb') >= 2
+        assert asm_text.count('ldarh') >= 2
+        assert asm_text.count('ldar\tw') >= 2
+        assert asm_text.count('ldar\tx') >= 2
+
+    else:
+        assert asm_text.count('movzbl') >= 2
+        assert asm_text.count('movzwl') >= 2
+
+    by_text = assemble_text(asm_text, arch, dialect=dialect)
+
+    ctx_a = Context()
+    util.set_target(ctx_a, targ_fn())
+    ctx_a.options['fast'] = fast
+    out = AsmOut(arch)
+    Driver(ctx_a, None, asm=out).parse(io.StringIO(_DEAD_ATOMIC_LOADS_IL), '-')
+    by_asm = out.finish(ctx_a)
+
+    lt, la = _RecLinker(arch), _RecLinker(arch)
+    wt = link_module(lt, by_text, base=0x400000)
+    wa = link_module(la, by_asm, base=0x400000)
+    assert wa.data == wt.data
+
+
+def test_dead_atomic_loads_high_pressure_native_exec(tmp_path):
+    """Verify high-pressure dead `ldar*` allocation does not clobber any live register."""
+
+    if harness.native_target() != 'amd64_sysv':
+        pytest.skip('native amd64_sysv required')
+
+    ctx = Context()
+    util.set_target(ctx, amd64_targ.t_amd64_sysv())
+    out = AsmOut(Arch.AMD64)
+    Driver(ctx, None, asm=out).parse(io.StringIO(_DEAD_ATOMIC_LOADS_IL), '-')
+    obj_path = os.path.join(tmp_path, 'dead_loads.o')
+    with open(obj_path, 'wb') as f:
+        f.write(ElfWriter(Arch.AMD64).write(out.finish(ctx)))
+
+    drv_path = os.path.join(tmp_path, 'driver.c')
+    exe_path = os.path.join(tmp_path, 'dead_loads')
+    with open(drv_path, 'w') as f:
+        f.write("""
+#include <stdint.h>
+extern int64_t dead_loads_high_pressure(void *p, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f);
+int main(void) {
+    uint64_t mem = 0xdeadbeefcafebabeULL;
+    int64_t got = dead_loads_high_pressure(&mem, 10, 20, 30, 40, 50, 60);
+    return got == 560 ? 0 : 1;
+}
+""")
+    subprocess.run(['cc', '-O0', drv_path, obj_path, '-o', exe_path], check=True)
+    res = subprocess.run([exe_path], check=False)
+    assert res.returncode == 0
+
+
+@pytest.mark.parametrize(
+    ('targ_fn', 'dialect'),
+    [
+        (lambda: arm64_targ.t_arm64(lse=True), AsmDialect.ELF),
+        (arm64_targ.t_arm64_apple, AsmDialect.MACHO),
+    ],
+)
+def test_arm64_lse_dead_rmw_never_targets_zero_register(targ_fn, dialect):
+    """ARMv8.1 LSE acquire RMW (`ldaddal`, `swpal`) must never write `wzr`/`xzr`, which drops acquire ordering."""
+
+    il_src = """
+export function $dead_lse(l %p) {
+@start
+\t%a =w xaddb 1, %p
+\t%b =w xaddh 1, %p
+\t%c =w xaddw 1, %p
+\t%d =l xaddl 1, %p
+\t%e =w xchgb 2, %p
+\t%f =w xchgh 2, %p
+\t%g =w xchgw 2, %p
+\t%h =l xchgl 2, %p
+\tret
+}
+"""
+    ctx_t = Context()
+    util.set_target(ctx_t, targ_fn())
+    sio = io.StringIO()
+    Driver(ctx_t, sio).parse(io.StringIO(il_src), '-')
+    nn(ctx_t.T.emitfin)(ctx_t, sio)
+    asm_text = sio.getvalue()
+
+    assert 'wzr' not in asm_text
+    assert 'xzr' not in asm_text
+    assert 'ldaddalb' in asm_text and 'ldaddalh' in asm_text
+    assert 'swpalb' in asm_text and 'swpalh' in asm_text
+    assert 'w17' in asm_text and 'x17' in asm_text
+
+    _check_text_matches_asm(il_src, targ_fn, Arch.ARM64, dialect)
+
+
+_PROMOTE_WIDEN_IL = """
+export function l $sx(w %x) {
+@start
+\t%p =l alloc4 4
+\tstorew %x, %p
+\t%v =l loadsw %p
+\tret %v
+}
+
+export function l $zx(l %x) {
+@start
+\t%p =l alloc4 4
+\tstorew %x, %p
+\t%v =l loaduw %p
+\tret %v
+}
+
+export function l $f_sw(s %x) {
+@start
+\t%p =l alloc4 4
+\tstores %x, %p
+\t%v =l loadsw %p
+\tret %v
+}
+
+export function l $f_uw(s %x) {
+@start
+\t%p =l alloc4 4
+\tstores %x, %p
+\t%v =l loaduw %p
+\tret %v
+}
+"""
+
+
+@pytest.mark.parametrize('fast', [False, True])
+def test_mem_promote_preserves_subword_extension(tmp_path, fast):
+    """Stack promotion must keep `extsw`/`extuw` on `storew` -> `=l loadsw`/`loaduw` and avoid `stores` bit-casts."""
+
+    for targ_fn, arch, dialect in (
+        (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),
+        (lambda: arm64_targ.t_arm64(lse=False), Arch.ARM64, AsmDialect.ELF),
+    ):
+        ctx_t = Context()
+        util.set_target(ctx_t, targ_fn())
+        ctx_t.options['fast'] = fast
+        sio = io.StringIO()
+        Driver(ctx_t, sio).parse(io.StringIO(_PROMOTE_WIDEN_IL), '-')
+        nn(ctx_t.T.emitfin)(ctx_t, sio)
+        by_text = assemble_text(sio.getvalue(), arch, dialect=dialect)
+
+        ctx_a = Context()
+        util.set_target(ctx_a, targ_fn())
+        ctx_a.options['fast'] = fast
+        out = AsmOut(arch)
+        Driver(ctx_a, None, asm=out).parse(io.StringIO(_PROMOTE_WIDEN_IL), '-')
+        by_asm = out.finish(ctx_a)
+
+        lt, la = _RecLinker(arch), _RecLinker(arch)
+        wt = link_module(lt, by_text, base=0x400000)
+        wa = link_module(la, by_asm, base=0x400000)
+        assert wa.data == wt.data
+
+    if harness.native_target() != 'amd64_sysv':
+        return
+
+    ctx = Context()
+    util.set_target(ctx, amd64_targ.t_amd64_sysv())
+    ctx.options['fast'] = fast
+    out = AsmOut(Arch.AMD64)
+    Driver(ctx, None, asm=out).parse(io.StringIO(_PROMOTE_WIDEN_IL), '-')
+    obj_path = os.path.join(tmp_path, f'promote_{fast}.o')
+    with open(obj_path, 'wb') as f:
+        f.write(ElfWriter(Arch.AMD64).write(out.finish(ctx)))
+
+    drv_path = os.path.join(tmp_path, f'promote_{fast}.c')
+    exe_path = os.path.join(tmp_path, f'promote_{fast}')
+    with open(drv_path, 'w') as f:
+        f.write("""
+#include <stdint.h>
+extern int64_t sx(int32_t x);
+extern uint64_t zx(uint64_t x);
+extern int64_t f_sw(float x);
+extern uint64_t f_uw(float x);
+int main(void) {
+    float neg = -1.0f;
+    uint32_t bits;
+    __builtin_memcpy(&bits, &neg, 4);
+    if (sx(-1) != -1) return 1;
+    if (zx(0x300000007ULL) != 7ULL) return 2;
+    if (f_sw(neg) != (int64_t)(int32_t)bits) return 3;
+    if (f_uw(neg) != (uint64_t)bits) return 4;
+    return 0;
+}
+""")
+    subprocess.run(['cc', '-O0', drv_path, obj_path, '-o', exe_path], check=True)
+    res = subprocess.run([exe_path], check=False)
+    assert res.returncode == 0
+
+
+def test_load_opt_preserves_nonzero_slice_offset_with_fill_loop(tmp_path):
+    """`load.py` must preserve `sl.off` across `_rebase` and address reconstruction when `fill_loop` runs early."""
+
+    il_src = """
+export function w $sum_field(l %p, w %n) {
+@start
+\t%c0 =w csgtw %n, 0
+\tjnz %c0, @loop, @done
+@loop
+\t%i =w phi @start 0, @loop %i1
+\t%s =w phi @start 0, @loop %s1
+\t%a =w loadw %p
+\t%p1 =l add %p, 4
+\t%b =w loadw %p1
+\t%t =w add %a, %b
+\t%s1 =w add %s, %t
+\t%i1 =w add %i, 1
+\t%c1 =w csltw %i1, %n
+\tjnz %c1, @loop, @done
+@done
+\t%res =w phi @start 0, @loop %s1
+\tret %res
+}
+"""
+    orig = load.load_opt
+
+    def _early_loop_load_opt(ctx, fn):
+        cfg.fill_loop(fn)
+        return orig(ctx, fn)
+
+    load.load_opt = _early_loop_load_opt
+    try:
+        ctx = Context()
+        util.set_target(ctx, amd64_targ.t_amd64_sysv())
+        out = AsmOut(Arch.AMD64)
+        Driver(ctx, None, asm=out).parse(io.StringIO(il_src), '-')
+        mod = out.finish(ctx)
+    finally:
+        load.load_opt = orig
+
+    if harness.native_target() != 'amd64_sysv':
+        return
+
+    obj_path = os.path.join(tmp_path, 'load_off.o')
+    with open(obj_path, 'wb') as obj_f:
+        obj_f.write(ElfWriter(Arch.AMD64).write(mod))
+
+    drv_path = os.path.join(tmp_path, 'load_off.c')
+    exe_path = os.path.join(tmp_path, 'load_off')
+    with open(drv_path, 'w') as drv_f:
+        drv_f.write("""
+extern int sum_field(int *p, int n);
+int main(void) {
+    int pair[2] = { 1, 5 };
+    return sum_field(pair, 3) == 18 ? 0 : 1;
+}
+""")
+    subprocess.run(['cc', '-O0', drv_path, obj_path, '-o', exe_path], check=True)
+    res = subprocess.run([exe_path], check=False)
+    assert res.returncode == 0
+
+
+def test_arm64_eh_frame_async_cfa_and_cfi_restore(tmp_path):
+    """ARM64 `.eh_frame` must update CFA after every prologue/epilogue SP adjustment and encode `CfiRestore`."""
+
+    # Unit-check CfiRestore encoding for both short (< 64) and extended (>= 64) DWARF register numbers.
+    eh_enc = encode_eh_frame(
+        Arch.ARM64,
+        [FdeSpec(
+            symbol='f',
+            size=8,
+            events=((4, CfiRestore(29)), (4, CfiRestore(72))),
+        )],
+    )
+    assert bytes([0xC0 | 29, 0x06, 72]) in eh_enc.data
+
+    # Compile a variadic ARM64 function with a > 512-byte stack frame and callee-saved register.
+    il_src = """
+export function w $big_vararg(w %n, ...) {
+@start
+\t%buf =l alloc16 2048
+\t%s =w call $helper(l %buf, w %n)
+\t%r =w add %s, %n
+\tret %r
+}
+"""
+    ctx = Context()
+    util.set_target(ctx, arm64_targ.t_arm64(lse=False))
+    ctx.options['emit_eh_frame'] = True
+    out = AsmOut(Arch.ARM64)
+    Driver(ctx, None, asm=out).parse(io.StringIO(il_src), '-')
+    mod = out.finish(ctx)
+
+    eh_secs = [s for s in mod.sections if s.kind is SectionKind.EH_FRAME]
+    assert len(eh_secs) == 1
+
+    readelf = shutil.which('readelf')
+    if readelf is None:
+        return
+
+    obj_path = os.path.join(tmp_path, 'arm64_unwind.o')
+    with open(obj_path, 'wb') as f:
+        f.write(ElfWriter(Arch.ARM64).write(mod))
+
+    res = subprocess.run([readelf, '-wF', obj_path], capture_output=True, text=True, check=True)
+    # 12 vararg SP pushes (sp+16 .. sp+192), large frame sub, stp x29/x30, mov x29/sp, epilogue step, sp+0.
+    for expected in ('sp+16', 'sp+192', 'x29+', 'sp+0'):
+        assert expected in res.stdout, res.stdout
+
+    res_raw = subprocess.run([readelf, '-wf', obj_path], capture_output=True, text=True, check=True)
+    assert 'DW_CFA_restore: r29' in res_raw.stdout
+    assert 'DW_CFA_restore: r30' in res_raw.stdout
+    # Confirm there is an intermediate sp+2240 (or sp+o-16) row between x29+... and sp+0 in the epilogue.
+    assert res_raw.stdout.count('DW_CFA_def_cfa: r31 (sp)') >= 2
+
+    dwarfdump = shutil.which('llvm-dwarfdump')
+    if dwarfdump is not None:
+        v = subprocess.run([dwarfdump, '--verify', '--eh-frame', obj_path], capture_output=True, text=True, check=False)
+        assert v.returncode == 0, v.stdout + v.stderr

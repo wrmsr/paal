@@ -122,6 +122,9 @@ class LayoutCalculator:
         if r is IntRank.LONG:
             return self._target.long_size
 
+        if r is IntRank.INT128:
+            return 16
+
         return self._target.long_long_size
 
     def int_align(self, ty: IntType) -> int:
@@ -138,6 +141,9 @@ class LayoutCalculator:
 
         if r is IntRank.LONG:
             return self._target.long_align
+
+        if r is IntRank.INT128:
+            return 16
 
         return self._target.long_long_align
 

@@ -36,6 +36,7 @@ from ...asm.objfmts.dwarf import CfiDefCfaOffset
 from ...asm.objfmts.dwarf import CfiDefCfaRegister
 from ...asm.objfmts.dwarf import CfiOffset
 from ...asm.objfmts.dwarf import CfiRememberState
+from ...asm.objfmts.dwarf import CfiRestore
 from ...asm.objfmts.dwarf import CfiRestoreState
 from ...asm.relocations import SymbolRef
 from ...asm.relocations import SymbolRefModifier
@@ -550,7 +551,8 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         val_r = _reg(ref_val(i.arg0), k)
         addr_m = Arm64MemOffset(_reg(ref_val(i.arg1), KL), 0)
         if req(i.to, R):
-            dst_r = Arm64Registers.XZR if k == KL else Arm64Registers.WZR
+            # ARMv8.1 LSE disables acquire ordering when Rt is wzr/xzr; use reserved scratch IP1 (w17/x17).
+            dst_r = Arm64Registers.X17 if k == KL else Arm64Registers.W17
         else:
             dst_r = _reg(ref_val(i.to), k)
         if self._ctx.T.lse:
@@ -646,27 +648,45 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         if not omit_fp:
             if emit_cfi:
                 self._out.record_cfi(CfiRememberState())
+
             for kind, a, b_arg, off in rclob_plan:
                 if kind == 'pair':
                     rk = KD if a >= V0 else KL
                     emit('ldp', _reg(a, rk), _reg(b_arg, rk), Arm64MemOffset(_X29, off))
+                    if emit_cfi:
+                        self._out.record_cfi(CfiRestore(_arm64_dwarf_reg(a)))
+                        self._out.record_cfi(CfiRestore(_arm64_dwarf_reg(b_arg)))
+
                 else:
                     i = Ins(O.load, KD if a >= V0 else KL, TMP(a), SLOT(b_arg), R)
                     self._emitins(i, e)
+                    if emit_cfi:
+                        self._out.record_cfi(CfiRestore(_arm64_dwarf_reg(a)))
 
             if e.fn.dynalloc:
                 emit('mov', _SP, _X29)
+
             o = e.frame + 16
             if e.fn.vararg and not self._ctx.T.apple:
                 o += 192
 
             if o <= 504:
                 emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, o))
+                if emit_cfi:
+                    self._out.record_cfi(CfiDefCfa(31, 0))
+                    self._out.record_cfi(CfiRestore(29))
+                    self._out.record_cfi(CfiRestore(30))
+
             else:
                 emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, 16))
+                if emit_cfi:
+                    self._out.record_cfi(CfiDefCfa(31, o - 16))
+                    self._out.record_cfi(CfiRestore(29))
+                    self._out.record_cfi(CfiRestore(30))
+
                 self._sp_add('add', o - 16)
-            if emit_cfi:
-                self._out.record_cfi(CfiDefCfa(31, 0))
+                if emit_cfi:
+                    self._out.record_cfi(CfiDefCfa(31, 0))
 
         emit('ret')
         if emit_cfi and not omit_fp:
@@ -765,24 +785,33 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         omit_fp = self._omit_fp(e)
         rclob_plan = [] if omit_fp else self._rclob_plan(e)
 
+        emit_cfi = bool(self._ctx.options.get('emit_eh_frame'))
+        cfa_sp_off = 0
         if e.fn.vararg and not self._ctx.T.apple:
             for n in range(7, -1, -1):
                 emit('str', _REGISTERS[f'q{n}'], Arm64MemPreIndex(_SP, -16))
+                cfa_sp_off += 16
+                if emit_cfi:
+                    self._out.record_cfi(CfiDefCfaOffset(cfa_sp_off))
+
             for n in range(7, -1, -2):
                 emit('stp', _REGISTERS[f'x{n - 1}'], _REGISTERS[f'x{n}'], Arm64MemPreIndex(_SP, -16))
-
-        emit_cfi = bool(self._ctx.options.get('emit_eh_frame'))
-        vararg_sz = 192 if (e.fn.vararg and not self._ctx.T.apple) else 0
-        if emit_cfi and vararg_sz:
-            self._out.record_cfi(CfiDefCfaOffset(vararg_sz))
+                cfa_sp_off += 16
+                if emit_cfi:
+                    self._out.record_cfi(CfiDefCfaOffset(cfa_sp_off))
 
         if not omit_fp:
-            cfa_off = vararg_sz + e.frame + 16
+            cfa_off = cfa_sp_off + e.frame + 16
             if e.frame + 16 <= 512:
                 emit('stp', _X29, _X30, Arm64MemPreIndex(_SP, -(e.frame + 16)))
+
             else:
                 self._sp_add('sub', e.frame)
+                if emit_cfi:
+                    self._out.record_cfi(CfiDefCfaOffset(cfa_sp_off + e.frame))
+
                 emit('stp', _X29, _X30, Arm64MemPreIndex(_SP, -16))
+
             if emit_cfi:
                 self._out.record_cfi(CfiDefCfaOffset(cfa_off))
                 self._out.record_cfi(CfiOffset(29, cfa_off))

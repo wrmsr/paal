@@ -24,9 +24,11 @@ from ..configs import PreprocessConfig
 from ..configs import SymbolVisibility
 from ..driver import CompilerDriver
 from ..driver import SourceInput
+from ..errors import LowerError
 from ..errors import TypeCheckError
 from ..link import LinkInput
 from ..probe import HostToolchainProber
+from ..targets import target_darwin_amd64
 from ..targets import target_darwin_arm64
 from ..targets import target_linux_amd64
 from ..targets import target_linux_arm64
@@ -1013,3 +1015,222 @@ def test_e2e_ir_lto_and_hidden_visibility_shared_lib(tmp_path) -> None:
     assert lib.exported_api(6) == 39
     # 2nd call: hidden_tls becomes 15, hidden_calc(6)=15+5+15=35, +5 => 40
     assert lib.exported_api(6) == 40
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+@pytest.mark.parametrize('opt_level', [0, 2])
+def test_e2e_p0_correctness_regressions(tmp_path, opt_level):
+    """Regression coverage for bswap16 masking, 64-bit signed div/rem folding, frame_address(0), and stack widening."""
+
+    bundle = HostToolchainProber().probe()
+    src = """
+    #include <stdint.h>
+    #include <stdio.h>
+
+    #if (-9223372036854775807LL % 3LL) == -1LL && ((-9223372036854775807LL - 1LL) / 3LL) == -3074457345618258602LL
+    int pp_ok = 1;
+    #else
+    int pp_ok = 0;
+    #endif
+
+    long long init_rem = (-9223372036854775807LL) % 3LL;
+    long long init_div = (-9223372036854775807LL - 1LL) / 3LL;
+
+    static unsigned short swap16(unsigned int x) {
+        return __builtin_bswap16(x);
+    }
+
+    static long long fold_rem64(void) {
+        return (-9223372036854775807LL) % 3LL;
+    }
+
+    static long long fold_div64(void) {
+        return (-9223372036854775807LL - 1LL) / 3LL;
+    }
+
+    static int same_frame(void) {
+        void *a = __builtin_frame_address(0);
+        void *b = __builtin_frame_address(0);
+        return a == b && a != (void *)0;
+    }
+
+    static int64_t widen_s(int32_t x) {
+        int32_t tmp = x;
+        return (int64_t)tmp;
+    }
+
+    static uint64_t widen_u(uint64_t x) {
+        uint32_t tmp = (uint32_t)x;
+        return (uint64_t)tmp;
+    }
+
+    int main(void) {
+        volatile unsigned int v1 = 0x10000u;
+        volatile unsigned int v2 = 0x1234u;
+        volatile int32_t s = -1;
+        volatile uint64_t u = 0x300000007ULL;
+        printf(
+            "%u %x %lld %lld %lld %lld %d %d %lld %llu\\n",
+            (unsigned)swap16(v1),
+            (unsigned)swap16(v2),
+            fold_rem64(),
+            fold_div64(),
+            init_rem,
+            init_div,
+            pp_ok,
+            same_frame(),
+            (long long)widen_s(s),
+            (unsigned long long)widen_u(u)
+        );
+        return 0;
+    }
+    """
+    _, linked = CompilerDriver().build_with_bundle(
+        [SourceInput('p0_reg.c', src)],
+        bundle=bundle,
+        optimize=OptimizeConfig(level=opt_level),
+    )
+    proc = _run_linked_exe(tmp_path, f'p0_reg_O{opt_level}', linked.data)
+    assert proc.returncode == 0
+    assert proc.stdout == '0 3412 -1 -3074457345618258602 -1 -3074457345618258602 1 1 -1 7\n'
+
+
+def test_volatile_atomic_and_lse_codegen_across_targets():
+    """Verify dead volatile/atomic loads, ARM64 relaxed volatile `_Atomic`, and ARM64 LSE acquire destinations."""
+
+    src = """
+    void plain(volatile int *p) { (void)*p; }
+    void drop_acquire(_Atomic int *p) { (void)__atomic_load_n(p, __ATOMIC_ACQUIRE); }
+    int twice(volatile _Atomic int *p) {
+        int a = __atomic_load_n(p, __ATOMIC_RELAXED);
+        int b = __atomic_load_n(p, __ATOMIC_RELAXED);
+        return b - a;
+    }
+    int sync_fetch(int *p, int *q) {
+        __atomic_fetch_add(p, 1, __ATOMIC_ACQ_REL);
+        return *q;
+    }
+    int sync_xchg(int *p, int *q) {
+        __atomic_exchange_n(p, 1, __ATOMIC_ACQ_REL);
+        return *q;
+    }
+    """
+    drv = CompilerDriver()
+
+    for targ, is_arm64 in (
+        (target_linux_amd64(), False),
+        (target_linux_arm64(), True),
+        (target_darwin_arm64(), True),
+    ):
+        res = drv.compile_unit(
+            SourceInput('effects.c', src),
+            config=CompileConfig(
+                target=targ,
+                optimize=OptimizeConfig(level=2),
+                emit_asm_text=True,
+            ),
+        )
+        asm = res.unit.asm_text
+        assert asm is not None
+
+        def _body(fn_name: str, _asm: str = asm, _is_apple: bool = targ.os.value == 'darwin') -> str:
+            sym = f'_{fn_name}:\n' if _is_apple else f'{fn_name}:\n'
+            return _asm.split(sym, 1)[1].split('/* end function', 1)[0]
+
+        if is_arm64:
+            assert 'ldar' in _body('plain')
+            assert 'ldar' in _body('drop_acquire')
+            assert _body('twice').count('ldar') == 2
+
+        else:
+            assert '(%rdi)' in _body('plain')
+            assert '(%rdi)' in _body('drop_acquire')
+            assert _body('twice').count('(%rdi)') == 2
+
+        if targ.os.value == 'darwin':
+            for fn_name, op in (('sync_fetch', 'ldaddal'), ('sync_xchg', 'swpal')):
+                b = _body(fn_name)
+                assert op in b
+                assert 'wzr' not in b and 'xzr' not in b
+
+
+def test_unsupported_scalar_types_and_frame_address_diagnostics():
+    """Verify fail-closed diagnostics for `__int128`, non-8B `long double`, and `__builtin_frame_address(>0)`."""
+
+    drv = CompilerDriver()
+
+    # Non-zero __builtin_frame_address level must fail closed.
+    with pytest.raises(LowerError, match='level 0'):
+        drv.compile_to_ir(
+            SourceInput('fa.c', 'void *f(void) { return __builtin_frame_address(1); }'),
+            config=CompileConfig(target=target_linux_amd64()),
+        )
+
+    # __int128 / __uint128_t values, initializers, and by-value aggregates fail closed at lowering.
+    for snippet in (
+        '__int128 f(__int128 x) { return x; }',
+        'unsigned __int128 f(unsigned __int128 x) { return x; }',
+        '__int128_t f(__int128_t x) { return x; }',
+        '__uint128_t f(__uint128_t x) { return x; }',
+        '__int128 g = 1;',
+        'struct S { __uint128_t w; }; struct S f(struct S s) { return s; }',
+    ):
+        with pytest.raises(LowerError, match='128-bit'):
+            drv.compile_to_ir(
+                SourceInput('i128.c', snippet),
+                config=CompileConfig(target=target_linux_amd64()),
+            )
+
+    # Unused __uint128_t typedefs and pointer fields (e.g. CPython pycore_uop.h) keep true 16-byte ABI layout.
+    drv.compile_to_ir(
+        SourceInput('i128_layout.c', """
+        typedef __uint128_t w128_t;
+        typedef struct { w128_t bits[2]; } Bloom;
+        _Static_assert(sizeof(__int128) == 16, "sizeof");
+        _Static_assert(_Alignof(__int128) == 16, "alignof");
+        _Static_assert(sizeof(Bloom) == 32, "bloom size");
+        int ok(Bloom *p) { return p != 0; }
+        """),
+        config=CompileConfig(target=target_linux_amd64()),
+    )
+
+    # long double fails closed on targets where sizeof(long double) != 8, but works on darwin-arm64 (8B IEEE double).
+    for targ in (target_linux_amd64(), target_linux_arm64(), target_darwin_amd64()):
+        for snippet in (
+            'long double f(long double x) { return x + 1.0L; }',
+            'long double g = 1.5L;',
+            (
+                'extern long double strtold(const char *, char **); '
+                'double f(const char *s) { return (double)strtold(s, 0); }'
+            ),
+            'struct S { long double x; }; struct S f(struct S s) { return s; }',
+        ):
+            with pytest.raises(LowerError, match='long double'):
+                drv.compile_to_ir(
+                    SourceInput('ld.c', snippet),
+                    config=CompileConfig(target=targ),
+                )
+
+        # sizeof(long double), unused prototypes, and dead branches of constant ternaries (glibc <math.h> isinf/isnan)
+        # must remain allowed without lowering the untaken long double branch.
+        drv.compile_to_ir(
+            SourceInput('ld_hdr.c', """
+            extern long double strtold(const char *, char **);
+            extern int __isinff(float);
+            extern int __isinf(double);
+            extern int __isinfl(long double);
+            typedef struct { long long a; long double b; } max_align_t;
+            int sz(double x) {
+                int c = sizeof(x) == sizeof(float) ? __isinff((float)x)
+                      : sizeof(x) == sizeof(double) ? __isinf(x)
+                      : __isinfl(x);
+                return c + (int)sizeof(long double) + (int)sizeof(max_align_t);
+            }
+            """),
+            config=CompileConfig(target=targ),
+        )
+
+    drv.compile_to_ir(
+        SourceInput('ld_mac.c', 'long double g = 1.5L; long double f(long double x) { return x + g; }'),
+        config=CompileConfig(target=target_darwin_arm64()),
+    )

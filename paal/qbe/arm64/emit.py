@@ -842,7 +842,8 @@ class _Arm64Emitfn:
         val_s = _rname(ref_val(i.arg0), k)
         addr_s = _rname(ref_val(i.arg1), KL)
         if req(i.to, R):
-            dst_s = 'xzr' if k == KL else 'wzr'
+            # ARMv8.1 LSE disables acquire ordering when Rt is wzr/xzr; use reserved scratch IP1 (w17/x17).
+            dst_s = 'x17' if k == KL else 'w17'
         else:
             dst_s = _rname(ref_val(i.to), k)
         if self._ctx.T.lse:

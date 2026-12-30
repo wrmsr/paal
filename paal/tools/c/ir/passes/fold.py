@@ -80,21 +80,31 @@ def _fold_binop(op: BinOpKind, lhs: IrValue, rhs: IrValue, res_ty: ScalarType) -
         if op is BinOpKind.DIV:
             if b == 0:
                 return None
+
             if res_ty.is_signed:
                 if a == -(1 << (res_ty.bit_width - 1)) and b == -1:
                     return None
-                q = int(a / b) if (a < 0) != (b < 0) and a % b != 0 else a // b
+
+                q = abs(a) // abs(b)
+                if (a < 0) != (b < 0):
+                    q = -q
                 return IntConst(_mask_int(q, res_ty), res_ty)
+
             return IntConst(_mask_int(a // b, res_ty), res_ty)
 
         if op is BinOpKind.REM:
             if b == 0:
                 return None
+
             if res_ty.is_signed:
                 if a == -(1 << (res_ty.bit_width - 1)) and b == -1:
                     return None
-                q = int(a / b) if (a < 0) != (b < 0) and a % b != 0 else a // b
+
+                q = abs(a) // abs(b)
+                if (a < 0) != (b < 0):
+                    q = -q
                 return IntConst(_mask_int(a - q * b, res_ty), res_ty)
+
             return IntConst(_mask_int(a % b, res_ty), res_ty)
 
         if op is BinOpKind.AND:

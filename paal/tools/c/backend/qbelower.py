@@ -470,8 +470,12 @@ class IrToQbeLowerer:
 
         if isinstance(inst, Load):
             if inst.volatile:
-                self._lower_atomic_load(AtomicLoad(inst.result, inst.addr, inst.load_ty, MemoryOrder.ACQUIRE), out)
+                self._lower_atomic_load(
+                    AtomicLoad(inst.result, inst.addr, inst.load_ty, MemoryOrder.ACQUIRE, volatile=True),
+                    out,
+                )
                 return
+
             out.append(il.Ins(
                 _qbe_load_op(inst.load_ty),
                 (self._val_operand(inst.addr),),
@@ -481,7 +485,10 @@ class IrToQbeLowerer:
 
         if isinstance(inst, Store):
             if inst.volatile:
-                self._lower_atomic_store(AtomicStore(inst.addr, inst.value, inst.store_ty, MemoryOrder.RELEASE), out)
+                self._lower_atomic_store(
+                    AtomicStore(inst.addr, inst.value, inst.store_ty, MemoryOrder.RELEASE, volatile=True),
+                    out,
+                )
                 return
             out.append(il.Ins(
                 _qbe_store_op(inst.store_ty),
@@ -628,7 +635,7 @@ class IrToQbeLowerer:
 
     def _lower_atomic_load(self, inst: AtomicLoad, out: list[il.Record]) -> None:
         ty = inst.load_ty
-        if self._arch is Arch.ARM64 and inst.order is MemoryOrder.RELAXED:
+        if self._arch is Arch.ARM64 and inst.order is MemoryOrder.RELAXED and not inst.volatile:
             out.append(il.Ins(
                 _qbe_load_op(ty),
                 (self._val_operand(inst.addr),),
@@ -652,7 +659,7 @@ class IrToQbeLowerer:
 
     def _lower_atomic_store(self, inst: AtomicStore, out: list[il.Record]) -> None:
         ty = inst.store_ty
-        if self._arch is Arch.ARM64 and inst.order is MemoryOrder.RELAXED:
+        if self._arch is Arch.ARM64 and inst.order is MemoryOrder.RELAXED and not inst.volatile:
             out.append(il.Ins(
                 _qbe_store_op(ty),
                 (self._val_operand(inst.value), self._val_operand(inst.addr)),

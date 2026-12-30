@@ -367,6 +367,7 @@ class AtomicLoad(IrInst):
     addr: IrValue
     load_ty: ScalarType
     order: MemoryOrder = MemoryOrder.SEQ_CST
+    volatile: bool = False
 
     def def_reg(self) -> Reg | None:
         return self.result
@@ -381,6 +382,7 @@ class AtomicStore(IrInst):
     value: IrValue
     store_ty: ScalarType
     order: MemoryOrder = MemoryOrder.SEQ_CST
+    volatile: bool = False
 
     def operands(self) -> tuple[IrValue, ...]:
         return (self.addr, self.value)

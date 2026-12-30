@@ -125,10 +125,12 @@ def format_inst(inst: IrInst) -> str:
         return f'%{inst.result.name} = vaarg.{inst.arg_ty.format()} {format_value(inst.ap)}'
 
     if isinstance(inst, AtomicLoad):
-        return f'%{inst.result.name} = atomic.load.{inst.load_ty.format()} {format_value(inst.addr)}'
+        vol = ' volatile' if inst.volatile else ''
+        return f'%{inst.result.name} = atomic.load.{inst.load_ty.format()}{vol} {format_value(inst.addr)}'
 
     if isinstance(inst, AtomicStore):
-        return f'atomic.store.{inst.store_ty.format()} {format_value(inst.value)}, {format_value(inst.addr)}'
+        vol = ' volatile' if inst.volatile else ''
+        return f'atomic.store.{inst.store_ty.format()}{vol} {format_value(inst.value)}, {format_value(inst.addr)}'
 
     if isinstance(inst, AtomicRmw):
         val_s = format_value(inst.value)

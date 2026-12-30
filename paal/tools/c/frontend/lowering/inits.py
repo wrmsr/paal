@@ -347,6 +347,12 @@ class InitLowerer:
             return
 
         if isinstance(ty, FloatType):
+            if ty.kind is FloatKind.LONG_DOUBLE and self._s.target.long_double_size != 8:
+                raise LowerError(
+                    f'long double ({self._s.target.long_double_size}-byte ABI) is not supported '
+                    f'on target {self._s.target.name!r}',
+                )
+
             fval = self._eval_static_float(init)
             img.put_float(base_off, 4 if ty.kind is FloatKind.FLOAT else 8, fval)
             return
@@ -360,14 +366,18 @@ class InitLowerer:
             img.put_int(base_off, self._s.target.ptr_size, ival)
             return
 
-        if self._s.layout.size_of(ty) == self._s.target.ptr_size:
+        sz = self._s.layout.size_of(ty)
+        if sz > 8:
+            raise LowerError(f'{sz * 8}-bit scalar static initializer is not supported')
+
+        if sz == self._s.target.ptr_size:
             sym_ref = self._try_eval_static_addr(init)
             if sym_ref is not None:
                 img.put_reloc(base_off, sym_ref)
                 return
 
         ival = self._s.const_eval.eval_int(init)
-        img.put_int(base_off, self._s.layout.size_of(ty), ival)
+        img.put_int(base_off, sz, ival)
 
     def _fill_static_array(
             self,

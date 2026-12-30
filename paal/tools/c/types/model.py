@@ -17,6 +17,7 @@ class IntRank(enum.IntEnum):
     INT = 3
     LONG = 4
     LONGLONG = 5
+    INT128 = 6
 
 
 class FloatKind(Enum):
@@ -144,6 +145,8 @@ C_LONG = IntType(IntRank.LONG, True)
 C_ULONG = IntType(IntRank.LONG, False)
 C_LLONG = IntType(IntRank.LONGLONG, True)
 C_ULLONG = IntType(IntRank.LONGLONG, False)
+C_I128 = IntType(IntRank.INT128, True)
+C_U128 = IntType(IntRank.INT128, False)
 C_FLOAT = FloatType(FloatKind.FLOAT)
 C_DOUBLE = FloatType(FloatKind.DOUBLE)
 C_LDOUBLE = FloatType(FloatKind.LONG_DOUBLE)

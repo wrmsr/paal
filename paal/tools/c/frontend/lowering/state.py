@@ -143,6 +143,7 @@ class LoweringState:
         self.label_addr_ids: dict[str, int] = {}
         self.computed_goto_slot: Reg | None = None
         self.computed_goto_dispatch_lbl: str | None = None
+        self.frame_addr_slot: Reg | None = None
         self.cleanup_scopes: list[CleanupScope] = []
         self.label_scope_paths: dict[str, tuple[int, ...]] = {}
         self.visited_label_cleanup_counts: dict[str, tuple[int, int]] = {}

@@ -518,6 +518,7 @@ class DeclLowerer:
         self._s.label_addr_ids.clear()
         self._s.computed_goto_slot = None
         self._s.computed_goto_dispatch_lbl = None
+        self._s.frame_addr_slot = None
         self._s.cleanup_scopes.clear()
         self._s.label_scope_paths.clear()
         self._s.visited_label_cleanup_counts.clear()

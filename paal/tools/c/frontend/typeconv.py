@@ -70,6 +70,13 @@ class TypeConverter:
         if isinstance(ty, FloatType):
             if ty.kind is FloatKind.FLOAT:
                 return IR_F32
+
+            if ty.kind is FloatKind.LONG_DOUBLE and self._layout.target.long_double_size != 8:
+                raise LowerError(
+                    f'long double ({self._layout.target.long_double_size}-byte ABI) is not supported '
+                    f'on target {self._layout.target.name!r}',
+                )
+
             return IR_F64
 
         if isinstance(ty, (PtrType, ArrayType, FuncType)):
@@ -93,7 +100,10 @@ class TypeConverter:
         if sz == 4:
             return IR_I32 if ty.signed else IR_U32
 
-        return IR_I64 if ty.signed else IR_U64
+        if sz == 8:
+            return IR_I64 if ty.signed else IR_U64
+
+        raise LowerError(f'{sz * 8}-bit integer type (__int128) is not supported')
 
     def ensure_typedef(self, record_id: int) -> IrTypeDef:
         cached = self._typedefs.get(record_id)

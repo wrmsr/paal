@@ -3,8 +3,6 @@ import typing as ta
 
 from ...errors import LowerError
 from ...errors import TypeCheckError
-from ...ir import IR_F32
-from ...ir import IR_F64
 from ...ir import IR_I32
 from ...ir import IR_I64
 from ...ir import IR_PTR
@@ -65,7 +63,6 @@ from ...parsing import StmtExpr
 from ...parsing import StringLitExpr
 from ...parsing import TernaryExpr
 from ...parsing import UnaryExpr
-from ...types import C_FLOAT
 from ...types import C_INT
 from ...types import C_LONG
 from ...types import C_USHORT
@@ -289,6 +286,8 @@ class ExprLowerer:
         if isinstance(node, TernaryExpr):
             lt = strip_quals(decay_type(self.infer_expr_type(node.if_true if node.if_true is not None else node.cond)))
             rt = strip_quals(decay_type(self.infer_expr_type(node.if_false)))
+            if isinstance(lt, VoidType) or isinstance(rt, VoidType):
+                return C_VOID
             if is_arithmetic_type(lt) and is_arithmetic_type(rt):
                 return self._s.layout.usual_arith_type(lt, rt)
             if isinstance(lt, PtrType) and isinstance(rt, PtrType):
@@ -328,7 +327,7 @@ class ExprLowerer:
 
         if isinstance(node, FloatLitExpr):
             fval, fty = parse_float_literal(node.raw)
-            ir_ty = IR_F32 if fty == C_FLOAT else IR_F64
+            ir_ty = self._s.typeconv.to_ir_scalar(fty)
             return TypedVal(FloatConst(fval, ir_ty), fty)
 
         if isinstance(node, CharLitExpr):
@@ -658,10 +657,12 @@ class ExprLowerer:
             return TypedVal(out_uval, strip_atomic(lv.ty))
 
         res = fb.fresh_reg(ir_ty)
+        is_vol = is_volatile_type(lv.ty)
         if is_atomic_type(lv.ty):
-            fb.emit(AtomicLoad(res, lv.addr, ir_ty, MemoryOrder.SEQ_CST))
+            fb.emit(AtomicLoad(res, lv.addr, ir_ty, MemoryOrder.SEQ_CST, volatile=is_vol))
             return TypedVal(res, strip_atomic(lv.ty))
-        fb.emit(Load(res, lv.addr, ir_ty, volatile=is_volatile_type(lv.ty)))
+
+        fb.emit(Load(res, lv.addr, ir_ty, volatile=is_vol))
         return TypedVal(res, strip_atomic(lv.ty))
 
     def store_lvalue(self, lv: LValue, rhs: TypedVal) -> TypedVal:
@@ -674,7 +675,7 @@ class ExprLowerer:
         ir_ty = self._s.typeconv.to_ir_scalar(lv.ty)
 
         if is_atomic_type(lv.ty):
-            fb.emit(AtomicStore(lv.addr, conv.val, ir_ty, MemoryOrder.SEQ_CST))
+            fb.emit(AtomicStore(lv.addr, conv.val, ir_ty, MemoryOrder.SEQ_CST, volatile=is_volatile_type(lv.ty)))
             return conv
 
         if lv.bit_width is not None and lv.bit_offset is not None:
@@ -912,6 +913,17 @@ class ExprLowerer:
         return TypedVal(res, C_INT)
 
     def _lower_ternary(self, node: TernaryExpr) -> TypedVal:
+        # Fold pure compile-time constant conditions (e.g. glibc `<math.h>` `sizeof(x) == sizeof(float) ? ... : ...`)
+        # without lowering the dead branch, while still preserving C11's combined result type.
+        if node.if_true is not None:
+            const_cond = self._s.const_eval.try_eval_pure_int(node.cond)
+            if const_cond is not None:
+                res_ty = self.infer_expr_type(node)
+                chosen = self.lower_expr(node.if_true if const_cond != 0 else node.if_false)
+                if isinstance(res_ty, VoidType):
+                    return TypedVal(IntConst(0, IR_I32), C_VOID)
+                return self._s.convert(chosen, res_ty)
+
         fb = self._s.cur_fb()
         cond_raw = self.lower_expr(node.cond)
         cond_i32 = self._s.to_cond_i32(cond_raw)

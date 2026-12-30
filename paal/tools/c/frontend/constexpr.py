@@ -69,7 +69,15 @@ class ConstExprEvaluator:
     def set_resolve_label_addr(self, fn: ta.Callable[[str], int]) -> None:
         self._resolve_label_addr = fn
 
-    def eval_int(self, node: ExprNode) -> int:
+    def try_eval_pure_int(self, node: ExprNode) -> int | None:
+        """Evaluate a side-effect-free compile-time integer constant expression, or return `None`."""
+
+        try:
+            return self.eval_int(node, allow_comma=False)
+        except TypeCheckError:
+            return None
+
+    def eval_int(self, node: ExprNode, *, allow_comma: bool = True) -> int:
         if isinstance(node, IntLitExpr):
             val, _ = parse_int_literal(node.raw, self._layout.target)
             return val
@@ -111,14 +119,14 @@ class ConstExprEvaluator:
         if isinstance(node, GenericExpr):
             if self._select_generic is None:
                 raise TypeCheckError('cannot evaluate _Generic in constant context', location=node.span.to_location())
-            return self.eval_int(self._select_generic(node))
+            return self.eval_int(self._select_generic(node), allow_comma=allow_comma)
 
         if isinstance(node, UnaryExpr):
             if node.op == '&':
                 off = self._eval_zero_member_offset(node.operand)
                 if off is not None:
                     return off
-            val = self.eval_int(node.operand)
+            val = self.eval_int(node.operand, allow_comma=allow_comma)
             if node.op == '+':
                 return val
             if node.op == '-':
@@ -134,12 +142,12 @@ class ConstExprEvaluator:
 
         if isinstance(node, BinaryExpr):
             op = node.op
-            lhs = self.eval_int(node.left)
+            lhs = self.eval_int(node.left, allow_comma=allow_comma)
             if op == '&&':
-                return 1 if (lhs != 0 and self.eval_int(node.right) != 0) else 0
+                return 1 if (lhs != 0 and self.eval_int(node.right, allow_comma=allow_comma) != 0) else 0
             if op == '||':
-                return 1 if (lhs != 0 or self.eval_int(node.right) != 0) else 0
-            rhs = self.eval_int(node.right)
+                return 1 if (lhs != 0 or self.eval_int(node.right, allow_comma=allow_comma) != 0) else 0
+            rhs = self.eval_int(node.right, allow_comma=allow_comma)
             if op == '+':
                 return lhs + rhs
             if op == '-':
@@ -149,11 +157,17 @@ class ConstExprEvaluator:
             if op == '/':
                 if rhs == 0:
                     raise TypeCheckError('division by zero in constant expression', location=node.span.to_location())
-                return int(lhs / rhs) if (lhs < 0) != (rhs < 0) and lhs % rhs != 0 else lhs // rhs
+
+                q = abs(lhs) // abs(rhs)
+                return -q if (lhs < 0) != (rhs < 0) else q
+
             if op == '%':
                 if rhs == 0:
                     raise TypeCheckError('modulo by zero in constant expression', location=node.span.to_location())
-                q = int(lhs / rhs) if (lhs < 0) != (rhs < 0) and lhs % rhs != 0 else lhs // rhs
+
+                q = abs(lhs) // abs(rhs)
+                if (lhs < 0) != (rhs < 0):
+                    q = -q
                 return lhs - q * rhs
             if op == '&':
                 return lhs & rhs
@@ -183,20 +197,25 @@ class ConstExprEvaluator:
             )
 
         if isinstance(node, CommaExpr):
-            return self.eval_int(node.exprs[-1])
+            if not allow_comma:
+                raise TypeCheckError(
+                    'comma expression is not a pure constant expression',
+                    location=node.span.to_location(),
+                )
+            return self.eval_int(node.exprs[-1], allow_comma=allow_comma)
 
         if isinstance(node, TernaryExpr):
-            cond = self.eval_int(node.cond)
+            cond = self.eval_int(node.cond, allow_comma=allow_comma)
             if cond != 0:
-                return cond if node.if_true is None else self.eval_int(node.if_true)
-            return self.eval_int(node.if_false)
+                return cond if node.if_true is None else self.eval_int(node.if_true, allow_comma=allow_comma)
+            return self.eval_int(node.if_false, allow_comma=allow_comma)
 
         if isinstance(node, CastExpr):
             if isinstance(node.expr, UnaryExpr) and node.expr.op == '&':
                 off = self._eval_zero_member_offset(node.expr.operand)
                 if off is not None:
                     return off
-            val = self.eval_int(node.expr)
+            val = self.eval_int(node.expr, allow_comma=allow_comma)
             dst_ty = self._resolve_type_name(node.type_name)
             it = as_int_type(dst_ty)
             if it is not None:

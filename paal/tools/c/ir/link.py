@@ -147,9 +147,10 @@ def _rewrite_inst(
     if isinstance(inst, VaArg):
         return VaArg(inst.result, rv(inst.ap), inst.arg_ty)
     if isinstance(inst, AtomicLoad):
-        return AtomicLoad(inst.result, rv(inst.addr), inst.load_ty, inst.order)
+        return AtomicLoad(inst.result, rv(inst.addr), inst.load_ty, inst.order, inst.volatile)
+
     if isinstance(inst, AtomicStore):
-        return AtomicStore(rv(inst.addr), rv(inst.value), inst.store_ty, inst.order)
+        return AtomicStore(rv(inst.addr), rv(inst.value), inst.store_ty, inst.order, inst.volatile)
     if isinstance(inst, AtomicRmw):
         return AtomicRmw(inst.result, inst.op, rv(inst.addr), rv(inst.value), inst.val_ty, inst.order)
     if isinstance(inst, AtomicCas):

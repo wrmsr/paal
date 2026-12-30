@@ -2,6 +2,7 @@
 import typing as ta
 
 from .....asm.arches import Arch
+from ...errors import LowerError
 from ...errors import TypeCheckError
 from ...ir import IR_F32
 from ...ir import IR_F64
@@ -55,6 +56,7 @@ from ...types import FuncType
 from ...types import PtrType
 from ...types import RecordRefType
 from ...types import decay_type
+from ...types import is_volatile_type
 from ...types import strip_atomic
 from .state import LoweringState
 from .state import LValue
@@ -195,8 +197,17 @@ class BuiltinLowerer:
             return TypedVal(reg, C_VOID_PTR)
 
         if name == '__builtin_frame_address':
-            slot = fb.alloca(8, 8, prefix='fp_')
-            return TypedVal(slot, C_VOID_PTR)
+            level = self._s.const_eval.eval_int(args[0]) if args else 0
+            if level != 0:
+                raise LowerError(
+                    f'__builtin_frame_address only supports level 0, got {level}',
+                    location=span.to_location(),
+                )
+
+            if self._s.frame_addr_slot is None:
+                self._s.frame_addr_slot = fb.alloca(8, 8, prefix='fp_')
+
+            return TypedVal(self._s.frame_addr_slot, C_VOID_PTR)
 
         if name in ('__builtin_inff', '__builtin_huge_valf'):
             return TypedVal(FloatConst(float('inf'), IR_F32), C_FLOAT)
@@ -321,11 +332,13 @@ class BuiltinLowerer:
             pty = decay_type(ptr_tv.ty)
             if not isinstance(pty, PtrType):
                 raise TypeCheckError('__atomic_load_n requires pointer argument', location=span.to_location())
+
             val_cty = strip_atomic(pty.pointee)
             val_ir = self._s.typeconv.to_ir_scalar(val_cty)
             order = parse_mem_order(self._s.const_eval.eval_int(args[1])) if len(args) > 1 else MemoryOrder.SEQ_CST
+            is_vol = is_volatile_type(pty.pointee)
             res = fb.fresh_reg(val_ir)
-            fb.emit(AtomicLoad(res, ptr_tv.val, val_ir, order))
+            fb.emit(AtomicLoad(res, ptr_tv.val, val_ir, order, volatile=is_vol))
             return TypedVal(res, val_cty)
 
         if name == '__atomic_load':
@@ -334,11 +347,13 @@ class BuiltinLowerer:
             pty = decay_type(ptr_tv.ty)
             if not isinstance(pty, PtrType):
                 raise TypeCheckError('__atomic_load requires pointer argument', location=span.to_location())
+
             val_cty = strip_atomic(pty.pointee)
             val_ir = self._s.typeconv.to_ir_scalar(val_cty)
             order = parse_mem_order(self._s.const_eval.eval_int(args[2])) if len(args) > 2 else MemoryOrder.SEQ_CST
+            is_vol = is_volatile_type(pty.pointee)
             res = fb.fresh_reg(val_ir)
-            fb.emit(AtomicLoad(res, ptr_tv.val, val_ir, order))
+            fb.emit(AtomicLoad(res, ptr_tv.val, val_ir, order, volatile=is_vol))
             fb.emit(Store(ret_tv.val, res, val_ir))
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
@@ -347,11 +362,13 @@ class BuiltinLowerer:
             pty = decay_type(ptr_tv.ty)
             if not isinstance(pty, PtrType):
                 raise TypeCheckError('__atomic_store_n requires pointer argument', location=span.to_location())
+
             val_cty = strip_atomic(pty.pointee)
             val_tv = self._s.convert(self._lower_expr(args[1]), val_cty)
             val_ir = self._s.typeconv.to_ir_scalar(val_cty)
             order = parse_mem_order(self._s.const_eval.eval_int(args[2])) if len(args) > 2 else MemoryOrder.SEQ_CST
-            fb.emit(AtomicStore(ptr_tv.val, val_tv.val, val_ir, order))
+            is_vol = is_volatile_type(pty.pointee)
+            fb.emit(AtomicStore(ptr_tv.val, val_tv.val, val_ir, order, volatile=is_vol))
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name == '__atomic_store':
@@ -360,12 +377,14 @@ class BuiltinLowerer:
             pty = decay_type(ptr_tv.ty)
             if not isinstance(pty, PtrType):
                 raise TypeCheckError('__atomic_store requires pointer argument', location=span.to_location())
+
             val_cty = strip_atomic(pty.pointee)
             val_ir = self._s.typeconv.to_ir_scalar(val_cty)
             order = parse_mem_order(self._s.const_eval.eval_int(args[2])) if len(args) > 2 else MemoryOrder.SEQ_CST
+            is_vol = is_volatile_type(pty.pointee)
             loaded = fb.fresh_reg(val_ir)
             fb.emit(Load(loaded, valp_tv.val, val_ir))
-            fb.emit(AtomicStore(ptr_tv.val, loaded, val_ir, order))
+            fb.emit(AtomicStore(ptr_tv.val, loaded, val_ir, order, volatile=is_vol))
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name == '__atomic_exchange':
@@ -477,25 +496,31 @@ class BuiltinLowerer:
         fb = self._s.cur_fb()
 
         if name == '__builtin_bswap16':
-            v = self._s.convert(self._lower_expr(arg), C_UINT).val
+            raw = self._s.convert(self._lower_expr(arg), C_UINT).val
+            v = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(v, BinOpKind.AND, raw, IntConst(0xFFFF, IR_U32)))
+
             lo = fb.fresh_reg(IR_U32)
             fb.emit(BinOp(lo, BinOpKind.SHL, v, IntConst(8, IR_U32)))
+
             hi = fb.fresh_reg(IR_U32)
             fb.emit(BinOp(hi, BinOpKind.SHR, v, IntConst(8, IR_U32)))
+
             or_r = fb.fresh_reg(IR_U32)
             fb.emit(BinOp(or_r, BinOpKind.OR, lo, hi))
+
             masked = fb.fresh_reg(IR_U32)
             fb.emit(BinOp(masked, BinOpKind.AND, or_r, IntConst(0xFFFF, IR_U32)))
             return self._s.convert(TypedVal(masked, C_UINT), C_USHORT)
 
         if name == '__builtin_bswap32':
-            v = self._s.convert(self._lower_expr(arg), C_UINT).val
+            v32 = self._s.convert(self._lower_expr(arg), C_UINT).val
             acc: IrValue | None = None
             for i in range(4):
                 sh = i * 8
                 dsh = (3 - i) * 8
                 t = fb.fresh_reg(IR_U32)
-                fb.emit(BinOp(t, BinOpKind.SHR, v, IntConst(sh, IR_U32)))
+                fb.emit(BinOp(t, BinOpKind.SHR, v32, IntConst(sh, IR_U32)))
                 b = fb.fresh_reg(IR_U32)
                 fb.emit(BinOp(b, BinOpKind.AND, t, IntConst(0xFF, IR_U32)))
                 p = fb.fresh_reg(IR_U32)

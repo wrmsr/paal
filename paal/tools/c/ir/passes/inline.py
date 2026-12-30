@@ -207,10 +207,16 @@ def _rename_inst(
         return VaArg(rreg(inst.result), _rename_val(inst.ap, reg_map), inst.arg_ty)
 
     if isinstance(inst, AtomicLoad):
-        return AtomicLoad(rreg(inst.result), _rename_val(inst.addr, reg_map), inst.load_ty, inst.order)
+        return AtomicLoad(rreg(inst.result), _rename_val(inst.addr, reg_map), inst.load_ty, inst.order, inst.volatile)
 
     if isinstance(inst, AtomicStore):
-        return AtomicStore(_rename_val(inst.addr, reg_map), _rename_val(inst.value, reg_map), inst.store_ty, inst.order)
+        return AtomicStore(
+            _rename_val(inst.addr, reg_map),
+            _rename_val(inst.value, reg_map),
+            inst.store_ty,
+            inst.order,
+            inst.volatile,
+        )
 
     if isinstance(inst, AtomicRmw):
         return AtomicRmw(

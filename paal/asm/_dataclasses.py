@@ -749,6 +749,7 @@ def _process_dataclass__30e20bcf983e8d3ff83d6f1d624ba9904e4911b9():
     ),
     cls_names=(
         ('paal.asm.objfmts.dwarf', 'CfiDefCfaRegister'),
+        ('paal.asm.objfmts.dwarf', 'CfiRestore'),
     ),
 )
 def _process_dataclass__57f1bbbc78e05065af26eb56086fa7d4c9419e48():
