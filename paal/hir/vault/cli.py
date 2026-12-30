@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import typing as ta
 
 from ...targets import baseline_cpu_caps
@@ -359,8 +360,15 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         workers=int(args.workers),
     )
 
+    t0 = time.monotonic()
+
+    def _emit_progress(msg: str) -> None:
+        print(f'[vault-bundle {time.monotonic() - t0:6.1f}s] {msg}', file=sys.stderr, flush=True)
+
+    progress: ta.Callable[[str], None] | None = None if args.quiet else _emit_progress
+
     if args.discover_only:
-        disc = discover_hot_set(cfg)
+        disc = discover_hot_set(cfg, progress=progress)
         payload = {
             'corpus_compiled': disc.corpus_compiled,
             'profile_seconds': round(disc.profile_seconds, 3),
@@ -380,20 +388,24 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
             ],
         }
         if args.json:
-            print(json.dumps(payload, indent=2))
+            print(json.dumps(payload, indent=2), flush=True)
         else:
             print(
                 f'Discovered {len(disc.compiler_entries)} compiler + {len(disc.vault_entries)} vault hot functions '
                 f'({disc.captured_share * 100:.1f}% of compiler self-time in {disc.profile_seconds:.2f}s).',
+                flush=True,
             )
             for idx, e in enumerate(disc.compiler_entries[:20], 1):
-                print(f'  {idx:2d}. {e.module}:{e.qualname} ({e.self_seconds:.3f}s, {e.bytecode_bytes}B bc)')
+                print(
+                    f'  {idx:2d}. {e.module}:{e.qualname} ({e.self_seconds:.3f}s, {e.bytecode_bytes}B bc)',
+                    flush=True,
+                )
         return 0
 
     if args.into_wheel:
         with tempfile.TemporaryDirectory(prefix='paal-whl-bundle-') as tmp_bdir:
-            res = build_bundle(tmp_bdir, config=cfg)
-            inj = inject_bundle_into_wheel(args.into_wheel, tmp_bdir)
+            res = build_bundle(tmp_bdir, config=cfg, progress=progress)
+            inj = inject_bundle_into_wheel(args.into_wheel, tmp_bdir, progress=progress)
         out_data: dict[str, ta.Any] = {
             'wheel': inj['wheel'],
             'added_files': inj['added_files'],
@@ -412,7 +424,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
             'build_seconds': round(res.build_seconds, 3),
         }
         if args.json:
-            print(json.dumps(out_data, indent=2))
+            print(json.dumps(out_data, indent=2), flush=True)
         else:
             print(
                 f"Injected {res.bundled_artifacts} artifacts + {res.bundled_ll_stubs} ll_stubs "
@@ -420,10 +432,11 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
                 f"caps={res.cpu_caps_name}, "
                 f"{res.pack_bytes / (1024 * 1024):.2f} MiB zstd / {res.total_text_bytes / (1024 * 1024):.2f} MiB text) "
                 f"into {inj['wheel']} in {res.build_seconds:.1f}s.",
+                flush=True,
             )
         return 0
 
-    res = build_bundle(args.out_dir, config=cfg)
+    res = build_bundle(args.out_dir, config=cfg, progress=progress)
     out_data = {
         'pack_path': res.pack_path,
         'manifest_path': res.manifest_path,
@@ -445,7 +458,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         'build_seconds': round(res.build_seconds, 3),
     }
     if args.json:
-        print(json.dumps(out_data, indent=2))
+        print(json.dumps(out_data, indent=2), flush=True)
     else:
         print(
             f'Bundled {res.bundled_artifacts} artifacts + {res.bundled_entry_stubs} entry_stubs + '
@@ -453,6 +466,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
             f'{res.captured_share:.1%} selected, '
             f'caps={res.cpu_caps_name}, {res.pack_bytes / (1024 * 1024):.2f} MiB zstd / '
             f'{res.total_text_bytes / (1024 * 1024):.2f} MiB text) -> {res.pack_path} in {res.build_seconds:.1f}s.',
+            flush=True,
         )
     return 0
 
@@ -509,6 +523,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bnd.add_argument('--corpus-max-functions', type=int, default=100, help='max training corpus functions')
     p_bnd.add_argument('--compile-workers', type=int, default=0, help='background JIT compile workers (default: 0)')
     p_bnd.add_argument('--workers', type=int, default=0, help='parallel bundle compile threads (0 = auto)')
+    p_bnd.add_argument('-q', '--quiet', action='store_true', help='suppress progress output on stderr')
 
     return parser
 

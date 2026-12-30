@@ -94,6 +94,10 @@ from .stubs_cache import ensure_cached_entry_stubs
 from .warmup import warm_vault
 
 
+T = ta.TypeVar('T')
+ProgressCallback: ta.TypeAlias = ta.Callable[[str], None]
+
+
 ##
 
 
@@ -230,6 +234,61 @@ class BundleResult:
     pack_bytes: int
     build_seconds: float
     bundled_share: float = 0.0  # Compiler self-time with an emitted artifact in at least one entry mode.
+
+
+class _Progress:
+    """Throttled progress emitter for long-running bundle builds."""
+
+    def __init__(
+            self,
+            emit: ProgressCallback | None = None,
+            *,
+            interval_s: float = 2.0,
+    ) -> None:
+        super().__init__()
+
+        self._emit = emit
+        self._interval_s = interval_s
+        self._last = 0.0
+
+    @property
+    def enabled(self) -> bool:
+        return self._emit is not None
+
+    @property
+    def interval_s(self) -> float:
+        return self._interval_s
+
+    def due(self) -> bool:
+        return self._emit is not None and (time.monotonic() - self._last) >= self._interval_s
+
+    def log(self, msg: str) -> None:
+        if self._emit is None:
+            return
+        self._last = time.monotonic()
+        self._emit(msg)
+
+
+def _drain_futures(
+        futs: ta.Iterable[cf.Future[T]],
+        rep: _Progress,
+        *,
+        on_done: ta.Callable[[cf.Future[T]], None],
+        on_wait: ta.Callable[[int], None],
+) -> None:
+    if not rep.enabled:
+        for fut in cf.as_completed(futs):
+            on_done(fut)
+        return
+
+    pending: set[cf.Future[T]] = set(futs)
+    while pending:
+        done, pending = cf.wait(pending, timeout=rep.interval_s, return_when=cf.FIRST_COMPLETED)
+        if not done:
+            on_wait(len(pending))
+            continue
+        for fut in done:
+            on_done(fut)
 
 
 ##
@@ -395,6 +454,8 @@ def _rank_profile_stats(
 def _profile_vault_loads(
         corpus: ta.Sequence[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]],
         config: BundleConfig,
+        *,
+        rep: _Progress | None = None,
 ) -> cProfile.Profile:
     """Profile the per-hit work after the vault has bootstrapped, excluding all pack creation and writes."""
 
@@ -406,6 +467,9 @@ def _profile_vault_loads(
     with tempfile.TemporaryDirectory(prefix='paal-vdisc-') as vtmp:
         # The corpus is sorted by size. Sample across it so we see nontrivial patch tables and references.
         count = min(12, len(corpus))
+        if rep is not None:
+            rep.log(f'discover: profiling vault load path ({count} samples)...')
+        t_vs = time.perf_counter()
         samples = []
         with (
             contextlib.closing(DiskCacheStore(vtmp, PackStoreConfig(compress=config.compress))) as store,
@@ -432,6 +496,11 @@ def _profile_vault_loads(
                 # Never attach discovery artifacts to the live corpus. A different source line also keeps the
                 # weak-key digest cache cold without changing the content key.
                 samples.append((code.replace(co_firstlineno=code.co_firstlineno + 1), dicts))
+                if rep is not None and rep.due() and (i + 1) < count:
+                    rep.log(
+                        f'discover: vault sample {i + 1}/{count} '
+                        f'({len(samples)} ok, {time.perf_counter() - t_vs:.1f}s)',
+                    )
             store.flush(compact=False)
 
         if samples:
@@ -481,13 +550,19 @@ def _select_compiler_entries(
     return selected
 
 
-def discover_hot_set(config: BundleConfig = BundleConfig()) -> DiscoveryResult:
+def discover_hot_set(
+        config: BundleConfig = BundleConfig(),
+        *,
+        progress: ProgressCallback | None = None,
+) -> DiscoveryResult:
     """
     Programmatically discover the Pareto hot set of compiler (and optionally vault) functions by profiling real
     optimizing compilations over `config.corpus_modules`.
     """
 
+    rep = _Progress(progress)
     t0 = time.perf_counter()
+    rep.log('discover: warming compiler & vault...')
     warm_compiler(direct_entries=False)
     warm_vault()
 
@@ -501,12 +576,14 @@ def discover_hot_set(config: BundleConfig = BundleConfig()) -> DiscoveryResult:
     vault_prefix = f'{_ROOT_PKG}.hir.vault'
     strict_heap = config.memory_model == 'strict'
 
+    rep.log(f'discover: profiling {len(corpus)} corpus functions (warmed in {time.perf_counter() - t0:.1f}s)...')
+    t_prof = time.perf_counter()
     prof = cProfile.Profile()
     compiled_ok = 0
     prof.enable()
     try:
         with reuse_ins_memos():
-            for code, dicts in corpus:
+            for idx, (code, dicts) in enumerate(corpus, 1):
                 try:
                     made = Inputs(
                         tier=_DEFAULT_OPT_TIER,
@@ -523,6 +600,15 @@ def discover_hot_set(config: BundleConfig = BundleConfig()) -> DiscoveryResult:
                     compiled_ok += 1
                 except Exception:  # noqa: BLE001, S112
                     continue
+                if rep.due() and idx < len(corpus):
+                    prof.disable()
+                    try:
+                        rep.log(
+                            f'discover: profiled {idx}/{len(corpus)} corpus functions '
+                            f'({compiled_ok} ok, {time.perf_counter() - t_prof:.1f}s)',
+                        )
+                    finally:
+                        prof.enable()
     finally:
         prof.disable()
 
@@ -536,10 +622,17 @@ def discover_hot_set(config: BundleConfig = BundleConfig()) -> DiscoveryResult:
 
     selected_comp = _select_compiler_entries(ranked_comp, total_comp_self, config)
     captured_self = sum(e.self_seconds for e in selected_comp)
+    captured_share = (captured_self / total_comp_self) if total_comp_self > 0.0 else 0.0
+    rep.log(
+        f'discover: selected {len(selected_comp)}/{len(ranked_comp)} compiler functions '
+        f'({captured_share:.1%} self-time, {compiled_ok}/{len(corpus)} corpus ok '
+        f'in {time.perf_counter() - t_prof:.1f}s)',
+    )
 
     selected_vault: list[HotFuncEntry] = []
     if config.include_vault and config.max_vault_functions > 0 and corpus:
-        vprof = _profile_vault_loads(corpus, config)
+        t_v = time.perf_counter()
+        vprof = _profile_vault_loads(corpus, config, rep=rep)
         vault_by_loc, _ = _build_code_lookup((vault_prefix,), exclude_modules=_EXCLUDED_VAULT_MODULES)
         ranked_vault, total_vault_self = _rank_profile_stats(
             vprof,
@@ -555,8 +648,17 @@ def discover_hot_set(config: BundleConfig = BundleConfig()) -> DiscoveryResult:
             v_cap += ventry.self_seconds
             if total_vault_self > 0.0 and (v_cap / total_vault_self) >= 0.90:
                 break
+        v_share = (v_cap / total_vault_self) if total_vault_self > 0.0 else 0.0
+        rep.log(
+            f'discover: selected {len(selected_vault)}/{len(ranked_vault)} vault functions '
+            f'({v_share:.1%} self-time in {time.perf_counter() - t_v:.1f}s)',
+        )
 
-    captured_share = (captured_self / total_comp_self) if total_comp_self > 0.0 else 0.0
+    profile_seconds = time.perf_counter() - t0
+    rep.log(
+        f'discover: done ({len(selected_comp)} compiler + {len(selected_vault)} vault functions, '
+        f'{captured_share:.1%} compiler self-time in {profile_seconds:.1f}s)',
+    )
     return DiscoveryResult(
         compiler_entries=tuple(selected_comp),
         vault_entries=tuple(selected_vault),
@@ -564,7 +666,7 @@ def discover_hot_set(config: BundleConfig = BundleConfig()) -> DiscoveryResult:
         captured_compiler_self_seconds=captured_self,
         captured_share=captured_share,
         corpus_compiled=compiled_ok,
-        profile_seconds=time.perf_counter() - t0,
+        profile_seconds=profile_seconds,
     )
 
 
@@ -832,6 +934,8 @@ def _run_wave_a_training(
         use_self_accel: bool,
         include_vault_pass: bool,
         vault_samples: ta.Sequence[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]],
+        rep: _Progress | None = None,
+        label: str = '',
 ) -> None:
     """
     Exercise the hot compiler (and vault) across BOTH `FIRST` (`fast=True`) and real profiled `OPTIMIZING` compiles
@@ -842,10 +946,14 @@ def _run_wave_a_training(
 
     strict_heap = config.memory_model == 'strict'
     bdict = builtins.__dict__
+    train_slice = corpus[:min(len(corpus), max(16, min(40, config.corpus_max_functions)))]
+    t_start = time.perf_counter()
+    if rep is not None and label:
+        rep.log(f'{label}: {len(showcase)} showcase + {len(train_slice)} corpus functions...')
 
     # 1. Profile showcase functions via real Tier-1 execution -> real profiled Tier-2 compilation.
     showcase_profiles: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], ProfileStore]] = []
-    for fn, args in showcase:
+    for idx, (fn, args) in enumerate(showcase, 1):
         code = fn.__code__
         dicts = (fn.__globals__, bdict)
         _rt.set_thread_disabled(True)
@@ -877,6 +985,8 @@ def _run_wave_a_training(
             ProfileStore()
         )
         showcase_profiles.append((code, dicts, pstore))
+        if rep is not None and label and rep.due() and idx < len(showcase):
+            rep.log(f'{label}: showcase {idx}/{len(showcase)} ({time.perf_counter() - t_start:.1f}s)')
 
     if use_self_accel:
         _rt.set_thread_self_accel(True, enqueue=False)
@@ -909,7 +1019,6 @@ def _run_wave_a_training(
                     pass
 
             # 3. Compile a diverse corpus slice at BOTH `FIRST` (`fast=True`) and `OPTIMIZING`!
-            train_slice = corpus[:min(len(corpus), max(16, min(40, config.corpus_max_functions)))]
             for idx, (code, dicts) in enumerate(train_slice):
                 if idx < 12:
                     try:
@@ -930,9 +1039,13 @@ def _run_wave_a_training(
                     )
                 except Exception:  # noqa: BLE001, S110
                     pass
+                if rep is not None and label and rep.due() and (idx + 1) < len(train_slice):
+                    rep.log(f'{label}: corpus {idx + 1}/{len(train_slice)} ({time.perf_counter() - t_start:.1f}s)')
 
             # 4. Exercise relocatable compile + materialize on showcase so vault hot functions get Wave A profiles too.
             if include_vault_pass:
+                if rep is not None and label and rep.due():
+                    rep.log(f'{label}: vault replay ({len(vault_samples)} samples)...')
                 _replay_vault_loads(engine, vault_samples, target=target, config=config)
                 for code, dicts, pstore in showcase_profiles:
                     try:
@@ -970,6 +1083,8 @@ def _run_wave_a_training(
             _rt.set_thread_self_accel(False)
         else:
             _rt.set_thread_disabled(False)
+    if rep is not None and label:
+        rep.log(f'{label}: done ({time.perf_counter() - t_start:.1f}s)')
 
 
 def _new_despecializations(
@@ -996,6 +1111,8 @@ def _presettle_deopted_entries(
         workers: int,
         training_profiles: ta.Mapping[str, ProfileStore],
         staged_sites: dict[str, frozenset[int]],
+        rep: _Progress | None = None,
+        label: str = '',
 ) -> int:
     """
     Recompile any bundled hot-set function that recorded deopts during the post-Wave-B settle exercise,
@@ -1022,9 +1139,18 @@ def _presettle_deopted_entries(
             to_fix.append((entry, despec))
 
     if not to_fix:
+        if rep is not None and label:
+            rep.log(f'{label}: 0 deopted functions (settled)')
         return 0
 
-    def _fix_one(item: tuple[HotFuncEntry, frozenset[int]]) -> tuple[HotFuncEntry, CachedArtifact | None]:
+    t_fix = time.perf_counter()
+    if rep is not None and label:
+        rep.log(f'{label}: recompiling {len(to_fix)} deopted functions...')
+
+    def _fix_one(
+            idx: int,
+            item: tuple[HotFuncEntry, frozenset[int]],
+    ) -> tuple[int, HotFuncEntry, CachedArtifact | None]:
         _rt.set_thread_disabled(True)
         entry, despec = item
         code, dicts, _mname = code_by_dig[entry.digest_hex]
@@ -1044,20 +1170,46 @@ def _presettle_deopted_entries(
             despecialize=despec,
             training_profile=training_profiles.get(entry.digest_hex),
         )
-        return entry, art
+        return idx, entry, art
 
     # Separate generations even if fewer than flush_entries were emitted. On reload a new artifact must
     # precede any equivalent old variant with a different serialized subkey.
     store.flush(compact=False)
     fixed = 0
     n_workers = max(1, min(workers, len(to_fix)))
+    results_by_idx: dict[int, tuple[HotFuncEntry, CachedArtifact | None]] = {}
     if n_workers <= 1:
-        results = [_fix_one(it) for it in to_fix]
+        for idx, it in enumerate(to_fix):
+            _, entry, art = _fix_one(idx, it)
+            results_by_idx[idx] = (entry, art)
+            if rep is not None and label and rep.due() and (idx + 1) < len(to_fix):
+                rep.log(f'{label}: recompiled {idx + 1}/{len(to_fix)} ({time.perf_counter() - t_fix:.1f}s)')
     else:
-        with cf.ThreadPoolExecutor(max_workers=n_workers) as pool:
-            results = list(pool.map(_fix_one, to_fix))
+        prog = rep if rep is not None else _Progress(None)
+        done_n = 0
 
-    for entry, art in results:
+        def _on_fix_done(fut: cf.Future[tuple[int, HotFuncEntry, CachedArtifact | None]]) -> None:
+            nonlocal done_n
+            idx, entry, art = fut.result()
+            results_by_idx[idx] = (entry, art)
+            done_n += 1
+            if label and prog.due() and done_n < len(to_fix):
+                prog.log(f'{label}: recompiled {done_n}/{len(to_fix)} ({time.perf_counter() - t_fix:.1f}s)')
+
+        def _on_fix_wait(remaining: int) -> None:
+            if label:
+                active = min(n_workers, remaining)
+                prog.log(
+                    f'{label}: recompiled {done_n}/{len(to_fix)} '
+                    f'({active} active, {time.perf_counter() - t_fix:.1f}s)',
+                )
+
+        with cf.ThreadPoolExecutor(max_workers=n_workers) as pool:
+            futs = [pool.submit(_fix_one, idx, it) for idx, it in enumerate(to_fix)]
+            _drain_futures(futs, prog, on_done=_on_fix_done, on_wait=_on_fix_wait)
+
+    for idx in range(len(to_fix)):
+        entry, art = results_by_idx[idx]
         if art is None:
             continue
         code, dicts, _mname = code_by_dig[entry.digest_hex]
@@ -1067,6 +1219,8 @@ def _presettle_deopted_entries(
             fixed += 1
     if entry_mode == 'vectorcall' and _rt.pending_swaps() > 0:
         runtime.flush_swaps()
+    if rep is not None and label:
+        rep.log(f'{label}: recompiled {fixed}/{len(to_fix)} deopted functions ({time.perf_counter() - t_fix:.1f}s)')
     return fixed
 
 
@@ -1086,6 +1240,7 @@ def _compile_missing_hot_entries(
         attach_loaded: bool = False,
         workers: int = 1,
         failures: dict[str, tuple[str, str]] | None = None,
+        rep: _Progress | None = None,
 ) -> int:
     """
     Explicitly compile discovered hot-set functions at `target`, reusing live tier-1 `ProfileStore`s when available.
@@ -1100,15 +1255,21 @@ def _compile_missing_hot_entries(
     native_caps = get_native_target().effective_cpu_caps
     can_attach = attach_loaded and caps_compatible(target.effective_cpu_caps, native_caps)
     n_workers = max(1, workers)
+    prog = rep if rep is not None else _Progress(None)
 
     todo = [e for e in entries if e.digest_hex not in existing_keys and e.digest_hex in code_by_dig]
     batch_small = sorted((e for e in todo if e.bytecode_bytes <= 2048), key=lambda e: -e.self_seconds)
     batch_large = sorted((e for e in todo if e.bytecode_bytes > 2048), key=lambda e: -e.self_seconds)
 
-    def _run_batch(batch: list[HotFuncEntry], *, do_attach: bool) -> None:
+    def _run_batch(batch: list[HotFuncEntry], *, do_attach: bool, batch_label: str) -> None:
         if not batch:
             return
         verify_mat = (not do_attach) and caps_compatible(target.effective_cpu_caps, native_caps)
+        t_batch = time.perf_counter()
+        done_n = 0
+        ok_n = 0
+        fail_n = 0
+        prog.log(f'mode={entry_mode}: wave B {batch_label}: compiling {len(batch)} functions...')
 
         def _commit(
                 entry: HotFuncEntry,
@@ -1117,32 +1278,46 @@ def _compile_missing_hot_entries(
                 detail: str | None,
         ) -> None:
             nonlocal compiled
+            nonlocal done_n
+            nonlocal ok_n
+            nonlocal fail_n
+            done_n += 1
             if art is None:
+                fail_n += 1
                 if failures is not None:
                     failures[entry.digest_hex] = (
                         bucket or 'CompileError',
                         detail or 'compile_relocatable failed',
                     )
-                return
-            code, dicts, _mname = code_by_dig[entry.digest_hex]
-            store.save_artifact(art)
-            if do_attach:
-                before_lfr = dict(engine.stats.load_failure_reasons)
-                if not engine.try_load_code(code, dicts, runtime=runtime, is_preload=True):
+            else:
+                code, dicts, _mname = code_by_dig[entry.digest_hex]
+                store.save_artifact(art)
+                attached = True
+                if do_attach:
+                    before_lfr = dict(engine.stats.load_failure_reasons)
+                    if not engine.try_load_code(code, dicts, runtime=runtime, is_preload=True):
+                        attached = False
+                        fail_n += 1
+                        if failures is not None:
+                            added = [
+                                r for r, cnt in engine.stats.load_failure_reasons.items()
+                                if cnt > before_lfr.get(r, 0)
+                            ]
+                            reason = added[0] if added else 'preload_attach_failed'
+                            failures[entry.digest_hex] = (f'AttachError:{reason}', f'try_load_code failed: {reason}')
+                    elif entry_mode == 'vectorcall' and runtime is not None and _rt.pending_swaps() > 0:
+                        runtime.flush_swaps()
+                if attached:
                     if failures is not None:
-                        added = [
-                            r for r, cnt in engine.stats.load_failure_reasons.items()
-                            if cnt > before_lfr.get(r, 0)
-                        ]
-                        reason = added[0] if added else 'preload_attach_failed'
-                        failures[entry.digest_hex] = (f'AttachError:{reason}', f'try_load_code failed: {reason}')
-                    return
-                if entry_mode == 'vectorcall' and runtime is not None and _rt.pending_swaps() > 0:
-                    runtime.flush_swaps()
-            if failures is not None:
-                failures.pop(entry.digest_hex, None)
-            existing_keys.add(entry.digest_hex)
-            compiled += 1
+                        failures.pop(entry.digest_hex, None)
+                    existing_keys.add(entry.digest_hex)
+                    compiled += 1
+                    ok_n += 1
+            if prog.due() and done_n < len(batch):
+                prog.log(
+                    f'mode={entry_mode}: wave B {batch_label}: {done_n}/{len(batch)} '
+                    f'({ok_n} ok, {fail_n} failed, {time.perf_counter() - t_batch:.1f}s)',
+                )
 
         if n_workers <= 1 or len(batch) <= 1:
             with reuse_ins_memos():
@@ -1163,6 +1338,10 @@ def _compile_missing_hot_entries(
                         verify_materialize=verify_mat,
                     )
                     _commit(entry, art, bucket, detail)
+            prog.log(
+                f'mode={entry_mode}: wave B {batch_label} done: '
+                f'{ok_n}/{len(batch)} ok, {fail_n} failed ({time.perf_counter() - t_batch:.1f}s)',
+            )
             return
 
         worker_memos: dict[int, dict[ta.Hashable, dict[ta.Hashable, bytes]]] = {}
@@ -1192,12 +1371,23 @@ def _compile_missing_hot_entries(
                 )
             return entry, art, bucket, detail
 
+        def _on_done(fut: cf.Future[tuple[HotFuncEntry, CachedArtifact | None, str | None, str | None]]) -> None:
+            entry, art, bucket, detail = fut.result()
+            _commit(entry, art, bucket, detail)
+
+        pool_workers = min(n_workers, len(batch))
+
+        def _on_wait(remaining: int) -> None:
+            active = min(pool_workers, remaining)
+            prog.log(
+                f'mode={entry_mode}: wave B {batch_label}: {done_n}/{len(batch)} '
+                f'({ok_n} ok, {fail_n} failed, {active} active, {time.perf_counter() - t_batch:.1f}s)',
+            )
+
         try:
-            with cf.ThreadPoolExecutor(max_workers=min(n_workers, len(batch))) as pool:
+            with cf.ThreadPoolExecutor(max_workers=pool_workers) as pool:
                 futs = [pool.submit(_worker_task, entry) for entry in batch]
-                for fut in cf.as_completed(futs):
-                    entry, art, bucket, detail = fut.result()
-                    _commit(entry, art, bucket, detail)
+                _drain_futures(futs, prog, on_done=_on_done, on_wait=_on_wait)
         finally:
             for tmemos in worker_memos.values():
                 for m in tmemos.values():
@@ -1205,10 +1395,19 @@ def _compile_missing_hot_entries(
                 tmemos.clear()
             worker_memos.clear()
 
-    # Batch 1: smaller inner loops first -> attach so Batch 2 compiles at self-accelerated native speed!
-    _run_batch(batch_small, do_attach=can_attach)
-    # Batch 2: larger pass drivers in parallel across free-threaded workers.
-    _run_batch(batch_large, do_attach=can_attach)
+        prog.log(
+            f'mode={entry_mode}: wave B {batch_label} done: '
+            f'{ok_n}/{len(batch)} ok, {fail_n} failed ({time.perf_counter() - t_batch:.1f}s)',
+        )
+
+    batches = [
+        (b, desc)
+        for b, desc in ((batch_small, 'small <=2KB'), (batch_large, 'large >2KB'))
+        if b
+    ]
+    for b_idx, (batch, desc) in enumerate(batches, 1):
+        # Batch 1: smaller inner loops first -> attach so Batch 2 compiles at self-accelerated native speed!
+        _run_batch(batch, do_attach=can_attach, batch_label=f'batch {b_idx}/{len(batches)} ({desc})')
     return compiled
 
 
@@ -1222,14 +1421,20 @@ def _train_one_mode(
         target: Target,
         epoch: str,
         stage_dir: str,
+        rep: _Progress | None = None,
 ) -> dict[str, tuple[str, str]]:
     from ... import api  # noqa: PLC0415
     from ... import runtime as prt  # noqa: PLC0415
 
+    prog = rep if rep is not None else _Progress(None)
+    t_mode = time.perf_counter()
     hookless = entry_mode == 'vectorcall'
     train_pkgs = list(config.compiler_packages)
     if config.include_vault and 'hir.vault' not in train_pkgs:
         train_pkgs.append('hir.vault')
+
+    build_workers = _effective_build_workers(config.workers)
+    prog.log(f'mode={entry_mode}: installing session & building entry stubs (workers={build_workers})...')
 
     # Keep thresholds at 10**9 so ONLY our exact discovered hot set is compiled (zero wasted cold compiles).
     api.install(
@@ -1270,20 +1475,28 @@ def _train_one_mode(
             ensure_cached_entry_stubs(eng.router, target=target, read_only=False, disable_hook=True)
 
         all_hot = (*discovery.vault_entries, *discovery.compiler_entries)
-        build_workers = _effective_build_workers(config.workers)
 
         # Wave A: compile ONLY the discovered hot set to fast tier-1 profiling code, then run a slice of the
         # training corpus so every hot function collects real production receiver/operand/callee profiles.
         _rt.set_thread_disabled(True)
         try:
             wave_a_pairs = [code_by_dig[e.digest_hex] for e in all_hot if e.digest_hex in code_by_dig]
+            t_t1 = time.perf_counter()
+            prog.log(f'mode={entry_mode}: wave A tier-1 compiling {len(wave_a_pairs)} hot functions...')
             if build_workers <= 1 or len(wave_a_pairs) <= 1:
-                for code, dicts, _mname in wave_a_pairs:
+                for idx, (code, dicts, _mname) in enumerate(wave_a_pairs, 1):
                     try:
                         eng.compile_one(prt._RUNTIME, code, dicts)  # noqa: SLF001
                     except Exception:  # noqa: BLE001, S110
                         pass
+                    if prog.due() and idx < len(wave_a_pairs):
+                        prog.log(
+                            f'mode={entry_mode}: wave A tier-1 {idx}/{len(wave_a_pairs)} '
+                            f'({time.perf_counter() - t_t1:.1f}s)',
+                        )
             else:
+                t1_done = 0
+
                 def _tier1_task(
                         pair: tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], str],
                 ) -> None:
@@ -1294,8 +1507,33 @@ def _train_one_mode(
                     except Exception:  # noqa: BLE001, S110
                         pass
 
-                with cf.ThreadPoolExecutor(max_workers=min(build_workers, len(wave_a_pairs))) as pool:
-                    list(pool.map(_tier1_task, wave_a_pairs))
+                def _on_t1_done(fut: cf.Future[None]) -> None:
+                    nonlocal t1_done
+                    fut.result()
+                    t1_done += 1
+                    if prog.due() and t1_done < len(wave_a_pairs):
+                        prog.log(
+                            f'mode={entry_mode}: wave A tier-1 {t1_done}/{len(wave_a_pairs)} '
+                            f'({time.perf_counter() - t_t1:.1f}s)',
+                        )
+
+                pool_workers = min(build_workers, len(wave_a_pairs))
+
+                def _on_t1_wait(remaining: int) -> None:
+                    active = min(pool_workers, remaining)
+                    prog.log(
+                        f'mode={entry_mode}: wave A tier-1 {t1_done}/{len(wave_a_pairs)} '
+                        f'({active} active, {time.perf_counter() - t_t1:.1f}s)',
+                    )
+
+                with cf.ThreadPoolExecutor(max_workers=pool_workers) as pool:
+                    futs = [pool.submit(_tier1_task, pair) for pair in wave_a_pairs]
+                    _drain_futures(futs, prog, on_done=_on_t1_done, on_wait=_on_t1_wait)
+
+            prog.log(
+                f'mode={entry_mode}: wave A tier-1 done '
+                f'({len(wave_a_pairs)}/{len(wave_a_pairs)} in {time.perf_counter() - t_t1:.1f}s)',
+            )
 
             if hookless and _rt.pending_swaps() > 0:
                 prt._RUNTIME.flush_swaps()  # noqa: SLF001
@@ -1318,6 +1556,8 @@ def _train_one_mode(
             use_self_accel=True,
             include_vault_pass=config.include_vault,
             vault_samples=vault_samples,
+            rep=prog,
+            label=f'mode={entry_mode}: wave A training',
         )
 
         # Wave B: compile the hot set to relocatable tier-2 optimizing artifacts at portable baseline `cpu_caps`
@@ -1348,6 +1588,7 @@ def _train_one_mode(
             attach_loaded=True,
             workers=build_workers,
             failures=mode_failures,
+            rep=prog,
         )
 
         # An early guard can hide a later exit. Re-exercise the replacements once. Take up to twelve
@@ -1355,7 +1596,7 @@ def _train_one_mode(
         staged_sites: dict[str, frozenset[int]] = {k: frozenset() for k in existing_keys}
         count = min(len(corpus), 12)
         sample = [corpus[(i + 1) * len(corpus) // count - 1] for i in range(count)]
-        for _ in range(2):
+        for pass_idx in range(1, 3):
             _run_wave_a_training(
                 corpus=sample,
                 showcase=showcase,
@@ -1367,6 +1608,8 @@ def _train_one_mode(
                 use_self_accel=True,
                 include_vault_pass=config.include_vault,
                 vault_samples=vault_samples,
+                rep=prog,
+                label=f'mode={entry_mode}: pre-settle {pass_idx}/2 replay',
             )
             _presettle_deopted_entries(
                 all_hot,
@@ -1381,6 +1624,8 @@ def _train_one_mode(
                 workers=build_workers,
                 training_profiles=training_profiles,
                 staged_sites=staged_sites,
+                rep=prog,
+                label=f'mode={entry_mode}: pre-settle {pass_idx}/2',
             )
 
         # Also ensure entry stubs were saved at `target.effective_cpu_caps` (even if `_STUBS` was pre-populated).
@@ -1397,6 +1642,10 @@ def _train_one_mode(
                 eng.router.save_entry_stubs(lay.code_extra_index, raw_st, cpu_caps=target.effective_cpu_caps)
 
         eng.flush(compact=False)
+        prog.log(
+            f'mode={entry_mode}: done ({len(existing_keys)} compiled, {len(mode_failures)} failed '
+            f'in {time.perf_counter() - t_mode:.1f}s)',
+        )
         return mode_failures
     finally:
         api.shutdown()
@@ -1565,6 +1814,7 @@ def build_bundle(
         *,
         config: BundleConfig = BundleConfig(),
         discovery: DiscoveryResult | None = None,
+        progress: ProgressCallback | None = None,
 ) -> BundleResult:
     """
     Discover the Pareto compiler hot set (unless `discovery` is passed), compile it at portable baseline CPU
@@ -1575,6 +1825,7 @@ def build_bundle(
     if _rt.is_installed():
         raise RuntimeError('build_bundle() must be called while paal is uninstalled')
 
+    rep = _Progress(progress)
     t0 = time.perf_counter()
     native = get_native_target()
     target_caps = (
@@ -1592,8 +1843,18 @@ def build_bundle(
     eff_revision = config.revision if config.revision is not None else _paal_revision
     epoch = config.epoch if config.epoch is not None else compute_epoch(mode='fast', revision=eff_revision)
     dest_dir = os.path.abspath(out_dir) if out_dir is not None else bundled_vault_dir()
+    caps_name = format_cpu_caps(target.arch, target_caps)
+    workers = _effective_build_workers(config.workers)
+    rep.log(
+        f'bundle: target={target.platform}/{target.arch} caps={caps_name} epoch={epoch} '
+        f'modes={",".join(config.entry_modes)} workers={workers}',
+    )
 
-    disc = discovery if discovery is not None else discover_hot_set(config)
+    disc = discovery if discovery is not None else discover_hot_set(config, progress=progress)
+    rep.log(
+        f'bundle: resolving hot-set code objects '
+        f'({len(disc.compiler_entries)} compiler + {len(disc.vault_entries)} vault)...',
+    )
     corpus = _collect_corpus_codes(
         config.corpus_modules,
         max_functions=config.corpus_max_functions,
@@ -1624,10 +1885,13 @@ def build_bundle(
                 target=target,
                 epoch=epoch,
                 stage_dir=sdir,
+                rep=rep,
             )
             for dig_hex, pair in mode_failures.items():
                 build_failures.setdefault(dig_hex, pair)
 
+        t_pack = time.perf_counter()
+        rep.log(f'bundle: filtering & writing L1 pack to {dest_dir}...')
         pack_path, n_arts, n_estubs, n_llstubs, total_text_bytes, bundled = _emit_bundled_l1_pack(
             stage_dirs,
             dest_dir,
@@ -1643,7 +1907,10 @@ def build_bundle(
     bundled_share = bundled_seconds / total_seconds if total_seconds else 0.0
     pack_bytes = os.path.getsize(pack_path)
     elapsed = time.perf_counter() - t0
-    caps_name = format_cpu_caps(target.arch, target_caps)
+    rep.log(
+        f'bundle: wrote L1 pack ({n_arts} artifacts + {n_estubs} entry_stubs + {n_llstubs} ll_stubs, '
+        f'{pack_bytes / (1024 * 1024):.2f} MiB zstd in {time.perf_counter() - t_pack:.1f}s)',
+    )
 
     manifest_path: str | None = None
     if config.write_manifest:
@@ -1755,6 +2022,7 @@ def inject_bundle_into_wheel(
         bundle_dir: str,
         *,
         version: int = CACHE_FORMAT_VERSION,
+        progress: ProgressCallback | None = None,
 ) -> dict[str, ta.Any]:
     """
     Insert bundled `.pvpack` (and `bundle-manifest.json`) files from `bundle_dir` into an existing `.whl` under
@@ -1762,6 +2030,7 @@ def inject_bundle_into_wheel(
     or any other existing archive member.
     """
 
+    rep = _Progress(progress)
     abs_whl = os.path.abspath(wheel_path)
     abs_bdir = os.path.abspath(bundle_dir)
     if not os.path.isfile(abs_whl):
@@ -1785,6 +2054,11 @@ def inject_bundle_into_wheel(
 
     if not to_add:
         raise ValueError(f'no bundled {PACK_EXT} files found in {src_dir}')
+
+    total_add_bytes = sum(len(v) for v in to_add.values())
+    rep.log(
+        f'wheel: injecting {len(to_add)} files ({total_add_bytes / (1024 * 1024):.2f} MiB) into {abs_whl}...',
+    )
 
     fd, tmp_whl = tempfile.mkstemp(prefix='.tmp-bundle-', suffix='.whl', dir=os.path.dirname(abs_whl))
     os.close(fd)

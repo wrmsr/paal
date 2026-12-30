@@ -820,7 +820,10 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
         workers=2,
     )
 
-    disc = discover_hot_set(cfg)
+    disc_logs: list[str] = []
+    disc = discover_hot_set(cfg, progress=disc_logs.append)
+    assert any(m.startswith('discover: warming') for m in disc_logs), disc_logs
+    assert any(m.startswith('discover: done') for m in disc_logs), disc_logs
     assert disc.corpus_compiled >= 5
     assert len(disc.compiler_entries) >= 5
     assert disc.captured_share > 0.0
@@ -829,7 +832,14 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
     assert len(disc.vault_entries) >= 1
 
     bundle_out = tmp_path / 'bundled' / str(CACHE_FORMAT_VERSION)
-    res = build_bundle(str(bundle_out), config=cfg, discovery=disc)
+    build_logs: list[str] = []
+    res = build_bundle(str(bundle_out), config=cfg, discovery=disc, progress=build_logs.append)
+    assert any(m.startswith('bundle: target=') for m in build_logs), build_logs
+    assert any('wave A tier-1 done' in m for m in build_logs), build_logs
+    assert any('wave A training: done' in m for m in build_logs), build_logs
+    assert any('wave B ' in m and 'done:' in m for m in build_logs), build_logs
+    assert any('pre-settle 1/2' in m for m in build_logs), build_logs
+    assert any(m.startswith('bundle: wrote ') for m in build_logs), build_logs
 
     native = get_native_target()
     assert os.path.isfile(res.pack_path)
@@ -948,7 +958,9 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
             'paal-0.0.2.dist-info/RECORD,,\n',
         )
 
-    inj = inject_bundle_into_wheel(str(fake_whl), str(tmp_path / 'bundled'))
+    whl_logs: list[str] = []
+    inj = inject_bundle_into_wheel(str(fake_whl), str(tmp_path / 'bundled'), progress=whl_logs.append)
+    assert any(m.startswith('wheel: injecting ') for m in whl_logs), whl_logs
     assert len(inj['added_files']) == 2
     with zipfile.ZipFile(fake_whl, 'r') as zf:
         # Untouched `_rt.so` is byte-identical!
@@ -985,6 +997,34 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
     assert p_cli2.returncode == 0, p_cli2.stderr
     cli_reps = json.loads(p_cli2.stdout)
     assert len(cli_reps) == 1 and cli_reps[0]['bundled_packs'] == 1
+
+
+def test_bundle_cli_progress_and_quiet_flags() -> None:
+    base_cmd = [
+        sys.executable,
+        '-m',
+        'paal.hir.vault',
+        '--json',
+        'bundle',
+        '--discover-only',
+        '--corpus-max-functions',
+        '2',
+        '--max-functions',
+        '2',
+        '--no-vault',
+    ]
+    p_prog = subprocess.run(base_cmd, capture_output=True, text=True, check=False)
+    assert p_prog.returncode == 0, p_prog.stderr
+    payload = json.loads(p_prog.stdout)
+    assert payload['corpus_compiled'] >= 1
+    assert '[vault-bundle ' in p_prog.stderr
+    assert 'discover: done' in p_prog.stderr
+
+    p_quiet = subprocess.run([*base_cmd, '--quiet'], capture_output=True, text=True, check=False)
+    assert p_quiet.returncode == 0, p_quiet.stderr
+    payload_q = json.loads(p_quiet.stdout)
+    assert payload_q['corpus_compiled'] >= 1
+    assert '[vault-bundle ' not in p_quiet.stderr
 
 
 def test_pyc_compiled_artifact_loads_cleanly_under_no_bytecode(tmp_path: pathlib.Path) -> None:
