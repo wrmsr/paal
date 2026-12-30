@@ -510,14 +510,19 @@ class ExprLowerer:
                 raw = self._s.cur_fn_name.encode('utf-8')
                 sym_name = self._s.intern_string(raw)
                 return LValue(SymAddr(sym_name, extern=False), ArrayType(self._s.layout.char_type(), len(raw) + 1))
+
             sym = self._s.scopes.lookup_symbol(node.name)
+
             if sym is None:
                 raise TypeCheckError(f'undeclared identifier: {node.name!r}', location=node.span.to_location())
+
             if sym.kind is SymKind.LOCAL and sym.addr_reg is not None:
                 return LValue(sym.addr_reg, sym.ty)
+
             if sym.kind in (SymKind.GLOBAL, SymKind.STATIC_LOCAL, SymKind.FUNC):
                 is_ext = sym.is_extern and sym.ir_name not in self._s.defined_symbols
                 return LValue(SymAddr(sym.ir_name, extern=is_ext, thread_local=sym.is_thread_local), sym.ty)
+
             raise LowerError(f'identifier {node.name!r} is not an lvalue', location=node.span.to_location())
 
         if isinstance(node, UnaryExpr) and node.op == '*':
@@ -532,12 +537,15 @@ class ExprLowerer:
             right = self.lower_expr(node.index)
             lt = decay_type(left.ty)
             rt = decay_type(right.ty)
+
             if isinstance(lt, PtrType):
                 elem_addr = self._s.emit_ptr_index(left.val, lt, right)
                 return LValue(elem_addr, lt.pointee)
+
             if isinstance(rt, PtrType):
                 elem_addr = self._s.emit_ptr_index(right.val, rt, left)
                 return LValue(elem_addr, rt.pointee)
+
             raise TypeCheckError('array subscript requires pointer and integer', location=node.span.to_location())
 
         if isinstance(node, MemberExpr):
@@ -548,17 +556,20 @@ class ExprLowerer:
                     raise TypeCheckError('-> requires pointer to struct or union', location=node.span.to_location())
                 base_addr = base_tv.val
                 rec_ty = bty.pointee
+
             else:
                 is_lv_base = (
                     isinstance(node.base, (IdentExpr, IndexExpr, MemberExpr, CompoundLitExpr, GenericExpr)) or
                     (isinstance(node.base, UnaryExpr) and node.base.op == '*')
                 )
+
                 if is_lv_base:
                     base_lv = self.lower_lvalue(node.base)
                     if not isinstance(base_lv.ty, RecordRefType):
                         raise TypeCheckError('. requires struct or union lvalue', location=node.span.to_location())
                     base_addr = base_lv.addr
                     rec_ty = base_lv.ty
+
                 else:
                     base_tv = self.lower_expr(node.base)
                     if not isinstance(base_tv.ty, RecordRefType):
@@ -573,6 +584,7 @@ class ExprLowerer:
                     f'no member named {node.member!r} in record {rec_ty.tag or "<anon>"}',
                     location=node.span.to_location(),
                 )
+
             return LValue(
                 self._s.ptr_add_const(base_addr, fl.offset),
                 fl.ty,
@@ -595,8 +607,10 @@ class ExprLowerer:
     def load_lvalue(self, lv: LValue) -> TypedVal:
         if isinstance(lv.ty, ArrayType):
             return TypedVal(lv.addr, PtrType(lv.ty.elem))
+
         if isinstance(lv.ty, FuncType):
             return TypedVal(lv.addr, PtrType(lv.ty))
+
         if isinstance(lv.ty, RecordRefType):
             return TypedVal(lv.addr, lv.ty)
 
@@ -713,6 +727,7 @@ class ExprLowerer:
         if op in ('++', '--', 'post++', 'post--'):
             lv = self.lower_lvalue(node.operand)
             delta = 1 if op in ('++', 'post++') else -1
+
             if is_atomic_type(lv.ty) and not isinstance(lv.ty, FloatType):
                 fb = self._s.cur_fb()
                 clean_ty = strip_atomic(lv.ty)
@@ -728,6 +743,7 @@ class ExprLowerer:
                 new_r = fb.fresh_reg(ir_ty)
                 fb.emit(BinOp(new_r, BinOpKind.ADD if delta > 0 else BinOpKind.SUB, old_r, IntConst(step, ir_ty)))
                 return TypedVal(new_r, clean_ty)
+
             old = self.load_lvalue(lv)
             new_val = self._emit_inc_dec(old, delta)
             self.store_lvalue(lv, new_val)
