@@ -347,6 +347,85 @@ def test_dict_subclass_upgrade_from_plain_dict_and_special_subclasses() -> None:
         assert in_mut(m, 'z') is True
 
 
+def test_dict_subclass_mod4096_collision_stays_frameless() -> None:
+    """
+    A `dict` subclass whose `tp_version_tag` collides with `dict`'s tag mod 4096 (common in long-lived workers
+    where heap tags wrap past multiples of 4096) must still plan `GuardVersionSet` cleanly via linear probing,
+    keep `_BaseContext.__getitem__` frameless with 0 deopts on the colliding subclass, and round-trip in Vault.
+    """
+
+    from ... import _rt  # noqa: PLC0415
+
+    dict_ver = _rt.type_version(dict)
+    assert dict_ver > 0
+    colliding_cls: type[dict[ta.Any, ta.Any]] | None = None
+    for _ in range(4097):
+        dummy = type('_VTagBump', (), {})
+        if (_rt.type_version(dummy) + 1) & 4095 == (dict_ver & 4095):
+            colliding_cls = type('_CollidingDict', (dict,), {})
+            if (_rt.type_version(colliding_cls) & 4095) == (dict_ver & 4095):
+                break
+            colliding_cls = None
+    assert colliding_cls is not None
+    assert (_rt.type_version(colliding_cls) & 4095) == (dict_ver & 4095)
+
+    class _CustomGetDict(dict):
+        def __getitem__(self, key):
+            return super().__getitem__(key) * 100
+
+    c = _BaseContext([{'a': 1, 'b': 2}, _ContextDict(None, {'b': 20, 'c': 30})])
+    reports: dict[str, ta.Any] = {}
+    with hir_session(threshold=2, fresh=True, on_compile=lambda code, r: reports.__setitem__(code.co_qualname, r)):
+        for _ in range(250):
+            assert c['a'] == 1 and c['b'] == 20 and c['c'] == 30
+        wait_jit_idle()
+        for _ in range(250):
+            assert c['a'] == 1 and c['b'] == 20 and c['c'] == 30
+        wait_jit_idle()
+
+        r_gi = reports['_BaseContext.__getitem__']
+        assert r_gi.tier == 'optimizing' and r_gi.frameless
+        assert 'GuardVersionSet dict. dict_contains' in r_gi.graph_text
+        assert 'GuardVersionSet dict. dict_getitem' in r_gi.graph_text
+        assert 'Leaf' not in r_gi.graph_text and 'Generic' not in r_gi.graph_text
+
+        # Colliding subclass itself resolves via cold linear probe with zero deopts!
+        c_col = _BaseContext([{'a': 1}, colliding_cls({'z': 99})])
+        d0 = get_code_state(_BaseContext.__getitem__)['deopts']
+        for _ in range(50):
+            assert c_col['a'] == 1 and c_col['z'] == 99
+        assert get_code_state(_BaseContext.__getitem__)['deopts'] == d0
+
+        # Non-plain dict subclass still leaves cleanly and invokes override.
+        assert _BaseContext([_CustomGetDict({'k': 7})])['k'] == 700
+
+        # Vault relocation + reload + cross-arch codegen all succeed with colliding subclass live.
+        prof = record(_BaseContext.__getitem__, [(c, 'a'), (c, 'b'), (c_col, 'z')], calls=3)
+        bdict = builtins.__dict__
+        made = Inputs(
+            tier=OPTIMIZING,
+            profile=prof,
+            dicts=(_BaseContext.__getitem__.__globals__, bdict),
+            site_plans=plan_sites(
+                _BaseContext.__getitem__.__code__,
+                prof,
+                global_dicts=(id(_BaseContext.__getitem__.__globals__), id(bdict)),
+            ),
+        )
+        art = compile_relocatable(_BaseContext.__getitem__.__code__, made)
+        assert art is not None and art.subtype_tables
+        mat = materialize_artifact(
+            art,
+            _BaseContext.__getitem__.__code__,
+            own_globals=_BaseContext.__getitem__.__globals__,
+            own_builtins=bdict,
+        )
+        assert mat is not None
+        for arch in ('amd64', 'arm64'):
+            gen = generate(_BaseContext.__getitem__.__code__, made, target=Target(arch, 'linux'))
+            assert len(gen.machine) > 0
+
+
 ##
 # Track 3A: Direct/frameless protocol-entry dispatch
 

@@ -475,10 +475,11 @@ class GuardType(Op):
 @dc.class_options(no_gc=True)
 class GuardVersionSet(Op):
     """
-    O(1) base-class subtype guard for polymorphic/megamorphic attribute access: verifies `ob_type->tp_version_tag`
-    is non-zero and matches `table[ver & mask]` in a collision-free `uint32_t` table backed by `SiteWords`, proving
-    `args[0]` belongs to a verified subclass of `base` sharing the exact `(kind, offset, member_kind, method_func)`
-    for `attr`. Else leave through `state`.
+    O(1) base-class subtype guard for polymorphic/megamorphic attribute/dict access: verifies `ob_type->tp_version_tag`
+    is non-zero and present in an open-addressed `uint32_t` table backed by `SiteWords` (single-probe
+    `table[ver & mask]` fast path with cold linear-probe collision fallback), proving `args[0]` belongs to a verified
+    subclass of `base` sharing the exact `(kind, offset, member_kind, method_func)` for `attr`. Else leave through
+    `state`.
     """
 
     base: type

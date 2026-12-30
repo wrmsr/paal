@@ -338,7 +338,7 @@ def _alloc_runtime_parts(
         if vers and not versions_fit_mask(vers, st.mask) and not gc_collected:
             # `@dataclass(slots=True)` replaces the original class with a slotted copy, leaving the unreferenced
             # pre-decorator class in `base.__subclasses__()` (kept alive by its own class->dict cycle) until GC runs.
-            # Reap dead subclasses once before rejecting a mask collision.
+            # Reap dead subclasses once before rejecting a full version table.
             gc.collect()
             gc_collected = True
             vers = _collect_vers()

@@ -1,16 +1,18 @@
 """
-Base-class subtype attribute planning and collision-free `tp_version_tag` table building for `GuardVersionSet`.
+Base-class subtype attribute planning and open-addressed `tp_version_tag` table building for `GuardVersionSet`.
 
-When a polymorphic or megamorphic `LOAD_ATTR` / `STORE_ATTR` site sees instances of subclasses sharing a common base
-class (`Op`, `Value`, `MirInst`, AST nodes, etc.) that inherit the exact same C-layout `__slots__` member, primitive
-`PyMemberDef`, or unshadowable method, `GuardVersionSet` verifies `tp_version_tag` in O(1) via a small direct-mapped
-`uint32_t` table backed by `SiteWords` (zero C++ helpers, 100% free-threaded safe, 100% Vault-relocatable).
+When a polymorphic or megamorphic `LOAD_ATTR` / `STORE_ATTR` / `dict` subtype site sees instances of subclasses
+sharing a common base class (`Op`, `Value`, `MirInst`, AST nodes, `dict`, etc.) with identical C-layout `__slots__`,
+primitive `PyMemberDef`, unshadowable method, or plain `dict` lookup semantics, `GuardVersionSet` verifies
+`tp_version_tag` in O(1) via a small open-addressed `uint32_t` table backed by `SiteWords` (single-probe fast path,
+cold linear-probe collision fallback, zero C++ helpers, 100% free-threaded safe, 100% Vault-relocatable).
 """
 import ctypes as ct
 import types
 import typing as ta
 
 from ... import _rt
+from ...utils import check
 from .plans import plan_field
 from .plans import plan_member
 from .plans import plan_member_store
@@ -179,29 +181,38 @@ def collect_subtype_versions(
 
 def pick_version_mask(versions: tuple[int, ...], *, min_mask: int = 0) -> int | None:
     """
-    Pick the smallest power-of-2 table size `sz` (`sz - 1 >= min_mask`, with >=2x headroom for Vault reload)
-    in which every `v in versions` hashes to a distinct `v & (sz - 1)` slot. Returns `sz - 1` or None.
+    Pick a power-of-2 table size `sz` in `_TABLE_SIZES` (`sz - 1 >= min_mask`, load factor <= 50% with `sz >= n * 2`)
+    for `GuardVersionSet`. Prefers the smallest `sz` with zero `v & (sz - 1)` collisions; if unavoidable mod-`sz`
+    collisions exist across all sizes, picks the smallest `sz` minimizing collisions (resolved via cold linear
+    probing). Returns `sz - 1` or None.
     """
 
     n = len(versions)
     if n < 2:
         return None
+    if any(v <= 0 or v > 0xFFFFFFFF for v in versions) or len(set(versions)) != n:
+        return None
     min_sz = max(64, min_mask + 1, n * 2)
+    best_mask: int | None = None
+    best_collisions = n + 1
     for sz in _TABLE_SIZES:
         if sz < min_sz:
             continue
         mask = sz - 1
-        if len({v & mask for v in versions}) == n:
+        collisions = n - len({v & mask for v in versions})
+        if collisions == 0:
             return mask
+        if collisions < best_collisions:
+            best_collisions = collisions
+            best_mask = mask
 
-    return None
+    return best_mask
 
 
 def relocatable_version_mask(versions: tuple[int, ...], mask: int) -> int:
-    # The caller already has a collision-free mask. Keep all its bits, and reserve more low bits for
-    # the different version tags a fresh process will assign. The largest table is still 16 KiB.
-    # Even small sets can mix tags assigned far apart during import. A gap of 3,328
-    # aliases under all of the first three masks. Reserve at least nine index bits.
+    # Reserve extra low bits so fresh `tp_version_tag`s in a reloading process stay predominantly single-probe
+    # hits on the fast path, and have plenty of capacity if more subclasses are imported. The largest table is
+    # still 16 KiB. Even small sets can mix tags assigned far apart during import; reserve at least nine index bits.
     need = min(max(512, 16 * len(versions)), _TABLE_SIZES[-1])
     if need <= mask + 1:
         return mask
@@ -209,28 +220,43 @@ def relocatable_version_mask(versions: tuple[int, ...], mask: int) -> int:
 
 
 def versions_fit_mask(versions: tuple[int, ...], mask: int) -> bool:
-    """Whether `versions` (at least 1 non-zero entry) fit in `mask + 1` slots (`mask >= 1`) with zero collisions."""
+    """
+    Whether `versions` (at least 1 distinct positive 32-bit entry) fit in an open-addressed table of `mask + 1`
+    slots (`mask >= 3`, power-of-2 minus 1) with at least one empty `0` slot in `1..mask` (guaranteeing probe
+    termination and sentinel-1 isolation at slot 0).
+    """
 
-    if not versions or mask < 1 or ((mask + 1) & mask) != 0:
+    if not versions or mask < 3 or ((mask + 1) & mask) != 0:
         return False
-    if any(v <= 0 for v in versions):
+    if len(versions) > mask - 1:
         return False
-    return len({v & mask for v in versions}) == len(versions)
+    if any(v <= 0 or v > 0xFFFFFFFF for v in versions):
+        return False
+    return len(set(versions)) == len(versions)
 
 
 def populate_version_table(addr: int, versions: tuple[int, ...], mask: int) -> None:
     """
-    Write `uint32_t` version tags into a zero-initialized `(mask + 1) * 4`-byte buffer at `addr`.
+    Write `uint32_t` version tags into a zero-initialized `(mask + 1) * 4`-byte open-addressed table at `addr`
+    using linear probing (`idx = (idx + 1) & mask`).
 
-    Slot 0 is seeded with sentinel `1` unless overwritten by a valid non-zero version tag hashing to slot 0:
-    since `mask >= 1`, `1 & mask == 1 != 0`, so `1` can never match any `ver` with `(ver & mask) == 0`
-    (including `ver == 0`), while every other empty slot holds `0` (which can never match any `ver` with
-    `(ver & mask) != 0`). This eliminates a separate `ver != 0` branch on the hot path!
+    Slot 0 is seeded with sentinel `1` (empty marker for slot 0) unless overwritten by an inserted version tag:
+    - `ver == 0` never matches slot 0 on the fast path (slot 0 is never `0`) and is rejected on the cold probe path;
+    - `ver == 1` starts at slot 1 (`1 & mask == 1`) and is guaranteed to encounter either `1` or an empty `0` slot
+      in `1..mask` before wrapping to slot 0 because `len(versions) <= mask - 1`.
     """
 
+    check.arg(versions_fit_mask(versions, mask), 'versions do not fit version table mask')
     ct.c_uint32.from_address(addr).value = 1
     for v in versions:
-        ct.c_uint32.from_address(addr + (v & mask) * 4).value = v
+        idx = v & mask
+        while True:
+            slot = ct.c_uint32.from_address(addr + idx * 4)
+            cur = slot.value
+            if cur == 0 or (idx == 0 and cur == 1):
+                slot.value = v
+                break
+            idx = (idx + 1) & mask
 
 
 def plan_subtype_load(

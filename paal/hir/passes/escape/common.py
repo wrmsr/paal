@@ -607,7 +607,7 @@ def is_pending_safe_call(
                 return None
             total_args = op.instr.oparg + (1 if op.has_self else 0)
             is_fl = (
-                (op.unboxed_sig != 0 and op.rep is Rep.INT) or
+                (op.unboxed_sig != 0 and op.rep in (Rep.INT, Rep.FLOAT)) or
                 (
                     op.exact and
                     not op.is_generator and
@@ -621,7 +621,7 @@ def is_pending_safe_call(
                 return None
             nparams = len(op.args) - 1
             is_fl = (
-                (op.unboxed_sig != 0 and op.rep is Rep.INT) or
+                (op.unboxed_sig != 0 and op.rep in (Rep.INT, Rep.FLOAT)) or
                 (
                     not op.is_generator and
                     0 <= nparams <= FRAMELESS_MAX_ARGS and

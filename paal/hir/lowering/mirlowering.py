@@ -1120,7 +1120,7 @@ class Lowerer:
                 (
                     isinstance(op, CallKnown) and (
                         op.await_coro or
-                        (op.unboxed_sig and op.rep is Rep.INT) or
+                        (op.unboxed_sig and op.rep in (Rep.INT, Rep.FLOAT)) or
                         (
                             mir.direct_entries and
                             op.exact and
@@ -1133,7 +1133,7 @@ class Lowerer:
                 (
                     isinstance(op, CallBound) and
                     not op.is_generator and (
-                        (op.unboxed_sig and op.rep is Rep.INT) or
+                        (op.unboxed_sig and op.rep in (Rep.INT, Rep.FLOAT)) or
                         (mir.direct_entries and not op.observed)
                     )
                 ) or

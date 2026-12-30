@@ -122,13 +122,45 @@ class AttributeLowering:
     def guard_version_set(self, op: GuardVersionSet) -> MirValue | None:
         mir = self._mir
         b = mir.b
+        state = check.not_none(op.state)
         tp = b.load(b.add(mir.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
         ver = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
-        idx = b.extuw(b.and_(ver, op.mask, ty=Ty.W))
-        table = self._assets.subtype_table(op)
-        slot = b.add(b.copy(table), b.shl(idx, 2, ty=Ty.L))
-        got = b.load_u32(slot)
-        self._guards.must(b.cmp('ceqw', got, ver, ty=Ty.W), check.not_none(op.state))
+        idx0 = b.and_(ver, op.mask, ty=Ty.W)
+        table = b.copy(self._assets.subtype_table(op))
+        got0 = b.load_u32(b.add(table, b.shl(b.extuw(idx0), 2, ty=Ty.L)))
+
+        ok = mir.cont()
+        probe_check = mir.cont(cold=True)
+        b.jnz(b.cmp('ceqw', got0, ver, ty=Ty.W), ok, probe_check)
+
+        # Cold open-addressed linear probe (entered only on hash collision or guard miss).
+        # Empty slots in `1..mask` hold `0`; empty slot `0` holds sentinel `1`. Because
+        # `len(versions) <= mask - 1`, at least one `0` exists in `1..mask`:
+        # - `ver == 0` fails the fast path (slot 0 != 0) and leaves here immediately;
+        # - `ver == 1` starts at slot 1 and terminates in `1..mask` before wrapping to slot 0;
+        # - any `ver > 1` matches only an actual version in the table and stops on `0`.
+        leave_lbl = self._guards.leave(state)
+        probe_nz = mir.cont(cold=True)
+        probe_loop = mir.cont(cold=True)
+        probe_miss = mir.cont(cold=True)
+
+        b.block(probe_check, cold=True)
+        b.jnz(b.cmp('ceqw', ver, 0, ty=Ty.W), leave_lbl, probe_nz)
+
+        b.block(probe_nz, cold=True)
+        b.jnz(b.cmp('ceqw', got0, 0, ty=Ty.W), leave_lbl, probe_loop)
+
+        b.block(probe_loop, cold=True)
+        cur_idx = b.tmp()
+        next_idx = b.and_(b.add(cur_idx, 1, ty=Ty.W), op.mask, ty=Ty.W)
+        check.not_none(b.cur_block).insts.insert(0, MirPhi(cur_idx, Ty.W, ((probe_nz, idx0), (probe_miss, next_idx))))
+        got = b.load_u32(b.add(table, b.shl(b.extuw(next_idx), 2, ty=Ty.L)))
+        b.jnz(b.cmp('ceqw', got, ver, ty=Ty.W), ok, probe_miss)
+
+        b.block(probe_miss, cold=True)
+        b.jnz(b.cmp('ceqw', got, 0, ty=Ty.W), leave_lbl, probe_loop)
+
+        b.block(ok)
         return None
 
     def guard_no_dict(self, op: GuardNoDict) -> MirValue | None:

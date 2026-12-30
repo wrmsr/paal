@@ -36,6 +36,7 @@ from ..runtime import _RUNTIME
 from ..symbols import SymbolTable
 from ..testing import jit_session
 from ..testing import native_backend
+from ..testing import wait_jit_idle
 from ..tools.bench import bench
 
 
@@ -141,3 +142,120 @@ assert 'paal.asm.text.parsing' not in sys.modules
 """
     p = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, check=False)
     assert p.returncode == 0, p.stderr
+
+
+def _big_float(x: float) -> float:
+    acc = x
+    for _ in range(1):
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+    return acc
+
+
+def _big_float_default(x: float, bonus: float = 0.25) -> float:
+    acc = x + bonus
+    for _ in range(1):
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+        acc = acc + 1.0
+        acc = acc * 1.01
+        acc = acc - 0.5
+    return acc
+
+
+def _call_known_float(n: int) -> float:
+    s = 0.0
+    for i in range(n):
+        s += _big_float(float(i))
+    return s
+
+
+def _call_bound_float(n: int) -> float:
+    s = 0.0
+    for i in range(n):
+        s += _big_float_default(float(i))
+    return s
+
+
+def test_records_unboxed_float_direct_entries_false(monkeypatch):  # noqa: ANN001
+    """
+    Lowering a graph containing `CallKnown` or `CallBound` with `unboxed_sig != 0` and `Rep.FLOAT` under
+    `LowerOptions(direct_entries=False)` must allocate `tcs_home` and compile identically via records and text.
+    """
+
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    from ..hir.ir.ops import CallBound  # noqa: PLC0415
+    from ..hir.ir.ops import CallKnown  # noqa: PLC0415
+    from ..hir.ir.reps import Rep  # noqa: PLC0415
+
+    with jit_session(threshold=2):
+        for _ in range(30):
+            _big_float(1.5)
+            _big_float_default(1.5, 0.25)
+        wait_jit_idle()
+        for _ in range(30):
+            _big_float(1.5)
+            _big_float_default(1.5, 0.25)
+        wait_jit_idle()
+        assert _rt.state_unboxed_sig(_rt.code_state_addr(_big_float.__code__)) > 0
+        assert _rt.state_unboxed_sig(_rt.code_state_addr(_big_float_default.__code__)) > 0
+
+        for _ in range(30):
+            _call_known_float(4)
+            _call_bound_float(4)
+        wait_jit_idle()
+        for _ in range(30):
+            _call_known_float(4)
+            _call_bound_float(4)
+        wait_jit_idle()
+
+        for fn, expected_cls in ((_call_known_float, CallKnown), (_call_bound_float, CallBound)):
+            md = get_compiled_metadata(fn)
+            assert md is not None
+            g = build_graph(fn.__code__, made_from(md, resolve_code=_RUNTIME.resolve_code))
+            assert any(
+                isinstance(op, expected_cls) and op.unboxed_sig != 0 and op.rep is Rep.FLOAT
+                for blk in g.blocks
+                for op in blk.ops
+            ), (fn.__name__, expected_cls)
+            for arch in ('amd64', 'arm64'):
+                mir = _mir(fn, arch, monkeypatch, comments=False, optimized=True)
+                recs = _check_records(mir, (fn.__name__, arch))
+                _check_asm(mir, recs, arch, (fn.__name__, arch))
