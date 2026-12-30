@@ -44,6 +44,7 @@ import uuid
 import zipfile
 
 from ... import _rt
+from ...__about__ import __revision__ as _paal_revision
 from ...bytecode.codeattrs import code_bytes
 from ...config import VaultConfig
 from ...mir.backend import reuse_ins_memos
@@ -140,9 +141,13 @@ _EXCLUDED_MODULE_SUBSTRS: tuple[str, ...] = (
     '.viz',
 )
 
+# Exclude CLI/builder/worker entrypoints and `stubs_cache`: `stubs_cache` references `paal.llpy.compiler.StubRegistry`
+# and `paal.llpy.preserve.PreserveSpec`, which stay intentionally unloaded under `lazy_compiler=True` and
+# `use_reloc_worker=True` (bundling `stubs_cache` into Vault bootstrap would cause spurious load failures at boot).
 _EXCLUDED_VAULT_MODULES: frozenset[str] = frozenset({
     f'{_ROOT_PKG}.hir.vault.bundle',
     f'{_ROOT_PKG}.hir.vault.cli',
+    f'{_ROOT_PKG}.hir.vault.stubs_cache',
     f'{_ROOT_PKG}.hir.vault.worker',
 })
 
@@ -1584,7 +1589,8 @@ def build_bundle(
         )
 
     target = Target(arch=native.arch, platform=native.platform, cpu_caps=target_caps)
-    epoch = config.epoch if config.epoch is not None else compute_epoch(mode='fast', revision=config.revision)
+    eff_revision = config.revision if config.revision is not None else _paal_revision
+    epoch = config.epoch if config.epoch is not None else compute_epoch(mode='fast', revision=eff_revision)
     dest_dir = os.path.abspath(out_dir) if out_dir is not None else bundled_vault_dir()
 
     disc = discovery if discovery is not None else discover_hot_set(config)
@@ -1666,7 +1672,7 @@ def build_bundle(
             'cpu_caps': target_caps,
             'cpu_caps_name': caps_name,
             'epoch': epoch,
-            'revision': config.revision,
+            'revision': eff_revision,
             'entry_modes': list(config.entry_modes),
             'memory_model': config.memory_model,
             'direct_entries': config.direct_entries,
@@ -1720,7 +1726,7 @@ def build_bundle(
         cpu_caps=target_caps,
         cpu_caps_name=caps_name,
         epoch=epoch,
-        revision=config.revision,
+        revision=eff_revision,
         entry_modes=config.entry_modes,
         discovered_compiler=len(disc.compiler_entries),
         discovered_vault=len(disc.vault_entries),
