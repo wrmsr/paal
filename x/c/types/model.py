@@ -86,6 +86,8 @@ class FieldDecl:
     name: str | None
     ty: CType
     bit_width: int | None = None
+    align_override: int | None = None
+    is_packed: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)

@@ -488,7 +488,7 @@ class InitLowerer:
             ival = self._s.const_eval.eval_int(raw_val)
             img.put_bitfield(
                 rec_base + fl.offset,
-                self._s.layout.size_of(fl.ty),
+                fl.bit_storage_bytes or self._s.layout.size_of(fl.ty),
                 fl.bit_offset or 0,
                 fl.bit_width,
                 ival,
@@ -825,7 +825,7 @@ class InitLowerer:
                             if not isinstance(raw_val, ExprNode):
                                 raise LowerError('nested init list not supported for bitfield')
                             self._store_lvalue(
-                                LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width),
+                                LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width, fl.bit_storage_bytes),
                                 self._lower_expr(raw_val),
                             )
                         else:
@@ -844,7 +844,10 @@ class InitLowerer:
                     sub_addr = self._s.ptr_add_const(addr, fl.offset)
                     if fl.bit_width is not None and isinstance(item.value, ExprNode):
                         rhs = self._lower_expr(item.value)
-                        self._store_lvalue(LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width), rhs)
+                        self._store_lvalue(
+                            LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width, fl.bit_storage_bytes),
+                            rhs,
+                        )
                         pos += 1
                     elif self._needs_brace_elision(fl.ty, item):
                         pos = self._emit_local_brace_elided(sub_addr, fl.ty, items, pos)
@@ -917,7 +920,7 @@ class InitLowerer:
                 val_node = items[pos].value
                 if fl.bit_width is not None and isinstance(val_node, ExprNode):
                     self._store_lvalue(
-                        LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width),
+                        LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width, fl.bit_storage_bytes),
                         self._lower_expr(val_node),
                     )
                     pos += 1
@@ -945,7 +948,10 @@ class InitLowerer:
             fl = self._s.layout.record_layout(ty.record_id).by_name[head.name]
             sub_addr = self._s.ptr_add_const(addr, fl.offset)
             if not rest[1:] and fl.bit_width is not None and isinstance(val, ExprNode):
-                self._store_lvalue(LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width), self._lower_expr(val))
+                self._store_lvalue(
+                    LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width, fl.bit_storage_bytes),
+                    self._lower_expr(val),
+                )
                 return
             self._emit_designated_tail(sub_addr, fl.ty, rest[1:], val)
             return

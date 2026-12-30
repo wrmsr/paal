@@ -8,6 +8,10 @@ from ...ir import IR_F64
 from ...ir import IR_I32
 from ...ir import IR_I64
 from ...ir import IR_PTR
+from ...ir import IR_U8
+from ...ir import IR_U16
+from ...ir import IR_U32
+from ...ir import IR_U64
 from ...ir import IR_VOID
 from ...ir import AtomicLoad
 from ...ir import AtomicRmw
@@ -29,6 +33,7 @@ from ...ir import Jump
 from ...ir import Load
 from ...ir import MemoryOrder
 from ...ir import Phi
+from ...ir import ScalarType
 from ...ir import Store
 from ...ir import SymAddr
 from ...ir import UnaryOp
@@ -91,6 +96,16 @@ from .state import TypedVal
 
 
 ##
+
+
+def _unsigned_ir_for_bytes(n: int) -> ScalarType:
+    if n == 1:
+        return IR_U8
+    if n == 2:
+        return IR_U16
+    if n == 4:
+        return IR_U32
+    return IR_U64
 
 
 _BINOP_MAP: ta.Mapping[str, BinOpKind] = frozendict({
@@ -424,7 +439,8 @@ class ExprLowerer:
         if sym is None:
             raise TypeCheckError(f'undeclared identifier: {node.name!r}', location=node.span.to_location())
         if sym.kind is SymKind.ENUM_CONST and sym.enum_value is not None:
-            return TypedVal(IntConst(sym.enum_value, IR_I32), C_INT)
+            ir_ty = self._s.typeconv.to_ir_scalar(sym.ty)
+            return TypedVal(IntConst(sym.enum_value, ir_ty), sym.ty)
         if sym.kind is SymKind.FUNC:
             is_ext = sym.is_extern and sym.ir_name not in self._s.defined_symbols
             return TypedVal(SymAddr(sym.ir_name, extern=is_ext), PtrType(sym.ty))
@@ -507,6 +523,7 @@ class ExprLowerer:
                 fl.ty,
                 bit_offset=fl.bit_offset,
                 bit_width=fl.bit_width,
+                bit_storage_bytes=fl.bit_storage_bytes,
             )
 
         if isinstance(node, CompoundLitExpr):
@@ -527,20 +544,18 @@ class ExprLowerer:
 
         fb = self._s.cur_fb()
         ir_ty = self._s.typeconv.to_ir_scalar(lv.ty)
-        res = fb.fresh_reg(ir_ty)
-        if is_atomic_type(lv.ty):
-            fb.emit(AtomicLoad(res, lv.addr, ir_ty, MemoryOrder.SEQ_CST))
-            return TypedVal(res, strip_atomic(lv.ty))
-        fb.emit(Load(res, lv.addr, ir_ty, volatile=is_volatile_type(lv.ty)))
-
         if lv.bit_width is not None and lv.bit_offset is not None:
+            stor_bytes = lv.bit_storage_bytes if lv.bit_storage_bytes is not None else ir_ty.byte_size
+            stor_ty = _unsigned_ir_for_bytes(stor_bytes)
+            raw = fb.fresh_reg(stor_ty)
+            fb.emit(Load(raw, lv.addr, stor_ty, volatile=is_volatile_type(lv.ty)))
+            reg_bits = 64 if (ir_ty.bit_width == 64 or stor_bytes == 8) else 32
             if ir_ty.is_signed:
-                reg_bits = 64 if ir_ty.bit_width == 64 else 32
                 wide_ty = IR_I64 if reg_bits == 64 else IR_I32
-                wide_val: IrValue = res
-                if ir_ty != wide_ty:
+                wide_val: IrValue = raw
+                if stor_ty != wide_ty:
                     wide_val = fb.fresh_reg(wide_ty)
-                    fb.emit(Cast(wide_val, res, wide_ty))
+                    fb.emit(Cast(wide_val, raw, wide_ty))
                 shl_amt = reg_bits - lv.bit_offset - lv.bit_width
                 shr_amt = reg_bits - lv.bit_width
                 t1 = fb.fresh_reg(wide_ty)
@@ -552,16 +567,29 @@ class ExprLowerer:
                     out_val = fb.fresh_reg(ir_ty)
                     fb.emit(Cast(out_val, t2, ir_ty))
                 return TypedVal(out_val, strip_atomic(lv.ty))
-            # Unsigned bitfield: `(res >> bit_offset) & ((1 << bit_width) - 1)` is exact for 8/16/32/64-bit units.
-            shifted: IrValue = res
+            uwide_ty = IR_U64 if reg_bits == 64 else IR_U32
+            uval: IrValue = raw
+            if stor_ty != uwide_ty:
+                uval = fb.fresh_reg(uwide_ty)
+                fb.emit(Cast(uval, raw, uwide_ty))
+            shifted: IrValue = uval
             if lv.bit_offset > 0:
-                shifted = fb.fresh_reg(ir_ty)
-                fb.emit(BinOp(shifted, BinOpKind.SHR, res, IntConst(lv.bit_offset, ir_ty)))
+                shifted = fb.fresh_reg(uwide_ty)
+                fb.emit(BinOp(shifted, BinOpKind.SHR, uval, IntConst(lv.bit_offset, uwide_ty)))
             mask = (1 << lv.bit_width) - 1
-            masked = fb.fresh_reg(ir_ty)
-            fb.emit(BinOp(masked, BinOpKind.AND, shifted, IntConst(mask, ir_ty)))
-            return TypedVal(masked, strip_atomic(lv.ty))
+            masked = fb.fresh_reg(uwide_ty)
+            fb.emit(BinOp(masked, BinOpKind.AND, shifted, IntConst(mask, uwide_ty)))
+            out_uval: IrValue = masked
+            if ir_ty != uwide_ty:
+                out_uval = fb.fresh_reg(ir_ty)
+                fb.emit(Cast(out_uval, masked, ir_ty))
+            return TypedVal(out_uval, strip_atomic(lv.ty))
 
+        res = fb.fresh_reg(ir_ty)
+        if is_atomic_type(lv.ty):
+            fb.emit(AtomicLoad(res, lv.addr, ir_ty, MemoryOrder.SEQ_CST))
+            return TypedVal(res, strip_atomic(lv.ty))
+        fb.emit(Load(res, lv.addr, ir_ty, volatile=is_volatile_type(lv.ty)))
         return TypedVal(res, strip_atomic(lv.ty))
 
     def store_lvalue(self, lv: LValue, rhs: TypedVal) -> TypedVal:
@@ -578,19 +606,34 @@ class ExprLowerer:
             return conv
 
         if lv.bit_width is not None and lv.bit_offset is not None:
-            old = fb.fresh_reg(ir_ty)
-            fb.emit(Load(old, lv.addr, ir_ty))
+            stor_bytes = lv.bit_storage_bytes if lv.bit_storage_bytes is not None else ir_ty.byte_size
+            stor_ty = _unsigned_ir_for_bytes(stor_bytes)
+            uwide_ty = IR_U64 if stor_bytes == 8 else IR_U32
+            old_raw = fb.fresh_reg(stor_ty)
+            fb.emit(Load(old_raw, lv.addr, stor_ty, volatile=is_volatile_type(lv.ty)))
+            old_w: IrValue = old_raw
+            if stor_ty != uwide_ty:
+                old_w = fb.fresh_reg(uwide_ty)
+                fb.emit(Cast(old_w, old_raw, uwide_ty))
+            new_w: IrValue = conv.val
+            if conv.val.ir_type() != uwide_ty:
+                new_w = fb.fresh_reg(uwide_ty)
+                fb.emit(Cast(new_w, conv.val, uwide_ty))
             field_mask = (1 << lv.bit_width) - 1
             clear_mask = ~(field_mask << lv.bit_offset)
-            masked_old = fb.fresh_reg(ir_ty)
-            fb.emit(BinOp(masked_old, BinOpKind.AND, old, IntConst(clear_mask, ir_ty)))
-            masked_new = fb.fresh_reg(ir_ty)
-            fb.emit(BinOp(masked_new, BinOpKind.AND, conv.val, IntConst(field_mask, ir_ty)))
-            shifted_new = fb.fresh_reg(ir_ty)
-            fb.emit(BinOp(shifted_new, BinOpKind.SHL, masked_new, IntConst(lv.bit_offset, ir_ty)))
-            combined = fb.fresh_reg(ir_ty)
+            masked_old = fb.fresh_reg(uwide_ty)
+            fb.emit(BinOp(masked_old, BinOpKind.AND, old_w, IntConst(clear_mask, uwide_ty)))
+            masked_new = fb.fresh_reg(uwide_ty)
+            fb.emit(BinOp(masked_new, BinOpKind.AND, new_w, IntConst(field_mask, uwide_ty)))
+            shifted_new = fb.fresh_reg(uwide_ty)
+            fb.emit(BinOp(shifted_new, BinOpKind.SHL, masked_new, IntConst(lv.bit_offset, uwide_ty)))
+            combined = fb.fresh_reg(uwide_ty)
             fb.emit(BinOp(combined, BinOpKind.OR, masked_old, shifted_new))
-            fb.emit(Store(lv.addr, combined, ir_ty))
+            store_val: IrValue = combined
+            if stor_ty != uwide_ty:
+                store_val = fb.fresh_reg(stor_ty)
+                fb.emit(Cast(store_val, combined, stor_ty))
+            fb.emit(Store(lv.addr, store_val, stor_ty, volatile=is_volatile_type(lv.ty)))
             return conv
 
         fb.emit(Store(lv.addr, conv.val, ir_ty, volatile=is_volatile_type(lv.ty)))

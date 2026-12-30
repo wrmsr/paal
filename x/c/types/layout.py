@@ -42,6 +42,34 @@ class FieldLayout:
     offset: int
     bit_offset: int | None = None
     bit_width: int | None = None
+    bit_storage_bytes: int | None = None
+
+
+def _bitfield_storage(
+        bit_pos: int,
+        bit_width: int,
+        f_size: int,
+        is_packed: bool,
+) -> tuple[int, int, int]:
+    """Return `(byte_offset, bit_offset, storage_bytes)` for a non-zero bitfield at `bit_pos`."""
+
+    first_byte = bit_pos // 8
+    last_byte = (bit_pos + bit_width - 1) // 8
+    span_bytes = last_byte - first_byte + 1
+    if is_packed:
+        for sz in (1, 2, 4, 8):
+            if sz >= span_bytes:
+                return first_byte, bit_pos % 8, sz
+        return first_byte, bit_pos % 8, 8
+
+    for sz in (1, 2, 4, 8):
+        if sz > f_size:
+            break
+        u_bits = sz * 8
+        if (bit_pos // u_bits) == ((bit_pos + bit_width - 1) // u_bits):
+            return (bit_pos // u_bits) * sz, bit_pos % u_bits, sz
+    u_bits = f_size * 8
+    return (bit_pos // u_bits) * f_size, bit_pos % u_bits, f_size
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -174,9 +202,11 @@ class LayoutCalculator:
         if rdef.is_union:
             max_size = 0
             for f in fields:
-                f_align = 1 if packed else self.align_of(f.ty)
+                base_align = 1 if (packed or f.is_packed) else self.align_of(f.ty)
+                f_align = max(base_align, f.align_override) if f.align_override is not None else base_align
                 f_size = 0 if (isinstance(f.ty, ArrayType) and f.ty.length is None) else self.size_of(f.ty)
-                max_align = max(max_align, f_align)
+                if f.bit_width is None or (f.bit_width > 0 and f.name is not None):
+                    max_align = max(max_align, f_align)
                 max_size = max(max_size, f_size)
                 fl = FieldLayout(
                     f.name,
@@ -192,48 +222,51 @@ class LayoutCalculator:
             total_size = align_up(max_size, max_align)
             return RecordLayout(rdef.record_id, total_size, max_align, tuple(layouts), by_name)
 
-        offset = 0
-        bit_unit_off: int | None = None
-        bit_unit_size = 0
-        bit_used = 0
+        bit_pos = 0
 
         for idx, f in enumerate(fields):
             is_flex = isinstance(f.ty, ArrayType) and f.ty.length is None and idx == len(fields) - 1
-            f_align = 1 if packed else self.align_of(f.ty)
+            f_packed = packed or f.is_packed
+            base_align = 1 if f_packed else self.align_of(f.ty)
+            f_align = max(base_align, f.align_override) if f.align_override is not None else base_align
             f_size = 0 if is_flex else self.size_of(f.ty)
-            max_align = max(max_align, f_align)
 
             if f.bit_width is not None:
-                unit_bits = f_size * 8
+                align_bits = f_align * 8
                 if f.bit_width == 0:
-                    # Zero-width bitfield forces alignment to next storage unit boundary.
-                    offset = align_up(offset, f_align)
-                    bit_unit_off = None
-                    bit_used = 0
+                    # Zero-width bitfield aligns to the next storage unit boundary without contributing to struct align.
+                    bit_pos = align_up(bit_pos, align_bits)
                     continue
-                if bit_unit_off is not None and f_size == bit_unit_size and bit_used + f.bit_width <= unit_bits:
-                    boff = bit_used
-                    bit_used += f.bit_width
-                    fl = FieldLayout(f.name, f.ty, bit_unit_off, bit_offset=boff, bit_width=f.bit_width)
-                else:
-                    offset = align_up(offset, f_align)
-                    bit_unit_off = offset
-                    bit_unit_size = f_size
-                    bit_used = f.bit_width
-                    offset += f_size
-                    fl = FieldLayout(f.name, f.ty, bit_unit_off, bit_offset=0, bit_width=f.bit_width)
+                if f.name is not None:
+                    max_align = max(max_align, f_align)
+                if not f_packed:
+                    unit_bits = f_size * 8
+                    if f.align_override is not None:
+                        bit_pos = align_up(bit_pos, align_bits)
+                    elif (bit_pos // unit_bits) != ((bit_pos + f.bit_width - 1) // unit_bits):
+                        bit_pos = align_up(bit_pos, align_bits)
+                byte_off, boff, stor_bytes = _bitfield_storage(bit_pos, f.bit_width, f_size, f_packed)
+                fl = FieldLayout(
+                    f.name,
+                    f.ty,
+                    byte_off,
+                    bit_offset=boff,
+                    bit_width=f.bit_width,
+                    bit_storage_bytes=stor_bytes if stor_bytes != f_size else None,
+                )
+                bit_pos += f.bit_width
                 layouts.append(fl)
                 self._register_field_names(by_name, fl)
                 continue
 
-            bit_unit_off = None
-            bit_used = 0
-            offset = align_up(offset, f_align)
+            max_align = max(max_align, f_align)
+            offset = align_up((bit_pos + 7) // 8, f_align)
             fl = FieldLayout(f.name, f.ty, offset)
             layouts.append(fl)
             self._register_field_names(by_name, fl)
-            offset += f_size
+            bit_pos = (offset + f_size) * 8
 
+        offset = (bit_pos + 7) // 8
         if rdef.align_override is not None:
             max_align = max(max_align, rdef.align_override)
         total_size = align_up(offset, max_align)
@@ -253,6 +286,7 @@ class LayoutCalculator:
                     offset=fl.offset + sub_fl.offset,
                     bit_offset=sub_fl.bit_offset,
                     bit_width=sub_fl.bit_width,
+                    bit_storage_bytes=sub_fl.bit_storage_bytes,
                 )
 
     # C11 integer promotions and usual arithmetic conversions.

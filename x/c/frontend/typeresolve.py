@@ -310,28 +310,70 @@ class TypeResolver:
                     fty = self.resolve_decl(mem.specs, mem.declarator)
                     fname = declarator_name(mem.declarator)
                     bwidth = self._eval_const(mem.bit_width) if mem.bit_width is not None else None
-                    fields.append(FieldDecl(name=fname, ty=fty, bit_width=bwidth))
+                    f_align_ov = self.extract_align_override(mem.specs, mem.attrs)
+                    f_packed = any(a.name == 'packed' for a in (*mem.specs.attrs, *mem.attrs))
+                    fields.append(FieldDecl(
+                        name=fname,
+                        ty=fty,
+                        bit_width=bwidth,
+                        align_override=f_align_ov,
+                        is_packed=f_packed,
+                    ))
 
             self._records.define(ref.record_id, fields, align_override=align_ov, is_packed=is_packed)
 
         return ref
 
     def _resolve_enum(self, node: EnumSpec) -> EnumType:
-        ety = EnumType(tag=node.tag, underlying=C_INT)
-        if node.tag is not None:
+        if node.enumerators is None and node.tag is not None:
+            existing = self._scopes.lookup_tag(node.tag)
+            if isinstance(existing, EnumType):
+                return existing
+            ety = EnumType(tag=node.tag, underlying=C_INT)
             self._scopes.define_tag(node.tag, ety)
+            return ety
 
+        entries: list[tuple[str, int]] = []
         if node.enumerators is not None:
             next_val = 0
             for item in node.enumerators:
                 if item.value is not None:
                     next_val = self._eval_const(item.value)
+                entries.append((item.name, next_val))
+                # Register incrementally so subsequent enumerators in the same enum can reference earlier ones.
+                tmp_ty = C_INT if -0x80000000 <= next_val <= 0x7FFFFFFF else (
+                    C_ULONG if next_val > 0x7FFFFFFF else C_LONG
+                )
                 self._scopes.define_symbol(SymbolEntry(
                     name=item.name,
-                    ty=C_INT,
+                    ty=tmp_ty,
                     kind=SymKind.ENUM_CONST,
                     enum_value=next_val,
                 ))
                 next_val += 1
 
+        if not entries:
+            underlying = C_UINT
+        else:
+            min_v = min(v for _, v in entries)
+            max_v = max(v for _, v in entries)
+            if min_v >= 0:
+                underlying = C_UINT if max_v <= 0xFFFFFFFF else C_ULONG
+            elif min_v >= -0x80000000 and max_v <= 0x7FFFFFFF:
+                underlying = C_INT
+            else:
+                underlying = C_LONG
+
+        for name, val in entries:
+            const_ty = C_INT if -0x80000000 <= val <= 0x7FFFFFFF else underlying
+            self._scopes.define_symbol(SymbolEntry(
+                name=name,
+                ty=const_ty,
+                kind=SymKind.ENUM_CONST,
+                enum_value=val,
+            ))
+
+        ety = EnumType(tag=node.tag, underlying=underlying)
+        if node.tag is not None:
+            self._scopes.define_tag(node.tag, ety)
         return ety

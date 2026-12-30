@@ -59,6 +59,7 @@ class LValue:
     ty: CType
     bit_offset: int | None = None
     bit_width: int | None = None
+    bit_storage_bytes: int | None = None
 
 
 @dc.dataclass(slots=True)
