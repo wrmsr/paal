@@ -572,7 +572,8 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
             direct_entries=True, use_deps=False, reloc_worker=pool,
         )
         assert len(a_fb.text_bytes) > 0
-        assert cli.starts == 2 or cli.fallbacks >= 1
+        cli2 = pool.get()
+        assert (cli2 is not cli and cli2.alive and cli2.calls >= 1) or cli.starts == 2 or cli.fallbacks >= 1
     finally:
         pool.close_all()
         api.shutdown()

@@ -37,6 +37,7 @@ from ...targets import Target
 from ...targets import get_native_target
 from ...utils import check
 from ...utils import dataclasses as dc
+from ...workers.base import check_compile_cancelled
 from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import Leave
@@ -620,12 +621,13 @@ def generate(
     )
 
     def _check_abort() -> None:
+        check_compile_cancelled()
         if check_stop is not None and check_stop():
             raise HirUnsupportedError('shutdown', 'runtime shutting down')
         if check_mon and is_instrumented(code):
             raise HirUnsupportedError('instrumented', 'tracing/profiling/monitoring is active; refusing')
 
-    abort_cb = _check_abort if (check_mon or check_stop is not None) else None
+    abort_cb = _check_abort
     if abort_cb is not None:
         abort_cb()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
@@ -986,6 +988,7 @@ def warm_compiler(
             else:
                 _warm_imports_and_layouts()
 
+        check_compile_cancelled()
         if check_stop is not None and check_stop():
             return
 

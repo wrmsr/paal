@@ -1515,6 +1515,104 @@ RT_METHOD(
 );
 
 
+// Re-enqueue a compile request that was cooperatively cancelled mid-flight (e.g. before os.fork() or shutdown)
+// so it does not remain stranded in CODE_QUEUED or TIER_UP_IN_FLIGHT.
+static PyObject *
+py_requeue_compile_request(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    if (nargs < 3 || nargs > 6) {
+        PyErr_SetString(
+            PyExc_TypeError,
+            "requeue_compile_request(code, is_tier_up, is_self, function_ref=None, globals_addr=0, builtins_addr=0)"
+        );
+        return nullptr;
+    }
+    RtState *state = get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    if (!PyCode_Check(args[0])) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return nullptr;
+    }
+    int is_tier_up_i = PyObject_IsTrue(args[1]);
+    if (is_tier_up_i < 0) {
+        return nullptr;
+    }
+    int is_self_i = PyObject_IsTrue(args[2]);
+    if (is_self_i < 0) {
+        return nullptr;
+    }
+
+    PyObject *func_ref = (nargs >= 4 && args[3] != Py_None) ? args[3] : nullptr;
+    uintptr_t globals_addr = 0;
+    uintptr_t builtins_addr = 0;
+    if (nargs >= 5 && args[4] != Py_None) {
+        void *p = PyLong_AsVoidPtr(args[4]);
+        if (p == nullptr && PyErr_Occurred()) {
+            return nullptr;
+        }
+        globals_addr = reinterpret_cast<uintptr_t>(p);
+    }
+    if (nargs >= 6 && args[5] != Py_None) {
+        void *p = PyLong_AsVoidPtr(args[5]);
+        if (p == nullptr && PyErr_Occurred()) {
+            return nullptr;
+        }
+        builtins_addr = reinterpret_cast<uintptr_t>(p);
+    }
+
+    PyCodeObject *code = reinterpret_cast<PyCodeObject *>(args[0]);
+    bool is_tier_up = (is_tier_up_i != 0);
+    bool is_self = (is_self_i != 0);
+    RequestOrigin origin = {
+        func_ref != nullptr ? Py_NewRef(func_ref) : nullptr,
+        globals_addr,
+        builtins_addr,
+    };
+    bool requeued = false;
+    {
+        RuntimeLockGuard guard;
+        if (state->installed) {
+            CodeState *code_state = find_code_state(state, code);
+            if (code_state != nullptr) {
+                if (is_tier_up) {
+                    int cur_q = _Py_atomic_load_int_acquire(&code_state->tier_up_queued);
+                    if (cur_q >= TIER_UP_IN_FLIGHT && cs_status(code_state) == CODE_READY) {
+                        _Py_atomic_store_int_release(&code_state->tier_up_queued, TIER_UP_IDLE);
+                        if (enqueue_code_locked(state, code_state, code, true, &origin, false, is_self) == 0) {
+                            requeued = true;
+                        }
+                        else {
+                            PyErr_Clear();
+                            cs_restore_detached_locked(code_state);
+                        }
+                    }
+                }
+                else if (cs_status(code_state) == CODE_QUEUED) {
+                    if (enqueue_code_locked(state, code_state, code, false, &origin, false, is_self) == 0) {
+                        requeued = true;
+                    }
+                    else {
+                        PyErr_Clear();
+                        cs_set_status(code_state, CODE_COUNTING);
+                        cs_refresh_fast(code_state);
+                    }
+                }
+            }
+        }
+    }
+    origin_clear(&origin);
+    return PyBool_FromLong(requeued ? 1 : 0);
+}
+RT_METHOD(
+    requeue_compile_request,
+    py_requeue_compile_request,
+    METH_FASTCALL,
+    nullptr
+);
+
+
 static PyObject *
 py_mark_failed(PyObject *module, PyObject *args)
 {

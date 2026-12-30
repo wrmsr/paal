@@ -84,6 +84,9 @@ fast_list_unlink(CodeState *cs);
 void
 fast_list_clear_all();
 
+void
+codestate_after_fork_child();
+
 
 // === Per-code co_extra state ===
 

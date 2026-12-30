@@ -1,5 +1,7 @@
 #include "python.hh"
 
+#include <string.h>
+
 #include <new>
 #include <unordered_map>
 #include <unordered_set>
@@ -459,6 +461,9 @@ global_cells_release(uintptr_t addr, size_t nbytes)
 }
 
 
+static PyMutex global_watch_once;
+
+
 // Whether globals can be watched at all: the interpreter had a dict watcher id to spare (asked for once).
 static bool
 global_watch_available(void)
@@ -466,8 +471,7 @@ global_watch_available(void)
     if (_Py_atomic_load_int_acquire(&global_watch_init) != 0) {
         return _Py_atomic_load_int_relaxed(&global_watcher_id) >= 0;
     }
-    static PyMutex once;
-    PyMutex_LockFlags(&once, _Py_LOCK_DONT_DETACH);
+    PyMutex_LockFlags(&global_watch_once, _Py_LOCK_DONT_DETACH);
     if (_Py_atomic_load_int_relaxed(&global_watch_init) == 0) {
         GlobalWatch *w = new (std::nothrow) GlobalWatch();
         if (w != nullptr) {
@@ -480,7 +484,7 @@ global_watch_available(void)
             _Py_atomic_store_int_release(&global_watch_init, 1);
         }
     }
-    PyMutex_Unlock(&once);
+    PyMutex_Unlock(&global_watch_once);
     return _Py_atomic_load_int_acquire(&global_watch_init) != 0 &&
         _Py_atomic_load_int_relaxed(&global_watcher_id) >= 0;
 }
@@ -957,6 +961,26 @@ static AbcSgaState abc_sga_state = {
     -1,
 };
 static PyMutex abc_setup_mutex;
+
+
+void
+watches_after_fork_child()
+{
+    memset(&global_watch_once, 0, sizeof(global_watch_once));
+    memset(&abc_setup_mutex, 0, sizeof(abc_setup_mutex));
+    GlobalWatch *w = static_cast<GlobalWatch *>(_Py_atomic_load_ptr_relaxed(&global_watch));
+    if (w != nullptr) {
+        memset(&w->mutex, 0, sizeof(w->mutex));
+    }
+    TypeWatch *tw = static_cast<TypeWatch *>(_Py_atomic_load_ptr_relaxed(&type_watch));
+    if (tw != nullptr) {
+        memset(&tw->mutex, 0, sizeof(tw->mutex));
+    }
+    FuncWatch *fw = static_cast<FuncWatch *>(_Py_atomic_load_ptr_relaxed(&func_watch));
+    if (fw != nullptr) {
+        memset(&fw->mutex, 0, sizeof(fw->mutex));
+    }
+}
 
 // _abc.c's module state (CPython 3.15): the counter is its second field. paal_abc_setup checks both fields against
 // what the module itself reports before the address is used.

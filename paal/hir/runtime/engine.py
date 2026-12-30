@@ -36,6 +36,7 @@ from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
+from ...workers.base import check_compile_cancelled
 from ..lifting.errors import HirUnsupportedError
 from ..lowering.entrymeta import has_direct_entry
 from ..profiling.store import ProfileStore
@@ -580,6 +581,7 @@ class HirEngine:
         def _stopping() -> bool:
             return runtime.is_stopping
 
+        check_compile_cancelled()
         if _stopping():
             return None
         ensure_compiling_imported(runtime)
@@ -595,6 +597,7 @@ class HirEngine:
             check_stop=_stopping,
             include_backend=self._want_inproc_backend(),
         )
+        check_compile_cancelled()
         if _stopping():
             return None
 

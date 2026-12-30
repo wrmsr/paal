@@ -9,20 +9,22 @@ Mirrors `paal.mir.stage.WorkerStage`:
   `paal.qbe` and `paal.asm` from disk at startup (with `threshold=10**9`, zero background compiles), running QBE+ASM
   at full cached JIT speed inside the isolated worker!
 """
-import _signal  # type: ignore[import-not-found]
 import contextlib
 import os
-import pickle
-import struct
 import subprocess
 import sys
-import threading
 import typing as ta
-import weakref
 
-from ...config import CONFIG_ENV_VAR
 from ...config import DebugConfig
 from ...targets import CPU_CAP_ARM64_LSE
+from ...workers.base import CompileCancelled
+from ...workers.base import WorkerError
+from ...workers.base import WorkerPool
+from ...workers.base import is_compile_cancelled
+from ...workers.subproc import SubprocWorkerClient
+from ...workers.subproc import read_framed_message as _read_msg
+from ...workers.subproc import run_subproc_worker
+from ...workers.subproc import write_framed_message as _write_msg
 from .artifact import Arm64RelocSpec
 lazy from ...mir.nodes import Function as MirFunction
 lazy from ...mir.stage import StageResult
@@ -39,7 +41,6 @@ if ta.TYPE_CHECKING:
 
 
 _PT_SYM = '__pt'
-_HDR = struct.Struct('<I')
 
 
 def _asm_arch(arch: str) -> ta.Any:
@@ -66,24 +67,6 @@ def _make_qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
         return arm64_targ.t_arm64()
 
     raise ValueError(f'unsupported_arch:{arch}')
-
-
-def _write_msg(f: ta.BinaryIO, obj: object) -> None:
-    payload = pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)
-    f.write(_HDR.pack(len(payload)))
-    f.write(payload)
-    f.flush()
-
-
-def _read_msg(f: ta.BinaryIO) -> object:
-    hdr = f.read(_HDR.size)
-    if len(hdr) != _HDR.size:
-        raise EOFError('reloc worker pipe closed')
-    (n,) = _HDR.unpack(hdr)
-    payload = f.read(n)
-    if len(payload) != n:
-        raise EOFError('reloc worker pipe closed mid-message')
-    return pickle.loads(payload)  # noqa: S301  (our own subprocess, our own private pipe)
 
 
 _SmapTuple = tuple[tuple[int, tuple[tuple[int, int, int], ...]], ...]
@@ -240,7 +223,7 @@ def assemble_mir_plain(
 
 
 class RelocWorkerClient:
-    """Persistent subprocess client for one compile thread (mirroring `WorkerStage`)."""
+    """Hardened persistent subprocess client for one compile thread (implementing `RpcWorker`)."""
 
     def __init__(
             self,
@@ -249,6 +232,7 @@ class RelocWorkerClient:
             use_bundled: bool = False,
             bundled_dir: str | None = None,
             run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
+            register: bool = True,
     ) -> None:
         super().__init__()
 
@@ -256,59 +240,63 @@ class RelocWorkerClient:
         self._use_bundled = bool(use_bundled)
         self._bundled_dir = bundled_dir
         self._run_clean = run_clean
-        self._proc: subprocess.Popen[bytes] | None = None
-        self.starts = 0
+
+        worker_mod = f'{(__package__ or __name__.rpartition(".")[0])}.worker'
+        args: list[str] = []
+        if self._use_bundled:
+            args.append('--use-bundled')
+        if self._bundled_dir:
+            args.extend(['--bundled-dir', self._bundled_dir])
+        if self._preload_cache_dir:
+            args.append(self._preload_cache_dir)
+
+        self._client = SubprocWorkerClient(
+            module=worker_mod,
+            args=args,
+            run_clean=run_clean,
+            stderr=None,
+            register=register,
+        )
         self.calls = 0
         self.fallbacks = 0
-        pickle.dumps(None, protocol=pickle.HIGHEST_PROTOCOL)
 
-    def _start(self) -> subprocess.Popen[bytes]:
-        env = dict(os.environ)
-        env[CONFIG_ENV_VAR] = 'false'
-        env['PYTHONPATH'] = os.pathsep.join(p for p in sys.path if p) + (
-            os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else ''
-        )
-        worker_mod = f'{(__package__ or __name__.rpartition(".")[0])}.worker'
-        cmd = [sys.executable, '-m', worker_mod]
-        if self._use_bundled:
-            cmd.append('--use-bundled')
-        if self._bundled_dir:
-            cmd.extend(['--bundled-dir', self._bundled_dir])
-        if self._preload_cache_dir:
-            cmd.append(self._preload_cache_dir)
-        self.starts += 1
-        return subprocess.Popen(  # noqa: S603
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=None,
-            env=env,
-        )
+    @property
+    def starts(self) -> int:
+        return self._client.starts
+
+    @property
+    def pid(self) -> int | None:
+        return self._client.pid
+
+    @property
+    def _proc(self) -> subprocess.Popen[bytes] | None:
+        return self._client._proc  # noqa: SLF001
+
+    @property
+    def alive(self) -> bool:
+        return self._client.alive
 
     def ensure_started(self) -> None:
-        if self._proc is None or self._proc.poll() is not None:
-            self._proc = self._start()
+        self._client.ensure_started()
+
+    def call(self, req: ta.Any, *, timeout: float | None = None) -> ta.Any:
+        return self._client.call(req, timeout=timeout)
 
     def _raw_exchange(self, msg: object) -> tuple[ta.Any, ...] | None:
         try:
-            if self._proc is None or self._proc.poll() is not None:
-                if self._run_clean is not None:
-                    self._run_clean(self.ensure_started)
-                else:
-                    self.ensure_started()
-            proc = self._proc
-            if proc is None:
-                raise OSError('reloc worker failed to start')
-            _write_msg(ta.cast(ta.BinaryIO, proc.stdin), msg)
-            reply = _read_msg(ta.cast(ta.BinaryIO, proc.stdout))
-        except (OSError, EOFError, pickle.PickleError):
+            reply = self._client.call(msg)
+        except CompileCancelled:
+            raise
+        except WorkerError:
+            if is_compile_cancelled():
+                raise CompileCancelled('reloc worker cancelled during compile') from None
             self.fallbacks += 1
-            self.close()
+            self._client.reset()
             return None
 
         if not isinstance(reply, tuple) or not reply:
             self.fallbacks += 1
-            self.close()
+            self._client.reset()
             return None
 
         tag = reply[0]
@@ -328,7 +316,7 @@ class RelocWorkerClient:
         if reply is None or reply[0] != 'ok':
             if reply is not None:
                 self.fallbacks += 1
-                self.close()
+                self._client.reset()
             return None
 
         self.calls += 1
@@ -393,7 +381,7 @@ class RelocWorkerClient:
         if reply is None or reply[0] != 'ok_plain':
             if reply is not None:
                 self.fallbacks += 1
-                self.close()
+                self._client.reset()
             return None
 
         self.calls += 1
@@ -418,7 +406,7 @@ class RelocWorkerClient:
         if reply is None or reply[0] != 'ok_plain':
             if reply is not None:
                 self.fallbacks += 1
-                self.close()
+                self._client.reset()
             return None
 
         self.calls += 1
@@ -441,42 +429,25 @@ class RelocWorkerClient:
         if reply is None or reply[0] != 'ok_preserve':
             if reply is not None:
                 self.fallbacks += 1
-                self.close()
+                self._client.reset()
             return None
 
         self.calls += 1
         return reply[1], reply[2]
 
+    def abort(self) -> None:
+        self._client.abort()
+
     def close(self) -> None:
-        proc, self._proc = self._proc, None
-        if proc is None:
-            return
+        self._client.close()
 
-        try:
-            if proc.stdin is not None:
-                proc.stdin.close()
-            proc.wait(timeout=5)
-        except Exception:  # noqa: BLE001
-            proc.kill()
-            proc.wait(timeout=5)
+    def after_fork_child(self) -> None:
+        self._client.after_fork_child()
 
 
-def _close_clients(
-        lock: threading.Lock,
-        clients: list[RelocWorkerClient],
-        idle: list[RelocWorkerClient],
-) -> None:
-    with lock:
-        to_close = list(clients)
-        clients.clear()
-        idle.clear()
-    for cli in to_close:
-        cli.close()
-
-
-class RelocWorkerPool:
+class RelocWorkerPool(WorkerPool[RelocWorkerClient]):
     """
-    Reusable checkout pool of `RelocWorkerClient`s with guaranteed GC and process-exit cleanup.
+    Reusable checkout pool of `RelocWorkerClient`s with active/idle tracking, fork safety, and guaranteed cleanup.
 
     Unlike `threading.local()`, a lease/free-list pool reuses idle worker subprocesses across ephemeral `ScratchRunner`
     threads so at most `N` (peak concurrency) subprocesses are ever spawned instead of leaking one per scratch thread.
@@ -489,17 +460,11 @@ class RelocWorkerPool:
             use_bundled: bool = False,
             bundled_dir: str | None = None,
     ) -> None:
-        super().__init__()
-
         self._preload_cache_dir = preload_cache_dir
         self._use_bundled = bool(use_bundled)
         self._bundled_dir = bundled_dir
         self._run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None
-        self._lock = threading.Lock()
-        self._clients: list[RelocWorkerClient] = []
-        self._idle: list[RelocWorkerClient] = []
-        self._closed = False
-        self._finalizer = weakref.finalize(self, _close_clients, self._lock, self._clients, self._idle)
+        super().__init__(self._make_client, register=True)
 
     def set_run_clean(
             self,
@@ -516,48 +481,10 @@ class RelocWorkerPool:
                 use_bundled=self._use_bundled,
                 bundled_dir=self._bundled_dir,
                 run_clean=rc,
+                register=False,
             )
 
         return rc(_alloc) if rc is not None else _alloc()
-
-    @contextlib.contextmanager
-    def lease(self) -> ta.Iterator[RelocWorkerClient]:
-        cli: RelocWorkerClient | None = None
-        with self._lock:
-            if self._idle:
-                cli = self._idle.pop()
-        if cli is None:
-            cli = self._make_client()
-            with self._lock:
-                self._clients.append(cli)
-        try:
-            yield cli
-        finally:
-            close_now = False
-            with self._lock:
-                if self._closed:
-                    close_now = True
-                else:
-                    self._idle.append(cli)
-            if close_now:
-                cli.close()
-
-    def get(self) -> RelocWorkerClient:
-        with self._lock:
-            if self._idle:
-                return self._idle[-1]
-            if self._clients:
-                return self._clients[0]
-        cli = self._make_client()
-        with self._lock:
-            self._clients.append(cli)
-            self._idle.append(cli)
-            return cli
-
-    def close_all(self) -> None:
-        with self._lock:
-            self._closed = True
-        self._finalizer()
 
 
 class RelocPoolStage:
@@ -656,14 +583,12 @@ def create_worker_pool(
 # Worker subprocess entrypoint (`python -m paal.hir.vault.worker [--use-bundled] [--bundled-dir DIR] [preload_dir]`)
 
 
-def worker_main(
-        stdin: ta.BinaryIO,
-        stdout: ta.BinaryIO,
+def _init_reloc_worker(
         *,
         preload_cache_dir: str | None = None,
         use_bundled: bool = False,
         bundled_dir: str | None = None,
-) -> None:
+) -> bool:
     installed_jit = False
     has_cache_dir = bool(preload_cache_dir and os.path.isdir(preload_cache_dir))
     if has_cache_dir or use_bundled:
@@ -708,108 +633,136 @@ def worker_main(
                 )
         except Exception:  # noqa: BLE001
             installed_jit = False
+    return installed_jit
 
+
+def _cleanup_reloc_worker(installed_jit: bool) -> None:
+    if installed_jit:
+        from ...api import shutdown  # noqa: PLC0415
+
+        shutdown()
+
+
+def _handle_reloc_request(
+        req: object,
+        worker_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]],
+) -> tuple[ta.Any, ...]:
+    try:
+        if isinstance(req, tuple) and req and req[0] == 'reloc_mir':
+            name, ret, params, blocks = req[1]
+            n_slots = ta.cast(int, req[2])
+            arch = ta.cast(str, req[3])
+            cpu_caps = ta.cast('int | None', req[4]) if len(req) >= 5 else None
+            mir_fn = MirFunction(name, ret, params, blocks)
+            try:
+                text_bytes, pt_off, relocs, smaps = assemble_mir_relocatable(
+                    mir_fn, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
+                )
+            finally:
+                mir_fn.dispose()
+            return ('ok', text_bytes, pt_off, relocs, smaps)
+        if isinstance(req, tuple) and req and req[0] == 'plain_mir':
+            name, ret, params, blocks, syms = req[1]
+            arch = ta.cast(str, req[2])
+            comments = bool(req[3])
+            want_asm = bool(req[4])
+            fast = bool(req[5])
+            cpu_caps = ta.cast('int | None', req[6]) if len(req) >= 7 else None
+            meta: dict[str, ta.Any] = {}
+            if comments:
+                meta['comments'] = True
+                if syms is not None:
+                    meta['symbols'] = syms
+            mir_fn = MirFunction(name, ret, params, blocks, meta=meta)
+            try:
+                data, asm_text, smaps = assemble_mir_plain(
+                    mir_fn,
+                    arch,
+                    comments=comments,
+                    want_asm=want_asm,
+                    fast=fast,
+                    cpu_caps=cpu_caps,
+                    ins_memos=worker_memos,
+                )
+            finally:
+                mir_fn.dispose()
+            return ('ok_plain', data, asm_text, smaps)
+        if isinstance(req, tuple) and req and req[0] == 'plain_records':
+            from ...mir.backend import reuse_ins_memos  # noqa: PLC0415
+            from ...mir.stage import run_stage_in_process  # noqa: PLC0415
+
+            records = ta.cast('ta.Sequence[_qbe_il.Record]', req[1])
+            arch = ta.cast(str, req[2])
+            comments = bool(req[3])
+            want_asm = bool(req[4])
+            fast = bool(req[5])
+            cpu_caps = ta.cast('int | None', req[6]) if len(req) >= 7 else None
+            with reuse_ins_memos(worker_memos):
+                res = run_stage_in_process(
+                    records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
+                )
+            smaps_t: _SmapTuple = tuple(res.stackmaps.items()) if res.stackmaps else ()
+            return ('ok_plain', res.data, res.asm, smaps_t)
+        if isinstance(req, tuple) and req and req[0] == 'preserve':
+            from ...llpy.preserve import assemble_preserve_wrapper_relocatable  # noqa: PLC0415
+
+            arch = ta.cast(str, req[1])
+            cc = ta.cast(int, req[2])
+            n_gargs = ta.cast(int, req[3])
+            n_fargs = ta.cast(int, req[4])
+            has_fp_ret = bool(req[5])
+            text_bytes, pt_off = assemble_preserve_wrapper_relocatable(
+                arch=arch,
+                cc=cc,
+                n_gargs=n_gargs,
+                n_fargs=n_fargs,
+                has_fp_ret=has_fp_ret,
+            )
+            return ('ok_preserve', text_bytes, pt_off)
+        if isinstance(req, tuple) and len(req) in (5, 6) and req[0] == 'records':
+            records = ta.cast('ta.Sequence[_qbe_il.Record]', req[1])
+            fn_name = ta.cast(str, req[2])
+            n_slots = ta.cast(int, req[3])
+            arch = ta.cast(str, req[4])
+            cpu_caps = ta.cast('int | None', req[5]) if len(req) == 6 else None
+            text_bytes, pt_off, relocs, smaps = assemble_records_relocatable(
+                records, fn_name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
+            )
+            return ('ok', text_bytes, pt_off, relocs, smaps)
+        raise ValueError(f'unknown reloc worker request: {req!r}')
+    except QbeDieError as e:
+        return ('qbe_die', str(e))
+    except Exception as e:  # noqa: BLE001
+        return ('error', f'{type(e).__name__}: {e}')
+
+
+def worker_main(
+        stdin: ta.BinaryIO,
+        stdout: ta.BinaryIO,
+        *,
+        preload_cache_dir: str | None = None,
+        use_bundled: bool = False,
+        bundled_dir: str | None = None,
+) -> None:
+    installed_jit = _init_reloc_worker(
+        preload_cache_dir=preload_cache_dir,
+        use_bundled=use_bundled,
+        bundled_dir=bundled_dir,
+    )
     worker_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] = {}
     try:
         while True:
             try:
                 req = _read_msg(stdin)
-            except EOFError:
+            except (EOFError, BrokenPipeError, ConnectionResetError, OSError):
                 break
-
+            reply = _handle_reloc_request(req, worker_memos)
             try:
-                if isinstance(req, tuple) and req and req[0] == 'reloc_mir':
-                    name, ret, params, blocks = req[1]
-                    n_slots = ta.cast(int, req[2])
-                    arch = ta.cast(str, req[3])
-                    cpu_caps = ta.cast('int | None', req[4]) if len(req) >= 5 else None
-                    mir_fn = MirFunction(name, ret, params, blocks)
-                    try:
-                        text_bytes, pt_off, relocs, smaps = assemble_mir_relocatable(
-                            mir_fn, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
-                        )
-                    finally:
-                        mir_fn.dispose()
-                    _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
-                elif isinstance(req, tuple) and req and req[0] == 'plain_mir':
-                    name, ret, params, blocks, syms = req[1]
-                    arch = ta.cast(str, req[2])
-                    comments = bool(req[3])
-                    want_asm = bool(req[4])
-                    fast = bool(req[5])
-                    cpu_caps = ta.cast('int | None', req[6]) if len(req) >= 7 else None
-                    meta: dict[str, ta.Any] = {}
-                    if comments:
-                        meta['comments'] = True
-                        if syms is not None:
-                            meta['symbols'] = syms
-                    mir_fn = MirFunction(name, ret, params, blocks, meta=meta)
-                    try:
-                        data, asm_text, smaps = assemble_mir_plain(
-                            mir_fn,
-                            arch,
-                            comments=comments,
-                            want_asm=want_asm,
-                            fast=fast,
-                            cpu_caps=cpu_caps,
-                            ins_memos=worker_memos,
-                        )
-                    finally:
-                        mir_fn.dispose()
-                    _write_msg(stdout, ('ok_plain', data, asm_text, smaps))
-                elif isinstance(req, tuple) and req and req[0] == 'plain_records':
-                    from ...mir.backend import reuse_ins_memos  # noqa: PLC0415
-                    from ...mir.stage import run_stage_in_process  # noqa: PLC0415
-
-                    records = ta.cast('ta.Sequence[_qbe_il.Record]', req[1])
-                    arch = ta.cast(str, req[2])
-                    comments = bool(req[3])
-                    want_asm = bool(req[4])
-                    fast = bool(req[5])
-                    cpu_caps = ta.cast('int | None', req[6]) if len(req) >= 7 else None
-                    with reuse_ins_memos(worker_memos):
-                        res = run_stage_in_process(
-                            records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
-                        )
-                    smaps_t: _SmapTuple = tuple(res.stackmaps.items()) if res.stackmaps else ()
-                    _write_msg(stdout, ('ok_plain', res.data, res.asm, smaps_t))
-                elif isinstance(req, tuple) and req and req[0] == 'preserve':
-                    from ...llpy.preserve import assemble_preserve_wrapper_relocatable  # noqa: PLC0415
-
-                    arch = ta.cast(str, req[1])
-                    cc = ta.cast(int, req[2])
-                    n_gargs = ta.cast(int, req[3])
-                    n_fargs = ta.cast(int, req[4])
-                    has_fp_ret = bool(req[5])
-                    text_bytes, pt_off = assemble_preserve_wrapper_relocatable(
-                        arch=arch,
-                        cc=cc,
-                        n_gargs=n_gargs,
-                        n_fargs=n_fargs,
-                        has_fp_ret=has_fp_ret,
-                    )
-                    _write_msg(stdout, ('ok_preserve', text_bytes, pt_off))
-                elif isinstance(req, tuple) and len(req) in (5, 6) and req[0] == 'records':
-                    records = ta.cast('ta.Sequence[_qbe_il.Record]', req[1])
-                    fn_name = ta.cast(str, req[2])
-                    n_slots = ta.cast(int, req[3])
-                    arch = ta.cast(str, req[4])
-                    cpu_caps = ta.cast('int | None', req[5]) if len(req) == 6 else None
-                    text_bytes, pt_off, relocs, smaps = assemble_records_relocatable(
-                        records, fn_name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
-                    )
-                    _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
-                else:
-                    raise ValueError(f'unknown reloc worker request: {req!r}')
-            except QbeDieError as e:
-                _write_msg(stdout, ('qbe_die', str(e)))
-            except Exception as e:  # noqa: BLE001
-                _write_msg(stdout, ('error', f'{type(e).__name__}: {e}'))
+                _write_msg(stdout, reply)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                break
     finally:
-        if installed_jit:
-            from ...api import shutdown  # noqa: PLC0415
-
-            shutdown()
+        _cleanup_reloc_worker(installed_jit)
 
 
 def _parse_worker_argv(argv: ta.Sequence[str]) -> tuple[str | None, bool, str | None]:
@@ -832,16 +785,15 @@ def _parse_worker_argv(argv: ta.Sequence[str]) -> tuple[str | None, bool, str | 
 
 
 if __name__ == '__main__':
-    sys.setrecursionlimit(100000)
-    if hasattr(_signal, 'pthread_sigmask'):
-        _signal.pthread_sigmask(_signal.SIG_SETMASK, ())
-    _out = sys.stdout.buffer
-    sys.stdout = sys.stderr
     _preload, _use_bundled, _bundled_dir = _parse_worker_argv(sys.argv[1:])
-    worker_main(
-        sys.stdin.buffer,
-        _out,
-        preload_cache_dir=_preload,
-        use_bundled=_use_bundled,
-        bundled_dir=_bundled_dir,
+    _worker_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] = {}
+    run_subproc_worker(
+        lambda req: _handle_reloc_request(req, _worker_memos),
+        init=lambda: _init_reloc_worker(
+            preload_cache_dir=_preload,
+            use_bundled=_use_bundled,
+            bundled_dir=_bundled_dir,
+        ),
+        cleanup=_cleanup_reloc_worker,
+        recursion_limit=100_000,
     )

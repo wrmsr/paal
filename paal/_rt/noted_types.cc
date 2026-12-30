@@ -1,5 +1,7 @@
 #include "python.hh"
 
+#include <string.h>
+
 #include <new>
 #include <unordered_map>
 #include <vector>
@@ -53,6 +55,18 @@ struct NotedTypes {
 
 static const size_t NOTED_TYPES_SWEEP_MIN = 1024;
 static NotedTypes *noted_types = nullptr;  // allocated once, never freed (noted to the very end)
+static PyMutex noted_types_once;
+
+
+void
+noted_types_after_fork_child()
+{
+    memset(&noted_types_once, 0, sizeof(noted_types_once));
+    NotedTypes *n = static_cast<NotedTypes *>(_Py_atomic_load_ptr_relaxed(&noted_types));
+    if (n != nullptr) {
+        memset(&n->mutex, 0, sizeof(n->mutex));
+    }
+}
 
 
 static NotedTypes *
@@ -62,8 +76,7 @@ noted_types_get(void)
     if (n != nullptr) {
         return n;
     }
-    static PyMutex once;
-    PyMutex_LockFlags(&once, _Py_LOCK_DONT_DETACH);
+    PyMutex_LockFlags(&noted_types_once, _Py_LOCK_DONT_DETACH);
     n = static_cast<NotedTypes *>(_Py_atomic_load_ptr_acquire(&noted_types));
     if (n == nullptr) {
         n = new (std::nothrow) NotedTypes();
@@ -72,7 +85,7 @@ noted_types_get(void)
             _Py_atomic_store_ptr_release(&noted_types, n);
         }
     }
-    PyMutex_Unlock(&once);
+    PyMutex_Unlock(&noted_types_once);
     return n;
 }
 

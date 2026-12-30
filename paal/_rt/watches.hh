@@ -48,5 +48,8 @@ abc_sga_state_addr();
 uintptr_t
 paal_func_watcher_mask_addr();
 
+void
+watches_after_fork_child();
+
 
 }  // namespace rt

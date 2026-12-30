@@ -263,6 +263,17 @@ def take_compile_request_for_worker() -> tuple[
 def finish_compile_request(code: types.CodeType, /) -> None: ...
 
 
+def requeue_compile_request(
+        code: types.CodeType,
+        is_tier_up: bool,
+        is_self: bool,
+        function_ref: weakref.ref[types.FunctionType] | None = None,
+        globals_addr: int = 0,
+        builtins_addr: int = 0,
+        /,
+) -> bool: ...
+
+
 def mark_failed(code: types.CodeType, reason: ta.Any = None) -> None: ...
 
 

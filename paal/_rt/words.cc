@@ -396,6 +396,13 @@ struct ProfileEntry {
 }  // namespace
 
 
+void
+words_after_fork_child()
+{
+    std::memset(&g_probe_id_mutex, 0, sizeof(g_probe_id_mutex));
+}
+
+
 struct ProfileStore {
     PyObject_HEAD
     PyMutex lock;

@@ -14,10 +14,13 @@
 
 #include "codememory.hh"
 #include "codestate.hh"
+#include "noted_types.hh"
 #include "raii.hh"
 #include "reclaim.hh"
 #include "registry.hh"
 #include "rt.hh"
+#include "watches.hh"
+#include "words.hh"
 
 #include "internal/pycore_lock.h"
 #include "internal/pycore_qsbr.h"
@@ -1035,6 +1038,10 @@ static void
 atfork_child()
 {
     code_arena_after_fork_child();
+    codestate_after_fork_child();
+    watches_after_fork_child();
+    noted_types_after_fork_child();
+    words_after_fork_child();
     memset(&g_tcs_mutex, 0, sizeof(g_tcs_mutex));
     memset(&g_reclaim_mutex, 0, sizeof(g_reclaim_mutex));
     memset(&g_live_list_mutex, 0, sizeof(g_live_list_mutex));

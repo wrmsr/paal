@@ -123,26 +123,39 @@ class _ForkHookManager:
     @classmethod
     def _before_fork(cls) -> None:
         cls._lock.acquire()
-
-        for hook in cls._priority_ordered_hooks:
-            if (fn := hook.before_fork) is not None:
-                fn()
+        ran: list[_ForkHookManager.Hook] = []
+        try:
+            for hook in cls._priority_ordered_hooks:
+                if (fn := hook.before_fork) is not None:
+                    fn()
+                ran.append(hook)
+        except BaseException:
+            for hook in reversed(ran):
+                if (after := hook.after_fork_in_parent) is not None:
+                    try:
+                        after()
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+            cls._lock.release()
+            raise
 
     @classmethod
     def _after_fork_in_parent(cls) -> None:
-        for hook in cls._priority_ordered_hooks:
-            if (fn := hook.after_fork_in_parent) is not None:
-                fn()
-
-        cls._lock.release()
+        try:
+            for hook in cls._priority_ordered_hooks:
+                if (fn := hook.after_fork_in_parent) is not None:
+                    fn()
+        finally:
+            cls._lock.release()
 
     @classmethod
     def _after_fork_in_child(cls) -> None:
-        for hook in cls._priority_ordered_hooks:
-            if (fn := hook.after_fork_in_child) is not None:
-                fn()
-
-        cls._lock.release()
+        try:
+            for hook in cls._priority_ordered_hooks:
+                if (fn := hook.after_fork_in_child) is not None:
+                    fn()
+        finally:
+            cls._lock.release()
 
 
 #

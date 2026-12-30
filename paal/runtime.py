@@ -22,6 +22,12 @@ from .engines import DEFAULT_ENGINE
 from .engines import Engine
 from .engines import EngineRegistry
 from .hookless import HooklessSession
+from .workers.base import CompileCancelled
+from .workers.base import begin_compile_cancel
+from .workers.base import end_compile_cancel
+from .workers.base import is_compile_cancelled
+from .workers.fork import abort_all_active_subprocs
+from .workers.fork import register_fork_target
 lazy from .compiler import CompileFailure
 lazy from .compiler import format_instructions
 lazy from .config import DebugConfig
@@ -279,12 +285,12 @@ class _SlotDispatcher:
         while True:
             code: types.CodeType = cur[0]
             is_tier_up = bool(cur[4])
-            if rt._stop_event.is_set():  # noqa: SLF001
-                if is_tier_up:
-                    try:
-                        _rt.finish_compile_request(code)
-                    except Exception:  # noqa: BLE001, S110
-                        pass
+            if is_compile_cancelled() or rt._stop_event.is_set():  # noqa: SLF001
+                rt.engine_compiled_nothing()
+                try:
+                    _rt.requeue_compile_request(code, is_tier_up, cur_is_self, cur[1], cur[2], cur[3])
+                except Exception:  # noqa: BLE001, S110
+                    pass
                 return False
 
             req_dicts = _dicts_of(rt.code_dicts, CompileRequest(cur[0], cur[1], cur[2], cur[3]))
@@ -304,6 +310,13 @@ class _SlotDispatcher:
                 _WORKER_TLS.compiling_self = cur_is_self
                 try:
                     handled = bool(try_load_clean(rt, code, req_dicts))
+                except CompileCancelled:
+                    rt.engine_compiled_nothing()
+                    try:
+                        _rt.requeue_compile_request(code, is_tier_up, cur_is_self, cur[1], cur[2], cur[3])
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+                    return False
                 except Exception:  # noqa: BLE001
                     try:
                         rt._record_internal_failure(code)  # noqa: SLF001
@@ -436,6 +449,7 @@ class JitRuntime:
         self._optimized = 0  # the optimizing compiles among them that landed (what a soak's rounds got to run)
         self._threads: list[threading.Thread] = []
         self._runners: list[ScratchRunner] = []
+        self._stages: list[WorkerStage | None] = []
         self._clean_runner: CleanRunner | None = None
         self._workers: int = 0  # compile threads with a backend worker subprocess each (install(compile_workers=))
         self._self_accel_mode: SelfAccelMode = 'off'  # compiler self-acceleration mode ('off' | 'prepack' | 'dynamic')
@@ -444,6 +458,9 @@ class JitRuntime:
         self._debug: DebugConfig | None = None
         self._trace_listeners: tuple[TraceListener, ...] = ()
         self._atexit_registered: bool = False
+        self._fork_registered: bool = False
+        self._fork_quiescing: bool = False
+        self._fork_had_threads: bool = False
 
     @property
     def engine_name(self) -> str | None:
@@ -628,6 +645,7 @@ class JitRuntime:
             slot: int,
             ready: threading.Event,
             runner: ScratchRunner,
+            stage: WorkerStage | None = None,
     ) -> None:
         _rt.set_thread_disabled(True)
         _take_no_signals()
@@ -643,9 +661,11 @@ class JitRuntime:
         last_reclaim_compiles = 0
         _WORKER_TLS.in_worker = True
         _WORKER_TLS.scratch = runner
-        stage: WorkerStage | None = (
-            self.run_clean(lambda: WorkerStage(run_clean=self.run_clean)) if worker else None
-        )
+        if stage is None and worker:
+            stage = self.run_clean(lambda: WorkerStage(run_clean=self.run_clean))
+            with self._lock:
+                if slot < len(self._stages):
+                    self._stages[slot] = stage
         _WORKER_TLS.stage = stage
         dispatcher: _SlotDispatcher | None = (
             self.run_clean(lambda: _SlotDispatcher(self, stage)) if self._clean_runner is not None else None
@@ -735,6 +755,8 @@ class JitRuntime:
                         self._user_busy += 1
                     self._compiles += 1
 
+                req_taken = taken
+                cancelled = False
                 try:
                     if dispatcher is not None:
                         dispatcher.taken = taken
@@ -745,6 +767,7 @@ class JitRuntime:
                             if need_scratch:
                                 miss_taken = dispatcher.taken
                                 if miss_taken is not None:
+                                    req_taken = miss_taken
                                     code = miss_taken[0]
                                     is_tier_up = bool(miss_taken[4])
                                     runner.run(dispatcher)
@@ -767,18 +790,32 @@ class JitRuntime:
                             )
                         finally:
                             _WORKER_TLS.compiling_self = False
+                except CompileCancelled:
+                    cancelled = True
+                    try:
+                        self.engine_compiled_nothing()
+                        _rt.requeue_compile_request(
+                            code,
+                            is_tier_up,
+                            is_self,
+                            req_taken[1],
+                            req_taken[2],
+                            req_taken[3],
+                        )
+                    except Exception:  # noqa: BLE001, S110
+                        pass
                 except Exception:  # noqa: BLE001
                     try:
                         self._record_internal_failure(code)
                     except Exception:  # noqa: BLE001, S110
                         pass
                 finally:
-                    if is_tier_up:
+                    if is_tier_up and not cancelled:
                         try:
                             _rt.finish_compile_request(code)
                         except Exception:  # noqa: BLE001, S110
                             pass
-                    del taken, code  # (an idle compile thread holds no code object)
+                    del taken, req_taken, code  # (an idle compile thread holds no code object)
                     with self._lock:
                         self._busy -= 1
                         if not is_self:
@@ -790,7 +827,8 @@ class JitRuntime:
             runner.retire()
             if stage is not None:
                 set_stage(None)
-                stage.close()
+                if not self._fork_quiescing:
+                    stage.close()
             _rt.set_thread_disabled(False)
 
     def _reclaim_and_sweep(self, *, release_reserve: bool = False) -> None:
@@ -975,6 +1013,8 @@ class JitRuntime:
             pass
 
     def _compile_one(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
+        if is_compile_cancelled():
+            raise CompileCancelled('compile cancelled before dispatch')
         if self.is_stopping:
             return
         if is_instrumented(code) and not self.run_clean(lambda: self.compiles_under_monitoring(code)):
@@ -1052,6 +1092,53 @@ class JitRuntime:
         with self._lock:
             return self._compiled_metadata.get(code)
 
+    def _spawn_workers_locked(self, *, reuse_stages: bool) -> None:
+        self._stop_event = threading.Event()
+        # In self-accel mode (`'prepack'` or `'dynamic'`), keep QBE+ASM in-process (or on Vault's own
+        # `RelocWorkerPool`) rather than offloading over pipes to unaccelerated `paal.mir.worker` subprocesses.
+        use_subproc = self._workers > 0 and self._self_accel_mode == 'off'
+        n = self._workers or 1
+        if reuse_stages and len(self._stages) == n:
+            stages: list[WorkerStage | None] = self._stages
+        else:
+            stages = [None] * n
+            self._stages = stages
+        _rt.set_thread_disabled(True)
+        try:
+            if _rt.is_installed():
+                disable_runtime_control_code()
+                disable_scratch_runner_code()
+            ready_events = [threading.Event() for _ in range(n)]
+            self._clean_runner = CleanRunner(name=f'{THREAD_PREFIX}-clean') if n > 1 else None
+            clean_cb = self._clean_runner.run if self._clean_runner is not None else None
+            self._runners = [
+                ScratchRunner(
+                    name=f'{THREAD_PREFIX}-scratch-{i}' if n > 1 else f'{THREAD_PREFIX}-scratch',
+                    run_clean=clean_cb,
+                )
+                for i in range(n)
+            ]
+            self._threads = [
+                threading.Thread(
+                    target=self._run,
+                    args=(self._stop_event, use_subproc, i, ready_events[i], self._runners[i], stages[i]),
+                    name=f'{THREAD_PREFIX}-worker-{i}' if n > 1 else f'{THREAD_PREFIX}-worker',
+                    daemon=True,
+                )
+                for i in range(n)
+            ]
+            self._thread = self._threads[0]
+            old_mask = block_async_signals()
+            try:
+                for t in self._threads:
+                    t.start()
+            finally:
+                restore_signal_mask(old_mask)
+            for ev in ready_events:
+                ev.wait(timeout=5.0)
+        finally:
+            _rt.set_thread_disabled(False)
+
     def start(
             self,
             compile_workers: int = 0,
@@ -1068,6 +1155,10 @@ class JitRuntime:
                 self._atexit_registered = True
                 atexit.register(self._shutdown_at_exit)
 
+            if not self._fork_registered:
+                self._fork_registered = True
+                register_fork_target(self)
+
             if debug is not None and debug.sync:
                 self._stop_event = threading.Event()
                 self._workers = 0
@@ -1077,62 +1168,21 @@ class JitRuntime:
             if self._thread is not None and self._thread.is_alive():
                 return
 
-            self._stop_event = threading.Event()
             self._workers = max(0, compile_workers)
             self._self_accel_mode = normalize_self_accel(self_accel)
-            # In self-accel mode (`'prepack'` or `'dynamic'`), keep QBE+ASM in-process (or on Vault's own
-            # `RelocWorkerPool`) rather than offloading over pipes to unaccelerated `paal.mir.worker` subprocesses.
-            use_subproc = self._workers > 0 and self._self_accel_mode == 'off'
-            n = self._workers or 1
-            _rt.set_thread_disabled(True)
-            try:
-                if _rt.is_installed():
-                    disable_runtime_control_code()
-                    disable_scratch_runner_code()
-                ready_events = [threading.Event() for _ in range(n)]
-                self._clean_runner = CleanRunner(name=f'{THREAD_PREFIX}-clean') if n > 1 else None
-                clean_cb = self._clean_runner.run if self._clean_runner is not None else None
-                self._runners = [
-                    ScratchRunner(
-                        name=f'{THREAD_PREFIX}-scratch-{i}' if n > 1 else f'{THREAD_PREFIX}-scratch',
-                        run_clean=clean_cb,
-                    )
-                    for i in range(n)
-                ]
-                self._threads = [
-                    threading.Thread(
-                        target=self._run,
-                        args=(self._stop_event, use_subproc, i, ready_events[i], self._runners[i]),
-                        name=f'{THREAD_PREFIX}-worker-{i}' if n > 1 else f'{THREAD_PREFIX}-worker',
-                        daemon=True,
-                    )
-                    for i in range(n)
-                ]
-                self._thread = self._threads[0]
-                old_mask = block_async_signals()
-                try:
-                    for t in self._threads:
-                        t.start()
-                finally:
-                    restore_signal_mask(old_mask)
-                for ev in ready_events:
-                    ev.wait(timeout=5.0)
-            finally:
-                _rt.set_thread_disabled(False)
+            self._spawn_workers_locked(reuse_stages=False)
 
-    def _shutdown_at_exit(self) -> None:
-        try:
-            self.shutdown()
-            if _rt.is_installed():
-                self.hookless_session.end()
-                _rt.uninstall()
-        except Exception:  # noqa: BLE001, S110
-            pass
-
-    def shutdown(self) -> None:
+    def prepare_quiesce_before_fork(self) -> None:
         with self._lock:
+            self._fork_had_threads = bool(self._threads)
+            if not self._fork_had_threads:
+                return
+            self._fork_quiescing = True
             self._stop_event.set()
 
+    def join_before_fork(self) -> None:
+        if not self._fork_had_threads:
+            return
         while True:
             with self._lock:
                 threads = self._threads
@@ -1144,7 +1194,82 @@ class JitRuntime:
             for thread in threads:
                 thread.join(timeout=_SHUTDOWN_JOIN_TIMEOUT_S)
                 if thread.is_alive():
-                    raise RuntimeError('JIT worker thread did not stop')
+                    raise RuntimeError('JIT worker thread did not stop before fork')
+
+        with self._lock:
+            clean_runner = self._clean_runner
+            self._clean_runner = None
+        if clean_runner is not None:
+            clean_runner.stop()
+
+    def resume_after_fork_parent(self) -> None:
+        with self._lock:
+            had = self._fork_had_threads
+            self._fork_had_threads = False
+            self._fork_quiescing = False
+            if had and _rt.is_installed() and not self.sync:
+                self._spawn_workers_locked(reuse_stages=True)
+
+    def reset_after_fork_child(self) -> None:
+        self._lock = threading.RLock()
+        self._failures._lock = threading.RLock()  # noqa: SLF001
+        self._compiled_metadata._lock = threading.RLock()  # noqa: SLF001
+        self.code_dicts._lock = threading.RLock()  # noqa: SLF001
+        had = self._fork_had_threads
+        self._fork_had_threads = False
+        self._fork_quiescing = False
+        self._thread = None
+        self._threads = []
+        self._runners = []
+        self._stages = []
+        self._clean_runner = None
+        self._busy = 0
+        self._user_busy = 0
+        if had and _rt.is_installed() and not self.sync:
+            self._spawn_workers_locked(reuse_stages=False)
+
+    def _shutdown_at_exit(self) -> None:
+        try:
+            self.shutdown()
+            if _rt.is_installed():
+                self.hookless_session.end()
+                _rt.uninstall()
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    def shutdown(self) -> None:
+        begin_compile_cancel()
+        try:
+            with self._lock:
+                self._fork_quiescing = False
+                self._fork_had_threads = False
+                self._stop_event.set()
+            abort_all_active_subprocs()
+
+            while True:
+                with self._lock:
+                    threads = self._threads
+                    self._thread = None
+                    self._threads = []
+                    self._runners = []
+                if not threads:
+                    break
+                for thread in threads:
+                    thread.join(timeout=_SHUTDOWN_JOIN_TIMEOUT_S)
+                    if thread.is_alive():
+                        raise RuntimeError('JIT worker thread did not stop')
+        finally:
+            end_compile_cancel()
+
+        with self._lock:
+            stages = self._stages
+            self._stages = []
+        for st in stages:
+            if st is not None:
+                try:
+                    st.close()
+                except Exception:  # noqa: BLE001, S110
+                    pass
 
         self.flush_engine()
         with self._lock:
@@ -1220,6 +1345,11 @@ def get_runtime_compiled_codes() -> list[types.CodeType]:
 
 _RUNTIME_CONTROL_FUNCS: tuple[ta.Any, ...] = (
     JitRuntime._run,  # noqa: SLF001
+    JitRuntime._spawn_workers_locked,  # noqa: SLF001
+    JitRuntime.prepare_quiesce_before_fork,
+    JitRuntime.join_before_fork,
+    JitRuntime.resume_after_fork_parent,
+    JitRuntime.reset_after_fork_child,
     JitRuntime.is_idle,
     JitRuntime.flush_swaps,
     JitRuntime.get_compile_failure,

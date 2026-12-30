@@ -17,7 +17,6 @@ import pytest
 from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
-from ..mir import stage as mir_stage
 from ..mir.stage import WorkerStage
 from ..mir.stage import run_stage_in_process
 from ..qbe import il as qbe_il
@@ -99,7 +98,7 @@ def test_a_dead_worker_is_replaced_and_the_compile_still_lands() -> None:
         second = stage.run(_RECORDS, 'amd64', comments=False, want_asm=False)  # found dead before the request: replaced
         assert second.data == first.data and stage.restarts == 1 and stage.fallbacks == 0 and stage.alive
         # a worker lost mid-request (the pipe breaks under it): that compile in-process, the next on a fresh worker
-        with mock.patch.object(mir_stage, 'read_message', side_effect=EOFError('gone')):
+        with mock.patch.object(stage._client, '_read_exact', side_effect=EOFError('gone')):  # noqa: SLF001
             third = stage.run(_RECORDS, 'amd64', comments=False, want_asm=False)
         assert third.data == first.data
         assert stage.fallbacks == 1

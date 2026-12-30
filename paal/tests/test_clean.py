@@ -868,7 +868,7 @@ try:
         prt._SCRATCH_IDLE_RETIRE = saved_retire
         deadline = time.monotonic() + 15.0
         while time.monotonic() < deadline:
-            if prt._RUNTIME.is_idle() and not any(r.alive or r._exit_lock is not None for r in prt._RUNTIME._runners):
+            if prt._RUNTIME.is_idle() and not any(r.alive or r._handle is not None for r in prt._RUNTIME._runners):
                 break
             time.sleep(0.02)
         time.sleep(0.05)

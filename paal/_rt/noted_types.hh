@@ -10,5 +10,8 @@ namespace rt {
 void
 noted_types_settle();
 
+void
+noted_types_after_fork_child();
+
 
 }  // namespace rt

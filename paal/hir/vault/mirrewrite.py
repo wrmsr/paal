@@ -41,6 +41,7 @@ from ...sites.caches import GlobalCacheCells
 from ...targets import CPU_CAP_ARM64_LSE
 from ...utils import check
 from ...utils import dataclasses as dc
+from ...workers.base import check_compile_cancelled
 from ..ir.graphs import Graph
 from ..ir.ops import CallKnown
 from ..ir.ops import Const
@@ -915,6 +916,7 @@ def _assemble_relocatable(
     isolated subprocess (falling back in-process on any pipe error).
     """
 
+    check_compile_cancelled()
     if worker is not None:
         cm = worker.lease() if hasattr(worker, 'lease') else contextlib.nullcontext(worker)
         with cm as cli:
@@ -925,10 +927,12 @@ def _assemble_relocatable(
                 wres = cli.run(records, fn.name, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
         if wres is not None:
             return wres
+        check_compile_cancelled()
         rc = getattr(worker, '_run_clean', None)
         if rc is not None:
             rc(lambda: _warm_inproc_backend(arch))
 
+    check_compile_cancelled()
     records = _render_reloc_records(fn, n_slots)
     ctx = _qbe_util.Context()
     _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
@@ -940,7 +944,7 @@ def _assemble_relocatable(
     if memos is not None:
         set_ins_memos(ctx, memos)
     out = AsmOut(_get_asm_arches()[arch])
-    _qbe_driver.Driver(ctx, None, asm=out).build(records, '<paal-cache>')
+    _qbe_driver.Driver(ctx, None, asm=out, check_abort=check_compile_cancelled).build(records, '<paal-cache>')
     mod = out.finish(ctx)
     if stackmaps_out is not None:
         stackmaps_out.update(out.stackmaps.get(fn.name, {}))

@@ -20,6 +20,7 @@ from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target
 from ...utils import check
+from ...workers.base import check_compile_cancelled
 from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.ops import Generic
@@ -246,6 +247,7 @@ def _compile_secondary_part(
             use_deps=use_deps,
             arch=arch,
             relocating=True,
+            check_abort=check_compile_cancelled,
         ),
         LowerVariant(
             frameless=True,
@@ -453,7 +455,14 @@ def compile_relocatable(
     is_native = target is None or target.arch == get_native_target().arch
     emode = entry_mode if entry_mode is not None else (_rt.entry_mode() or 'eval_frame')
 
-    graph = build_graph(code, made, direct_entries=direct_entries, strict_heap=(memory_model == 'strict'))
+    check_compile_cancelled()
+    graph = build_graph(
+        code,
+        made,
+        direct_entries=direct_entries,
+        strict_heap=(memory_model == 'strict'),
+        check_abort=check_compile_cancelled,
+    )
     try:
         helpers = _setup_helpers(
             tgt,
@@ -493,6 +502,7 @@ def compile_relocatable(
                 use_deps=eff_use_deps,
                 arch=arch,
                 relocating=True,
+                check_abort=check_compile_cancelled,
             ),
             hooks=hooks,
         )

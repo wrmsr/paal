@@ -142,6 +142,17 @@ fast_list_clear_all()
 }
 
 
+void
+codestate_after_fork_child()
+{
+    memset(&rt_lock, 0, sizeof(rt_lock));
+    memset(&fast_list_mutex, 0, sizeof(fast_list_mutex));
+    for (RtState *st = active_states; st != nullptr; st = st->next_active) {
+        memset(&st->swap_mutex, 0, sizeof(st->swap_mutex));
+    }
+}
+
+
 // === Per-code co_extra state ===
 
 

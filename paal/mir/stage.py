@@ -18,16 +18,17 @@ a fresh one; a request the worker cannot serve falls back to the in-process stag
 of a worker.
 """
 import io
-import os
-import pickle
-import struct
 import subprocess
-import sys
 import threading
 import typing as ta
 
-from ..config import CONFIG_ENV_VAR
 from ..utils import dataclasses as dc
+from ..workers.base import CompileCancelled
+from ..workers.base import WorkerError
+from ..workers.base import is_compile_cancelled
+from ..workers.subproc import SubprocWorkerClient
+from ..workers.subproc import read_framed_message as read_message
+from ..workers.subproc import write_framed_message as write_message
 
 
 if ta.TYPE_CHECKING:
@@ -133,66 +134,51 @@ class InProcessStage:
         pass
 
 
-# The wire: a 4-byte length then a pickle, both ways. A request is (records, arch, comments, want_asm, fast, cpu_caps);
-# a reply is ('ok', data, asm[, stackmaps]) or ('error', repr).
-_HDR = struct.Struct('<I')
+class _StageSubprocClient(SubprocWorkerClient):
+    """`SubprocWorkerClient` subclass delegating process spawn to `WorkerStage._start` for observability hooks."""
 
+    def __init__(self, stage: WorkerStage, *, run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None) -> None:
+        worker_mod = f'{__name__.rpartition(".")[0]}.worker'
+        super().__init__(
+            module=worker_mod,
+            run_clean=run_clean,
+            stderr=None,
+            register=True,
+        )
+        self._stage = stage
 
-def write_message(f: ta.BinaryIO, obj: object) -> None:
-    payload = pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)
-    f.write(_HDR.pack(len(payload)))
-    f.write(payload)
-    f.flush()
-
-
-def read_message(f: ta.BinaryIO) -> object:
-    hdr = f.read(_HDR.size)
-    if len(hdr) != _HDR.size:
-        raise EOFError('stage pipe closed')
-    (n,) = _HDR.unpack(hdr)
-    payload = f.read(n)
-    if len(payload) != n:
-        raise EOFError('stage pipe closed mid-message')
-    return pickle.loads(payload)  # noqa: S301  (our own subprocess, our own pipe)
+    def _start_proc(self) -> subprocess.Popen[bytes]:
+        return self._stage._start()  # noqa: SLF001
 
 
 class WorkerStage:
-    """The backend compile stage in a subprocess of this interpreter, started lazily on first use."""
+    """The backend compile stage in a hardened subprocess of this interpreter, started lazily on first use."""
 
     def __init__(
             self,
             *,
             run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
     ) -> None:
-        self._proc: subprocess.Popen | None = None
         self._run_clean = run_clean
-        self.starts = 0          # worker processes started (observability, tests)
+        self._client = _StageSubprocClient(self, run_clean=run_clean)
         self.fallbacks = 0       # requests served in-process after a worker failure
-        # Warm CPython `_pickle`'s one-shot static kwarg tuple on this clean thread so `paal-scratch` never initializes
-        # it inside an ephemeral scratch segment on first `write_message()`.
-        pickle.dumps(None, protocol=pickle.HIGHEST_PROTOCOL)
 
-    def _start(self) -> subprocess.Popen:
+    @property
+    def starts(self) -> int:
+        return self._client.starts
+
+    @property
+    def _proc(self) -> subprocess.Popen[bytes] | None:
+        return self._client._proc  # noqa: SLF001
+
+    def _start(self) -> subprocess.Popen[bytes]:
         # the same interpreter, with this process's import path, so the worker finds the same paal
-        env = dict(os.environ)
-        env[CONFIG_ENV_VAR] = 'false'
-        env['PYTHONPATH'] = os.pathsep.join(p for p in sys.path if p) + (
-            os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
-        self.starts += 1
-        worker_mod = f'{__name__.rpartition(".")[0]}.worker'
-        return subprocess.Popen(  # noqa: S603
-            [sys.executable, '-m', worker_mod],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=None,  # the worker's stderr is ours: qbe's own diagnostics, if any, land where they always did
-            env=env,
-        )
+        return SubprocWorkerClient._start_proc(self._client)  # noqa: SLF001
 
     def ensure_started(self) -> None:
         """Start (or replace a dead) worker subprocess on the current (clean) thread before scratch dispatch."""
 
-        if self._proc is None or self._proc.poll() is not None:
-            self._proc = self._start()
+        self._client.ensure_started()
 
     def run(
         self,
@@ -205,26 +191,21 @@ class WorkerStage:
         cpu_caps: int | None = None,
     ) -> StageResult:
         try:
-            if self._proc is None or self._proc.poll() is not None:
-                if self._run_clean is not None:
-                    self._run_clean(self.ensure_started)
-                else:
-                    self.ensure_started()
-            proc = self._proc
-            if proc is None:
-                raise OSError('stage worker failed to start')
-            write_message(ta.cast(ta.BinaryIO, proc.stdin), (records, arch, comments, want_asm, fast, cpu_caps))
-            reply = read_message(ta.cast(ta.BinaryIO, proc.stdout))
-        except (OSError, EOFError, pickle.PickleError):
+            reply = self._client.call((records, arch, comments, want_asm, fast, cpu_caps))
+        except CompileCancelled:
+            raise
+        except WorkerError:
+            if is_compile_cancelled():
+                raise CompileCancelled('stage worker cancelled during compile') from None
             # the worker is gone or the pipe is broken: this compile in-process, a fresh worker for the next
             self.fallbacks += 1
-            self.close()
+            self._client.reset()
             return run_stage_in_process(
                 records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
             )
         if not isinstance(reply, tuple) or not reply or reply[0] not in ('ok', 'error'):
             self.fallbacks += 1
-            self.close()
+            self._client.reset()
             return run_stage_in_process(
                 records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
             )
@@ -234,17 +215,11 @@ class WorkerStage:
             raise RuntimeError(f'stage (worker): {reply[1]}')
         return StageResult(reply[1], reply[2], reply[3] if len(reply) > 3 else None)
 
+    def abort(self) -> None:
+        self._client.abort_if_active()
+
     def close(self) -> None:
-        proc, self._proc = self._proc, None
-        if proc is None:
-            return
-        try:
-            if proc.stdin is not None:
-                proc.stdin.close()
-            proc.wait(timeout=5)
-        except Exception:  # noqa: BLE001
-            proc.kill()
-            proc.wait(timeout=5)
+        self._client.close()
 
     @property
     def restarts(self) -> int:
@@ -254,7 +229,7 @@ class WorkerStage:
 
     @property
     def alive(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
+        return self._client.alive
 
 
 _tls = threading.local()
@@ -270,26 +245,37 @@ def current_stage() -> Stage | None:
     return getattr(_tls, 'stage', None)
 
 
+def handle_worker_request(req: object) -> tuple[ta.Any, ...]:
+    """Process one MIR backend worker request tuple and return the reply tuple."""
+
+    records, arch, comments, want_asm, fast, cpu_caps = ta.cast(
+        'tuple[ta.Sequence[_qbe_il.Record], str, bool, bool, bool, int | None]',
+        req,
+    )
+    try:
+        res = run_stage_in_process(
+            records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
+        )
+        return ('ok', res.data, res.asm, res.stackmaps) if res.stackmaps else ('ok', res.data, res.asm)
+    except Exception as e:  # noqa: BLE001
+        buf = io.StringIO()
+        buf.write(f'{type(e).__name__}: {e}')
+        return ('error', buf.getvalue())
+
+
 def worker_main(inp: ta.BinaryIO, out: ta.BinaryIO) -> None:
     """The worker's loop: binary IL record requests in, machine-code replies out, until the pipe closes."""
+
+    import sys  # noqa: PLC0415
 
     sys.setrecursionlimit(max(100_000, sys.getrecursionlimit()))
     while True:
         try:
             req = read_message(inp)
-        except EOFError:
+        except (EOFError, BrokenPipeError, ConnectionResetError, OSError):
             return
-        records, arch, comments, want_asm, fast, cpu_caps = ta.cast(
-            'tuple[ta.Sequence[_qbe_il.Record], str, bool, bool, bool, int | None]',
-            req,
-        )
+        reply = handle_worker_request(req)
         try:
-            res = run_stage_in_process(
-                records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
-            )
-            reply: tuple = ('ok', res.data, res.asm, res.stackmaps) if res.stackmaps else ('ok', res.data, res.asm)
-        except Exception as e:  # noqa: BLE001
-            buf = io.StringIO()
-            buf.write(f'{type(e).__name__}: {e}')
-            reply = ('error', buf.getvalue())
-        write_message(out, reply)
+            write_message(out, reply)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
