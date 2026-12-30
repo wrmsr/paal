@@ -6,6 +6,7 @@ import itertools
 import types
 import typing as ta
 
+from ...rt import is_rt_available
 from .. import internals as dci
 from ..names import CLASS_SPEC_ATTR
 from ..names import STD_GENERATED_ATTR
@@ -211,7 +212,7 @@ class SlotsProcessor(Processor):
         slot_fields = self._ctx[SlotFields]
         struct_plan = ta.cast('StructPlan | None', self._ctx[StructPlan])
 
-        if struct_plan is not None:
+        if struct_plan is not None and is_rt_available():
             return make_struct_class(
                 cls,
                 slot_fields,

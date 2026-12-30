@@ -1,5 +1,6 @@
 import asyncio
 import dataclasses as dc
+import shutil
 import typing as ta
 
 from .base import Precheck
@@ -26,6 +27,9 @@ class GitBlacklistPrecheck(Precheck['GitBlacklistPrecheck.Config']):
         super().__init__(config)
 
     async def run(self) -> ta.AsyncGenerator[Precheck.Violation]:
+        if not shutil.which('git'):
+            return
+
         for f in self._config.files:
             proc = await asyncio.create_subprocess_exec('git', 'status', '-s', f)
             await proc.communicate()
