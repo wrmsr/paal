@@ -25,7 +25,7 @@ def test_key_reusable_after_early_exit() -> None:
     assert exits == [1, 2]
 
 
-@pytest.mark.asyncs('asyncio')
+@pytest.mark.asyncio
 async def test_async_key_reusable_after_early_exit() -> None:
     exits = []
 
@@ -158,7 +158,7 @@ def test_enter_context_property_and_errors() -> None:
 ##
 
 
-@pytest.mark.asyncs('asyncio')
+@pytest.mark.asyncio
 async def test_enter_async_context_classmethod() -> None:
     result: list[ta.Any] = []
 
@@ -179,7 +179,7 @@ async def test_enter_async_context_classmethod() -> None:
     assert result == [('enter', TestCM), ('exit', TestCM, None, None, None)]
 
 
-@pytest.mark.asyncs('asyncio')
+@pytest.mark.asyncio
 async def test_enter_async_context_staticmethod() -> None:
     result: list[ta.Any] = []
 
@@ -200,7 +200,7 @@ async def test_enter_async_context_staticmethod() -> None:
     assert result == ['enter', ('exit', None, None, None)]
 
 
-@pytest.mark.asyncs('asyncio')
+@pytest.mark.asyncio
 async def test_enter_async_context_slots() -> None:
     result: list[ta.Any] = []
 
@@ -226,7 +226,7 @@ async def test_enter_async_context_slots() -> None:
         assert result == ['enter', ('exit', None, None, None)]
 
 
-@pytest.mark.asyncs('asyncio')
+@pytest.mark.asyncio
 async def test_enter_async_context_property_and_errors() -> None:
     result: list[ta.Any] = []
 
