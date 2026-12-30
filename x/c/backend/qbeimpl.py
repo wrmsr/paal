@@ -135,6 +135,8 @@ class QbeCodeGenerator(CodeGenerator):
             ir_module: IrModule,
             *,
             optimize: OptimizeConfig,
+            frame_pointer: bool = True,
+            unwind_tables: bool = True,
             emit_il_text: bool = False,
             emit_asm_text: bool = False,
     ) -> CompiledUnit:
@@ -147,6 +149,10 @@ class QbeCodeGenerator(CodeGenerator):
         qbe_util.set_target(ctx, qbe_target)
         if optimize.qbe_fast:
             ctx.options['fast'] = True
+        if frame_pointer:
+            ctx.options['no_omit_fp'] = True
+        if unwind_tables:
+            ctx.options['emit_eh_frame'] = True
 
         asm_out = AsmOut(ir_module.target.arch)
         Driver(ctx, None, asm=asm_out).build(records, ir_module.name)
@@ -160,6 +166,8 @@ class QbeCodeGenerator(CodeGenerator):
             qbe_util.set_target(text_ctx, qbe_target)
             if optimize.qbe_fast:
                 text_ctx.options['fast'] = True
+            if frame_pointer:
+                text_ctx.options['no_omit_fp'] = True
             buf = io.StringIO()
             Driver(text_ctx, buf).build(records, ir_module.name)
             nn(text_ctx.T.emitfin)(text_ctx, buf)

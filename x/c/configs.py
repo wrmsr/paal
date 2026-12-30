@@ -117,6 +117,8 @@ class CompileConfig:
     preprocess: PreprocessConfig = dc.field(default_factory=PreprocessConfig)
     optimize: OptimizeConfig = dc.field(default_factory=OptimizeConfig)
     debug_info: bool = False
+    frame_pointer: bool = True
+    unwind_tables: bool = True
     emit_il_text: bool = False
     emit_asm_text: bool = False
 

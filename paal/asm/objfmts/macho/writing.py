@@ -48,12 +48,15 @@ from .targets import macho_target
 _SECTION_ORDER: ta.Sequence[SectionKind] = (
     SectionKind.TEXT,
     SectionKind.RODATA,
+    SectionKind.EH_FRAME,
     SectionKind.DATA,
     SectionKind.INIT_ARRAY,
     SectionKind.FINI_ARRAY,
     SectionKind.TDATA,
     SectionKind.TLV_VARS,
     SectionKind.DEBUG_LINE,
+    SectionKind.DEBUG_ABBREV,
+    SectionKind.DEBUG_INFO,
     SectionKind.BSS,
     SectionKind.TBSS,
 )
@@ -61,12 +64,15 @@ _SECTION_ORDER: ta.Sequence[SectionKind] = (
 _SECT_SEG_NAMES: ta.Mapping[SectionKind, tuple[str, str]] = frozendict({
     SectionKind.TEXT: ('__text', '__TEXT'),
     SectionKind.RODATA: ('__const', '__TEXT'),
+    SectionKind.EH_FRAME: ('__eh_frame', '__TEXT'),
     SectionKind.DATA: ('__data', '__DATA'),
     SectionKind.INIT_ARRAY: ('__mod_init_func', '__DATA'),
     SectionKind.FINI_ARRAY: ('__mod_term_func', '__DATA'),
     SectionKind.TDATA: ('__thread_data', '__DATA'),
     SectionKind.TLV_VARS: ('__thread_vars', '__DATA'),
     SectionKind.DEBUG_LINE: ('__debug_line', '__DWARF'),
+    SectionKind.DEBUG_ABBREV: ('__debug_abbrev', '__DWARF'),
+    SectionKind.DEBUG_INFO: ('__debug_info', '__DWARF'),
     SectionKind.BSS: ('__bss', '__DATA'),
     SectionKind.TBSS: ('__thread_bss', '__DATA'),
 })
@@ -75,7 +81,7 @@ _SECT_SEG_NAMES: ta.Mapping[SectionKind, tuple[str, str]] = frozendict({
 def _section_flags(kind: SectionKind) -> int:
     if kind is SectionKind.TEXT:
         return consts.S_ATTR_PURE_INSTRUCTIONS | consts.S_ATTR_SOME_INSTRUCTIONS
-    if kind is SectionKind.DEBUG_LINE:
+    if kind in (SectionKind.DEBUG_LINE, SectionKind.DEBUG_ABBREV, SectionKind.DEBUG_INFO):
         return consts.S_ATTR_DEBUG
     if kind is SectionKind.BSS:
         return consts.S_ZEROFILL

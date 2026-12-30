@@ -20,8 +20,13 @@ from ..asm.errors import UnsupportedFeatureError
 from ..asm.labels import Label
 from ..asm.lite.relocations import RelocationKind
 from ..asm.modules import Module
+from ..asm.objfmts.dwarf import CfiOp
+from ..asm.objfmts.dwarf import FdeSpec
 from ..asm.objfmts.dwarf import LineRow
+from ..asm.objfmts.dwarf import SubprogramInfo
+from ..asm.objfmts.dwarf import encode_debug_info
 from ..asm.objfmts.dwarf import encode_debug_line
+from ..asm.objfmts.dwarf import encode_eh_frame
 from ..asm.relocations import Relocation
 from ..asm.sections import Section
 from ..asm.sections import SectionKind
@@ -131,8 +136,20 @@ def _abs_kind(arch: Arch, size: int) -> RelocationKind:
         from ..asm.arm64.lite.fields import Arm64RelocationKind  # noqa: PLC0415
         if size == 8:
             return Arm64RelocationKind.ABS64
+        if size == 4:
+            return Arm64RelocationKind.ABS32
 
     raise UnsupportedFeatureError(f'no absolute relocation for a {size}-byte data item on {arch.value}')
+
+
+def _pcrel32_kind(arch: Arch) -> RelocationKind:
+    if arch is Arch.AMD64:
+        from ..asm.amd64.relocationkinds import Amd64RelocationKind  # noqa: PLC0415
+        return Amd64RelocationKind.PC32
+    if arch is Arch.ARM64:
+        from ..asm.arm64.lite.fields import Arm64RelocationKind  # noqa: PLC0415
+        return Arm64RelocationKind.PREL32
+    raise UnsupportedFeatureError(f'no 32-bit PC-relative relocation on {arch.value}')
 
 
 def _decode_string(lit: str) -> bytes:
@@ -227,6 +244,7 @@ class _Function(ta.NamedTuple):
     start: Label
     end: Label
     export: bool
+    cfi: list[tuple[Label, CfiOp]]
 
 
 class AsmOut:
@@ -280,6 +298,14 @@ class AsmOut:
     def record_stackmaps(self, fn_name: str, sites: dict[int, tuple[StackMapLoc, ...]]) -> None:
         self._stackmaps[fn_name] = sites
 
+    def record_cfi(self, op: CfiOp) -> None:
+        """Record a DWARF CFI unwind operation bound to the current machine-code offset of the active function."""
+
+        if not self._functions:
+            return
+        lbl = self._asm.bind()
+        self._functions[-1].cfi.append((lbl, op))
+
     # functions (emit.py's emitfnlnk / elf_emitfnfin)
 
     def begin_function(self, ctx: Context, name: str, lnk: Lnk) -> None:
@@ -292,7 +318,7 @@ class AsmOut:
             self._text_alignment = max(self._text_alignment, lnk.align)
 
         sym = symbol_name(ctx, name)
-        self._functions.append(_Function(sym, self._asm.bind(name=sym), self._asm.label(), lnk.export))
+        self._functions.append(_Function(sym, self._asm.bind(name=sym), self._asm.label(), lnk.export, []))
 
     def end_function(self) -> None:
         self._asm.bind(self._functions[-1].end)
@@ -439,17 +465,96 @@ class AsmOut:
             if self._dbg_files and self._dbg_locs:
                 first_fn = self._functions[0]
                 first_start = frag.label_offsets[first_fn.start]
-                rows = [
-                    LineRow(base + frag.label_offsets[lbl], fidx, line, col)
-                    for lbl, fidx, line, col in self._dbg_locs
-                ]
+                raw_rows = sorted(
+                    (
+                        LineRow(base + frag.label_offsets[lbl], fidx, line, col)
+                        for lbl, fidx, line, col in self._dbg_locs
+                    ),
+                    key=lambda r: r.offset,
+                )
+                # Anchor each function's prologue start and mark its first body dbgloc as `prologue_end` so
+                # gdb/lldb land breakpoints cleanly on the first statement and step line-by-line!
+                pref = ctx.T.assym
+                subprogs: list[SubprogramInfo] = []
+                rows: list[LineRow] = []
+                for f in self._functions:
+                    fstart = base + frag.label_offsets[f.start]
+                    fend = base + frag.label_offsets[f.end]
+                    src_name = f.name[len(pref):] if pref and f.name.startswith(pref) else f.name
+                    fn_rows = [r for r in raw_rows if fstart <= r.offset < fend]
+                    if fn_rows:
+                        first_r = fn_rows[0]
+                        dfile, dline = first_r.file_index, first_r.line
+                        if first_r.offset > fstart:
+                            rows.append(LineRow(fstart, dfile, dline, 0))
+                        rows.append(LineRow(
+                            first_r.offset,
+                            first_r.file_index,
+                            first_r.line,
+                            first_r.column,
+                            prologue_end=True,
+                        ))
+                        rows.extend(fn_rows[1:])
+                    else:
+                        dfile, dline = 1, 1
+                    subprogs.append(SubprogramInfo(
+                        symbol=f.name,
+                        name=src_name,
+                        size=max(0, fend - fstart),
+                        low_pc=fstart if ctx.T.apple else 0,
+                        decl_file=dfile,
+                        decl_line=dline,
+                        is_external=f.export,
+                    ))
+
+                cu_end = base + len(frag.data)
                 dl_bytes, addr_off = encode_debug_line(
                     self._dbg_files,
                     rows,
-                    end_offset=base + len(frag.data),
+                    end_offset=cu_end,
                     base_address=0,
                 )
+                abs8 = _abs_kind(self._arch, 8)
                 dsec = self._module.section(SectionKind.DEBUG_LINE)
-                dsec.put(dl_bytes, [Relocation(addr_off, _abs_kind(self._arch, 8), first_fn.name, -first_start)])
+                dsec.put(dl_bytes, [Relocation(addr_off, abs8, first_fn.name, -first_start)])
+
+                di = encode_debug_info(
+                    self._dbg_files[0],
+                    cu_size=cu_end - base,
+                    subprograms=subprogs,
+                    cu_low_pc=base if ctx.T.apple else 0,
+                )
+                asec = self._module.section(SectionKind.DEBUG_ABBREV)
+                asec.put(di.abbrev_bytes)
+
+                isec = self._module.section(SectionKind.DEBUG_INFO)
+                if ctx.T.apple:
+                    # Mach-O `.o` `__DWARF,__debug_info` carries in-place `__TEXT,__text` offsets (no relocs).
+                    isec.put(di.info_bytes)
+                else:
+                    abs4 = _abs_kind(self._arch, 4)
+                    info_relocs: list[Relocation] = [
+                        Relocation(di.cu_low_pc_patch, abs8, first_fn.name, -first_start),
+                        *(Relocation(poff, abs8, psym, 0) for psym, poff in di.subprogram_low_pc_patches),
+                        Relocation(di.abbrev_off_patch, abs4, '$section$DEBUG_ABBREV', 0),
+                        Relocation(di.stmt_list_patch, abs4, '$section$DEBUG_LINE', 0),
+                    ]
+                    isec.put(di.info_bytes, info_relocs)
+
+            if ctx.options.get('emit_eh_frame'):
+                pcrel = not ctx.T.apple
+                fdes: list[FdeSpec] = []
+                for f in self._functions:
+                    fstart = frag.label_offsets[f.start]
+                    fend = frag.label_offsets[f.end]
+                    evs = [(frag.label_offsets[lbl] - fstart, op) for lbl, op in f.cfi]
+                    fdes.append(FdeSpec(symbol=f.name, size=max(0, fend - fstart), events=evs))
+                eh = encode_eh_frame(self._arch, fdes, pcrel_sdata4=pcrel)
+                if eh.data:
+                    rkind = _pcrel32_kind(self._arch) if pcrel else _abs_kind(self._arch, 8)
+                    eh_relocs = [Relocation(off, rkind, sym, 0) for off, sym in eh.pc_begin_relocs]
+                    esec = self._module.section(SectionKind.EH_FRAME)
+                    esec.request_alignment(8)
+                    esec.put(eh.data, eh_relocs)
 
         return self._module

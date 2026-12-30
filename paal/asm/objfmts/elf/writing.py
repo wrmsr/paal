@@ -34,6 +34,7 @@ from .targets import elf_target
 _ALLOC_ORDER: ta.Sequence[SectionKind] = (
     SectionKind.TEXT,
     SectionKind.RODATA,
+    SectionKind.EH_FRAME,
     SectionKind.DATA,
     SectionKind.INIT_ARRAY,
     SectionKind.FINI_ARRAY,
@@ -41,11 +42,14 @@ _ALLOC_ORDER: ta.Sequence[SectionKind] = (
     SectionKind.BSS,
     SectionKind.TBSS,
     SectionKind.DEBUG_LINE,
+    SectionKind.DEBUG_ABBREV,
+    SectionKind.DEBUG_INFO,
 )
 
 _SECTION_NAMES: ta.Mapping[SectionKind, str] = frozendict({
     SectionKind.TEXT: '.text',
     SectionKind.RODATA: '.rodata',
+    SectionKind.EH_FRAME: '.eh_frame',
     SectionKind.DATA: '.data',
     SectionKind.INIT_ARRAY: '.init_array',
     SectionKind.FINI_ARRAY: '.fini_array',
@@ -53,11 +57,14 @@ _SECTION_NAMES: ta.Mapping[SectionKind, str] = frozendict({
     SectionKind.BSS: '.bss',
     SectionKind.TBSS: '.tbss',
     SectionKind.DEBUG_LINE: '.debug_line',
+    SectionKind.DEBUG_ABBREV: '.debug_abbrev',
+    SectionKind.DEBUG_INFO: '.debug_info',
 })
 
 _SECTION_FLAGS: ta.Mapping[SectionKind, int] = frozendict({
     SectionKind.TEXT: consts.SHF_ALLOC | consts.SHF_EXECINSTR,
     SectionKind.RODATA: consts.SHF_ALLOC,
+    SectionKind.EH_FRAME: consts.SHF_ALLOC,
     SectionKind.DATA: consts.SHF_ALLOC | consts.SHF_WRITE,
     SectionKind.INIT_ARRAY: consts.SHF_ALLOC | consts.SHF_WRITE,
     SectionKind.FINI_ARRAY: consts.SHF_ALLOC | consts.SHF_WRITE,
@@ -65,6 +72,8 @@ _SECTION_FLAGS: ta.Mapping[SectionKind, int] = frozendict({
     SectionKind.BSS: consts.SHF_ALLOC | consts.SHF_WRITE,
     SectionKind.TBSS: consts.SHF_ALLOC | consts.SHF_WRITE | consts.SHF_TLS,
     SectionKind.DEBUG_LINE: 0,
+    SectionKind.DEBUG_ABBREV: 0,
+    SectionKind.DEBUG_INFO: 0,
 })
 
 _SECTION_TYPES: ta.Mapping[SectionKind, int] = frozendict({
@@ -241,6 +250,10 @@ class ElfWriter:
             sym_index[s.name] = len(syms)
             syms.append(self._encode_symbol(s, alloc_index, split_slot_map, strtab))
 
+        # Bind `$section$<KIND>` names to the local STT_SECTION symbols BEFORE collecting undefineds!
+        for k, sym_idx in section_sym_index.items():
+            sym_index.setdefault(f'$section${k.name}', sym_idx)
+
         # undefined symbols referenced by relocations (including explicit UndefinedSymbolDef entries)
         tls_undefs: set[str] = set()
         for sec in module.sections:
@@ -260,10 +273,6 @@ class ElfWriter:
             sym_index[name] = len(syms)
             stype = consts.STT_TLS if name in tls_undefs else consts.STT_NOTYPE
             syms.append(Elf64Symbol(strtab.add(name), consts.st_info(consts.STB_GLOBAL, stype), 0, 0, 0, 0))
-
-        # let section-relative relocations (rare for us) also resolve to section symbols by name if needed
-        for k, sym_idx in section_sym_index.items():
-            sym_index.setdefault(f'$section${k.name}', sym_idx)
 
         return syms, sym_index
 

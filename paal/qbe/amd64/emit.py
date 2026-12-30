@@ -863,7 +863,7 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
         e = _E(f, fn)
         emitfnlnk(self._ctx, fn.name, fn.lnk, f)
         f.write('\tendbr64\n')
-        if not fn.leaf or fn.vararg or fn.dynalloc:
+        if not fn.leaf or fn.vararg or fn.dynalloc or self._ctx.options.get('no_omit_fp'):
             e.fp = RBP
             f.write('\tpushq %rbp\n\tmovq %rsp, %rbp\n')
         else:
@@ -1004,7 +1004,7 @@ class _Amd64WinabiEmitfn(_Amd64Emitfn):
             f.write('\tmovq %r8, 0x18(%rsp)\n')
             f.write('\tmovq %r9, 0x20(%rsp)\n')
 
-        if not fn.leaf or fn.vararg or fn.dynalloc:
+        if not fn.leaf or fn.vararg or fn.dynalloc or self._ctx.options.get('no_omit_fp'):
             e.fp = RBP
             f.write('\tpushq %rbp\n\tmovq %rsp, %rbp\n')
         else:

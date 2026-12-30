@@ -417,3 +417,56 @@ export function l $pick_or_default(l %p) {
     txt_a = next(s for s in mod_asm.sections if s.kind is SectionKind.TEXT)
     txt_t = next(s for s in mod_txt.sections if s.kind is SectionKind.TEXT)
     assert txt_a.data == txt_t.data
+
+
+@pytest.mark.parametrize(
+    ('targ_fn', 'arch', 'fp_insn'),
+    [
+        (amd64_targ.t_amd64_sysv, Arch.AMD64, 'pushq %rbp'),
+        (arm64_targ.t_arm64, Arch.ARM64, 'stp\tx29, x30'),
+    ],
+)
+def test_no_omit_fp_and_eh_frame_leaf_function(targ_fn, arch, fp_insn):
+    """Verify `ctx.options['no_omit_fp']` preserves FP on leaf functions and `emit_eh_frame` emits `.eh_frame`."""
+
+    src = """
+export function w $leaf_inc(w %x) {
+@start
+    %y =w add %x, 1
+    ret %y
+}
+"""
+    # Default: leaf omits frame pointer and does NOT emit .eh_frame (zero JIT overhead!).
+    ctx_def = Context()
+    util.set_target(ctx_def, targ_fn())
+    buf_def = io.StringIO()
+    Driver(ctx_def, buf_def).parse(io.StringIO(src), 'leaf.ssa')
+    assert fp_insn not in buf_def.getvalue()
+
+    out_def = AsmOut(arch)
+    ctx_def2 = Context()
+    util.set_target(ctx_def2, targ_fn())
+    Driver(ctx_def2, None, asm=out_def).parse(io.StringIO(src), 'leaf.ssa')
+    mod_def = out_def.finish(ctx_def2)
+    assert SectionKind.EH_FRAME not in {s.kind for s in mod_def.sections}
+
+    # With `no_omit_fp` + `emit_eh_frame`: leaf emits frame pointer AND `.eh_frame` (and text/asm match!).
+    ctx_fp = Context()
+    util.set_target(ctx_fp, targ_fn())
+    ctx_fp.options['no_omit_fp'] = True
+    buf_fp = io.StringIO()
+    Driver(ctx_fp, buf_fp).parse(io.StringIO(src), 'leaf.ssa')
+    assert fp_insn in buf_fp.getvalue()
+
+    out_fp = AsmOut(arch)
+    ctx_fp2 = Context()
+    util.set_target(ctx_fp2, targ_fn())
+    ctx_fp2.options['no_omit_fp'] = True
+    ctx_fp2.options['emit_eh_frame'] = True
+    Driver(ctx_fp2, None, asm=out_fp).parse(io.StringIO(src), 'leaf.ssa')
+    mod_fp = out_fp.finish(ctx_fp2)
+    assert SectionKind.EH_FRAME in {s.kind for s in mod_fp.sections}
+    mod_txt = assemble_text(buf_fp.getvalue(), arch, dialect=AsmDialect.ELF)
+    txt_a = next(s for s in mod_fp.sections if s.kind is SectionKind.TEXT)
+    txt_t = next(s for s in mod_txt.sections if s.kind is SectionKind.TEXT)
+    assert txt_a.data == txt_t.data

@@ -194,9 +194,15 @@ def link_object_from_module(name: str, arch: Arch, mod: Module) -> LinkObject:
 def _elf_section_kind(name: str, flags: int, sh_type: int) -> SectionKind | None:
     if name == '.debug_line':
         return SectionKind.DEBUG_LINE
+    if name == '.debug_abbrev':
+        return SectionKind.DEBUG_ABBREV
+    if name == '.debug_info':
+        return SectionKind.DEBUG_INFO
+    if name == '.eh_frame':
+        return SectionKind.EH_FRAME
     if not (flags & ec.SHF_ALLOC):
         return None
-    if name.startswith(('.eh_frame', '.note.')):
+    if name.startswith('.note.'):
         return None
     if flags & ec.SHF_TLS:
         return SectionKind.TBSS if sh_type == ec.SHT_NOBITS else SectionKind.TDATA
@@ -362,12 +368,16 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
             continue
         sk, base_off = placed
         rlist = kind_relocs.setdefault(sk, [])
+        skip_eh_section = False
         for i in range(sh.sh_size // RELA_SIZE):
             rela = Elf64Rela.unpack_from(data, sh.sh_offset + i * RELA_SIZE)
             rtype = ec.r_type(rela.r_info)
             sym_i = ec.r_sym(rela.r_info)
             rkind = rmap.get(rtype)
             if rkind is None:
+                if sk in (SectionKind.EH_FRAME, SectionKind.DEBUG_LINE, SectionKind.DEBUG_ABBREV, SectionKind.DEBUG_INFO):  # noqa: E501
+                    skip_eh_section = True
+                    break
                 raise LinkError(f'{name}: unsupported ELF relocation type {rtype}')
             sname, es = raw_syms[sym_i]
             is_loc = ec.st_binding(es.st_info) == ec.STB_LOCAL
@@ -378,6 +388,10 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
                 addend=rela.r_addend,
                 is_local_symbol=is_loc,
             ))
+        if skip_eh_section:
+            kind_sizes.pop(sk, None)
+            kind_bufs.pop(sk, None)
+            kind_relocs.pop(sk, None)
 
     sections = {
         sk: LinkSection(

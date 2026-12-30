@@ -20,6 +20,9 @@ from paal.asm.linking import Linker
 from paal.asm.lite.relocations import RelocationKind
 from paal.asm.objfmts.ar import AR_MAGIC
 from paal.asm.objfmts.ar import write_ar_archive
+from paal.asm.objfmts.dwarf import encode_eh_frame_hdr
+from paal.asm.objfmts.dwarf import parse_eh_frame_fdes
+from paal.asm.objfmts.dwarf import strip_eh_frame_terminator
 from paal.asm.objfmts.elf import consts as ec
 from paal.asm.objfmts.elf.structs import DYN_SIZE
 from paal.asm.objfmts.elf.structs import EHDR_SIZE
@@ -134,6 +137,14 @@ def _is_plt_call_reloc(kind: RelocationKind) -> bool:
 
 def _is_abs64_reloc(kind: RelocationKind) -> bool:
     return kind in (Amd64RelocationKind.ABS64, Arm64RelocationKind.ABS64)
+
+
+def _is_abs32_reloc(kind: RelocationKind) -> bool:
+    return kind in (Amd64RelocationKind.ABS32, Arm64RelocationKind.ABS32)
+
+
+def _is_pcrel32_reloc(kind: RelocationKind) -> bool:
+    return kind in (Amd64RelocationKind.PC32, Arm64RelocationKind.PREL32)
 
 
 def _make_reloc_applier(arch: Arch) -> Linker:
@@ -472,6 +483,32 @@ class ElfLinker(ObjectLinker):
         has_init_array = bool(merged_data[SectionKind.INIT_ARRAY])
         has_fini_array = bool(merged_data[SectionKind.FINI_ARRAY])
 
+        # Merge `.eh_frame` sections across input objects (stripping per-object zero sentinels) and compute
+        # `.eh_frame_hdr` size ahead of virtual layout so both fit cleanly in the RX PT_LOAD segment!
+        eh_frame_buf = bytearray()
+        eh_chunks: list[tuple[int, int, int, tuple[LinkReloc, ...]]] = []
+        for oi, obj in enumerate(objects):
+            esec = obj.sections.get(SectionKind.EH_FRAME)
+            if esec is None or not esec.data:
+                continue
+            trimmed = strip_eh_frame_terminator(esec.data)
+            if not trimmed:
+                continue
+            pad_eh = (-len(eh_frame_buf)) % 8
+            if pad_eh:
+                eh_frame_buf.extend(bytes(pad_eh))
+            chunk_off = len(eh_frame_buf)
+            eh_frame_buf.extend(trimmed)
+            eh_chunks.append((oi, chunk_off, len(trimmed), esec.relocs))
+        if eh_frame_buf:
+            pad_end = (-len(eh_frame_buf)) % 4
+            if pad_end:
+                eh_frame_buf.extend(bytes(pad_end))
+            eh_frame_buf.extend(b'\x00\x00\x00\x00')
+        has_eh_frame = bool(eh_frame_buf)
+        eh_fde_count = len(parse_eh_frame_fdes(bytes(eh_frame_buf), 0)) if has_eh_frame else 0
+        eh_frame_hdr_size = (12 + 8 * eh_fde_count) if has_eh_frame else 0
+
         # 6. Compute virtual address & file offset layout!
         base = 0 if is_shared else config.effective_base_addr
         page = target.page_size
@@ -479,10 +516,10 @@ class ElfLinker(ObjectLinker):
         interp_bytes = ((config.effective_dynamic_linker or '').encode('utf-8') + b'\x00') if has_interp else b''
 
         # Program headers:
-        #   Dynamic ET_EXEC: PT_PHDR, PT_INTERP, PT_LOAD(RX), PT_LOAD(RW), PT_DYNAMIC, [PT_TLS], PT_GNU_STACK
-        #   ET_DYN (.so):    PT_LOAD(RX), PT_LOAD(RW), PT_DYNAMIC, [PT_TLS], PT_GNU_STACK
-        #   Static ET_EXEC:  PT_LOAD(RX), PT_LOAD(RW), [PT_TLS], PT_GNU_STACK
-        phnum = (6 if has_interp else (4 if is_shared else 3)) + (1 if has_tls else 0)
+        #   Dynamic ET_EXEC: PT_PHDR, PT_INTERP, PT_LOAD(RX/RW), PT_DYNAMIC, [PT_TLS], [PT_GNU_EH_FRAME], PT_GNU_STACK
+        #   ET_DYN (.so):    PT_LOAD(RX/RW), PT_DYNAMIC, [PT_TLS], [PT_GNU_EH_FRAME], PT_GNU_STACK
+        #   Static ET_EXEC:  PT_LOAD(RX/RW), [PT_TLS], [PT_GNU_EH_FRAME], PT_GNU_STACK
+        phnum = (6 if has_interp else (4 if is_shared else 3)) + (1 if has_tls else 0) + (1 if has_eh_frame else 0)
         cursor = EHDR_SIZE + phnum * PHDR_SIZE
 
         interp_off = hash_off = dynsym_off = dynstr_off = versym_off = verneed_off = 0
@@ -536,6 +573,15 @@ class ElfLinker(ObjectLinker):
             cursor = align_up(cursor, max(8, merged_align[SectionKind.RODATA]))
             rodata_off = cursor
             cursor += len(merged_data[SectionKind.RODATA])
+
+        eh_frame_off = eh_frame_hdr_off = 0
+        if has_eh_frame:
+            cursor = align_up(cursor, 8)
+            eh_frame_off = cursor
+            cursor += len(eh_frame_buf)
+            cursor = align_up(cursor, 4)
+            eh_frame_hdr_off = cursor
+            cursor += eh_frame_hdr_size
 
         rx_filesz = cursor
 
@@ -907,6 +953,15 @@ class ElfLinker(ObjectLinker):
                 '.rodata', ec.SHT_PROGBITS, rflags, base + rodata_off, rodata_off,
                 len(merged_data[SectionKind.RODATA]), align=max(8, merged_align[SectionKind.RODATA]),
             )
+        if has_eh_frame:
+            sec_shndx[SectionKind.EH_FRAME] = add_sh(
+                '.eh_frame', ec.SHT_PROGBITS, ec.SHF_ALLOC, base + eh_frame_off, eh_frame_off,
+                len(eh_frame_buf), align=8,
+            )
+            add_sh(
+                '.eh_frame_hdr', ec.SHT_PROGBITS, ec.SHF_ALLOC, base + eh_frame_hdr_off, eh_frame_hdr_off,
+                eh_frame_hdr_size, align=4,
+            )
         if has_init_array:
             sec_shndx[SectionKind.INIT_ARRAY] = add_sh(
                 '.init_array', ec.SHT_INIT_ARRAY, ec.SHF_ALLOC | ec.SHF_WRITE,
@@ -1005,6 +1060,11 @@ class ElfLinker(ObjectLinker):
                 ec.PT_TLS, ec.PF_R, tdata_off, base + tdata_off, base + tdata_off,
                 tdata_len, tls_memsz, tls_align,
             ))
+        if has_eh_frame:
+            phdrs.append(Elf64ProgramHeader(
+                ec.PT_GNU_EH_FRAME, ec.PF_R, eh_frame_hdr_off, base + eh_frame_hdr_off, base + eh_frame_hdr_off,
+                eh_frame_hdr_size, eh_frame_hdr_size, 4,
+            ))
         phdrs.append(Elf64ProgramHeader(ec.PT_GNU_STACK, ec.PF_R | ec.PF_W, 0, 0, 0, 0, 0, 16))
 
         phdr_blob = b''.join(p.pack() for p in phdrs)
@@ -1029,6 +1089,31 @@ class ElfLinker(ObjectLinker):
 
         out[text_off:text_off + len(merged_data[SectionKind.TEXT])] = merged_data[SectionKind.TEXT]
         out[rodata_off:rodata_off + len(merged_data[SectionKind.RODATA])] = merged_data[SectionKind.RODATA]
+        if has_eh_frame:
+            # Relocate `.eh_frame` FDE pc_begin entries (PC32/PREL32/ABS64) and build `.eh_frame_hdr` search index!
+            for oi, chunk_off, chunk_len, relocs in eh_chunks:
+                for r in relocs:
+                    if r.offset >= chunk_len:
+                        continue
+                    if r.is_local_symbol and (oi, r.symbol) in resolved_locals:
+                        sym_va = resolved_locals[(oi, r.symbol)]
+                    elif r.symbol in resolved_globals:
+                        sym_va = resolved_globals[r.symbol]
+                    else:
+                        continue
+                    pos = chunk_off + r.offset
+                    field_va = base + eh_frame_off + pos
+                    if _is_pcrel32_reloc(r.kind):
+                        disp = (sym_va + r.addend) - field_va
+                        eh_frame_buf[pos:pos + 4] = _PACK_I32(disp)
+                    elif _is_abs64_reloc(r.kind):
+                        eh_frame_buf[pos:pos + 8] = _PACK_U64((sym_va + r.addend) & 0xFFFFFFFFFFFFFFFF)
+                    elif _is_abs32_reloc(r.kind):
+                        eh_frame_buf[pos:pos + 4] = _PACK_U32((sym_va + r.addend) & 0xFFFFFFFF)
+            fde_entries = parse_eh_frame_fdes(bytes(eh_frame_buf), base + eh_frame_off)
+            eh_frame_hdr_bytes = encode_eh_frame_hdr(base + eh_frame_off, base + eh_frame_hdr_off, fde_entries)
+            out[eh_frame_off:eh_frame_off + len(eh_frame_buf)] = eh_frame_buf
+            out[eh_frame_hdr_off:eh_frame_hdr_off + len(eh_frame_hdr_bytes)] = eh_frame_hdr_bytes
         if has_init_array:
             out[init_array_off:init_array_off + len(merged_data[SectionKind.INIT_ARRAY])] = \
                 merged_data[SectionKind.INIT_ARRAY]
@@ -1041,12 +1126,14 @@ class ElfLinker(ObjectLinker):
         out[got_plt_off:got_plt_off + len(got_plt_buf)] = got_plt_buf
         out[data_off:data_off + len(merged_data[SectionKind.DATA])] = merged_data[SectionKind.DATA]
 
-        # Preserve & relocate any DWARF `.debug_line` sections from input objects (non-ALLOC, appended before shstrtab).
+        # Preserve & relocate DWARF `.debug_line`, `.debug_abbrev`, and `.debug_info` sections (non-ALLOC).
         debug_line_buf = bytearray()
+        dbg_line_off_by_obj: dict[int, int] = {}
         for oi, obj in enumerate(objects):
             dsec = obj.sections.get(SectionKind.DEBUG_LINE)
             if dsec is None or not dsec.data:
                 continue
+            dbg_line_off_by_obj[oi] = len(debug_line_buf)
             chunk = bytearray(dsec.data)
             for r in dsec.relocs:
                 if _is_abs64_reloc(r.kind):
@@ -1058,10 +1145,120 @@ class ElfLinker(ObjectLinker):
                         continue
                     chunk[r.offset:r.offset + 8] = _PACK_U64((sym_va + r.addend) & 0xFFFFFFFFFFFFFFFF)
             debug_line_buf.extend(chunk)
+
+        debug_abbrev_buf = bytearray()
+        dbg_abbrev_off_by_obj: dict[int, int] = {}
+        for oi, obj in enumerate(objects):
+            asec = obj.sections.get(SectionKind.DEBUG_ABBREV)
+            if asec is None or not asec.data:
+                continue
+            dbg_abbrev_off_by_obj[oi] = len(debug_abbrev_buf)
+            debug_abbrev_buf.extend(asec.data)
+
+        debug_info_buf = bytearray()
+        for oi, obj in enumerate(objects):
+            isec = obj.sections.get(SectionKind.DEBUG_INFO)
+            if isec is None or not isec.data:
+                continue
+            chunk = bytearray(isec.data)
+            for r in isec.relocs:
+                if _is_abs64_reloc(r.kind):
+                    if r.is_local_symbol and (oi, r.symbol) in resolved_locals:
+                        sym_va = resolved_locals[(oi, r.symbol)]
+                    elif r.symbol in resolved_globals:
+                        sym_va = resolved_globals[r.symbol]
+                    else:
+                        continue
+                    chunk[r.offset:r.offset + 8] = _PACK_U64((sym_va + r.addend) & 0xFFFFFFFFFFFFFFFF)
+                elif _is_abs32_reloc(r.kind):
+                    if r.symbol == '$section$DEBUG_LINE' or r.symbol.endswith('_.debug_line'):
+                        sec_val = dbg_line_off_by_obj.get(oi, 0) + r.addend
+                        chunk[r.offset:r.offset + 4] = _PACK_U32(sec_val & 0xFFFFFFFF)
+                    elif r.symbol == '$section$DEBUG_ABBREV' or r.symbol.endswith('_.debug_abbrev'):
+                        sec_val = dbg_abbrev_off_by_obj.get(oi, 0) + r.addend
+                        chunk[r.offset:r.offset + 4] = _PACK_U32(sec_val & 0xFFFFFFFF)
+            debug_info_buf.extend(chunk)
+
         if debug_line_buf:
             dbg_line_off = len(out)
             add_sh('.debug_line', ec.SHT_PROGBITS, 0, 0, dbg_line_off, len(debug_line_buf), align=1)
             out.extend(debug_line_buf)
+        if debug_abbrev_buf:
+            dbg_abbrev_off = len(out)
+            add_sh('.debug_abbrev', ec.SHT_PROGBITS, 0, 0, dbg_abbrev_off, len(debug_abbrev_buf), align=1)
+            out.extend(debug_abbrev_buf)
+        if debug_info_buf:
+            dbg_info_off = len(out)
+            add_sh('.debug_info', ec.SHT_PROGBITS, 0, 0, dbg_info_off, len(debug_info_buf), align=1)
+            out.extend(debug_info_buf)
+
+        # Emit full `.symtab` + `.strtab` (non-ALLOC) so gdb, nm, objdump, and perf resolve ALL global & static syms!
+        sym_strtab = StringTable()
+        symtab_entries: list[Elf64Symbol] = [Elf64Symbol(0, 0, 0, 0, 0, 0)]
+        # Local symbols MUST precede global/weak symbols (`sh_info = first_global_idx`).
+        for oi, obj in enumerate(objects):
+            for sym in obj.symbols:
+                if sym.is_global or sym.is_common or sym.section is None:
+                    continue
+                if not sym.name or sym.name.startswith(('__sec_', '.L')):
+                    continue
+                if sym.section not in sec_shndx or (oi, sym.name) not in resolved_locals:
+                    continue
+                sval = resolved_locals[(oi, sym.name)]
+                if sym.section in (SectionKind.TDATA, SectionKind.TBSS):
+                    stype = ec.STT_TLS
+                else:
+                    stype = ec.STT_FUNC if sym.is_func else ec.STT_OBJECT
+                symtab_entries.append(Elf64Symbol(
+                    st_name=sym_strtab.add(sym.name),
+                    st_info=ec.st_info(ec.STB_LOCAL, stype),
+                    st_other=0,
+                    st_shndx=sec_shndx[sym.section],
+                    st_value=sval,
+                    st_size=sym.size,
+                ))
+        first_global_idx = len(symtab_entries)
+        for name, (sk, off, is_weak, is_func, sz) in global_defs.items():
+            if sk not in sec_shndx:
+                continue
+            bind = ec.STB_WEAK if is_weak else ec.STB_GLOBAL
+            if sk in (SectionKind.TDATA, SectionKind.TBSS):
+                stype = ec.STT_TLS
+                sval = tls_offset_for(sk, off)
+            else:
+                stype = ec.STT_FUNC if is_func else ec.STT_OBJECT
+                sval = sec_vaddr[sk] + off
+            symtab_entries.append(Elf64Symbol(
+                st_name=sym_strtab.add(name),
+                st_info=ec.st_info(bind, stype),
+                st_other=0,
+                st_shndx=sec_shndx[sk],
+                st_value=sval,
+                st_size=sz,
+            ))
+        symtab_pad = (-len(out)) % 8
+        if symtab_pad:
+            out.extend(bytes(symtab_pad))
+        symtab_bytes = b''.join(s.pack() for s in symtab_entries)
+        strtab_bytes = sym_strtab.bytes()
+        symtab_off = len(out)
+        strtab_sh_idx = len(shdrs) + 1
+        add_sh(
+            '.symtab',
+            ec.SHT_SYMTAB,
+            0,
+            0,
+            symtab_off,
+            len(symtab_bytes),
+            align=8,
+            link=strtab_sh_idx,
+            info=first_global_idx,
+            entsize=SYM_SIZE,
+        )
+        out.extend(symtab_bytes)
+        strtab_off = len(out)
+        add_sh('.strtab', ec.SHT_STRTAB, 0, 0, strtab_off, len(strtab_bytes), align=1)
+        out.extend(strtab_bytes)
 
         shstrtab_off = len(out)
         shstr_idx = len(shdrs)

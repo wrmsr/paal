@@ -30,6 +30,12 @@ from ...asm.arm64.operands import Arm64SysReg
 from ...asm.arm64.registers import Arm64Register
 from ...asm.arm64.registers import Arm64Registers
 from ...asm.labels import Label
+from ...asm.objfmts.dwarf import CfiDefCfa
+from ...asm.objfmts.dwarf import CfiDefCfaOffset
+from ...asm.objfmts.dwarf import CfiDefCfaRegister
+from ...asm.objfmts.dwarf import CfiOffset
+from ...asm.objfmts.dwarf import CfiRememberState
+from ...asm.objfmts.dwarf import CfiRestoreState
 from ...asm.relocations import SymbolRef
 from ...asm.relocations import SymbolRefModifier
 from ...clean import defer_clean_warm
@@ -626,7 +632,10 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
 
     def _emit_epilogue_asm(self, e: _E, omit_fp: bool, rclob_plan: list[tuple[str, int, int, int]]) -> None:
         emit = self._emit
+        emit_cfi = bool(self._ctx.options.get('emit_eh_frame'))
         if not omit_fp:
+            if emit_cfi:
+                self._out.record_cfi(CfiRememberState())
             for kind, a, b_arg, off in rclob_plan:
                 if kind == 'pair':
                     rk = KD if a >= V0 else KL
@@ -646,8 +655,12 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             else:
                 emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, 16))
                 self._sp_add('add', o - 16)
+            if emit_cfi:
+                self._out.record_cfi(CfiDefCfa(31, 0))
 
         emit('ret')
+        if emit_cfi and not omit_fp:
+            self._out.record_cfi(CfiRestoreState())
 
     def _emit_cold_tramp_asm(
             self,
@@ -748,21 +761,39 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             for n in range(7, -1, -2):
                 emit('stp', _REGISTERS[f'x{n - 1}'], _REGISTERS[f'x{n}'], Arm64MemPreIndex(_SP, -16))
 
+        emit_cfi = bool(self._ctx.options.get('emit_eh_frame'))
+        vararg_sz = 192 if (e.fn.vararg and not self._ctx.T.apple) else 0
+        if emit_cfi and vararg_sz:
+            self._out.record_cfi(CfiDefCfaOffset(vararg_sz))
+
         if not omit_fp:
+            cfa_off = vararg_sz + e.frame + 16
             if e.frame + 16 <= 512:
                 emit('stp', _X29, _X30, Arm64MemPreIndex(_SP, -(e.frame + 16)))
             else:
                 self._sp_add('sub', e.frame)
                 emit('stp', _X29, _X30, Arm64MemPreIndex(_SP, -16))
+            if emit_cfi:
+                self._out.record_cfi(CfiDefCfaOffset(cfa_off))
+                self._out.record_cfi(CfiOffset(29, cfa_off))
+                self._out.record_cfi(CfiOffset(30, cfa_off - 8))
 
             emit('mov', _X29, _SP)
+            if emit_cfi:
+                self._out.record_cfi(CfiDefCfaRegister(29))
             for kind, a, b_arg, off in rclob_plan:
                 if kind == 'pair':
                     rk = KD if a >= V0 else KL
                     emit('stp', _reg(a, rk), _reg(b_arg, rk), Arm64MemOffset(_X29, off))
+                    if emit_cfi:
+                        self._out.record_cfi(CfiOffset(_arm64_dwarf_reg(a), cfa_off - off))
+                        self._out.record_cfi(CfiOffset(_arm64_dwarf_reg(b_arg), cfa_off - (off + 8)))
                 else:
                     i = Ins(O.stored if a >= V0 else O.storel, 0, R, TMP(a), SLOT(b_arg))
                     self._emitins(i, e)
+                    if emit_cfi:
+                        slot_off = self._slot(SLOT(b_arg), e)
+                        self._out.record_cfi(CfiOffset(_arm64_dwarf_reg(a), cfa_off - slot_off))
 
         def slot_offset(ref: Ref) -> int:
             return self._slot(ref, e)
@@ -942,3 +973,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
 
 def arm64_asmemitfn(ctx: Context, fn: Fn, out: AsmOut) -> None:
     _Arm64AsmEmitfn(ctx, out).arm64_asmemitfn(fn)
+
+
+def _arm64_dwarf_reg(r: int) -> int:
+    """Map a QBE arm64 register constant (`R0..R28`, `V0..V30`) to its ARM64 DWARF register number."""
+
+    if r >= V0:
+        return 64 + (r - V0)
+    return r - R0

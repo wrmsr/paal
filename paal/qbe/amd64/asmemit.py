@@ -25,6 +25,12 @@ from ...asm.amd64.registers import Amd64Register
 from ...asm.amd64.registers import Amd64RegisterClass
 from ...asm.amd64.registers import Amd64Registers
 from ...asm.labels import Label
+from ...asm.objfmts.dwarf import CfiDefCfa
+from ...asm.objfmts.dwarf import CfiDefCfaOffset
+from ...asm.objfmts.dwarf import CfiDefCfaRegister
+from ...asm.objfmts.dwarf import CfiOffset
+from ...asm.objfmts.dwarf import CfiRememberState
+from ...asm.objfmts.dwarf import CfiRestoreState
 from ...asm.relocations import SymbolRef
 from ...asm.relocations import SymbolRefModifier
 from ...clean import defer_clean_warm
@@ -87,7 +93,12 @@ from .emit import nn_id
 from .lea import lea_adds
 from .sysv import AMD64_SYSV_RCLOB
 from .sysv import AMD64_SYSV_RSAVE
+from .types import R12
+from .types import R13
+from .types import R14
+from .types import R15
 from .types import RBP
+from .types import RBX
 from .types import RSP
 from .types import XMM0
 from .types import XMM15
@@ -507,6 +518,9 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         fn = e.fn
         rbp = _reg(RBP, _SLONG)
         rsp = _reg(RSP, _SLONG)
+        emit_cfi = bool(self._ctx.options.get('emit_eh_frame'))
+        if emit_cfi and (e.fp == RBP or e.fsz or e.nclob):
+            self._out.record_cfi(CfiRememberState())
         if fn.dynalloc:
             self._emit('movq', rbp, rsp)
             self._emit('subq', e.fsz + e.nclob * 8, rsp)
@@ -518,11 +532,20 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         if e.fp == RBP:
             self._emit('leave')
+            if emit_cfi:
+                self._out.record_cfi(CfiDefCfa(7, 8))
 
         elif e.fsz:
             self._emit('addq', e.fsz, rsp)
+            if emit_cfi:
+                self._out.record_cfi(CfiDefCfa(7, 8))
+
+        elif emit_cfi and e.nclob:
+            self._out.record_cfi(CfiDefCfa(7, 8))
 
         self._emit('ret')
+        if emit_cfi and (e.fp == RBP or e.fsz or e.nclob):
+            self._out.record_cfi(CfiRestoreState())
 
     def _emit_cold_tramp_asm(self, tr: ColdTramp, lbl: Label, e: _E) -> None:
         fn = e.fn
@@ -600,20 +623,28 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
     def amd64_sysv_asmemitfn(self, fn: Fn) -> None:  # noqa: C901
         asm = self._asm
         e = _E(ta.cast(ta.TextIO, None), fn)
+        emit_cfi = bool(self._ctx.options.get('emit_eh_frame'))
         self._out.begin_function(self._ctx, fn.name, fn.lnk)
         self._emit('endbr64')
         rbp = _reg(RBP, _SLONG)
         rsp = _reg(RSP, _SLONG)
-        if not fn.leaf or fn.vararg or fn.dynalloc:
+        if not fn.leaf or fn.vararg or fn.dynalloc or self._ctx.options.get('no_omit_fp'):
             e.fp = RBP
             self._emit('pushq', rbp)
+            if emit_cfi:
+                self._out.record_cfi(CfiDefCfaOffset(16))
+                self._out.record_cfi(CfiOffset(6, 16))
             self._emit('movq', rsp, rbp)
+            if emit_cfi:
+                self._out.record_cfi(CfiDefCfaRegister(6))
         else:
             e.fp = RSP
 
         self._sysv_framesz(e)
         if e.fsz:
             self._emit('subq', e.fsz, rsp)
+            if emit_cfi and e.fp == RSP:
+                self._out.record_cfi(CfiDefCfaOffset(8 + e.fsz))
 
         if fn.vararg:
             o = -176
@@ -630,6 +661,14 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 itmp = Ins(0, 0, R, TMP(r), R)
                 self._emitf('pushq %L0', itmp, e)
                 e.nclob += 1
+                if emit_cfi:
+                    dreg = _AMD64_DWARF_REG[r]
+                    if e.fp == RBP:
+                        self._out.record_cfi(CfiOffset(dreg, 16 + e.fsz + 8 * e.nclob))
+                    else:
+                        cfa_off = 8 + e.fsz + 8 * e.nclob
+                        self._out.record_cfi(CfiDefCfaOffset(cfa_off))
+                        self._out.record_cfi(CfiOffset(dreg, cfa_off))
 
         tramp_of_site: dict[int, int] = {}
         tramps: list[ColdTramp] = []
@@ -778,3 +817,13 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 def amd64_sysv_asmemitfn(ctx: Context, fn: Fn, out: AsmOut) -> None:
     lea_adds(fn)
     _Amd64SysvAsmEmitfn(ctx, out).amd64_sysv_asmemitfn(fn)
+
+
+# System V AMD64 ABI Table 3.36 DWARF register numbers for QBE callee-saved GPRs (`AMD64_SYSV_RCLOB`).
+_AMD64_DWARF_REG: ta.Mapping[int, int] = frozendict({
+    RBX: 3,
+    R12: 12,
+    R13: 13,
+    R14: 14,
+    R15: 15,
+})

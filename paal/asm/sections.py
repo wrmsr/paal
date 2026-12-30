@@ -30,6 +30,9 @@ class SectionKind(Enum):
     INIT_ARRAY = enum.auto()
     FINI_ARRAY = enum.auto()
     DEBUG_LINE = enum.auto()
+    DEBUG_ABBREV = enum.auto()
+    DEBUG_INFO = enum.auto()
+    EH_FRAME = enum.auto()
 
     @property
     def is_zerofill(self) -> bool:

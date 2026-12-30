@@ -159,6 +159,8 @@ class CompilerDriver:
         unit = self._codegen.generate(
             ir_mod,
             optimize=config.optimize,
+            frame_pointer=config.frame_pointer or config.debug_info,
+            unwind_tables=config.unwind_tables,
             emit_il_text=config.emit_il_text,
             emit_asm_text=config.emit_asm_text,
         )

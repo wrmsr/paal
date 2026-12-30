@@ -18,10 +18,12 @@ import pytest
 
 from paal.asm.objfmts.macho import consts as mc
 from paal.asm.objfmts.macho.reading import MachoReader
+from paal.utils import dataclasses as dc
 
 from ..configs import CompileConfig
 from ..configs import CrtMode
 from ..configs import LinkConfig
+from ..configs import OptimizeConfig
 from ..configs import OutputKind
 from ..configs import PreprocessConfig
 from ..driver import CompilerDriver
@@ -30,6 +32,7 @@ from ..link import LinkInput
 from ..probe import HostToolchainProber
 from ..targets import target_darwin_amd64
 from ..targets import target_darwin_arm64
+from ..targets import target_linux_arm64
 
 
 _IS_LINUX_AMD64 = getattr(sys, 'platform') == 'linux' and platform.machine() in ('x86_64', 'amd64')
@@ -553,3 +556,170 @@ def test_macho_constructor_priority_ordering():
         linked.defined_symbols['_c_200'],
         linked.defined_symbols['_c_def'],
     ]
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native ELF debug/unwind test requires Linux amd64')
+def test_elf_symtab_dwarf_gdb_and_glibc_backtrace(tmp_path):
+    """
+    End-to-end verification of `.symtab`/`.strtab`, multi-CU DWARF v4 (`.debug_abbrev`/`.debug_info`/`.debug_line`),
+    and `.eh_frame`/`.eh_frame_hdr`/`PT_GNU_EH_FRAME` unwinding via live glibc `backtrace()`, `nm`, `llvm-dwarfdump`,
+    and `gdb` breakpoints + stepping + backtraces!
+    """
+
+    src_a = (
+        '#include <execinfo.h>\n'
+        '#include <stdio.h>\n'
+        'static int deep_leaf(int x) {\n'
+        '    void *frames[16];\n'
+        '    int n = backtrace(frames, 16);\n'
+        '    char **syms = backtrace_symbols(frames, n);\n'
+        '    printf("BT_COUNT=%d\\n", n);\n'
+        '    for (int i = 0; i < n; i++) printf("BT_%d=%s\\n", i, syms[i]);\n'
+        '    return x * 3 + 1;\n'
+        '}\n'
+        'int mid_fn(int x) {\n'
+        '    return deep_leaf(x) + 2;\n'
+        '}\n'
+    )
+    src_b = (
+        'int mid_fn(int x);\n'
+        'int main(void) {\n'
+        '    int r = mid_fn(5);\n'
+        '    return r == 18 ? 0 : 1;\n'
+        '}\n'
+    )
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver()
+    ccfg = CompileConfig(
+        target=bundle.target,
+        preprocess=bundle.preprocess,
+        optimize=OptimizeConfig(inline=False),
+        debug_info=True,
+        frame_pointer=True,
+        unwind_tables=True,
+    )
+    lcfg = dc.replace(bundle.effective_link, export_dynamic=True)
+    _, linked = drv.build_executable(
+        [SourceInput('a.c', src_a), SourceInput('b.c', src_b)],
+        compile_config=ccfg,
+        link_config=lcfg,
+        vfs=bundle.build_vfs(),
+    )
+
+    exe = os.path.join(str(tmp_path), 'dbg_unwind')
+    with open(exe, 'wb') as f:
+        f.write(linked.data)
+    with open(os.path.join(str(tmp_path), 'a.c'), 'w', encoding='utf-8') as f:
+        f.write(src_a)
+    with open(os.path.join(str(tmp_path), 'b.c'), 'w', encoding='utf-8') as f:
+        f.write(src_b)
+    os.chmod(exe, os.stat(exe).st_mode | stat.S_IXUSR)
+
+    # 1. Live execution: glibc `backtrace()` unwinds cleanly via PT_GNU_EH_FRAME + .eh_frame_hdr + .eh_frame!
+    run_p = subprocess.run([exe], capture_output=True, text=True, timeout=10, check=False)
+    assert run_p.returncode == 0, run_p.stderr
+    assert 'mid_fn+' in run_p.stdout
+    assert 'main+' in run_p.stdout
+
+    # 2. `.symtab` exposes both static (`t deep_leaf`) and global (`T mid_fn`, `T main`) symbols!
+    if shutil.which('nm') is not None:
+        nm_p = subprocess.run(['nm', '-n', exe], capture_output=True, text=True, timeout=10, check=False)
+        assert nm_p.returncode == 0, nm_p.stderr
+        assert ' t deep_leaf' in nm_p.stdout
+        assert ' T mid_fn' in nm_p.stdout
+        assert ' T main' in nm_p.stdout
+
+    # 3. `llvm-dwarfdump --verify` & `--eh-frame` validate both CUs (`a.c` and `b.c`) with zero errors!
+    if shutil.which('llvm-dwarfdump') is not None:
+        ver_p = subprocess.run(
+            ['llvm-dwarfdump', '--verify', exe],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        assert ver_p.returncode == 0, ver_p.stdout + ver_p.stderr
+        assert 'No errors.' in ver_p.stdout
+        eh_p = subprocess.run(
+            ['llvm-dwarfdump', '--eh-frame', exe],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        assert eh_p.returncode == 0, eh_p.stderr
+        assert 'CIE' in eh_p.stdout and 'FDE' in eh_p.stdout and 'ZERO terminator' in eh_p.stdout
+
+    # 4. Live `gdb`: breakpoint on `static` function `deep_leaf`, line-by-line `next`, and multi-file `bt`!
+    if shutil.which('gdb') is not None:
+        gdb_p = subprocess.run(
+            [
+                'gdb', '-batch',
+                '-ex', f'dir {tmp_path}',
+                '-ex', 'b deep_leaf',
+                '-ex', 'run',
+                '-ex', 'bt',
+                '-ex', 'n',
+                '-ex', 'bt',
+                exe,
+            ],
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        assert gdb_p.returncode == 0, gdb_p.stderr
+        assert 'deep_leaf () at a.c:5' in gdb_p.stdout
+        assert 'deep_leaf () at a.c:6' in gdb_p.stdout
+        assert 'mid_fn () at a.c:12' in gdb_p.stdout
+        assert 'main () at b.c:3' in gdb_p.stdout
+
+
+def test_arm64_and_macho_dwarf_and_eh_frame(tmp_path):
+    """Verify cross-compiled `arm64-linux` ELF64 and Darwin Mach-O `.o` DWARF v4 + `.eh_frame` + `.symtab`."""
+
+    drv = CompilerDriver()
+    src = (
+        'static int leaf_add(int a, int b) {\n'
+        '    return a + b;\n'
+        '}\n'
+        'int mid(int x) {\n'
+        '    int y = leaf_add(x, 1);\n'
+        '    return y * 2;\n'
+        '}\n'
+        'int main(void) {\n'
+        '    return mid(20) == 42 ? 0 : 1;\n'
+        '}\n'
+    )
+
+    # 1. Cross-compiled arm64-linux ELF64.
+    arm_t = target_linux_arm64()
+    _, alinked = drv.build_executable(
+        [SourceInput('arm_dbg.c', src)],
+        compile_config=CompileConfig(target=arm_t, optimize=OptimizeConfig(inline=False), debug_info=True),
+        link_config=LinkConfig(target=arm_t, crt_mode=CrtMode.BUILTIN_SYSCALL, libraries=()),
+    )
+    aexe = os.path.join(str(tmp_path), 'arm_dbg')
+    with open(aexe, 'wb') as f:
+        f.write(alinked.data)
+    os.chmod(aexe, os.stat(aexe).st_mode | stat.S_IXUSR)
+
+    if shutil.which('qemu-aarch64') is not None:
+        q = subprocess.run(['qemu-aarch64', aexe], capture_output=True, text=True, timeout=10, check=False)
+        assert q.returncode == 0, q.stderr
+
+    if shutil.which('llvm-dwarfdump') is not None:
+        av = subprocess.run(['llvm-dwarfdump', '--verify', aexe], capture_output=True, text=True, timeout=10, check=False)  # noqa: E501
+        assert av.returncode == 0, av.stdout + av.stderr
+        assert 'No errors.' in av.stdout
+        aeh = subprocess.run(['llvm-dwarfdump', '--eh-frame', aexe], capture_output=True, text=True, timeout=10, check=False)  # noqa: E501
+        assert aeh.returncode == 0, aeh.stderr
+        assert 'Return address column: 30' in aeh.stdout
+        assert 'W29' in aeh.stdout and 'W30' in aeh.stdout
+
+        # 2. Cross-compiled Darwin amd64 & arm64 Mach-O `.o` objects.
+        for dt in (target_darwin_amd64(), target_darwin_arm64()):
+            res = drv.compile_unit(
+                SourceInput('mac_dbg.c', src),
+                config=CompileConfig(target=dt, optimize=OptimizeConfig(inline=False), debug_info=True),
+            )
+            obj_p = os.path.join(str(tmp_path), f'{dt.name}.o')
+            with open(obj_p, 'wb') as f:
+                f.write(res.object_bytes)
+            mv = subprocess.run(['llvm-dwarfdump', '--verify', obj_p], capture_output=True, text=True, timeout=10, check=False)  # noqa: E501
+            assert mv.returncode == 0, f'{dt.name}: {mv.stdout}\n{mv.stderr}'
+            assert 'No errors.' in mv.stdout
+            meh = subprocess.run(['llvm-dwarfdump', '--eh-frame', obj_p], capture_output=True, text=True, timeout=10, check=False)  # noqa: E501
+            assert meh.returncode == 0, f'{dt.name}: {meh.stderr}'
+            assert 'FDE' in meh.stdout

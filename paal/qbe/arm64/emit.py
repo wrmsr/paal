@@ -968,6 +968,8 @@ class _Arm64Emitfn:
 
     def _omit_fp(self, e: _E) -> bool:
         fn = e.fn
+        if self._ctx.options.get('no_omit_fp'):
+            return False
         # Even a leaf can use x30, e.g. as the scratch for a parallel move. The
         # saved link register is outside e.frame and ret still needs its old value.
         if not fn.leaf or fn.vararg or fn.dynalloc or e.frame != 0 or fn.reg & bit(LR):

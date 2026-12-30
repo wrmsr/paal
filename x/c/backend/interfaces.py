@@ -31,6 +31,8 @@ class CodeGenerator(Abstract):
             ir_module: IrModule,
             *,
             optimize: OptimizeConfig,
+            frame_pointer: bool = True,
+            unwind_tables: bool = True,
             emit_il_text: bool = False,
             emit_asm_text: bool = False,
     ) -> CompiledUnit:
