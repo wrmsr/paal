@@ -90,7 +90,7 @@ def wait_os_thread_reaped(native_tid: int | None, *, timeout: float = 0.25) -> N
     application threads and is a no-op on non-Linux platforms.
     """
 
-    if sys.platform != 'linux' or not native_tid:
+    if getattr(sys, 'platform') != 'linux' or not native_tid:
         return
     task_path = f'/proc/self/task/{native_tid}'
     if not os.path.exists(task_path):
