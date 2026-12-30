@@ -1,13 +1,17 @@
 """Lowering for GCC/Clang/C11 compiler builtins (`__builtin_*` and `__atomic_*`)."""
 import typing as ta
 
+from paal.asm.arches import Arch
+
 from ...errors import TypeCheckError
 from ...ir import IR_F32
 from ...ir import IR_F64
 from ...ir import IR_I32
+from ...ir import IR_I64
 from ...ir import IR_PTR
 from ...ir import IR_U32
 from ...ir import IR_U64
+from ...ir import IR_VOID
 from ...ir import AtomicCas
 from ...ir import AtomicFence
 from ...ir import AtomicLoad
@@ -37,6 +41,7 @@ from ...ir import Unreachable
 from ...ir import VaStart
 from ...parsing import ExprNode
 from ...parsing import SourceSpan
+from ...targets import TargetOs
 from ...types import C_BOOL
 from ...types import C_DOUBLE
 from ...types import C_FLOAT
@@ -129,6 +134,8 @@ class BuiltinLowerer:
             return C_INT
         if name in ('__builtin_expect', '__builtin_expect_with_probability'):
             return C_LONG
+        if name == '__builtin___clear_cache':
+            return C_VOID
         return None
 
     def try_lower_call(
@@ -161,6 +168,8 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_INT)
         if name in ('__builtin_prefetch', '__builtin_assume'):
             return TypedVal(IntConst(0, IR_I32), C_VOID)
+        if name == '__builtin___clear_cache':
+            return self._lower_clear_cache(args)
         if name == '__builtin_assume_aligned':
             return self._s.convert(self._lower_expr(args[0]), C_VOID_PTR)
         if name == '__builtin_thread_pointer':
@@ -209,6 +218,27 @@ class BuiltinLowerer:
             return self._lower_bitcount('popcount', name, args[0])
 
         return self._try_lower_atomic(name, args, span)
+
+    def _lower_clear_cache(self, args: ta.Sequence[ExprNode]) -> TypedVal:
+        fb = self._s.cur_fb()
+        start = self._s.convert(self._lower_expr(args[0]), C_VOID_PTR).val
+        end = self._s.convert(self._lower_expr(args[1]), C_VOID_PTR).val
+        if self._s.target.arch is Arch.AMD64:
+            # x86-64 maintains hardware D-cache/I-cache coherence; evaluating arguments is sufficient.
+            return TypedVal(IntConst(0, IR_I32), C_VOID)
+        if self._s.target.os is TargetOs.DARWIN:
+            s_i = fb.fresh_reg(IR_I64, prefix='cc_s_')
+            e_i = fb.fresh_reg(IR_I64, prefix='cc_e_')
+            sz = fb.fresh_reg(IR_I64, prefix='cc_sz_')
+            fb.emit(Cast(s_i, start, IR_I64))
+            fb.emit(Cast(e_i, end, IR_I64))
+            fb.emit(BinOp(sz, BinOpKind.SUB, e_i, s_i))
+            fb.emit(
+                Call(None, SymAddr('sys_icache_invalidate'), (CallArg(start, IR_PTR), CallArg(sz, IR_I64)), IR_VOID),
+            )
+            return TypedVal(IntConst(0, IR_I32), C_VOID)
+        fb.emit(Call(None, SymAddr('__clear_cache'), (CallArg(start, IR_PTR), CallArg(end, IR_PTR)), IR_VOID))
+        return TypedVal(IntConst(0, IR_I32), C_VOID)
 
     def _lower_signbit(self, name: str, arg_node: ExprNode) -> TypedVal:
         fb = self._s.cur_fb()

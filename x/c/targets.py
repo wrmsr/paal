@@ -119,6 +119,12 @@ class TargetSpec:
             '__INTPTR_TYPE__': 'long',
             '__UINTPTR_TYPE__': 'unsigned long',
             '__USER_LABEL_PREFIX__': self.symbol_prefix,
+            '__ATOMIC_RELAXED': '0',
+            '__ATOMIC_CONSUME': '1',
+            '__ATOMIC_ACQUIRE': '2',
+            '__ATOMIC_RELEASE': '3',
+            '__ATOMIC_ACQ_REL': '4',
+            '__ATOMIC_SEQ_CST': '5',
         }
         if not self.char_signed:
             defs['__CHAR_UNSIGNED__'] = '1'

@@ -53,6 +53,8 @@ from .elfdyn import plt_entry_size
 from .elfdyn import resolve_libraries_and_archives
 from .elfread import LinkObject
 from .elfread import LinkReloc
+from .elfread import LinkSection
+from .elfread import LinkSymbol
 from .elfread import SharedLibraryInfo
 from .elfread import link_object_from_module
 from .elfread import merge_priority_array_section
@@ -170,6 +172,51 @@ def _make_reloc_applier(arch: Arch) -> Linker:
     raise LinkError(f'unsupported arch for ELF linker: {arch}')
 
 
+def _maybe_synthesize_dso_handle(
+        objects: list[LinkObject],
+        arch: Arch,
+        *,
+        is_shared: bool,
+) -> list[LinkObject]:
+    """Provide hidden `__dso_handle` (as `crtbegin*.o` does) when referenced by `atexit` / `libc_nonshared.a`."""
+
+    if any(s.name == '__dso_handle' and (s.is_global or s.is_common) for obj in objects for s in obj.symbols):
+        return objects
+    if not any(
+        not r.is_local_symbol and r.symbol == '__dso_handle'
+        for obj in objects
+        for sec in obj.sections.values()
+        for r in sec.relocs
+    ):
+        return objects
+    abs64 = Amd64RelocationKind.ABS64 if arch is Arch.AMD64 else Arm64RelocationKind.ABS64
+    relocs = (LinkReloc(0, abs64, '__dso_handle', 0, is_local_symbol=False),) if is_shared else ()
+    dso_obj = LinkObject(
+        name='<builtin-dso-handle>',
+        arch=arch,
+        sections={
+            SectionKind.DATA: LinkSection(
+                kind=SectionKind.DATA,
+                data=bytes(8),
+                size=8,
+                alignment=8,
+                relocs=relocs,
+            ),
+        },
+        symbols=(
+            LinkSymbol(
+                name='__dso_handle',
+                section=SectionKind.DATA,
+                offset=0,
+                size=8,
+                alignment=8,
+                is_global=True,
+            ),
+        ),
+    )
+    return [*objects, dso_obj]
+
+
 class ElfLinker(ObjectLinker):
     """Pure-Python ELF64 static/dynamic executable, shared library (`.so`), and archive (`.a`) linker."""
 
@@ -222,6 +269,7 @@ class ElfLinker(ObjectLinker):
                 objects.append(read_elf_relocatable(obj_path, raw))
 
         objects, shared_libs = resolve_libraries_and_archives(objects, archives, config, vfs)
+        objects = _maybe_synthesize_dso_handle(objects, arch, is_shared=is_shared)
         return self._link_objects(objects, shared_libs, config, target, is_shared=is_shared)
 
     def _build_archive(self, inputs: ta.Sequence[LinkInput], arch: Arch) -> LinkOutput:
@@ -525,8 +573,12 @@ class ElfLinker(ObjectLinker):
                 if gd_relax.get((sk, m_off)) is None:
                     register_tls_gd(tls_key)
 
-        # In ET_DYN (or ET_EXEC with export_dynamic / -rdynamic), export all defined globals in .dynsym.
-        exported_dyn_syms: list[str] = sorted(global_defs) if (is_shared or config.export_dynamic) else []
+        # In ET_DYN (or ET_EXEC with export_dynamic / -rdynamic), export all defined globals in .dynsym
+        # (keeping `__dso_handle` hidden so every DSO retains its own unique identity).
+        exported_dyn_syms: list[str] = (
+            sorted(s for s in global_defs if s != '__dso_handle')
+            if (is_shared or config.export_dynamic) else []
+        )
         is_dynamic = is_shared or bool(needed_sonames) or bool(tls_gd_syms) or has_tls_ld_slot
         if is_dynamic and not is_shared and not config.effective_dynamic_linker:
             raise LinkError('dynamic symbols require a dynamic_linker (PT_INTERP) path')

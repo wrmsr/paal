@@ -326,7 +326,15 @@ class IrToQbeLowerer:
         return f'{prefix}{idx}'
 
     def _lower_typedef(self, td: IrTypeDef) -> il.TypeDef:
-        if td.is_union or not td.fields:
+        if td.is_union:
+            if td.variants:
+                qvariants = tuple(
+                    tuple(il.TypeField(_qbe_field_size(f.ty), f.count) for f in v)
+                    for v in td.variants
+                )
+                return il.TypeDef(name=td.name, variants=qvariants, align=td.align, union=True)
+            return il.TypeDef(name=td.name, align=td.align, dark_size=max(1, td.size))
+        if not td.fields:
             return il.TypeDef(name=td.name, align=td.align, dark_size=max(1, td.size))
         fields = tuple(il.TypeField(_qbe_field_size(f.ty), f.count) for f in td.fields)
         return il.TypeDef(name=td.name, variants=(fields,), align=td.align, union=False)

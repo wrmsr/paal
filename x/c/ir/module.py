@@ -71,6 +71,7 @@ class IrTypeDef:
     align: int
     size: int
     fields: tuple[IrTypeField, ...] = ()
+    variants: tuple[tuple[IrTypeField, ...], ...] = ()
     is_union: bool = False
 
 

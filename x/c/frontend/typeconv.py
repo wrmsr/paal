@@ -94,13 +94,32 @@ class TypeConverter:
         name = f'T_{safe_tag}_{record_id}'
 
         if rdef.is_union:
-            # Represent unions with flat byte array / aligned opaque fields or union variants.
-            # Using explicit byte size + alignment gives exact ABI layout in QBE.
+            # Emit real QBE union variants for register-eligible (<= 32B, non-packed) unions so SysV amd64 & AAPCS64
+            # classify by-value union parameters/returns (like CPython's `_PyStackRef`) into registers identically to
+            # GCC/Clang instead of falling back to QBE opaque ("dark") memory-only passing.
+            variants: list[tuple[IrTypeField, ...]] = []
+            if (
+                not rdef.is_packed
+                and 0 < rlayout.size <= 32
+                and rlayout.fields
+                and all(self._layout.align_of(fl.ty) <= rlayout.align for fl in rlayout.fields)
+            ):
+                for fl in rlayout.fields:
+                    vfields: list[IrTypeField] = []
+                    if fl.bit_width is not None:
+                        fsz = self._layout.size_of(fl.ty)
+                        if fsz > 0:
+                            vfields.append(IrTypeField(IR_U8, fsz))
+                    else:
+                        self._append_type_fields(vfields, fl.ty)
+                    if vfields:
+                        variants.append(tuple(vfields))
             td = IrTypeDef(
                 name=name,
                 align=rlayout.align,
                 size=rlayout.size,
                 fields=(IrTypeField(IR_U8, rlayout.size),) if rlayout.size > 0 else (),
+                variants=tuple(variants),
                 is_union=True,
             )
             self._typedefs[record_id] = td

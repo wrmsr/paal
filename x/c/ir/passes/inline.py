@@ -284,6 +284,7 @@ class InlinePass(IrPass):
             max_medium_sites_per_fn: int = 512,
             max_non_inline_sites_per_fn: int = 64,
             max_caller_insts: int = 280_000,
+            max_caller_blocks: int = 1536,
     ) -> None:
         super().__init__()
 
@@ -296,6 +297,7 @@ class InlinePass(IrPass):
         self._max_medium_sites_per_fn = max_medium_sites_per_fn
         self._max_non_inline_sites_per_fn = max_non_inline_sites_per_fn
         self._max_caller_insts = max_caller_insts
+        self._max_caller_blocks = max_caller_blocks
 
     @property
     def name(self) -> str:
@@ -411,6 +413,7 @@ class InlinePass(IrPass):
 
         round_tag = _fresh_round_tag(fn)
         caller_insts = _fn_inst_count(fn)
+        caller_blocks = len(fn.blocks)
         hoisted_allocas: list[Alloca] = []
         out_blocks: list[IrBlock] = []
         cloned_block_indices: set[int] = set()
@@ -437,6 +440,7 @@ class InlinePass(IrPass):
                     inst,
                     cand,
                     caller_insts=caller_insts,
+                    caller_blocks=caller_blocks,
                     medium_sites=medium_sites,
                     non_inline_sites=non_inline_sites,
                 ):
@@ -447,6 +451,8 @@ class InlinePass(IrPass):
                 prefix = f'{round_tag}{site_id}_'
                 site_id += 1
                 caller_insts += cand.n_insts
+                if not cand.single_return_block:
+                    caller_blocks += len(callee.blocks)
                 if not callee.is_inline:
                     non_inline_sites += 1
                 elif cand.n_insts > self._tiny_inline_insts:
@@ -611,6 +617,7 @@ class InlinePass(IrPass):
             cand: _Candidate,
             *,
             caller_insts: int,
+            caller_blocks: int,
             medium_sites: int,
             non_inline_sites: int,
     ) -> bool:
@@ -622,6 +629,11 @@ class InlinePass(IrPass):
         if not _types_compatible(inst.ret_ty, callee.ret_ty):
             return False
         if caller_insts + cand.n_insts > self._max_caller_insts:
+            return False
+        # Prevent large multi-block helpers (even `always_inline`) from blowing up caller CFG block count into
+        # thousands of blocks where downstream SSA/load-opt passes go quadratic, while still letting small helpers
+        # (<= 8 blocks) inline freely into large dispatch functions.
+        if len(callee.blocks) > 8 and caller_blocks + len(callee.blocks) > self._max_caller_blocks:
             return False
         if callee.is_always_inline:
             return cand.n_insts <= self._max_always_inline_insts

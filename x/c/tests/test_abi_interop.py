@@ -1340,3 +1340,231 @@ def test_tls_shared_libs_and_gcc_fpic_gd_ld_linking(tmp_path):
             config=so_link_cfg,
             vfs=vfs,
         )
+
+
+##
+# 6. By-value union ABI interop with GCC (e.g. CPython `_PyStackRef`), `__dso_handle`/`atexit`, and `__ATOMIC_*`.
+
+
+_UNION_ABI_HDR = r"""
+#include <stddef.h>
+#include <stdint.h>
+
+typedef union {
+    uintptr_t bits;
+} FakeStackRef;
+
+typedef union {
+    int i;
+    double d;
+} IntOrDouble;
+
+typedef union {
+    float f;
+    double d;
+} FloatOrDouble;
+
+FakeStackRef gcc_consume_unions(
+    void *ctx,
+    FakeStackRef ref,
+    void *a2,
+    void *a3,
+    size_t n,
+    IntOrDouble id,
+    FloatOrDouble fd
+);
+
+FakeStackRef xc_consume_unions(
+    void *ctx,
+    FakeStackRef ref,
+    void *a2,
+    void *a3,
+    size_t n,
+    IntOrDouble id,
+    FloatOrDouble fd
+);
+"""
+
+_UNION_ABI_GCC_C = _UNION_ABI_HDR + r"""
+FakeStackRef gcc_consume_unions(
+    void *ctx,
+    FakeStackRef ref,
+    void *a2,
+    void *a3,
+    size_t n,
+    IntOrDouble id,
+    FloatOrDouble fd
+) {
+    uint64_t acc = (uintptr_t)ctx ^ (ref.bits * 3u) ^ ((uintptr_t)a2 << 1) ^ (uintptr_t)a3;
+    acc += (uint64_t)n * 17u + (uint64_t)(uint32_t)id.i + (uint64_t)(int64_t)(fd.d * 100.0);
+    FakeStackRef out;
+    out.bits = acc;
+    return out;
+}
+
+uint64_t gcc_call_xc(void) {
+    FakeStackRef r;
+    r.bits = 0x1122334455667788ULL;
+    IntOrDouble id;
+    id.i = 42;
+    FloatOrDouble fd;
+    fd.d = 3.25;
+    FakeStackRef res = xc_consume_unions((void *)0x1000, r, (void *)0x2000, (void *)0x3000, 7, id, fd);
+    return res.bits;
+}
+"""
+
+_UNION_ABI_XC_C = _UNION_ABI_HDR + r"""
+#include <stdio.h>
+
+extern uint64_t gcc_call_xc(void);
+
+FakeStackRef xc_consume_unions(
+    void *ctx,
+    FakeStackRef ref,
+    void *a2,
+    void *a3,
+    size_t n,
+    IntOrDouble id,
+    FloatOrDouble fd
+) {
+    uint64_t acc = (uintptr_t)ctx ^ (ref.bits * 3u) ^ ((uintptr_t)a2 << 1) ^ (uintptr_t)a3;
+    acc += (uint64_t)n * 17u + (uint64_t)(uint32_t)id.i + (uint64_t)(int64_t)(fd.d * 100.0);
+    FakeStackRef out;
+    out.bits = acc;
+    return out;
+}
+
+int main(void) {
+    FakeStackRef r;
+    r.bits = 0x1122334455667788ULL;
+    IntOrDouble id;
+    id.i = 42;
+    FloatOrDouble fd;
+    fd.d = 3.25;
+    FakeStackRef r_gcc = gcc_consume_unions((void *)0x1000, r, (void *)0x2000, (void *)0x3000, 7, id, fd);
+    uint64_t r_xc = gcc_call_xc();
+    printf("%llu %llu %d\n", (unsigned long long)r_gcc.bits, (unsigned long long)r_xc, r_gcc.bits == r_xc);
+    return r_gcc.bits == r_xc ? 0 : 1;
+}
+"""
+
+
+@pytest.mark.skipif(not (_IS_LINUX_AMD64 and _HAS_GCC), reason='requires Linux amd64 with gcc')
+def test_union_by_value_abi_interop_with_gcc(tmp_path) -> None:
+    """Verify SysV register classification for by-value C unions matches GCC in both call directions."""
+
+    td = str(tmp_path)
+    bundle = HostToolchainProber().probe()
+    vfs = bundle.build_vfs()
+    drv = CompilerDriver()
+
+    gcc_c = os.path.join(td, 'u_gcc.c')
+    xc_c = os.path.join(td, 'u_xc.c')
+    gcc_o = os.path.join(td, 'u_gcc.o')
+    with open(gcc_c, 'w', encoding='utf-8') as f:
+        f.write(_UNION_ABI_GCC_C)
+    with open(xc_c, 'w', encoding='utf-8') as f:
+        f.write(_UNION_ABI_XC_C)
+
+    subprocess.run(['gcc', '-O2', '-c', gcc_c, '-o', gcc_o], check=True)
+    xc_res = drv.compile_unit(
+        SourceInput(xc_c, _UNION_ABI_XC_C),
+        config=CompileConfig(target=bundle.target, preprocess=bundle.preprocess),
+        vfs=vfs,
+    )
+    with open(gcc_o, 'rb') as bf:
+        gcc_bytes = bf.read()
+
+    linked = drv.link_units(
+        [
+            LinkInput(name='u_xc.o', raw_bytes=xc_res.object_bytes),
+            LinkInput(name='u_gcc.o', raw_bytes=gcc_bytes),
+        ],
+        config=bundle.effective_link,
+        vfs=vfs,
+    )
+    exe = os.path.join(td, 'union_interop')
+    _write_exec(exe, linked.data)
+    out = subprocess.check_output([exe], text=True, timeout=10).strip()
+    parts = out.split()
+    assert len(parts) == 3 and parts[0] == parts[1] and parts[2] == '1'
+
+
+_ATEXIT_BUILTINS_SO_C = r"""
+#include <stdio.h>
+#include <stdlib.h>
+
+static int g_val = 0;
+
+static void on_so_exit(void) {
+    printf("so_atexit=%d\n", __atomic_load_n(&g_val, __ATOMIC_ACQUIRE));
+    fflush(stdout);
+}
+
+int init_so_hooks(void) {
+    char buf[16];
+    __builtin___clear_cache(buf, buf + sizeof(buf));
+    __atomic_store_n(&g_val, 77, __ATOMIC_RELEASE);
+    atexit(on_so_exit);
+    return __atomic_load_n(&g_val, __ATOMIC_RELAXED);
+}
+"""
+
+_ATEXIT_HOST_C = r"""
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static void on_exe_exit(void) {
+    printf("exe_atexit\n");
+    fflush(stdout);
+}
+
+int main(int argc, char **argv) {
+    atexit(on_exe_exit);
+    void *h = dlopen(argv[1], RTLD_NOW);
+    if (!h) {
+        fprintf(stderr, "dlopen: %s\n", dlerror());
+        return 1;
+    }
+    int (*fn)(void) = (int (*)(void))dlsym(h, "init_so_hooks");
+    if (!fn) {
+        return 2;
+    }
+    printf("init=%d\n", fn());
+    fflush(stdout);
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='requires Linux amd64')
+def test_elflink_dso_handle_atexit_and_rt_builtins(tmp_path) -> None:
+    """Verify hidden `__dso_handle` synthesis for `atexit()`, `__ATOMIC_*` macros, and `__builtin___clear_cache`."""
+
+    td = str(tmp_path)
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver()
+
+    so_c = os.path.join(td, 'hook_so.c')
+    host_c = os.path.join(td, 'hook_host.c')
+    _, so_out = drv.build_shared_library(
+        [SourceInput(so_c, _ATEXIT_BUILTINS_SO_C)],
+        bundle=bundle,
+        soname='libhook_so.so',
+    )
+    so_path = os.path.join(td, 'libhook_so.so')
+    with open(so_path, 'wb') as bf:
+        bf.write(so_out.data)
+
+    _, exe_out = drv.build_with_bundle(
+        [SourceInput(host_c, _ATEXIT_HOST_C)],
+        bundle=bundle,
+        extra_libraries=('dl',),
+    )
+    exe_path = os.path.join(td, 'hook_host')
+    _write_exec(exe_path, exe_out.data)
+
+    out = subprocess.check_output([exe_path, so_path], text=True, timeout=10)
+    assert out == 'init=77\nso_atexit=77\nexe_atexit\n'

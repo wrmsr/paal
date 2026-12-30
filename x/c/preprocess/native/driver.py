@@ -33,6 +33,7 @@ _SUPPORTED_BUILTINS: frozenset[str] = frozenset({
     '__builtin_unreachable',
     '__builtin_constant_p',
     '__builtin_prefetch',
+    '__builtin___clear_cache',
     '__builtin_trap',
     '__builtin_choose_expr',
     '__builtin_va_start',

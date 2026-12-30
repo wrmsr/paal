@@ -154,6 +154,12 @@ def _format_data_item(item: DataItem) -> str:
 
 def format_typedef(td: IrTypeDef) -> str:
     kind = 'union' if td.is_union else 'struct'
+    if td.is_union and td.variants:
+        vstrs = [
+            '{ ' + ', '.join(f'{f.ty.format()}[{f.count}]' if f.count != 1 else f.ty.format() for f in v) + ' }'
+            for v in td.variants
+        ]
+        return f'type %{td.name} = {kind} align={td.align} size={td.size} {{ {" ".join(vstrs)} }}'
     fields = ', '.join(f'{f.ty.format()}[{f.count}]' if f.count != 1 else f.ty.format() for f in td.fields)
     return f'type %{td.name} = {kind} align={td.align} size={td.size} {{ {fields} }}'
 
