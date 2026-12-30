@@ -249,13 +249,15 @@ class IrToQbeLowerer:
         self._tmp_idx = 0
         self._lbl_idx = 0
         self._arch: Arch = Arch.AMD64
+        self._pic = False
         self._cas_pair_tmp: str | None = None
         self._cur_lbl: str = ''
         self._exit_labels: dict[str, str] = {}
         self._orig_phi_indices: set[int] = set()
 
-    def lower(self, mod: IrModule) -> tuple[il.Record, ...]:
+    def lower(self, mod: IrModule, *, pic: bool = False) -> tuple[il.Record, ...]:
         self._arch = mod.target.arch
+        self._pic = pic
         recs: list[il.Record] = []
         has_dbg = any(
             isinstance(inst, DbgLoc)
@@ -436,7 +438,11 @@ class IrToQbeLowerer:
                 return il.Single(v.value)
             return il.Double(v.value)
         if isinstance(v, SymAddr):
-            return il.Global(v.name, extern=v.extern, thread=v.thread_local)
+            return il.Global(
+                v.name,
+                extern=(v.extern or (v.thread_local and self._pic)),
+                thread=v.thread_local,
+            )
         raise CodeGenError(f'unsupported IR value: {v!r}')
 
     def _lower_inst(self, inst: IrInst, out: list[il.Record]) -> None:

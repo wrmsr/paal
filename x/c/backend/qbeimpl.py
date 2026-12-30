@@ -137,10 +137,11 @@ class QbeCodeGenerator(CodeGenerator):
             optimize: OptimizeConfig,
             frame_pointer: bool = True,
             unwind_tables: bool = True,
+            pic: bool = False,
             emit_il_text: bool = False,
             emit_asm_text: bool = False,
     ) -> CompiledUnit:
-        records = self._lowerer.lower(ir_module)
+        records = self._lowerer.lower(ir_module, pic=pic)
         il_text = il.render(records) if emit_il_text else None
 
         qbe_target = _resolve_qbe_target(ir_module.target)

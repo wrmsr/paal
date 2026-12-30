@@ -132,14 +132,15 @@ def _cmd_build(ns: argparse.Namespace) -> int:
         include_dirs=(*bundle.preprocess.include_dirs, *ns.include_dir),
         defines=(*bundle.preprocess.defines, *(_parse_define(d) for d in ns.define)),
     )
+    base_link = bundle.effective_link
+    out_kind = OutputKind(ns.output_kind) if ns.output_kind else base_link.output_kind
     compile_cfg = CompileConfig(
         target=bundle.target,
         preprocess=pp,
         optimize=OptimizeConfig(level=ns.opt_level),
         debug_info=bool(ns.debug),
+        pic=out_kind is OutputKind.SHARED_LIB,
     )
-    base_link = bundle.effective_link
-    out_kind = OutputKind(ns.output_kind) if ns.output_kind else base_link.output_kind
     if out_kind in (OutputKind.SHARED_LIB, OutputKind.STATIC_ARCHIVE):
         crt = CrtMode.NONE
     else:

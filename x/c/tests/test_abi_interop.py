@@ -27,9 +27,12 @@ import pytest
 from paal.utils import dataclasses as dc
 
 from ..configs import CompileConfig
+from ..configs import CrtMode
 from ..configs import OptimizeConfig
+from ..configs import OutputKind
 from ..driver import CompilerDriver
 from ..driver import SourceInput
+from ..errors import LinkError
 from ..link import LinkInput
 from ..probe import HostToolchainProber
 
@@ -557,10 +560,10 @@ def test_mixed_object_linking_with_gcc_ld_and_paal_elflinker(tmp_path):
     with open(gcc_c, 'w', encoding='utf-8') as f:
         f.write(_SIDE_GCC_C)
 
-    # Compile side_gcc.c with host gcc (-fPIE, standard executable ELF64 .o).
+    # Compile side_gcc.c with host gcc (-fPIC, emitting R_X86_64_TLSGD for __thread!).
     gcc_o = os.path.join(td, 'side_gcc.o')
     subprocess.run(
-        ['gcc', '-std=gnu11', '-O2', '-fPIE', '-c', gcc_c, '-o', gcc_o],
+        ['gcc', '-std=gnu11', '-O2', '-fPIC', '-c', gcc_c, '-o', gcc_o],
         check=True,
         capture_output=True,
         text=True,
@@ -1090,3 +1093,250 @@ def test_cpython_real_header_abi_parity_and_live_inspection(tmp_path):
 
     assert lib.xc_dict_used(id(dct)) == 4
     assert lib.xc_func_argcount(id(sample_fn)) == 5
+
+
+##
+# 5. TLS in shared libraries (.so-defined global + static __thread) and gcc -fPIC GD/LD relocations in ElfLinker.
+
+
+_TLS_MOD_C = r"""
+#include <errno.h>
+#include <stdint.h>
+
+__thread int64_t g_tls_init = 100;
+__thread int64_t g_tls_zero;
+static __thread int64_t s_tls_init = 200;
+static __thread int64_t s_tls_zero;
+
+int64_t tls_step(int64_t delta) {
+    g_tls_init += delta;
+    g_tls_zero += delta * 2;
+    s_tls_init += delta * 3;
+    s_tls_zero += delta * 4;
+    errno = (int)delta;
+    return g_tls_init + g_tls_zero + s_tls_init + s_tls_zero + errno;
+}
+"""
+
+_TLS_LD_MOD_C = r"""
+#include <stdint.h>
+
+static __thread int64_t ld_a = 10;
+static __thread int64_t ld_b = 20;
+static __thread int64_t ld_z;
+
+int64_t tls_ld_step(int64_t delta) {
+    ld_a += delta;
+    ld_b += delta * 2;
+    ld_z += delta * 3;
+    return ld_a + ld_b + ld_z;
+}
+"""
+
+_TLS_DLOPEN_HOST_C = r"""
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+
+typedef int64_t (*StepFn)(int64_t);
+
+struct ThreadArg {
+    StepFn fn;
+    int64_t d1;
+    int64_t d2;
+    int64_t r1;
+    int64_t r2;
+};
+
+static void *worker(void *raw) {
+    struct ThreadArg *a = (struct ThreadArg *)raw;
+    a->r1 = a->fn(a->d1);
+    a->r2 = a->fn(a->d2);
+    return NULL;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 3) return 99;
+    void *h = dlopen(argv[1], RTLD_NOW);
+    if (!h) {
+        fprintf(stderr, "dlopen failed: %s\n", dlerror());
+        return 98;
+    }
+    StepFn fn = (StepFn)dlsym(h, argv[2]);
+    if (!fn) {
+        fprintf(stderr, "dlsym failed: %s\n", dlerror());
+        return 97;
+    }
+    struct ThreadArg t1 = { fn, 5, 3, 0, 0 };
+    struct ThreadArg t2 = { fn, 7, 2, 0, 0 };
+    pthread_t p1, p2;
+    pthread_create(&p1, NULL, worker, &t1);
+    pthread_create(&p2, NULL, worker, &t2);
+    pthread_join(p1, NULL);
+    pthread_join(p2, NULL);
+    printf("%lld %lld %lld %lld\n",
+        (long long)t1.r1, (long long)t1.r2, (long long)t2.r1, (long long)t2.r2);
+    dlclose(h);
+    return 0;
+}
+"""
+
+_TLS_EXEC_MAIN_C = r"""
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+
+extern int64_t tls_step(int64_t delta);
+extern int64_t tls_ld_step(int64_t delta);
+
+struct ThreadArg {
+    int64_t d;
+    int64_t gd1;
+    int64_t gd2;
+    int64_t ld1;
+    int64_t ld2;
+};
+
+static void *worker(void *raw) {
+    struct ThreadArg *a = (struct ThreadArg *)raw;
+    a->gd1 = tls_step(a->d);
+    a->gd2 = tls_step(a->d + 1);
+    a->ld1 = tls_ld_step(a->d);
+    a->ld2 = tls_ld_step(a->d + 1);
+    return NULL;
+}
+
+int main(void) {
+    struct ThreadArg t1 = { 5, 0, 0, 0, 0 };
+    struct ThreadArg t2 = { 10, 0, 0, 0, 0 };
+    pthread_t p1, p2;
+    pthread_create(&p1, NULL, worker, &t1);
+    pthread_create(&p2, NULL, worker, &t2);
+    pthread_join(p1, NULL);
+    pthread_join(p2, NULL);
+    printf("t1=(%lld,%lld,%lld,%lld) t2=(%lld,%lld,%lld,%lld)\n",
+        (long long)t1.gd1, (long long)t1.gd2, (long long)t1.ld1, (long long)t1.ld2,
+        (long long)t2.gd1, (long long)t2.gd2, (long long)t2.ld1, (long long)t2.ld2);
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(not (_IS_LINUX_AMD64 and _HAS_GCC), reason='requires Linux amd64 with gcc')
+def test_tls_shared_libs_and_gcc_fpic_gd_ld_linking(tmp_path):
+    td = str(tmp_path)
+    mod_c = os.path.join(td, 'tls_mod.c')
+    ld_mod_c = os.path.join(td, 'tls_ld_mod.c')
+    host_c = os.path.join(td, 'tls_host.c')
+    exec_main_c = os.path.join(td, 'tls_exec_main.c')
+    for p, txt in [
+        (mod_c, _TLS_MOD_C),
+        (ld_mod_c, _TLS_LD_MOD_C),
+        (host_c, _TLS_DLOPEN_HOST_C),
+        (exec_main_c, _TLS_EXEC_MAIN_C),
+    ]:
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write(txt)
+
+    bundle = _probe_host_bundle()
+    drv = CompilerDriver()
+    vfs = bundle.build_vfs()
+
+    # Host dlopen harness compiled with gcc.
+    dl_host = os.path.join(td, 'dl_host')
+    subprocess.run(['gcc', '-O2', host_c, '-ldl', '-lpthread', '-o', dl_host], check=True)
+
+    # Expected per-thread outputs for tls_step(d1), tls_step(d2):
+    # init sum = 300; each step adds 10*d to persistent TLS + d from errno.
+    # t1 (5, 3): r1 = 300 + 50 + 5 = 355; r2 = 350 + 30 + 3 = 383
+    # t2 (7, 2): r1 = 300 + 70 + 7 = 377; r2 = 370 + 20 + 2 = 392
+    expected_step = '355 383 377 392\n'
+    # Expected per-thread outputs for tls_ld_step(d1), tls_ld_step(d2):
+    # init sum = 30; each step adds 6*d.
+    # t1 (5, 3): 60, 78; t2 (7, 2): 72, 84
+    expected_ld = '60 78 72 84\n'
+
+    # (a) x.c-compiled .so defining global + static __thread (.tdata + .tbss) + external errno (IE + DF_STATIC_TLS)!
+    _, xc_tls_so_out = drv.build_shared_library(
+        [SourceInput(mod_c, _TLS_MOD_C)],
+        bundle=bundle,
+        soname='libxc_tls.so',
+    )
+    xc_tls_so = os.path.join(td, 'libxc_tls.so')
+    with open(xc_tls_so, 'wb') as bf:
+        bf.write(xc_tls_so_out.data)
+    out_xc_so = subprocess.check_output([dl_host, xc_tls_so, 'tls_step'], text=True, timeout=10)
+    assert out_xc_so == expected_step
+
+    # (b) gcc -fPIC -O2 -c (R_X86_64_TLSGD) and gcc -fPIC -O0 -ftls-model=local-dynamic -c (R_X86_64_TLSLD + DTPOFF32)
+    #     linked by ElfLinker into BOTH an ET_EXEC executable (GD->LE/IE & LD->LE relaxation) AND an ET_DYN .so
+    #     (real DTPMOD64 + DTPOFF64 + __tls_get_addr@plt)!
+    gcc_gd_o = os.path.join(td, 'gcc_gd.o')
+    gcc_ld_o = os.path.join(td, 'gcc_ld.o')
+    gcc_main_o = os.path.join(td, 'gcc_main.o')
+    subprocess.run(['gcc', '-fPIC', '-O2', '-c', mod_c, '-o', gcc_gd_o], check=True)
+    subprocess.run(['gcc', '-fPIC', '-O0', '-ftls-model=local-dynamic', '-c', ld_mod_c, '-o', gcc_ld_o], check=True)
+    subprocess.run(['gcc', '-fPIC', '-O2', '-c', exec_main_c, '-o', gcc_main_o], check=True)
+
+    with open(gcc_gd_o, 'rb') as bf:
+        gd_bytes = bf.read()
+    with open(gcc_ld_o, 'rb') as bf:
+        ld_bytes = bf.read()
+    with open(gcc_main_o, 'rb') as bf:
+        main_bytes = bf.read()
+
+    # Link into ET_EXEC via ElfLinker (relaxes GD->LE for locals/globals, GD->IE for errno, LD->LE for local-dynamic).
+    exec_link_cfg = dc.replace(
+        bundle.effective_link,
+        libraries=tuple(dict.fromkeys([*bundle.effective_link.libraries, 'pthread'])),
+    )
+    exec_out = drv.link_units(
+        [
+            LinkInput(name='gcc_main.o', raw_bytes=main_bytes),
+            LinkInput(name='gcc_gd.o', raw_bytes=gd_bytes),
+            LinkInput(name='gcc_ld.o', raw_bytes=ld_bytes),
+        ],
+        config=exec_link_cfg,
+        vfs=vfs,
+    )
+    elf_exec = os.path.join(td, 'tls_elflink_exec')
+    _write_exec(elf_exec, exec_out.data)
+    out_exec = subprocess.check_output([elf_exec], text=True, timeout=10)
+    # t1 (5, 6): gd1=355, gd2=416, ld1=60, ld2=96
+    # t2 (10, 11): gd1=410, gd2=521, ld1=90, ld2=156
+    assert out_exec == 't1=(355,416,60,96) t2=(410,521,90,156)\n'
+
+    # Link the exact same gcc -fPIC GD + LD .o files into an ET_DYN .so via ElfLinker!
+    so_link_cfg = dc.replace(
+        bundle.effective_link,
+        output_kind=OutputKind.SHARED_LIB,
+        crt_mode=CrtMode.NONE,
+        soname='libgcc_tls_elflink.so',
+    )
+    so_out = drv.link_units(
+        [
+            LinkInput(name='gcc_gd.o', raw_bytes=gd_bytes),
+            LinkInput(name='gcc_ld.o', raw_bytes=ld_bytes),
+        ],
+        config=so_link_cfg,
+        vfs=vfs,
+    )
+    gcc_tls_so = os.path.join(td, 'libgcc_tls_elflink.so')
+    with open(gcc_tls_so, 'wb') as bf:
+        bf.write(so_out.data)
+    assert subprocess.check_output([dl_host, gcc_tls_so, 'tls_step'], text=True, timeout=10) == expected_step
+    assert subprocess.check_output([dl_host, gcc_tls_so, 'tls_ld_step'], text=True, timeout=10) == expected_ld
+
+    # (c) Verify ElfLinker rejects non-PIC local-exec TPOFF32 relocations when linking a shared library.
+    non_pic_res = drv.compile_unit(
+        SourceInput(mod_c, _TLS_MOD_C),
+        config=CompileConfig(target=bundle.target, preprocess=bundle.preprocess, pic=False),
+        vfs=vfs,
+    )
+    with pytest.raises(LinkError, match='local-exec TLS relocation'):
+        drv.link_units(
+            [LinkInput(name='non_pic.o', raw_bytes=non_pic_res.object_bytes)],
+            config=so_link_cfg,
+            vfs=vfs,
+        )

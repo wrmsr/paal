@@ -127,6 +127,21 @@ def _is_tls_ie_reloc(kind: RelocationKind) -> bool:
     )
 
 
+def _is_tls_gd_reloc(kind: RelocationKind) -> bool:
+    return kind is Amd64RelocationKind.TLSGD
+
+
+def _is_tls_ld_reloc(kind: RelocationKind) -> bool:
+    return kind is Amd64RelocationKind.TLSLD
+
+
+def _is_tls_dtpoff_reloc(kind: RelocationKind) -> bool:
+    return kind in (
+        Amd64RelocationKind.DTPOFF32,
+        Amd64RelocationKind.DTPOFF64,
+    )
+
+
 def _is_plt_call_reloc(kind: RelocationKind) -> bool:
     return kind in (
         Amd64RelocationKind.PLT32,
@@ -321,13 +336,83 @@ class ElfLinker(ObjectLinker):
             merged_bss_size = off + csize
 
         # 3. Collect all relocations & classify GOT / TLS-GOT / PLT / dynamic / relative requirements.
+        # In ET_EXEC on amd64, pre-detect canonical GCC/Clang GD/LD TLS instruction sequences so we can relax them
+        # directly to LE/IE without requiring `__tls_get_addr@plt`.
+        raw_relocs: list[tuple[int, SectionKind, int, LinkReloc]] = []
+        tls_get_addr_plt_at: set[tuple[SectionKind, int]] = set()
+        for oi, obj in enumerate(objects):
+            for sk in _MERGED_DATA_KINDS:
+                sec = obj.sections.get(sk)
+                if sec is None:
+                    continue
+                for r in sec.relocs:
+                    m_off = map_sec_off(oi, sk, r.offset)
+                    raw_relocs.append((oi, sk, m_off, r))
+                    if (
+                        r.kind is Amd64RelocationKind.PLT32
+                        and not r.is_local_symbol
+                        and r.symbol == '__tls_get_addr'
+                    ):
+                        tls_get_addr_plt_at.add((sk, m_off))
+
+        gd_relax: dict[tuple[SectionKind, int], str] = {}
+        ld_relax: dict[tuple[SectionKind, int], int] = {}
+        relaxed_skip: set[tuple[SectionKind, int]] = set()
+        all_ld_relaxed = False
+        if not is_shared and arch is Arch.AMD64:
+            text_buf = merged_data[SectionKind.TEXT]
+            ld_sites: list[tuple[int, int]] = []
+            has_unrelaxable_ld = False
+            for oi, sk, m_off, r in raw_relocs:
+                if sk is not SectionKind.TEXT:
+                    continue
+                if r.kind is Amd64RelocationKind.TLSGD:
+                    if (
+                        m_off >= 4
+                        and m_off + 12 <= len(text_buf)
+                        and text_buf[m_off - 4:m_off] == b'\x66\x48\x8d\x3d'
+                        and text_buf[m_off + 4:m_off + 8] == b'\x66\x66\x48\xe8'
+                        and (sk, m_off + 8) in tls_get_addr_plt_at
+                    ):
+                        is_loc_def = (
+                            (r.is_local_symbol and (oi, r.symbol) in local_defs) or
+                            (not r.is_local_symbol and r.symbol in global_defs)
+                        )
+                        gd_relax[(sk, m_off)] = 'le' if is_loc_def else 'ie'
+                        relaxed_skip.add((sk, m_off + 8))
+                elif r.kind is Amd64RelocationKind.TLSLD:
+                    if m_off >= 3 and text_buf[m_off - 3:m_off] == b'\x48\x8d\x3d':
+                        if (
+                            m_off + 9 <= len(text_buf)
+                            and text_buf[m_off + 4] == 0xe8
+                            and (sk, m_off + 5) in tls_get_addr_plt_at
+                        ):
+                            ld_sites.append((m_off, 12))
+                            continue
+                        if (
+                            m_off + 10 <= len(text_buf)
+                            and text_buf[m_off + 4:m_off + 6] in (b'\x66\xe8', b'\x67\xe8')
+                            and (sk, m_off + 6) in tls_get_addr_plt_at
+                        ):
+                            ld_sites.append((m_off, 13))
+                            continue
+                    has_unrelaxable_ld = True
+            if ld_sites and not has_unrelaxable_ld:
+                all_ld_relaxed = True
+                for m_off, seq_len in ld_sites:
+                    ld_relax[(SectionKind.TEXT, m_off)] = seq_len
+                    relaxed_skip.add((SectionKind.TEXT, m_off + (5 if seq_len == 12 else 6)))
+
         all_relocs: list[tuple[int, SectionKind, int, LinkReloc]] = []
         undef_dyn_syms: list[str] = []
         undef_dyn_set: set[str] = set()
         got_syms: list[str] = []
         got_sym_set: set[str] = set()
-        tls_got_syms: list[str] = []
-        tls_got_sym_set: set[str] = set()
+        tls_got_syms: list[tuple[int | None, str]] = []
+        tls_got_sym_set: set[tuple[int | None, str]] = set()
+        tls_gd_syms: list[tuple[int | None, str]] = []
+        tls_gd_sym_set: set[tuple[int | None, str]] = set()
+        has_tls_ld_slot = False
         plt_syms: list[str] = []
         plt_sym_set: set[str] = set()
         needed_sonames: list[str] = []
@@ -341,91 +426,108 @@ class ElfLinker(ObjectLinker):
                     return slib.soname, slib.exported_symbol_versions.get(sym_name)
             return None
 
+        def register_tls_ie(key: tuple[int | None, str]) -> None:
+            if key not in tls_got_sym_set:
+                tls_got_sym_set.add(key)
+                tls_got_syms.append(key)
+
+        def register_tls_gd(key: tuple[int | None, str]) -> None:
+            if key not in tls_gd_sym_set:
+                tls_gd_sym_set.add(key)
+                tls_gd_syms.append(key)
+
         weak_undef_all: set[str] = set()
         strong_undef_all: set[str] = set()
         for obj in objects:
             weak_undef_all.update(obj.weak_undef_symbols)
-        for obj in objects:
-            for sk in _MERGED_DATA_KINDS:
-                sec = obj.sections.get(sk)
-                if sec is None:
-                    continue
-                for r in sec.relocs:
-                    if not r.is_local_symbol and r.symbol not in global_defs and r.symbol not in obj.weak_undef_symbols:
-                        strong_undef_all.add(r.symbol)
+        for oi, sk, m_off, r in raw_relocs:
+            if (sk, m_off) in relaxed_skip:
+                continue
+            if not r.is_local_symbol and r.symbol not in global_defs and r.symbol not in objects[oi].weak_undef_symbols:
+                strong_undef_all.add(r.symbol)
         unresolved_weak_syms: set[str] = set()
         used_linker_syms: set[str] = set()
 
-        for oi, obj in enumerate(objects):
-            for sk in _MERGED_DATA_KINDS:
-                sec = obj.sections.get(sk)
-                if sec is None:
-                    continue
-                for r in sec.relocs:
-                    all_relocs.append((oi, sk, map_sec_off(oi, sk, r.offset), r))
-                    is_defined_locally = (
-                        (r.is_local_symbol and (oi, r.symbol) in local_defs) or
-                        (not r.is_local_symbol and r.symbol in global_defs)
-                    )
-                    if is_shared and sk is SectionKind.RODATA and _is_abs64_reloc(r.kind):
-                        rodata_needs_rw = True
-                    if not is_defined_locally:
-                        if not r.is_local_symbol and r.symbol in _LINKER_PROVIDED_SYMBOLS:
-                            used_linker_syms.add(r.symbol)
-                            if _is_got_reloc(r.kind):
-                                if r.symbol not in got_sym_set:
-                                    got_sym_set.add(r.symbol)
-                                    got_syms.append(r.symbol)
-                            continue
-                        found = find_in_shared(r.symbol)
-                        if found is None:
-                            if (
-                                not r.is_local_symbol
-                                and r.symbol in weak_undef_all
-                                and r.symbol not in strong_undef_all
-                            ):
-                                unresolved_weak_syms.add(r.symbol)
-                                if _is_got_reloc(r.kind):
-                                    if r.symbol not in got_sym_set:
-                                        got_sym_set.add(r.symbol)
-                                        got_syms.append(r.symbol)
-                                continue
-                            if not (is_shared and config.allow_undefined):
-                                raise LinkError(f'undefined symbol {r.symbol!r} referenced by {obj.name!r}')
-                        else:
-                            soname, ver_name = found
-                            if soname not in needed_soname_set:
-                                needed_soname_set.add(soname)
-                                needed_sonames.append(soname)
-                            if ver_name is not None and r.symbol not in undef_sym_versions:
-                                undef_sym_versions[r.symbol] = (soname, ver_name)
-                        if r.symbol not in undef_dyn_set:
-                            undef_dyn_set.add(r.symbol)
-                            undef_dyn_syms.append(r.symbol)
-                        if _is_plt_call_reloc(r.kind):
-                            if r.symbol not in plt_sym_set:
-                                plt_sym_set.add(r.symbol)
-                                plt_syms.append(r.symbol)
-                        elif _is_got_reloc(r.kind):
-                            if r.symbol not in got_sym_set:
-                                got_sym_set.add(r.symbol)
-                                got_syms.append(r.symbol)
-                        elif _is_tls_ie_reloc(r.kind):
-                            if r.symbol not in tls_got_sym_set:
-                                tls_got_sym_set.add(r.symbol)
-                                tls_got_syms.append(r.symbol)
-                    elif _is_got_reloc(r.kind):
+        for oi, sk, m_off, r in raw_relocs:
+            if (sk, m_off) in relaxed_skip:
+                continue
+            obj = objects[oi]
+            all_relocs.append((oi, sk, m_off, r))
+            is_local_def = r.is_local_symbol and (oi, r.symbol) in local_defs
+            is_defined_locally = is_local_def or (not r.is_local_symbol and r.symbol in global_defs)
+            tls_key: tuple[int | None, str] = (oi, r.symbol) if is_local_def else (None, r.symbol)
+
+            if _is_tls_ld_reloc(r.kind):
+                if (sk, m_off) not in ld_relax:
+                    has_tls_ld_slot = True
+                continue
+            if _is_tls_dtpoff_reloc(r.kind):
+                continue
+
+            if is_shared and sk is SectionKind.RODATA and _is_abs64_reloc(r.kind):
+                rodata_needs_rw = True
+
+            if not is_defined_locally:
+                if not r.is_local_symbol and r.symbol in _LINKER_PROVIDED_SYMBOLS:
+                    used_linker_syms.add(r.symbol)
+                    if _is_got_reloc(r.kind):
                         if r.symbol not in got_sym_set:
                             got_sym_set.add(r.symbol)
                             got_syms.append(r.symbol)
-                    elif _is_tls_ie_reloc(r.kind):
-                        if r.symbol not in tls_got_sym_set:
-                            tls_got_sym_set.add(r.symbol)
-                            tls_got_syms.append(r.symbol)
+                    continue
+                found = find_in_shared(r.symbol)
+                if found is None:
+                    if (
+                        not r.is_local_symbol
+                        and r.symbol in weak_undef_all
+                        and r.symbol not in strong_undef_all
+                    ):
+                        unresolved_weak_syms.add(r.symbol)
+                        if _is_got_reloc(r.kind):
+                            if r.symbol not in got_sym_set:
+                                got_sym_set.add(r.symbol)
+                                got_syms.append(r.symbol)
+                        continue
+                    if not (is_shared and config.allow_undefined):
+                        raise LinkError(f'undefined symbol {r.symbol!r} referenced by {obj.name!r}')
+                else:
+                    soname, ver_name = found
+                    if soname not in needed_soname_set:
+                        needed_soname_set.add(soname)
+                        needed_sonames.append(soname)
+                    if ver_name is not None and r.symbol not in undef_sym_versions:
+                        undef_sym_versions[r.symbol] = (soname, ver_name)
+                if r.symbol not in undef_dyn_set:
+                    undef_dyn_set.add(r.symbol)
+                    undef_dyn_syms.append(r.symbol)
+                if _is_plt_call_reloc(r.kind):
+                    if r.symbol not in plt_sym_set:
+                        plt_sym_set.add(r.symbol)
+                        plt_syms.append(r.symbol)
+                elif _is_got_reloc(r.kind):
+                    if r.symbol not in got_sym_set:
+                        got_sym_set.add(r.symbol)
+                        got_syms.append(r.symbol)
+                elif _is_tls_ie_reloc(r.kind):
+                    register_tls_ie(tls_key)
+                elif _is_tls_gd_reloc(r.kind):
+                    if gd_relax.get((sk, m_off)) == 'ie':
+                        register_tls_ie(tls_key)
+                    else:
+                        register_tls_gd(tls_key)
+            elif _is_got_reloc(r.kind):
+                if r.symbol not in got_sym_set:
+                    got_sym_set.add(r.symbol)
+                    got_syms.append(r.symbol)
+            elif _is_tls_ie_reloc(r.kind):
+                register_tls_ie(tls_key)
+            elif _is_tls_gd_reloc(r.kind):
+                if gd_relax.get((sk, m_off)) is None:
+                    register_tls_gd(tls_key)
 
         # In ET_DYN (or ET_EXEC with export_dynamic / -rdynamic), export all defined globals in .dynsym.
         exported_dyn_syms: list[str] = sorted(global_defs) if (is_shared or config.export_dynamic) else []
-        is_dynamic = is_shared or bool(needed_sonames)
+        is_dynamic = is_shared or bool(needed_sonames) or bool(tls_gd_syms) or has_tls_ld_slot
         if is_dynamic and not is_shared and not config.effective_dynamic_linker:
             raise LinkError('dynamic symbols require a dynamic_linker (PT_INTERP) path')
 
@@ -445,12 +547,19 @@ class ElfLinker(ObjectLinker):
         hash_bytes = build_sysv_hash_table(dynsym_names)
         dynsym_size = len(dynsym_names) * SYM_SIZE
 
-        # Classify .rela.dyn entries (GLOB_DAT, TLS TPOFF64, dynamic ABS64, and ET_DYN internal RELATIVE).
+        # Classify .rela.dyn entries (GLOB_DAT, TLS TPOFF64/DTPMOD64/DTPOFF64, dynamic ABS64, and ET_DYN RELATIVE).
         dyn_data_abs_relocs: list[tuple[SectionKind, int, str, int]] = []
         rel_data_abs_relocs: list[tuple[int, SectionKind, int, LinkReloc]] = []
         for oi, sk, m_off, r in all_relocs:
-            if r.symbol in undef_dyn_set and not _is_got_reloc(r.kind) and not _is_plt_call_reloc(r.kind) \
-                    and not _is_tls_ie_reloc(r.kind):
+            if (
+                r.symbol in undef_dyn_set
+                and not _is_got_reloc(r.kind)
+                and not _is_plt_call_reloc(r.kind)
+                and not _is_tls_ie_reloc(r.kind)
+                and not _is_tls_gd_reloc(r.kind)
+                and not _is_tls_ld_reloc(r.kind)
+                and not _is_tls_dtpoff_reloc(r.kind)
+            ):
                 if _is_abs64_reloc(r.kind):
                     dyn_data_abs_relocs.append((sk, m_off, r.symbol, r.addend))
                 else:
@@ -462,12 +571,20 @@ class ElfLinker(ObjectLinker):
 
         dyn_got_syms = [s for s in got_syms if s in undef_dyn_set]
         local_got_syms = [s for s in got_syms if s not in undef_dyn_set]
-        dyn_tls_got_syms = [s for s in tls_got_syms if s in undef_dyn_set]
+        tls_ie_rela_count = (
+            len(tls_got_syms)
+            if is_shared
+            else sum(1 for oi_k, s in tls_got_syms if oi_k is None and s in undef_dyn_set)
+        )
+        tls_gd_rela_count = sum(1 if oi_k is not None else 2 for oi_k, _ in tls_gd_syms)
+        tls_ld_rela_count = 1 if has_tls_ld_slot else 0
 
         rela_dyn_count = (
             len(dyn_got_syms) +
             (len(local_got_syms) if is_shared else 0) +
-            len(dyn_tls_got_syms) +
+            tls_ie_rela_count +
+            tls_gd_rela_count +
+            tls_ld_rela_count +
             len(dyn_data_abs_relocs) +
             len(rel_data_abs_relocs)
         )
@@ -632,7 +749,12 @@ class ElfLinker(ObjectLinker):
 
         rw_cursor = align_up(rw_cursor, 8)
         got_off = rw_cursor
-        got_size = (len(got_syms) + len(tls_got_syms)) * 8
+        got_size = (
+            len(got_syms) +
+            len(tls_got_syms) +
+            2 * len(tls_gd_syms) +
+            (2 if has_tls_ld_slot else 0)
+        ) * 8
         rw_cursor += got_size
 
         rw_cursor = align_up(rw_cursor, 8)
@@ -710,9 +832,11 @@ class ElfLinker(ObjectLinker):
                 raise LinkError(f'entry symbol {config.entry_symbol!r} is not defined')
             entry_vaddr = resolved_globals[config.entry_symbol]
 
-        # 8. Build GOT, TLS-GOT, GOT.PLT, PLT, RELA.DYN, RELA.PLT.
+        # 8. Build GOT, TLS-GOT (IE/GD/LD), GOT.PLT, PLT, RELA.DYN, RELA.PLT.
         got_vaddr_by_sym: dict[str, int] = {}
-        tls_got_vaddr_by_sym: dict[str, int] = {}
+        tls_got_vaddr_by_key: dict[tuple[int | None, str], int] = {}
+        tls_gd_vaddr_by_key: dict[tuple[int | None, str], int] = {}
+        tls_ld_vaddr = 0
         got_buf = bytearray(got_size)
         rela_dyn_entries: list[Elf64Rela] = []
         glob_dat_type = ec.R_X86_64_GLOB_DAT if arch is Arch.AMD64 else ec.R_AARCH64_GLOB_DAT
@@ -742,11 +866,28 @@ class ElfLinker(ObjectLinker):
                 ))
 
         tls_got_base_idx = len(got_syms)
-        for ti, name in enumerate(tls_got_syms):
+        for ti, tkey in enumerate(tls_got_syms):
+            oi_k, name = tkey
             slot_idx = tls_got_base_idx + ti
             slot_vaddr = base + got_off + slot_idx * 8
-            tls_got_vaddr_by_sym[name] = slot_vaddr
-            if name in resolved_globals and name not in undef_dyn_set:
+            tls_got_vaddr_by_key[tkey] = slot_vaddr
+            if is_shared:
+                if oi_k is not None:
+                    # Local (`static __thread`) TLS symbol in ET_DYN: sym=0 + module-relative TLS offset.
+                    rela_dyn_entries.append(Elf64Rela(
+                        r_offset=slot_vaddr,
+                        r_info=ec.r_info(0, tpoff64_type),
+                        r_addend=resolved_locals[(oi_k, name)],
+                    ))
+                else:
+                    rela_dyn_entries.append(Elf64Rela(
+                        r_offset=slot_vaddr,
+                        r_info=ec.r_info(dynsym_idx[name], tpoff64_type),
+                        r_addend=0,
+                    ))
+            elif oi_k is not None:
+                got_buf[slot_idx * 8:slot_idx * 8 + 8] = _PACK_I64(tpoff_for(resolved_locals[(oi_k, name)]))
+            elif name in resolved_globals and name not in undef_dyn_set:
                 got_buf[slot_idx * 8:slot_idx * 8 + 8] = _PACK_I64(tpoff_for(resolved_globals[name]))
             else:
                 rela_dyn_entries.append(Elf64Rela(
@@ -754,6 +895,42 @@ class ElfLinker(ObjectLinker):
                     r_info=ec.r_info(dynsym_idx[name], tpoff64_type),
                     r_addend=0,
                 ))
+
+        tls_gd_base_idx = tls_got_base_idx + len(tls_got_syms)
+        for gi, tkey in enumerate(tls_gd_syms):
+            oi_k, name = tkey
+            mod_slot_idx = tls_gd_base_idx + gi * 2
+            off_slot_idx = mod_slot_idx + 1
+            mod_vaddr = base + got_off + mod_slot_idx * 8
+            off_vaddr = base + got_off + off_slot_idx * 8
+            tls_gd_vaddr_by_key[tkey] = mod_vaddr
+            if oi_k is not None:
+                rela_dyn_entries.append(Elf64Rela(
+                    r_offset=mod_vaddr,
+                    r_info=ec.r_info(0, ec.R_X86_64_DTPMOD64),
+                    r_addend=0,
+                ))
+                got_buf[off_slot_idx * 8:off_slot_idx * 8 + 8] = _PACK_U64(resolved_locals[(oi_k, name)])
+            else:
+                rela_dyn_entries.append(Elf64Rela(
+                    r_offset=mod_vaddr,
+                    r_info=ec.r_info(dynsym_idx[name], ec.R_X86_64_DTPMOD64),
+                    r_addend=0,
+                ))
+                rela_dyn_entries.append(Elf64Rela(
+                    r_offset=off_vaddr,
+                    r_info=ec.r_info(dynsym_idx[name], ec.R_X86_64_DTPOFF64),
+                    r_addend=0,
+                ))
+
+        if has_tls_ld_slot:
+            ld_slot_idx = tls_gd_base_idx + 2 * len(tls_gd_syms)
+            tls_ld_vaddr = base + got_off + ld_slot_idx * 8
+            rela_dyn_entries.append(Elf64Rela(
+                r_offset=tls_ld_vaddr,
+                r_info=ec.r_info(0, ec.R_X86_64_DTPMOD64),
+                r_addend=0,
+            ))
 
         for sk, m_off, name, addend in dyn_data_abs_relocs:
             rela_dyn_entries.append(Elf64Rela(
@@ -787,24 +964,84 @@ class ElfLinker(ObjectLinker):
                 r_addend=0,
             ))
 
+        if len(rela_dyn_entries) != rela_dyn_count:
+            raise LinkError(
+                f'internal .rela.dyn size mismatch: expected {rela_dyn_count}, built {len(rela_dyn_entries)}',
+            )
+
         # 9. Apply all static relocations to merged section buffers.
         applier = _make_reloc_applier(arch)
         for oi, sk, m_off, r in all_relocs:
             buf = merged_data[sk]
             field_va = sec_vaddr[sk] + m_off
+            is_local_def = r.is_local_symbol and (oi, r.symbol) in resolved_locals
+            tls_key = (oi, r.symbol) if is_local_def else (None, r.symbol)
 
             if _is_got_reloc(r.kind):
                 self._apply_got_reloc(applier, buf, m_off, field_va, r, got_vaddr_by_sym[r.symbol])
                 continue
 
             if _is_tls_ie_reloc(r.kind):
-                self._apply_tls_ie_reloc(applier, buf, m_off, field_va, r, tls_got_vaddr_by_sym[r.symbol])
+                self._apply_tls_ie_reloc(applier, buf, m_off, field_va, r, tls_got_vaddr_by_key[tls_key])
                 continue
 
             if _is_tls_le_reloc(r.kind):
-                tls_off = resolved_locals[(oi, r.symbol)] if (r.is_local_symbol and (oi, r.symbol) in resolved_locals) \
-                    else resolved_globals[r.symbol]
+                if is_shared:
+                    raise LinkError(
+                        f'local-exec TLS relocation {r.kind} for {r.symbol!r} cannot be used in a shared library; '
+                        f'compile with pic=True',
+                    )
+                tls_off = resolved_locals[(oi, r.symbol)] if is_local_def else resolved_globals[r.symbol]
                 self._apply_tls_le_reloc(buf, m_off, r, tpoff_for(tls_off))
+                continue
+
+            if _is_tls_gd_reloc(r.kind):
+                rmode = gd_relax.get((sk, m_off))
+                if rmode == 'le':
+                    tls_off = resolved_locals[(oi, r.symbol)] if is_local_def else resolved_globals[r.symbol]
+                    # Relax 16-byte GD sequence -> `movq %fs:0, %rax; leaq tpoff(%rax), %rax`.
+                    buf[m_off - 4:m_off + 12] = (
+                        b'\x64\x48\x8b\x04\x25\x00\x00\x00\x00\x48\x8d\x80' + _PACK_I32(tpoff_for(tls_off))
+                    )
+                elif rmode == 'ie':
+                    got_va = tls_got_vaddr_by_key[tls_key]
+                    disp = got_va - (sec_vaddr[sk] + m_off + 12)
+                    # Relax 16-byte GD sequence -> `movq %fs:0, %rax; addq disp(%rip), %rax`.
+                    buf[m_off - 4:m_off + 12] = (
+                        b'\x64\x48\x8b\x04\x25\x00\x00\x00\x00\x48\x03\x05' + _PACK_I32(disp)
+                    )
+                else:
+                    applier.apply(
+                        buf,
+                        Relocation(m_off, Amd64RelocationKind.PC32, r.symbol, r.addend),
+                        symbol_addr=tls_gd_vaddr_by_key[tls_key],
+                        field_addr=field_va,
+                    )
+                continue
+
+            if _is_tls_ld_reloc(r.kind):
+                ld_seq_len = ld_relax.get((sk, m_off))
+                if ld_seq_len is not None:
+                    # Relax 12/13-byte LD sequence -> `data16* movq %fs:0, %rax`.
+                    buf[m_off - 3:m_off - 3 + ld_seq_len] = (
+                        (b'\x66' * (ld_seq_len - 9)) + b'\x64\x48\x8b\x04\x25\x00\x00\x00\x00'
+                    )
+                else:
+                    applier.apply(
+                        buf,
+                        Relocation(m_off, Amd64RelocationKind.PC32, r.symbol, r.addend),
+                        symbol_addr=tls_ld_vaddr,
+                        field_addr=field_va,
+                    )
+                continue
+
+            if _is_tls_dtpoff_reloc(r.kind):
+                tls_off = resolved_locals[(oi, r.symbol)] if is_local_def else resolved_globals[r.symbol]
+                val = (tpoff_for(tls_off) if all_ld_relaxed else tls_off) + r.addend
+                if r.kind is Amd64RelocationKind.DTPOFF32:
+                    buf[m_off:m_off + 4] = _PACK_I32(val)
+                else:
+                    buf[m_off:m_off + 8] = _PACK_I64(val)
                 continue
 
             if is_shared and _is_abs64_reloc(r.kind):
@@ -861,7 +1098,8 @@ class ElfLinker(ObjectLinker):
             if verneed_bytes:
                 dyn_entries.append(Elf64Dyn(ec.DT_VERNEED, base + verneed_off))
                 dyn_entries.append(Elf64Dyn(ec.DT_VERNEEDNUM, verneed_num))
-            dyn_entries.append(Elf64Dyn(ec.DT_FLAGS, ec.DF_BIND_NOW))
+            dt_flags = ec.DF_BIND_NOW | (ec.DF_STATIC_TLS if (is_shared and tls_got_syms) else 0)
+            dyn_entries.append(Elf64Dyn(ec.DT_FLAGS, dt_flags))
             dyn_entries.append(Elf64Dyn(ec.DT_FLAGS_1, ec.DF_1_NOW))
             dyn_entries.append(Elf64Dyn(ec.DT_NULL, 0))
         dynamic_bytes = b''.join(d.pack() for d in dyn_entries)

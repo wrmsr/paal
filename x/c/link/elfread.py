@@ -104,6 +104,10 @@ _ELF_AMD64_RELOC_MAP: ta.Mapping[int, RelocationKind] = frozendict({
     ec.R_X86_64_32S: Amd64RelocationKind.ABS32S,
     ec.R_X86_64_TPOFF32: Amd64RelocationKind.TPOFF32,
     ec.R_X86_64_GOTTPOFF: Amd64RelocationKind.GOTTPOFF,
+    ec.R_X86_64_TLSGD: Amd64RelocationKind.TLSGD,
+    ec.R_X86_64_TLSLD: Amd64RelocationKind.TLSLD,
+    ec.R_X86_64_DTPOFF32: Amd64RelocationKind.DTPOFF32,
+    ec.R_X86_64_DTPOFF64: Amd64RelocationKind.DTPOFF64,
 })
 
 _ELF_ARM64_RELOC_MAP: ta.Mapping[int, RelocationKind] = frozendict({

@@ -14,4 +14,8 @@ class Amd64RelocationKind(RelocationKind):
     GOTPCREL = 'gotpcrel'  # pc-relative load of a GOT entry
     TPOFF32 = 'tpoff32'    # ELF local-exec TLS offset from thread pointer (%fs:0)
     GOTTPOFF = 'gottpoff'  # ELF initial-exec TLS pc-relative GOT entry load
+    TLSGD = 'tlsgd'        # ELF general-dynamic TLS pc-relative 2-qword GOT entry
+    TLSLD = 'tlsld'        # ELF local-dynamic TLS pc-relative module GOT entry
+    DTPOFF32 = 'dtpoff32'  # ELF local-dynamic 32-bit offset within module TLS block
+    DTPOFF64 = 'dtpoff64'  # ELF local-dynamic 64-bit offset within module TLS block
     TLVP = 'tlvp'          # Mach-O pc-relative TLV descriptor load

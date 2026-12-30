@@ -31,6 +31,10 @@ def _amd64() -> ElfTarget:
         k.GOTPCREL: c.R_X86_64_GOTPCREL,
         k.TPOFF32: c.R_X86_64_TPOFF32,
         k.GOTTPOFF: c.R_X86_64_GOTTPOFF,
+        k.TLSGD: c.R_X86_64_TLSGD,
+        k.TLSLD: c.R_X86_64_TLSLD,
+        k.DTPOFF32: c.R_X86_64_DTPOFF32,
+        k.DTPOFF64: c.R_X86_64_DTPOFF64,
     })
 
 

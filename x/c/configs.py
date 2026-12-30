@@ -69,6 +69,7 @@ class CompileConfig:
     debug_info: bool = False
     frame_pointer: bool = True
     unwind_tables: bool = True
+    pic: bool = False
     emit_il_text: bool = False
     emit_asm_text: bool = False
 

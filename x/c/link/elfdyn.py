@@ -200,6 +200,15 @@ def resolve_libraries_and_archives(
             elif raw.startswith(ec.ELFMAG):
                 shared_libs.append(read_elf_shared_library(p, raw))
 
+    # Expose the dynamic linker (e.g. ld-linux-x86-64.so.2) as a fallback provider for runtime helpers like
+    # `__tls_get_addr`; `ElfLinker` only emits `DT_NEEDED` if a symbol from it is actually referenced.
+    dyn_ld = config.effective_dynamic_linker
+    if dyn_ld and dyn_ld not in seen_paths and vfs.is_file(dyn_ld):
+        raw = vfs.read_bytes(dyn_ld)
+        if raw.startswith(ec.ELFMAG):
+            seen_paths.add(dyn_ld)
+            shared_libs.append(read_elf_shared_library(dyn_ld, raw))
+
     if not all_archives:
         return objects, shared_libs
 

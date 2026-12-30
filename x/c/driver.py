@@ -168,6 +168,7 @@ class CompilerDriver:
             optimize=config.optimize,
             frame_pointer=config.frame_pointer or config.debug_info,
             unwind_tables=config.unwind_tables,
+            pic=config.pic,
             emit_il_text=config.emit_il_text,
             emit_asm_text=config.emit_asm_text,
         )
@@ -222,6 +223,7 @@ class CompilerDriver:
             target=bundle.target,
             preprocess=pp_cfg,
             optimize=optimize if optimize is not None else OptimizeConfig(),
+            pic=True,
         )
         base_link = bundle.effective_link
         link_cfg = dc.replace(
@@ -256,6 +258,7 @@ class CompilerDriver:
             target=bundle.target,
             preprocess=pp_cfg,
             optimize=optimize if optimize is not None else OptimizeConfig(),
+            pic=True,
         )
         base_link = bundle.effective_link
         link_cfg = dc.replace(
