@@ -160,9 +160,9 @@ clang-tidy: venv
 		--clang-tidy "${CLANG_TIDY}" \
 		--header-filter 'paal/_rt/' \
 		${CLANG_TIDY_OPTS} \
-		paal/_rt/*.cc \
+		paal/_rt/*.c \
 		-- \
-		-std=c++20 \
+		-std=gnu11 \
 		-Ipaal/_rt \
 		-Wall \
 		-Wextra \
@@ -172,7 +172,11 @@ clang-tidy: venv
 ### Gen
 
 .PHONY: gen
-gen: gen-dataclasses gen-hir-matchers gen-manifests gen-gitattributes
+gen: gen-rt-registry gen-dataclasses gen-hir-matchers gen-manifests gen-gitattributes
+
+.PHONY: gen-rt-registry
+gen-rt-registry: venv
+	${PYTHON} -m paal.tools.rt.gen
 
 .PHONY: gen-dataclasses
 gen-dataclasses: venv

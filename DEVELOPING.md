@@ -24,7 +24,7 @@ be told apart from the interpreter by: `CAVEATS.md`. How the code is written: `C
 - **`./python`** is a five-line script that puts the repository on `PYTHONPATH` and runs `.venv/bin/python`. Use it
   for everything (`./python -m pytest ...`, `./python x/hirdiff.py ...`). It only works where a `.venv` sits beside
   it - in a worktree use `/work/git/.venv/bin/python` with `PYTHONPATH` set (section 4).
-- **The C++ runtime** is one extension, `paal/_rt` (`paal/_rt/*.cc`), built in place:
+- **The C11 runtime** is one extension, `paal/_rt` (`paal/_rt/*.c`), built in place:
   `./python setup.py build_ext --inplace` (or `make build`). It is not rebuilt by anything else. A stale one shows
   as hundreds of "never reached the optimizing tier" failures or `_rt has no attribute ...`, not as a build error.
 
@@ -76,7 +76,7 @@ A CPython version bump is: the `ref/cpython` submodule, `paal/pyops`'s extracted
 | without the back ends' suites | `... --skip-backends` (`--skip-qbe`, `--skip-asm`) | |
 | lint, types | `make check` (flake8, ruff, mypy - all three: flake8 has its own findings, 320 of them by docs/86 for want of running it) | seconds |
 | mechanical fixes | `./python -m ruff check paal --select I001,F401 --fix` (`make fix`) | |
-| the runtime, after any change to `paal/_rt/*.cc` | `./python setup.py build_ext --inplace` | |
+| the runtime, after any change to `paal/_rt/*.c` | `./python setup.py build_ext --inplace` | |
 
 Do **not** run `paal/hir/tests` with `--engine hir` in one pytest run with the hookless tests: one process cannot
 have both installs, and the 57 failures say "paal is installed with no eval-frame hook".
@@ -386,8 +386,8 @@ Three levels, cheapest first:
 3. **The owner's Mac.** Each round trip costs them a build, a run and a pasted log, so do the checks that would
    have caught past breakage first:
    - `_rt` builds with `-Wall -Wextra -Werror`; a static function used only under `#if defined(__linux__)` is an
-     error on darwin, the build fails and the *old* `.so` stays. After any change to `paal/_rt/*.cc`, compile each
-     file with `-U__linux__ -fsyntax-only` (clang++ and g++, setup.py's flags).
+     error on darwin, the build fails and the *old* `.so` stays. After any change to `paal/_rt/*.c`, compile each
+     file with `-U__linux__ -fsyntax-only` (clang and gcc, setup.py's flags).
    - Static type objects are only 8-aligned on macOS: never tag bit 3 or above of an object or type address.
    - BSD userland in tests: no `pgrep -c`, no `/proc`; keep such things behind `sys.platform.startswith('linux')`.
    - When a darwin log arrives, first establish which revision and which `_rt` it ran.

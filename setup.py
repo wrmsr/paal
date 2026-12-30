@@ -87,28 +87,28 @@ class ParallelBuildExt(st.command.build_ext.build_ext):
         # setuptools/distutils only checks file mtimes (ext.depends vs .o), not content or #include dependencies.
         #
         # When you normally edit a file forward in time, BuildConfig.DEPENDS (which already contains *EXT_FILES) makes
-        # setuptools recompile layout.cc anyway.
+        # setuptools recompile layout.c anyway.
         #
-        # Where setuptools fails is if a .cc/.hh file is deleted, or reverted to an older mtime (e.g. git checkout / git
-        # stash), or when upgrading from a pre-existing build/ tree where paal_rt_source_hash.hh didn't exist yet — in
+        # Where setuptools fails is if a .c/.h file is deleted, or reverted to an older mtime (e.g. git checkout / git
+        # stash), or when upgrading from a pre-existing build/ tree where paal_rt_source_hash.h didn't exist yet — in
         # those cases layout.o can look "newer" than all inputs and silently keep a stale PAAL_RT_SOURCE_HASH. Unlinking
-        # layout.o whenever hdr_changed is true forces layout.cc to recompile with the new hash.
+        # layout.o whenever hdr_changed is true forces layout.c to recompile with the new hash.
         #
         # CMakeLists.txt (PAAL_BUILD_DUMP_CONFIG=1): Because this runs inside ParallelBuildExt.build_extensions(),
-        # CMakeLists.txt doesn't see paal_rt_source_hash.hh and compiles with the "" fallback (which makes
+        # CMakeLists.txt doesn't see paal_rt_source_hash.h and compiles with the "" fallback (which makes
         # paal/hir/vault/epoch.py fall back to _rt.so stat/file-hash for CMake builds).
         #
         # Vs. putting a -D flag in BuildConfig.COMPILE_ARGS (or define_macros): Simpler in setup.py (no generated header
         # or os.walk unlink), and CMakeLists.txt would see it on configure — except CMake only re-runs
-        # PAAL_BUILD_DUMP_CONFIG=1 when setup.py or the file list changes (not on in-place .cc edits), and setuptools
+        # PAAL_BUILD_DUMP_CONFIG=1 when setup.py or the file list changes (not on in-place .c edits), and setuptools
         # ignores changed COMPILE_ARGS during incremental mtime checks unless layout.o is invalidated anyway.
         #
         # Vs. checking ext.depends / adding hdr_path to ext.depends: Adding hdr_path to ext.depends would avoid the
-        # os.walk unlink for layout.o, at the cost of making every .cc recompile when hdr_path is rewritten (though
-        # ext.depends already includes all EXT_FILES so setuptools already rebuilds all .cc files on any .cc/.hh edit).
+        # os.walk unlink for layout.o, at the cost of making every .c recompile when hdr_path is rewritten (though
+        # ext.depends already includes all EXT_FILES so setuptools already rebuilds all .c files on any .c/.h edit).
         os.makedirs(self.build_temp, exist_ok=True)
         src_hash = _compute_rt_source_hash(BuildConfig.EXT_FILES)
-        hdr_path = os.path.join(self.build_temp, 'paal_rt_source_hash.hh')
+        hdr_path = os.path.join(self.build_temp, 'paal_rt_source_hash.h')
         hdr_content = f'#pragma once\n#define PAAL_RT_SOURCE_HASH "{src_hash}"\n'
         hdr_changed = True
         if os.path.isfile(hdr_path):
@@ -162,12 +162,12 @@ class BuildConfig:
         os.path.join(dp, fn)
         for dp, dns, fns in os.walk(EXT_DIR)
         for fn in fns
-        if fn.endswith(('.cc', '.hh'))
+        if fn.endswith(('.c', '.h'))
     )
 
 
     SOURCES = [
-        *[fp for fp in EXT_FILES if fp.endswith('.cc')],
+        *[fp for fp in EXT_FILES if fp.endswith('.c')],
     ]
 
     INCLUDE_DIRS = [
@@ -182,7 +182,7 @@ class BuildConfig:
     #
 
     COMPILE_ARGS = [
-        '-std=c++20',
+        '-std=gnu11',
 
         '-fno-strict-aliasing',
 
@@ -190,13 +190,13 @@ class BuildConfig:
         '-mno-omit-leaf-frame-pointer',
 
         '-fvisibility=hidden',
-        '-fvisibility-inlines-hidden',
 
         *(['-flto=auto'] if not _DEBUG else []),
 
         '-Wall',
         '-Wextra',
         '-Wno-unused-parameter',
+        '-Wvla',
 
         *(['-Werror'] if _WERROR else []),
 
@@ -266,7 +266,7 @@ st.setup(
         st.Extension(
             BuildConfig.EXT_NAME,
 
-            language='c++',
+            language='c',
 
             sources=BuildConfig.SOURCES,
             include_dirs=BuildConfig.INCLUDE_DIRS,

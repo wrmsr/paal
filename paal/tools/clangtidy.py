@@ -37,7 +37,7 @@ _STDERR_NOISE_RE = re.compile(
 )
 
 _DEFAULT_COMPILER_ARGS: tuple[str, ...] = (
-    '-std=c++20',
+    '-std=gnu11',
     '-Ipaal/_rt',
     '-Wall',
     '-Wextra',

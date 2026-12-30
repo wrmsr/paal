@@ -1,7 +1,7 @@
 # Upgrading CPython
 
 `paal` targets **exactly one free-threaded CPython patch release** (`--disable-gil`), with zero multi-version shims.
-`PAAL_PY_VERSION` and `PAAL_PY_VERSION_HEX` in [`paal/_rt/python.hh`](paal/_rt/python.hh) are the source of truth: `_rt`
+`PAAL_PY_VERSION` and `PAAL_PY_VERSION_HEX` in [`paal/_rt/python.h`](paal/_rt/python.h) are the source of truth: `_rt`
 refuses to compile against any other headers and refuses to load into any other interpreter, and
 [`paal/tests/test_pin.py`](paal/tests/test_pin.py) enforces agreement across the repository.
 
@@ -113,14 +113,14 @@ git grep -n "3\.15\.2\|3,\s*15,\s*2\|0x030[fF]02" -- ":!ref/*" ":!docs/*"
 ```
 
 Update every pinned location:
-- [ ] [`paal/_rt/python.hh`](paal/_rt/python.hh): `PAAL_PY_VERSION` and `PAAL_PY_VERSION_HEX` (source of truth)
+- [ ] [`paal/_rt/python.h`](paal/_rt/python.h): `PAAL_PY_VERSION` and `PAAL_PY_VERSION_HEX` (source of truth)
 - [ ] [`paal/__about__.py`](paal/__about__.py): `__python_version__ = (X, Y, Z)`
 - [ ] [`pyproject.toml`](pyproject.toml): `requires-python = '==X.Y.Z'` (and classifiers + `ruff.target-version` on minor bumps)
 - [ ] [`paal/pyops/__init__.py`](paal/pyops/__init__.py): exact detached commit SHA of `ref/cpython`
 - [ ] [`docker/wheel/Dockerfile`](docker/wheel/Dockerfile): `ARG PYTHON_VERSION=X.Y.Z` (and `ARG PY=cpXY-cpXYt`, plus manylinux/uv tags & digests before publishing wheels)
 - [ ] [`Makefile`](Makefile): `PYTHON_VERSION` (on minor bumps) and `DOCKER_WHEEL_PYTHONS`
 - [ ] [`CMakeLists.txt`](CMakeLists.txt): `pythonX.Yt` names (on minor bumps)
-- [ ] [`DEVELOPING.md`](DEVELOPING.md), [`README.md`](README.md), [`paal/cpy/__init__.py`](paal/cpy/__init__.py), [`paal/_rt/rt.hh`](paal/_rt/rt.hh), [`paal/tools/bench_pyperf.py`](paal/tools/bench_pyperf.py), `x/a64/{README.txt,build_cpython.sh,env.sh,setup.sh}`
+- [ ] [`DEVELOPING.md`](DEVELOPING.md), [`README.md`](README.md), [`paal/cpy/__init__.py`](paal/cpy/__init__.py), [`paal/_rt/rt.h`](paal/_rt/rt.h), [`paal/tools/bench_pyperf.py`](paal/tools/bench_pyperf.py), `x/a64/{README.txt,build_cpython.sh,env.sh,setup.sh}`
 - [ ] Verify pin consistency immediately:
   ```bash
   .venv/bin/pytest -v paal/tests/test_pin.py
@@ -160,16 +160,16 @@ Update every pinned location:
 
 ---
 
-## 4. Non-Stable C++ Runtime (`paal/_rt/`) & ABI Layouts
+## 4. Non-Stable C11 Runtime (`paal/_rt/`) & ABI Layouts
 
-Audit every file in `paal/_rt/*.cc`, `paal/_rt/*.hh`, `paal/_rt/layout.cc`, `paal/cpy/layout.py`, and
+Audit every file in `paal/_rt/*.c`, `paal/_rt/*.h`, `paal/_rt/layout.c`, `paal/cpy/layout.py`, and
 `paal/llpy/layouts.py`:
 
 - [ ] **Compile cleanly & check cross-platform syntax:**
-  - `make build` (`-std=c++20 -Wall -Wextra -Werror`) — zero warnings, `_rt` helper count invariant (`len(_rt.get_helper_addrs()) <= 30`).
-  - Darwin syntax checks (with `-U__linux__` under both `clang++` and `g++`).
+  - `make build` (`-std=gnu11 -Wall -Wextra -Werror`) — zero warnings, `_rt` helper count invariant (`len(_rt.get_helper_addrs()) <= 30`).
+  - Darwin syntax checks (with `-U__linux__` under both `clang` and `gcc`).
 - [ ] **Audit private `_Py*` symbols & signatures (SILENT ABI TRAP!):**
-  - Check every symbol in `paal/llpy/types.py` (`C_SIGS`), `paal/_rt/layout.cc`, `paal/cpy/`, and `paal/rote/` via
+  - Check every symbol in `paal/llpy/types.py` (`C_SIGS`), `paal/_rt/layout.c`, `paal/cpy/`, and `paal/rote/` via
     `dlsym` against the new `libpythonX.Yt.so` **and** compare each function's C prototype in `ref/cpython/Include/`
     against the `C_SIGS` / MIR call signature.
   - Renamed/removed symbols fail loudly at lookup; **changed parameter lists or return types fail silently** (e.g.
@@ -179,18 +179,18 @@ Audit every file in `paal/_rt/*.cc`, `paal/_rt/*.hh`, `paal/_rt/layout.cc`, `paa
     and biased refcounting / immortality (`_Py_IsImmortal`, `_Py_ExplicitMergeRefcount`, `_Py_MergeZeroLocalRefcount`).
   - `_PyStackRef` tag bits, `Py_TAG_BITS`, `Py_TAG_REFCNT`, `Py_INT_TAG`, `PyStackRef_NULL_BITS`, `PyStackRef_ERROR`.
   - `_PyInterpreterFrame`, `PyThreadState`, `_PyThreadStateImpl`, TLBC (`co_tlbc`, `_PyFrame_InitializeTLBC`),
-    `paal_frame_push` (`paal/_rt/rt.hh`), `paal_hir_*` (`paal/_rt/hir_frames.cc`), `last_profiled_frame` (Tachyon),
+    `paal_frame_push` (`paal/_rt/rt.h`), `paal_hir_*` (`paal/_rt/hir_frames.c`), `last_profiled_frame` (Tachyon),
     and **free-threaded GC stack visiting** (`gc_visit_thread_stacks` — verify every frame field GC visits, including
     `f_executable`, `f_funcobj`, and `localsplus..stackpointer`, is always a valid `_PyStackRef`).
   - `PyFrameState`, `gi_frame_state` atomic CAS/release transitions, `generator_return_kind`, `_Py_MakeCoro`, and
-    `<genexpr>` prologue bytecode (`paal/_rt/calls.cc`, `paal/_rt/eval.cc`, `paal/_rt/hir_frames.cc`).
+    `<genexpr>` prologue bytecode (`paal/_rt/calls.c`, `paal/_rt/eval.c`, `paal/_rt/hir_frames.c`).
   - Monitoring & eval-breaker: `_Py_LocalMonitors` size (`_PY_MONITORING_UNGROUPED_EVENTS`), `_PY_EVAL_EVENTS_BITS` /
     `_PY_EVAL_EVENTS_MASK`, `paal_rt_clean_ivers` / `paal_rt_monitored_ivers`, `paal_rt_local_monitors_active`.
-  - Watchers & plans (`paal/_rt/watches.cc`, `paal/_rt/plans.cc`, `paal/_rt/noted_types.cc`): `DICT_MAX_WATCHERS`,
+  - Watchers & plans (`paal/_rt/watches.c`, `paal/_rt/plans.c`, `paal/_rt/noted_types.c`): `DICT_MAX_WATCHERS`,
     `MODULE_WATCHER_ID`, `PyDict_AddWatcher` / `PyType_AddWatcher` / `PyFunction_AddWatcher`, `_abc.c` module state
     counter layout, `_Py_AFTER_ITEMS` slot flag, shared `__dict__`/`__weakref__` descriptors, `PyLazyImport_CheckExact`
     guards, `PyTypeObject` slot/version invalidation (`tp_version_tag`).
-  - QSBR & Arena Cage (`paal/_rt/arena.cc`, `paal/_rt/structs.cc`): `struct _qsbr_thread_state`,
+  - QSBR & Structs (`paal/_rt/reclaim.c`, `paal/_rt/structs.c`): `struct _qsbr_thread_state`,
     `struct _qsbr_shared`, `_Py_qsbr_quiescent_state`, `PyType_GenericAlloc` / `PyObject_Free` / `tp_dealloc`,
     `_Py_MIMALLOC_HEAP_GC` / `paal/clean.py` scratch-segment isolation.
   - Runtime-probed layouts (`paal/cpy/layout.py`): confirm `array_layout().valid`, `bytearray_layout().valid`, and
@@ -250,7 +250,7 @@ in typed MIR-compiled Python. Every `@mir_fn` and `@mir_inline` function in `paa
 - [ ] Diff `ref/cpython/Python/specialize.c` and `Include/internal/pycore_code.h` (`_PyBinaryOpSpecializationDescr`,
   `co_tlbc`, `ENABLE_SPECIALIZATION`, `_PyInterpreterState_SetEvalFrameAllowSpecialization`).
 - [ ] Audit [`paal/hir/profiling/hints.py`](paal/hir/profiling/hints.py) (`_OPERANDS`, `_LOOPS`, `_forms`) and
-  `paal/_rt/layout.cc` (`get_bytecode_copies`):
+  `paal/_rt/layout.c` (`get_bytecode_copies`):
   - Check for added, removed, or renamed specialized opcodes.
   - Check for **broadened specialization guards** (e.g., `dict` specializations also matching `frozendict` or
     subclasses, or `FOR_ITER_*` operating on containers vs iterators).
@@ -322,11 +322,11 @@ upgrade done:
   .venv/bin/pytest -q paal/hir/tests/test_independence.py paal/hir/tests/test_lazy_imports.py
   .venv/bin/python -c "from paal import _rt; n = len(_rt.get_helper_addrs()); assert n <= 30, n; print('helpers:', n)"
   ```
-- [ ] **Darwin C++20 syntax checks** (both `clang++` and `g++`):
+- [ ] **Darwin C11 syntax checks** (both `clang` and `gcc`):
   ```bash
   PY_INC=$(.venv/bin/python -c "import sysconfig; print(sysconfig.get_path('include'))")
-  clang++ -U__linux__ -std=c++20 -Wall -Wextra -Werror -Wno-unused-parameter -Ipaal/_rt -I"$PY_INC" -fsyntax-only paal/_rt/*.cc
-  g++     -U__linux__ -std=c++20 -Wall -Wextra -Werror -Wno-unused-parameter -Ipaal/_rt -I"$PY_INC" -fsyntax-only paal/_rt/*.cc
+  clang -U__linux__ -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -Ipaal/_rt -I"$PY_INC" -fsyntax-only paal/_rt/*.c
+  gcc   -U__linux__ -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -Ipaal/_rt -I"$PY_INC" -fsyntax-only paal/_rt/*.c
   ```
 - [ ] **TSan verification** (using `X.Y.Zt-tsan` + `/tmp/paal-tsan-run`, 0 PAAL TSan warnings):
   ```bash

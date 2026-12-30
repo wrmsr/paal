@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(paal LANGUAGES CXX)
+project(paal LANGUAGES C)
 
 function(paal_json_get_list out_var json_text key)
     string(JSON arr_len LENGTH "${json_text}" "${key}")
