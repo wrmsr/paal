@@ -1,6 +1,6 @@
 #pragma once
 
-#include "python.h"
+#include "py.h"
 
 
 extern PyType_Spec raw_words_spec;

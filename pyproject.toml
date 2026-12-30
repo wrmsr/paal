@@ -10,7 +10,7 @@ name = 'paal'
 
 version = '0.0.2'
 
-requires-python = '==3.15.3'  # free-threaded only; the pin's source of truth is PAAL_PY_VERSION in paal/_rt/python.h
+requires-python = '==3.15.3'  # free-threaded only; the pin's source of truth is RT_PY_VERSION in paal/_rt/py.h
 
 authors = [
     {name = 'wrmsr'},

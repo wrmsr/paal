@@ -1,6 +1,6 @@
 #pragma once
 
-#include "python.h"
+#include "py.h"
 
 
 // Lifetime-segregated executable code pools (HotSpot JEP 197 / HHVM style):

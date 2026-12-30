@@ -4,7 +4,7 @@
 // and opt-in bounded code-cache eviction (clock/second-chance cold sweeper + hard-cap compile pause; disabled when
 // max_code_bytes == 0).
 
-#include "python.h"
+#include "py.h"
 #include "raii.h"
 #include "rt.h"
 #include "vec.h"

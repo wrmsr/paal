@@ -1,6 +1,6 @@
 #pragma once
 
-#include "python.h"
+#include "py.h"
 
 
 // Per-site LOAD_GLOBAL cache cell (docs/42, 55).

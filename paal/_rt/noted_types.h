@@ -1,6 +1,6 @@
 #pragma once
 
-#include "python.h"
+#include "py.h"
 
 
 // Noted-types weakref feedback registry (docs/63).

@@ -1,7 +1,7 @@
 # Upgrading CPython
 
 `paal` targets **exactly one free-threaded CPython patch release** (`--disable-gil`), with zero multi-version shims.
-`PAAL_PY_VERSION` and `PAAL_PY_VERSION_HEX` in [`paal/_rt/python.h`](paal/_rt/python.h) are the source of truth: `_rt`
+`RT_PY_VERSION` and `RT_PY_VERSION_HEX` in [`paal/_rt/py.h`](paal/_rt/py.h) are the source of truth: `_rt`
 refuses to compile against any other headers and refuses to load into any other interpreter, and
 [`paal/tests/test_pin.py`](paal/tests/test_pin.py) enforces agreement across the repository.
 
@@ -113,7 +113,7 @@ git grep -n "3\.15\.2\|3,\s*15,\s*2\|0x030[fF]02" -- ":!ref/*" ":!docs/*"
 ```
 
 Update every pinned location:
-- [ ] [`paal/_rt/python.h`](paal/_rt/python.h): `PAAL_PY_VERSION` and `PAAL_PY_VERSION_HEX` (source of truth)
+- [ ] [`paal/_rt/py.h`](paal/_rt/py.h): `RT_PY_VERSION` and `RT_PY_VERSION_HEX` (source of truth)
 - [ ] [`paal/__about__.py`](paal/__about__.py): `__python_version__ = (X, Y, Z)`
 - [ ] [`pyproject.toml`](pyproject.toml): `requires-python = '==X.Y.Z'` (and classifiers + `ruff.target-version` on minor bumps)
 - [ ] [`paal/pyops/__init__.py`](paal/pyops/__init__.py): exact detached commit SHA of `ref/cpython`

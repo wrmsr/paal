@@ -16,7 +16,7 @@
 //   - helpers.{hh,cc}:   runtime helper address table & general call/bind fallbacks
 //   - codememory.{hh,cc}: 2 MB huge-page-aligned executable code arena & CodeMemory type
 
-#include "python.h"
+#include "py.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -2030,7 +2030,7 @@ collect_module_methods(void)
 static int
 rt_exec(PyObject *module)
 {
-    // python.hh pins the headers we build against, but not the interpreter that loads us: the extension's ABI tag
+    // py.h pins the headers we build against, but not the interpreter that loads us: the extension's ABI tag
     // (cpython-315t) is shared by every 3.15.x free-threaded release, whose internal layouts may differ. Refuse to load
     // anywhere but the pinned release rather than misread its structs.
     if (Py_Version != RT_PY_VERSION_HEX) {

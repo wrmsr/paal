@@ -5,7 +5,7 @@
 // Attached to `tstate->dict` via a `PyCapsule` so thread exit and interpreter shutdown release every pooled object
 // cleanly while the thread is still attached.
 
-#include "python.h"
+#include "py.h"
 #include "rt.h"
 #include "vec.h"
 

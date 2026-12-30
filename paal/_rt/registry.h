@@ -1,6 +1,6 @@
 #pragma once
 
-#include "python.h"
+#include "py.h"
 
 
 // Compile-time mapping from CPython's four PyMethodDef function pointer signatures to kind tags (0..3).

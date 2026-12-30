@@ -1,6 +1,6 @@
 #pragma once
 
-#include "python.h"
+#include "py.h"
 
 
 // Per-site polymorphic LOAD_ATTR / getattr / object.__getattribute__ cache kinds (write-once cache slots in SiteWords).

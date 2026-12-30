@@ -13,7 +13,7 @@ To try it out, check out [this gist](https://gist.github.com/wrmsr/2436c88dfbf0f
 ## Target Platform & CPython Pin
 
 - **CPython:** Free-threaded **3.15.3t** (`--disable-gil`) *only* — pinned to a single patch release and bumped
-  deliberately. `PAAL_PY_VERSION` in `paal/_rt/python.h` is the source of truth, verified at build time, module load
+  deliberately. `RT_PY_VERSION` in `paal/_rt/py.h` is the source of truth, verified at build time, module load
   time, and by `paal/tests/test_pin.py`.
 - **Architectures & OS:** `amd64` (x86-64) and `arm64` (AArch64) on Linux and macOS (Darwin).
 
@@ -198,7 +198,7 @@ Everything lives under the `paal/` package:
     attribute/method/slot/store/constructor planners.
   - `watches.{h,c}` & `noted_types.{h,c}` — Dict/type/function watchers, dependency invalidation blocks, ABC/SGA
     caches, weak-referenced noted-type feedback registry.
-  - `helpers.{h,c}`, `codememory.{h,c}`, `reclaim.{h,c}`, `raii.h`, `vec.h`, `htab.h`, `registry.h`, `python.h` —
+  - `helpers.{h,c}`, `codememory.{h,c}`, `reclaim.{h,c}`, `raii.h`, `vec.h`, `htab.h`, `registry.h`, `py.h` —
     Remaining C helper table, 2 MB huge-page-aligned executable code arena, zero-STW code reclamation, GNU
     `__attribute__((cleanup))` RAII guards, typed containers, compile-time checked method/helper registration, and
     CPython pin header.

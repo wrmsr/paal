@@ -24,7 +24,7 @@
 
 _Static_assert(
     PY_VERSION_HEX == RT_PY_VERSION_HEX,
-    "paal is pinned to exactly CPython " RT_PY_VERSION " (free-threaded) - see RT_PY_VERSION in paal/_rt/python.h"
+    "paal is pinned to exactly CPython " RT_PY_VERSION " (free-threaded) - see RT_PY_VERSION in paal/_rt/py.h"
 );
 
 #define RT_FIELD_SIZE(T, field) sizeof(((T *)0)->field)

@@ -1,6 +1,6 @@
 // Compile-time CPython ABI layout tables, build metadata, code snapshots, and frame-stack inspection.
 
-#include "python.h"
+#include "py.h"
 
 #include <limits.h>
 #include <stddef.h>
@@ -199,7 +199,7 @@ py_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
         "{s:s,s:s,s:O,s:s,s:s,s:O,s:s,s:s,s:k,s:O,s:O,s:O,s:s}",
         "python_version", Py_GetVersion(),
         "python_platform", Py_GetPlatform(),
-        "py_gil_disabled", Py_True,  // always - python.hh refuses to build otherwise
+        "py_gil_disabled", Py_True,  // always - py.h refuses to build otherwise
         "platform", platform_name(),
         "machine", machine_name(),
         "supports_execmem", supports_execmem() ? Py_True : Py_False,

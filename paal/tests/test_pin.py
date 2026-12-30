@@ -1,6 +1,6 @@
 """
 The CPython pin, checked for consistency. paal targets exactly one CPython - the free-threaded build of one release -
-named by PAAL_PY_VERSION in _rt/python.h, which refuses to build against anything else (and _rt refuses to load into
+named by RT_PY_VERSION in _rt/py.h, which refuses to build against anything else (and _rt refuses to load into
 anything else). Everything else that names the version must agree, so a bump that misses one fails here instead of
 drifting quietly - doc 35 found the commit pyops records still naming 3.14.5 two bumps later. (The wheel Dockerfile's
 base images and uv are pinned by digest, so only its PYTHON_VERSION is checkable here; its build asserts the rest.)
@@ -48,7 +48,7 @@ def test_pin_is_the_running_interpreter() -> None:
     version, hexversion = _pin()
     major, minor, micro = map(int, version.split('.'))
     assert __about__.__python_version__ == (major, minor, micro)
-    assert hexversion == (major << 24) | (minor << 16) | (micro << 8) | 0xF0  # python.h's two macros agree (final)
+    assert hexversion == (major << 24) | (minor << 16) | (micro << 8) | 0xF0  # py.h's two macros agree (final)
     assert sys.hexversion == hexversion
     assert sysconfig.get_config_var('Py_GIL_DISABLED') == 1
 

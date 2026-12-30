@@ -30,7 +30,7 @@ docstring in `__init__.py` records that commit. On a version bump:
    definition (`git diff paal/pyops/csrc/bytecodes.c`), fix it if needed,
    and re-pin the fingerprint the error reports. Recognizer-derived ops need
    no review: their table entries are re-derived from the new bodies.
-4. Bump `PAAL_PY_VERSION` / `PAAL_PY_VERSION_HEX` in `paal/_rt/python.hh`;
+4. Bump `RT_PY_VERSION` / `RT_PY_VERSION_HEX` in `paal/_rt/py.h`;
    `paal/tests/test_pin.py` then names everything else still to update.
 
 What's currently here:

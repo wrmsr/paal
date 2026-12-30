@@ -1,7 +1,7 @@
 // Direct native call dispatch (rt_call_py / rt_call_kw_py / rt_call_vec / rt_call_ex),
 // fused `ctor(map(fn, seq))`, direct generator creation, and direct generator resume.
 
-#include "python.h"
+#include "py.h"
 
 #include <assert.h>
 #include <stdint.h>

@@ -3,7 +3,7 @@
 // Eval-frame hook, hookless vectorcall & PY_START monitoring entry, recursion/TLBC/frame-teardown fast helpers,
 // monitoring checks, and deopt-to-interpreter handoff.
 
-#include "python.h"
+#include "py.h"
 
 #include <string.h>
 

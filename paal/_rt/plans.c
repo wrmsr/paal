@@ -2,7 +2,7 @@
 // plans. Each inspects CPython's internal type/dict structures, pins a type version tag before and after every lookup,
 // and returns the byte offsets / versions / values that generated code guards against.
 
-#include "python.h"
+#include "py.h"
 
 #include <stddef.h>
 #include <stdint.h>

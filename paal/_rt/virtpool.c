@@ -1,6 +1,6 @@
 // Per-thread scratch pool lifecycle for short-lived virtual dicts and tuples.
 
-#include "python.h"
+#include "py.h"
 
 #include <stdlib.h>
 

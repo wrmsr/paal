@@ -1,6 +1,6 @@
 #pragma once
 
-#include "python.h"
+#include "py.h"
 
 #include "internal/pycore_lock.h"  // PyMutex_LockFlags, _Py_LOCK_DONT_DETACH
 

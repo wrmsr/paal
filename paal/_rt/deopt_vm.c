@@ -7,7 +7,7 @@
 // `locs[]`, and `code[]` contain only indices and immediates so Vault artifacts can serialize them verbatim and
 // materialize fresh `consts[]` on load.
 
-#include "python.h"
+#include "py.h"
 
 #include <limits.h>
 #include <stdint.h>

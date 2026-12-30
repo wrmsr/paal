@@ -1,7 +1,7 @@
 // HIR direct-entry helpers, lazy spliced-callee frame materialization / teardown / interpreter completion,
 // frameless register-passing deopt stack, and FOR_ITER / SEND generator-ending helpers.
 
-#include "python.h"
+#include "py.h"
 
 #include <pthread.h>
 #include <stdint.h>

@@ -3,7 +3,7 @@
 // Strictly orthogonal to the JIT runtime: self-registers `gc_*` functions via `RT_METHOD`, holds zero global PyObject
 // state, adds zero `RT_HELPER` entries, and is consumed only by the walled-off `paal/gc` subpackage.
 
-#include "python.h"
+#include "py.h"
 
 #include <dlfcn.h>
 #include <stdatomic.h>
