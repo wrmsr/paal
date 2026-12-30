@@ -8,6 +8,7 @@ from ..parsing import BuiltinOffsetofExpr
 from ..parsing import BuiltinTypesCompatExpr
 from ..parsing import CastExpr
 from ..parsing import CharLitExpr
+from ..parsing import CommaExpr
 from ..parsing import ExprNode
 from ..parsing import IdentExpr
 from ..parsing import IntLitExpr
@@ -26,7 +27,7 @@ from ..types import RecordRefType
 from ..types import as_int_type
 from .literals import parse_char_literal
 from .literals import parse_int_literal
-from .literals import parse_string_parts
+from .literals import parse_string_parts_typed
 from .scopes import ScopeStack
 from .scopes import SymKind
 
@@ -66,7 +67,7 @@ class ConstExprEvaluator:
             return val
 
         if isinstance(node, CharLitExpr):
-            return parse_char_literal(node.raw)
+            return parse_char_literal(node.raw, char_signed=self._layout.target.char_signed)
 
         if isinstance(node, LabelAddrExpr):
             if self._resolve_label_addr is not None:
@@ -168,6 +169,9 @@ class ConstExprEvaluator:
                 location=node.span.to_location(),
             )
 
+        if isinstance(node, CommaExpr):
+            return self.eval_int(node.exprs[-1])
+
         if isinstance(node, TernaryExpr):
             cond = self.eval_int(node.cond)
             if cond != 0:
@@ -199,7 +203,8 @@ class ConstExprEvaluator:
         if isinstance(node.target, TypeNameNode):
             return self._layout.size_of(self._resolve_type_name(node.target))
         if isinstance(node.target, StringLitExpr):
-            return len(parse_string_parts(node.target.parts)) + 1
+            raw, esz = parse_string_parts_typed(node.target.parts)
+            return len(raw) + esz
         if self._infer_expr_type is not None:
             return self._layout.size_of(self._infer_expr_type(node.target))
         raise TypeCheckError('cannot evaluate sizeof(expr) in constant context', location=node.span.to_location())

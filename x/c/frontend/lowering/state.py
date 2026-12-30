@@ -97,7 +97,7 @@ class LoweringState:
         self.functions: list[IrFunction] = []
         self.defined_symbols: set[str] = set()
         self.declared_externs: set[str] = set()
-        self._string_pool: dict[bytes, str] = {}
+        self._string_pool: dict[tuple[int, bytes], str] = {}
         self._static_counter = 0
 
         # Active function state.
@@ -132,16 +132,17 @@ class LoweringState:
         self._static_counter += 1
         return idx
 
-    def intern_string(self, raw_bytes: bytes) -> str:
-        with_nul = raw_bytes + b'\x00'
-        existing = self._string_pool.get(with_nul)
+    def intern_string(self, raw_bytes: bytes, *, elem_size: int = 1) -> str:
+        with_nul = raw_bytes + (b'\x00' * elem_size)
+        key = (elem_size, with_nul)
+        existing = self._string_pool.get(key)
         if existing is not None:
             return existing
         name = f'.Lstr_{len(self._string_pool)}'
-        self._string_pool[with_nul] = name
+        self._string_pool[key] = name
         self.globals_list.append(IrGlobal(
             name=name,
-            align=1,
+            align=elem_size,
             linkage=Linkage.INTERNAL,
             readonly=True,
             items=(DataBytes(with_nul),),

@@ -4,12 +4,19 @@ import typing as ta
 from paal.utils import check
 
 from ...errors import LowerError
+from ...ir import IR_I16
 from ...ir import IR_I64
 from ...ir import IR_PTR
+from ...ir import IR_U32
+from ...ir import IR_U64
 from ...ir import AtomicFence
+from ...ir import BinOp
+from ...ir import BinOpKind
 from ...ir import Branch
 from ...ir import Call
 from ...ir import DbgLoc
+from ...ir import IntConst
+from ...ir import IrValue
 from ...ir import Jump
 from ...ir import MemoryOrder
 from ...ir import Return
@@ -39,6 +46,9 @@ from ...parsing import StmtNode
 from ...parsing import SwitchStmt
 from ...parsing import WhileStmt
 from ...types import C_LONG
+from ...types import C_UINT
+from ...types import C_ULONG
+from ...types import C_USHORT
 from ...types import C_VOID_PTR
 from ...types import RecordRefType
 from ...types import VoidType
@@ -200,6 +210,63 @@ class StmtLowerer:
             fb.emit(Call(reg, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))
             lv = self._lower_lvalue(stmt.outputs[0].expr)
             self._store_lvalue(lv, TypedVal(reg, C_VOID_PTR))
+            return
+        if len(stmt.outputs) == 1 and not stmt.inputs and lower_tmpl.startswith('fnstcw'):
+            # QBE uses SSE2 exclusively on amd64; report standard 53-bit round-to-even x87 control word (0x027f).
+            lv = self._lower_lvalue(stmt.outputs[0].expr)
+            self._store_lvalue(lv, TypedVal(IntConst(0x027F, IR_I16), C_USHORT))
+            return
+        if not stmt.outputs and len(stmt.inputs) == 1 and lower_tmpl.startswith('fldcw'):
+            # No-op on SSE2-only codegen.
+            return
+        if len(stmt.outputs) == 1 and len(stmt.inputs) == 1 and lower_tmpl in ('bswapl %0', 'bswap %0'):
+            fb = self._s.cur_fb()
+            src = self._s.convert(self._lower_expr(stmt.inputs[0].expr), C_UINT).val
+            b0 = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(b0, BinOpKind.SHL, src, IntConst(24, IR_U32)))
+            t1 = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(t1, BinOpKind.AND, src, IntConst(0xFF00, IR_U32)))
+            b1 = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(b1, BinOpKind.SHL, t1, IntConst(8, IR_U32)))
+            t2 = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(t2, BinOpKind.SHR, src, IntConst(8, IR_U32)))
+            b2 = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(b2, BinOpKind.AND, t2, IntConst(0xFF00, IR_U32)))
+            b3 = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(b3, BinOpKind.SHR, src, IntConst(24, IR_U32)))
+            m01 = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(m01, BinOpKind.OR, b0, b1))
+            m23 = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(m23, BinOpKind.OR, b2, b3))
+            res = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(res, BinOpKind.OR, m01, m23))
+            lv = self._lower_lvalue(stmt.outputs[0].expr)
+            self._store_lvalue(lv, TypedVal(res, C_UINT))
+            return
+        if len(stmt.outputs) == 1 and len(stmt.inputs) == 1 and lower_tmpl == 'bswapq %0':
+            fb = self._s.cur_fb()
+            src = self._s.convert(self._lower_expr(stmt.inputs[0].expr), C_ULONG).val
+            acc: IrValue | None = None
+            for i in range(8):
+                shift = 56 - 16 * i
+                if shift > 0:
+                    t = fb.fresh_reg(IR_U64)
+                    fb.emit(BinOp(t, BinOpKind.AND, src, IntConst(0xFF << (8 * i), IR_U64)))
+                    part = fb.fresh_reg(IR_U64)
+                    fb.emit(BinOp(part, BinOpKind.SHL, t, IntConst(shift, IR_U64)))
+                else:
+                    t = fb.fresh_reg(IR_U64)
+                    fb.emit(BinOp(t, BinOpKind.SHR, src, IntConst(-shift, IR_U64)))
+                    part = fb.fresh_reg(IR_U64)
+                    fb.emit(BinOp(part, BinOpKind.AND, t, IntConst(0xFF << (8 * (7 - i)), IR_U64)))
+                if acc is None:
+                    acc = part
+                else:
+                    nxt = fb.fresh_reg(IR_U64)
+                    fb.emit(BinOp(nxt, BinOpKind.OR, acc, part))
+                    acc = nxt
+            lv = self._lower_lvalue(stmt.outputs[0].expr)
+            self._store_lvalue(lv, TypedVal(check.not_none(acc), C_ULONG))
             return
         raise LowerError(f'unsupported inline asm statement: {stmt.template!r}', location=stmt.span.to_location())
 

@@ -1,4 +1,5 @@
-"""C literal parsing (integers, characters, floats, and escaped string literals)."""
+"""C literal parsing (integers, characters, floats, and escaped narrow/wide string literals)."""
+import struct
 import typing as ta
 
 from ..errors import LowerError
@@ -66,6 +67,14 @@ def decode_c_escapes(raw: str) -> bytes:
             while i < end and '0' <= raw[i] <= '7':
                 i += 1
             out.append(int(raw[start:i], 8) & 0xFF)
+        elif esc == 'u' and i + 5 <= n:
+            cp = int(raw[i + 1:i + 5], 16)
+            out.extend(chr(cp).encode('utf-8'))
+            i += 5
+        elif esc == 'U' and i + 9 <= n:
+            cp = int(raw[i + 1:i + 9], 16)
+            out.extend(chr(cp).encode('utf-8'))
+            i += 9
         elif esc == '\n':
             i += 1
         else:
@@ -74,37 +83,139 @@ def decode_c_escapes(raw: str) -> bytes:
     return bytes(out)
 
 
-def parse_string_literal(raw: str) -> bytes:
-    """Parse one C string literal token (including surrounding quotes)."""
+def decode_c_codepoints(raw: str) -> list[int]:
+    """Decode C escape sequences inside a wide/UTF-16/UTF-32 literal body into Unicode code points."""
 
+    out: list[int] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch != '\\':
+            out.append(ord(ch))
+            i += 1
+            continue
+        i += 1
+        if i >= n:
+            raise LowerError('unterminated escape sequence in literal')
+        esc = raw[i]
+        if esc in _SIMPLE_ESCAPES:
+            out.append(_SIMPLE_ESCAPES[esc])
+            i += 1
+        elif esc == 'x':
+            i += 1
+            start = i
+            while i < n and raw[i] in '0123456789abcdefABCDEF':
+                i += 1
+            if i == start:
+                raise LowerError('invalid hex escape sequence')
+            out.append(int(raw[start:i], 16) & 0xFFFFFFFF)
+        elif '0' <= esc <= '7':
+            start = i
+            end = min(n, i + 3)
+            while i < end and '0' <= raw[i] <= '7':
+                i += 1
+            out.append(int(raw[start:i], 8))
+        elif esc == 'u' and i + 5 <= n:
+            out.append(int(raw[i + 1:i + 5], 16))
+            i += 5
+        elif esc == 'U' and i + 9 <= n:
+            out.append(int(raw[i + 1:i + 9], 16))
+            i += 9
+        elif esc == '\n':
+            i += 1
+        else:
+            out.append(ord(esc))
+            i += 1
+    return out
+
+
+def _strip_string_prefix(raw: str) -> tuple[str, str]:
     s = raw.strip()
-    if s.startswith(('L"', 'u"', 'U"')):
-        s = s[1:]
-    elif s.startswith('u8"'):
-        s = s[2:]
+    pfx = ''
+    if s.startswith('u8"'):
+        pfx, s = 'u8', s[2:]
+    elif s.startswith(('L"', 'u"', 'U"')):
+        pfx, s = s[0], s[1:]
     if len(s) < 2 or s[0] != '"' or s[-1] != '"':
         raise LowerError(f'malformed string literal: {raw!r}')
-    return decode_c_escapes(s[1:-1])
+    return pfx, s[1:-1]
+
+
+def parse_string_literal(raw: str) -> bytes:
+    """Parse one narrow C string literal token (including surrounding quotes)."""
+
+    _, body = _strip_string_prefix(raw)
+    return decode_c_escapes(body)
 
 
 def parse_string_parts(parts: ta.Sequence[str]) -> bytes:
-    """Concatenate and decode a sequence of adjacent C string literal tokens."""
+    """Concatenate and decode a sequence of adjacent narrow C string literal tokens."""
 
     return b''.join(parse_string_literal(p) for p in parts)
 
 
-def parse_char_literal(raw: str) -> int:
+def parse_string_parts_typed(parts: ta.Sequence[str]) -> tuple[bytes, int]:
+    """
+    Concatenate and decode adjacent C string literal tokens, returning `(raw_bytes_without_nul, elem_size)`.
+
+    `L"..."` / `U"..."` encode 4-byte little-endian `wchar_t`/`char32_t` units (`elem_size = 4`),
+    `u"..."` encodes 2-byte UTF-16LE units (`elem_size = 2`), and `"..."`/`u8"..."` encode 1-byte units.
+    """
+
+    elem_size = 1
+    bodies: list[str] = []
+    for p in parts:
+        pfx, body = _strip_string_prefix(p)
+        if pfx in ('L', 'U'):
+            elem_size = 4
+        elif pfx == 'u' and elem_size < 4:
+            elem_size = 2
+        bodies.append(body)
+
+    if elem_size == 1:
+        return b''.join(decode_c_escapes(b) for b in bodies), 1
+
+    cps: list[int] = []
+    for b in bodies:
+        cps.extend(decode_c_codepoints(b))
+    if elem_size == 4:
+        return b''.join(struct.pack('<I', cp & 0xFFFFFFFF) for cp in cps), 4
+    # UTF-16LE (char16_t)
+    buf = bytearray()
+    for cp in cps:
+        if cp <= 0xFFFF:
+            buf.extend(struct.pack('<H', cp))
+        else:
+            cp -= 0x10000
+            buf.extend(struct.pack('<HH', 0xD800 | (cp >> 10), 0xDC00 | (cp & 0x3FF)))
+    return bytes(buf), 2
+
+
+def parse_char_literal(raw: str, *, char_signed: bool = True) -> int:
     s = raw.strip()
+    is_wide = False
     if s.startswith(("L'", "u'", "U'")):
+        is_wide = True
         s = s[1:]
     if len(s) < 2 or s[0] != "'" or s[-1] != "'":
         raise LowerError(f'malformed char literal: {raw!r}')
+    if is_wide:
+        cps = decode_c_codepoints(s[1:-1])
+        if not cps:
+            raise LowerError(f'empty char literal: {raw!r}')
+        return cps[-1]
     bs = decode_c_escapes(s[1:-1])
     if not bs:
         raise LowerError(f'empty char literal: {raw!r}')
+    if len(bs) == 1:
+        b = bs[0]
+        return b - 256 if (char_signed and b >= 128) else b
     val = 0
     for b in bs:
         val = (val << 8) | b
+    if val >= (1 << 31):
+        val -= 1 << 32
     return val
 
 

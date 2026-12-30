@@ -84,8 +84,10 @@ python -m x.c dump-qbe --bundle host.json --asm main.c
   - Balanced O(log N) binary-search `switch` lowering for large switches (`>= 8` cases).
 - **Pure-Python linkers:**
   - **ELF64 (`ElfLinker`):** `ET_EXEC`, `ET_DYN` (`.so` with `.dynsym`, SysV `.hash`, `R_*_RELATIVE`, `DT_SONAME`,
-    `allow_undefined`), `.a` static archives with selective fixpoint extraction, `PT_TLS`, `.init_array`/`.fini_array`,
-    weak/common/per-object local symbol resolution, GNU ld script (`GROUP`/`INPUT`) parsing.
+    `allow_undefined`, `export_dynamic` / `-rdynamic`), GNU symbol versioning (`.gnu.version` / `.gnu.version_r` /
+    `DT_VERSYM` / `DT_VERNEED` parsed from shared libraries' `SHT_GNU_VERDEF`), `.a` static archives with selective
+    fixpoint extraction, `PT_TLS`, `.init_array`/`.fini_array`, weak/common/per-object local symbol resolution, GNU ld
+    script (`GROUP`/`INPUT`) parsing.
   - **Mach-O 64-bit (`MachoLinker`):** `MH_EXECUTE`, `MH_DYLIB`, `.a` static archives with selective extraction,
     `MachoReader`-based `.o` loading, `__stubs`/`__got`, `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_EXPORTS_TRIE`,
     `__mod_init_func`/`__mod_term_func`, `__thread_vars`/`__thread_data`/`__thread_bss` TLV sections, and ad-hoc
@@ -93,15 +95,23 @@ python -m x.c dump-qbe --bundle host.json --asm main.c
 
 ## Verified Milestones & Future Roadmap
 
-- **Verified natively on Linux `amd64`:** multi-file FIPS 180-4 SHA-256, recursive-descent JSON parser, FNV-1a hash
-  table + `qsort`/`bsearch` callbacks, computed-goto bytecode VM + `setjmp`/`longjmp`, 36-header POSIX app
-  (`sigaction`, `mmap`, `pipe`/`poll`, `dlopen`/`dlsym`), 4-thread C11 atomics & `_Thread_local` (`PT_TLS`), and real
-  free-threaded (`Py_MOD_GIL_NOT_USED`) CPython 3.15t C extensions compiled against `<Python.h>` + `.zip` SDK bundles
-  and imported directly into the live interpreter.
+- **Verified natively on Linux `amd64`:**
+  - **Full CPython 3.15.3 (`ref/cpython`):** all 204 core `.c`/`.S` translation units compiled and linked purely in
+    Python into `Programs/_freeze_module` (which self-froze all 25 frozen stdlib modules) and the standalone 5.34 MB
+    `python` executable (`export_dynamic=True`), plus 22 dynamic stdlib `.so` extensions (`math`, `_math_integer`,
+    `cmath`, `_json`, `_pickle`, `_struct`, `_random`, `zlib`, `binascii`, `unicodedata`, `array`, `_bisect`,
+    `_heapq`, `_csv`, `select`, `fcntl`, `mmap`, `_socket`, `grp`, `resource`, `termios`, `_posixsubprocess`)
+    loaded live via `dlopen()` — passing 40 official CPython `Lib/test/` suites (5,400+ tests including `test_int`,
+    `test_float`, `test_math`, `test_dict`, `test_set`, `test_ast`, `test_patma`, `test_re`, `test_pickle`,
+    `test_json`, `test_struct`, `test_zlib`, `test_array`, `test_weakref`, `test_coroutines`, `test_gc`).
+  - Multi-file FIPS 180-4 SHA-256, recursive-descent JSON parser, FNV-1a hash table + `qsort`/`bsearch` callbacks,
+    computed-goto bytecode VM + `setjmp`/`longjmp`, 36-header POSIX app (`sigaction`, `mmap`, `pipe`/`poll`,
+    `dlopen`/`dlsym`), 4-thread C11 atomics & `_Thread_local` (`PT_TLS`), and free-threaded (`Py_MOD_GIL_NOT_USED`)
+    CPython 3.15t C extensions compiled against `<Python.h>` + `.zip` SDK bundles.
 - **Verified cross-compiled to `arm64-linux` under `qemu-aarch64`:** freestanding multi-file SHA-256 and C11 atomics.
 - **Verified structurally for `arm64-darwin` & `amd64-darwin`:** `MH_EXECUTE`, `MH_DYLIB`, `.a` archives, TLV, and
   weak symbols validated via `MachoReader` and `llvm-objdump --macho` (not yet executed on live macOS hardware).
-- **Next steps toward full CPython self-compilation:**
-  1. Live macOS `arm64` / `amd64` execution validation of `MachoLinker` outputs and CPython `.so` builds on Darwin.
+- **Next steps:**
+  1. Live macOS `arm64` / `amd64` execution validation of `MachoLinker` outputs and CPython builds on Darwin.
   2. Richer DWARF `.debug_info`/`.debug_abbrev` DIEs (function/variable types) building on `.debug_line`.
-  3. Driving CPython's actual `Objects/` + `Python/` + `Modules/` compilation list via a `PlatformBundle` build script.
+  3. Enabling CPython `--with-computed-gotos`, `--disable-gil`, and remaining optional stdlib extensions.

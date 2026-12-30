@@ -41,7 +41,20 @@ _SUPPORTED_BUILTINS: frozenset[str] = frozenset({
     '__builtin_offsetof',
     '__builtin_types_compatible_p',
     '__builtin_thread_pointer',
+    '__builtin_frame_address',
     '__builtin_alloca',
+    '__builtin_inf',
+    '__builtin_inff',
+    '__builtin_infl',
+    '__builtin_huge_val',
+    '__builtin_huge_valf',
+    '__builtin_huge_vall',
+    '__builtin_nan',
+    '__builtin_nanf',
+    '__builtin_nanl',
+    '__builtin_signbit',
+    '__builtin_signbitf',
+    '__builtin_signbitl',
     '__builtin_memcpy',
     '__builtin_memmove',
     '__builtin_memset',
@@ -84,6 +97,21 @@ _SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     'visibility',
     'warn_unused_result',
     'weak',
+})
+
+
+_BUILTIN_PP_OPERATORS: frozenset[str] = frozenset({
+    '__has_builtin',
+    '__has_attribute',
+    '__has_c_attribute',
+    '__has_feature',
+    '__has_extension',
+    '__has_declspec_attribute',
+    '__has_include',
+    '__has_include_next',
+    '__LINE__',
+    '__FILE__',
+    '__COUNTER__',
 })
 
 
@@ -165,7 +193,7 @@ class _PpSession:
         self._expander = MacroExpander(
             self._macros,
             cur_file=lambda: self._cur_file,
-            is_defined=lambda nm: nm in self._macros or nm in ('__LINE__', '__FILE__', '__COUNTER__'),
+            is_defined=self._is_macro_defined,
             has_builtin=lambda nm: nm in _SUPPORTED_BUILTINS,
             has_attribute=lambda nm: nm in _SUPPORTED_ATTRIBUTES,
             has_include=self._check_has_include,
@@ -326,14 +354,17 @@ class _PpSession:
         if if_stack:
             raise PreprocessError('unterminated #if directive', location=SourceLocation(filename, emitted_line))
 
+    def _is_macro_defined(self, name: str) -> bool:
+        return name in self._macros or name in _BUILTIN_PP_OPERATORS
+
     def _handle_conditional(self, dname: str, rest: list[PpTok], line: int, stack: list[_IfState]) -> None:
         parent_active = all(st.active for st in stack) if stack else True
         if dname == 'ifdef':
-            cond = parent_active and bool(rest) and rest[0].text in self._macros
+            cond = parent_active and bool(rest) and self._is_macro_defined(rest[0].text)
             stack.append(_IfState(parent_active, cond, cond))
             return
         if dname == 'ifndef':
-            cond = parent_active and bool(rest) and rest[0].text not in self._macros
+            cond = parent_active and bool(rest) and not self._is_macro_defined(rest[0].text)
             stack.append(_IfState(parent_active, cond, cond))
             return
         if dname == 'if':

@@ -367,3 +367,53 @@ export function w $add_mul2(w %a, w %b) {
         assert 'demo.c' in proc.stdout
         assert '10' in proc.stdout and '11' in proc.stdout and '12' in proc.stdout and '20' in proc.stdout
         assert 'end_sequence' in proc.stdout
+
+
+def test_amd64_xsel_extern_offset_preserves_flags():
+    """
+    Regression: amd64 `_selsel` must materialize GOT+offset `CADDR` operands (`addq $off, %reg`) BEFORE `cmp`/`test`
+    so EFLAGS is not clobbered prior to `cmov`.
+    """
+
+    src = """
+export function l $pick_or_default(l %p) {
+@start
+    jnz %p, @use_p, @use_def
+@use_p
+    jmp @done
+@use_def
+    %d =l add $ext_runtime, 60264
+    jmp @done
+@done
+    %res =l phi @use_p %p, @use_def %d
+    ret %res
+}
+"""
+    ctx = Context()
+    util.set_target(ctx, amd64_targ.t_amd64_sysv())
+    asm_buf = io.StringIO()
+    Driver(ctx, asm_buf).parse(io.StringIO(src), 'xsel_got.ssa')
+    asm_text = asm_buf.getvalue()
+
+    lines = [ln.strip() for ln in asm_text.splitlines() if ln.strip() and not ln.strip().startswith('.')]
+    cmov_idx = next((i for i, ln in enumerate(lines) if ln.startswith('cmov')), -1)
+    assert cmov_idx > 0, asm_text
+    # Find the flag-setting instruction immediately preceding cmov; no `addq` may appear between them!
+    flag_idx = next(
+        (i for i in range(cmov_idx - 1, -1, -1) if lines[i].startswith(('test', 'cmp'))),
+        -1,
+    )
+    assert flag_idx >= 0, asm_text
+    between = lines[flag_idx + 1:cmov_idx]
+    assert not any(ln.startswith('add') for ln in between), f'flag-clobbering add between test and cmov:\n{asm_text}'
+
+    # Also verify emit.py and asmemit.py assemble to identical machine code.
+    ctx2 = Context()
+    util.set_target(ctx2, amd64_targ.t_amd64_sysv())
+    out = AsmOut(Arch.AMD64)
+    Driver(ctx2, None, asm=out).parse(io.StringIO(src), 'xsel_got.ssa')
+    mod_asm = out.finish(ctx2)
+    mod_txt = assemble_text(asm_text, Arch.AMD64, dialect=AsmDialect.ELF)
+    txt_a = next(s for s in mod_asm.sections if s.kind is SectionKind.TEXT)
+    txt_t = next(s for s in mod_txt.sections if s.kind is SectionKind.TEXT)
+    assert txt_a.data == txt_t.data

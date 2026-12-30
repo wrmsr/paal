@@ -10,6 +10,7 @@ from paal.asm.arches import Arch
 from paal.asm.objfmts.ar import AR_MAGIC
 from paal.asm.objfmts.ar import read_ar_archive
 from paal.asm.objfmts.elf import consts as ec
+from paal.asm.objfmts.elf.structs import StringTable
 
 from ..configs import LinkConfig
 from ..errors import LinkError
@@ -24,8 +25,11 @@ from .elfread import read_elf_shared_library
 ##
 
 
+_PACK_U16 = struct.Struct('<H').pack
 _PACK_U32 = struct.Struct('<I').pack
 _PACK_I32 = struct.Struct('<i').pack
+_PACK_VERNEED = struct.Struct('<HHIII').pack
+_PACK_VERNAUX = struct.Struct('<IHHII').pack
 
 
 def elf_sysv_hash(name: str) -> int:
@@ -54,6 +58,60 @@ def build_sysv_hash_table(sym_names: ta.Sequence[str]) -> bytes:
     parts.extend(_PACK_U32(b) for b in buckets)
     parts.extend(_PACK_U32(c) for c in chains)
     return b''.join(parts)
+
+
+def build_gnu_version_sections(
+        dynsym_names: ta.Sequence[str],
+        undef_sym_versions: ta.Mapping[str, tuple[str, str]],
+        dynstr: StringTable,
+) -> tuple[bytes, bytes, int]:
+    """
+    Build GNU ELF `.gnu.version` (`SHT_GNU_VERSYM`) and `.gnu.version_r` (`SHT_GNU_VERNEED`) tables so `ld.so`
+    binds dynamic imports to each library's default `@@` symbol version (e.g., `pthread_cond_init@@GLIBC_2.3.2`).
+
+    Returns `(versym_bytes, verneed_bytes, verneed_num)`. Adds needed version strings directly into `dynstr`.
+    """
+
+    by_soname: dict[str, list[str]] = {}
+    for sname in dynsym_names[1:]:
+        sv = undef_sym_versions.get(sname)
+        if sv is None:
+            continue
+        soname, vname = sv
+        vlist = by_soname.setdefault(soname, [])
+        if vname not in vlist:
+            vlist.append(vname)
+
+    if not by_soname:
+        return b'', b'', 0
+
+    ver_index: dict[tuple[str, str], int] = {}
+    next_idx = 2
+    verneed_buf = bytearray()
+    sonames = list(by_soname.keys())
+    for si, soname in enumerate(sonames):
+        vnames = by_soname[soname]
+        soname_off = dynstr.add(soname)
+        rec_size = 16 + len(vnames) * 16
+        vn_next = rec_size if si + 1 < len(sonames) else 0
+        verneed_buf.extend(_PACK_VERNEED(1, len(vnames), soname_off, 16, vn_next))
+        for vi, vname in enumerate(vnames):
+            vidx = next_idx
+            next_idx += 1
+            ver_index[(soname, vname)] = vidx
+            vname_off = dynstr.add(vname)
+            vna_next = 16 if vi + 1 < len(vnames) else 0
+            verneed_buf.extend(_PACK_VERNAUX(elf_sysv_hash(vname), 0, vidx, vname_off, vna_next))
+
+    versym_vals: list[int] = [ec.VER_NDX_LOCAL]
+    for sname in dynsym_names[1:]:
+        sv = undef_sym_versions.get(sname)
+        if sv is not None and sv in ver_index:
+            versym_vals.append(ver_index[sv])
+        else:
+            versym_vals.append(ec.VER_NDX_GLOBAL)
+    versym_bytes = b''.join(_PACK_U16(v) for v in versym_vals)
+    return versym_bytes, bytes(verneed_buf), len(sonames)
 
 
 def plt_entry_size(arch: Arch) -> int:

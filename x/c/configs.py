@@ -135,6 +135,7 @@ class LinkConfig:
     extra_objects: tuple[str, ...] = ()
     soname: str | None = None
     allow_undefined: bool = False
+    export_dynamic: bool = False
 
     @property
     def effective_dynamic_linker(self) -> str | None:
@@ -161,6 +162,7 @@ class LinkConfig:
             'extra_objects': list(self.extra_objects),
             'soname': self.soname,
             'allow_undefined': self.allow_undefined,
+            'export_dynamic': self.export_dynamic,
         }
 
     @classmethod
@@ -178,6 +180,7 @@ class LinkConfig:
             extra_objects=tuple(str(p) for p in data.get('extra_objects', ())),
             soname=data.get('soname'),
             allow_undefined=bool(data.get('allow_undefined', False)),
+            export_dynamic=bool(data.get('export_dynamic', False)),
         )
 
 

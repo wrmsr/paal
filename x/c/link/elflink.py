@@ -43,6 +43,7 @@ from ..errors import LinkError
 from ..targets import TargetSpec
 from ..vfs import VirtualFs
 from .crt import build_crt_module
+from .elfdyn import build_gnu_version_sections
 from .elfdyn import build_sysv_hash_table
 from .elfdyn import make_plt_stub
 from .elfdyn import plt_entry_size
@@ -284,12 +285,13 @@ class ElfLinker(ObjectLinker):
         plt_sym_set: set[str] = set()
         needed_sonames: list[str] = []
         needed_soname_set: set[str] = set()
+        undef_sym_versions: dict[str, tuple[str, str]] = {}
         rodata_needs_rw = False
 
-        def find_in_shared(sym_name: str) -> str | None:
+        def find_in_shared(sym_name: str) -> tuple[str, str | None] | None:
             for slib in shared_libs:
                 if sym_name in slib.exported_symbols:
-                    return slib.soname
+                    return slib.soname, slib.exported_symbol_versions.get(sym_name)
             return None
 
         for oi, obj in enumerate(objects):
@@ -307,13 +309,17 @@ class ElfLinker(ObjectLinker):
                     if is_shared and sk is SectionKind.RODATA and _is_abs64_reloc(r.kind):
                         rodata_needs_rw = True
                     if not is_defined_locally:
-                        soname = find_in_shared(r.symbol)
-                        if soname is None:
+                        found = find_in_shared(r.symbol)
+                        if found is None:
                             if not (is_shared and config.allow_undefined):
                                 raise LinkError(f'undefined symbol {r.symbol!r} referenced by {obj.name!r}')
-                        elif soname not in needed_soname_set:
-                            needed_soname_set.add(soname)
-                            needed_sonames.append(soname)
+                        else:
+                            soname, ver_name = found
+                            if soname not in needed_soname_set:
+                                needed_soname_set.add(soname)
+                                needed_sonames.append(soname)
+                            if ver_name is not None and r.symbol not in undef_sym_versions:
+                                undef_sym_versions[r.symbol] = (soname, ver_name)
                         if r.symbol not in undef_dyn_set:
                             undef_dyn_set.add(r.symbol)
                             undef_dyn_syms.append(r.symbol)
@@ -338,8 +344,8 @@ class ElfLinker(ObjectLinker):
                             tls_got_sym_set.add(r.symbol)
                             tls_got_syms.append(r.symbol)
 
-        # In ET_DYN, also export all defined globals in .dynsym so dlopen/dlsym/Python import can find them!
-        exported_dyn_syms: list[str] = sorted(global_defs) if is_shared else []
+        # In ET_DYN (or ET_EXEC with export_dynamic / -rdynamic), export all defined globals in .dynsym.
+        exported_dyn_syms: list[str] = sorted(global_defs) if (is_shared or config.export_dynamic) else []
         is_dynamic = is_shared or bool(needed_sonames)
         if is_dynamic and not is_shared and not config.effective_dynamic_linker:
             raise LinkError('dynamic symbols require a dynamic_linker (PT_INTERP) path')
@@ -352,6 +358,10 @@ class ElfLinker(ObjectLinker):
         dynsym_names = ['', *all_dyn_syms]
         dynsym_idx: dict[str, int] = {name: idx for idx, name in enumerate(dynsym_names) if idx > 0}
         dynsym_str_offs = {name: dynstr.add(name) for name in all_dyn_syms}
+        versym_bytes, verneed_bytes, verneed_num = (
+            build_gnu_version_sections(dynsym_names, undef_sym_versions, dynstr)
+            if is_dynamic else (b'', b'', 0)
+        )
         dynstr_bytes = dynstr.bytes()
         hash_bytes = build_sysv_hash_table(dynsym_names)
         dynsym_size = len(dynsym_names) * SYM_SIZE
@@ -407,7 +417,8 @@ class ElfLinker(ObjectLinker):
         phnum = (6 if has_interp else (4 if is_shared else 3)) + (1 if has_tls else 0)
         cursor = EHDR_SIZE + phnum * PHDR_SIZE
 
-        interp_off = hash_off = dynsym_off = dynstr_off = rela_dyn_off = rela_plt_off = plt_off = 0
+        interp_off = hash_off = dynsym_off = dynstr_off = versym_off = verneed_off = 0
+        rela_dyn_off = rela_plt_off = plt_off = 0
         plt_size = len(plt_syms) * plt_entry_size(arch)
 
         if has_interp:
@@ -425,6 +436,16 @@ class ElfLinker(ObjectLinker):
 
             dynstr_off = cursor
             cursor += len(dynstr_bytes)
+
+            if versym_bytes:
+                cursor = align_up(cursor, 2)
+                versym_off = cursor
+                cursor += len(versym_bytes)
+
+            if verneed_bytes:
+                cursor = align_up(cursor, 4)
+                verneed_off = cursor
+                cursor += len(verneed_bytes)
 
             cursor = align_up(cursor, 8)
             rela_dyn_off = cursor
@@ -485,6 +506,10 @@ class ElfLinker(ObjectLinker):
             if has_init_array:
                 dt_count += 2
             if has_fini_array:
+                dt_count += 2
+            if versym_bytes:
+                dt_count += 1
+            if verneed_bytes:
                 dt_count += 2
             dt_count += 1  # DT_NULL
             rw_cursor = align_up(rw_cursor, 8)
@@ -698,6 +723,11 @@ class ElfLinker(ObjectLinker):
             if has_fini_array:
                 dyn_entries.append(Elf64Dyn(ec.DT_FINI_ARRAY, base + fini_array_off))
                 dyn_entries.append(Elf64Dyn(ec.DT_FINI_ARRAYSZ, len(merged_data[SectionKind.FINI_ARRAY])))
+            if versym_bytes:
+                dyn_entries.append(Elf64Dyn(ec.DT_VERSYM, base + versym_off))
+            if verneed_bytes:
+                dyn_entries.append(Elf64Dyn(ec.DT_VERNEED, base + verneed_off))
+                dyn_entries.append(Elf64Dyn(ec.DT_VERNEEDNUM, verneed_num))
             dyn_entries.append(Elf64Dyn(ec.DT_FLAGS, ec.DF_BIND_NOW))
             dyn_entries.append(Elf64Dyn(ec.DT_FLAGS_1, ec.DF_1_NOW))
             dyn_entries.append(Elf64Dyn(ec.DT_NULL, 0))
@@ -718,6 +748,7 @@ class ElfLinker(ObjectLinker):
                 *,
                 align: int = 1,
                 link: int = 0,
+                info: int = 0,
                 entsize: int = 0,
         ) -> int:
             idx = len(shdrs)
@@ -729,6 +760,7 @@ class ElfLinker(ObjectLinker):
                 sh_offset=off,
                 sh_size=size,
                 sh_link=link,
+                sh_info=info,
                 sh_addralign=align,
                 sh_entsize=entsize,
             ))
@@ -747,6 +779,16 @@ class ElfLinker(ObjectLinker):
                 '.hash', ec.SHT_HASH, ec.SHF_ALLOC, base + hash_off, hash_off, len(hash_bytes),
                 align=4, link=dynsym_sh, entsize=4,
             )
+            if versym_bytes:
+                add_sh(
+                    '.gnu.version', ec.SHT_GNU_VERSYM, ec.SHF_ALLOC, base + versym_off, versym_off,
+                    len(versym_bytes), align=2, link=dynsym_sh, entsize=2,
+                )
+            if verneed_bytes:
+                add_sh(
+                    '.gnu.version_r', ec.SHT_GNU_VERNEED, ec.SHF_ALLOC, base + verneed_off, verneed_off,
+                    len(verneed_bytes), align=4, link=dynstr_sh, info=verneed_num,
+                )
             if rela_dyn_entries:
                 add_sh(
                     '.rela.dyn', ec.SHT_RELA, ec.SHF_ALLOC, base + rela_dyn_off, rela_dyn_off,
@@ -887,6 +929,10 @@ class ElfLinker(ObjectLinker):
             out[hash_off:hash_off + len(hash_bytes)] = hash_bytes
             out[dynsym_off:dynsym_off + len(dynsym_bytes)] = dynsym_bytes
             out[dynstr_off:dynstr_off + len(dynstr_bytes)] = dynstr_bytes
+            if versym_bytes:
+                out[versym_off:versym_off + len(versym_bytes)] = versym_bytes
+            if verneed_bytes:
+                out[verneed_off:verneed_off + len(verneed_bytes)] = verneed_bytes
             rela_dyn_blob = b''.join(r.pack() for r in rela_dyn_entries)
             out[rela_dyn_off:rela_dyn_off + len(rela_dyn_blob)] = rela_dyn_blob
             rela_plt_blob = b''.join(r.pack() for r in rela_plt_entries)

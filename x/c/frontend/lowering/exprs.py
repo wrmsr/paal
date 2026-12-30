@@ -63,6 +63,7 @@ from ...parsing import UnaryExpr
 from ...types import C_FLOAT
 from ...types import C_INT
 from ...types import C_LONG
+from ...types import C_USHORT
 from ...types import C_VOID
 from ...types import C_VOID_PTR
 from ...types import ArrayType
@@ -81,7 +82,7 @@ from ...types import strip_atomic
 from ..literals import parse_char_literal
 from ..literals import parse_float_literal
 from ..literals import parse_int_literal
-from ..literals import parse_string_parts
+from ..literals import parse_string_parts_typed
 from ..scopes import SymKind
 from .builtins import BuiltinLowerer
 from .state import LoweringState
@@ -165,7 +166,9 @@ class ExprLowerer:
         if isinstance(node, CharLitExpr):
             return C_INT
         if isinstance(node, StringLitExpr):
-            return ArrayType(self._s.layout.char_type(), len(parse_string_parts(node.parts)) + 1)
+            raw, esz = parse_string_parts_typed(node.parts)
+            elem_ty = C_INT if esz == 4 else (C_USHORT if esz == 2 else self._s.layout.char_type())
+            return ArrayType(elem_ty, len(raw) // esz + 1)
         if isinstance(node, IdentExpr):
             if node.name in ('__func__', '__FUNCTION__', '__PRETTY_FUNCTION__'):
                 return ArrayType(self._s.layout.char_type(), len(self._s.cur_fn_name.encode('utf-8')) + 1)
@@ -276,11 +279,16 @@ class ExprLowerer:
             return TypedVal(FloatConst(fval, ir_ty), fty)
 
         if isinstance(node, CharLitExpr):
-            return TypedVal(IntConst(parse_char_literal(node.raw), IR_I32), C_INT)
+            return TypedVal(
+                IntConst(parse_char_literal(node.raw, char_signed=self._s.target.char_signed), IR_I32),
+                C_INT,
+            )
 
         if isinstance(node, StringLitExpr):
-            sym = self._s.intern_string(parse_string_parts(node.parts))
-            return TypedVal(SymAddr(sym, extern=False), PtrType(self._s.layout.char_type(), is_const=True))
+            raw, esz = parse_string_parts_typed(node.parts)
+            sym = self._s.intern_string(raw, elem_size=esz)
+            elem_ty = C_INT if esz == 4 else (C_USHORT if esz == 2 else self._s.layout.char_type())
+            return TypedVal(SymAddr(sym, extern=False), PtrType(elem_ty, is_const=True))
 
         if isinstance(node, IdentExpr):
             return self._lower_ident(node)
@@ -509,14 +517,33 @@ class ExprLowerer:
         fb.emit(Load(res, lv.addr, ir_ty, volatile=is_volatile_type(lv.ty)))
 
         if lv.bit_width is not None and lv.bit_offset is not None:
-            unit_bits = ir_ty.bit_width
-            shl_amt = unit_bits - lv.bit_offset - lv.bit_width
-            shr_amt = unit_bits - lv.bit_width
-            t1 = fb.fresh_reg(ir_ty)
-            fb.emit(BinOp(t1, BinOpKind.SHL, res, IntConst(shl_amt, ir_ty)))
-            t2 = fb.fresh_reg(ir_ty)
-            fb.emit(BinOp(t2, BinOpKind.SHR, t1, IntConst(shr_amt, ir_ty)))
-            return TypedVal(t2, strip_atomic(lv.ty))
+            if ir_ty.is_signed:
+                reg_bits = 64 if ir_ty.bit_width == 64 else 32
+                wide_ty = IR_I64 if reg_bits == 64 else IR_I32
+                wide_val: IrValue = res
+                if ir_ty != wide_ty:
+                    wide_val = fb.fresh_reg(wide_ty)
+                    fb.emit(Cast(wide_val, res, wide_ty))
+                shl_amt = reg_bits - lv.bit_offset - lv.bit_width
+                shr_amt = reg_bits - lv.bit_width
+                t1 = fb.fresh_reg(wide_ty)
+                fb.emit(BinOp(t1, BinOpKind.SHL, wide_val, IntConst(shl_amt, wide_ty)))
+                t2 = fb.fresh_reg(wide_ty)
+                fb.emit(BinOp(t2, BinOpKind.SHR, t1, IntConst(shr_amt, wide_ty)))
+                out_val: IrValue = t2
+                if ir_ty != wide_ty:
+                    out_val = fb.fresh_reg(ir_ty)
+                    fb.emit(Cast(out_val, t2, ir_ty))
+                return TypedVal(out_val, strip_atomic(lv.ty))
+            # Unsigned bitfield: `(res >> bit_offset) & ((1 << bit_width) - 1)` is exact for 8/16/32/64-bit units.
+            shifted: IrValue = res
+            if lv.bit_offset > 0:
+                shifted = fb.fresh_reg(ir_ty)
+                fb.emit(BinOp(shifted, BinOpKind.SHR, res, IntConst(lv.bit_offset, ir_ty)))
+            mask = (1 << lv.bit_width) - 1
+            masked = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(masked, BinOpKind.AND, shifted, IntConst(mask, ir_ty)))
+            return TypedVal(masked, strip_atomic(lv.ty))
 
         return TypedVal(res, strip_atomic(lv.ty))
 

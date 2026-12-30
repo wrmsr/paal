@@ -121,7 +121,7 @@ def _stdint_header() -> str:
         '#define UINT32_MAX 4294967295U\n'
         '#define INT64_MIN (-9223372036854775807L - 1)\n'
         '#define INT64_MAX 9223372036854775807L\n'
-        '#define UINT64_MAX 1844674407374473709551615UL\n'
+        '#define UINT64_MAX 18446744073709551615UL\n'
         '#define INTPTR_MIN INT64_MIN\n'
         '#define INTPTR_MAX INT64_MAX\n'
         '#define UINTPTR_MAX UINT64_MAX\n'
@@ -148,29 +148,50 @@ def _stdint_header() -> str:
 def _limits_header(target: TargetSpec) -> str:
     char_min = '-128' if target.char_signed else '0'
     char_max = '127' if target.char_signed else '255'
-    return (
-        '#ifndef _PAAL_C_LIMITS_H\n'
-        '#define _PAAL_C_LIMITS_H\n'
-        '#define CHAR_BIT 8\n'
-        '#define SCHAR_MIN (-128)\n'
-        '#define SCHAR_MAX 127\n'
-        '#define UCHAR_MAX 255\n'
-        f'#define CHAR_MIN ({char_min})\n'
-        f'#define CHAR_MAX ({char_max})\n'
-        '#define SHRT_MIN (-32768)\n'
-        '#define SHRT_MAX 32767\n'
-        '#define USHRT_MAX 65535\n'
-        '#define INT_MIN (-2147483647 - 1)\n'
-        '#define INT_MAX 2147483647\n'
-        '#define UINT_MAX 4294967295U\n'
-        '#define LONG_MIN (-9223372036854775807L - 1)\n'
-        '#define LONG_MAX 9223372036854775807L\n'
-        '#define ULONG_MAX 1844674407374473709551615UL\n'
-        '#define LLONG_MIN (-9223372036854775807LL - 1)\n'
-        '#define LLONG_MAX 9223372036854775807LL\n'
-        '#define ULLONG_MAX 1844674407374473709551615ULL\n'
-        '#endif\n'
-    )
+    defs = [
+        ('CHAR_BIT', '8'),
+        ('SCHAR_MIN', '(-128)'),
+        ('SCHAR_MAX', '127'),
+        ('UCHAR_MAX', '255'),
+        ('CHAR_MIN', f'({char_min})'),
+        ('CHAR_MAX', f'({char_max})'),
+        ('SHRT_MIN', '(-32768)'),
+        ('SHRT_MAX', '32767'),
+        ('USHRT_MAX', '65535'),
+        ('INT_MIN', '(-2147483647 - 1)'),
+        ('INT_MAX', '2147483647'),
+        ('UINT_MAX', '4294967295U'),
+        ('LONG_MIN', '(-9223372036854775807L - 1)'),
+        ('LONG_MAX', '9223372036854775807L'),
+        ('ULONG_MAX', '18446744073709551615UL'),
+        ('LLONG_MIN', '(-9223372036854775807LL - 1)'),
+        ('LLONG_MAX', '9223372036854775807LL'),
+        ('ULLONG_MAX', '18446744073709551615ULL'),
+        ('SSIZE_MAX', 'LONG_MAX'),
+    ]
+    lines = [
+        '#ifndef _PAAL_C_LIMITS_H',
+        '#define _PAAL_C_LIMITS_H',
+        '#ifndef _GCC_LIMITS_H_',
+        '#define _GCC_LIMITS_H_',
+        '#endif',
+    ]
+    for k, v in defs:
+        if k == 'SSIZE_MAX':
+            continue
+        lines.append(f'#ifndef {k}')
+        lines.append(f'#define {k} {v}')
+        lines.append('#endif')
+    lines.extend([
+        '#if __has_include_next(<limits.h>)',
+        '#include_next <limits.h>',
+        '#endif',
+        '#ifndef SSIZE_MAX',
+        '#define SSIZE_MAX LONG_MAX',
+        '#endif',
+        '#endif\n',
+    ])
+    return '\n'.join(lines)
 
 
 def _float_header() -> str:
@@ -178,20 +199,45 @@ def _float_header() -> str:
         '#ifndef _PAAL_C_FLOAT_H\n'
         '#define _PAAL_C_FLOAT_H\n'
         '#define FLT_RADIX 2\n'
+        '#define FLT_ROUNDS 1\n'
+        '#define FLT_EVAL_METHOD 0\n'
         '#define FLT_MANT_DIG 24\n'
         '#define DBL_MANT_DIG 53\n'
+        '#define LDBL_MANT_DIG 53\n'
         '#define FLT_DIG 6\n'
         '#define DBL_DIG 15\n'
+        '#define LDBL_DIG 15\n'
+        '#define DECIMAL_DIG 17\n'
+        '#define FLT_DECIMAL_DIG 9\n'
+        '#define DBL_DECIMAL_DIG 17\n'
+        '#define LDBL_DECIMAL_DIG 17\n'
         '#define FLT_MIN_EXP (-125)\n'
         '#define DBL_MIN_EXP (-1021)\n'
+        '#define LDBL_MIN_EXP (-1021)\n'
+        '#define FLT_MIN_10_EXP (-37)\n'
+        '#define DBL_MIN_10_EXP (-307)\n'
+        '#define LDBL_MIN_10_EXP (-307)\n'
         '#define FLT_MAX_EXP 128\n'
         '#define DBL_MAX_EXP 1024\n'
+        '#define LDBL_MAX_EXP 1024\n'
+        '#define FLT_MAX_10_EXP 38\n'
+        '#define DBL_MAX_10_EXP 308\n'
+        '#define LDBL_MAX_10_EXP 308\n'
         '#define FLT_EPSILON 1.19209290e-7F\n'
         '#define DBL_EPSILON 2.2204460492503131e-16\n'
+        '#define LDBL_EPSILON 2.2204460492503131e-16L\n'
         '#define FLT_MIN 1.17549435e-38F\n'
         '#define DBL_MIN 2.2250738585072014e-308\n'
+        '#define LDBL_MIN 2.2250738585072014e-308L\n'
         '#define FLT_MAX 3.40282347e+38F\n'
         '#define DBL_MAX 1.7976931348623157e+308\n'
+        '#define LDBL_MAX 1.7976931348623157e+308L\n'
+        '#define FLT_TRUE_MIN 1.40129846e-45F\n'
+        '#define DBL_TRUE_MIN 4.9406564584124654e-324\n'
+        '#define LDBL_TRUE_MIN 4.9406564584124654e-324L\n'
+        '#define FLT_HAS_SUBNORM 1\n'
+        '#define DBL_HAS_SUBNORM 1\n'
+        '#define LDBL_HAS_SUBNORM 1\n'
         '#endif\n'
     )
 
@@ -209,25 +255,34 @@ def _stdalign_header() -> str:
 
 
 def _inttypes_header() -> str:
-    return (
-        '#ifndef _PAAL_C_INTTYPES_H\n'
-        '#define _PAAL_C_INTTYPES_H\n'
-        '#include <stdint.h>\n'
-        '#define PRId8 "d"\n'
-        '#define PRId16 "d"\n'
-        '#define PRId32 "d"\n'
-        '#define PRId64 "ld"\n'
-        '#define PRIu8 "u"\n'
-        '#define PRIu16 "u"\n'
-        '#define PRIu32 "u"\n'
-        '#define PRIu64 "lu"\n'
-        '#define PRIx8 "x"\n'
-        '#define PRIx16 "x"\n'
-        '#define PRIx32 "x"\n'
-        '#define PRIx64 "lx"\n'
-        '#define PRIX64 "lX"\n'
-        '#endif\n'
-    )
+    lines = [
+        '#ifndef _PAAL_C_INTTYPES_H',
+        '#define _PAAL_C_INTTYPES_H',
+        '#include <stdint.h>',
+        'typedef struct { long quot; long rem; } imaxdiv_t;',
+        'extern intmax_t imaxabs(intmax_t n);',
+        'extern imaxdiv_t imaxdiv(intmax_t numer, intmax_t denom);',
+        'extern intmax_t strtoimax(const char *nptr, char **endptr, int base);',
+        'extern uintmax_t strtoumax(const char *nptr, char **endptr, int base);',
+    ]
+    for kind in ('d', 'i', 'o', 'u', 'x', 'X'):
+        for w, pfx in (
+            ('8', ''), ('16', ''), ('32', ''), ('64', 'l'),
+            ('LEAST8', ''), ('LEAST16', ''), ('LEAST32', ''), ('LEAST64', 'l'),
+            ('FAST8', ''), ('FAST16', 'l'), ('FAST32', 'l'), ('FAST64', 'l'),
+            ('MAX', 'l'), ('PTR', 'l'),
+        ):
+            lines.append(f'#define PRI{kind}{w} "{pfx}{kind}"')
+        if kind != 'X':
+            for w, pfx in (
+                ('8', 'hh'), ('16', 'h'), ('32', ''), ('64', 'l'),
+                ('LEAST8', 'hh'), ('LEAST16', 'h'), ('LEAST32', ''), ('LEAST64', 'l'),
+                ('FAST8', 'hh'), ('FAST16', 'l'), ('FAST32', 'l'), ('FAST64', 'l'),
+                ('MAX', 'l'), ('PTR', 'l'),
+            ):
+                lines.append(f'#define SCN{kind}{w} "{pfx}{kind}"')
+    lines.append('#endif\n')
+    return '\n'.join(lines)
 
 
 def _stdatomic_header() -> str:

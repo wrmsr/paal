@@ -21,6 +21,8 @@ from ..ops import Cast
 from ..ops import CmpOp
 from ..ops import Copy
 from ..ops import DynAlloca
+from ..ops import FloatConst
+from ..ops import IntConst
 from ..ops import IrInst
 from ..ops import IrTerm
 from ..ops import IrValue
@@ -37,7 +39,10 @@ from ..ops import UnaryOp
 from ..ops import VaArg
 from ..ops import VaStart
 from ..ops import ZeroMem
+from ..types import IR_I64
 from ..types import AggType
+from ..types import ScalarKind
+from ..types import ScalarType
 from .base import IrPass
 
 
@@ -62,6 +67,12 @@ def _fn_is_inlineable(fn: IrFunction, *, max_insts: int) -> bool:
         return False
     # Reject directly recursive callees and callees with dynamic stack allocations (VLA / alloca).
     for blk in fn.blocks:
+        if (
+            fn.ret_ty is not None
+            and isinstance(blk.term, Return)
+            and blk.term.value is None
+        ):
+            return False
         for inst in blk.insts:
             if isinstance(inst, DynAlloca):
                 return False
@@ -247,11 +258,19 @@ class InlinePass(IrPass):
 
                     # Continuation block receives call result via Copy/Phi and updates downstream Phi preds.
                     cont_insts: list[IrInst] = []
-                    if inst.result is not None and ret_entries:
+                    if inst.result is not None:
                         if len(ret_entries) == 1:
                             cont_insts.append(Copy(inst.result, ret_entries[0][1]))
-                        else:
+                        elif ret_entries:
                             cont_insts.append(Phi(inst.result, tuple(ret_entries)))
+                        else:
+                            # Callee has no returning paths (e.g., noreturn/trap); keep SSA valid for dead `cont_blk`.
+                            rty = inst.result.ty
+                            if isinstance(rty, ScalarType) and rty.kind in (ScalarKind.F32, ScalarKind.F64):
+                                zero: IrValue = FloatConst(0.0, rty)
+                            else:
+                                zero = IntConst(0, rty if isinstance(rty, ScalarType) else IR_I64)
+                            cont_insts.append(Copy(inst.result, zero))
                     cont_insts.extend(after)
 
                     head_blk = IrBlock(blk.label, before, Jump(callee_entry_lbl))

@@ -2,6 +2,8 @@
 import typing as ta
 
 from ...errors import TypeCheckError
+from ...ir import IR_F32
+from ...ir import IR_F64
 from ...ir import IR_I32
 from ...ir import IR_PTR
 from ...ir import IR_U32
@@ -18,9 +20,11 @@ from ...ir import Blit
 from ...ir import Branch
 from ...ir import Call
 from ...ir import CallArg
+from ...ir import Cast
 from ...ir import CmpOp
 from ...ir import CmpPred
 from ...ir import DynAlloca
+from ...ir import FloatConst
 from ...ir import IntConst
 from ...ir import IrValue
 from ...ir import Jump
@@ -33,6 +37,8 @@ from ...ir import VaStart
 from ...parsing import ExprNode
 from ...parsing import SourceSpan
 from ...types import C_BOOL
+from ...types import C_DOUBLE
+from ...types import C_FLOAT
 from ...types import C_INT
 from ...types import C_LONG
 from ...types import C_UINT
@@ -104,8 +110,17 @@ class BuiltinLowerer:
             return C_UINT
         if name == '__builtin_bswap64':
             return C_ULONG
-        if name in ('__builtin_thread_pointer', '__builtin_alloca'):
+        if name in ('__builtin_thread_pointer', '__builtin_frame_address', '__builtin_alloca'):
             return C_VOID_PTR
+        if name in ('__builtin_inff', '__builtin_huge_valf', '__builtin_nanf'):
+            return C_FLOAT
+        if name in (
+            '__builtin_inf', '__builtin_infl', '__builtin_huge_val',
+            '__builtin_huge_vall', '__builtin_nan', '__builtin_nanl',
+        ):
+            return C_DOUBLE
+        if name in ('__builtin_signbit', '__builtin_signbitf', '__builtin_signbitl'):
+            return C_INT
         if name in ('__builtin_expect', '__builtin_expect_with_probability'):
             return C_LONG
         return None
@@ -144,6 +159,19 @@ class BuiltinLowerer:
             reg = fb.fresh_reg(IR_PTR, prefix='tp_')
             fb.emit(Call(reg, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))
             return TypedVal(reg, C_VOID_PTR)
+        if name == '__builtin_frame_address':
+            slot = fb.alloca(8, 8, prefix='fp_')
+            return TypedVal(slot, C_VOID_PTR)
+        if name in ('__builtin_inff', '__builtin_huge_valf'):
+            return TypedVal(FloatConst(float('inf'), IR_F32), C_FLOAT)
+        if name in ('__builtin_inf', '__builtin_infl', '__builtin_huge_val', '__builtin_huge_vall'):
+            return TypedVal(FloatConst(float('inf'), IR_F64), C_DOUBLE)
+        if name == '__builtin_nanf':
+            return TypedVal(FloatConst(float('nan'), IR_F32), C_FLOAT)
+        if name in ('__builtin_nan', '__builtin_nanl'):
+            return TypedVal(FloatConst(float('nan'), IR_F64), C_DOUBLE)
+        if name in ('__builtin_signbit', '__builtin_signbitf', '__builtin_signbitl'):
+            return self._lower_signbit(name, args[0])
         if name == '__builtin_alloca':
             sz_tv = self._s.convert(self._lower_expr(args[0]), C_LONG)
             reg = fb.fresh_reg(IR_PTR, prefix='alloca_')
@@ -173,6 +201,32 @@ class BuiltinLowerer:
             return self._lower_bitcount('popcount', name, args[0])
 
         return self._try_lower_atomic(name, args, span)
+
+    def _lower_signbit(self, name: str, arg_node: ExprNode) -> TypedVal:
+        fb = self._s.cur_fb()
+        val = self._lower_expr(arg_node)
+        is_f32 = name == '__builtin_signbitf' or (name == '__builtin_signbit' and val.ty == C_FLOAT)
+        if is_f32:
+            fv = self._s.convert(val, C_FLOAT).val
+            slot = fb.alloca(4, 4, prefix='sb_')
+            fb.emit(Store(slot, fv, IR_F32))
+            bits = fb.fresh_reg(IR_U32, prefix='sb_u_')
+            fb.emit(Load(bits, slot, IR_U32))
+            sign = fb.fresh_reg(IR_U32, prefix='sb_s_')
+            fb.emit(BinOp(sign, BinOpKind.SHR, bits, IntConst(31, IR_U32)))
+            res = fb.fresh_reg(IR_I32, prefix='sb_i_')
+            fb.emit(Cast(res, sign, IR_I32))
+            return TypedVal(res, C_INT)
+        dv = self._s.convert(val, C_DOUBLE).val
+        slot = fb.alloca(8, 8, prefix='sb_')
+        fb.emit(Store(slot, dv, IR_F64))
+        bits = fb.fresh_reg(IR_U64, prefix='sb_u_')
+        fb.emit(Load(bits, slot, IR_U64))
+        sign = fb.fresh_reg(IR_U64, prefix='sb_s_')
+        fb.emit(BinOp(sign, BinOpKind.SHR, bits, IntConst(63, IR_U64)))
+        res = fb.fresh_reg(IR_I32, prefix='sb_i_')
+        fb.emit(Cast(res, sign, IR_I32))
+        return TypedVal(res, C_INT)
 
     def _va_list_ptr(self, node: ExprNode) -> IrValue:
         lv = self._lower_lvalue(node)

@@ -5,6 +5,7 @@ ELF64 and archive readers for pure-Python linking, built directly on `paal.asm.o
 - GNU ld linker script `GROUP(...)` / `INPUT(...)` parser (e.g. `/usr/lib/x86_64-linux-gnu/libc.so`)
 """
 import re
+import struct
 import typing as ta
 
 from paal.asm.amd64.relocationkinds import Amd64RelocationKind
@@ -83,6 +84,7 @@ class SharedLibraryInfo:
     path: str
     soname: str
     exported_symbols: frozenset[str]
+    exported_symbol_versions: ta.Mapping[str, str] = dc.field(default_factory=dict)
 
 
 ##
@@ -353,7 +355,29 @@ def read_elf_shared_library(path: str, data: bytes) -> SharedLibraryInfo:
                 soname = read_string(dynstr, dyn.d_val)
                 break
 
+    # Parse GNU symbol version definitions (SHT_GNU_VERDEF + SHT_GNU_VERSYM) so we bind to default `@@` versions.
+    verdef_names: dict[int, str] = {}
+    verdef_sh = next((sh for sh in shdrs if sh.sh_type == ec.SHT_GNU_VERDEF), None)
+    if verdef_sh is not None and verdef_sh.sh_size > 0:
+        vd_str_sh = shdrs[verdef_sh.sh_link]
+        vd_str = data[vd_str_sh.sh_offset:vd_str_sh.sh_offset + vd_str_sh.sh_size]
+        vd_off = verdef_sh.sh_offset
+        vd_end = vd_off + verdef_sh.sh_size
+        while vd_off + 20 <= vd_end:
+            _vd_ver, _vd_flags, vd_ndx, vd_cnt, _vd_hash, vd_aux, vd_next = struct.unpack_from('<HHHHIII', data, vd_off)
+            if vd_cnt > 0 and vd_off + vd_aux + 8 <= vd_end:
+                vda_name, _vda_next = struct.unpack_from('<II', data, vd_off + vd_aux)
+                verdef_names[vd_ndx] = read_string(vd_str, vda_name)
+            if vd_next == 0:
+                break
+            vd_off += vd_next
+
+    versym_sh = next((sh for sh in shdrs if sh.sh_type == ec.SHT_GNU_VERSYM), None)
+    versym_ok = versym_sh is not None and versym_sh.sh_size >= dynsym_sh.sh_size // SYM_SIZE * 2
+    versym_off = versym_sh.sh_offset if (versym_ok and versym_sh is not None) else -1
+
     exported: set[str] = set()
+    exported_versions: dict[str, str] = {}
     count = dynsym_sh.sh_size // SYM_SIZE
     for i in range(1, count):
         sym = Elf64Symbol.unpack_from(data, dynsym_sh.sh_offset + i * SYM_SIZE)
@@ -363,9 +387,21 @@ def read_elf_shared_library(path: str, data: bytes) -> SharedLibraryInfo:
         if binding not in (ec.STB_GLOBAL, ec.STB_WEAK):
             continue
         if sym.st_name:
-            exported.add(read_string(dynstr, sym.st_name))
+            sname = read_string(dynstr, sym.st_name)
+            exported.add(sname)
+            if versym_off >= 0:
+                ver_raw = struct.unpack_from('<H', data, versym_off + i * 2)[0]
+                if (ver_raw & ec.VERSYM_HIDDEN) == 0:
+                    vname = verdef_names.get(ver_raw & 0x7FFF)
+                    if vname:
+                        exported_versions[sname] = vname
 
-    return SharedLibraryInfo(path=path, soname=soname, exported_symbols=frozenset(exported))
+    return SharedLibraryInfo(
+        path=path,
+        soname=soname,
+        exported_symbols=frozenset(exported),
+        exported_symbol_versions=exported_versions,
+    )
 
 
 _LD_SCRIPT_GROUP_RE = re.compile(r'\b(?:GROUP|INPUT)\s*\(([^)]*)\)', re.DOTALL)

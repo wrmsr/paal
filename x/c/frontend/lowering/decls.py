@@ -41,7 +41,10 @@ from ...types import ArrayType
 from ...types import CType
 from ...types import FuncParamType
 from ...types import FuncType
+from ...types import PtrType
 from ...types import decay_type
+from ...types import is_atomic_type
+from ...types import is_volatile_type
 from ..builder import FunctionIrBuilder
 from ..scopes import SymbolEntry
 from ..scopes import SymKind
@@ -51,6 +54,21 @@ from .state import TypedVal
 
 
 ##
+
+
+def _is_readonly_object(ty: CType, quals: ta.Sequence[str], *, is_tls: bool) -> bool:
+    """True iff the declared object itself (not merely its pointee) is `const` and eligible for `.rodata`."""
+
+    if is_tls or 'volatile' in quals:
+        return False
+    cur = ty
+    while isinstance(cur, ArrayType):
+        cur = cur.elem
+    if isinstance(cur, PtrType):
+        return cur.is_const and not cur.is_volatile and not cur.is_atomic
+    if is_atomic_type(cur) or is_volatile_type(cur):
+        return False
+    return 'const' in quals
 
 
 def _attr_str_arg(attrs: ta.Sequence[GnuAttr], name: str) -> str | None:
@@ -138,6 +156,14 @@ class DeclLowerer:
                 ty = self._inits.infer_array_length(ty, item.init)
 
             existing = self._s.scopes.lookup_symbol(c_name)
+            if (
+                existing is not None
+                and isinstance(ty, ArrayType)
+                and ty.length is None
+                and isinstance(existing.ty, ArrayType)
+                and existing.ty.length is not None
+            ):
+                ty = existing.ty
             self._s.scopes.define_symbol(SymbolEntry(
                 name=c_name,
                 ty=ty,
@@ -162,10 +188,14 @@ class DeclLowerer:
             align_ov = self._s.type_resolver.extract_align_override(specs, item.attrs)
             if align_ov is not None:
                 align = max(align, align_ov)
-            is_const = 'const' in specs.quals and not is_tls
+            is_const = _is_readonly_object(ty, specs.quals, is_tls=is_tls)
 
             if item.init is None:
-                size = self._s.layout.size_of(ty)
+                if isinstance(ty, ArrayType) and ty.length is None:
+                    # C11 §6.9.2 tentative incomplete array definition (1-element placeholder until completed).
+                    size = self._s.layout.size_of(ty.elem)
+                else:
+                    size = self._s.layout.size_of(ty)
                 if is_static:
                     linkage = Linkage.INTERNAL
                 elif is_weak:
@@ -430,7 +460,7 @@ class DeclLowerer:
                     name=ir_name,
                     align=align,
                     linkage=Linkage.INTERNAL,
-                    readonly=('const' in specs.quals and not is_tls),
+                    readonly=_is_readonly_object(ty, specs.quals, is_tls=is_tls),
                     thread_local=is_tls,
                     items=tuple(data_items),
                 ))

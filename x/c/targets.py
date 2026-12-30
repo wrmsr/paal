@@ -76,6 +76,7 @@ class TargetSpec:
             '__STDC_NO_COMPLEX__': '1',
             '__STDC_NO_VLA__': '1',
             '__PAAL_CC__': '1',
+            '__VERSION__': '"paal-c 0.1"',
             '__GNUC__': '4',
             '__GNUC_MINOR__': '2',
             '__GNUC_PATCHLEVEL__': '1',

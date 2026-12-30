@@ -1157,10 +1157,31 @@ class _Amd64Isel:
         r = b.ins[isel0].arg0
         check(rtype(r) == RTMP)
         t = fn.tmp[ref_val(r)]
+        # Check if any xsel operand's `_fixarg` materialization can clobber EFLAGS (e.g., GOT+offset `add`, TLS).
+        xsel_clobbers_flags = False
+        for si in range(isel0 + 1, idx + 1):
+            sins = b.ins[si]
+            for sarg in (sins.arg0, sins.arg1):
+                if (sc := _hascon(sarg, fn)) is not None and sc.type == CADDR and (
+                    (sc.sym.type & STHR)
+                    or ((sc.sym.type & SEXT) and sc.bits != 0)
+                    or not fits_symbol_offset(sc.bits)
+                ):
+                    xsel_clobbers_flags = True
+                    break
+            if xsel_clobbers_flags:
+                break
+
         fi = self._flagi(b, 0, isel0, fn)
         if fi != -1 and not ISCMP[b.ins[fi].op][0] and b.ins[fi].cls != KW:
             # jnz/sel0 tests the low 32 bits (KW); a 64-bit (KL) non-compare sets ZF from all 64 bits.
             fi = -1
+        if fi != -1 and xsel_clobbers_flags:
+            # Do not reuse flags from an earlier instruction when xsel materialization clobbers EFLAGS;
+            # keep fi only if it is a single-use integer compare that will emit a fresh cmp/test below.
+            fok, _fk, fc = is_cmp(b.ins[fi].op)
+            if not (fok and t.nuse == 1 and fc not in (NCMPI + CFEQ, NCMPI + CFNE)):
+                fi = -1
         cr0: Ref = R
         cr1: Ref = R
         gencmp = False
@@ -1229,12 +1250,18 @@ class _Amd64Isel:
                 if t.nuse == 1:
                     gencpy = True
 
-        # generate conditional moves
+        # Emit xsels first (at the bottom of the reverse buffer), then the compare/test immediately above them,
+        # then any materializations for xsel operands above the compare/test so EFLAGS stays untouched and adjacent.
+        xsels: list[Ins] = []
         isel1 = idx
         while isel0 < isel1:
             ins1 = b.ins[isel1]
             ins1.op = OXSEL + c
-            self._sel(ins1, tn, fn)
+            if not xsel_clobbers_flags:
+                self._sel(ins1, tn, fn)
+            else:
+                self._emiti(ins1)
+                xsels.append(ins1)
             isel1 -= 1
 
         check(not (gencmp and gencpy))
@@ -1260,6 +1287,19 @@ class _Amd64Isel:
 
         if gencpy:
             emit(self._ctx, O.copy, KW, R, r, R)
+
+        if xsels:
+            tmp = fn.tmp
+            for ins1 in xsels:
+                acls = optab[ins1.op].argcls
+                xk = ins1.cls
+                a0 = ins1.arg0
+                if ref_type(a0) != RTMP or tmp[ref_val(a0)].slot != -1:
+                    ins1.arg0 = self._fixarg(a0, acls[0][xk], ins1, 0, fn)
+                a1 = ins1.arg1
+                if ref_type(a1) != RTMP or tmp[ref_val(a1)].slot != -1:
+                    ins1.arg1 = self._fixarg(a1, acls[1][xk], ins1, 1, fn)
+
         nopify(b.ins[isel0])
         return isel0
 

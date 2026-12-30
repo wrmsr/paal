@@ -14,6 +14,7 @@ import pytest
 
 from paal.asm.objfmts.elf.reading import ElfReader
 from paal.asm.objfmts.macho.reading import MachoReader
+from paal.utils import dataclasses as dc
 
 from ..configs import CompileConfig
 from ..configs import CrtMode
@@ -21,6 +22,7 @@ from ..configs import LinkConfig
 from ..configs import PreprocessConfig
 from ..driver import CompilerDriver
 from ..driver import SourceInput
+from ..link import LinkInput
 from ..probe import HostToolchainProber
 from ..targets import target_darwin_arm64
 from ..targets import target_linux_amd64
@@ -352,3 +354,151 @@ def test_e2e_c11_atomics_arm64_qemu(tmp_path):
     os.chmod(exe, os.stat(exe).st_mode | stat.S_IXUSR)
     proc = subprocess.run(['qemu-aarch64', exe], capture_output=True, text=True, check=False, timeout=10)
     assert proc.returncode == 42, f'rc={proc.returncode} stderr={proc.stderr!r}'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native amd64 Linux execution test')
+def test_e2e_cpython_bringup_regressions(tmp_path):
+    """
+    End-to-end regressions for compiler & ELF linker edge cases surfaced while building CPython 3.15.3:
+    wide/UTF-16 literals, flexible-array static initializers, mutable `const T *` globals, sub-32-bit signed/unsigned
+    bitfields, GNU ELF symbol versioning (`pthread_cond_init@@GLIBC_2.3.2` + `CLOCK_MONOTONIC`), constant float/comma
+    expressions, tentative incomplete arrays, noreturn inlining, and `export_dynamic`.
+    """
+
+    src = """
+    #include <float.h>
+    #include <inttypes.h>
+    #include <limits.h>
+    #include <math.h>
+    #include <pthread.h>
+    #include <stdbool.h>
+    #include <stddef.h>
+    #include <stdint.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+    #include <time.h>
+    #include <wchar.h>
+
+    #ifndef __has_include
+    #error "__has_include must be defined"
+    #endif
+
+    // Tentative incomplete array forward declaration completed later (C11 6.9.2).
+    static const char g_tentative[];
+
+    // Mutable pointer-to-const globals MUST land in writable .data, not .rodata!
+    const wchar_t *g_mut_wptr = NULL;
+    static const char *g_mut_cptr = "initial";
+
+    // Flexible array member static initializer MUST grow the emitted object bytes!
+    struct FlexDict {
+        long refcnt;
+        signed char indices[];
+    };
+    static struct FlexDict g_flex = {
+        7,
+        { -1, -1, -1, -1, -1, -1, -1, -1 },
+    };
+    long g_canary = 0x1122334455667788L;
+
+    // Static float arithmetic, comma expr, ternary & array-member decay static addresses.
+    static const double g_floats[] = { 9007199254740992. * 1e-16, 1.5 + 2.5 };
+    static const size_t g_arr_len = ((void)sizeof(g_floats), sizeof(g_floats) / sizeof(g_floats[0]));
+    struct Inner { double buf[4]; };
+    struct Outer { struct Inner in; };
+    static struct Outer g_outer;
+    static double *g_decay_ptr = (&g_outer)->in.buf;
+    static double *g_tern_ptr = (1 < 2 ? &g_outer.in.buf[2] : &g_outer.in.buf[0]);
+
+    static const char g_tentative[] = "completed";
+
+    struct SmallBits {
+        uint8_t tag;
+        bool is_at_end : 1;
+        bool is_first_run : 1;
+        signed char delta : 3;
+        unsigned short flags : 5;
+    };
+
+    static int noreturn_helper(int x) {
+        if (x) exit(99);
+        __builtin_unreachable();
+    }
+
+    int exported_probe_fn(void) { return 77; }
+
+    int main(void) {
+        // 1. Wide & UTF-16 string literals and sizeof.
+        if (sizeof(L"hello") != 6 * sizeof(wchar_t)) return 1;
+        if (sizeof(u"ab") != 3 * 2) return 2;
+        if (wcscmp(L"surrogateescape", L"surrogate" L"escape") != 0) return 3;
+        if (L'\\u00e9' != 0xe9) return 4;
+
+        // 2. Mutable pointer-to-const globals & static locals.
+        g_mut_wptr = L"strict";
+        g_mut_cptr = "updated";
+        static const char *s_local = "a";
+        s_local = "b";
+        if (wcscmp(g_mut_wptr, L"strict") != 0) return 5;
+        if (strcmp(g_mut_cptr, "updated") != 0 || strcmp(s_local, "b") != 0) return 6;
+
+        // 3. Flexible array member static initializer & canary integrity.
+        if (g_flex.refcnt != 7 || g_canary != 0x1122334455667788L) return 7;
+        for (int i = 0; i < 8; i++) {
+            if (g_flex.indices[i] != -1) return 8;
+        }
+
+        // 4. Sub-32-bit signed & unsigned bitfields.
+        struct SmallBits sb = { 0 };
+        sb.tag = 0xAA;
+        sb.is_at_end = false;
+        sb.is_first_run = true;
+        sb.delta = -3;
+        sb.flags = 19;
+        if (sb.is_at_end != false || sb.is_first_run != true) return 9;
+        sb.is_at_end = true;
+        sb.is_first_run = false;
+        if (sb.is_at_end != true || sb.is_first_run != false) return 10;
+        if (sb.delta != -3 || sb.flags != 19 || sb.tag != 0xAA) return 11;
+
+        // 5. GNU symbol versioning: pthread_cond_init@@GLIBC_2.3.2 with CLOCK_MONOTONIC.
+        pthread_condattr_t ca;
+        pthread_cond_t cond;
+        if (pthread_condattr_init(&ca) != 0) return 12;
+        if (pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) != 0) return 13;
+        if (pthread_cond_init(&cond, &ca) != 0) return 14;
+        pthread_cond_destroy(&cond);
+        pthread_condattr_destroy(&ca);
+
+        // 6. Static initializers, macros, builtins, tentative array, noreturn call.
+        if (g_arr_len != 2 || g_floats[1] != 4.0) return 15;
+        if (g_decay_ptr != g_outer.in.buf || g_tern_ptr != &g_outer.in.buf[2]) return 16;
+        if (strcmp(g_tentative, "completed") != 0) return 17;
+        if (SSIZE_MAX <= 0 || DBL_MAX_10_EXP != 308) return 18;
+        if (UINT64_MAX != 0xFFFFFFFFFFFFFFFFULL || ULLONG_MAX != UINT64_MAX || SIZE_MAX != UINT64_MAX) return 22;
+        if ('\\x80' != -128 || (signed char)'\\x80' != '\\x80') return 23;
+        if (!__builtin_signbit(-0.0) || __builtin_signbit(0.0) || !__builtin_signbitf(-1.0f)) return 24;
+        if (__builtin_frame_address(0) == NULL) return 19;
+        if (!isinf(__builtin_inff()) || !isnan(__builtin_nanf(""))) return 20;
+        if (0) return noreturn_helper(1);
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%" PRIxPTR, (uintptr_t)0xdeadbeef);
+        if (strcmp(buf, "deadbeef") != 0) return 21;
+        return 0;
+    }
+    """
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver()
+    comp = drv.compile_unit(
+        SourceInput('cpy_regressions.c', src),
+        config=CompileConfig(target=bundle.target, preprocess=bundle.preprocess),
+    )
+    assert bundle.link is not None
+    linked = drv.link_units(
+        [LinkInput(name='cpy_regressions.o', asm_module=comp.unit.asm_module)],
+        config=dc.replace(bundle.link, libraries=('c', 'm'), export_dynamic=True),
+    )
+    assert b'exported_probe_fn\x00' in linked.data
+    proc = _run_linked_exe(tmp_path, 'cpy_regressions', linked.data)
+    assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
