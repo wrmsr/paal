@@ -58,6 +58,26 @@ def _drain_reclaim(*, timeout: float = 5.0) -> dict[str, int]:
 _rt.disable_code(_drain_reclaim.__code__)
 
 
+def _flush_live_code() -> None:
+    """Evict and reap leftover live/prior-engine code from earlier tests in this xdist worker."""
+
+    with jit_session(
+        threshold=100,
+        engine='hir',
+        reclaim=CodeReclaimConfig(max_code_bytes=1, high_watermark_bytes=1, low_watermark_bytes=1, evict_idle_s=3600.0),
+    ):
+        # First forced sweep clears Pass-0 dead/prior-engine entries and arms probes on leftover live hir code;
+        # second forced sweep evicts those armed leftover entries too.
+        _rt.sweep_code_cache(force=True)
+        _rt.sweep_code_cache(force=True)
+    gc.collect()
+    api.reclaim_code_memory(force_poll=True)
+
+
+# Keep `_flush_live_code` interpreted so it does not leave itself in the live budget.
+_rt.disable_code(_flush_live_code.__code__)
+
+
 def test_default_code_budget_and_background_reclaim_are_disabled() -> None:
     _require_native()
     ns: dict[str, ta.Any] = {}
@@ -532,12 +552,17 @@ def test_stage3_opt_in_eviction_clock_second_chance_and_recompile() -> None:
         exec(src, ns)
         fns.append(ns[f'f_{i}'])
 
+    # Flush stale prior-engine Pass-0 entries and leftover live hir entries from earlier tests in this worker so
+    # Sweep #1 does not drop `active` below `high_watermark_bytes` before Sweep #2 runs, and Sweep #2 reaches `fns`.
+    _flush_live_code()
+
     with jit_session(threshold=2, engine='hir'):
         for fn in fns:
             md = drive_to_optimized(fn, 10)
             assert md.get('kind') == 'hir'
 
-        live_bytes = api.code_arena_stats()['budget']['active_code_bytes']
+        budget = api.code_arena_stats()['budget']
+        live_bytes = budget['active_code_bytes'] + budget['active_deopt_bytes']
         assert live_bytes > 0
 
         # Opt into a tight budget whose high watermark is well below current live code, with 1 ms idle threshold.
@@ -587,16 +612,9 @@ def test_stage3_hard_cap_pauses_and_resumes_compilation() -> None:
     first_fn = ns['first_fn']
     late_fn = ns['late_fn']
 
-    # Flush any stale prior-engine (e.g. rote) Pass-0 entries from earlier tests in this worker before
+    # Flush any stale prior-engine (e.g. rote) or leftover live entries from earlier tests in this worker before
     # measuring `base_b`, so background sweeping during the test cannot unexpectedly drop `active` below `cap_b`.
-    with jit_session(
-        threshold=100,
-        engine='hir',
-        reclaim=CodeReclaimConfig(max_code_bytes=1, high_watermark_bytes=1, low_watermark_bytes=1, evict_idle_s=3600.0),
-    ):
-        _rt.sweep_code_cache(force=True)
-    gc.collect()
-    api.reclaim_code_memory(force_poll=True)
+    _flush_live_code()
     base_b = (
         api.code_arena_stats()['budget']['active_code_bytes'] +
         api.code_arena_stats()['budget']['active_deopt_bytes']

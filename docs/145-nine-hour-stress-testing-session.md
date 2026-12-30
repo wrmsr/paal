@@ -160,7 +160,7 @@ Ratios `< 1.00x` mean faster than CPython 3.15.3t `ceval`:
 #### Test-Harness Fixes in Session
 
 - **`paal/hir/tests/test_refcounts.py` (`_count_leaked`):** Under `--hir-refs 8` in long xdist worker sessions, `_count_leaked` and `_compiles` themselves could hit threshold and trigger background compilation mid-measurement. Disabled JIT on harness helpers and around `gc.get_objects()` / `wait_jit_idle()`. Re-verified `test_refcounts.py --hir-refs 8`: **17/17 passed**.
-- **`paal/tests/test_code_reclaim.py` (`test_stage3_hard_cap_pauses_and_resumes_compilation`):** Flushed Pass-0 prior-engine (e.g., `rote`) entries before sampling `base_b` so cross-test engine switching in the same xdist worker doesn't skew the baseline.
+- **`paal/tests/test_code_reclaim.py` (`test_stage3_opt_in_eviction_clock_second_chance_and_recompile` and `test_stage3_hard_cap_pauses_and_resumes_compilation`):** Added `_flush_live_code()` (two forced sweeps + `gc.collect()` + `reclaim_code_memory(force_poll=True)`) to flush both stale prior-engine Pass-0 entries and leftover live `hir` entries from earlier tests in the same xdist worker before sampling `live_bytes`/`base_b` (reproduced and fixed the Darwin failure where 301 prior-engine entries inflated `high_watermark_bytes = live_bytes // 4` above the remaining `active` bytes after Sweep #1 Pass 0 evicted them, causing Sweep #2 to bail out early with `ev2 == []`).
 
 ### Fuzzer Cruelty Expansions (All Darwin-Safe)
 
