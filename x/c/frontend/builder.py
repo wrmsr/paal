@@ -40,6 +40,8 @@ class FunctionIrBuilder:
             linkage: Linkage = Linkage.EXTERNAL,
             vararg: bool = False,
             is_inline: bool = False,
+            is_always_inline: bool = False,
+            is_noinline: bool = False,
             is_constructor: bool = False,
             constructor_priority: int | None = None,
             is_destructor: bool = False,
@@ -54,6 +56,8 @@ class FunctionIrBuilder:
         self._linkage = linkage
         self._vararg = vararg
         self._is_inline = is_inline
+        self._is_always_inline = is_always_inline
+        self._is_noinline = is_noinline
         self._is_constructor = is_constructor
         self._constructor_priority = constructor_priority
         self._is_destructor = is_destructor
@@ -145,6 +149,8 @@ class FunctionIrBuilder:
             linkage=self._linkage,
             vararg=self._vararg,
             is_inline=self._is_inline,
+            is_always_inline=self._is_always_inline,
+            is_noinline=self._is_noinline,
             is_constructor=self._is_constructor,
             constructor_priority=self._constructor_priority,
             is_destructor=self._is_destructor,

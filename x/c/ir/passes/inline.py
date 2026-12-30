@@ -32,6 +32,7 @@ from ..ops import Jump
 from ..ops import Load
 from ..ops import Phi
 from ..ops import PtrAdd
+from ..ops import ReadTp
 from ..ops import Reg
 from ..ops import Return
 from ..ops import Store
@@ -85,13 +86,25 @@ def _agg_param_is_readonly(fn: IrFunction, param_name: str) -> bool:
     return True
 
 
-def _fn_is_inlineable(fn: IrFunction, *, max_insts: int, max_inline_insts: int) -> tuple[bool, int]:
-    if fn.vararg or not fn.blocks:
+def _fn_is_inlineable(
+        fn: IrFunction,
+        *,
+        max_insts: int,
+        max_inline_insts: int,
+        max_always_inline_insts: int,
+        max_spec_insts: int,
+) -> tuple[bool, int]:
+    if fn.vararg or fn.is_noinline or not fn.blocks:
         return False, 0
-    if fn.linkage is not Linkage.INTERNAL and not fn.is_inline:
+    if fn.linkage is not Linkage.INTERNAL and not fn.is_inline and not fn.is_always_inline:
         return False, 0
     n_insts = _fn_inst_count(fn)
-    limit = max_inline_insts if fn.is_inline else max_insts
+    if fn.is_always_inline:
+        limit = max_always_inline_insts
+    elif fn.is_inline:
+        limit = max(max_inline_insts, max_spec_insts)
+    else:
+        limit = max(max_insts, max_spec_insts)
     if n_insts > limit:
         return False, 0
     # Reject directly recursive callees and callees with dynamic stack allocations (VLA / alloca) or varargs.
@@ -178,6 +191,8 @@ def _rename_inst(
             rreg(inst.result), _rename_val(inst.addr, reg_map), _rename_val(inst.expected_ptr, reg_map),
             _rename_val(inst.desired, reg_map), inst.val_ty, inst.weak, inst.succ_order, inst.fail_order,
         )
+    if isinstance(inst, ReadTp):
+        return ReadTp(rreg(inst.result))
     return inst
 
 
@@ -261,17 +276,21 @@ class InlinePass(IrPass):
             self,
             *,
             max_callee_insts: int = 48,
-            max_inline_callee_insts: int = 96,
-            tiny_inline_insts: int = 32,
+            max_inline_callee_insts: int = 128,
+            max_always_inline_insts: int = 512,
+            max_spec_callee_insts: int = 256,
+            tiny_inline_insts: int = 36,
             max_sites_per_fn: int = 8192,
             max_medium_sites_per_fn: int = 512,
             max_non_inline_sites_per_fn: int = 64,
-            max_caller_insts: int = 250_000,
+            max_caller_insts: int = 280_000,
     ) -> None:
         super().__init__()
 
         self._max_callee_insts = max_callee_insts
         self._max_inline_callee_insts = max_inline_callee_insts
+        self._max_always_inline_insts = max_always_inline_insts
+        self._max_spec_callee_insts = max_spec_callee_insts
         self._tiny_inline_insts = tiny_inline_insts
         self._max_sites_per_fn = max_sites_per_fn
         self._max_medium_sites_per_fn = max_medium_sites_per_fn
@@ -282,32 +301,94 @@ class InlinePass(IrPass):
     def name(self) -> str:
         return 'inline'
 
+    def _make_candidate(self, f: IrFunction) -> _Candidate | None:
+        ok, n_insts = _fn_is_inlineable(
+            f,
+            max_insts=self._max_callee_insts,
+            max_inline_insts=self._max_inline_callee_insts,
+            max_always_inline_insts=self._max_always_inline_insts,
+            max_spec_insts=self._max_spec_callee_insts,
+        )
+        if not ok:
+            return None
+        ro = tuple(
+            _agg_param_is_readonly(f, p.name) if isinstance(p.ty, AggType) else True
+            for p in f.params
+        )
+        single_ret = len(f.blocks) == 1 and isinstance(f.blocks[0].term, Return)
+        return _Candidate(
+            fn=f,
+            n_insts=n_insts,
+            agg_param_readonly=ro,
+            single_return_block=single_ret,
+        )
+
     def run(self, mod: IrModule) -> IrModule:
+        if not mod.functions:
+            return mod
+        fn_by_name = {f.name: f for f in mod.functions}
+
+        # Compute bottom-up post-order over the intra-module call graph so leaf helpers (e.g. `_Py_ThreadId`,
+        # `_Py_atomic_*`) flatten into mid-level `static inline`s before those inline into top-level callers.
+        callees_of: dict[str, list[str]] = {}
+        for f in mod.functions:
+            seen_c: set[str] = set()
+            cs: list[str] = []
+            for blk in f.blocks:
+                for inst in blk.insts:
+                    if isinstance(inst, Call) and isinstance(inst.callee, SymAddr):
+                        cn = inst.callee.name
+                        if cn != f.name and cn in fn_by_name and cn not in seen_c:
+                            seen_c.add(cn)
+                            cs.append(cn)
+            callees_of[f.name] = cs
+
+        state: dict[str, int] = {}  # 0/absent=unvisited, 1=visiting, 2=done
+        order: list[str] = []
+        for f in mod.functions:
+            if state.get(f.name, 0) != 0:
+                continue
+            stk: list[tuple[str, int]] = [(f.name, 0)]
+            state[f.name] = 1
+            while stk:
+                cur, idx = stk[-1]
+                cs = callees_of[cur]
+                if idx < len(cs):
+                    stk[-1] = (cur, idx + 1)
+                    nxt = cs[idx]
+                    if state.get(nxt, 0) == 0:
+                        state[nxt] = 1
+                        stk.append((nxt, 0))
+                else:
+                    stk.pop()
+                    state[cur] = 2
+                    order.append(cur)
+
+        # Seed candidates from initial definitions (so mutual-recursion edges still see a candidate if eligible),
+        # then update each function's candidate entry immediately after its own callees have been inlined into it.
         candidates: dict[str, _Candidate] = {}
         for f in mod.functions:
-            ok, n_insts = _fn_is_inlineable(
-                f,
-                max_insts=self._max_callee_insts,
-                max_inline_insts=self._max_inline_callee_insts,
-            )
-            if not ok:
-                continue
-            ro = tuple(
-                _agg_param_is_readonly(f, p.name) if isinstance(p.ty, AggType) else True
-                for p in f.params
-            )
-            single_ret = len(f.blocks) == 1 and isinstance(f.blocks[0].term, Return)
-            candidates[f.name] = _Candidate(
-                fn=f,
-                n_insts=n_insts,
-                agg_param_readonly=ro,
-                single_return_block=single_ret,
-            )
+            c = self._make_candidate(f)
+            if c is not None:
+                candidates[f.name] = c
         if not candidates:
             return mod
+
+        processed: dict[str, IrFunction] = {}
+        for fname in order:
+            orig_f = fn_by_name[fname]
+            updated_f = self._inline_in_fn(orig_f, candidates)
+            processed[fname] = updated_f
+            if updated_f is not orig_f:
+                new_c = self._make_candidate(updated_f)
+                if new_c is not None:
+                    candidates[fname] = new_c
+                else:
+                    candidates.pop(fname, None)
+
         return dc.replace(
             mod,
-            functions=tuple(self._inline_in_fn(f, candidates) for f in mod.functions),
+            functions=tuple(processed[f.name] for f in mod.functions),
         )
 
     def _inline_in_fn(self, fn: IrFunction, candidates: ta.Mapping[str, _Candidate]) -> IrFunction:
@@ -389,11 +470,25 @@ class InlinePass(IrPass):
                             reg_map[dr.name] = Reg(prefix + dr.name, dr.ty)
 
                 is_agg_ret = isinstance(callee.ret_ty, AggType)
+                n_returns = sum(1 for cb in callee.blocks if isinstance(cb.term, Return))
+                # QBE's IL parser caps explicit `phi` arity at `NPRED` (63); spill multi-return scalar results through
+                # a hoisted `Alloca` when a large `always_inline` callee has many returns so QBE `ssa` promotes it.
+                use_scalar_ret_slot = (
+                    not is_agg_ret
+                    and isinstance(callee.ret_ty, ScalarType)
+                    and callee.ret_ty.kind is not ScalarKind.VOID
+                    and inst.result is not None
+                    and n_returns > 32
+                )
                 ret_slot: Reg | None = None
                 if is_agg_ret and inst.result is not None:
                     agg_ret = check.isinstance(callee.ret_ty, AggType)
                     ret_slot = Reg(f'{prefix}ret_agg', IR_PTR)
                     hoisted_allocas.append(Alloca(ret_slot, agg_ret.size, agg_ret.align))
+                elif use_scalar_ret_slot:
+                    sc_ret = check.isinstance(callee.ret_ty, ScalarType)
+                    ret_slot = Reg(f'{prefix}ret_sc', IR_PTR)
+                    hoisted_allocas.append(Alloca(ret_slot, max(4, sc_ret.byte_size), max(4, sc_ret.byte_size)))
 
                 if cand.single_return_block:
                     # Fast path: splice single-block callee inline with zero CFG splitting or Phi updates.
@@ -443,6 +538,13 @@ class InlinePass(IrPass):
                             new_insts.append(Blit(dst=ret_slot, src=rv, size=agg_ret.size))
                             ret_entries.append((new_lbl, ret_slot))
                         new_term: IrTerm = Jump(cont_lbl)
+                    elif use_scalar_ret_slot and isinstance(cb.term, Return):
+                        if ret_slot is not None and cb.term.value is not None:
+                            sc_ret = check.isinstance(callee.ret_ty, ScalarType)
+                            rv = _rename_val(cb.term.value, reg_map)
+                            new_insts.append(Store(ret_slot, rv, sc_ret))
+                            ret_entries.append((new_lbl, ret_slot))
+                        new_term = Jump(cont_lbl)
                     else:
                         new_term = _rename_term(cb.term, reg_map, lbl_map, cont_lbl, ret_entries, new_lbl)
                     cloned_block_indices.add(len(out_blocks))
@@ -453,6 +555,9 @@ class InlinePass(IrPass):
                 if inst.result is not None:
                     if is_agg_ret and ret_slot is not None:
                         cur_insts.append(Copy(inst.result, ret_slot))
+                    elif use_scalar_ret_slot and ret_slot is not None:
+                        sc_ret = check.isinstance(callee.ret_ty, ScalarType)
+                        cur_insts.append(Load(inst.result, ret_slot, sc_ret))
                     elif len(ret_entries) == 1:
                         cur_insts.append(Copy(inst.result, ret_entries[0][1]))
                     elif ret_entries:
@@ -518,10 +623,17 @@ class InlinePass(IrPass):
             return False
         if caller_insts + cand.n_insts > self._max_caller_insts:
             return False
+        if callee.is_always_inline:
+            return cand.n_insts <= self._max_always_inline_insts
+        has_sym_arg = any(isinstance(a.value, SymAddr) for a in inst.args)
         if not callee.is_inline:
-            if non_inline_sites >= self._max_non_inline_sites_per_fn:
+            lim = self._max_spec_callee_insts if has_sym_arg else self._max_callee_insts
+            if cand.n_insts > lim or non_inline_sites >= self._max_non_inline_sites_per_fn:
                 return False
-        elif cand.n_insts > self._tiny_inline_insts:
-            if medium_sites >= self._max_medium_sites_per_fn:
+        else:
+            lim = self._max_spec_callee_insts if has_sym_arg else self._max_inline_callee_insts
+            if cand.n_insts > lim:
+                return False
+            if cand.n_insts > self._tiny_inline_insts and medium_sites >= self._max_medium_sites_per_fn:
                 return False
         return True

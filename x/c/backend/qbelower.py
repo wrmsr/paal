@@ -49,6 +49,7 @@ from ..ir import Load
 from ..ir import MemoryOrder
 from ..ir import Phi
 from ..ir import PtrAdd
+from ..ir import ReadTp
 from ..ir import Reg
 from ..ir import Return
 from ..ir import ScalarKind
@@ -571,6 +572,10 @@ class IrToQbeLowerer:
                 out.append(il.Ins(O.fence, ()))
             return
 
+        if isinstance(inst, ReadTp):
+            out.append(il.Ins(O.readtp, (), il.Def(inst.result.name, il.Cls.L)))
+            return
+
         if isinstance(inst, DbgLoc):
             out.append(il.DbgLoc(inst.line, inst.col))
             return
@@ -610,6 +615,13 @@ class IrToQbeLowerer:
 
     def _lower_atomic_load(self, inst: AtomicLoad, out: list[il.Record]) -> None:
         ty = inst.load_ty
+        if self._arch is Arch.ARM64 and inst.order is MemoryOrder.RELAXED:
+            out.append(il.Ins(
+                _qbe_load_op(ty),
+                (self._val_operand(inst.addr),),
+                il.Def(inst.result.name, _qbe_base_cls(ty)),
+            ))
+            return
         _, icls, ldar_op, _, _, _, _, _, _ = self._atomic_width_info(ty)
         addr = self._val_operand(inst.addr)
         if ty.is_float:
@@ -627,6 +639,12 @@ class IrToQbeLowerer:
 
     def _lower_atomic_store(self, inst: AtomicStore, out: list[il.Record]) -> None:
         ty = inst.store_ty
+        if self._arch is Arch.ARM64 and inst.order is MemoryOrder.RELAXED:
+            out.append(il.Ins(
+                _qbe_store_op(ty),
+                (self._val_operand(inst.value), self._val_operand(inst.addr)),
+            ))
+            return
         _, icls, _, stlr_op, _, _, _, _, _ = self._atomic_width_info(ty)
         val = self._val_operand(inst.value)
         if ty.is_float:

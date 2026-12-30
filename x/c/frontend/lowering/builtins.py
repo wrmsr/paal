@@ -30,6 +30,7 @@ from ...ir import IrValue
 from ...ir import Jump
 from ...ir import Load
 from ...ir import MemoryOrder
+from ...ir import ReadTp
 from ...ir import Store
 from ...ir import SymAddr
 from ...ir import Unreachable
@@ -164,7 +165,7 @@ class BuiltinLowerer:
             return self._s.convert(self._lower_expr(args[0]), C_VOID_PTR)
         if name == '__builtin_thread_pointer':
             reg = fb.fresh_reg(IR_PTR, prefix='tp_')
-            fb.emit(Call(reg, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))
+            fb.emit(ReadTp(reg))
             return TypedVal(reg, C_VOID_PTR)
         if name == '__builtin_frame_address':
             slot = fb.alloca(8, 8, prefix='fp_')

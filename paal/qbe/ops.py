@@ -193,6 +193,7 @@ class O(enum.IntEnum):
     casb = enum.auto()
     sqrtd = enum.auto()
     retaddr = enum.auto()
+    readtp = enum.auto()
     ldarb = enum.auto()
     ldarh = enum.auto()
     ldarw = enum.auto()
@@ -478,6 +479,7 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('casb', 'meeeweee', '0000000001', (0, 0, 0), 0),
     ('sqrtd', 'eeedxxxx', '0000000000', (0, 0, 1), 0),
     ('retaddr', 'exeeexee', '0000000001', (0, 0, 1), 0),
+    ('readtp', 'exeeexee', '0000000000', (0, 0, 1), 0),
     ('ldarb', 'meeexeee', '0000000001', (0, 0, 1), 0),
     ('ldarh', 'meeexeee', '0000000001', (0, 0, 1), 0),
     ('ldarw', 'meeexeee', '0000000001', (0, 0, 1), 0),

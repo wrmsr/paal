@@ -119,3 +119,59 @@ def test_dense_switch_lowers_to_qbe_jmptab():
     jmptabs = [r for r in qbe_recs if isinstance(r, il.JmpTab)]
     assert len(jmptabs) == 1
     assert len(jmptabs[0].targets) == 8
+
+
+def test_bottom_up_inlining_always_inline_fnptr_specialization_and_readtp():
+    """
+    Verify:
+    1. 4-level `static inline` chain with `__builtin_thread_pointer()` flattens bottom-up with 0 calls and `ReadTp`.
+    2. `__attribute__((always_inline))` helper passing a constant function pointer specializes and inlines the callback.
+    3. `__attribute__((noinline))` prevents inlining even for tiny static functions.
+    """
+
+    src = """
+    #include <stdint.h>
+
+    static inline uintptr_t lvl0_tp(void) {
+        return (uintptr_t)__builtin_thread_pointer();
+    }
+    static inline uintptr_t lvl1_tid(void) { return lvl0_tp() ^ 7ULL; }
+    static inline int lvl2_owned(uintptr_t x) { return x == lvl1_tid(); }
+    static inline int lvl3_check(uintptr_t x) { return lvl2_owned(x) ? 1 : 2; }
+
+    static int cmp_eq(int a, int b) { return a == b; }
+
+    static inline __attribute__((always_inline)) int lookup_with(
+        const int *arr, int n, int key, int (*cmp)(int, int)
+    ) {
+        for (int i = 0; i < n; i++) {
+            if (cmp(arr[i], key)) return i;
+        }
+        return -1;
+    }
+
+    static __attribute__((noinline)) int keep_out_of_line(int x) { return x + 1; }
+
+    int entry_fn(const int *arr, int n, int key, uintptr_t tag) {
+        int a = lvl3_check(tag);
+        int b = lookup_with(arr, n, key, cmp_eq);
+        int c = keep_out_of_line(a + b);
+        return c;
+    }
+    """
+    drv = CompilerDriver()
+    cfg = CompileConfig(target=target_linux_amd64(), optimize=OptimizeConfig(level=1))
+    ir_mod = drv.compile_to_ir(SourceInput('spec_inline.c', src), config=cfg)
+
+    fn = next(f for f in ir_mod.functions if f.name == 'entry_fn')
+    callees = [
+        inst.callee.name if hasattr(inst.callee, 'name') else '<indirect>'
+        for blk in fn.blocks
+        for inst in blk.insts
+        if isinstance(inst, Call)
+    ]
+    # Only `keep_out_of_line` (marked `noinline`) remains as a Call!
+    assert callees == ['keep_out_of_line']
+
+    qbe_recs = IrToQbeLowerer().lower(ir_mod)
+    assert any(isinstance(r, il.Ins) and r.op == il.MNEMONICS['readtp'] for r in qbe_recs)

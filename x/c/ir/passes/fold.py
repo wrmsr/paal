@@ -1,4 +1,5 @@
-"""Constant folding, algebraic simplification, and constant branch/switch resolution pass."""
+"""Constant folding, algebraic simplification, single-store alloca forwarding, and constant branch/switch resolution."""
+import collections
 import math
 import struct
 import typing as ta
@@ -8,6 +9,7 @@ from paal.utils import dataclasses as dc
 from ..module import IrBlock
 from ..module import IrFunction
 from ..module import IrModule
+from ..ops import Alloca
 from ..ops import AtomicCas
 from ..ops import AtomicLoad
 from ..ops import AtomicRmw
@@ -233,8 +235,13 @@ def _fold_cast(src: IrValue, dst_ty: ScalarType, to_bool: bool) -> IrValue | Non
 
 
 def _sub(v: IrValue, repl: ta.Mapping[str, IrValue]) -> IrValue:
-    if isinstance(v, Reg):
-        return repl.get(v.name, v)
+    steps = 0
+    while isinstance(v, Reg) and v.name in repl and steps < 64:
+        nxt = repl[v.name]
+        if nxt == v:
+            break
+        v = nxt
+        steps += 1
     return v
 
 
@@ -310,8 +317,141 @@ def _rewrite_term(term: IrTerm, repl: ta.Mapping[str, IrValue]) -> IrTerm:
     return term
 
 
+def _find_single_store_allocas(fn: IrFunction) -> dict[str, IrValue]:
+    """
+    Identify non-escaping scalar `Alloca` slots written exactly once (non-volatile `Store`) at a point that strictly
+    dominates every `Load` of the slot with matching type. Returns `{slot_name: stored_value}`.
+
+    Forwarding these slots in C-IR exposes constant arguments and function-pointer parameters passed to inlined
+    helpers (e.g., `do_lookup(..., compare_unicode_unicode)` or `mi_heap_malloc_small_zero(..., false)`) to constant
+    folding, branch pruning, and subsequent inlining rounds.
+    """
+
+    blocks = fn.blocks
+    nblk = len(blocks)
+    if nblk == 0:
+        return {}
+
+    allocas: set[str] = set()
+    for blk in blocks:
+        for inst in blk.insts:
+            if isinstance(inst, Alloca):
+                allocas.add(inst.result.name)
+    if not allocas:
+        return {}
+
+    disqualified: set[str] = set()
+    stores: dict[str, list[tuple[int, int, IrValue, ScalarType]]] = {}
+    loads: dict[str, list[tuple[int, int, ScalarType]]] = {}
+
+    for bi, blk in enumerate(blocks):
+        for ii, inst in enumerate(blk.insts):
+            if isinstance(inst, Alloca):
+                continue
+            if isinstance(inst, Store):
+                if isinstance(inst.value, Reg) and inst.value.name in allocas:
+                    disqualified.add(inst.value.name)
+                if isinstance(inst.addr, Reg) and inst.addr.name in allocas:
+                    if inst.volatile:
+                        disqualified.add(inst.addr.name)
+                    else:
+                        stores.setdefault(inst.addr.name, []).append((bi, ii, inst.value, inst.store_ty))
+                continue
+            if isinstance(inst, Load):
+                if isinstance(inst.addr, Reg) and inst.addr.name in allocas:
+                    if inst.volatile:
+                        disqualified.add(inst.addr.name)
+                    else:
+                        loads.setdefault(inst.addr.name, []).append((bi, ii, inst.load_ty))
+                continue
+            for op in inst.operands():
+                if isinstance(op, Reg) and op.name in allocas:
+                    disqualified.add(op.name)
+        for op in blk.term.operands():
+            if isinstance(op, Reg) and op.name in allocas:
+                disqualified.add(op.name)
+
+    # Filter to slots with exactly one store and at least one type-matching load.
+    raw_cands: list[tuple[str, int, int, IrValue, list[tuple[int, int, ScalarType]]]] = []
+    for name in allocas:
+        if name in disqualified:
+            continue
+        st_list = stores.get(name)
+        if st_list is None or len(st_list) != 1:
+            continue
+        ld_list = loads.get(name)
+        if not ld_list:
+            continue
+        sbi, sii, sval, sty = st_list[0]
+        if any(lty != sty for _, _, lty in ld_list):
+            continue
+        raw_cands.append((name, sbi, sii, sval, ld_list))
+
+    if not raw_cands:
+        return {}
+
+    # Check dominance lazily only when a candidate store is outside block 0 and has cross-block loads.
+    succs: list[tuple[int, ...]] | None = None
+    reachable_from_0: set[int] | None = None
+    reach_without_cache: dict[int, set[int]] = {}
+
+    def _ensure_cfg() -> tuple[list[tuple[int, ...]], set[int]]:
+        nonlocal succs, reachable_from_0
+        if succs is not None and reachable_from_0 is not None:
+            return succs, reachable_from_0
+        lbl_to_idx = {b.label: i for i, b in enumerate(blocks)}
+        succs = [
+            tuple(lbl_to_idx[s] for s in b.term.successors() if s in lbl_to_idx)
+            for b in blocks
+        ]
+        vis: set[int] = {0}
+        q: collections.deque[int] = collections.deque([0])
+        while q:
+            u = q.popleft()
+            for v in succs[u]:
+                if v not in vis:
+                    vis.add(v)
+                    q.append(v)
+        reachable_from_0 = vis
+        return succs, reachable_from_0
+
+    def _dominates(sbi: int, lbi: int) -> bool:
+        if sbi == 0:
+            return True
+        g_succs, r0 = _ensure_cfg()
+        if sbi not in r0 or lbi not in r0:
+            return False
+        rw = reach_without_cache.get(sbi)
+        if rw is None:
+            rw = {0}
+            q: collections.deque[int] = collections.deque([0])
+            while q:
+                u = q.popleft()
+                for v in g_succs[u]:
+                    if v != sbi and v not in rw:
+                        rw.add(v)
+                        q.append(v)
+            reach_without_cache[sbi] = rw
+        return lbi not in rw
+
+    promoted: dict[str, IrValue] = {}
+    for name, sbi, sii, sval, ld_list in raw_cands:
+        ok = True
+        for lbi, lii, _ in ld_list:
+            if lbi == sbi:
+                if lii <= sii:
+                    ok = False
+                    break
+            elif not _dominates(sbi, lbi):
+                ok = False
+                break
+        if ok:
+            promoted[name] = sval
+    return promoted
+
+
 class ConstantFoldingPass(IrPass):
-    """Folds constants, propagates trivial copies, and resolves constant branches/switches."""
+    """Folds constants, forwards single-store allocas, propagates trivial copies, and resolves constant branches."""
 
     @property
     def name(self) -> str:
@@ -324,11 +464,29 @@ class ConstantFoldingPass(IrPass):
         )
 
     def _run_fn(self, fn: IrFunction) -> IrFunction:
+        promoted_slots = _find_single_store_allocas(fn)
         repl: dict[str, IrValue] = {}
         new_blocks: list[IrBlock] = []
         for blk in fn.blocks:
             out_insts: list[IrInst] = []
             for raw_inst in blk.insts:
+                if promoted_slots:
+                    if isinstance(raw_inst, Alloca) and raw_inst.result.name in promoted_slots:
+                        continue
+                    if (
+                        isinstance(raw_inst, Store)
+                        and isinstance(raw_inst.addr, Reg)
+                        and raw_inst.addr.name in promoted_slots
+                    ):
+                        continue
+                    if (
+                        isinstance(raw_inst, Load)
+                        and isinstance(raw_inst.addr, Reg)
+                        and raw_inst.addr.name in promoted_slots
+                    ):
+                        repl[raw_inst.result.name] = _sub(promoted_slots[raw_inst.addr.name], repl)
+                        continue
+
                 inst = _rewrite_inst(raw_inst, repl)
                 folded: IrValue | None = None
                 if isinstance(inst, Copy):
@@ -356,7 +514,7 @@ class ConstantFoldingPass(IrPass):
 
             new_blocks.append(IrBlock(blk.label, tuple(out_insts), _rewrite_term(blk.term, repl)))
 
-        # Second rewrite pass in case backward-edge phi operands refer to folded registers.
+        # Second rewrite pass resolves cross-block / backward-edge references to folded or promoted registers.
         if repl:
             final_blocks: list[IrBlock] = []
             for blk in new_blocks:
@@ -366,4 +524,6 @@ class ConstantFoldingPass(IrPass):
                     _rewrite_term(blk.term, repl),
                 ))
             return dc.replace(fn, blocks=tuple(final_blocks))
+        if promoted_slots:
+            return dc.replace(fn, blocks=tuple(new_blocks))
         return dc.replace(fn, blocks=tuple(new_blocks))

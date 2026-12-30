@@ -360,6 +360,8 @@ class DeclLowerer:
         is_static = 'static' in storage
         is_inline = 'inline' in specs.func_specs
         all_attrs = (*specs.attrs, *node.attrs, *_collect_declarator_attrs(node.declarator))
+        is_always_inline = any(a.name in ('always_inline', '__always_inline__') for a in all_attrs)
+        is_noinline = any(a.name in ('noinline', '__noinline__') for a in all_attrs)
         is_weak = any(a.name == 'weak' for a in all_attrs)
         is_ctor, ctor_prio, is_dtor, dtor_prio = self._extract_ctor_dtor(all_attrs)
         section = _attr_str_arg(all_attrs, 'section')
@@ -440,6 +442,8 @@ class DeclLowerer:
             linkage=linkage,
             vararg=ftype.vararg,
             is_inline=is_inline,
+            is_always_inline=is_always_inline,
+            is_noinline=is_noinline,
             is_constructor=is_ctor,
             constructor_priority=ctor_prio,
             is_destructor=is_dtor,

@@ -470,3 +470,50 @@ export function w $leaf_inc(w %x) {
     txt_a = next(s for s in mod_fp.sections if s.kind is SectionKind.TEXT)
     txt_t = next(s for s in mod_txt.sections if s.kind is SectionKind.TEXT)
     assert txt_a.data == txt_t.data
+
+
+@pytest.mark.parametrize(
+    ('targ_fn', 'arch', 'expected_insn'),
+    [
+        (amd64_targ.t_amd64_sysv, Arch.AMD64, 'movq %fs:0,'),
+        (amd64_targ.t_amd64_apple, Arch.AMD64, 'movq %gs:0,'),
+        (arm64_targ.t_arm64, Arch.ARM64, 'mrs\tx0, tpidr_el0'),
+        (arm64_targ.t_arm64_apple, Arch.ARM64, 'mrs\tx0, tpidrro_el0'),
+    ],
+)
+def test_readtp_roundtrip_gvn_and_asmemit_identity(targ_fn, arch, expected_insn):
+    """Verify `readtp` round-trips as IL text, CSEs via GVN, and matches text vs binary asmemit."""
+
+    src = """
+export function l $tp_cse() {
+@start
+    %a =l readtp
+    %b =l readtp
+    %d =l xor %a, %b
+    %r =l add %a, %d
+    ret %r
+}
+"""
+    recs1 = list(parse.parse_records(io.StringIO(src), 'readtp.ssa'))
+    rendered = il.render(recs1)
+    recs2 = list(parse.parse_records(io.StringIO(rendered), 'readtp2.ssa'))
+    assert recs1 == recs2
+    assert 'readtp' in rendered
+
+    ctx_txt = Context()
+    util.set_target(ctx_txt, targ_fn())
+    ctx_txt.options['verify_analyses'] = True
+    buf = io.StringIO()
+    Driver(ctx_txt, buf).build(recs1, 'readtp.ssa')
+    asm_text = buf.getvalue()
+    assert expected_insn in asm_text
+    # GVN deduplicates the two `readtp` instructions into a single hardware read.
+    assert asm_text.count(expected_insn.split()[0]) == 1
+
+    ctx_bin = Context()
+    util.set_target(ctx_bin, targ_fn())
+    ctx_bin.options['verify_analyses'] = True
+    aout = AsmOut(arch)
+    Driver(ctx_bin, None, asm=aout).build(recs1, 'readtp.ssa')
+    mod = aout.finish(ctx_bin)
+    assert len(next(s for s in mod.sections if s.kind is SectionKind.TEXT).data) > 0

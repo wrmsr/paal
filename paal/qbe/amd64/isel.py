@@ -291,6 +291,7 @@ def _selkind(op: int) -> int:
             O.exts,
             O.sqrtd,
             O.retaddr,
+            O.readtp,
             O.fence,
             O.truncd,
             O.cast,

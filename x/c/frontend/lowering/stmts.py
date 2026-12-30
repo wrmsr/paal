@@ -14,7 +14,6 @@ from ...ir import BinOp
 from ...ir import BinOpKind
 from ...ir import Blit
 from ...ir import Branch
-from ...ir import Call
 from ...ir import DbgLoc
 from ...ir import IntConst
 from ...ir import IrValue
@@ -22,10 +21,10 @@ from ...ir import Jump
 from ...ir import Load
 from ...ir import MemoryOrder
 from ...ir import PtrAdd
+from ...ir import ReadTp
 from ...ir import Return
 from ...ir import Store
 from ...ir import Switch
-from ...ir import SymAddr
 from ...parsing import AsmStmt
 from ...parsing import BreakStmt
 from ...parsing import CaseStmt
@@ -226,7 +225,7 @@ class StmtLowerer:
         ):
             fb = self._s.cur_fb()
             reg = fb.fresh_reg(IR_PTR, prefix='tp_')
-            fb.emit(Call(reg, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))
+            fb.emit(ReadTp(reg))
             out_val: IrValue = reg
             if 'bic' in lower_tmpl and '#7' in lower_tmpl:
                 masked = fb.fresh_reg(IR_PTR, prefix='tp_m_')
@@ -245,7 +244,7 @@ class StmtLowerer:
             fb = self._s.cur_fb()
             ofs_lv = self._lower_lvalue(stmt.inputs[0].expr)
             tp = fb.fresh_reg(IR_PTR, prefix='tp_')
-            fb.emit(Call(tp, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))
+            fb.emit(ReadTp(tp))
             slot_ptr = fb.fresh_reg(IR_PTR, prefix='tls_slot_')
             fb.emit(PtrAdd(slot_ptr, tp, ofs_lv.addr))
             val = fb.fresh_reg(IR_PTR, prefix='tls_val_')
@@ -263,7 +262,7 @@ class StmtLowerer:
             ofs_lv = self._lower_lvalue(stmt.outputs[0].expr)
             val_tv = self._s.convert(self._lower_expr(stmt.inputs[0].expr), C_VOID_PTR)
             tp = fb.fresh_reg(IR_PTR, prefix='tp_')
-            fb.emit(Call(tp, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))
+            fb.emit(ReadTp(tp))
             slot_ptr = fb.fresh_reg(IR_PTR, prefix='tls_slot_')
             fb.emit(PtrAdd(slot_ptr, tp, ofs_lv.addr))
             fb.emit(Store(slot_ptr, val_tv.val, IR_PTR))

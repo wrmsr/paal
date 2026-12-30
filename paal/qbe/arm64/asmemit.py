@@ -479,6 +479,12 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             emit('ldr', _reg(ref_val(i.to), KL), Arm64MemOffset(_X29, 8))
             return
 
+        if i.op == O.readtp:
+            check(is_reg(i.to))
+            sysreg = Arm64SysReg.TPIDRRO_EL0 if self._ctx.T.apple else Arm64SysReg.TPIDR_EL0
+            emit('mrs', _reg(ref_val(i.to), KL), sysreg)
+            return
+
         if i.op in (O.casb, O.xcasb):
             check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0))
             addr_m = Arm64MemOffset(_reg(ref_val(i.arg0), KL), 0)

@@ -41,6 +41,7 @@ from .ops import Load
 from .ops import MemoryOrder
 from .ops import Phi
 from .ops import PtrAdd
+from .ops import ReadTp
 from .ops import Reg
 from .ops import Return
 from .ops import Store

@@ -34,6 +34,7 @@ from .ops import Jump
 from .ops import Load
 from .ops import Phi
 from .ops import PtrAdd
+from .ops import ReadTp
 from .ops import Reg
 from .ops import Return
 from .ops import Store
@@ -115,6 +116,8 @@ def format_inst(inst: IrInst) -> str:
         return f'%{inst.result.name} = atomic.cas.{inst.val_ty.format()} {args_s}'
     if isinstance(inst, AtomicFence):
         return f'atomic.fence {inst.order.name.lower()}'
+    if isinstance(inst, ReadTp):
+        return f'%{inst.result.name} = readtp'
     if isinstance(inst, DbgLoc):
         return f'dbgloc {inst.line}, {inst.col}'
     return repr(inst)

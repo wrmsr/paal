@@ -760,6 +760,12 @@ class _Arm64Emitfn:
             e.f.write(f'\tldr\t{_rname(ref_val(i.to), KL)}, [x29, #8]\n')
             return
 
+        if i.op == O.readtp:
+            check(is_reg(i.to))
+            sysreg = 'tpidrro_el0' if self._ctx.T.apple else 'tpidr_el0'
+            e.f.write(f'\tmrs\t{_rname(ref_val(i.to), KL)}, {sysreg}\n')
+            return
+
         if i.op in (O.casb, O.xcasb):
             check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0))
             addr = _rname(ref_val(i.arg0), KL)

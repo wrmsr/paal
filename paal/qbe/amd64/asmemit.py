@@ -483,6 +483,11 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         check(e.fp == RBP and is_reg(i.to))
         self._emit('movq', Amd64Memory(_reg(RBP, _SLONG), None, 1, 8), _reg(ref_val(i.to), _SLONG))
 
+    def _emit_readtp(self, i: Ins, e: _E) -> None:
+        check(is_reg(i.to))
+        seg = Amd64Segment.GS if self._ctx.T.apple else Amd64Segment.FS
+        self._emit('movq', Amd64Memory(None, None, 1, 0, seg), _reg(ref_val(i.to), _SLONG))
+
     def _ref_key(self, r: Ref, e: _E) -> ta.Hashable:
         """
         The part of an Ins's memo key (asmemit.py) for a ref that is not a temporary: what emitting the Ins reads

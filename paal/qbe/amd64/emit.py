@@ -551,6 +551,11 @@ class _Amd64Emitfn:
         check(e.fp == RBP and is_reg(i.to))
         e.f.write(f'\tmovq 8(%rbp), %{_RNAME[ref_val(i.to)][_SLONG]}\n')
 
+    def _emit_readtp(self, i: Ins, e: _E) -> None:
+        check(is_reg(i.to))
+        seg = 'gs' if self._ctx.T.apple else 'fs'
+        e.f.write(f'\tmovq %{seg}:0, %{_RNAME[ref_val(i.to)][_SLONG]}\n')
+
     def _save_rhs(self, i: Ins, e: _E) -> Ins:
         # A two-address sub or div would overwrite its right operand. Preserve the
         # allocated instruction and rewrite only the one that needs a scratch.
@@ -701,6 +706,10 @@ class _Amd64Emitfn:
 
         if i.op == O.retaddr:
             self._emit_retaddr(i, e)
+            return
+
+        if i.op == O.readtp:
+            self._emit_readtp(i, e)
             return
 
         if i.op == O.jtaddr:

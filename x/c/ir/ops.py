@@ -427,6 +427,20 @@ class AtomicFence(IrInst):
 
 
 @dc.dataclass(frozen=True, slots=True)
+class ReadTp(IrInst):
+    """Read the platform TLS thread pointer (`%fs:0` / `%gs:0` / `tpidr_el0` / `tpidrro_el0`)."""
+
+    result: Reg
+
+    @property
+    def is_pure(self) -> bool:
+        return True
+
+    def def_reg(self) -> Reg | None:
+        return self.result
+
+
+@dc.dataclass(frozen=True, slots=True)
 class DbgLoc(IrInst):
     """Source line/column debug location marker lowered to QBE `dbgloc` -> DWARF `.debug_line`."""
 
