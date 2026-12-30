@@ -165,66 +165,79 @@ def extern_fn(
 
 def addr_of(x: T) -> ta.Any:  # pragma: no cover
     """Take the address (`&x`) of a local, global, struct field, or array element."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def deref(p: ta.Any) -> ta.Any:  # pragma: no cover
     """Dereference a pointer (`*p`)."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def cast(ty: ta.Any, val: ta.Any) -> ta.Any:  # pragma: no cover
     """Explicit typed conversion / bitcast between compatible low-level types."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def sizeof(ty: ta.Any) -> int:  # pragma: no cover
     """Target ABI `sizeof(ty)` in bytes (compile-time constant)."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def alignof(ty: ta.Any) -> int:  # pragma: no cover
     """Target ABI `alignof(ty)` in bytes (compile-time constant)."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def offsetof(struct_ty: ta.Any, field_name: str) -> int:  # pragma: no cover
     """Target ABI `offsetof(struct_ty, field_name)` in bytes (compile-time constant)."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def cstr(text: str) -> ta.Any:  # pragma: no cover
     """Intern a NUL-terminated UTF-8 C string literal in `.rodata`, returning `ConstPtr[c_char]`."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def stack_alloc(size: int, align: int = 16) -> ta.Any:  # pragma: no cover
     """Allocate `size` bytes on the function stack (`alloca`), returning `Ptr[void]`."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def atomic_load(ptr: ta.Any, order: MemoryOrder = seq_cst) -> ta.Any:  # pragma: no cover
     """C11 atomic load (`ldar*`) with explicit memory ordering."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def atomic_store(ptr: ta.Any, value: ta.Any, order: MemoryOrder = seq_cst) -> None:  # pragma: no cover
     """C11 atomic store (`stlr*`) with explicit memory ordering."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def atomic_fetch_add(ptr: ta.Any, delta: ta.Any, order: MemoryOrder = seq_cst) -> ta.Any:  # pragma: no cover
     """C11 atomic fetch-and-add (`xadd*`), returning previous value."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def atomic_fetch_sub(ptr: ta.Any, delta: ta.Any, order: MemoryOrder = seq_cst) -> ta.Any:  # pragma: no cover
     """C11 atomic fetch-and-subtract, returning previous value."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def atomic_exchange(ptr: ta.Any, value: ta.Any, order: MemoryOrder = seq_cst) -> ta.Any:  # pragma: no cover
     """C11 atomic exchange (`xchg*`), returning previous value."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
@@ -236,24 +249,29 @@ def atomic_cas(
         fail: MemoryOrder = seq_cst,
 ) -> bool:  # pragma: no cover
     """C11 atomic compare-exchange-strong, updating `*expected_ptr` on failure."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def atomic_fence(order: MemoryOrder = seq_cst) -> None:  # pragma: no cover
     """C11 memory fence."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def likely(cond: ta.Any) -> bool:  # pragma: no cover
     """Branch prediction hint (marks else arm cold in JIT MIR)."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def unlikely(cond: ta.Any) -> bool:  # pragma: no cover
     """Branch prediction hint (marks then arm cold in JIT MIR)."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def zero_init(ty: type[T]) -> T:  # pragma: no cover
     """Zero-initialize a stack value of type `ty` (100% mypy-friendly struct zero constructor)."""
+
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')

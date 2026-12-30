@@ -162,6 +162,7 @@ if ta.TYPE_CHECKING:
         def __call__(self, *args: ta.Any) -> ta.Any: ...
 
     SCALAR_TYPES: ta.Mapping[str, LlScalarType]
+
 else:
     i8 = LlScalarType('i8', C_SCHAR)
     u8 = LlScalarType('u8', C_UCHAR)
@@ -294,6 +295,7 @@ def struct(
                 methods[attr_name] = attr_val
             elif attr_name in ('__enter__', '__exit__', '__init__', '__del__') and callable(attr_val):
                 methods[attr_name] = attr_val
+
         spec = StructSpec(
             name=target_cls.__name__,
             cls=target_cls,
@@ -304,6 +306,7 @@ def struct(
             is_union=union,
             methods=methods,
         )
+
         setattr(target_cls, _STRUCT_ATTR, spec)
         return target_cls
 
@@ -364,38 +367,52 @@ class LlTypeBridge:
     def to_ctype(self, desc: ta.Any, ns: ta.Mapping[str, ta.Any]) -> CType:
         if desc is None:
             return C_VOID
+
         if isinstance(desc, CType):
             return desc
+
         if isinstance(desc, LlScalarType):
             return desc.ctype
+
         if isinstance(desc, LlPtrType):
             pt = self.to_ctype(desc.elem, ns)
             return PtrType(pt, is_const=desc.is_const)
+
         if isinstance(desc, LlArrayType):
             et = self.to_ctype(desc.elem, ns)
             return ArrayType(et, desc.length)
+
         if isinstance(desc, LlAtomicType):
             et = self.to_ctype(desc.elem, ns)
             return make_atomic(et)
+
         if isinstance(desc, LlFnPtrType):
             params = tuple(FuncParamType(None, self.to_ctype(p, ns)) for p in desc.params)
             ret = self.to_ctype(desc.ret, ns)
             return PtrType(FuncType(ret=ret, params=params, vararg=desc.vararg))
+
         if isinstance(desc, StructSpec):
             return self.resolve_struct(desc, ns)
+
         if (sp := get_struct_spec(desc)) is not None:
             return self.resolve_struct(sp, ns)
+
         if isinstance(desc, str):
             if desc in SCALAR_TYPES:
                 return SCALAR_TYPES[desc].ctype
+
             if desc in self._c_record_aliases:
                 return self._c_record_aliases[desc]
+
             if desc in ns:
                 return self.to_ctype(ns[desc], ns)
+
             # Support stringified annotations (PEP 563 / `from __future__ import annotations`).
             try:
                 val = eval(desc, {}, dict(ns))  # noqa: S307
             except Exception as exc:
                 raise TypeAnnotationError(f'cannot resolve type annotation {desc!r}: {exc}') from exc
+
             return self.to_ctype(val, ns)
+
         raise TypeAnnotationError(f'unsupported llpy2 type descriptor: {desc!r}')

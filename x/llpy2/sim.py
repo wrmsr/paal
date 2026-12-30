@@ -620,11 +620,13 @@ class Llpy2Simulator:
     ) -> None:
         if isinstance(stmt, (ast.Pass, ast.Global)):
             return
+
         if isinstance(stmt, ast.Expr):
             if isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
                 return
             self._eval_expr(stmt.value, ns, locals_, consts, owned)
             return
+
         if isinstance(stmt, ast.AnnAssign):
             name = check.isinstance(stmt.target, ast.Name).id
             ty = self._resolve_ann(stmt.annotation, ns)
@@ -636,6 +638,7 @@ class Llpy2Simulator:
                 val = self._eval_expr(stmt.value, ns, locals_, consts, owned)
                 self._write_mem(SimPtr(reg, 0, ty), ty, val)
             return
+
         if isinstance(stmt, ast.Assign):
             tgt = stmt.targets[0]
             val = self._eval_expr(stmt.value, ns, locals_, consts, owned)
@@ -649,12 +652,14 @@ class Llpy2Simulator:
             lv = self._eval_lval(tgt, ns, locals_, consts, owned)
             self._write_mem(lv.ptr, lv.ty, val)
             return
+
         if isinstance(stmt, ast.AugAssign):
             lv = self._eval_lval(stmt.target, ns, locals_, consts, owned)
             cur = self._read_mem(lv.ptr, lv.ty)
             rhs = self._eval_expr(stmt.value, ns, locals_, consts, owned)
             self._write_mem(lv.ptr, lv.ty, self._eval_binop(stmt.op, cur, rhs))
             return
+
         if isinstance(stmt, ast.Return):
             if stmt.value is None or isinstance(ret_ty, VoidType):
                 if stmt.value is not None:
@@ -662,11 +667,13 @@ class Llpy2Simulator:
                 raise _ReturnSignal(None)
             val = self._convert(self._eval_expr(stmt.value, ns, locals_, consts, owned), ret_ty)
             raise _ReturnSignal(val)
+
         if isinstance(stmt, ast.If):
             cond = self._is_truthy(self._eval_expr(stmt.test, ns, locals_, consts, owned))
             for s in (stmt.body if cond else stmt.orelse):
                 self._exec_stmt(s, ns, ret_ty, locals_, consts, owned)
             return
+
         if isinstance(stmt, ast.While):
             while self._is_truthy(self._eval_expr(stmt.test, ns, locals_, consts, owned)):
                 try:
@@ -677,12 +684,13 @@ class Llpy2Simulator:
                 except _BreakSignal:
                     break
             return
+
         if isinstance(stmt, ast.For):
             if not (
-                isinstance(stmt.target, ast.Name)
-                and isinstance(stmt.iter, ast.Call)
-                and isinstance(stmt.iter.func, ast.Name)
-                and stmt.iter.func.id == 'range'
+                isinstance(stmt.target, ast.Name) and
+                isinstance(stmt.iter, ast.Call) and
+                isinstance(stmt.iter.func, ast.Name) and
+                stmt.iter.func.id == 'range'
             ):
                 raise Llpy2Error('simulator `for` supports `for i in range(...)`')
             rvals = [int(check.isinstance(self._eval_expr(a, ns, locals_, consts, owned).val, (int, float))) for a in stmt.iter.args]  # noqa: E501
@@ -702,6 +710,7 @@ class Llpy2Simulator:
                 except _BreakSignal:
                     break
             return
+
         if isinstance(stmt, ast.Match):
             subj = int(check.isinstance(self._eval_expr(stmt.subject, ns, locals_, consts, owned).val, (int, float)))
             for case in stmt.cases:
@@ -710,6 +719,7 @@ class Llpy2Simulator:
                         self._exec_stmt(s, ns, ret_ty, locals_, consts, owned)
                     break
             return
+
         if isinstance(stmt, ast.With):
             exits: list[tuple[StructSpec, types.FunctionType, SimPtr]] = []
             try:
@@ -739,10 +749,13 @@ class Llpy2Simulator:
                 for sp, ex, gptr in reversed(exits):
                     self._call_struct_method(sp, ex, gptr, [], is_raii_exit=True)
             return
+
         if isinstance(stmt, ast.Break):
             raise _BreakSignal
+
         if isinstance(stmt, ast.Continue):
             raise _ContinueSignal
+
         raise Llpy2Error(f'unsupported statement in simulator: {type(stmt).__name__}')
 
     def _match_pat(
@@ -754,10 +767,13 @@ class Llpy2Simulator:
     ) -> bool:
         if isinstance(pat, ast.MatchAs) and pat.pattern is None:
             return True
+
         if isinstance(pat, ast.MatchValue):
             return subj == self._eval_const_int(pat.value, ns, consts)
+
         if isinstance(pat, ast.MatchOr):
             return any(self._match_pat(p, subj, ns, consts) for p in pat.patterns)
+
         return False
 
     ##
@@ -766,6 +782,7 @@ class Llpy2Simulator:
     def _is_truthy(self, sv: _SimVal) -> bool:
         if isinstance(sv.val, SimPtr):
             return not sv.val.is_null
+
         return bool(sv.val)
 
     def _eval_lval(
@@ -838,43 +855,59 @@ class Llpy2Simulator:
         if isinstance(node, ast.Constant):
             if isinstance(node.value, bool):
                 return _SimVal(1 if node.value else 0, C_BOOL)
+
             if isinstance(node.value, int):
                 return _SimVal(node.value, C_LONG)
+
             if isinstance(node.value, float):
                 return _SimVal(node.value, C_DOUBLE)
+
             if node.value is None:
                 return _SimVal(SimPtr(None, 0, C_VOID), C_VOID_PTR)
+
             if isinstance(node.value, str):
                 raw = node.value.encode('utf-8') + b'\x00'
                 reg = self._new_region(len(raw), name='cstr')
                 reg.buf[:] = raw
                 return _SimVal(SimPtr(reg, 0, C_SCHAR), PtrType(C_SCHAR, is_const=True))
+
             raise Llpy2Error(f'unsupported constant: {node.value!r}')
 
         if isinstance(node, ast.Name):
             if node.id in consts:
                 cv = consts[node.id]
+
                 if isinstance(cv, bool):
                     return _SimVal(1 if cv else 0, C_BOOL)
+
                 if isinstance(cv, float):
                     return _SimVal(cv, C_DOUBLE)
+
                 return _SimVal(int(cv), C_LONG)
+
             if node.id in locals_ or node.id in self._globals:
                 lv = self._eval_lval(node, ns, locals_, consts, owned)
                 return self._read_mem(lv.ptr, lv.ty)
+
             if node.id in self._c_consts:
                 return _SimVal(self._c_consts[node.id], C_LONG)
+
             obj = ns.get(node.id)
+
             if isinstance(obj, GlobalVar):
                 self._register_global(obj, ns)
                 lv = self._eval_lval(node, ns, locals_, consts, owned)
                 return self._read_mem(lv.ptr, lv.ty)
+
             if isinstance(obj, bool):
                 return _SimVal(1 if obj else 0, C_BOOL)
+
             if isinstance(obj, int):
                 return _SimVal(obj, C_LONG)
+
             if isinstance(obj, float):
                 return _SimVal(obj, C_DOUBLE)
+
             raise Llpy2Error(f'undeclared identifier in simulator: {node.id!r}')
 
         if isinstance(node, (ast.Attribute, ast.Subscript)):
@@ -883,14 +916,19 @@ class Llpy2Simulator:
 
         if isinstance(node, ast.UnaryOp):
             v = self._eval_expr(node.operand, ns, locals_, consts, owned)
+
             if isinstance(node.op, ast.UAdd):
                 return v
+
             if isinstance(node.op, ast.USub):
                 return _SimVal(-check.isinstance(v.val, (int, float)), v.ty)
+
             if isinstance(node.op, ast.Invert):
                 return _SimVal(~int(check.isinstance(v.val, (int, float))), v.ty)
+
             if isinstance(node.op, ast.Not):
                 return _SimVal(0 if self._is_truthy(v) else 1, C_BOOL)
+
             raise Llpy2Error(f'unsupported unary op: {type(node.op).__name__}')
 
         if isinstance(node, ast.BinOp):
@@ -941,65 +979,90 @@ class Llpy2Simulator:
         cty = self._common_arith_type(lty, rty)
         lc = self._convert(lhs, cty)
         rc = self._convert(rhs, cty)
+
         if is_float_type(cty):
             lf = float(check.isinstance(lc.val, (int, float)))
             rf = float(check.isinstance(rc.val, (int, float)))
+
             if isinstance(op, ast.Add):
                 return _SimVal(lf + rf, cty)
+
             if isinstance(op, ast.Sub):
                 return _SimVal(lf - rf, cty)
+
             if isinstance(op, ast.Mult):
                 return _SimVal(lf * rf, cty)
+
             if isinstance(op, (ast.Div, ast.FloorDiv)):
                 return _SimVal(lf / rf, cty)
+
             raise Llpy2Error(f'unsupported float binop: {type(op).__name__}')
 
         it = check.not_none(as_int_type(cty))
         li = int(check.isinstance(lc.val, (int, float)))
         ri = int(check.isinstance(rc.val, (int, float)))
+
         if isinstance(op, ast.Add):
             raw = li + ri
+
         elif isinstance(op, ast.Sub):
             raw = li - ri
+
         elif isinstance(op, ast.Mult):
             raw = li * ri
+
         elif isinstance(op, (ast.Div, ast.FloorDiv)):
             raw = _c_div(li, ri)
+
         elif isinstance(op, ast.Mod):
             raw = _c_rem(li, ri)
+
         elif isinstance(op, ast.BitAnd):
             raw = li & ri
+
         elif isinstance(op, ast.BitOr):
             raw = li | ri
+
         elif isinstance(op, ast.BitXor):
             raw = li ^ ri
+
         elif isinstance(op, ast.LShift):
             raw = li << ri
+
         elif isinstance(op, ast.RShift):
             if not it.signed:
                 bits = self._layout.size_of(it) * 8
                 raw = (li & ((1 << bits) - 1)) >> ri
             else:
                 raw = li >> ri
+
         else:
             raise Llpy2Error(f'unsupported int binop: {type(op).__name__}')
+
         return _SimVal(_wrap_int(raw, it, self._layout), cty)
 
     def _eval_cmp(self, op: ast.cmpop, lhs: _SimVal, rhs: _SimVal) -> bool:
         lv: int | float = self._ptr_to_addr(lhs.val) if isinstance(lhs.val, SimPtr) else lhs.val
         rv: int | float = self._ptr_to_addr(rhs.val) if isinstance(rhs.val, SimPtr) else rhs.val
+
         if isinstance(op, ast.Eq):
             return lv == rv
+
         if isinstance(op, ast.NotEq):
             return lv != rv
+
         if isinstance(op, ast.Lt):
             return lv < rv
+
         if isinstance(op, ast.LtE):
             return lv <= rv
+
         if isinstance(op, ast.Gt):
             return lv > rv
+
         if isinstance(op, ast.GtE):
             return lv >= rv
+
         raise Llpy2Error(f'unsupported compare op: {type(op).__name__}')
 
     def _eval_call(  # noqa: C901, PLR0911, PLR0912
@@ -1038,6 +1101,7 @@ class Llpy2Simulator:
             raise Llpy2Error(f'unsupported call target in simulator: {ast.dump(node.func)}')
 
         name = node.func.id
+
         if name in SCALAR_TYPES:
             return self._convert(
                 self._eval_expr(node.args[0], ns, locals_, consts, owned),
@@ -1047,45 +1111,56 @@ class Llpy2Simulator:
         if name == 'addr_of':
             lv = self._eval_lval(node.args[0], ns, locals_, consts, owned)
             return _SimVal(lv.ptr, PtrType(lv.ty))
+
         if name == 'deref':
             pv = self._eval_expr(node.args[0], ns, locals_, consts, owned)
             pty = check.isinstance(decay_type(pv.ty), PtrType)
             p = check.isinstance(pv.val, SimPtr)
             return self._read_mem(SimPtr(p.region, p.offset, pty.pointee), pty.pointee)
+
         if name == 'cast':
             return self._convert(
                 self._eval_expr(node.args[1], ns, locals_, consts, owned),
                 self._resolve_ann(node.args[0], ns),
             )
+
         if name == 'sizeof':
             return _SimVal(self._layout.size_of(self._resolve_ann(node.args[0], ns)), C_ULONG)
+
         if name == 'alignof':
             return _SimVal(self._layout.align_of(self._resolve_ann(node.args[0], ns)), C_ULONG)
+
         if name == 'offsetof':
             cty = check.isinstance(self._resolve_ann(node.args[0], ns), RecordRefType)
             fname = check.isinstance(check.isinstance(node.args[1], ast.Constant).value, str)
             return _SimVal(self._layout.record_layout(cty.record_id).by_name[fname].offset, C_ULONG)
+
         if name == 'zero_init':
             zty = self._resolve_ann(node.args[0], ns)
             reg = self._new_region(self._layout.size_of(zty), name='zero_init')
             owned.append(reg)
             return self._read_mem(SimPtr(reg, 0, zty), zty)
+
         if name == 'stack_alloc':
             sz = self._eval_const_int(node.args[0], ns, consts)
             reg = self._new_region(sz, name='stack_alloc')
             owned.append(reg)
             return _SimVal(SimPtr(reg, 0, C_VOID), C_VOID_PTR)
+
         if name in ('likely', 'unlikely'):
             v = self._eval_expr(node.args[0], ns, locals_, consts, owned)
             return _SimVal(1 if self._is_truthy(v) else 0, C_BOOL)
+
         if name == 'atomic_fence':
             return _SimVal(0, C_VOID)
+
         if name == 'atomic_load':
             pv = self._eval_expr(node.args[0], ns, locals_, consts, owned)
             pty = check.isinstance(decay_type(pv.ty), PtrType)
             vty = strip_atomic(pty.pointee)
             with self._atomic_lock:
                 return self._read_mem(check.isinstance(pv.val, SimPtr), vty)
+
         if name == 'atomic_store':
             pv = self._eval_expr(node.args[0], ns, locals_, consts, owned)
             pty = check.isinstance(decay_type(pv.ty), PtrType)
@@ -1094,6 +1169,7 @@ class Llpy2Simulator:
             with self._atomic_lock:
                 self._write_mem(check.isinstance(pv.val, SimPtr), vty, vv)
             return _SimVal(0, C_VOID)
+
         if name in ('atomic_fetch_add', 'atomic_fetch_sub', 'atomic_exchange'):
             pv = self._eval_expr(node.args[0], ns, locals_, consts, owned)
             pty = check.isinstance(decay_type(pv.ty), PtrType)
@@ -1110,6 +1186,7 @@ class Llpy2Simulator:
                     nxt = self._eval_binop(ast.Sub(), old, vv)
                 self._write_mem(ptr, vty, nxt)
                 return old
+
         if name == 'atomic_cas':
             pv = self._eval_expr(node.args[0], ns, locals_, consts, owned)
             epv = self._eval_expr(node.args[1], ns, locals_, consts, owned)

@@ -30,6 +30,8 @@ These points are the most frequently forgotten / violated pieces of advice, kept
 - Past tuples of 3 elements, **strongly** and **eagerly** consider a `ta.NamedTuple`, or even just a named type alias,
   for things like collection items and return values. Performance-wise these are generally heavily optimized by our jit
   anyway.
+- Almost always, if a function def / call has enough params / args to require multiple lines, then each param / arg
+  should be alone on its own line. Exceptions exist, particularly around dsl's / builders, but in general.
 - If you have more than about 4 classes in an `isinstance` tuple it should be expanded to a single class per line, not
   as many classes will fit on a line.
 - For if statements with compound expressions, if the whole expression doesn't fit on one line then each expression

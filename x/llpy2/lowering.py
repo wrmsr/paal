@@ -155,42 +155,59 @@ def _parse_func_ast(fn: types.FunctionType) -> ast.FunctionDef:
 
 def _binop_kind(op: ast.operator, ty: CType) -> BinOpKind:
     del ty
+
     if isinstance(op, ast.Add):
         return BinOpKind.ADD
+
     if isinstance(op, ast.Sub):
         return BinOpKind.SUB
+
     if isinstance(op, ast.Mult):
         return BinOpKind.MUL
+
     if isinstance(op, (ast.Div, ast.FloorDiv)):
         return BinOpKind.DIV
+
     if isinstance(op, ast.Mod):
         return BinOpKind.REM
+
     if isinstance(op, ast.BitAnd):
         return BinOpKind.AND
+
     if isinstance(op, ast.BitOr):
         return BinOpKind.OR
+
     if isinstance(op, ast.BitXor):
         return BinOpKind.XOR
+
     if isinstance(op, ast.LShift):
         return BinOpKind.SHL
+
     if isinstance(op, ast.RShift):
         return BinOpKind.SHR
+
     raise LowerError(f'unsupported binary operator: {type(op).__name__}')
 
 
 def _cmp_pred(op: ast.cmpop) -> CmpPred:
     if isinstance(op, ast.Eq):
         return CmpPred.EQ
+
     if isinstance(op, ast.NotEq):
         return CmpPred.NE
+
     if isinstance(op, ast.Lt):
         return CmpPred.LT
+
     if isinstance(op, ast.LtE):
         return CmpPred.LE
+
     if isinstance(op, ast.Gt):
         return CmpPred.GT
+
     if isinstance(op, ast.GtE):
         return CmpPred.GE
+
     raise LowerError(f'unsupported comparison operator: {type(op).__name__}')
 
 
@@ -299,7 +316,13 @@ class Llpy2Lowerer:
 
         # 4. Pre-register all function and struct-method signatures so mutual recursion works cleanly.
         fn_entries: list[
-            tuple[FnMeta, ast.FunctionDef, dict[str, ta.Any], FuncType, dict[str, int | float | bool]]
+            tuple[
+                FnMeta,
+                ast.FunctionDef,
+                dict[str, ta.Any],
+                FuncType,
+                dict[str, int | float | bool],
+            ]
         ] = []
         spec_by_fn = specs or {}
 
@@ -379,20 +402,25 @@ class Llpy2Lowerer:
     def _register_global(self, gv: GlobalVar, ns: ta.Mapping[str, ta.Any]) -> None:
         if gv.name in self._globals_map:
             return
+
         cty = self._bridge.to_ctype(gv.type_expr, ns)
+
         if gv.extern:
             self._extern_syms.add(gv.name)
             self._globals_map[gv.name] = (gv.name, cty, gv)
             return
+
         al = max(self._layout.align_of(cty), gv.align or 1)
         sz = self._layout.size_of(cty)
         items: tuple[DataItem, ...]
+
         if gv.init is None or gv.init == 0:
             items = (DataZero(sz),)
         elif is_float_type(strip_atomic(cty)):
             items = (DataFloat(sz, float(gv.init)),)
         else:
             items = (DataInt(sz, int(gv.init)),)
+
         self._globals_list.append(IrGlobal(
             name=gv.name,
             align=al,
@@ -406,30 +434,41 @@ class Llpy2Lowerer:
     def _resolve_ann(self, ann: ast.expr | None, ns: ta.Mapping[str, ta.Any]) -> CType:
         if ann is None:
             return C_VOID
+
         if isinstance(ann, ast.Constant) and ann.value is None:
             return C_VOID
+
         if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
             return self._bridge.to_ctype(ann.value, ns)
+
         if isinstance(ann, ast.Name):
             if ann.id in SCALAR_TYPES:
                 return SCALAR_TYPES[ann.id].ctype
+
             if (cref := self._bridge.lookup_c_record(ann.id)) is not None:
                 return cref
+
             if ann.id in ns:
                 return self._bridge.to_ctype(ns[ann.id], ns)
+
             raise LowerError(f'unknown llpy2 type name: {ann.id!r}')
+
         if isinstance(ann, ast.Subscript) and isinstance(ann.value, (ast.Name, ast.Attribute)):
             head = ann.value.id if isinstance(ann.value, ast.Name) else ann.value.attr
+
             if head in ('Ptr', 'ConstPtr', 'Ref'):
                 inner = self._resolve_ann(ann.slice, ns)
                 return PtrType(inner, is_const=(head == 'ConstPtr'))
+
             if head == 'Atomic':
                 inner = self._resolve_ann(ann.slice, ns)
                 return self._bridge.to_ctype(LlAtomicType(inner), ns)
+
             if head == 'Array' and isinstance(ann.slice, ast.Tuple) and len(ann.slice.elts) == 2:
                 elem = self._resolve_ann(ann.slice.elts[0], ns)
                 n_val = self._eval_const_expr(ann.slice.elts[1], ns)
                 return ArrayType(elem, int(n_val))
+
         # Fall back to evaluating descriptor expressions like `Ptr[u64]` in `ns`.
         try:
             desc = eval(compile(ast.Expression(ann), '<ann>', 'eval'), {}, dict(ns))  # noqa: S307
@@ -440,6 +479,7 @@ class Llpy2Lowerer:
     def _eval_const_expr(self, node: ast.expr, ns: ta.Mapping[str, ta.Any]) -> int:
         if isinstance(node, ast.Constant) and isinstance(node.value, int):
             return int(node.value)
+
         # Support `ta.Literal[N]` / `Literal[N]` in mypy-clean `Array[T, Literal[N]]` annotations!
         if isinstance(node, ast.Subscript):
             head = (
@@ -448,23 +488,30 @@ class Llpy2Lowerer:
             )
             if head == 'Literal':
                 return self._eval_const_expr(node.slice, ns)
+
         if isinstance(node, ast.Name):
             if node.id in self._const_locals:
                 return int(self._const_locals[node.id])
+
             if node.id in self._c_consts:
                 return self._c_consts[node.id]
+
             if node.id in ns and isinstance(ns[node.id], int):
                 return int(ns[node.id])
+
         try:
             val = eval(compile(ast.Expression(node), '<const>', 'eval'), {}, dict(ns))  # noqa: S307
         except (NameError, SyntaxError, TypeError, ValueError, AttributeError) as exc:
             raise LowerError(f'expected compile-time integer constant: {ast.dump(node)}') from exc
+
         if ta.get_origin(val) is ta.Literal:
             largs = ta.get_args(val)
             if len(largs) == 1 and isinstance(largs[0], int):
                 return int(largs[0])
+
         if isinstance(val, int):
             return int(val)
+
         raise LowerError(f'expected compile-time integer constant: {ast.dump(node)}')
 
     def _resolve_func_sig(
@@ -547,6 +594,7 @@ class Llpy2Lowerer:
 
             if not fb.is_terminated:
                 self._emit_raii_down_to(0)
+
         finally:
             self._raii_scopes.clear()
             self._fb = None
@@ -586,41 +634,53 @@ class Llpy2Lowerer:
 
     def _lower_stmt(self, stmt: ast.stmt) -> None:
         fb = self._cur_fb()
+
         if isinstance(stmt, (ast.Pass, ast.Global)):
             return
+
         if isinstance(stmt, ast.Expr):
             # Ignore docstrings.
             if isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
                 return
             self._lower_expr(stmt.value)
             return
+
         if isinstance(stmt, ast.AnnAssign):
             self._lower_ann_assign(stmt)
             return
+
         if isinstance(stmt, ast.Assign):
             self._lower_assign(stmt)
             return
+
         if isinstance(stmt, ast.AugAssign):
             self._lower_aug_assign(stmt)
             return
+
         if isinstance(stmt, ast.Return):
             self._lower_return(stmt)
             return
+
         if isinstance(stmt, ast.If):
             self._lower_if(stmt)
             return
+
         if isinstance(stmt, ast.While):
             self._lower_while(stmt)
             return
+
         if isinstance(stmt, ast.For):
             self._lower_for(stmt)
             return
+
         if isinstance(stmt, ast.Match):
             self._lower_match(stmt)
             return
+
         if isinstance(stmt, ast.With):
             self._lower_with(stmt)
             return
+
         if isinstance(stmt, ast.Break):
             if not self._break_stack:
                 raise LowerError('break outside loop')
@@ -628,6 +688,7 @@ class Llpy2Lowerer:
             self._emit_raii_down_to(depth)
             fb.terminate(Jump(lbl))
             return
+
         if isinstance(stmt, ast.Continue):
             if not self._continue_stack:
                 raise LowerError('continue outside loop')
@@ -640,6 +701,7 @@ class Llpy2Lowerer:
     def _lower_ann_assign(self, stmt: ast.AnnAssign) -> None:
         if not isinstance(stmt.target, ast.Name):
             raise LowerError('annotated assignment target must be a variable name')
+
         vname = stmt.target.id
         ty = self._resolve_ann(stmt.annotation, self._cur_ns)
         fb = self._cur_fb()
@@ -655,6 +717,7 @@ class Llpy2Lowerer:
     def _lower_assign(self, stmt: ast.Assign) -> None:
         if len(stmt.targets) != 1:
             raise LowerError('chained assignment is not supported in llpy2')
+
         tgt = stmt.targets[0]
         val = self._lower_expr(stmt.value)
         if isinstance(tgt, ast.Name) and tgt.id not in self._locals and tgt.id not in self._globals_map:
@@ -678,13 +741,16 @@ class Llpy2Lowerer:
 
     def _lower_return(self, stmt: ast.Return) -> None:
         fb = self._cur_fb()
+
         if stmt.value is None or isinstance(self._cur_ret_ty, VoidType):
             if stmt.value is not None:
                 self._lower_expr(stmt.value)
             self._emit_raii_down_to(0)
             fb.terminate(Return(None))
             return
+
         val = self._lower_expr(stmt.value)
+
         if isinstance(self._cur_ret_ty, RecordRefType):
             ret_val = val.val
             if self._has_active_raii():
@@ -696,6 +762,7 @@ class Llpy2Lowerer:
             self._emit_raii_down_to(0)
             fb.terminate(Return(ret_val))
             return
+
         conv = self._convert(val, self._cur_ret_ty)
         self._emit_raii_down_to(0)
         fb.terminate(Return(conv.val))
@@ -703,6 +770,7 @@ class Llpy2Lowerer:
     def _lower_if(self, stmt: ast.If) -> None:
         fb = self._cur_fb()
         cond_val = self._lower_expr(stmt.test)
+
         # Compile-time dead-arm pruning when condition folds to a constant (e.g. via `spec=`)!
         if cond_val.cval is not None:
             branch_body = stmt.body if bool(cond_val.cval) else stmt.orelse
@@ -715,9 +783,11 @@ class Llpy2Lowerer:
         cond = self._to_cond_i32(cond_val)
         then_lbl = fb.fresh_label('if_t_')
         end_lbl = fb.fresh_label('if_e_')
+
         if stmt.orelse:
             else_lbl = fb.fresh_label('if_f_')
             fb.terminate(Branch(cond, then_lbl, else_lbl))
+
             fb.switch_to(then_lbl)
             for s in stmt.body:
                 if fb.is_terminated:
@@ -725,6 +795,7 @@ class Llpy2Lowerer:
                 self._lower_stmt(s)
             if not fb.is_terminated:
                 fb.terminate(Jump(end_lbl))
+
             fb.switch_to(else_lbl)
             for s in stmt.orelse:
                 if fb.is_terminated:
@@ -732,8 +803,10 @@ class Llpy2Lowerer:
                 self._lower_stmt(s)
             if not fb.is_terminated:
                 fb.terminate(Jump(end_lbl))
+
         else:
             fb.terminate(Branch(cond, then_lbl, end_lbl))
+
             fb.switch_to(then_lbl)
             for s in stmt.body:
                 if fb.is_terminated:
@@ -741,6 +814,7 @@ class Llpy2Lowerer:
                 self._lower_stmt(s)
             if not fb.is_terminated:
                 fb.terminate(Jump(end_lbl))
+
         fb.switch_to(end_lbl)
 
     def _lower_while(self, stmt: ast.While) -> None:
@@ -770,10 +844,10 @@ class Llpy2Lowerer:
 
     def _lower_for(self, stmt: ast.For) -> None:
         if not (
-            isinstance(stmt.target, ast.Name)
-            and isinstance(stmt.iter, ast.Call)
-            and isinstance(stmt.iter.func, ast.Name)
-            and stmt.iter.func.id == 'range'
+            isinstance(stmt.target, ast.Name) and
+            isinstance(stmt.iter, ast.Call) and
+            isinstance(stmt.iter.func, ast.Name) and
+            stmt.iter.func.id == 'range'
         ):
             raise LowerError('llpy2 `for` currently supports `for i in range(...)`')
 
@@ -944,18 +1018,23 @@ class Llpy2Lowerer:
 
     def _lower_lval(self, node: ast.expr) -> _LVal:
         fb = self._cur_fb()
+
         if isinstance(node, ast.Name):
             if node.id in self._locals:
                 lv = self._locals[node.id]
                 return _LVal(lv.slot, lv.ty)
+
             if node.id in self._globals_map:
                 gname, gty, gv = self._globals_map[node.id]
                 return _LVal(SymAddr(gname, extern=gv.extern, thread_local=gv.thread_local), gty)
+
             obj = self._cur_ns.get(node.id)
+
             if isinstance(obj, GlobalVar):
                 self._register_global(obj, self._cur_ns)
                 gname, gty, gv = self._globals_map[obj.name]
                 return _LVal(SymAddr(gname, extern=gv.extern, thread_local=gv.thread_local), gty)
+
             raise LowerError(f'undeclared lvalue variable: {node.id!r}')
 
         if isinstance(node, ast.Attribute):
@@ -965,6 +1044,7 @@ class Llpy2Lowerer:
                 if not isinstance(pty, PtrType):
                     raise LowerError('.deref requires a pointer')
                 return _LVal(pv.val, pty.pointee)
+
             # Struct field access on either a value struct (`s.x`) or pointer/ref (`p.x`).
             base_val = self._lower_expr(node.value)
             bty = strip_atomic(base_val.ty)
@@ -976,6 +1056,7 @@ class Llpy2Lowerer:
                 base_addr = base_val.val
             else:
                 raise LowerError(f'cannot access field {node.attr!r} on non-struct type {bty!r}')
+
             rl = self._layout.record_layout(rref.record_id)
             fl = rl.by_name.get(node.attr)
             if fl is None:
@@ -992,12 +1073,14 @@ class Llpy2Lowerer:
             bty = decay_type(base_val.ty)
             if not isinstance(bty, PtrType):
                 raise LowerError(f'cannot index non-pointer/array type {base_val.ty!r}')
+
             stride = self._layout.size_of(bty.pointee)
             off: IrValue = idx_val.val
             if stride != 1:
                 scaled = fb.fresh_reg(IR_I64)
                 fb.emit(BinOp(scaled, BinOpKind.MUL, idx_val.val, IntConst(stride, IR_I64)))
                 off = scaled
+
             eaddr = fb.fresh_reg(IR_PTR)
             fb.emit(PtrAdd(eaddr, base_val.val, off))
             return _LVal(eaddr, bty.pointee)
@@ -1046,39 +1129,55 @@ class Llpy2Lowerer:
             if isinstance(node.value, bool):
                 v = 1 if node.value else 0
                 return _Val(IntConst(v, self._typeconv.to_ir_scalar(C_BOOL)), C_BOOL, node.value)
+
             if isinstance(node.value, int):
                 return _Val(IntConst(node.value, IR_I64), C_LONG, node.value)
+
             if isinstance(node.value, float):
                 return _Val(FloatConst(node.value, IR_F64), C_DOUBLE, node.value)
+
             if node.value is None:
                 return _Val(IntConst(0, IR_PTR), C_VOID_PTR, 0)
+
             if isinstance(node.value, str):
                 return self._intern_cstr(node.value)
+
             raise LowerError(f'unsupported constant: {node.value!r}')
 
         if isinstance(node, ast.Name):
             if node.id in self._const_locals:
                 cv = self._const_locals[node.id]
+
                 if isinstance(cv, bool):
                     return _Val(IntConst(1 if cv else 0, self._typeconv.to_ir_scalar(C_BOOL)), C_BOOL, cv)
+
                 if isinstance(cv, float):
                     return _Val(FloatConst(cv, IR_F64), C_DOUBLE, cv)
+
                 return _Val(IntConst(int(cv), IR_I64), C_LONG, int(cv))
+
             if node.id in self._locals or node.id in self._globals_map:
                 return self._load_from_lval(self._lower_lval(node))
+
             if node.id in self._c_consts:
                 v = self._c_consts[node.id]
                 return _Val(IntConst(v, IR_I64), C_LONG, v)
+
             obj = self._cur_ns.get(node.id)
+
             if isinstance(obj, GlobalVar):
                 self._register_global(obj, self._cur_ns)
                 return self._load_from_lval(self._lower_lval(node))
+
             if isinstance(obj, bool):
                 return _Val(IntConst(1 if obj else 0, self._typeconv.to_ir_scalar(C_BOOL)), C_BOOL, obj)
+
             if isinstance(obj, int):
                 return _Val(IntConst(obj, IR_I64), C_LONG, obj)
+
             if isinstance(obj, float):
                 return _Val(FloatConst(obj, IR_F64), C_DOUBLE, obj)
+
             raise LowerError(f'undeclared identifier in llpy2: {node.id!r}')
 
         if isinstance(node, ast.Attribute):
@@ -1091,12 +1190,16 @@ class Llpy2Lowerer:
                         self._register_global(attr_val, self._cur_ns)
                         gname, gty, gv = self._globals_map[attr_val.name]
                         return self._load_from_lval(_LVal(SymAddr(gname, extern=False, thread_local=gv.thread_local), gty))  # noqa: E501
+
                     if isinstance(attr_val, bool):
                         return _Val(IntConst(1 if attr_val else 0, self._typeconv.to_ir_scalar(C_BOOL)), C_BOOL, attr_val)  # noqa: E501
+
                     if isinstance(attr_val, int):
                         return _Val(IntConst(attr_val, IR_I64), C_LONG, attr_val)
+
                     if isinstance(attr_val, float):
                         return _Val(FloatConst(attr_val, IR_F64), C_DOUBLE, attr_val)
+
             return self._load_from_lval(self._lower_lval(node))
 
         if isinstance(node, ast.Subscript):
@@ -1142,23 +1245,28 @@ class Llpy2Lowerer:
     def _lower_unary(self, node: ast.UnaryOp) -> _Val:
         v = self._lower_expr(node.operand)
         fb = self._cur_fb()
+
         if isinstance(node.op, ast.UAdd):
             return v
+
         if isinstance(node.op, ast.USub):
             if isinstance(v.cval, (int, float)) and not isinstance(v.cval, bool):
                 neg_c = -v.cval
                 ir_ty = self._typeconv.to_ir_scalar(v.ty)
                 c = FloatConst(float(neg_c), ir_ty) if is_float_type(v.ty) else IntConst(int(neg_c), ir_ty)
                 return _Val(c, v.ty, neg_c)
+
             ir_ty = self._typeconv.to_ir_scalar(v.ty)
             res = fb.fresh_reg(ir_ty)
             fb.emit(UnaryOp(res, UnaryOpKind.NEG, v.val))
             return _Val(res, v.ty)
+
         if isinstance(node.op, ast.Invert):
             ir_ty = self._typeconv.to_ir_scalar(v.ty)
             res = fb.fresh_reg(ir_ty)
             fb.emit(UnaryOp(res, UnaryOpKind.BITNOT, v.val))
             return _Val(res, v.ty)
+
         if isinstance(node.op, ast.Not):
             if v.cval is not None:
                 b = not bool(v.cval)
@@ -1167,6 +1275,7 @@ class Llpy2Lowerer:
             res = fb.fresh_reg(IR_I32)
             fb.emit(CmpOp(res, CmpPred.EQ, c32, IntConst(0, IR_I32)))
             return _Val(res, C_BOOL)
+
         raise LowerError(f'unsupported unary op: {type(node.op).__name__}')
 
     def _emit_binop(self, op: ast.operator, lhs: _Val, rhs: _Val) -> _Val:
@@ -1177,15 +1286,18 @@ class Llpy2Lowerer:
         # Pointer arithmetic (`p + n`, `p - n`, `p1 - p2`).
         if isinstance(lty, PtrType) and isinstance(op, (ast.Add, ast.Sub)) and is_integer_type(rty):
             idx = self._convert(rhs, C_LONG).val
+
             stride = self._layout.size_of(lty.pointee) if not isinstance(lty.pointee, VoidType) else 1
             if stride != 1:
                 sc = fb.fresh_reg(IR_I64)
                 fb.emit(BinOp(sc, BinOpKind.MUL, idx, IntConst(stride, IR_I64)))
                 idx = sc
+
             if isinstance(op, ast.Sub):
                 neg = fb.fresh_reg(IR_I64)
                 fb.emit(UnaryOp(neg, UnaryOpKind.NEG, idx))
                 idx = neg
+
             res = fb.fresh_reg(IR_PTR)
             fb.emit(PtrAdd(res, lhs.val, idx))
             return _Val(res, lty)
@@ -1281,13 +1393,15 @@ class Llpy2Lowerer:
         # 1. Module-qualified calls (`ll.sizeof(...)`, `ll.atomic_fetch_add(...)`, `ll.i64(...)`) or struct methods.
         if isinstance(node.func, ast.Attribute):
             if (
-                isinstance(node.func.value, ast.Name)
-                and node.func.value.id not in self._locals
-                and node.func.value.id not in self._globals_map
-                and isinstance(self._cur_ns.get(node.func.value.id), types.ModuleType)
+                isinstance(node.func.value, ast.Name) and
+                node.func.value.id not in self._locals and
+                node.func.value.id not in self._globals_map and
+                isinstance(self._cur_ns.get(node.func.value.id), types.ModuleType)
             ):
                 return self._lower_named_call(node.func.attr, node.args, node.keywords, mod=self._cur_ns[node.func.value.id])  # noqa: E501
+
             obj_val = self._lower_expr(node.func.value)
+
             oty = strip_atomic(obj_val.ty)
             if isinstance(oty, PtrType) and isinstance(oty.pointee, RecordRefType):
                 rref = oty.pointee
@@ -1297,9 +1411,11 @@ class Llpy2Lowerer:
                 self_ptr = obj_val.val
             else:
                 raise LowerError(f'cannot call method {node.func.attr!r} on {oty!r}')
+
             m_sym = f'{rref.tag}__{node.func.attr}'
             if m_sym not in self._fn_sigs:
                 raise LowerError(f'struct {rref.tag!r} has no method {node.func.attr!r}')
+
             ir_name, ftype, is_ext = self._fn_sigs[m_sym]
             arg_vals = [_Val(self_ptr, PtrType(rref)), *(self._lower_expr(a) for a in node.args)]
             return self._emit_direct_call(ir_name, ftype, is_ext, arg_vals)
@@ -1372,60 +1488,74 @@ class Llpy2Lowerer:
         rl = self._layout.record_layout(rref.record_id)
         slot = fb.alloca(rl.size, rl.align, prefix=f'st_{sp.name}_')
         fb.emit(ZeroMem(slot, rl.size))
+
         for idx, arg in enumerate(args):
             if idx >= len(sp.fields):
                 raise LowerError(f'too many positional args to {sp.name}()')
             fl = rl.by_name[sp.fields[idx].name]
             faddr: IrValue = slot if fl.offset == 0 else self._ptr_add_const(slot, fl.offset)
             self._store_to_lval(_LVal(faddr, fl.ty), self._lower_expr(arg))
+
         for kw in keywords:
             if kw.arg is None or kw.arg not in rl.by_name:
                 raise LowerError(f'unknown field {kw.arg!r} in {sp.name}()')
             fl = rl.by_name[kw.arg]
             faddr = slot if fl.offset == 0 else self._ptr_add_const(slot, fl.offset)
             self._store_to_lval(_LVal(faddr, fl.ty), self._lower_expr(kw.value))
+
         return _Val(slot, rref)
 
     def _try_lower_intrinsic(self, name: str, args: list[ast.expr]) -> _Val | None:
         fb = self._cur_fb()
+
         if name == 'addr_of':
             lv = self._lower_lval(args[0])
             return _Val(lv.addr, PtrType(lv.ty))
+
         if name == 'deref':
             pv = self._lower_expr(args[0])
             pty = decay_type(pv.ty)
             if not isinstance(pty, PtrType):
                 raise LowerError('deref() requires a pointer')
             return self._load_from_lval(_LVal(pv.val, pty.pointee))
+
         if name == 'cast':
             dst_ty = self._resolve_ann(args[0], self._cur_ns)
             return self._convert(self._lower_expr(args[1]), dst_ty)
+
         if name == 'sizeof':
             cty = self._resolve_ann(args[0], self._cur_ns)
             sz = self._layout.size_of(cty)
             return _Val(IntConst(sz, IR_I64), C_ULONG, sz)
+
         if name == 'alignof':
             cty = self._resolve_ann(args[0], self._cur_ns)
             al = self._layout.align_of(cty)
             return _Val(IntConst(al, IR_I64), C_ULONG, al)
+
         if name == 'offsetof':
             cty = self._resolve_ann(args[0], self._cur_ns)
             if not isinstance(cty, RecordRefType):
                 raise LowerError('offsetof first arg must be a struct/union type')
             if not (isinstance(args[1], ast.Constant) and isinstance(args[1].value, str)):
                 raise LowerError('offsetof second arg must be a field name string literal')
+
             fl = self._layout.record_layout(cty.record_id).by_name.get(args[1].value)
             if fl is None:
                 raise LowerError(f'struct {cty.tag!r} has no field {args[1].value!r}')
+
             return _Val(IntConst(fl.offset, IR_I64), C_ULONG, fl.offset)
+
         if name == 'cstr':
             if not (isinstance(args[0], ast.Constant) and isinstance(args[0].value, str)):
                 raise LowerError('cstr() expects a string literal')
             return self._intern_cstr(args[0].value)
+
         if name == 'stack_alloc':
             sz = self._eval_const_expr(args[0], self._cur_ns)
             al = self._eval_const_expr(args[1], self._cur_ns) if len(args) > 1 else 16
             return _Val(fb.alloca(sz, al, prefix='sa_'), C_VOID_PTR)
+
         if name == 'zero_init':
             zty = self._resolve_ann(args[0], self._cur_ns)
             sz = self._layout.size_of(zty)
@@ -1435,13 +1565,16 @@ class Llpy2Lowerer:
             if isinstance(zty, (RecordRefType, ArrayType)):
                 return _Val(slot, zty)
             return self._load_from_lval(_LVal(slot, zty))
+
         if name in ('likely', 'unlikely'):
             v = self._lower_expr(args[0])
             return _Val(self._to_cond_i32(v), C_BOOL, bool(v.cval) if v.cval is not None else None)
+
         if name == 'atomic_fence':
             order = self._eval_mem_order(args[0]) if args else MemoryOrder.SEQ_CST
             fb.emit(AtomicFence(order))
             return _Val(IntConst(0, IR_I32), C_VOID)
+
         if name == 'atomic_load':
             pv = self._lower_expr(args[0])
             pty = decay_type(pv.ty)
@@ -1453,6 +1586,7 @@ class Llpy2Lowerer:
             res = fb.fresh_reg(vir)
             fb.emit(AtomicLoad(res, pv.val, vir, order))
             return _Val(res, vty)
+
         if name == 'atomic_store':
             pv = self._lower_expr(args[0])
             pty = decay_type(pv.ty)
@@ -1464,6 +1598,7 @@ class Llpy2Lowerer:
             order = self._eval_mem_order(args[2]) if len(args) > 2 else MemoryOrder.SEQ_CST
             fb.emit(AtomicStore(pv.val, vv.val, vir, order))
             return _Val(IntConst(0, IR_I32), C_VOID)
+
         if name in ('atomic_fetch_add', 'atomic_fetch_sub', 'atomic_exchange'):
             kind = {
                 'atomic_fetch_add': AtomicRmwKind.ADD,
@@ -1481,6 +1616,7 @@ class Llpy2Lowerer:
             res = fb.fresh_reg(vir)
             fb.emit(AtomicRmw(res, kind, pv.val, vv.val, vir, order))
             return _Val(res, vty)
+
         if name == 'atomic_cas':
             pv = self._lower_expr(args[0])
             expv = self._lower_expr(args[1])
@@ -1495,6 +1631,7 @@ class Llpy2Lowerer:
             res = fb.fresh_reg(IR_I32)
             fb.emit(AtomicCas(res, pv.val, expv.val, desv.val, vir, False, succ, fail))
             return _Val(res, C_BOOL)
+
         return None
 
     def _eval_mem_order(self, node: ast.expr) -> MemoryOrder:
@@ -1502,12 +1639,14 @@ class Llpy2Lowerer:
             obj = self._cur_ns[node.id]
             if isinstance(obj, MemoryOrder):
                 return obj
+
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             mod_obj = self._cur_ns.get(node.value.id)
             if isinstance(mod_obj, types.ModuleType):
                 attr = getattr(mod_obj, node.attr, None)
                 if isinstance(attr, MemoryOrder):
                     return attr
+
         return MemoryOrder.SEQ_CST
 
     def _emit_direct_call(
@@ -1607,34 +1746,48 @@ class Llpy2Lowerer:
 def _fold_int_binop(op: ast.operator, a: int, b: int) -> int | None:
     if isinstance(op, ast.Add):
         return a + b
+
     if isinstance(op, ast.Sub):
         return a - b
+
     if isinstance(op, ast.Mult):
         return a * b
+
     if isinstance(op, ast.BitAnd):
         return a & b
+
     if isinstance(op, ast.BitOr):
         return a | b
+
     if isinstance(op, ast.BitXor):
         return a ^ b
+
     if isinstance(op, ast.LShift) and 0 <= b < 64:
         return a << b
+
     if isinstance(op, ast.RShift) and 0 <= b < 64:
         return a >> b
+
     return None
 
 
 def _fold_cmp(op: ast.cmpop, a: float | bool, b: float | bool) -> bool:
     if isinstance(op, ast.Eq):
         return a == b
+
     if isinstance(op, ast.NotEq):
         return a != b
+
     if isinstance(op, ast.Lt):
         return a < b
+
     if isinstance(op, ast.LtE):
         return a <= b
+
     if isinstance(op, ast.Gt):
         return a > b
+
     if isinstance(op, ast.GtE):
         return a >= b
+
     raise LowerError(f'unsupported compare op: {type(op).__name__}')

@@ -86,84 +86,119 @@ def _get_cached_ast(fn: types.FunctionType) -> ast.FunctionDef:
     cached = _AST_CACHE.get(fn)
     if cached is not None:
         return cached
+
     src = textwrap.dedent(inspect.getsource(fn))
+
     tree = ast.parse(src)
+
     for node in tree.body:
         if isinstance(node, ast.FunctionDef):
             _AST_CACHE[fn] = node
             return node
+
     raise LowerError(f'could not locate FunctionDef AST for {fn.__qualname__}')
 
 
 def _ctype_to_mir_ty(ty: CType, layout: LayoutCalculator) -> Ty | None:
     raw = strip_atomic(decay_type(ty))
+
     if isinstance(raw, VoidType):
         return None
+
     if isinstance(raw, PtrType):
         return Ty.L
+
     if isinstance(raw, FloatType):
         return Ty.S if raw.kind is FloatKind.FLOAT else Ty.D
+
     if is_integer_type(raw):
         return Ty.L if layout.size_of(raw) == 8 else Ty.W
+
     raise LowerError(f'non-scalar CType in MIR fast-path: {ty!r}')
 
 
 def _load_op(ty: CType, layout: LayoutCalculator) -> str | None:
     raw = strip_atomic(ty)
+
     if isinstance(raw, IntType):
         sz = layout.size_of(raw)
+
         if sz == 1:
             return 'loadsb' if raw.signed else 'loadub'
+
         if sz == 2:
             return 'loadsh' if raw.signed else 'loaduh'
+
         if sz == 4:
             return 'loadsw' if raw.signed else 'loaduw'
+
     return None
 
 
 def _store_op(ty: CType, layout: LayoutCalculator) -> str | None:
     raw = strip_atomic(ty)
+
     if isinstance(raw, IntType):
         sz = layout.size_of(raw)
+
         if sz == 1:
             return 'storeb'
+
         if sz == 2:
             return 'storeh'
+
     return None
 
 
 def _cmp_mnemonic(op: ast.cmpop, ty: CType, layout: LayoutCalculator) -> str:
     raw = strip_atomic(decay_type(ty))
+
     if isinstance(raw, FloatType):
         suf = 's' if raw.kind is FloatKind.FLOAT else 'd'
+
         if isinstance(op, ast.Eq):
             return f'ceq{suf}'
+
         if isinstance(op, ast.NotEq):
             return f'cne{suf}'
+
         if isinstance(op, ast.Lt):
             return f'clt{suf}'
+
         if isinstance(op, ast.LtE):
             return f'cle{suf}'
+
         if isinstance(op, ast.Gt):
             return f'cgt{suf}'
+
         if isinstance(op, ast.GtE):
             return f'cge{suf}'
+
     sz = layout.size_of(raw)
+
     suf = 'l' if sz == 8 else 'w'
+
     if isinstance(op, ast.Eq):
         return f'ceq{suf}'
+
     if isinstance(op, ast.NotEq):
         return f'cne{suf}'
+
     it = as_int_type(raw)
     sign = 's' if (it is not None and it.signed) else 'u'
+
     if isinstance(op, ast.Lt):
         return f'c{sign}lt{suf}'
+
     if isinstance(op, ast.LtE):
         return f'c{sign}le{suf}'
+
     if isinstance(op, ast.Gt):
         return f'c{sign}gt{suf}'
+
     if isinstance(op, ast.GtE):
         return f'c{sign}ge{suf}'
+
     raise LowerError(f'unsupported comparison op in MIR fast-path: {type(op).__name__}')
 
 
@@ -404,25 +439,35 @@ class Llpy2MirFastLowerer:
     def _resolve_ann(self, ann: ast.expr | None, ns: ta.Mapping[str, ta.Any]) -> CType:
         if ann is None or (isinstance(ann, ast.Constant) and ann.value is None):
             return C_VOID
+
         if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
             return self._bridge.to_ctype(ann.value, ns)
+
         if isinstance(ann, ast.Name):
             if ann.id in SCALAR_TYPES:
                 return SCALAR_TYPES[ann.id].ctype
+
             if (cref := self._bridge.lookup_c_record(ann.id)) is not None:
                 return cref
+
             if ann.id in ns:
                 return self._bridge.to_ctype(ns[ann.id], ns)
+
             raise LowerError(f'unknown llpy2 type name in MIR fast-path: {ann.id!r}')
+
         if isinstance(ann, ast.Subscript) and isinstance(ann.value, (ast.Name, ast.Attribute)):
             head = ann.value.id if isinstance(ann.value, ast.Name) else ann.value.attr
+
             if head in ('Ptr', 'ConstPtr', 'Ref'):
                 return PtrType(self._resolve_ann(ann.slice, ns), is_const=(head == 'ConstPtr'))
+
             if head == 'Atomic':
                 return self._bridge.to_ctype(LlAtomicType(self._resolve_ann(ann.slice, ns)), ns)
+
             if head == 'Array' and isinstance(ann.slice, ast.Tuple) and len(ann.slice.elts) == 2:
                 elem = self._resolve_ann(ann.slice.elts[0], ns)
                 return ArrayType(elem, self._eval_const_expr(ann.slice.elts[1], ns))
+
         try:
             desc = eval(compile(ast.Expression(ann), '<ann>', 'eval'), {}, dict(ns))  # noqa: S307
             return self._bridge.to_ctype(desc, ns)
@@ -432,6 +477,7 @@ class Llpy2MirFastLowerer:
     def _eval_const_expr(self, node: ast.expr, ns: ta.Mapping[str, ta.Any]) -> int:
         if isinstance(node, ast.Constant) and isinstance(node.value, int):
             return int(node.value)
+
         if isinstance(node, ast.Subscript):
             head = (
                 node.value.id if isinstance(node.value, ast.Name)
@@ -439,23 +485,30 @@ class Llpy2MirFastLowerer:
             )
             if head == 'Literal':
                 return self._eval_const_expr(node.slice, ns)
+
         if isinstance(node, ast.Name):
             if self._frames and node.id in self._cur_frame().const_locals:
                 return int(self._cur_frame().const_locals[node.id])
+
             if node.id in self._c_consts:
                 return self._c_consts[node.id]
+
             if node.id in ns and isinstance(ns[node.id], int):
                 return int(ns[node.id])
+
         try:
             val = eval(compile(ast.Expression(node), '<const>', 'eval'), {}, dict(ns))  # noqa: S307
         except (NameError, SyntaxError, TypeError, ValueError, AttributeError) as exc:
             raise LowerError(f'expected compile-time integer constant: {ast.dump(node)}') from exc
+
         if ta.get_origin(val) is ta.Literal:
             largs = ta.get_args(val)
             if len(largs) == 1 and isinstance(largs[0], int):
                 return int(largs[0])
+
         if isinstance(val, int):
             return int(val)
+
         raise LowerError(f'expected compile-time integer constant: {ast.dump(node)}')
 
     def _resolve_func_sig(
@@ -470,14 +523,18 @@ class Llpy2MirFastLowerer:
         ret_ty = self._resolve_ann(fdef.returns, ns)
         params: list[FuncParamType] = []
         args_list = fdef.args.args[:1] if is_raii_exit else fdef.args.args
+
         for idx, arg in enumerate(args_list):
             if arg.arg in spec_names:
                 continue
+
             if arg.annotation is None and idx == 0 and arg.arg == 'self' and default_self_struct is not None:
                 pty: CType = PtrType(self._bridge.resolve_struct(default_self_struct, ns))
             else:
                 pty = self._resolve_ann(arg.annotation, ns)
+
             params.append(FuncParamType(name=arg.arg, ty=pty))
+
         return FuncType(ret=ret_ty, params=tuple(params), vararg=False)
 
     def _emit_inline_call(
@@ -563,13 +620,17 @@ class Llpy2MirFastLowerer:
     def _lower_stmt(self, stmt: ast.stmt) -> None:
         b = self._cur_b()
         fr = self._cur_frame()
+
         if isinstance(stmt, (ast.Pass, ast.Global)):
             return
+
         if isinstance(stmt, ast.Expr):
             if isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
                 return
+
             self._lower_expr(stmt.value)
             return
+
         if isinstance(stmt, ast.AnnAssign):
             if not isinstance(stmt.target, ast.Name):
                 raise LowerError('annotated assignment target must be a variable name')
@@ -582,6 +643,7 @@ class Llpy2MirFastLowerer:
             else:
                 self._store_to_lval(_MLVal(slot, ty), self._lower_expr(stmt.value))
             return
+
         if isinstance(stmt, ast.Assign):
             if len(stmt.targets) != 1:
                 raise LowerError('chained assignment not supported')
@@ -595,12 +657,14 @@ class Llpy2MirFastLowerer:
                 return
             self._store_to_lval(self._lower_lval(tgt), val)
             return
+
         if isinstance(stmt, ast.AugAssign):
             lv = self._lower_lval(stmt.target)
             cur = self._load_from_lval(lv)
             rhs = self._lower_expr(stmt.value)
             self._store_to_lval(lv, self._emit_binop(stmt.op, cur, rhs))
             return
+
         if isinstance(stmt, ast.Return):
             if stmt.value is None or isinstance(fr.ret_ty, VoidType):
                 if stmt.value is not None:
@@ -620,31 +684,39 @@ class Llpy2MirFastLowerer:
             else:
                 b.ret(val.val)
             return
+
         if isinstance(stmt, ast.If):
             self._lower_if(stmt)
             return
+
         if isinstance(stmt, ast.While):
             self._lower_while(stmt)
             return
+
         if isinstance(stmt, ast.For):
             self._lower_for(stmt)
             return
+
         if isinstance(stmt, ast.Match):
             self._lower_match(stmt)
             return
+
         if isinstance(stmt, ast.With):
             self._lower_with(stmt)
             return
+
         if isinstance(stmt, ast.Break):
             lbl, depth = fr.break_stack[-1]
             self._emit_raii_down_to(depth)
             b.jmp(lbl)
             return
+
         if isinstance(stmt, ast.Continue):
             lbl, depth = fr.continue_stack[-1]
             self._emit_raii_down_to(depth)
             b.jmp(lbl)
             return
+
         raise LowerError(f'unsupported statement in MIR fast-path: {type(stmt).__name__}')
 
     def _lower_if(self, stmt: ast.If) -> None:
@@ -652,6 +724,7 @@ class Llpy2MirFastLowerer:
         cold_then = False
         cold_else = False
         test_expr = stmt.test
+
         if isinstance(test_expr, ast.Call) and isinstance(test_expr.func, ast.Name) and len(test_expr.args) == 1:
             hint_name = test_expr.func.id
             if hint_name == 'unlikely':
@@ -672,13 +745,16 @@ class Llpy2MirFastLowerer:
         cond = self._to_cond_w(cond_v)
         then_lbl = self._fresh_lbl('if_t')
         end_lbl = self._fresh_lbl('if_e')
+
         if cold_then:
             b.mark_cold(then_lbl)
+
         if stmt.orelse:
             else_lbl = self._fresh_lbl('if_f')
             if cold_else:
                 b.mark_cold(else_lbl)
             b.jnz(cond, then_lbl, else_lbl)
+
             b.block(then_lbl)
             for s in stmt.body:
                 if self._is_terminated():
@@ -686,6 +762,7 @@ class Llpy2MirFastLowerer:
                 self._lower_stmt(s)
             if not self._is_terminated():
                 b.jmp(end_lbl)
+
             b.block(else_lbl)
             for s in stmt.orelse:
                 if self._is_terminated():
@@ -693,8 +770,10 @@ class Llpy2MirFastLowerer:
                 self._lower_stmt(s)
             if not self._is_terminated():
                 b.jmp(end_lbl)
+
         else:
             b.jnz(cond, then_lbl, end_lbl)
+
             b.block(then_lbl)
             for s in stmt.body:
                 if self._is_terminated():
@@ -702,6 +781,7 @@ class Llpy2MirFastLowerer:
                 self._lower_stmt(s)
             if not self._is_terminated():
                 b.jmp(end_lbl)
+
         b.block(end_lbl)
 
     def _lower_while(self, stmt: ast.While) -> None:
@@ -998,40 +1078,55 @@ class Llpy2MirFastLowerer:
     def _lower_expr(self, node: ast.expr) -> _MVal:  # noqa: C901, PLR0911, PLR0912
         b = self._cur_b()
         fr = self._cur_frame()
+
         if isinstance(node, ast.Constant):
             if isinstance(node.value, bool):
                 return _MVal(ScalarConst(1 if node.value else 0), C_BOOL, node.value)
+
             if isinstance(node.value, int):
                 return _MVal(ScalarConst(node.value), C_LONG, node.value)
+
             if isinstance(node.value, float):
                 bits = _UNPACK_U64(_PACK_F64(node.value))[0]
                 return _MVal(b.from_bits(Const(bits)), C_DOUBLE, node.value)
+
             if node.value is None:
                 return _MVal(ScalarConst(0), C_VOID_PTR, 0)
+
             raise LowerError(f'unsupported constant in MIR fast-path: {node.value!r}')
 
         if isinstance(node, ast.Name):
             if node.id in fr.const_locals:
                 cv = fr.const_locals[node.id]
+
                 if isinstance(cv, bool):
                     return _MVal(ScalarConst(1 if cv else 0), C_BOOL, cv)
+
                 if isinstance(cv, float):
                     bits = _UNPACK_U64(_PACK_F64(cv))[0]
                     return _MVal(b.from_bits(Const(bits)), C_DOUBLE, cv)
+
                 return _MVal(ScalarConst(int(cv)), C_LONG, int(cv))
+
             if node.id in fr.locals_:
                 return self._load_from_lval(self._lower_lval(node))
+
             if node.id in self._c_consts:
                 iv = self._c_consts[node.id]
                 return _MVal(ScalarConst(iv), C_LONG, iv)
+
             obj = fr.ns.get(node.id)
+
             if isinstance(obj, bool):
                 return _MVal(ScalarConst(1 if obj else 0), C_BOOL, obj)
+
             if isinstance(obj, int):
                 return _MVal(ScalarConst(obj), C_LONG, obj)
+
             if isinstance(obj, float):
                 bits = _UNPACK_U64(_PACK_F64(obj))[0]
                 return _MVal(b.from_bits(Const(bits)), C_DOUBLE, obj)
+
             raise LowerError(f'undeclared identifier in MIR fast-path: {node.id!r}')
 
         if isinstance(node, (ast.Attribute, ast.Subscript)):
@@ -1039,21 +1134,28 @@ class Llpy2MirFastLowerer:
 
         if isinstance(node, ast.UnaryOp):
             v = self._lower_expr(node.operand)
+
             if isinstance(node.op, ast.UAdd):
                 return v
+
             if isinstance(node.op, ast.USub):
                 if isinstance(v.cval, int) and not isinstance(v.cval, bool):
                     return _MVal(ScalarConst(-v.cval), v.ty, -v.cval)
+
                 mty = check.not_none(_ctype_to_mir_ty(v.ty, self._layout))
                 return _MVal(b.sub(ScalarConst(0), v.val, ty=mty), v.ty)
+
             if isinstance(node.op, ast.Invert):
                 mty = check.not_none(_ctype_to_mir_ty(v.ty, self._layout))
                 return _MVal(b.xor(v.val, ScalarConst(-1), ty=mty), v.ty)
+
             if isinstance(node.op, ast.Not):
                 if v.cval is not None:
                     nb = not bool(v.cval)
                     return _MVal(ScalarConst(1 if nb else 0), C_BOOL, nb)
+
                 return _MVal(b.cmp('ceqw', self._to_cond_w(v), ScalarConst(0), ty=Ty.W), C_BOOL)
+
             raise LowerError(f'unsupported unary op: {type(node.op).__name__}')
 
         if isinstance(node, ast.BinOp):
@@ -1112,24 +1214,34 @@ class Llpy2MirFastLowerer:
 
         if isinstance(op, ast.Add):
             return _MVal(b.add(lc.val, rc.val, ty=mty), cty)
+
         if isinstance(op, ast.Sub):
             return _MVal(b.sub(lc.val, rc.val, ty=mty), cty)
+
         if isinstance(op, ast.Mult):
             return _MVal(b.mul(lc.val, rc.val, ty=mty), cty)
+
         if isinstance(op, (ast.Div, ast.FloorDiv)):
             return _MVal(b.udiv(lc.val, rc.val, ty=mty) if is_unsigned else b.div(lc.val, rc.val, ty=mty), cty)
+
         if isinstance(op, ast.Mod):
             return _MVal(b.urem(lc.val, rc.val, ty=mty) if is_unsigned else b.rem(lc.val, rc.val, ty=mty), cty)
+
         if isinstance(op, ast.BitAnd):
             return _MVal(b.and_(lc.val, rc.val, ty=mty), cty)
+
         if isinstance(op, ast.BitOr):
             return _MVal(b.or_(lc.val, rc.val, ty=mty), cty)
+
         if isinstance(op, ast.BitXor):
             return _MVal(b.xor(lc.val, rc.val, ty=mty), cty)
+
         if isinstance(op, ast.LShift):
             return _MVal(b.shl(lc.val, rc.val, ty=mty), cty)
+
         if isinstance(op, ast.RShift):
             return _MVal(b.shr(lc.val, rc.val, ty=mty) if is_unsigned else b.sar(lc.val, rc.val, ty=mty), cty)
+
         raise LowerError(f'unsupported binop in MIR fast-path: {type(op).__name__}')
 
     def _lower_boolop(self, node: ast.BoolOp) -> _MVal:
@@ -1161,8 +1273,8 @@ class Llpy2MirFastLowerer:
             rty = decay_type(right.ty)
             cty: CType = (
                 (lty if isinstance(lty, PtrType) else rty)
-                if (isinstance(lty, PtrType) or isinstance(rty, PtrType))
-                else self._common_arith_type(lty, rty)
+                if (isinstance(lty, PtrType) or isinstance(rty, PtrType)) else
+                self._common_arith_type(lty, rty)
             )
             lc = self._convert(left, cty)
             rc = self._convert(right, cty)
@@ -1204,28 +1316,35 @@ class Llpy2MirFastLowerer:
         if name == 'addr_of':
             lv = self._lower_lval(node.args[0])
             return _MVal(lv.addr, PtrType(lv.ty))
+
         if name == 'deref':
             pv = self._lower_expr(node.args[0])
             pty = decay_type(pv.ty)
             if not isinstance(pty, PtrType):
                 raise LowerError('deref() requires a pointer')
             return self._load_from_lval(_MLVal(pv.val, pty.pointee))
+
         if name == 'cast':
             return self._convert(self._lower_expr(node.args[1]), self._resolve_ann(node.args[0], fr.ns))
+
         if name == 'sizeof':
             sz = self._layout.size_of(self._resolve_ann(node.args[0], fr.ns))
             return _MVal(ScalarConst(sz), C_ULONG, sz)
+
         if name == 'alignof':
             al = self._layout.align_of(self._resolve_ann(node.args[0], fr.ns))
             return _MVal(ScalarConst(al), C_ULONG, al)
+
         if name == 'offsetof':
             cty = self._resolve_ann(node.args[0], fr.ns)
-            if not isinstance(cty, RecordRefType) or not (
-                isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)
+            if (
+                not isinstance(cty, RecordRefType) or
+                not (isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str))
             ):
                 raise LowerError('invalid offsetof() args')
             fl = check.not_none(self._layout.record_layout(cty.record_id).by_name.get(node.args[1].value))
             return _MVal(ScalarConst(fl.offset), C_ULONG, fl.offset)
+
         if name == 'zero_init':
             zty = self._resolve_ann(node.args[0], fr.ns)
             slot = self._hoist_alloc(self._layout.size_of(zty))
@@ -1233,9 +1352,11 @@ class Llpy2MirFastLowerer:
             if isinstance(zty, (RecordRefType, ArrayType)):
                 return _MVal(slot, zty)
             return self._load_from_lval(_MLVal(slot, zty))
+
         if name in ('likely', 'unlikely'):
             v = self._lower_expr(node.args[0])
             return _MVal(self._to_cond_w(v), C_BOOL, bool(v.cval) if v.cval is not None else None)
+
         if name == 'atomic_load':
             pv = self._lower_expr(node.args[0])
             pty = decay_type(pv.ty)
@@ -1246,6 +1367,7 @@ class Llpy2MirFastLowerer:
             order = self._eval_mem_order(node.args[1]) if len(node.args) > 1 else MemoryOrder.ACQUIRE
             amode: ta.Literal['relaxed', 'acquire'] = 'relaxed' if order is MemoryOrder.RELAXED else 'acquire'
             return _MVal(b.load(pv.val, ty=mty, op=_load_op(vty, self._layout), atomic=amode), vty)
+
         if name == 'atomic_store':
             pv = self._lower_expr(node.args[0])
             pty = decay_type(pv.ty)
@@ -1340,26 +1462,34 @@ class Llpy2MirFastLowerer:
         sm = check.not_none(_ctype_to_mir_ty(src_ty, self._layout))
         dm = check.not_none(_ctype_to_mir_ty(clean_dst, self._layout))
         dit = as_int_type(clean_dst)
+
         if dit is not None and dit.is_bool:
             return _MVal(self._to_cond_w(tv), clean_dst)
+
         if sm is dm:
             return _MVal(tv.val, clean_dst, tv.cval)
+
         sit = as_int_type(src_ty)
         s_signed = sit is not None and sit.signed
         d_signed = dit is not None and dit.signed
+
         if sm is Ty.W and dm is Ty.L:
             d = b.tmp()
             b.emit(Conv(d, Ty.L, 'extsw' if s_signed else 'extuw', tv.val))
             return _MVal(d, clean_dst)
+
         if sm is Ty.L and dm is Ty.W:
             return _MVal(b.copy(tv.val, ty=Ty.W), clean_dst)
+
         if dm is Ty.D and sm in (Ty.W, Ty.L):
             op = ('sltof' if s_signed else 'ultof') if sm is Ty.L else ('swtof' if s_signed else 'uwtof')
             d = b.tmp()
             b.emit(Conv(d, Ty.D, op, tv.val))
             return _MVal(d, clean_dst)
+
         if sm is Ty.D and dm in (Ty.W, Ty.L):
             d = b.tmp()
             b.emit(Conv(d, dm, 'dtosi' if d_signed else 'dtoui', tv.val))
             return _MVal(d, clean_dst)
+
         raise LowerError(f'unsupported MIR fast-path cast {src_ty!r} -> {clean_dst!r}')

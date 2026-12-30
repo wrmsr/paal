@@ -75,17 +75,24 @@ def _ir_val_scalar_ty(v: IrValue) -> ScalarType:
 def _ir_to_mir_ty(ty: IrType) -> Ty | None:
     if not isinstance(ty, ScalarType):
         raise LowerError(f'paal.mir emitter expects scalar IR types, got {ty!r}')
+
     k = ty.kind
+
     if k is ScalarKind.VOID:
         return None
+
     if k in (ScalarKind.I8, ScalarKind.U8, ScalarKind.I16, ScalarKind.U16, ScalarKind.I32, ScalarKind.U32):
         return Ty.W
+
     if k in (ScalarKind.I64, ScalarKind.U64, ScalarKind.PTR):
         return Ty.L
+
     if k is ScalarKind.F32:
         return Ty.S
+
     if k is ScalarKind.F64:
         return Ty.D
+
     raise LowerError(f'unsupported scalar kind for MIR: {k}')
 
 
@@ -119,6 +126,7 @@ def _cmp_op(pred: CmpPred, ty: ScalarType) -> str:
             CmpPred.GT: 'cgtd',
             CmpPred.GE: 'cged',
         }[pred]
+
     if ty.kind is ScalarKind.F32:
         return {
             CmpPred.EQ: 'ceqs',
@@ -128,12 +136,15 @@ def _cmp_op(pred: CmpPred, ty: ScalarType) -> str:
             CmpPred.GT: 'cgts',
             CmpPred.GE: 'cges',
         }[pred]
+
     suf = 'l' if ty.byte_size == 8 else 'w'
     if pred is CmpPred.EQ:
         return f'ceq{suf}'
     if pred is CmpPred.NE:
         return f'cne{suf}'
+
     sign = 's' if ty.is_signed else 'u'
+
     return {
         CmpPred.LT: f'c{sign}lt{suf}',
         CmpPred.LE: f'c{sign}le{suf}',
@@ -211,19 +222,24 @@ class IrToMirEmitter:
         def v_of(iv: IrValue) -> Value:
             if isinstance(iv, Reg):
                 return val_map[iv.name]
+
             if isinstance(iv, IntConst):
                 return ScalarConst(iv.value)
+
             if isinstance(iv, FloatConst):
                 if iv.ty.kind is ScalarKind.F32:
                     bits32 = _UNPACK_U32(_PACK_F32(iv.value))[0]
                     return b.from_bits32(Const(bits32))
+
                 bits = _UNPACK_U64(_PACK_F64(iv.value))[0]
                 return b.from_bits(Const(bits))
+
             if isinstance(iv, SymAddr):
                 addr = sym_map.get(iv.name)
                 if addr is None:
                     raise LowerError(f'unresolved symbol {iv.name!r} when emitting MIR')
                 return Const(addr)
+
             raise LowerError(f'unsupported IR value for MIR: {iv!r}')
 
         if inline_exit is not None and fn.blocks:
@@ -232,6 +248,7 @@ class IrToMirEmitter:
         for blk in fn.blocks:
             cur_lbl = lbl_map[blk.label]
             b.block(cur_lbl)
+
             for inst in blk.insts:
                 if isinstance(inst, Alloca):
                     dst = check.isinstance(val_map[inst.result.name], Temp)
@@ -241,14 +258,17 @@ class IrToMirEmitter:
                     while idx < len(entry.insts) and isinstance(entry.insts[idx], MirPhi):
                         idx += 1
                     entry.insts.insert(idx, Alloc(dst, inst.size))
+
                 elif isinstance(inst, Load):
                     dst = check.isinstance(val_map[inst.result.name], Temp)
                     mty = check.not_none(_ir_to_mir_ty(inst.load_ty))
                     t = b.load(v_of(inst.addr), ty=mty, op=_load_op(inst.load_ty))
                     _bind_copy(b, dst, mty, t)
+
                 elif isinstance(inst, Store):
                     mty = check.not_none(_ir_to_mir_ty(inst.store_ty))
                     b.store(v_of(inst.value), v_of(inst.addr), ty=mty, op=_store_op(inst.store_ty))
+
                 elif isinstance(inst, AtomicLoad):
                     dst = check.isinstance(val_map[inst.result.name], Temp)
                     mty = check.not_none(_ir_to_mir_ty(inst.load_ty))
@@ -257,12 +277,14 @@ class IrToMirEmitter:
                     )
                     t = b.load(v_of(inst.addr), ty=mty, op=_load_op(inst.load_ty), atomic=amode)
                     _bind_copy(b, dst, mty, t)
+
                 elif isinstance(inst, AtomicStore):
                     mty = check.not_none(_ir_to_mir_ty(inst.store_ty))
                     smode: ta.Literal['relaxed', 'release'] = (
                         'relaxed' if inst.order is MemoryOrder.RELAXED else 'release'
                     )
                     b.store(v_of(inst.value), v_of(inst.addr), ty=mty, op=_store_op(inst.store_ty), atomic=smode)
+
                 elif isinstance(inst, ZeroMem):
                     base = v_of(inst.dst)
                     off = 0
@@ -274,12 +296,14 @@ class IrToMirEmitter:
                         a = base if off == 0 else b.add(base, off, ty=Ty.L)
                         b.store(ScalarConst(0), a, ty=Ty.W, op='storeb')
                         off += 1
+
                 elif isinstance(inst, BinOp):
                     dst = check.isinstance(val_map[inst.result.name], Temp)
                     mty = check.not_none(_ir_to_mir_ty(inst.result.ty))
                     lv, rv = v_of(inst.lhs), v_of(inst.rhs)
                     t = _emit_mir_binop(b, inst.op, lv, rv, mty, inst.result.ty)
                     _bind_copy(b, dst, mty, t)
+
                 elif isinstance(inst, UnaryOp):
                     dst = check.isinstance(val_map[inst.result.name], Temp)
                     mty = check.not_none(_ir_to_mir_ty(inst.result.ty))
@@ -289,19 +313,23 @@ class IrToMirEmitter:
                     else:
                         t = b.xor(ov, ScalarConst(-1), ty=mty)
                     _bind_copy(b, dst, mty, t)
+
                 elif isinstance(inst, CmpOp):
                     dst = check.isinstance(val_map[inst.result.name], Temp)
                     lty = _ir_val_scalar_ty(inst.lhs)
                     t = b.cmp(_cmp_op(inst.pred, lty), v_of(inst.lhs), v_of(inst.rhs), ty=Ty.W)
                     _bind_copy(b, dst, Ty.W, t)
+
                 elif isinstance(inst, PtrAdd):
                     dst = check.isinstance(val_map[inst.result.name], Temp)
                     t = b.add(v_of(inst.base), v_of(inst.offset), ty=Ty.L)
                     _bind_copy(b, dst, Ty.L, t)
+
                 elif isinstance(inst, Copy):
                     dst = check.isinstance(val_map[inst.result.name], Temp)
                     mty = check.not_none(_ir_to_mir_ty(inst.result.ty))
                     _bind_copy(b, dst, mty, v_of(inst.src))
+
                 elif isinstance(inst, Cast):
                     dst = check.isinstance(val_map[inst.result.name], Temp)
                     src_ty = _ir_val_scalar_ty(inst.src)
@@ -309,6 +337,7 @@ class IrToMirEmitter:
                     mty = check.not_none(_ir_to_mir_ty(dst_ty))
                     cast_v = _emit_mir_cast(b, v_of(inst.src), src_ty, dst_ty, inst.to_bool)
                     _bind_copy(b, dst, mty, cast_v)
+
                 elif isinstance(inst, Call):
                     cargs = [(check.not_none(_ir_to_mir_ty(a.ty)), v_of(a.value)) for a in inst.args]
                     rty = _ir_to_mir_ty(inst.ret_ty)
@@ -316,19 +345,24 @@ class IrToMirEmitter:
                     if inst.result is not None and res_t is not None and rty is not None:
                         dst = check.isinstance(val_map[inst.result.name], Temp)
                         _bind_copy(b, dst, rty, res_t)
+
                 elif isinstance(inst, Phi):
                     dst = check.isinstance(val_map[inst.result.name], Temp)
                     mty = check.not_none(_ir_to_mir_ty(inst.result.ty))
                     inc = tuple((lbl_map[plbl], v_of(pv)) for plbl, pv in inst.incoming)
                     b.emit(MirPhi(dst, mty, inc))
+
                 else:
                     raise LowerError(f'unsupported IR instruction for MIR emitter: {type(inst).__name__}')
 
             term = blk.term
+
             if isinstance(term, Jump):
                 b.jmp(lbl_map[term.target])
+
             elif isinstance(term, Branch):
                 b.jnz(v_of(term.cond), lbl_map[term.if_true], lbl_map[term.if_false])
+
             elif isinstance(term, Switch):
                 # Lower switch to a compare-branch chain in MIR.
                 sv = v_of(term.value)
@@ -342,6 +376,7 @@ class IrToMirEmitter:
                         b.block(nxt_lbl)
                 if not term.cases:
                     b.jmp(lbl_map[term.default])
+
             elif isinstance(term, Return):
                 ret_v: Value | None = v_of(term.value) if term.value is not None else None
                 if inline_exit is not None:
@@ -350,8 +385,10 @@ class IrToMirEmitter:
                     b.jmp(inline_exit)
                 else:
                     b.ret(ret_v)
+
             elif isinstance(term, Unreachable):
                 b.ret(None)
+
             else:
                 raise LowerError(f'unsupported IR terminator for MIR emitter: {type(term).__name__}')
 
@@ -372,30 +409,42 @@ def _emit_mir_binop(
 ) -> Temp:
     if op is BinOpKind.ADD:
         return b.add(lhs, rhs, ty=mty)
+
     if op is BinOpKind.SUB:
         return b.sub(lhs, rhs, ty=mty)
+
     if op is BinOpKind.MUL:
         return b.mul(lhs, rhs, ty=mty)
+
     if op is BinOpKind.DIV:
         if isinstance(ir_ty, ScalarType) and not ir_ty.is_signed and not ir_ty.is_float:
             return b.udiv(lhs, rhs, ty=mty)
+
         return b.div(lhs, rhs, ty=mty)
+
     if op is BinOpKind.REM:
         if isinstance(ir_ty, ScalarType) and not ir_ty.is_signed:
             return b.urem(lhs, rhs, ty=mty)
+
         return b.rem(lhs, rhs, ty=mty)
+
     if op is BinOpKind.AND:
         return b.and_(lhs, rhs, ty=mty)
+
     if op is BinOpKind.OR:
         return b.or_(lhs, rhs, ty=mty)
+
     if op is BinOpKind.XOR:
         return b.xor(lhs, rhs, ty=mty)
+
     if op is BinOpKind.SHL:
         return b.shl(lhs, rhs, ty=mty)
+
     if op is BinOpKind.SHR:
         if isinstance(ir_ty, ScalarType) and ir_ty.is_signed:
             return b.sar(lhs, rhs, ty=mty)
         return b.shr(lhs, rhs, ty=mty)
+
     raise LowerError(f'unsupported binop for MIR: {op}')
 
 
@@ -409,25 +458,32 @@ def _emit_mir_cast(
     if to_bool:
         op = 'cned' if src_ty.kind is ScalarKind.F64 else ('cnel' if src_ty.byte_size == 8 else 'cnew')
         return b.cmp(op, src, ScalarConst(0), ty=Ty.W)
+
     sm = check.not_none(_ir_to_mir_ty(src_ty))
     dm = check.not_none(_ir_to_mir_ty(dst_ty))
+
     if sm is dm:
         return src
+
     if sm is Ty.W and dm is Ty.L:
         op = 'extsw' if src_ty.is_signed else 'extuw'
         d = b.tmp()
         b.emit(Conv(d, Ty.L, op, src))
         return d
+
     if sm is Ty.L and dm is Ty.W:
         return b.copy(src, ty=Ty.W)
+
     if dm is Ty.D and sm in (Ty.W, Ty.L):
         op = ('sltof' if src_ty.is_signed else 'ultof') if sm is Ty.L else ('swtof' if src_ty.is_signed else 'uwtof')
         d = b.tmp()
         b.emit(Conv(d, Ty.D, op, src))
         return d
+
     if sm is Ty.D and dm in (Ty.W, Ty.L):
         op = 'dtosi' if dst_ty.is_signed else 'dtoui'
         d = b.tmp()
         b.emit(Conv(d, dm, op, src))
         return d
+
     raise LowerError(f'unsupported MIR cast {src_ty!r} -> {dst_ty!r}')

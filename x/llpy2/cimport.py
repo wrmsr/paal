@@ -220,10 +220,13 @@ class CHeaderModule:
                 if ty.record_id not in rid_remap:
                     rid_remap[ty.record_id] = len(rid_remap)
                     queue.append(ty.record_id)
+
             elif isinstance(ty, PtrType):
                 visit_type(ty.pointee)
+
             elif isinstance(ty, ArrayType):
                 visit_type(ty.elem)
+
             elif isinstance(ty, FuncType):
                 visit_type(ty.ret)
                 for p in ty.params:
@@ -231,8 +234,10 @@ class CHeaderModule:
 
         for ty in sel_typedefs.values():
             visit_type(ty)
+
         for ref in sel_tags.values():
             visit_type(ref)
+
         for fn_ty in sel_funcs.values():
             visit_type(fn_ty)
 
@@ -248,6 +253,7 @@ class CHeaderModule:
         records_out: list[dict[str, ta.Any]] = []
         for old_rid in queue:
             rdef = self.records.get(old_rid)
+
             fields_json: list[dict[str, ta.Any]] | None = None
             if rdef.fields is not None:
                 fields_json = [
@@ -258,6 +264,7 @@ class CHeaderModule:
                     }
                     for fl in rdef.fields
                 ]
+
             records_out.append({
                 'tag': rdef.tag,
                 'is_union': rdef.is_union,
@@ -296,11 +303,15 @@ class CHeaderModule:
 
         if data.get('schema') != 1:
             raise CImportError(f'unsupported CHeaderModule snapshot schema: {data.get("schema")!r}')
+
         target = parse_target(str(data['target']))
+
         records = RecordRegistry()
+
         raw_recs = data['records']
         for rec in raw_recs:
             records.declare(rec['tag'], is_union=bool(rec['is_union']))
+
         for rid, rec in enumerate(raw_recs):
             if rec['fields'] is not None:
                 flds = [
@@ -311,6 +322,7 @@ class CHeaderModule:
                     )
                     for fl in rec['fields']
                 ]
+
                 records.define(
                     rid,
                     flds,
@@ -319,20 +331,25 @@ class CHeaderModule:
                 )
 
         typedefs = {k: _decode_ctype(v) for k, v in data['typedefs'].items()}
+
         struct_tags: dict[str, RecordRefType] = {}
         for k, v in data['struct_tags'].items():
             dt = _decode_ctype(v)
             if not isinstance(dt, RecordRefType):
                 raise CImportError(f'invalid struct tag in snapshot: {k!r}')
             struct_tags[k] = dt
+
         functions: dict[str, FuncType] = {}
         for k, v in data['functions'].items():
             ft = _decode_ctype(v)
             if not isinstance(ft, FuncType):
                 raise CImportError(f'invalid function type in snapshot: {k!r}')
             functions[k] = ft
+
         constants = {str(k): int(v) for k, v in data['constants'].items()}
+
         layout = LayoutCalculator(target, records)
+
         return cls(
             target=target,
             records=records,
@@ -351,6 +368,7 @@ class CHeaderModule:
 def _encode_ctype(ty: CType, rid_remap: ta.Mapping[int, int]) -> dict[str, ta.Any]:
     if isinstance(ty, VoidType):
         return {'k': 'void'}
+
     if isinstance(ty, IntType):
         d: dict[str, ta.Any] = {'k': 'int', 'rank': int(ty.rank), 'signed': ty.signed}
         if ty.is_atomic:
@@ -358,6 +376,7 @@ def _encode_ctype(ty: CType, rid_remap: ta.Mapping[int, int]) -> dict[str, ta.An
         if ty.is_volatile:
             d['volatile'] = True
         return d
+
     if isinstance(ty, FloatType):
         d = {'k': 'float', 'fk': ty.kind.value}
         if ty.is_atomic:
@@ -365,6 +384,7 @@ def _encode_ctype(ty: CType, rid_remap: ta.Mapping[int, int]) -> dict[str, ta.An
         if ty.is_volatile:
             d['volatile'] = True
         return d
+
     if isinstance(ty, PtrType):
         d = {'k': 'ptr', 'to': _encode_ctype(ty.pointee, rid_remap)}
         if ty.is_const:
@@ -374,8 +394,10 @@ def _encode_ctype(ty: CType, rid_remap: ta.Mapping[int, int]) -> dict[str, ta.An
         if ty.is_volatile:
             d['volatile'] = True
         return d
+
     if isinstance(ty, ArrayType):
         return {'k': 'arr', 'elem': _encode_ctype(ty.elem, rid_remap), 'len': ty.length}
+
     if isinstance(ty, FuncType):
         return {
             'k': 'fn',
@@ -384,17 +406,22 @@ def _encode_ctype(ty: CType, rid_remap: ta.Mapping[int, int]) -> dict[str, ta.An
             'vararg': ty.vararg,
             'unproto': ty.unprototyped,
         }
+
     if isinstance(ty, RecordRefType):
         return {'k': 'rec', 'id': rid_remap[ty.record_id], 'tag': ty.tag, 'union': ty.is_union}
+
     if isinstance(ty, EnumType):
         return {'k': 'enum', 'tag': ty.tag, 'under': _encode_ctype(ty.underlying, rid_remap)}
+
     raise CImportError(f'cannot serialize CType: {ty!r}')
 
 
 def _decode_ctype(d: ta.Mapping[str, ta.Any]) -> CType:
     k = d['k']
+
     if k == 'void':
         return VoidType()
+
     if k == 'int':
         return IntType(
             rank=IntRank(d['rank']),
@@ -402,12 +429,14 @@ def _decode_ctype(d: ta.Mapping[str, ta.Any]) -> CType:
             is_atomic=bool(d.get('atomic', False)),
             is_volatile=bool(d.get('volatile', False)),
         )
+
     if k == 'float':
         return FloatType(
             kind=FloatKind(d['fk']),
             is_atomic=bool(d.get('atomic', False)),
             is_volatile=bool(d.get('volatile', False)),
         )
+
     if k == 'ptr':
         return PtrType(
             pointee=_decode_ctype(d['to']),
@@ -415,8 +444,10 @@ def _decode_ctype(d: ta.Mapping[str, ta.Any]) -> CType:
             is_atomic=bool(d.get('atomic', False)),
             is_volatile=bool(d.get('volatile', False)),
         )
+
     if k == 'arr':
         return ArrayType(elem=_decode_ctype(d['elem']), length=d['len'])
+
     if k == 'fn':
         params = tuple(FuncParamType(name=p[0], ty=_decode_ctype(p[1])) for p in d['params'])
         return FuncType(
@@ -425,13 +456,16 @@ def _decode_ctype(d: ta.Mapping[str, ta.Any]) -> CType:
             vararg=bool(d.get('vararg', False)),
             unprototyped=bool(d.get('unproto', False)),
         )
+
     if k == 'rec':
         return RecordRefType(record_id=int(d['id']), tag=d['tag'], is_union=bool(d['union']))
+
     if k == 'enum':
         under = _decode_ctype(d['under'])
         if not isinstance(under, IntType):
             raise CImportError(f'invalid enum underlying type: {under!r}')
         return EnumType(tag=d['tag'], underlying=under)
+
     raise CImportError(f'unknown serialized CType kind: {k!r}')
 
 
@@ -447,24 +481,31 @@ def _ctype_to_pyi(ty: CType, layout: LayoutCalculator, known_structs: set[str]) 
 def _ctype_to_pyi_inner(ty: CType, layout: LayoutCalculator, known_structs: set[str]) -> str:
     if isinstance(ty, VoidType):
         return 'void'
+
     if isinstance(ty, IntType):
         if ty.is_bool:
             return 'bool_'
         bits = layout.size_of(ty) * 8
         return f'{"i" if ty.signed else "u"}{bits}'
+
     if isinstance(ty, EnumType):
         return 'i32'
+
     if isinstance(ty, FloatType):
         return 'f32' if ty.kind is FloatKind.FLOAT else 'f64'
+
     if isinstance(ty, PtrType):
         return f'Ptr[{_ctype_to_pyi(ty.pointee, layout, known_structs)}]'
+
     if isinstance(ty, ArrayType):
         n = ty.length if ty.length is not None else 0
         return f'Array[{_ctype_to_pyi(ty.elem, layout, known_structs)}, ta.Literal[{n}]]'
+
     if isinstance(ty, RecordRefType):
         if ty.tag and ty.tag in known_structs:
             return ty.tag
         return 'ta.Any'
+
     return 'ta.Any'
 
 
@@ -546,16 +587,20 @@ class CHeaderImporter:
             if isinstance(decl, DeclGroup):
                 base_ty = type_resolver.resolve_specs(decl.specs)
                 is_typedef = 'typedef' in decl.specs.storage
+
                 for item in decl.declarators:
                     ty = type_resolver.apply_declarator(base_ty, item.declarator)
+
                     name = declarator_name(item.declarator)
                     if not name:
                         continue
+
                     if is_typedef:
                         scopes.define_typedef(name, ty)
                         typedefs[name] = ty
                     elif isinstance(ty, FuncType):
                         functions[item.asm_label or name] = ty
+
             elif isinstance(decl, FuncDefNode):
                 base_ty = type_resolver.resolve_specs(decl.specs)
                 ty = type_resolver.apply_declarator(base_ty, decl.declarator)
