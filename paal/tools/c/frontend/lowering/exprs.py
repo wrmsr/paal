@@ -466,9 +466,9 @@ class ExprLowerer:
             if isinstance(last, ExprStmt):
                 res = self.lower_expr(last.expr)
                 if (
-                    isinstance(res.ty, RecordRefType)
-                    and not fb.is_terminated
-                    and self._s.has_active_cleanups(len(self._s.cleanup_scopes) - 1)
+                    isinstance(res.ty, RecordRefType) and
+                    not fb.is_terminated and
+                    self._s.has_active_cleanups(len(self._s.cleanup_scopes) - 1)
                 ):
                     sz = self._s.layout.size_of(res.ty)
                     al = self._s.layout.align_of(res.ty)
@@ -550,8 +550,8 @@ class ExprLowerer:
                 rec_ty = bty.pointee
             else:
                 is_lv_base = (
-                    isinstance(node.base, (IdentExpr, IndexExpr, MemberExpr, CompoundLitExpr, GenericExpr))
-                    or (isinstance(node.base, UnaryExpr) and node.base.op == '*')
+                    isinstance(node.base, (IdentExpr, IndexExpr, MemberExpr, CompoundLitExpr, GenericExpr)) or
+                    (isinstance(node.base, UnaryExpr) and node.base.op == '*')
                 )
                 if is_lv_base:
                     base_lv = self.lower_lvalue(node.base)
@@ -702,11 +702,14 @@ class ExprLowerer:
 
     def _lower_unary(self, node: UnaryExpr) -> TypedVal:
         op = node.op
+
         if op == '&':
             lv = self.lower_lvalue(node.operand)
             return TypedVal(lv.addr, PtrType(lv.ty))
+
         if op == '*':
             return self.load_lvalue(self.lower_lvalue(node))
+
         if op in ('++', '--', 'post++', 'post--'):
             lv = self.lower_lvalue(node.operand)
             delta = 1 if op in ('++', 'post++') else -1
@@ -731,10 +734,12 @@ class ExprLowerer:
             return new_val if op in ('++', '--') else old
 
         val = self.lower_expr(node.operand)
+
         if op == '+':
             if is_integer_type(val.ty):
                 return self._s.convert(val, self._s.layout.promote_int(val.ty))
             return val
+
         if op == '-':
             if is_integer_type(val.ty):
                 val = self._s.convert(val, self._s.layout.promote_int(val.ty))
@@ -742,30 +747,36 @@ class ExprLowerer:
             res = self._s.cur_fb().fresh_reg(ir_ty)
             self._s.cur_fb().emit(UnaryOp(res, UnaryOpKind.NEG, val.val))
             return TypedVal(res, val.ty)
+
         if op == '~':
             val = self._s.convert(val, self._s.layout.promote_int(val.ty))
             ir_ty = self._s.typeconv.to_ir_scalar(val.ty)
             res = self._s.cur_fb().fresh_reg(ir_ty)
             self._s.cur_fb().emit(UnaryOp(res, UnaryOpKind.BITNOT, val.val))
             return TypedVal(res, val.ty)
+
         if op == '!':
             ir_ty = self._s.typeconv.to_ir_scalar(decay_type(val.ty))
             zero: IrValue = FloatConst(0.0, ir_ty) if ir_ty.is_float else IntConst(0, ir_ty)
             res = self._s.cur_fb().fresh_reg(IR_I32)
             self._s.cur_fb().emit(CmpOp(res, CmpPred.EQ, val.val, zero))
             return TypedVal(res, C_INT)
+
         raise LowerError(f'unsupported unary operator: {op!r}', location=node.span.to_location())
 
     def _emit_inc_dec(self, val: TypedVal, delta: int) -> TypedVal:
         fb = self._s.cur_fb()
+
         if isinstance(val.ty, PtrType):
             stride = self._s.layout.size_of(val.ty.pointee)
             return TypedVal(self._s.ptr_add_const(val.val, delta * stride), val.ty)
+
         if isinstance(val.ty, FloatType):
             ir_ty = self._s.typeconv.to_ir_scalar(val.ty)
             res = fb.fresh_reg(ir_ty)
             fb.emit(BinOp(res, BinOpKind.ADD, val.val, FloatConst(float(delta), ir_ty)))
             return TypedVal(res, val.ty)
+
         promoted = self._s.layout.promote_int(val.ty)
         pv = self._s.convert(val, promoted)
         ir_ty = self._s.typeconv.to_ir_scalar(promoted)
@@ -776,8 +787,10 @@ class ExprLowerer:
     def _lower_binary(self, node: BinaryExpr) -> TypedVal:
         if node.op == '&&':
             return self._lower_logical_and(node.left, node.right)
+
         if node.op == '||':
             return self._lower_logical_or(node.left, node.right)
+
         left = self.lower_expr(node.left)
         right = self.lower_expr(node.right)
         return self._emit_binary_values(node.op, left, right, span=node.span)
@@ -789,13 +802,16 @@ class ExprLowerer:
 
         if op == '+' and isinstance(lt, PtrType):
             return TypedVal(self._s.emit_ptr_index(left.val, lt, right), lt)
+
         if op == '+' and isinstance(rt, PtrType):
             return TypedVal(self._s.emit_ptr_index(right.val, rt, left), rt)
+
         if op == '-' and isinstance(lt, PtrType) and not isinstance(rt, PtrType):
             idx64 = self._s.convert(right, C_LONG).val
             neg_idx = fb.fresh_reg(IR_I64)
             fb.emit(UnaryOp(neg_idx, UnaryOpKind.NEG, idx64))
             return TypedVal(self._s.emit_ptr_index(left.val, lt, TypedVal(neg_idx, C_LONG)), lt)
+
         if op == '-' and isinstance(lt, PtrType) and isinstance(rt, PtrType):
             li = fb.fresh_reg(IR_I64)
             ri = fb.fresh_reg(IR_I64)

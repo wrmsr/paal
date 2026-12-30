@@ -51,36 +51,48 @@ class TypeConverter:
 
     def to_ir_scalar(self, ty: CType) -> ScalarType:
         ir = self.to_ir_type(ty)
+
         if not isinstance(ir, ScalarType):
             raise LowerError(f'expected scalar IR type, got {ir!r} (from {ty!r})')
+
         return ir
 
     def to_ir_type(self, ty: CType) -> IrType:
         if isinstance(ty, VoidType):
             return IR_VOID
+
         if isinstance(ty, IntType):
             return self._int_to_ir(ty)
+
         if isinstance(ty, EnumType):
             return self._int_to_ir(ty.underlying)
+
         if isinstance(ty, FloatType):
             if ty.kind is FloatKind.FLOAT:
                 return IR_F32
             return IR_F64
+
         if isinstance(ty, (PtrType, ArrayType, FuncType)):
             return IR_PTR
+
         if isinstance(ty, RecordRefType):
             td = self.ensure_typedef(ty.record_id)
             return AggType(td.name, td.size, td.align)
+
         raise LowerError(f'cannot lower C type to IR: {ty!r}')
 
     def _int_to_ir(self, ty: IntType) -> ScalarType:
         sz = self._layout.int_size(ty)
+
         if sz == 1:
             return IR_I8 if ty.signed else IR_U8
+
         if sz == 2:
             return IR_I16 if ty.signed else IR_U16
+
         if sz == 4:
             return IR_I32 if ty.signed else IR_U32
+
         return IR_I64 if ty.signed else IR_U64
 
     def ensure_typedef(self, record_id: int) -> IrTypeDef:
@@ -99,10 +111,10 @@ class TypeConverter:
             # GCC/Clang instead of falling back to QBE opaque ("dark") memory-only passing.
             variants: list[tuple[IrTypeField, ...]] = []
             if (
-                not rdef.is_packed
-                and 0 < rlayout.size <= 32
-                and rlayout.fields
-                and all(self._layout.align_of(fl.ty) <= rlayout.align for fl in rlayout.fields)
+                not rdef.is_packed and
+                0 < rlayout.size <= 32 and
+                rlayout.fields and
+                all(self._layout.align_of(fl.ty) <= rlayout.align for fl in rlayout.fields)
             ):
                 for fl in rlayout.fields:
                     vfields: list[IrTypeField] = []
@@ -114,6 +126,7 @@ class TypeConverter:
                         self._append_type_fields(vfields, fl.ty)
                     if vfields:
                         variants.append(tuple(vfields))
+
             td = IrTypeDef(
                 name=name,
                 align=rlayout.align,
@@ -129,17 +142,21 @@ class TypeConverter:
         # Emit field list matching exact offsets (inserting padding bytes where needed so QBE ABI matches C).
         fields: list[IrTypeField] = []
         cursor = 0
+
         for fl in rlayout.fields:
             if fl.bit_width is not None:
                 # Flatten bitfields conservatively into raw bytes so offsets always match.
                 fields = [IrTypeField(IR_U8, rlayout.size)] if rlayout.size > 0 else []
                 cursor = rlayout.size
                 break
+
             if fl.offset > cursor:
                 fields.append(IrTypeField(IR_U8, fl.offset - cursor))
                 cursor = fl.offset
+
             elif fl.offset < cursor:
                 continue
+
             fsize = self._layout.size_of(fl.ty)
             self._append_type_fields(fields, fl.ty)
             cursor += fsize
@@ -162,6 +179,7 @@ class TypeConverter:
         if isinstance(ty, ArrayType):
             if ty.length is None or ty.length == 0:
                 return
+
             if isinstance(ty.elem, ArrayType):
                 total = self._layout.size_of(ty)
                 elem: CType = ty.elem
@@ -172,6 +190,8 @@ class TypeConverter:
                 if count > 0:
                     out.append(IrTypeField(self.to_ir_type(elem), count))
                 return
+
             out.append(IrTypeField(self.to_ir_type(ty.elem), ty.length))
             return
+
         out.append(IrTypeField(self.to_ir_type(ty), 1))

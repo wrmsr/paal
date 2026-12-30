@@ -771,20 +771,27 @@ class InitLowerer:
                 base = self._try_eval_static_addr(node.base)
                 if base is None:
                     return None
+
                 ptr_ty = self._infer_static_expr_type(node.base)
+
                 if isinstance(ptr_ty, PtrType) and isinstance(ptr_ty.pointee, RecordRefType):
                     fl = self._s.layout.record_layout(ptr_ty.pointee.record_id).by_name.get(node.member)
                     if fl is not None:
                         return DataSymRef(base.symbol, base.offset + fl.offset)
+
                 return None
+
             base = self._try_eval_static_lvalue_addr(node.base)
             if base is None:
                 return None
+
             base_ty = self._static_lvalue_type(node.base)
+
             if isinstance(base_ty, RecordRefType):
                 fl = self._s.layout.record_layout(base_ty.record_id).by_name.get(node.member)
                 if fl is not None:
                     return DataSymRef(base.symbol, base.offset + fl.offset)
+
             return None
 
         if isinstance(node, IndexExpr):
@@ -793,15 +800,19 @@ class InitLowerer:
                 base = self._try_eval_static_addr(node.base)
             if base is None:
                 return None
+
             base_ty = self._static_lvalue_type(node.base)
             if base_ty is None:
                 base_ty = self._infer_static_expr_type(node.base)
+
             if isinstance(base_ty, ArrayType):
                 idx = self._s.const_eval.eval_int(node.index)
                 return DataSymRef(base.symbol, base.offset + idx * self._s.layout.size_of(base_ty.elem))
+
             if isinstance(base_ty, PtrType):
                 idx = self._s.const_eval.eval_int(node.index)
                 return DataSymRef(base.symbol, base.offset + idx * self._s.layout.size_of(base_ty.pointee))
+
             return None
 
         return None
@@ -895,6 +906,7 @@ class InitLowerer:
                         pos += 1
                     idx += 1
                 return
+
             raise LowerError('unsupported local array initializer')
 
         if isinstance(ty, RecordRefType):

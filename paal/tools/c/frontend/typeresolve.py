@@ -352,6 +352,7 @@ class TypeResolver:
                     if self._eval_const(mem.cond) == 0:
                         raise TypeCheckError('_Static_assert failed inside record', location=mem.span.to_location())
                     continue
+
                 if isinstance(mem, FieldDeclNode):
                     fty = self.resolve_decl(mem.specs, mem.declarator)
                     fname = declarator_name(mem.declarator)
