@@ -163,6 +163,11 @@ _MEMKIND: ta.Sequence[int] = tuple(
 _NOT_YET = -2
 
 
+# Cap backward alias queries per `_def` call to prevent quadratic blowup on large straight-line blocks of loads at
+# distinct offsets while preserving forwarding within ordinary windows.
+_MAX_DEF_STEPS = 256
+
+
 class _LoadOpt:
     def __init__(self, ctx: Context) -> None:
         super().__init__()
@@ -372,6 +377,7 @@ class _LoadOpt:
         call_b: Blk = b
         call_iidx: int | None = iidx
         call_il: _Loc = il
+        steps = 0
 
         while True:
             # Enter a fresh `_def(call_sl, call_msk, call_b, call_iidx, call_il)` invocation.
@@ -444,6 +450,12 @@ class _LoadOpt:
                         ins = bins[i]
                         check(ins.op == O.blit0)
                         r1 = ins.arg1
+
+                    steps += 1
+                    if steps > _MAX_DEF_STEPS:
+                        ret = self._bail(cur_sl, cur_msk, orig_il, oldl, oldt)
+                        found_action = True
+                        break
 
                     res, off = alias(cur_sl.ref, cur_sl.off, cur_sl.sz, r1, sz, curf)
                     if res == MUST_ALIAS:

@@ -13,9 +13,9 @@ remat:
 	sd s5, 32(sp)
 	sd s6, 40(sp)
 	mv s2, a2
-	mv s5, a1
+	mv s6, a1
 	mv s1, a0
-	add s6, s1, 8
+	add s5, s1, 8
 	li t0, 8
 	sub s4, s1, t0
 	li t0, 8
@@ -29,8 +29,8 @@ remat:
 	mv a2, s1
 	call sum8
 	mv s3, a0
-	bnez s5, .L2
-	mv s6, s4
+	bnez s6, .L2
+	mv s5, s4
 	add a0, s1, 8
 	li t0, 8
 	sub a2, s1, t0
@@ -62,21 +62,19 @@ remat:
 	li t0, 8
 	sub a2, s1, t0
 	add a1, s1, 8
-	mv a7, s6
+	mv a7, s5
 	mv a6, s1
 	mv a5, a2
 	mv a4, a1
 	mv a3, s1
 	mv a0, s1
 	call sum8
-	add s5, s4, a0
+	add s4, s4, a0
 	addw s3, s3, 1
 	sltu t0, s3, s2
-	beqz t0, .L6
-	mv s4, s5
-	j .L4
-.L6:
-	add a0, s4, a0
+	bnez t0, .L4
+	mv s1, s4
+	mv a0, s1
 	ld s1, 0(sp)
 	ld s2, 8(sp)
 	ld s3, 16(sp)

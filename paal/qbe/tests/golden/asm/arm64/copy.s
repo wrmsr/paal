@@ -5,8 +5,7 @@ f:
 	hint	#34
 	adrp	x0, a
 	add	x0, x0, #:lo12:a
-	ldrsb	w0, [x0]
-	sxtb	x0, w0
+	ldrsb	x0, [x0]
 	cmn	x0, #1
 	cset	w0, eq
 	ret

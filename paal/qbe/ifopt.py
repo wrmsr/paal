@@ -2,6 +2,7 @@
 If-conversion - the translation of qbe's ``ifopt.c``: replace small if-then[-else] graphlets with sel instructions.
 """
 import sys
+import typing as ta
 
 from . import dump
 from .bits import MASK32
@@ -10,10 +11,22 @@ from .cfg import if_graph
 from .cfg import new_blk
 from .check import check
 from .gcm import pinned
+from .ops import OCMPL
+from .ops import OCMPL1
+from .ops import OCMPW
+from .ops import OCMPW1
 from .ops import J
 from .ops import O
 from .ops import is_atomic_op
 from .types import CBITS
+from .types import CISGE
+from .types import CISGT
+from .types import CISLE
+from .types import CISLT
+from .types import CIUGE
+from .types import CIUGT
+from .types import CIULE
+from .types import CIULT
 from .types import KL
 from .types import KW
 from .types import RCON
@@ -23,15 +36,26 @@ from .types import TMP_LIMIT
 from .types import Blk
 from .types import Fn
 from .types import Ins
+from .types import Phi
 from .types import R
+from .types import Ref
 from .types import kbase
+from .types import kwide
 from .types import ref_type
 from .types import ref_val
+from .types import req
+from .types import rsval
+from .util import ISCMP
 from .util import Context
 from .util import add_bins
 from .util import add_ins
+from .util import cmpop
+from .util import cmpwlneg
+from .util import get_con
 from .util import idup
 from .util import is_cmp
+from .util import new_tmp
+from .util import nopify
 from .util import phiarg
 
 
@@ -40,6 +64,270 @@ from .util import phiarg
 
 _MAX_INS = 2
 _MAX_PHIS = 2
+
+
+class _CmpBound(ta.NamedTuple):
+    x: Ref
+    cls: int
+    is_signed: bool
+    is_lower: bool
+    bound: int
+
+
+class _RangeMatch(ta.NamedTuple):
+    x: Ref
+    cls: int
+    sub_lo: int | None
+    span: int
+    cmp_op: int
+
+
+class _BranchChain(ta.NamedTuple):
+    b2: Blk
+    is_and: bool
+    neg2: bool
+    yes: Blk | None
+    no: Blk | None
+
+
+def _cmp_bound(fn: Fn, op: int, a0: Ref, a1: Ref) -> _CmpBound | None:
+    """
+    If `(op, a0, a1)` is an integer inequality against a constant, return `_CmpBound(x, cls, is_signed, is_lower,
+    bound)` representing inclusive `x >= bound` (`is_lower=True`) or `x <= bound` (`is_lower=False`).
+    """
+
+    if OCMPW <= op <= OCMPW1:
+        k = KW
+        c = op - OCMPW
+        bits = 32
+
+    elif OCMPL <= op <= OCMPL1:
+        k = KL
+        c = op - OCMPL
+        bits = 64
+
+    else:
+        return None
+
+    if ref_type(a0) == RTMP and ref_val(a0) >= TMP0 and ref_type(a1) == RCON:
+        x = a0
+        con = fn.con[ref_val(a1)]
+
+    elif ref_type(a1) == RTMP and ref_val(a1) >= TMP0 and ref_type(a0) == RCON:
+        x = a1
+        con = fn.con[ref_val(a0)]
+        c = cmpop(c)
+
+    else:
+        return None
+
+    if con.type != CBITS or type(con.bits) is not int:
+        return None
+
+    mask = (1 << bits) - 1
+    u = con.bits & mask
+    half = 1 << (bits - 1)
+    s = u - (1 << bits) if u >= half else u
+    smin = -half
+    smax = half - 1
+
+    if c == CISGE:
+        return _CmpBound(x, k, True, True, s)
+
+    if c == CISGT:
+        return _CmpBound(x, k, True, True, s + 1) if s < smax else None
+
+    if c == CISLE:
+        return _CmpBound(x, k, True, False, s)
+
+    if c == CISLT:
+        return _CmpBound(x, k, True, False, s - 1) if s > smin else None
+
+    if c == CIUGE:
+        return _CmpBound(x, k, False, True, u)
+
+    if c == CIUGT:
+        return _CmpBound(x, k, False, True, u + 1) if u < mask else None
+
+    if c == CIULE:
+        return _CmpBound(x, k, False, False, u)
+
+    if c == CIULT:
+        return _CmpBound(x, k, False, False, u - 1) if u > 0 else None
+
+    return None
+
+
+def _match_range_ops(
+        fn: Fn,
+        op1: int,
+        a10: Ref,
+        a11: Ref,
+        op2: int,
+        a20: Ref,
+        a21: Ref,
+        *,
+        is_and: bool,
+) -> _RangeMatch | None:
+    """
+    Match `(x >= lo) && (x <= hi)` (`is_and=True`) or `(x < lo) || (x > hi)` (`is_and=False`) on the same operand `x`.
+    Returns `_RangeMatch(x, cls, sub_lo, span, cmp_op)` where `sub_lo` is None if no `sub` instruction is needed
+    (`span == 0` or `lo == 0`), and `cmp_op` is `ceqw/ceql`, `cnew/cnel`, `culew/culel`, or `cugtw/cugtl`.
+    """
+
+    if not is_and:
+        if not ((OCMPW <= op1 <= OCMPW1) or (OCMPL <= op1 <= OCMPL1)):
+            return None
+        if not ((OCMPW <= op2 <= OCMPW1) or (OCMPL <= op2 <= OCMPL1)):
+            return None
+        op1 = cmpwlneg(op1)
+        op2 = cmpwlneg(op2)
+
+    b1 = _cmp_bound(fn, op1, a10, a11)
+    b2 = _cmp_bound(fn, op2, a20, a21)
+    if b1 is None or b2 is None:
+        return None
+
+    x1, k1, sg1, is_lo1, v1 = b1
+    x2, k2, sg2, is_lo2, v2 = b2
+    if not req(x1, x2) or k1 != k2 or sg1 != sg2 or is_lo1 == is_lo2:
+        return None
+
+    lo, hi = (v1, v2) if is_lo1 else (v2, v1)
+    span = hi - lo
+    bits = 32 if k1 == KW else 64
+    mask = (1 << bits) - 1
+    if span < 0 or span >= mask:
+        return None
+
+    if span == 0:
+        cmp_op = (O.ceqw if k1 == KW else O.ceql) if is_and else (O.cnew if k1 == KW else O.cnel)
+        return _RangeMatch(x1, k1, None, lo & mask, cmp_op)
+
+    cmp_op = (O.culew if k1 == KW else O.culel) if is_and else (O.cugtw if k1 == KW else O.cugtl)
+    if lo == 0:
+        return _RangeMatch(x1, k1, None, span, cmp_op)
+
+    return _RangeMatch(x1, k1, lo & mask, span, cmp_op)
+
+
+def _emit_range_ins(
+        ctx: Context,
+        fn: Fn,
+        res_cls: int,
+        res_to: Ref,
+        x: Ref,
+        k: int,
+        sub_lo: int | None,
+        span: int,
+        cmp_op: int,
+) -> list[Ins]:
+    if sub_lo is None:
+        ci = Ins(cmp_op, res_cls, res_to, x, get_con(span, fn))
+        fn.tmp[ref_val(res_to)].def_ = ci
+        return [ci]
+
+    diff = new_tmp(ctx, 'rng', k, fn)
+    si = Ins(O.sub, k, diff, x, get_con(sub_lo, fn))
+    ci = Ins(cmp_op, res_cls, res_to, diff, get_con(span, fn))
+    fn.tmp[ref_val(diff)].def_ = si
+    fn.tmp[ref_val(res_to)].def_ = ci
+    return [si, ci]
+
+
+def fold_range_branches(ctx: Context, fn: Fn) -> int:
+    """
+    Collapse chained constant-bound range branches (`if (x >= lo && x <= hi)` or `if (x < lo || x > hi)`) into a
+    single `(x - lo) <=u (hi - lo)` (or `>u`) branch. Requires fresh counts; breaks CFG and uses when non-zero.
+    """
+
+    changed = 0
+    tmp = fn.tmp
+    for b1 in fn.rpo:
+        if b1.jmp.type != J.jnz or not b1.ins:
+            continue
+
+        r1 = b1.jmp.arg
+        if ref_type(r1) != RTMP or ref_val(r1) < TMP0:
+            continue
+
+        t1 = tmp[ref_val(r1)]
+        if t1.nuse != 1 or t1.ndef != 1 or t1.bid != b1.id or t1.def_ is None:
+            continue
+
+        i1 = t1.def_
+        if not ((OCMPW <= i1.op <= OCMPW1) or (OCMPL <= i1.op <= OCMPL1)):
+            continue
+
+        # Locate i1 in b1.ins and verify no calls/atomics follow it.
+        p1 = -1
+        for idx in range(len(b1.ins) - 1, -1, -1):
+            if b1.ins[idx] is i1:
+                p1 = idx
+                break
+            if b1.ins[idx].op in (O.call, O.coldmap) or is_atomic_op(b1.ins[idx].op):
+                p1 = -2
+                break
+        if p1 < 0:
+            continue
+
+        s1, s2 = b1.s1, b1.s2
+        if s1 is None or s2 is None or s1 is s2:
+            continue
+
+        # Inspect whether s1 (AND-chain) or s2 (OR-chain) is a single-compare forwarding block.
+        cand: _BranchChain | None = None
+        if s1.npred == 1 and s1.phi is None and s1.jmp.type == J.jnz and s1 is not b1:
+            if s1.s2 is s2:
+                cand = _BranchChain(s1, True, False, s1.s1, s2)
+            elif s1.s1 is s2:
+                cand = _BranchChain(s1, True, True, s1.s2, s2)
+
+        if cand is None and s2.npred == 1 and s2.phi is None and s2.jmp.type == J.jnz and s2 is not b1:
+            if s2.s1 is s1:
+                cand = _BranchChain(s2, False, False, s1, s2.s2)
+            elif s2.s2 is s1:
+                cand = _BranchChain(s2, False, True, s1, s2.s1)
+
+        if cand is None:
+            continue
+
+        b2, is_and, neg2, yes, no = cand
+        if yes is None or no is None or yes is no or yes.phi is not None or no.phi is not None:
+            continue
+
+        real_ins = [ins for ins in b2.ins if ins.op not in (O.nop, O.dbgloc)]
+        if len(real_ins) != 1:
+            continue
+
+        i2 = real_ins[0]
+        if not req(i2.to, b2.jmp.arg) or ref_type(i2.to) != RTMP or ref_val(i2.to) < TMP0:
+            continue
+
+        if tmp[ref_val(i2.to)].nuse != 1:
+            continue
+
+        op2 = i2.op
+        if not ((OCMPW <= op2 <= OCMPW1) or (OCMPL <= op2 <= OCMPL1)):
+            continue
+
+        if neg2:
+            op2 = cmpwlneg(op2)
+
+        m = _match_range_ops(fn, i1.op, i1.arg0, i1.arg1, op2, i2.arg0, i2.arg1, is_and=is_and)
+        if m is None:
+            continue
+
+        x, k, sub_lo, span, cmp_op = m
+        new_cmp = new_tmp(ctx, 'rcmp', KW, fn)
+        new_ins = _emit_range_ins(ctx, fn, KW, new_cmp, x, k, sub_lo, span, cmp_op)
+        b1.ins[p1:p1 + 1] = new_ins
+        b1.jmp.arg = new_cmp
+        b1.s1 = yes
+        b1.s2 = no
+        changed += 1
+
+    return changed
 
 
 def fold_guarded_updates(fn: Fn) -> int:
@@ -278,6 +566,83 @@ class _Ifconvert:
         super().__init__()
 
         self._ctx = ctx
+        self._nuse: list[int] | None = None
+
+    def _get_nuse(self, fn: Fn) -> list[int]:
+        if self._nuse is not None:
+            return self._nuse
+
+        counts = [0] * len(fn.tmp)
+        cold_sites = fn.cold_sites
+        b = fn.start
+        while b is not None:
+            p = b.phi
+            while p is not None:
+                for a in p.arg:
+                    if ref_type(a) == RTMP and (rv := ref_val(a)) >= TMP0:
+                        counts[rv] += 1
+                p = p.link
+
+            for i in b.ins:
+                if i.op == O.nop:
+                    continue
+
+                if i.op == O.coldmap:
+                    for vr in cold_sites[rsval(i.arg0)].vals:
+                        if ref_type(vr) == RTMP and (rv := ref_val(vr)) >= TMP0:
+                            counts[rv] += 1
+                    continue
+
+                if ref_type(i.arg0) == RTMP and (rv0 := ref_val(i.arg0)) >= TMP0:
+                    counts[rv0] += 1
+
+                if ref_type(i.arg1) == RTMP and (rv1 := ref_val(i.arg1)) >= TMP0:
+                    counts[rv1] += 1
+
+            if ref_type(b.jmp.arg) == RTMP and (rvj := ref_val(b.jmp.arg)) >= TMP0:
+                counts[rvj] += 1
+
+            b = b.link
+
+        self._nuse = counts
+        return counts
+
+    def _is_bool_ref(self, fn: Fn, r: Ref) -> bool:
+        rt = ref_type(r)
+        if rt == RCON:
+            c = fn.con[ref_val(r)]
+            return c.type == CBITS and c.bits in (0, 1)
+
+        if rt != RTMP or ref_val(r) < TMP0:
+            return False
+
+        d = fn.tmp[ref_val(r)].def_
+        if d is None:
+            return False
+
+        if ISCMP[d.op][0]:
+            return True
+
+        if d.op == O.copy:
+            return self._is_bool_ref(fn, d.arg0)
+
+        if d.op in (O.and_, O.or_):
+            return self._is_bool_ref(fn, d.arg0) and self._is_bool_ref(fn, d.arg1)
+
+        return False
+
+    def _is_con_val(self, fn: Fn, r: Ref, target: int) -> bool:
+        if ref_type(r) != RCON:
+            return False
+        c = fn.con[ref_val(r)]
+        return c.type == CBITS and c.bits == target
+
+    def _fits_cls(self, fn: Fn, r: Ref, cls: int) -> bool:
+        if not kwide(cls):
+            return True
+        if ref_type(r) != RTMP or ref_val(r) < TMP0:
+            return True
+        return bool(kwide(fn.tmp[ref_val(r)].cls))
 
     def _okbranch(self, b: Blk) -> bool:
         n = 0
@@ -290,7 +655,7 @@ class _Ifconvert:
 
         return n <= _MAX_INS
 
-    def _okjoin(self, b: Blk) -> bool:
+    def _okjoin(self, fn: Fn, b: Blk) -> bool:
         n = 0
         p = b.phi
         while p is not None:
@@ -299,10 +664,31 @@ class _Ifconvert:
             n += 1
             p = p.link
 
-        return n <= _MAX_PHIS
+        if n > _MAX_PHIS:
+            return False
 
-    def _okgraph(self, ifb: Blk, thenb: Blk, elseb: Blk, joinb: Blk) -> bool:
-        if joinb.npred != 2 or not self._okjoin(joinb):
+        # Leave single branch-only condition phis (`if (a && b)` / `if (a || b)`) for `thread_phi_branches` and
+        # `fold_range_branches` when `thread_phi_branches` can actually thread the block (neither target has phis).
+        if (
+                n == 1 and
+                b.phi is not None and
+                b.jmp.type == J.jnz and
+                req(b.jmp.arg, b.phi.to) and
+                b.s1 is not None and
+                b.s2 is not None and
+                b.s1.phi is None and
+                b.s2.phi is None and
+                not any(i.op not in (O.nop, O.dbgloc) for i in b.ins) and
+                ref_type(b.phi.to) == RTMP and
+                ref_val(b.phi.to) >= TMP0 and
+                self._get_nuse(fn)[ref_val(b.phi.to)] == 1
+        ):
+            return False
+
+        return True
+
+    def _okgraph(self, fn: Fn, ifb: Blk, thenb: Blk, elseb: Blk, joinb: Blk) -> bool:
+        if joinb.npred != 2 or not self._okjoin(fn, joinb):
             return False
         check(thenb is not elseb)
         if thenb is not ifb and (thenb.name.endswith('.cold') or not self._okbranch(thenb)):
@@ -311,7 +697,103 @@ class _Ifconvert:
             return False
         return True
 
-    def _convert(self, ifb: Blk, thenb: Blk, elseb: Blk, joinb: Blk) -> None:
+    def _try_bool_phi(
+            self,
+            fn: Fn,
+            cond: Ref,
+            p: Phi,
+            t_arg: Ref,
+            e_arg: Ref,
+            ins: list[Ins],
+    ) -> bool:
+        if not self._is_bool_ref(fn, cond):
+            return False
+
+        cond_def = fn.tmp[ref_val(cond)].def_ if (ref_type(cond) == RTMP and ref_val(cond) >= TMP0) else None
+
+        if self._is_con_val(fn, e_arg, 0) and self._is_bool_ref(fn, t_arg):
+            t_def = fn.tmp[ref_val(t_arg)].def_ if (ref_type(t_arg) == RTMP and ref_val(t_arg) >= TMP0) else None
+            if cond_def is not None and t_def is not None:
+                m = _match_range_ops(
+                    fn,
+                    cond_def.op,
+                    cond_def.arg0,
+                    cond_def.arg1,
+                    t_def.op,
+                    t_def.arg0,
+                    t_def.arg1,
+                    is_and=True,
+                )
+                if m is not None:
+                    nuse = self._get_nuse(fn)
+                    dead_refs: list[Ref] = []
+                    if nuse[ref_val(cond)] == 1:
+                        dead_refs.append(cond)
+                    if nuse[ref_val(t_arg)] == 1:
+                        dead_refs.append(t_arg)
+                    if dead_refs:
+                        for ci in ins:
+                            if any(req(ci.to, dr) for dr in dead_refs):
+                                nopify(ci)
+                    x, k, sub_lo, span, cmp_op = m
+                    for ri in _emit_range_ins(self._ctx, fn, p.cls, p.to, x, k, sub_lo, span, cmp_op):
+                        add_ins(ins, ri)
+                    return True
+
+            if self._fits_cls(fn, cond, p.cls) and self._fits_cls(fn, t_arg, p.cls):
+                if req(cond, t_arg) or self._is_con_val(fn, t_arg, 1):
+                    ai = Ins(O.copy, p.cls, p.to, cond, R)
+                elif self._is_con_val(fn, t_arg, 0):
+                    ai = Ins(O.copy, p.cls, p.to, t_arg, R)
+                else:
+                    ai = Ins(O.and_, p.cls, p.to, cond, t_arg)
+                fn.tmp[ref_val(p.to)].def_ = ai
+                add_ins(ins, ai)
+                return True
+
+        if self._is_con_val(fn, t_arg, 1) and self._is_bool_ref(fn, e_arg):
+            e_def = fn.tmp[ref_val(e_arg)].def_ if (ref_type(e_arg) == RTMP and ref_val(e_arg) >= TMP0) else None
+            if cond_def is not None and e_def is not None:
+                m = _match_range_ops(
+                    fn,
+                    cond_def.op,
+                    cond_def.arg0,
+                    cond_def.arg1,
+                    e_def.op,
+                    e_def.arg0,
+                    e_def.arg1,
+                    is_and=False,
+                )
+                if m is not None:
+                    nuse = self._get_nuse(fn)
+                    dead_refs_or: list[Ref] = []
+                    if nuse[ref_val(cond)] == 1:
+                        dead_refs_or.append(cond)
+                    if nuse[ref_val(e_arg)] == 1:
+                        dead_refs_or.append(e_arg)
+                    if dead_refs_or:
+                        for ci in ins:
+                            if any(req(ci.to, dr) for dr in dead_refs_or):
+                                nopify(ci)
+                    x, k, sub_lo, span, cmp_op = m
+                    for ri in _emit_range_ins(self._ctx, fn, p.cls, p.to, x, k, sub_lo, span, cmp_op):
+                        add_ins(ins, ri)
+                    return True
+
+            if self._fits_cls(fn, cond, p.cls) and self._fits_cls(fn, e_arg, p.cls):
+                if req(cond, e_arg) or self._is_con_val(fn, e_arg, 0):
+                    oi = Ins(O.copy, p.cls, p.to, cond, R)
+                elif self._is_con_val(fn, e_arg, 1):
+                    oi = Ins(O.copy, p.cls, p.to, e_arg, R)
+                else:
+                    oi = Ins(O.or_, p.cls, p.to, cond, e_arg)
+                fn.tmp[ref_val(p.to)].def_ = oi
+                add_ins(ins, oi)
+                return True
+
+        return False
+
+    def _convert(self, fn: Fn, ifb: Blk, thenb: Blk, elseb: Blk, joinb: Blk) -> None:
         ins: list[Ins] = []
         add_bins(ins, ifb)
         if thenb is not ifb:
@@ -319,15 +801,21 @@ class _Ifconvert:
         if elseb is not ifb:
             add_bins(ins, elseb)
         check(joinb.npred == 2)
-        if joinb.phi is not None:
-            sel = Ins(O.sel0, KW, R, ifb.jmp.arg, R)
-            add_ins(ins, sel)
 
+        cond = ifb.jmp.arg
+        sel_phis: list[tuple[Phi, Ref, Ref]] = []
         p = joinb.phi
         while p is not None:
-            sel = Ins(O.sel1, p.cls, p.to, phiarg(p, thenb), phiarg(p, elseb))
-            add_ins(ins, sel)
+            t_arg = phiarg(p, thenb)
+            e_arg = phiarg(p, elseb)
+            if not self._try_bool_phi(fn, cond, p, t_arg, e_arg, ins):
+                sel_phis.append((p, t_arg, e_arg))
             p = p.link
+
+        if sel_phis:
+            add_ins(ins, Ins(O.sel0, KW, R, cond, R))
+            for sp, t_arg, e_arg in sel_phis:
+                add_ins(ins, Ins(O.sel1, sp.cls, sp.to, t_arg, e_arg))
 
         idup(ifb, ins)
         ifb.jmp.type = J.jmp
@@ -343,16 +831,18 @@ class _Ifconvert:
         if self._ctx.debug['K']:
             sys.stderr.write('\n> If-conversion:\n')
 
+        self._nuse = None
         changed = False
         ifb = fn.start
         while ifb is not None:
             r = if_graph(ifb)
             if r is not None:
                 thenb, elseb, joinb = r
-                if self._okgraph(ifb, thenb, elseb, joinb):
+                if self._okgraph(fn, ifb, thenb, elseb, joinb):
                     if self._ctx.debug['K']:
                         sys.stderr.write(f'    @{ifb.name} -> @{thenb.name}, @{elseb.name} -> @{joinb.name}\n')
-                    self._convert(ifb, thenb, elseb, joinb)
+                    self._convert(fn, ifb, thenb, elseb, joinb)
+                    self._nuse = None
                     changed = True
             ifb = ifb.link
 

@@ -12,10 +12,9 @@ _spill_lifetimes:
 	stp	x28, x27, [x29, #96]
 	str	w1, [x29, 68]
 	mov	x19, x0
-	movz	x23, #0
+	movz	x22, #0
 	movz	w21, #0
 L1:
-	mov	x22, x23
 	movz	w1, #0
 	mov	x0, x19
 	bl	_makel
@@ -180,11 +179,12 @@ L1:
 	bl	_consume
 	add	sp, sp, #64
 	add	x0, x23, x0
-	add	x23, x22, x0
+	add	x22, x22, x0
 	add	w21, w21, #1
 	cmp	w21, w20
 	bcc	L1
-	add	x0, x22, x0
+	mov	x19, x22
+	mov	x0, x19
 	ldp	x20, x19, [x29, #160]
 	ldp	x22, x21, [x29, #144]
 	ldp	x24, x23, [x29, #128]

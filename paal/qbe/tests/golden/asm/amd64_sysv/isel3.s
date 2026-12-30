@@ -4,8 +4,8 @@
 slt:
 	endbr64
 	cmpl %esi, %edi
+	movl $0, %eax
 	setl %al
-	movzbl %al, %eax
 	ret
 .type slt, @function
 .size slt, .-slt
@@ -17,8 +17,8 @@ slt:
 sle:
 	endbr64
 	cmpl %esi, %edi
+	movl $0, %eax
 	setle %al
-	movzbl %al, %eax
 	ret
 .type sle, @function
 .size sle, .-sle
@@ -30,8 +30,8 @@ sle:
 sgt:
 	endbr64
 	cmpl %esi, %edi
+	movl $0, %eax
 	setg %al
-	movzbl %al, %eax
 	ret
 .type sgt, @function
 .size sgt, .-sgt
@@ -43,8 +43,8 @@ sgt:
 sge:
 	endbr64
 	cmpl %esi, %edi
+	movl $0, %eax
 	setge %al
-	movzbl %al, %eax
 	ret
 .type sge, @function
 .size sge, .-sge
@@ -56,8 +56,8 @@ sge:
 ult:
 	endbr64
 	cmpl %esi, %edi
+	movl $0, %eax
 	setb %al
-	movzbl %al, %eax
 	ret
 .type ult, @function
 .size ult, .-ult
@@ -69,8 +69,8 @@ ult:
 ule:
 	endbr64
 	cmpl %esi, %edi
+	movl $0, %eax
 	setbe %al
-	movzbl %al, %eax
 	ret
 .type ule, @function
 .size ule, .-ule
@@ -82,8 +82,8 @@ ule:
 ugt:
 	endbr64
 	cmpl %esi, %edi
+	movl $0, %eax
 	seta %al
-	movzbl %al, %eax
 	ret
 .type ugt, @function
 .size ugt, .-ugt
@@ -95,8 +95,8 @@ ugt:
 uge:
 	endbr64
 	cmpl %esi, %edi
+	movl $0, %eax
 	setae %al
-	movzbl %al, %eax
 	ret
 .type uge, @function
 .size uge, .-uge
@@ -108,8 +108,8 @@ uge:
 eq:
 	endbr64
 	cmpl %esi, %edi
+	movl $0, %eax
 	setz %al
-	movzbl %al, %eax
 	ret
 .type eq, @function
 .size eq, .-eq
@@ -121,8 +121,8 @@ eq:
 ne:
 	endbr64
 	cmpl %esi, %edi
+	movl $0, %eax
 	setnz %al
-	movzbl %al, %eax
 	ret
 .type ne, @function
 .size ne, .-ne

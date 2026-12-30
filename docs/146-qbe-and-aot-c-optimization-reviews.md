@@ -632,3 +632,93 @@ others partially or fully open:
    per-handler computed-goto BTB dispatch; drop unreachable `jmptab` bounds checks).
 6. Optional later additions: `umulh`/`smulh` (64-bit const div + real `__int128`), `tailcall` terminator (for
    `--with-tail-call-interp`), and post-RA copy forwarding.
+
+---
+
+## 5. Implementation Progress
+
+### 5.1 Slice 1 - P0 Correctness Sweep (Completed, `816a7434`)
+
+All 11 P0 correctness items across `paal/qbe`, `paal/asm`, and `paal/tools/c` have been implemented and verified with
+permanent unit/E2E tests and 25/25 passing checks in the external probe regression suite:
+
+- **`paal/qbe` and `paal/asm`:**
+  - `rega.py`: Preserved dead-result `ldar*` / must-execute volatile loads instead of deleting them, allocating a
+    scratch register when the result has no remaining uses.
+  - `arm64/asmemit.py` and `arm64/emit.py`: Never allocate `wzr`/`xzr` as the destination of ARM64 LSE acquire RMWs
+    (`ldaddal`/`ldsetal`/`ldclral`/`ldeorl`/`swpal`), preventing silent drop of acquire semantics.
+  - `mem.py`: Stack promotion now checks the load result class when forwarding to `loadsw`/`loaduw` (preserving sign/
+    zero extension and guarding float-to-int bitcasts).
+  - `load.py`: Fixed `_load` to add `sl.off` onto rebuilt addresses when coalescing/hoisting across blocks (unblocking
+    later loop-aware load hoisting).
+  - `arm64/asmemit.py` and `paal/asm/objfmts/dwarf.py`: Emitted instruction-accurate per-SP-change CFA rows across
+    ARM64 prologues and epilogues for async stack unwinding.
+- **`paal/tools/c`:**
+  - `backend/qbelower.py` and `ir/`: Kept volatility orthogonal to `MemoryOrder.RELAXED` so `volatile _Atomic` reads
+    never fold away on ARM64 or amd64.
+  - `ir/passes/fold.py`, `frontend/constexpr.py`, and `preprocess/native/ppexpr.py`: Fixed 64-bit signed `/` and `%`
+    constant folding to use exact integer truncating division instead of IEEE 754 float division.
+  - `frontend/lowering/builtins.py`: Masked input to 16 bits before shifting in `__builtin_bswap16`, and fixed
+    `__builtin_frame_address(0)` to emit a stable frame address ref.
+  - `types/`, `frontend/typeconv.py`, `frontend/typeresolve.py`, `frontend/lowering/exprs.py`: Added `IntRank.INT128`
+    with accurate 16-byte layout/alignment while rejecting actual `__int128` value lowering fail-closed with
+    `TypeCheckError` (keeping host CPython headers like `pycore_uop.h` parseable across all 18 `paal/_rt/*.c` files).
+    Diagnosed unsupported `long double` Linux ABI boundary lowering and added pure constant-ternary folding in
+    `exprs.py`/`constexpr.py` so dead `long double` arms in glibc `<math.h>` (`isinf`/`isnan`) do not trigger lowering.
+- **Verification:** `ruff`, `flake8`, `paal.tools.precheck`, `mypy`, 25/25 `check_regressions.py`, 2,227 `pytest`
+  tests, and compilation of all 18 `paal/_rt/*.c` files passed with 0 failures.
+
+### 5.2 Slice 2 - Cheap Shared JIT + AOT Wins in `paal/qbe` (Completed, `d04d09c6`)
+
+All 6 Slice 2 optimizations have been implemented in `paal/qbe` (with full text-vs-`AsmOut` parity and round-trippable
+public QBE IL preserved):
+
+1. **amd64 `setcc` false dependency (`amd64/emit.py`):** Changed `O.flag*` templates from `set{s} %B=\n\tmovzbl %B=,
+   %W=` to `movl $0, %W=\n\tset{s} %B=` (automatically inherited by `amd64/asmemit.py` via `_OMAP_FORMATS`).
+2. **GVN compare & load-extension algebra (`gvn.py`):** Added `_simplify_cmp_ext` in `_dedupins`:
+   - `ceq{w,l} (int_cmp), 0` and `xor (int_cmp), 1` -> `cmpwlneg(int_cmp)` (integer compares only).
+   - `cne{w,l} (cmp), 0` -> eliminate or widen to `l` (notably covering `O.cnel`, which has `hasid=0` in upstream
+     `ops.h`, collapsing `unlikely(p == 0)` from 12 instructions down to 2).
+   - `ext{s,u}{b,h,w} (cmp)` -> widen compare result class directly to `l`.
+   - `ext* (load{s,u}{b,h,w})` -> widen load to `l` when safe (no `UPHI`/`coldmap` uses).
+3. **If-conversion & range-check collapse (`ifopt.py`, `driver.py`):**
+   - Refused branch-only single-use condition phis in `_Ifconvert._okjoin` whenever `thread_phi_branches` can thread
+     them (`s1.phi is None and s2.phi is None`).
+   - Added `_try_bool_phi` in `_Ifconvert._convert` to fold boolean constant-arm phis directly to `copy`, `and`/`or`,
+     or unsigned range checks `(x - lo) <=u (hi - lo)` / `>u`, nopifying dead single-use compares and updating `t.def_`.
+   - Added `fold_range_branches` (wired after `thread_phi_branches`) and up to 2 `ifconvert` + `simpl_cfg` iterations
+     when `ifconvert` makes changes.
+4. **Branch polarity (`emit.py`):** Updated `branch_targets` so that when neither successor is the fallthrough block
+   `b.link`, the conditional branch targets the successor with higher `Blk.loop` (or the non-`.cold` successor on tie),
+   moving the unconditional `jmp` onto the colder/exit edge.
+5. **No live cloning in `gcm._sinkref` & trivial-phi cleanup (`gcm.py`, `gvn.py`):** Precomputed total vs sinkable
+   uses in `gcm._sink` so non-compare ops only sink when the original instruction dies in `_dce_after_sink` (keeping
+   compare sinking into `b.jmp.arg` enabled for `split_compare_branches`), eliminating duplicated loop adds in exit
+   blocks (`mandel`, `remat`, `spill-lifetimes`, `rega1`). Added a post-RPO `_dedupphi` sweep and constant-`jnz` fold in
+   `gvn.py`.
+6. **amd64 RMW folding & `load_opt` walk cap (`ops.py`, `amd64/isel.py`, `amd64/emit.py`, `load.py`):**
+   - Added 5 internal post-isel `PAAL_OPS` (`xaddm`, `xsubm`, `xandm`, `xorm`, `xxorm`) emitted as
+     `add/sub/and/or/xor%k %0, %M1` (keeping `ops.OPS` and public text IL unchanged) and folded same-block
+     `load + alu + store` (including RIP-relative globals and indexed addresses) into single memory-destination
+     instructions.
+   - Added `_MAX_DEF_STEPS = 256` in `load.py` to cap backward alias queries on straight-line store chains.
+
+#### Slice 2 Measured Results (Linux `amd64`, Intel Xeon, best of 5)
+
+| Microbenchmark / Metric | Before Slice 2 | After Slice 2 | Speedup / Delta | Reference (`gcc -O2`) |
+| --- | ---: | ---: | ---: | ---: |
+| `list_walk` (`unlikely(p->val == skip)` + `!(p->val & 1)`) | 111.0 ms | **40.3 ms** | **2.75x** | 38.7 ms |
+| `byte_class_branch` (`'0'..'9' \|\| 'a'..'z'`) | 146.9 ms | **77.6 ms** | **1.89x** | 44.3 ms |
+| `byte_class_val` (`c += (ch >= '0' && ch <= '9')`) | 77.6 ms | **48.9 ms** | **1.59x** | 47.3 ms |
+| `refcount_loop` (`rc[0] += 1; rc[1] += 2`) | 35.4 ms | **23.7 ms** | **1.49x** | 0.0 ms (closed-form) |
+| `load_opt` straight-line compile time (`N = 1024`) | 1,618.1 ms | **890.4 ms** | **1.82x** | - |
+| JIT corpus `.text` size (`amd64`, 43 cases) | 726,185 B | **726,320 B** | **+135 B (+0.02%)** | - |
+| JIT corpus `.text` size (`arm64`, 43 cases) | 719,396 B | **719,092 B** | **-304 B (-0.04%)** | - |
+
+On the JIT corpus, RMW folding, compare algebra, and live-sinking fixes nearly paid for the +2 B per `movl $0` used to
+break amd64 `setcc` false dependencies (+0.02% net on `amd64`), while shrinking `arm64` `.text` by 304 bytes. All QBE
+golden snapshots (`paal/qbe/tests/golden/`, 209 files) were updated via `paal.qbe.tests.golden`.
+
+- **Verification:** `ruff`, `flake8`, `paal.tools.precheck`, `mypy` (1,463 source files), 25/25 `check_regressions.py`,
+  and 2,012 passed / 204 skipped / 0 failed across `paal/qbe/tests/` (including `test_targets.py`, `test_diff.py`, and
+  `test_jitcases.py`), `paal/tools/c/tests/`, `x/llpy2/tests/`, and `paal/asm/**/tests/`.

@@ -12,8 +12,8 @@ test:
 .L3:
 	mov	w0, w2
 	sub	w2, w0, #1
-	cbz	w0, .L1
-	b	.L3
+	cbnz	w0, .L3
+	b	.L1
 .L4:
 	sub	w1, w1, #10
 	cbnz	w1, .L1

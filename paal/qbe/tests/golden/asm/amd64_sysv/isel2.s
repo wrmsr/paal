@@ -4,8 +4,8 @@
 lt:
 	endbr64
 	ucomisd %xmm0, %xmm1
+	movl $0, %eax
 	seta %al
-	movzbl %al, %eax
 	ret
 .type lt, @function
 .size lt, .-lt
@@ -17,8 +17,8 @@ lt:
 le:
 	endbr64
 	ucomisd %xmm0, %xmm1
+	movl $0, %eax
 	setae %al
-	movzbl %al, %eax
 	ret
 .type le, @function
 .size le, .-le
@@ -30,8 +30,8 @@ le:
 gt:
 	endbr64
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	seta %al
-	movzbl %al, %eax
 	ret
 .type gt, @function
 .size gt, .-gt
@@ -43,8 +43,8 @@ gt:
 ge:
 	endbr64
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setae %al
-	movzbl %al, %eax
 	ret
 .type ge, @function
 .size ge, .-ge
@@ -56,10 +56,10 @@ ge:
 eq1:
 	endbr64
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setz %al
-	movzbl %al, %eax
+	movl $0, %ecx
 	setnp %cl
-	movzbl %cl, %ecx
 	andl %ecx, %eax
 	ret
 .type eq1, @function
@@ -72,10 +72,10 @@ eq1:
 eq2:
 	endbr64
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setz %al
-	movzbl %al, %eax
+	movl $0, %ecx
 	setnp %cl
-	movzbl %cl, %ecx
 	andl %ecx, %eax
 	jnz .Lbb7
 	xorl %eax, %eax
@@ -94,20 +94,20 @@ eq2:
 eq3:
 	endbr64
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setz %al
-	movzbl %al, %eax
+	movl $0, %ecx
 	setnp %cl
-	movzbl %cl, %ecx
 	andl %ecx, %eax
 	jnz .Lbb11
 	xorl %eax, %eax
 	jmp .Lbb12
 .Lbb11:
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setz %al
-	movzbl %al, %eax
+	movl $0, %ecx
 	setnp %cl
-	movzbl %cl, %ecx
 	andl %ecx, %eax
 .Lbb12:
 	ret
@@ -121,10 +121,10 @@ eq3:
 ne1:
 	endbr64
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setnz %al
-	movzbl %al, %eax
+	movl $0, %ecx
 	setp %cl
-	movzbl %cl, %ecx
 	orl %ecx, %eax
 	ret
 .type ne1, @function
@@ -137,10 +137,10 @@ ne1:
 ne2:
 	endbr64
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setnz %al
-	movzbl %al, %eax
+	movl $0, %ecx
 	setp %cl
-	movzbl %cl, %ecx
 	orl %ecx, %eax
 	jnz .Lbb16
 	xorl %eax, %eax
@@ -159,20 +159,20 @@ ne2:
 ne3:
 	endbr64
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setnz %al
-	movzbl %al, %eax
+	movl $0, %ecx
 	setp %cl
-	movzbl %cl, %ecx
 	orl %ecx, %eax
 	jnz .Lbb20
 	xorl %eax, %eax
 	jmp .Lbb21
 .Lbb20:
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setnz %al
-	movzbl %al, %eax
+	movl $0, %ecx
 	setp %cl
-	movzbl %cl, %ecx
 	orl %ecx, %eax
 .Lbb21:
 	ret
@@ -186,8 +186,8 @@ ne3:
 o:
 	endbr64
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setnp %al
-	movzbl %al, %eax
 	ret
 .type o, @function
 .size o, .-o
@@ -199,8 +199,8 @@ o:
 uo:
 	endbr64
 	ucomisd %xmm1, %xmm0
+	movl $0, %eax
 	setp %al
-	movzbl %al, %eax
 	ret
 .type uo, @function
 .size uo, .-uo

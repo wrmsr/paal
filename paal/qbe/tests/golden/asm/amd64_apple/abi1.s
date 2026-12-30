@@ -2,17 +2,16 @@
 .balign 16
 _alpha:
 	endbr64
-	leaq (%rdi, %rdx, 1), %rcx
-	movq %rdi, %rax
+	leaq (%rdi, %rdx, 1), %rax
 .p2align 4
 Lbb1:
 	movb %sil, (%rdi)
-	movq %rdi, %r8
+	movq %rdi, %rcx
 	addq $1, %rdi
 	addl $1, %esi
-	cmpq %r8, %rcx
+	cmpq %rcx, %rax
 	jnz Lbb1
-	movb $0, (%rax, %rdx, 1)
+	movb $0, (%rax)
 	ret
 /* end function alpha */
 

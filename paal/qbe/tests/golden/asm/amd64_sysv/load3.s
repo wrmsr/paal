@@ -13,11 +13,11 @@ rand:
 chk:
 	endbr64
 	cmpl $1, %edi
+	movl $0, %eax
 	setz %al
-	movzbl %al, %eax
 	testl %esi, %esi
+	movl $0, %ecx
 	setz %cl
-	movzbl %cl, %ecx
 	andl %ecx, %eax
 	xorl $1, %eax
 	ret

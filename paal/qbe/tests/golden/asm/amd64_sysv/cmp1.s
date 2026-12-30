@@ -4,10 +4,8 @@
 test:
 	endbr64
 	cmpl $1, %edi
-	seta %cl
-	movzbl %cl, %ecx
-	movl $1, %eax
-	cmovbe %ecx, %eax
+	movl $0, %eax
+	seta %al
 	ret
 .type test, @function
 .size test, .-test

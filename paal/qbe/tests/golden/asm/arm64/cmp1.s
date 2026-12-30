@@ -4,10 +4,7 @@
 test:
 	hint	#34
 	cmp	w0, #1
-	cset	w1, hi
-	mov	w0, #1
-	cmp	w1, #0
-	csel	w0, w0, w1, ne
+	cset	w0, hi
 	ret
 .type test, @function
 .size test, .-test

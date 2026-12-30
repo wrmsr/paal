@@ -10,7 +10,7 @@ main:
 	movl $12, %ecx
 Lbb1:
 	cmpl $201, %r8d
-	jz Lbb9
+	jz Lbb8
 	movl $2, %esi
 	movl %ecx, %eax
 	cltd
@@ -21,33 +21,33 @@ Lbb1:
 	mov %eax, %edi
 	cmovnz %edx, %edi
 	movl $3, %esi
-Lbb4:
+Lbb3:
 	cmpl %ecx, %esi
-	jge Lbb8
+	jge Lbb7
 	movl %ecx, %eax
 	cltd
 	idivl %esi
 	testl %edx, %edx
-	jz Lbb7
+	jz Lbb6
 	addl $2, %esi
-	jmp Lbb4
-Lbb7:
+	jmp Lbb3
+Lbb6:
 	xorl %edi, %edi
-Lbb8:
+Lbb7:
 	leal 1(%r8), %eax
 	testl %edi, %edi
 	cmovnz %ecx, %r9d
 	cmovnz %eax, %r8d
 	addl $1, %ecx
 	jmp Lbb1
-Lbb9:
+Lbb8:
 	cmpl $1229, %r9d
-	jnz Lbb11
+	jnz Lbb10
 	xorl %eax, %eax
-	jmp Lbb12
-Lbb11:
+	jmp Lbb11
+Lbb10:
 	movl $1, %eax
-Lbb12:
+Lbb11:
 	popq %rdi
 	popq %rsi
 	ret

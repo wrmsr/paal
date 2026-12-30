@@ -696,29 +696,126 @@ class _Gcm:
             return False
         return _CHEAP[i.op]
 
-    def _sinkref(self, fn: Fn, b: Blk, r0: Ref, sunk: dict[int, Ref], is_addr: bool = False) -> Ref:
+    def _can_sink_to(self, fn: Fn, b: Blk, r0: Ref, *, is_addr: bool) -> bool:
         if ref_type(r0) != RTMP or ref_val(r0) == 0:
-            return r0
-        prev = sunk.get(ref_val(r0))
-        if prev is not None:
-            return prev
+            return False
+
         t = fn.tmp[ref_val(r0)]
         if t.def_ is None or t.bid == b.id or pinned(t.def_) or not self._cheap(t.def_):
-            return r0
+            return False
+
         if b.loop > fn.rpo[t.bid].loop and not (is_addr and t.def_.op in (O.add, O.sub, O.shl)):
+            return False
+
+        return True
+
+    def _sinkref(
+            self,
+            fn: Fn,
+            b: Blk,
+            r0: Ref,
+            sunk: dict[int, Ref],
+            can_die: set[int],
+            is_addr: bool = False,
+    ) -> Ref:
+        if ref_type(r0) != RTMP or ref_val(r0) == 0:
+            return r0
+
+        rv = ref_val(r0)
+        t = fn.tmp[rv]
+        is_jmp_cmp = not is_addr and t.def_ is not None and ISCMP[t.def_.op][0]
+        if not is_jmp_cmp and rv not in can_die:
+            return r0
+
+        prev = sunk.get(rv)
+        if prev is not None:
+            return prev
+
+        if not self._can_sink_to(fn, b, r0, is_addr=is_addr):
             return r0
 
         # Sink only the leaf op (not recursive operand trees, which duplicated code) and share within block b.
-        i = t.def_.copy()
+        i = nn(t.def_).copy()
         r = new_tmp(self._ctx, 'snk', t.cls, fn)
         i.to = r
         fn.tmp[ref_val(r)].gcmbid = b.id
         emiti(self._ctx, i)
-        sunk[ref_val(r0)] = r
+        sunk[rv] = r
         return r
 
     def _sink(self, fn: Fn) -> bool:
-        """Redistribute trivial ops to point of use. Requires RPO and definition locations, breaks use counts."""
+        """
+        Redistribute trivial ops to point of use only when every use of the original instruction can be sunk (so the
+        original dies in `_dce_after_sink` rather than staying live and being duplicated). Requires RPO and definition
+        locations, breaks use counts.
+        """
+
+        total_uses: dict[int, int] = {}
+        sink_uses: dict[int, int] = {}
+        cold_sites = fn.cold_sites
+
+        b = fn.start
+        while b is not None:
+            p = b.phi
+            while p is not None:
+                for a in p.arg:
+                    if ref_type(a) == RTMP and (rv := ref_val(a)) != 0:
+                        total_uses[rv] = total_uses.get(rv, 0) + 1
+                p = p.link
+
+            for i in b.ins:
+                op = i.op
+                if op == _ONOP:
+                    continue
+
+                if op == O.coldmap:
+                    for vr in cold_sites[rsval(i.arg0)].vals:
+                        if ref_type(vr) == RTMP and (rv := ref_val(vr)) != 0:
+                            total_uses[rv] = total_uses.get(rv, 0) + 1
+                    continue
+
+                a0, a1 = i.arg0, i.arg1
+                if ref_type(a0) == RTMP and (rv0 := ref_val(a0)) != 0:
+                    total_uses[rv0] = total_uses.get(rv0, 0) + 1
+
+                if ref_type(a1) == RTMP and (rv1 := ref_val(a1)) != 0:
+                    total_uses[rv1] = total_uses.get(rv1, 0) + 1
+
+                m = _ADDRARG[op]
+                if m == 0 and self._can_sink_to(fn, b, a0, is_addr=True):
+                    rv0 = ref_val(a0)
+                    sink_uses[rv0] = sink_uses.get(rv0, 0) + 1
+
+                elif m == 1 and self._can_sink_to(fn, b, a1, is_addr=True):
+                    rv1 = ref_val(a1)
+                    sink_uses[rv1] = sink_uses.get(rv1, 0) + 1
+
+            ja = b.jmp.arg
+            if ref_type(ja) == RTMP and (rvj := ref_val(ja)) != 0:
+                total_uses[rvj] = total_uses.get(rvj, 0) + 1
+                if self._can_sink_to(fn, b, ja, is_addr=False):
+                    sink_uses[rvj] = sink_uses.get(rvj, 0) + 1
+
+            b = b.link
+
+        can_die = {rv for rv, su in sink_uses.items() if su == total_uses.get(rv, 0)}
+        has_jmp_cmp = False
+        if not can_die:
+            b = fn.start
+            while b is not None:
+                ja = b.jmp.arg
+                if (
+                        ref_type(ja) == RTMP and
+                        (rvj := ref_val(ja)) != 0 and
+                        (dj := fn.tmp[rvj].def_) is not None and
+                        ISCMP[dj.op][0] and
+                        self._can_sink_to(fn, b, ja, is_addr=False)
+                ):
+                    has_jmp_cmp = True
+                    break
+                b = b.link
+            if not has_jmp_cmp:
+                return False
 
         sinkref = self._sinkref
         b = fn.start
@@ -727,11 +824,11 @@ class _Gcm:
             for i in b.ins:
                 m = _ADDRARG[i.op]
                 if m == 0:
-                    i.arg0 = sinkref(fn, b, i.arg0, sunk, True)
+                    i.arg0 = sinkref(fn, b, i.arg0, sunk, can_die, True)
                 elif m == 1:
-                    i.arg1 = sinkref(fn, b, i.arg1, sunk, True)
+                    i.arg1 = sinkref(fn, b, i.arg1, sunk, can_die, True)
 
-            b.jmp.arg = sinkref(fn, b, b.jmp.arg, sunk, False)
+            b.jmp.arg = sinkref(fn, b, b.jmp.arg, sunk, can_die, False)
             b = b.link
 
         if self._ctx.curi == 0:

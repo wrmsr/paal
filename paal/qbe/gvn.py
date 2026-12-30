@@ -26,8 +26,13 @@ from .fold import foldint
 from .fold import foldref
 from .gcm import PIN
 from .ops import NOP
+from .ops import OCMPL
+from .ops import OCMPL1
+from .ops import OCMPW
+from .ops import OCMPW1
 from .ops import J
 from .ops import O
+from .ops import is_ext
 from .ops import optab
 from .ssa import add_use
 from .ssa import fill_use
@@ -39,11 +44,13 @@ from .types import KW
 from .types import KX
 from .types import RCON
 from .types import RTMP
+from .types import TMP0
 from .types import UINS
 from .types import UJMP
 from .types import UPHI
 from .types import USE_BID_MASK
 from .types import USE_TY_SHIFT
+from .types import WSB
 from .types import Blk
 from .types import Con
 from .types import Fn
@@ -51,6 +58,7 @@ from .types import Ins
 from .types import Phi
 from .types import R
 from .types import Ref
+from .types import Tmp
 from .types import kbase
 from .types import kwide
 from .types import ref_type
@@ -58,8 +66,10 @@ from .types import ref_val
 from .types import req
 from .types import rsval
 from .types import rtype
+from .util import ISCMP
 from .util import Context
 from .util import argcls
+from .util import cmpwlneg
 from .util import get_con
 from .util import is_con_bits
 from .util import new_con
@@ -87,6 +97,43 @@ def cmpeqz(fn: Fn, r: Ref) -> tuple[bool, Ref, int, int]:
 _ASSOC: ta.Sequence[bool] = tuple(optab[O.add if op == O.sub else op].assoc for op in range(NOP))
 
 _ONOP = int(O.nop)
+
+# Sub-64-bit loads whose `KW` result can be widened in place to `KL` to absorb a matching 64-bit extension.
+_LOAD_EXT_COMPAT: ta.Mapping[int, frozenset[int]] = frozendict({
+    O.loadub: frozenset((O.extub, O.extuh, O.extuw, O.extsh, O.extsw)),
+    O.loadsb: frozenset((O.extsb, O.extsh, O.extsw)),
+    O.loaduh: frozenset((O.extuh, O.extuw, O.extsw)),
+    O.loadsh: frozenset((O.extsh, O.extsw)),
+    O.loaduw: frozenset((O.extuw,)),
+    O.loadsw: frozenset((O.extsw,)),
+})
+
+
+def _is_int_cmp(op: int) -> bool:
+    return (OCMPW <= op <= OCMPW1) or (OCMPL <= op <= OCMPL1)
+
+
+def _can_widen_load(fn: Fn, t: Tmp) -> bool:
+    """Return True if widening a `KW` sub-64-bit load temporary `t` to `KL` preserves every use's typing."""
+
+    uoff = t.use_off
+    if uoff < 0:
+        return False
+
+    use_tag = fn.use_tag
+    use_obj = fn.use_obj
+    for un in range(t.nuse):
+        uidx = uoff + un
+        utype = use_tag[uidx] >> USE_TY_SHIFT
+        if utype == UPHI:
+            return False
+
+        if utype == UINS:
+            u = ta.cast(Ins, nn(use_obj[uidx]))
+            if u.op == O.coldmap:
+                return False
+
+    return True
 
 
 class _UseIndex(ta.NamedTuple):
@@ -290,7 +337,8 @@ class _Gvn:
         t1.nuse = 0
         self._use_indices.pop(ref_val(r1), None)
 
-    def _dedupphi(self, fn: Fn, b: Blk) -> None:
+    def _dedupphi(self, fn: Fn, b: Blk) -> bool:
+        changed = False
         prev = None
         p = b.phi
         while p is not None:
@@ -298,6 +346,7 @@ class _Gvn:
             if not req(r, R):
                 self._replaceuses(fn, p.to, r)
                 p.to = R
+                changed = True
                 if prev is None:
                     b.phi = p.link
                 else:
@@ -306,6 +355,7 @@ class _Gvn:
                 prev = p
 
             p = p.link
+        return changed
 
     def _negcon(self, cls: int, c: Con) -> bool:
         z = Con(type=CBITS, bits=0)
@@ -365,13 +415,11 @@ class _Gvn:
         self._replaceuses(fn, i.to, r)
         nopify(i)
 
-    def _dedupins(self, fn: Fn, b: Blk, i: Ins) -> None:
-        op = i.op
+    def _norm_commute(self, fn: Fn, i: Ins) -> None:
+        o = optab[i.op]
         cls = i.cls
-        o = optab[op]
         a0, a1 = i.arg0, i.arg1
 
-        # (qbe's normins:) truncate constant bits to 32 bits for s/w uses
         if ref_type(a0) == RCON and not o.argcls[0][cls] & 1:
             c = fn.con[ref_val(a0)]
             if c.type == CBITS and (c.bits & 0xFFFFFFFF) != c.bits:
@@ -382,18 +430,88 @@ class _Gvn:
             if c.type == CBITS and (c.bits & 0xFFFFFFFF) != c.bits:
                 i.arg1 = a1 = get_con(c.bits & 0xFFFFFFFF, fn)
 
-        # order arg[0] <= arg[1] for commutative ops, preferring RTmp in arg[0]
         if o.commutes:
-            # (rtype of each: the kind, and -1 for no ref)
             t0 = rtype(a0)
             t1 = rtype(a1)
             if (t0 - t1 if t0 != t1 else ref_val(a0) - ref_val(a1)) > 0:
                 i.arg0, i.arg1 = a1, a0
-                a0, a1 = a1, a0
+
+    def _rewrite_cmp_ins(self, fn: Fn, b: Blk, i: Ins, new_op: int, a0: Ref, a1: Ref) -> None:
+        i.op = new_op
+        i.arg0 = a0
+        i.arg1 = a1
+        if ref_type(a0) == RTMP and ref_val(a0) >= TMP0:
+            add_use(fn, fn.tmp[ref_val(a0)], UINS, b, ins=i)
+        if ref_type(a1) == RTMP and ref_val(a1) >= TMP0:
+            add_use(fn, fn.tmp[ref_val(a1)], UINS, b, ins=i)
+        self._norm_commute(fn, i)
+
+    def _simplify_cmp_ext(self, fn: Fn, b: Blk, i: Ins) -> bool:
+        """
+        In-place compare and extension algebra:
+        - `ceq{w,l} (int_cmp a, b), 0` and `xor (int_cmp a, b), 1` -> `cmpwlneg(int_cmp) a, b`
+        - `cne{w,l} (cmp a, b), 0` (when widening `w -> l`) -> `cmp a, b` at class `l`
+        - `ext{s,u}{b,h,w} (cmp a, b)` (when widening `w -> l`) -> `cmp a, b` at class `l`
+        - `ext{s,u}{b,h,w} (load{s,u}{b,h,w} p)` -> widen load class to `l` and eliminate ext.
+        Returns True if `i` was killed outright.
+        """
+
+        a0 = i.arg0
+        if ref_type(a0) != RTMP or ref_val(a0) < TMP0:
+            return False
+
+        t0 = fn.tmp[ref_val(a0)]
+        d = t0.def_
+        if d is None:
+            return False
+
+        op = i.op
+        if op in (O.ceqw, O.ceql) and req(i.arg1, CON_Z) and _is_int_cmp(d.op):
+            self._rewrite_cmp_ins(fn, b, i, cmpwlneg(d.op), d.arg0, d.arg1)
+            return False
+
+        if op == O.xor and req(i.arg1, self.con01[1]) and _is_int_cmp(d.op):
+            self._rewrite_cmp_ins(fn, b, i, cmpwlneg(d.op), d.arg0, d.arg1)
+            return False
+
+        if op in (O.cnew, O.cnel) and req(i.arg1, CON_Z) and ISCMP[d.op][0]:
+            if kwide(i.cls) > kwide(t0.cls):
+                self._rewrite_cmp_ins(fn, b, i, d.op, d.arg0, d.arg1)
+                return False
+
+            # `cnel` has `hasid=0` in upstream ops.h, so `copyref` will not simplify `cnel (cmp), 0` on its own.
+            self._killins(fn, i, a0)
+            return True
+
+        if is_ext(op) and kwide(i.cls) > kwide(t0.cls):
+            if ISCMP[d.op][0]:
+                self._rewrite_cmp_ins(fn, b, i, d.op, d.arg0, d.arg1)
+                return False
+
+            if d.cls == KW and op in _LOAD_EXT_COMPAT.get(d.op, ()) and _can_widen_load(fn, t0):
+                d.cls = KL
+                t0.cls = KL
+                t0.width = WSB + (d.op - O.loadsb)
+                self._killins(fn, i, d.to)
+                return True
+
+        return False
+
+    def _dedupins(self, fn: Fn, b: Blk, i: Ins) -> None:
+        self._norm_commute(fn, i)
+        op = i.op
+        cls = i.cls
 
         pin = PIN[op]
         if op == _ONOP or pin == 1:
             return
+
+        if self._simplify_cmp_ext(fn, b, i):
+            return
+
+        op = i.op
+        a0, a1 = i.arg0, i.arg1
+        pin = PIN[op]
         int_div = pin == 2 and cls >> 1 == 0
 
         # (when sel instructions are inserted before gvn, we may want to optimize them here: for now a sel is pinned)
@@ -598,6 +716,43 @@ class _Gvn:
             for i in b.ins:
                 self._dedupins(fn, b, i)
             self._dedupjmp(fn, b)
+
+        # Back-edge instructions deduplicated later in RPO can rewrite loop-header phi arguments to the phi itself
+        # (e.g. hoisted loads), leaving trivial phis that a second lightweight phi sweep eliminates cleanly.
+        post_phi_changed = False
+        while True:
+            phi_ch = False
+            for n in range(fn.nblk):
+                b = fn.rpo[n]
+                if b.phi is not None and self._dedupphi(fn, b):
+                    phi_ch = True
+                    post_phi_changed = True
+            if not phi_ch:
+                break
+
+        if post_phi_changed:
+            # Eliminating a phi to a constant can turn a downstream `jnz %phi` into a constant `jnz`, which `isel`
+            # expects GVN to have folded to `jmp`.
+            for n in range(fn.nblk):
+                b = fn.rpo[n]
+                if b.jmp.type != J.jnz:
+                    continue
+
+                if b.s1 is b.s2:
+                    b.s2 = None
+                    b.jmp.type = J.jmp
+                    b.jmp.arg = R
+                    self._cfg_changed = True
+                    continue
+
+                vv = is_con_bits(fn, b.jmp.arg)
+                if vv is not None:
+                    if (vv & 0xFFFFFFFF) == 0:
+                        b.s1 = b.s2
+                    b.s2 = None
+                    b.jmp.type = J.jmp
+                    b.jmp.arg = R
+                    self._cfg_changed = True
 
         # The queries above use the existing dominator tree, even as edges are folded. Rebuilding renumbers blocks.
         self._first, self._last = None, []

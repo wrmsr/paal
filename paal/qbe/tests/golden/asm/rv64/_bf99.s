@@ -1659,10 +1659,9 @@ main:
 .L223:
 	add t2, t2, 1
 	sd t2, 0(t1)
-	add t2, t1, -8
-	ld t1, 0(t2)
+	ld t1, 0(t0)
 	add t1, t1, -2
-	sd t1, 0(t2)
+	sd t1, 0(t0)
 .L224:
 	ld t1, 0(t0)
 	sext.w t2, t1

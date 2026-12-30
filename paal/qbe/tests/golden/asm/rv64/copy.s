@@ -7,7 +7,6 @@ f:
 	add fp, sp, -16
 	add sp, sp, -16
 	lb t0, a
-	sext.b t0, t0
 	xor t0, t0, -1
 	seqz a0, t0
 	add sp, fp, 16

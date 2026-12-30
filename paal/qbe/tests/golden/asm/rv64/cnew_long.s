@@ -13,8 +13,6 @@ f:
 	ld t0, 0(a0)
 	and t0, t0, 3
 	xor t1, t0, 1
-	snez t1, t1
-	xor t1, t1, 0
 	snez s2, t1
 	xor t0, t0, 3
 	snez s3, t0

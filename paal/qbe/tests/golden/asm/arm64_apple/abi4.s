@@ -2,17 +2,15 @@
 .balign 4
 _alpha:
 	hint	#34
-	mov	x3, x2
-	add	x4, x0, x3
-	mov	x2, x0
+	add	x2, x0, x2
 L1:
 	strb	w1, [x0]
-	mov	x5, x0
+	mov	x3, x0
 	add	x0, x0, #1
 	add	w1, w1, #1
-	cmp	x4, x5
+	cmp	x2, x3
 	bne	L1
-	strb	wzr, [x2, x3]
+	strb	wzr, [x2]
 	ret
 /* end function alpha */
 

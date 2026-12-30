@@ -13,15 +13,12 @@ f:
 	movq (%rdi), %rax
 	andl $3, %eax
 	cmpq $1, %rax
-	setnz %cl
-	movzbl %cl, %ecx
-	testl %ecx, %ecx
+	movl $0, %edx
 	setnz %dl
-	movzbl %dl, %edx
 	movq %rdx, 72(%rsp)
 	cmpq $3, %rax
+	movl $0, %ecx
 	setnz %cl
-	movzbl %cl, %ecx
 	movl %ecx, 80(%rsp)
 	movq (%rsi), %rax
 	addq %rax, %rdx

@@ -16,15 +16,12 @@ f:
 	movq (%rcx), %rdx
 	andl $3, %edx
 	cmpq $1, %rdx
+	movl $0, %esi
 	setnz %sil
-	movzbl %sil, %esi
-	testl %esi, %esi
-	setnz %sil
-	movzbl %sil, %esi
 	movq %rsi, 88(%rsp)
 	cmpq $3, %rdx
+	movl $0, %edx
 	setnz %dl
-	movzbl %dl, %edx
 	movl %edx, 96(%rsp)
 	movq (%rax), %rax
 	addq %rax, %rsi

@@ -3,24 +3,20 @@
 .globl _f
 _f:
 	endbr64
-	movq %rdi, %rcx
-	movl $42, %edi
+	movl $42, %eax
 .p2align 4
 Lbb1:
-	movq %rdi, %rax
-	leaq -1(%rcx), %rdi
+	subq $1, %rdi
 	testl %eax, %eax
 	jnz Lbb4
-	subq $1, %rcx
-	testl %ecx, %ecx
+	testl %edi, %edi
 	jz Lbb6
-	movq %rdi, %rcx
+	movq %rdi, %rax
 	jmp Lbb1
 Lbb4:
-	subq $1, %rcx
-	testl %ecx, %ecx
+	testl %edi, %edi
 	jz Lbb6
-	movq %rdi, %rcx
+	movq %rdi, %rax
 	jmp Lbb1
 Lbb6:
 	ret

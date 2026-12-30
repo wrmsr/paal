@@ -10,7 +10,6 @@ _mandel:
 .p2align 4
 Lbb1:
 	movsd %xmm1, %xmm4
-	movl %eax, %ecx
 	addl $1, %eax
 	movsd %xmm4, %xmm1
 	mulsd %xmm4, %xmm1
@@ -28,11 +27,7 @@ Lbb1:
 	cmpl $1000, %eax
 	jle Lbb1
 	xorl %eax, %eax
-	jmp Lbb5
 Lbb4:
-	movl %ecx, %eax
-	addl $1, %eax
-Lbb5:
 	ret
 /* end function mandel */
 
@@ -46,35 +41,35 @@ _main:
 	subq $16, %rsp
 	movsd "Lfp2"(%rip), %xmm1
 .p2align 4
-Lbb7:
+Lbb6:
 	movsd %xmm1, -16(%rbp)
 	movsd "Lfp2"(%rip), %xmm0
 .p2align 4
-Lbb8:
+Lbb7:
 	movsd %xmm0, -8(%rbp)
 	callq _mandel
 	testl %eax, %eax
-	jnz Lbb10
+	jnz Lbb9
 	movl $42, %edi
 	callq _putchar
 	movsd -8(%rbp), %xmm0
 	movsd -16(%rbp), %xmm1
-	jmp Lbb11
-Lbb10:
+	jmp Lbb10
+Lbb9:
 	movl $32, %edi
 	callq _putchar
 	movsd -8(%rbp), %xmm0
 	movsd -16(%rbp), %xmm1
-Lbb11:
+Lbb10:
 	addsd "Lfp4"(%rip), %xmm0
 	ucomisd "Lfp3"(%rip), %xmm0
-	jbe Lbb8
+	jbe Lbb7
 	movl $10, %edi
 	callq _putchar
 	movsd -16(%rbp), %xmm1
 	addsd "Lfp4"(%rip), %xmm1
 	ucomisd "Lfp3"(%rip), %xmm1
-	jbe Lbb7
+	jbe Lbb6
 	xorl %eax, %eax
 	leave
 	ret

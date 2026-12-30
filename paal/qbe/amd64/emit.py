@@ -215,14 +215,21 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.xcmp, KD, 'ucomisd %D0, %D1'),
         (O.xcmp, _KI, 'cmp%k %0, %1'),
         (O.xtest, _KI, 'test%k %0, %1'),
+        (O.xaddm, _KI, 'add%k %0, %M1'),
+        (O.xsubm, _KI, 'sub%k %0, %M1'),
+        (O.xandm, _KI, 'and%k %0, %M1'),
+        (O.xorm, _KI, 'or%k %0, %M1'),
+        (O.xxorm, _KI, 'xor%k %0, %M1'),
     ]
+    # Zero the 32-bit destination before `setcc` (`mov` leaves EFLAGS intact) instead of `setcc %B=; movzbl %B=, %W=`,
+    # breaking the false dependency on the destination register on Intel/AMD cores.
     omap.extend(
-        (O.flagieq + c, _KI, f'set{s} %B=\n\tmovzbl %B=, %W=')
+        (O.flagieq + c, _KI, f'movl $0, %W=\n\tset{s} %B=')
         for c, s, _ in _CMP
     )
     omap.extend([
-        (O.flagfeq, _KI, 'setz %B=\n\tmovzbl %B=, %W='),
-        (O.flagfne, _KI, 'setnz %B=\n\tmovzbl %B=, %W='),
+        (O.flagfeq, _KI, 'movl $0, %W=\n\tsetz %B='),
+        (O.flagfne, _KI, 'movl $0, %W=\n\tsetnz %B='),
         (NOP, 0, ''),
     ])
     return tuple(omap)

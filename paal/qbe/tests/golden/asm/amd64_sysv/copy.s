@@ -3,11 +3,10 @@
 .globl f
 f:
 	endbr64
-	movsbl a(%rip), %eax
-	movsbq %al, %rax
+	movsbq a(%rip), %rax
 	cmpq $-1, %rax
+	movl $0, %eax
 	setz %al
-	movzbl %al, %eax
 	ret
 .type f, @function
 .size f, .-f

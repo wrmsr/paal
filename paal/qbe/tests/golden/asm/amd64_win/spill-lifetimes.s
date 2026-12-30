@@ -15,10 +15,9 @@ spill_lifetimes:
 	pushq %rdi
 	movl %edx, -84(%rbp)
 	movq %rcx, %rsi
-	xorl %r13d, %r13d
+	xorl %r12d, %r12d
 	xorl %ebx, %ebx
 Lbb1:
-	movq %r13, %r12
 	subq $32, %rsp
 	xorl %edx, %edx
 	movq %rsi, %rcx
@@ -256,11 +255,12 @@ Lbb1:
 	callq consume
 	subq $-128, %rsp
 	addq %r13, %rax
-	leaq (%r12, %rax, 1), %r13
+	addq %rax, %r12
 	addl $1, %ebx
 	cmpl %edi, %ebx
 	jb Lbb1
-	addq %r12, %rax
+	movq %r12, %rsi
+	movq %rsi, %rax
 	popq %rdi
 	popq %rsi
 	popq %r15

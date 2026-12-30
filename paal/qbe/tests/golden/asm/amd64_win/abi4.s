@@ -3,18 +3,15 @@
 alpha:
 	endbr64
 	pushq %rsi
-	pushq %rdi
-	leaq (%rcx, %r8, 1), %rsi
-	movq %rcx, %rax
+	leaq (%rcx, %r8, 1), %rax
 Lbb1:
 	movb %dl, (%rcx)
-	movq %rcx, %rdi
+	movq %rcx, %rsi
 	addq $1, %rcx
 	addl $1, %edx
-	cmpq %rdi, %rsi
+	cmpq %rsi, %rax
 	jnz Lbb1
-	movb $0, (%rax, %r8, 1)
-	popq %rdi
+	movb $0, (%rax)
 	popq %rsi
 	ret
 /* end function alpha */

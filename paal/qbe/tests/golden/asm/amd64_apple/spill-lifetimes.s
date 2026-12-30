@@ -13,11 +13,10 @@ _spill_lifetimes:
 	pushq %r15
 	movl %esi, -92(%rbp)
 	movq %rdi, %rbx
-	xorl %r15d, %r15d
+	xorl %r14d, %r14d
 	xorl %r13d, %r13d
 .p2align 4
 Lbb1:
-	movq %r15, %r14
 	xorl %esi, %esi
 	movq %rbx, %rdi
 	callq _makel
@@ -189,11 +188,12 @@ Lbb1:
 	callq _consume
 	subq $-80, %rsp
 	addq %r15, %rax
-	leaq (%r14, %rax, 1), %r15
+	addq %rax, %r14
 	addl $1, %r13d
 	cmpl %r12d, %r13d
 	jb Lbb1
-	addq %r14, %rax
+	movq %r14, %rbx
+	movq %rbx, %rax
 	popq %r15
 	popq %r14
 	popq %r13

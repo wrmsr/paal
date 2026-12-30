@@ -56,12 +56,25 @@ def branch_targets(b: Blk, *, can_invert: bool = True) -> tuple[int, Blk | None,
     """
     Return the condition index (0 for true, 1 for false), branch target and other successor.
 
-    Prefer to fall through to the next block. Keep the original edges intact so that a
-    second emission of the same function tests the same condition.
+    Prefer to fall through to the next block. When neither successor is the fallthrough block, prefer the hotter
+    successor (higher loop weight or non-`.cold`) for the conditional branch so the hot edge executes a single branch
+    instead of falling through to an unconditional jump. Keep the original edges intact so a second emission tests
+    the same condition.
     """
 
     if b.link is b.s2 or not can_invert:
         return 0, b.s1, b.s2
+
+    if b.link is b.s1:
+        return 1, b.s2, b.s1
+
+    if b.s1 is not None and b.s2 is not None:
+        if b.s1.loop > b.s2.loop:
+            return 0, b.s1, b.s2
+
+        if b.s1.loop == b.s2.loop and b.s2.name.endswith('.cold') and not b.s1.name.endswith('.cold'):
+            return 0, b.s1, b.s2
+
     return 1, b.s2, b.s1
 
 

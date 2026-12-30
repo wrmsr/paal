@@ -10,14 +10,13 @@ _mandel:
 	fmov	d4, xzr
 	movz	w0, #0
 L1:
-	mov	w1, w0
 	add	w0, w0, #1
 	fmul	d1, d4, d4
 	fmul	d5, d2, d2
 	fadd	d6, d1, d5
-	adrp	x2, "Lfp1"@page
-	add	x2, x2, "Lfp1"@pageoff
-	ldr	d7, [x2]
+	adrp	x1, "Lfp1"@page
+	add	x1, x1, "Lfp1"@pageoff
+	ldr	d7, [x1]
 	fcmpe	d6, d7
 	bgt	L5
 	fsub	d1, d1, d5
@@ -31,11 +30,7 @@ L1:
 	b	L1
 L4:
 	movz	w0, #0
-	b	L6
 L5:
-	mov	w0, w1
-	add	w0, w0, #1
-L6:
 	ret
 /* end function mandel */
 
@@ -50,22 +45,22 @@ _main:
 	adrp	x0, "Lfp2"@page
 	add	x0, x0, "Lfp2"@pageoff
 	ldr	d9, [x0]
-L8:
+L7:
 	adrp	x0, "Lfp2"@page
 	add	x0, x0, "Lfp2"@pageoff
 	ldr	d8, [x0]
-L9:
+L8:
 	fmov	d1, d9
 	fmov	d0, d8
 	bl	_mandel
-	cbnz	w0, L11
+	cbnz	w0, L10
 	movz	w0, #42
 	bl	_putchar
-	b	L12
-L11:
+	b	L11
+L10:
 	mov	w0, #32
 	bl	_putchar
-L12:
+L11:
 	adrp	x0, "Lfp4"@page
 	add	x0, x0, "Lfp4"@pageoff
 	ldr	d0, [x0]
@@ -74,7 +69,7 @@ L12:
 	add	x0, x0, "Lfp3"@pageoff
 	ldr	d0, [x0]
 	fcmpe	d8, d0
-	ble	L9
+	ble	L8
 	movz	w0, #10
 	bl	_putchar
 	adrp	x0, "Lfp4"@page
@@ -85,7 +80,7 @@ L12:
 	add	x0, x0, "Lfp3"@pageoff
 	ldr	d0, [x0]
 	fcmpe	d9, d0
-	ble	L8
+	ble	L7
 	movz	w0, #0
 	ldp	d9, d8, [x29, #16]
 	ldp	x29, x30, [sp], 32

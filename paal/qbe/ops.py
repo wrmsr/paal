@@ -229,6 +229,11 @@ class O(enum.IntEnum):
     xcmpxchgl = enum.auto()
     coldmap = enum.auto()  # generic cold stackmap exit / call (arg0 = INT(cold_site_idx), arg1 = R | RCALL)
     jtaddr = enum.auto()  # PC-relative address of jump table INT(jt_id) (internal, amd64 isel)
+    xaddm = enum.auto()  # internal amd64 memory-dest RMW: add{l,q} arg0, [arg1]
+    xsubm = enum.auto()  # internal amd64 memory-dest RMW: sub{l,q} arg0, [arg1]
+    xandm = enum.auto()  # internal amd64 memory-dest RMW: and{l,q} arg0, [arg1]
+    xorm = enum.auto()  # internal amd64 memory-dest RMW: or{l,q} arg0, [arg1]
+    xxorm = enum.auto()  # internal amd64 memory-dest RMW: xor{l,q} arg0, [arg1]
 
 
 NOP = len(O)  # qbe NOp
@@ -517,6 +522,11 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('xcmpxchgl', 'emeeelee', '0000000001', (0, 1, 0), 0),
     ('coldmap', 'eeeeeeee', '0000000001', (0, 0, 0), 0),
     ('jtaddr', 'exeeexee', '0000000001', (0, 0, 1), 0),
+    ('xaddm', 'wleemmee', '0000000001', (0, 1, 0), 0),
+    ('xsubm', 'wleemmee', '0000000001', (0, 1, 0), 0),
+    ('xandm', 'wleemmee', '0000000001', (0, 1, 0), 0),
+    ('xorm', 'wleemmee', '0000000001', (0, 1, 0), 0),
+    ('xxorm', 'wleemmee', '0000000001', (0, 1, 0), 0),
 )
 
 ALL_OPS: tuple[OpRow, ...] = OPS + PAAL_OPS

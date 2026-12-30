@@ -635,12 +635,29 @@ export function l $f(l %p) {
 @f
     ret 0
 }
+export function l $f_multi_bit(l %p) {
+@start
+    %a =l add %p, 11
+    %b =w loadub %a
+    %m =w and %b, 96
+    %c =w cnew %m, 0
+    jnz %c, @t, @f
+@t
+    %ce =l extuw %c
+    %r =l or %p, %ce
+    ret %r
+@f
+    ret 0
+}
 """
     asm_x = _compile_both_and_check_parity(il, 'amd64')
     assert 'testb $64, 11(' in asm_x, asm_x
+    assert 'testb $96, 11(' in asm_x, asm_x
     assert 'andl' not in asm_x, asm_x
 
     asm_a = _compile_both_and_check_parity(il, 'arm64')
+    # Single-bit mask folds `extuw %c` via GVN + `zeroval` into `orr #1` and branches directly via `tbnz`.
+    assert 'tbnz\tw' in asm_a, asm_a
     assert 'tst\t' in asm_a, asm_a
     assert '\tand\t' not in asm_a, asm_a
 
@@ -995,3 +1012,248 @@ def test_check_abort_safepoints_mid_pass_and_parity(arch):
         with pytest.raises(_AbortedError):
             backend.records_to_code(records, arch, check_abort=abort_at)
         assert seen == limit
+
+
+def test_amd64_setcc_breaks_false_dependency():
+    """amd64 materialized comparisons must zero the 32-bit dest before `setcc` instead of `setcc; movzbl`."""
+
+    il = """
+export function w $cmp_eq(l %a, l %b) {
+@start
+    %c =w ceql %a, %b
+    ret %c
+}
+export function w $cmp_feq(d %a, d %b) {
+@start
+    %c =w ceqd %a, %b
+    ret %c
+}
+"""
+    asm = _compile_both_and_check_parity(il, 'amd64')
+    assert 'movl $0, %' in asm, asm
+    assert 'setz %' in asm, asm
+    assert 'movzbl' not in asm, asm
+
+
+def test_gvn_compare_and_load_ext_algebra():
+    """GVN collapses `unlikely(p == 0)` chains, `xor (cmp), 1`, and widening extensions of sub-64-bit loads."""
+
+    il = """
+export function w $unlikely_null(l %p) {
+@start
+    %c1 =w ceql %p, 0
+    %c2 =w ceqw %c1, 0
+    %c3 =w ceqw %c2, 0
+    %l1 =l extsw %c3
+    %c4 =w cnel %l1, 0
+    jnz %c4, @hit, @miss
+@hit
+    ret 1
+@miss
+    ret 0
+}
+export function w $xor_neg_cmp(w %a, w %b) {
+@start
+    %c =w csltw %a, %b
+    %n =w xor %c, 1
+    ret %n
+}
+export function l $load_ext_widen(l %p) {
+@start
+    %b =w loadub %p
+    %l =l extuw %b
+    %r =l add %l, 1
+    ret %r
+}
+"""
+    asm_x = _compile_both_and_check_parity(il, 'amd64')
+    un_x = asm_x.split('unlikely_null:\n', 1)[1].split('xor_neg_cmp:', 1)[0]
+    assert 'set' not in un_x, un_x
+    assert 'movslq' not in un_x, un_x
+
+    xor_x = asm_x.split('xor_neg_cmp:\n', 1)[1].split('/* end function', 1)[0]
+    assert '\txor' not in xor_x and 'setge' in xor_x, xor_x
+
+    ld_x = asm_x.split('load_ext_widen:\n', 1)[1]
+    assert ld_x.count('movzbl') == 1 and 'movl %' not in ld_x, ld_x
+
+    asm_a = _compile_both_and_check_parity(il, 'arm64')
+    un_a = asm_a.split('unlikely_null:\n', 1)[1].split('xor_neg_cmp:', 1)[0]
+    assert 'cset' not in un_a, un_a
+    assert 'sxtw' not in un_a, un_a
+
+
+def test_ifconvert_range_collapse_and_boolean_arms():
+    """Verify branch-shape and value-shape range collapse, boolean `and`/`or`, and boundary execution."""
+
+    il = """
+export function w $is_digit_val(w %c) {
+@start
+    %ge =w csgew %c, 48
+    jnz %ge, @rhs, @join
+@rhs
+    %le =w cslew %c, 57
+    jmp @join
+@join
+    %r =w phi @start 0, @rhs %le
+    ret %r
+}
+export function w $is_digit_branch(w %c) {
+@start
+    %ge =w csgew %c, 48
+    jnz %ge, @rhs, @join
+@rhs
+    %le =w cslew %c, 57
+    jmp @join
+@join
+    %r =w phi @start 0, @rhs %le
+    jnz %r, @yes, @no
+@yes
+    ret 11
+@no
+    ret 22
+}
+export function w $out_of_neg_range(w %x) {
+@start
+    %lt =w csltw %x, -5
+    jnz %lt, @yes, @rhs
+@rhs
+    %gt =w csgtw %x, 5
+    jnz %gt, @yes, @no
+@yes
+    ret 1
+@no
+    ret 0
+}
+"""
+    asm_x = _compile_both_and_check_parity(il, 'amd64')
+    assert 'cmov' not in asm_x, asm_x
+    assert ('subl $48,' in asm_x or 'leal -48(' in asm_x) and 'cmpl $9,' in asm_x, asm_x
+    assert 'cmpl $10,' in asm_x, asm_x
+
+    asm_a = _compile_both_and_check_parity(il, 'arm64')
+    assert 'csel' not in asm_a, asm_a
+
+    if platform.machine() not in ('x86_64', 'AMD64') or shutil.which('cc') is None:
+        return
+
+    out = _run_native_amd64(
+        il,
+        '#include <limits.h>\n'
+        '#include <stdio.h>\n'
+        'extern int is_digit_val(int c);\n'
+        'extern int is_digit_branch(int c);\n'
+        'extern int out_of_neg_range(int x);\n'
+        'int main(void) {\n'
+        '  int cases[] = {INT_MIN, -6, -5, 0, 5, 6, 47, 48, 53, 57, 58, INT_MAX};\n'
+        '  for (int i = 0; i < 12; i++) {\n'
+        '    int v = cases[i];\n'
+        '    int d = (v >= 48 && v <= 57);\n'
+        '    if (is_digit_val(v) != d) return 1;\n'
+        '    if (is_digit_branch(v) != (d ? 11 : 22)) return 2;\n'
+        '    if (out_of_neg_range(v) != (v < -5 || v > 5)) return 3;\n'
+        '  }\n'
+        '  printf("ok\\n");\n'
+        '  return 0;\n'
+        '}\n',
+    )
+    assert out.strip() == 'ok'
+
+
+def test_emit_branch_targets_hot_polarity():
+    """When neither successor is the fallthrough block, `branch_targets` picks the hotter target for the jcc."""
+
+    from .. import emit as qbe_emit
+    from ..types import Blk
+
+    hdr = Blk(name='hdr', loop=10)
+    exit_b = Blk(name='exit', loop=1)
+    other = Blk(name='other', loop=1)
+    cur = Blk(name='latch', loop=10, s1=hdr, s2=exit_b, link=other)
+
+    idx, target, rest = qbe_emit.branch_targets(cur)
+    assert (idx, target, rest) == (0, hdr, exit_b)
+
+    # Also prefer non-.cold when loop weights tie.
+    hot = Blk(name='hot', loop=1)
+    cold = Blk(name='miss.cold', loop=1)
+    cur2 = Blk(name='guard', loop=1, s1=hot, s2=cold, link=other)
+    assert qbe_emit.branch_targets(cur2) == (0, hot, cold)
+
+
+def test_gcm_sinkref_no_live_clone_and_amd64_rmw_folding():
+    """Verify `gcm._sinkref` does not clone live loop adds and amd64 `isel` folds same-block load+alu+store RMW."""
+
+    il = """
+export function $rmw_ops(l %p, l %d, w %w) {
+@start
+    %a =l loadl %p
+    %a1 =l add %a, 1
+    storel %a1, %p
+    %p1 =l add %p, 8
+    %b =l loadl %p1
+    %b1 =l sub %b, 3
+    storel %b1, %p1
+    %p2 =l add %p, 16
+    %c =l loadl %p2
+    %c1 =l xor %c, %d
+    storel %c1, %p2
+    %p3 =l add %p, 24
+    %e =w loadw %p3
+    %e1 =w add %e, %w
+    storew %e1, %p3
+    ret
+}
+export function $no_rmw_self_add(l %p) {
+@start
+    %a =l loadl %p
+    %a1 =l add %a, %a
+    storel %a1, %p
+    ret
+}
+export function l $loop_add_no_clone(l %n) {
+@start
+    jmp @loop
+@loop
+    %i =l phi @start 0, @loop %i1
+    %i1 =l add %i, 1
+    %c =w csltl %i1, %n
+    jnz %c, @loop, @exit
+@exit
+    ret %i1
+}
+"""
+    asm = _compile_both_and_check_parity(il, 'amd64')
+    rmw_body = asm.split('rmw_ops:\n', 1)[1].split('no_rmw_self_add:', 1)[0]
+    assert 'addq $1, (%rdi)' in rmw_body, rmw_body
+    assert 'subq $3, 8(%rdi)' in rmw_body, rmw_body
+    assert 'xorq %rsi, 16(%rdi)' in rmw_body, rmw_body
+    assert 'addl %edx, 24(%rdi)' in rmw_body, rmw_body
+
+    loop_body = asm.split('loop_add_no_clone:\n', 1)[1]
+    # Live loop `%i1 = add %i, 1` must not be cloned into `@exit`.
+    assert loop_body.count('addq $1,') == 1, loop_body
+
+    if platform.machine() not in ('x86_64', 'AMD64') or shutil.which('cc') is None:
+        return
+
+    out = _run_native_amd64(
+        il,
+        '#include <stdint.h>\n'
+        '#include <stdio.h>\n'
+        'extern void rmw_ops(void *p, int64_t d, int32_t w);\n'
+        'extern void no_rmw_self_add(int64_t *p);\n'
+        'extern int64_t loop_add_no_clone(int64_t n);\n'
+        'int main(void) {\n'
+        '  struct { int64_t a, b, c; int32_t e; } s = {10, 20, 0x55, 7};\n'
+        '  rmw_ops(&s, 0x0f, 5);\n'
+        '  int64_t v = 9;\n'
+        '  no_rmw_self_add(&v);\n'
+        '  if (s.a != 11 || s.b != 17 || s.c != 0x5a || s.e != 12) return 1;\n'
+        '  if (v != 18) return 2;\n'
+        '  if (loop_add_no_clone(5) != 5) return 3;\n'
+        '  printf("ok\\n");\n'
+        '  return 0;\n'
+        '}\n',
+    )
+    assert out.strip() == 'ok'

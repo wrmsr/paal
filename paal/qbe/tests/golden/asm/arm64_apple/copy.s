@@ -5,8 +5,7 @@ _f:
 	hint	#34
 	adrp	x0, _a@page
 	add	x0, x0, _a@pageoff
-	ldrsb	w0, [x0]
-	sxtb	x0, w0
+	ldrsb	x0, [x0]
 	cmn	x0, #1
 	cset	w0, eq
 	ret

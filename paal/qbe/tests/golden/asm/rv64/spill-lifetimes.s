@@ -208,14 +208,12 @@ spill_lifetimes:
 	li t0, -64
 	sub sp, sp, t0
 	add t0, s5, a0
-	add s5, s4, t0
+	add s4, s4, t0
 	addw s3, s3, 1
-	sltu t1, s3, s2
-	beqz t1, .L3
-	mv s4, s5
-	j .L1
-.L3:
-	add a0, s4, t0
+	sltu t0, s3, s2
+	bnez t0, .L1
+	mv s1, s4
+	mv a0, s1
 	ld s1, 0(sp)
 	ld s2, 8(sp)
 	ld s3, 16(sp)

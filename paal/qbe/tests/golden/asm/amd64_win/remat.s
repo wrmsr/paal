@@ -12,9 +12,9 @@ remat:
 	pushq %rsi
 	pushq %rdi
 	movl %r8d, %edi
-	movl %edx, %r13d
+	movl %edx, %r14d
 	movq %rcx, %rsi
-	leaq 8(%rsi), %r14
+	leaq 8(%rsi), %r13
 	leaq -8(%rsi), %rbx
 	subq $64, %rsp
 	movq %rsp, %rax
@@ -29,9 +29,9 @@ remat:
 	callq sum8
 	movq %rax, %r12
 	subq $-64, %rsp
-	testl %r13d, %r13d
+	testl %r14d, %r14d
 	jnz Lbb2
-	movq %rbx, %r14
+	movq %rbx, %r13
 	subq $64, %rsp
 	movq %rsp, %rax
 	movq %rsi, 56(%rax)
@@ -64,7 +64,7 @@ Lbb3:
 Lbb4:
 	subq $64, %rsp
 	movq %rsp, %rax
-	movq %r14, 56(%rax)
+	movq %r13, 56(%rax)
 	movq %rsi, 48(%rax)
 	leaq -8(%rsi), %r8
 	movq %r8, 40(%rax)
@@ -74,14 +74,12 @@ Lbb4:
 	movq %rsi, %rcx
 	callq sum8
 	subq $-64, %rsp
-	leaq (%r12, %rax, 1), %r13
+	addq %rax, %r12
 	addl $1, %ebx
 	cmpl %edi, %ebx
-	jae Lbb6
-	movq %r13, %r12
-	jmp Lbb4
-Lbb6:
-	addq %r12, %rax
+	jb Lbb4
+	movq %r12, %rsi
+	movq %rsi, %rax
 	popq %rdi
 	popq %rsi
 	popq %r14

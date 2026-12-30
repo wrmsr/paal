@@ -20,11 +20,11 @@ hoist1:
 	endbr64
 	xorl %eax, %eax
 .p2align 4
-.Lbb3:
+.Lbb2:
 	subl $1, %edi
 	addl $1, %eax
 	testl %edi, %edi
-	jnz .Lbb3
+	jnz .Lbb2
 	leal (%rsi, %rdx, 1), %ecx
 	addl %ecx, %eax
 	ret
@@ -40,11 +40,11 @@ hoist2:
 	leal (%rsi, %rdx, 1), %ecx
 	xorl %eax, %eax
 .p2align 4
-.Lbb6:
+.Lbb5:
 	subl $1, %edi
 	addl %ecx, %eax
 	testl %edi, %edi
-	jnz .Lbb6
+	jnz .Lbb5
 	addl %ecx, %eax
 	ret
 .type hoist2, @function

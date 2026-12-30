@@ -11,9 +11,7 @@ test:
 	endbr64
 	pushq %rbp
 	movq %rsp, %rbp
-	movl a(%rip), %eax
-	addl $1, %eax
-	movl %eax, a(%rip)
+	addl $1, a(%rip)
 	movq ret(%rip), %rcx
 	movq 8(%rbp), %rax
 	movq %rax, ret(%rip)

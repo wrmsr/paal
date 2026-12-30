@@ -345,6 +345,16 @@ _FOLD_COMM_ALU: ta.AbstractSet[int] = frozenset((
     O.mul,
 ))
 
+_RMW_ALU_MAP: ta.Mapping[int, int] = frozendict({
+    O.add: O.xaddm,
+    O.sub: O.xsubm,
+    O.and_: O.xandm,
+    O.or_: O.xorm,
+    O.xor: O.xxorm,
+})
+
+_XRMW_OPS: ta.AbstractSet[int] = frozenset(_RMW_ALU_MAP.values())
+
 
 def _shift_sets_flags(i: Ins, fn: Fn) -> bool:
     r = i.arg1
@@ -496,7 +506,7 @@ class _Amd64Isel:
                 r1 = r0
 
         elif (
-                not (is_store(op) and n == 1) and
+                not ((is_store(op) or op in _XRMW_OPS) and n == 1) and
                 not is_load(op) and
                 op != _OCALL and
                 rt == RCON and
@@ -649,6 +659,125 @@ class _Amd64Isel:
         nopify(li)
         return True
 
+    def _try_fold_rmw(
+            self,
+            i: Ins,
+            b: Blk,
+            idx: int,
+            tn: ta.Mapping[int, Num],
+            fn: Fn,
+    ) -> bool:
+        """
+        Fold a single-use same-block `load; add/sub/and/or/xor; store` to the same address into one amd64
+        memory-destination RMW instruction (`addq $1, 16(%rdi)` etc.).
+        """
+
+        if i.op not in (O.storew, O.storel):
+            return False
+
+        k = KW if i.op == O.storew else KL
+        r1 = i.arg0
+        if ref_type(r1) != RTMP or ref_val(r1) < TMP0:
+            return False
+
+        tmp = fn.tmp
+        t1 = tmp[ref_val(r1)]
+        if t1.nuse != 1 or t1.bid != b.id or t1.slot != -1 or t1.def_ is None:
+            return False
+
+        ai = t1.def_
+        if ai.cls != k:
+            return False
+
+        xop = _RMW_ALU_MAP.get(ai.op)
+        if xop is None:
+            return False
+
+        # Locate `ai` before `i` with no memory clobber or flag-setting instruction in between.
+        bins = b.ins
+        ai_idx = -1
+        for j in range(idx - 1, -1, -1):
+            ins_j = bins[j]
+            if ins_j is ai:
+                ai_idx = j
+                break
+
+            op_j = ins_j.op
+            if _MEM_CLOBBER[op_j] or _ZFLAG[op_j] or ISCMP[op_j][0]:
+                return False
+
+        if ai_idx < 0:
+            return False
+
+        # Find which operand of `ai` is the single-use matching load from `i.arg1`.
+        addr = i.arg1
+        candidates: tuple[tuple[Ref, Ref], ...] = (
+            ((ai.arg0, ai.arg1),)
+            if ai.op == O.sub else
+            ((ai.arg0, ai.arg1), (ai.arg1, ai.arg0))
+        )
+        matched: tuple[Ins, int, Ref] | None = None
+        for r0, rhs in candidates:
+            if req(r0, rhs) or ref_type(r0) != RTMP or ref_val(r0) < TMP0:
+                continue
+
+            t0 = tmp[ref_val(r0)]
+            if t0.nuse != 1 or t0.bid != b.id or t0.slot != -1 or t0.def_ is None:
+                continue
+
+            li = t0.def_
+            if k == KL:
+                if li.op != O.load or li.cls != KL:
+                    continue
+
+            else:
+                if li.op not in (O.load, O.loadsw, O.loaduw) or li.cls != KW:
+                    continue
+
+            if not req(li.arg0, addr):
+                continue
+
+            if ref_type(rhs) == RTMP and 0 < ref_val(rhs) < TMP0:
+                continue
+
+            if ref_type(rhs) == RCON and fn.con[ref_val(rhs)].type != CBITS:
+                continue
+
+            matched = (li, ref_val(r0), rhs)
+            break
+
+        if matched is None:
+            return False
+
+        li, r0_val, rhs = matched
+
+        # Verify `li` precedes `ai` with no intervening memory clobber.
+        found_li = False
+        for j in range(ai_idx - 1, -1, -1):
+            ins_j = bins[j]
+            if ins_j is li:
+                found_li = True
+                break
+
+            if _MEM_CLOBBER[ins_j.op]:
+                return False
+
+        if not found_li:
+            return False
+
+        mref = self._seladdr(addr, tn, fn)
+        rmw = Ins(xop, k, R, rhs, mref)
+        self._emit_table(rmw, fn)
+
+        tmp[r0_val].nuse = 0
+        t1.nuse = 0
+        if ref_type(addr) == RTMP and ref_val(addr) >= TMP0:
+            tmp[ref_val(addr)].nuse -= 1
+
+        nopify(ai)
+        nopify(li)
+        return True
+
     def _try_sel_byte_zero(
             self,
             b: Blk,
@@ -797,6 +926,9 @@ class _Amd64Isel:
             return
 
         if kind == _SSTORE:
+            if b is not None and self._try_fold_rmw(i, b, idx, tn, fn):
+                return
+
             if ref_type(i.arg0) == RCON:
                 if i.op == O.stored:
                     i.op = O.storel

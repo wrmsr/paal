@@ -75,17 +75,13 @@ Lbb4:
 	movq %rbx, %rcx
 	movq %rbx, %rdi
 	callq _sum8
-	movq %r15, %rcx
 	subq $-16, %rsp
-	leaq (%r14, %rax, 1), %r15
+	addq %rax, %r14
 	addl $1, %r13d
 	cmpl %r12d, %r13d
-	jae Lbb6
-	movq %r15, %r14
-	movq %rcx, %r15
-	jmp Lbb4
-Lbb6:
-	addq %r14, %rax
+	jb Lbb4
+	movq %r14, %rbx
+	movq %rbx, %rax
 	popq %r15
 	popq %r14
 	popq %r13

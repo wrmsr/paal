@@ -3,11 +3,10 @@
 .globl _f
 _f:
 	endbr64
-	movsbl _a(%rip), %eax
-	movsbq %al, %rax
+	movsbq _a(%rip), %rax
 	cmpq $-1, %rax
+	movl $0, %eax
 	setz %al
-	movzbl %al, %eax
 	ret
 /* end function f */
 

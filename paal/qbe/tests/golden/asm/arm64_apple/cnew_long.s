@@ -9,8 +9,6 @@ _f:
 	ldr	x3, [x0]
 	and	x3, x3, #3
 	cmp	x3, #1
-	cset	w4, ne
-	cmp	w4, #0
 	cset	x15, ne
 	cmp	x3, #3
 	cset	w16, ne

@@ -15,8 +15,8 @@ test:
 	movl %ecx, %esi
 	subl $1, %ecx
 	testl %esi, %esi
-	jz .Lbb1
-	jmp .Lbb3
+	jnz .Lbb3
+	jmp .Lbb1
 .Lbb4:
 	subl $10, %eax
 	jnz .Lbb1

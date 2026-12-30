@@ -1309,9 +1309,9 @@ L222:
 L223:
 	add	x2, x2, #1
 	str	x2, [x1]
-	ldur	x2, [x1, #-8]
-	sub	x2, x2, #2
-	stur	x2, [x1, #-8]
+	ldr	x1, [x0]
+	sub	x1, x1, #2
+	str	x1, [x0]
 L224:
 	ldr	x1, [x0]
 	cbz	w1, L240

@@ -4,8 +4,8 @@
 slt:
 	endbr64
 	cmpl %edx, %ecx
+	movl $0, %eax
 	setl %al
-	movzbl %al, %eax
 	ret
 /* end function slt */
 
@@ -15,8 +15,8 @@ slt:
 sle:
 	endbr64
 	cmpl %edx, %ecx
+	movl $0, %eax
 	setle %al
-	movzbl %al, %eax
 	ret
 /* end function sle */
 
@@ -26,8 +26,8 @@ sle:
 sgt:
 	endbr64
 	cmpl %edx, %ecx
+	movl $0, %eax
 	setg %al
-	movzbl %al, %eax
 	ret
 /* end function sgt */
 
@@ -37,8 +37,8 @@ sgt:
 sge:
 	endbr64
 	cmpl %edx, %ecx
+	movl $0, %eax
 	setge %al
-	movzbl %al, %eax
 	ret
 /* end function sge */
 
@@ -48,8 +48,8 @@ sge:
 ult:
 	endbr64
 	cmpl %edx, %ecx
+	movl $0, %eax
 	setb %al
-	movzbl %al, %eax
 	ret
 /* end function ult */
 
@@ -59,8 +59,8 @@ ult:
 ule:
 	endbr64
 	cmpl %edx, %ecx
+	movl $0, %eax
 	setbe %al
-	movzbl %al, %eax
 	ret
 /* end function ule */
 
@@ -70,8 +70,8 @@ ule:
 ugt:
 	endbr64
 	cmpl %edx, %ecx
+	movl $0, %eax
 	seta %al
-	movzbl %al, %eax
 	ret
 /* end function ugt */
 
@@ -81,8 +81,8 @@ ugt:
 uge:
 	endbr64
 	cmpl %edx, %ecx
+	movl $0, %eax
 	setae %al
-	movzbl %al, %eax
 	ret
 /* end function uge */
 
@@ -92,8 +92,8 @@ uge:
 eq:
 	endbr64
 	cmpl %edx, %ecx
+	movl $0, %eax
 	setz %al
-	movzbl %al, %eax
 	ret
 /* end function eq */
 
@@ -103,8 +103,8 @@ eq:
 ne:
 	endbr64
 	cmpl %edx, %ecx
+	movl $0, %eax
 	setnz %al
-	movzbl %al, %eax
 	ret
 /* end function ne */
 

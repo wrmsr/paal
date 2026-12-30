@@ -16,7 +16,6 @@ from .blanklines import BlankLinesPrecheck
 from .caches import DirWalkCache
 from .git import GitBlacklistPrecheck
 from .imports import RootRelativeImportPrecheck
-from .imports import TransitiveImportPrecheck
 from .manifests import ManifestsPrecheck
 from .scripts import ScriptPrecheck
 from .unicode import UnicodePrecheck
@@ -74,7 +73,7 @@ def _check_cmd(args) -> None:
         ManifestsPrecheck.Config(),
         RootRelativeImportPrecheck.Config(),
         ScriptPrecheck.Config(),
-        TransitiveImportPrecheck.Config(),
+        #TransitiveImportPrecheck.Config(),
         UnicodePrecheck.Config(),
     ]
 

@@ -7,8 +7,8 @@ _test:
 .p2align 4
 Lbb1:
 	cmpl $10, %ecx
+	movl $0, %edi
 	setle %dil
-	movzbl %dil, %edi
 	movl %eax, %esi
 	addl %ecx, %eax
 	leal -1(%rcx), %edx

@@ -9,33 +9,28 @@ mandel:
 	fsub.d ft2, fa1, ft0
 	fld ft1, ".Lfp0", t6
 	fld ft3, ".Lfp0", t6
-	li t0, 0
+	li a0, 0
 .L1:
-	mv t1, t0
-	addw t0, t0, 1
+	addw a0, a0, 1
 	fmul.d ft0, ft3, ft3
 	fmul.d ft4, ft1, ft1
 	fadd.d ft5, ft0, ft4
 	fld ft6, ".Lfp2", t6
-	fgt.d t2, ft5, ft6
-	bnez t2, .L5
+	fgt.d t0, ft5, ft6
+	bnez t0, .L5
 	fsub.d ft0, ft0, ft4
 	fadd.d ft0, ft2, ft0
 	fmul.d ft1, ft3, ft1
 	fadd.d ft1, ft1, ft1
 	fadd.d ft1, fa0, ft1
-	li t1, 1000
-	slt t1, t1, t0
-	bnez t1, .L4
+	li t0, 1000
+	slt t0, t0, a0
+	bnez t0, .L4
 	fmv.d ft3, ft0
 	j .L1
 .L4:
 	li a0, 0
-	j .L6
 .L5:
-	mv t0, t1
-	addw a0, t0, 1
-.L6:
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)
@@ -55,32 +50,32 @@ main:
 	fsd fs0, 0(sp)
 	fsd fs1, 8(sp)
 	fld fs1, ".Lfp3", t6
-.L8:
+.L7:
 	fld fs0, ".Lfp3", t6
-.L9:
+.L8:
 	fmv.d fa1, fs1
 	fmv.d fa0, fs0
 	call mandel
-	bnez a0, .L11
+	bnez a0, .L10
 	li a0, 42
 	call putchar
-	j .L12
-.L11:
+	j .L11
+.L10:
 	li a0, 32
 	call putchar
-.L12:
+.L11:
 	fld ft0, ".Lfp5", t6
 	fadd.d fs0, fs0, ft0
 	fld ft0, ".Lfp4", t6
 	fgt.d t0, fs0, ft0
-	beqz t0, .L9
+	beqz t0, .L8
 	li a0, 10
 	call putchar
 	fld ft0, ".Lfp5", t6
 	fadd.d fs1, fs1, ft0
 	fld ft0, ".Lfp4", t6
 	fgt.d t0, fs1, ft0
-	beqz t0, .L8
+	beqz t0, .L7
 	li a0, 0
 	fld fs0, 0(sp)
 	fld fs1, 8(sp)

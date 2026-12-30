@@ -209,10 +209,18 @@ class Driver:
                 analyses.invalidate_cfg_order()
 
             if t_.cansel:
-                changed = ifopt.ifconvert(ctx, fn)
+                changed = False
                 old_rpo = fn.rpo
-                if changed:
+                for _ in range(2):
+                    if not ifopt.ifconvert(ctx, fn):
+                        break
+                    changed = True
                     analyses.invalidate_cfg()
+                    analyses.ensure_cfg('after_ifconvert')
+                    if cfg.simpl_cfg(ctx, fn):
+                        analyses.mark_cfg_valid()
+                    else:
+                        break
                 # Even an unchanged graph can get a different RPO if GCM changed loop weights.
                 analyses.ensure_cfg('after_ifconvert')
                 if not trusted:
@@ -271,6 +279,10 @@ class Driver:
             if has_phi:
                 branches += ifopt.thread_phi_branches(fn)
             if branches:
+                analyses.invalidate_cfg()
+                analyses.ensure_cfg('after_branches')
+                has_phi = analyses.ensure_counts('after_branches')
+            if ifopt.fold_range_branches(ctx, fn):
                 analyses.invalidate_cfg()
                 analyses.ensure_cfg('after_branches')
                 has_phi = analyses.ensure_counts('after_branches')

@@ -95,10 +95,10 @@ ifcges:
 ifceqs:
 	endbr64
 	ucomiss %xmm1, %xmm0
+	movl $0, %eax
 	setz %al
-	movzbl %al, %eax
+	movl $0, %ecx
 	setnp %cl
-	movzbl %cl, %ecx
 	andl %ecx, %eax
 	mov %rsi, %rax
 	cmovz %rdi, %rax
@@ -113,10 +113,10 @@ ifceqs:
 ifcnes:
 	endbr64
 	ucomiss %xmm1, %xmm0
+	movl $0, %eax
 	setnz %al
-	movzbl %al, %eax
+	movl $0, %ecx
 	setp %cl
-	movzbl %cl, %ecx
 	orl %ecx, %eax
 	mov %rsi, %rax
 	cmovz %rdi, %rax
