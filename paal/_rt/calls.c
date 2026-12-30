@@ -49,46 +49,57 @@ find_default_function_vectorcall(void)
     if (default_function_vectorcall != NULL) {
         return 0;
     }
+
     PYREF code = (PyObject *)(PyCode_NewEmpty("<paal>", "<paal>", 1));
     if (!code) {
         return -1;
     }
+
     PYREF globals = PyDict_New();
     if (!globals) {
         return -1;
     }
+
     PYREF func = PyFunction_New(code, globals);
     if (!func) {
         return -1;
     }
+
     default_function_vectorcall = ((PyFunctionObject *)func)->vectorcall;
+
     if (slot_tp_call == NULL) {
         PyObject *cname = PyUnicode_InternFromString("__call__");
         if (cname == NULL) {
             return -1;
         }
+
         PyObject *iname = PyUnicode_InternFromString("__init__");
         if (iname == NULL) {
             Py_DECREF(cname);
             return -1;
         }
+
         PYREF probe = PyObject_CallFunction(
             (PyObject *)(&PyType_Type),
             "s(O){sOsO}",
             "_rt_call_probe",
             &PyBaseObject_Type,
             "__call__", Py_None,
-            "__init__", Py_None);
+            "__init__", Py_None
+        );
+
         if (!probe) {
             Py_DECREF(iname);
             Py_DECREF(cname);
             return -1;
         }
+
         name_call = cname;
         name_init = iname;
         slot_tp_call = ((PyTypeObject *)probe)->tp_call;
         slot_tp_init = ((PyTypeObject *)probe)->tp_init;
     }
+
     return 0;
 }
 
@@ -117,13 +128,16 @@ resolve_dunder_cached(PyTypeObject *tp, PyObject *name, DunderCallEntry *table)
 {
     uint32_t ver = _Py_atomic_load_uint_relaxed(&tp->tp_version_tag);
     DunderCallEntry *ce = NULL;
+
     if (ver != 0) {
         ce = &table[dunder_call_slot(tp)];
         uint32_t s1 = _Py_atomic_load_uint32_acquire(&ce->seq);
+
         if ((s1 & 1) == 0 && s1 != 0) {
             PyTypeObject *ctp = (PyTypeObject *)(_Py_atomic_load_ptr_relaxed(&ce->tp));
             uint32_t cv = _Py_atomic_load_uint32_relaxed(&ce->version);
             PyObject *cfn = (PyObject *)(_Py_atomic_load_ptr_relaxed(&ce->fn));
+
 #ifdef _Py_THREAD_SANITIZER
             // GCC warns (-Wtsan) on atomic_thread_fence; a seq_cst load of seq orders the preceding
             // __tsan_atomic*_load calls both for the CPU and for TSan without weakening the seqlock.
@@ -132,6 +146,7 @@ resolve_dunder_cached(PyTypeObject *tp, PyObject *name, DunderCallEntry *table)
             atomic_thread_fence(memory_order_acquire);
             uint32_t s2 = _Py_atomic_load_uint32_relaxed(&ce->seq);
 #endif
+
             if (
                 s1 == s2 && ctp == tp && cv == ver && cfn != NULL &&
                 _Py_atomic_load_uint_relaxed(&tp->tp_version_tag) == ver &&
@@ -141,6 +156,7 @@ resolve_dunder_cached(PyTypeObject *tp, PyObject *name, DunderCallEntry *table)
             }
         }
     }
+
     PyObject *dunder = _PyType_LookupRef(tp, name);
     if (dunder == NULL) {
         if (PyErr_Occurred()) {
@@ -148,10 +164,15 @@ resolve_dunder_cached(PyTypeObject *tp, PyObject *name, DunderCallEntry *table)
         }
         return NULL;
     }
+
     if (Py_TYPE(dunder) == &PyFunction_Type && function_is_plain(dunder)) {
-        if (ce != NULL && _PyObject_HasDeferredRefcount(dunder) &&
-                _Py_atomic_load_uint_relaxed(&tp->tp_version_tag) == ver) {
+        if (
+            ce != NULL &&
+            _PyObject_HasDeferredRefcount(dunder) &&
+            _Py_atomic_load_uint_relaxed(&tp->tp_version_tag) == ver
+        ) {
             uint32_t s = _Py_atomic_load_uint32_relaxed(&ce->seq);
+
             if ((s & 1) == 0 && _Py_atomic_compare_exchange_uint32(&ce->seq, &s, s + 1)) {
                 _Py_atomic_store_ptr_relaxed(&ce->tp, tp);
                 _Py_atomic_store_uint32_relaxed(&ce->version, ver);
@@ -160,8 +181,10 @@ resolve_dunder_cached(PyTypeObject *tp, PyObject *name, DunderCallEntry *table)
                 _Py_atomic_store_uint32_release(&ce->seq, next_s);
             }
         }
+
         return dunder;
     }
+
     Py_DECREF(dunder);
     return NULL;
 }
@@ -174,10 +197,12 @@ resolve_dunder_call(PyObject *callable)
     if (slot == NULL) {
         return NULL;
     }
+
     PyTypeObject *tp = Py_TYPE(callable);
     if (tp->tp_call != slot || tp->tp_vectorcall_offset != 0) {
         return NULL;
     }
+
     return resolve_dunder_cached(tp, name_call, dunder_call_cache);
 }
 
@@ -189,6 +214,7 @@ resolve_ctor_init(PyTypeObject *tp)
     if (slot == NULL) {
         return NULL;
     }
+
     if (
         (Py_TYPE(tp) != &PyType_Type && Py_TYPE(tp)->tp_call != PyType_Type.tp_call) ||
         tp->tp_new != PyBaseObject_Type.tp_new ||
@@ -198,6 +224,7 @@ resolve_ctor_init(PyTypeObject *tp)
     ) {
         return NULL;
     }
+
     return resolve_dunder_cached(tp, name_init, ctor_init_cache);
 }
 
@@ -317,14 +344,17 @@ make_gen_alloc_and_init_header(
     ) {
         return NULL;
     }
+
     PyGenObject *gen = (PyGenObject *)(_Py_MakeCoro(func_obj));
     if (gen == NULL) {
         PyErr_Clear();
         return NULL;
     }
+
     _PyInterpreterFrame *gf = &gen->gi_iframe;
     gf->f_executable = PyStackRef_MakeHeapSafe(PyStackRef_FromPyObjectNew((PyObject *)code));
     gf->previous = NULL;
+
     if (borrow_func) {
         (void)func_sr;
         gf->f_funcobj = PyStackRef_MakeHeapSafe(PyStackRef_FromPyObjectNew((PyObject *)func_obj));
@@ -332,10 +362,12 @@ make_gen_alloc_and_init_header(
     else {
         gf->f_funcobj = PyStackRef_MakeHeapSafe(func_sr);
     }
+
     gf->f_globals = func_obj->func_globals;
     gf->f_builtins = func_obj->func_builtins;
     gf->f_locals = NULL;
     gf->frame_obj = NULL;
+
     if (((_PyThreadStateImpl *)tstate)->tlbc_index == 0) {
         gf->instr_ptr = _PyCode_CODE(code) + 1;
         gf->tlbc_index = 0;
@@ -344,13 +376,17 @@ make_gen_alloc_and_init_header(
         _PyFrame_InitializeTLBC(tstate, gf, code);
         gf->instr_ptr++;
     }
+
     gf->return_offset = 0;
     gf->owner = FRAME_OWNED_BY_GENERATOR;
     gf->visited = 0;
+
 #ifdef Py_DEBUG
     gf->lltrace = 0;
 #endif
+
     gf->stackpointer = gf->localsplus + nlocalsplus;
+
     return gen;
 }
 
@@ -368,10 +404,12 @@ make_gen_in_place_window(
     int nlocalsplus
 ) {
     PyFunctionObject *func_obj = (PyFunctionObject *)(PyStackRef_AsPyObjectBorrow(window[0]));
+
     PyGenObject *gen = make_gen_alloc_and_init_header(false, tstate, func_obj, code, nlocalsplus, window[0]);
     if (gen == NULL) {
         return NULL;
     }
+
     _PyInterpreterFrame *gf = &gen->gi_iframe;
     for (int i = 0; i < total_args; i++) {
         gf->localsplus[i] = PyStackRef_MakeHeapSafe(args[i]);
@@ -386,6 +424,7 @@ make_gen_in_place_window(
     for (int i = total_args + (int)missing; i < nlocalsplus; i++) {
         gf->localsplus[i] = PyStackRef_NULL;
     }
+
     gen->gi_frame_state = FRAME_CREATED;
     caller->stackpointer = window;
     return (PyObject *)gen;
@@ -405,6 +444,7 @@ make_gen_in_place_borrowed(
     int nlocalsplus
 ) {
     PyFunctionObject *func_obj = (PyFunctionObject *)func;
+
     PyGenObject *gen = make_gen_alloc_and_init_header(true,
         tstate,
         func_obj,
@@ -415,7 +455,9 @@ make_gen_in_place_borrowed(
     if (gen == NULL) {
         return NULL;
     }
+
     _PyInterpreterFrame *gf = &gen->gi_iframe;
+
     int dst = 0;
     if (self != NULL) {
         gf->localsplus[dst++] = PyStackRef_MakeHeapSafe(PyStackRef_FromPyObjectNew(self));
@@ -433,6 +475,7 @@ make_gen_in_place_borrowed(
     for (int i = dst; i < nlocalsplus; i++) {
         gf->localsplus[i] = PyStackRef_NULL;
     }
+
     gen->gi_frame_state = FRAME_CREATED;
     return (PyObject *)gen;
 }
@@ -455,6 +498,7 @@ make_gen_direct_window(
     ) {
         return NULL;
     }
+
     uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&live_generation);
     PyCodeObject *code = code_state->code;
     if (
@@ -466,6 +510,7 @@ make_gen_direct_window(
     ) {
         return NULL;
     }
+
     return make_gen_in_place_window(
         tstate,
         caller,
@@ -494,6 +539,7 @@ make_gen_direct_borrowed(
     if (tls_disabled || _Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry) == NULL) {
         return NULL;
     }
+
     uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&live_generation);
     PyCodeObject *code = code_state->code;
     if (
@@ -505,6 +551,7 @@ make_gen_direct_borrowed(
     ) {
         return NULL;
     }
+
     return make_gen_in_place_borrowed(
         tstate,
         func,
@@ -532,11 +579,13 @@ try_direct_call_plan(
     if (!try_direct_call_ready(tstate, code, &code_state, &entry)) {
         return false;
     }
+
     PyObject *defaults = NULL;
     Py_ssize_t missing = 0;
     bool fast_varargs = false;
     bool fast_varkw = false;
     bool matched = (code_state->exact_args == total_args);
+
     if (!matched && total_args < code_state->exact_args) {
         PyObject *cand_defaults = ((PyFunctionObject *)func)->func_defaults;
         if (cand_defaults != NULL) {
@@ -548,6 +597,7 @@ try_direct_call_plan(
             }
         }
     }
+
     if (!matched) {
         matched = can_fast_var(
             func,
@@ -559,15 +609,18 @@ try_direct_call_plan(
             &fast_varkw
         );
     }
+
     if (!matched) {
         return false;
     }
+
     out->code_state = code_state;
     out->entry = entry;
     out->defaults = defaults;
     out->missing = missing;
     out->fast_varargs = fast_varargs;
     out->fast_varkw = fast_varkw;
+
     return true;
 }
 
@@ -604,11 +657,13 @@ exec_direct_frame_var(
     if (__builtin_expect((code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0, 0)) {
         return make_generator(tstate, frame);
     }
+
     if (__builtin_expect(frame->tlbc_index != ((_PyThreadStateImpl *)tstate)->tlbc_index, 0)) {
         if (!frame_to_thread_bytecode(tstate, frame)) {
             return _PyEval_EvalFrameDefault(tstate, frame, 0);
         }
     }
+
     _Py_CODEUNIT *bytecode = frame->instr_ptr;
     ACTIVE_CODE_GUARD(active_guard, tstate, (void *)entry);
     tstate->py_recursion_remaining--;
