@@ -11,6 +11,29 @@ MemoryModel: ta.TypeAlias = ta.Literal['strict', 'relaxed']
 MEMORY_MODELS: tuple[MemoryModel, ...] = ('strict', 'relaxed')
 DEFAULT_MEMORY_MODEL: MemoryModel = 'strict'
 
+SelfAccelMode: ta.TypeAlias = ta.Literal['off', 'prepack', 'dynamic']
+SELF_ACCEL_MODES: tuple[SelfAccelMode, ...] = ('off', 'prepack', 'dynamic')
+DEFAULT_DEV_SELF_ACCEL: SelfAccelMode = 'off'
+DEFAULT_RELEASE_SELF_ACCEL: SelfAccelMode = 'prepack'
+
+
+def is_installed_release() -> bool:
+    """Return True when running from a stamped distribution (`__about__.__revision__` set), False in dev checkouts."""
+
+    from . import __about__  # noqa: PLC0415
+
+    return bool(__about__.__revision__)
+
+
+def normalize_self_accel(value: SelfAccelMode | bool) -> SelfAccelMode:
+    """Normalize `self_accel` (`'off' | 'prepack' | 'dynamic'` or legacy `bool`) to `SelfAccelMode`."""
+
+    if type(value) is bool:
+        return 'dynamic' if value else 'off'
+    if value in SELF_ACCEL_MODES:
+        return value
+    raise ValueError(f'self_accel must be one of {SELF_ACCEL_MODES!r} or bool, got {value!r}')
+
 
 @dc.dataclass(frozen=True, kw_only=True)
 class CodeReclaimConfig:
@@ -73,6 +96,18 @@ class VaultConfig:
         return bool(self.use_reloc_worker)
 
 
+DEFAULT_RELEASE_VAULT_CONFIG = VaultConfig(
+    enabled=True,
+    use_bundled=True,
+    read_only=True,
+    use_reloc_worker=True,
+    worker_preload_cache=True,
+    preload_self=True,
+    lazy_compiler=True,
+    adaptive_self=False,
+)
+
+
 @dc.dataclass(frozen=True, kw_only=True)
 class InstallConfig:
     engine: str | None = None
@@ -82,7 +117,7 @@ class InstallConfig:
     threshold: int | None = None
     call_stats: bool | None = None
     compile_workers: int | None = None
-    self_accel: bool | None = None
+    self_accel: SelfAccelMode | bool | None = None
     self_threshold: int | None = None
     self_interleave: int | None = None
     self_max_bytecode: int | None = None

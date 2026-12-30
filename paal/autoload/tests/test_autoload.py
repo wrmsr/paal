@@ -86,6 +86,10 @@ def test_read_config_defaults_and_json() -> None:
         ),
     )
 
+    assert autoload.read_config({CONFIG_ENV_VAR: json.dumps({'self_accel': 'prepack'})}) == Config(
+        self_accel='prepack',
+    )
+
     assert autoload.read_config({CONFIG_ENV_VAR: 'false'}) is None
     assert autoload.read_config({CONFIG_ENV_VAR: 'null'}) is None
     assert autoload.read_config({CONFIG_ENV_VAR: '0'}) is None

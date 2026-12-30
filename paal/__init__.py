@@ -49,12 +49,15 @@ lazy from .compiler import (
 )
 
 lazy from .config import (
+    SELF_ACCEL_MODES,
     CodeReclaimConfig,
     Config,
     DebugConfig,
     InstallConfig,
     MemoryModel,
+    SelfAccelMode,
     VaultConfig,
+    is_installed_release,
 )
 
 lazy from .marks import (

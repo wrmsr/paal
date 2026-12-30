@@ -17,10 +17,17 @@ from .runtime import start_runtime
 lazy from . import diag
 lazy from .codeinfo import CodeInfo
 lazy from .compiler import CompileFailure
+lazy from .config import DEFAULT_DEV_SELF_ACCEL
+lazy from .config import DEFAULT_RELEASE_SELF_ACCEL
+lazy from .config import DEFAULT_RELEASE_VAULT_CONFIG
 lazy from .config import CodeReclaimConfig
 lazy from .config import DebugConfig
 lazy from .config import InstallConfig
+lazy from .config import SelfAccelMode
 lazy from .config import VaultConfig
+lazy from .config import is_installed_release
+lazy from .config import normalize_self_accel
+lazy from .utils import dataclasses as dc
 
 
 ##
@@ -188,7 +195,7 @@ def install(
         hookless: bool | None = None,
         direct_entries: bool | None = None,
         memory_model: ta.Literal['strict', 'relaxed'] | None = None,
-        self_accel: bool = False,
+        self_accel: SelfAccelMode | bool | None = None,
         self_threshold: int = DEFAULT_SELF_THRESHOLD,
         self_interleave: int = DEFAULT_SELF_INTERLEAVE,
         self_max_bytecode: int = DEFAULT_SELF_MAX_BYTECODE,
@@ -245,12 +252,25 @@ def install(
     if hookless and not supports_hookless:
         raise ValueError('hookless=True is for an engine whose code can be entered with no hook (engine="hir")')
 
-    if self_accel and not supports_direct_entries:
-        raise ValueError('self_accel=True is only supported with the hir engine (engine="hir")')
+    release_defaults = is_installed_release() and engine_name == 'hir' and not dbg_sync
+    vault_explicit_off = (vault is False) or (isinstance(vault, VaultConfig) and not vault.enabled)
+    if self_accel is None:
+        self_accel_mode: SelfAccelMode = (
+            DEFAULT_RELEASE_SELF_ACCEL
+            if (release_defaults and not vault_explicit_off) else
+            DEFAULT_DEV_SELF_ACCEL
+        )
+    else:
+        self_accel_mode = normalize_self_accel(self_accel)
+    self_accel_active = self_accel_mode != 'off'
+    self_accel_dynamic = self_accel_mode == 'dynamic'
+
+    if self_accel_active and not supports_direct_entries:
+        raise ValueError(f'self_accel={self_accel_mode!r} is only supported with the hir engine (engine="hir")')
     if self_packages is not None and not supports_direct_entries:
         raise ValueError('self_packages is only supported with the hir engine (engine="hir")')
-    if self_accel and dbg_sync:
-        raise ValueError('self_accel=True is not supported with debug.sync=True')
+    if self_accel_active and dbg_sync:
+        raise ValueError(f'self_accel={self_accel_mode!r} is not supported with debug.sync=True')
     if self_max_bytecode < 0:
         raise ValueError('self_max_bytecode must be >= 0')
     norm_self_packages = _normalize_self_packages(self_packages)
@@ -270,14 +290,40 @@ def install(
     evict_idle_ns = int(evict_idle_s * 1_000_000_000)
 
     vault_cfg: VaultConfig | None
-    if vault is None or vault is False:
+    if vault_explicit_off:
         vault_cfg = None
+    elif vault is None:
+        if self_accel_mode == 'prepack':
+            vault_cfg = DEFAULT_RELEASE_VAULT_CONFIG
+        elif release_defaults:
+            if self_accel_mode == 'dynamic':
+                vault_cfg = dc.replace(DEFAULT_RELEASE_VAULT_CONFIG, adaptive_self=True)
+            else:
+                vault_cfg = dc.replace(
+                    DEFAULT_RELEASE_VAULT_CONFIG,
+                    preload_self=False,
+                    worker_preload_cache=False,
+                )
+        else:
+            vault_cfg = None
     elif vault is True:
         vault_cfg = VaultConfig()
     elif isinstance(vault, VaultConfig):
-        vault_cfg = vault if vault.enabled else None
+        vault_cfg = vault
     else:
         raise TypeError(f'vault must be a VaultConfig, bool, or None, got {type(vault).__name__}')
+
+    if self_accel_mode == 'prepack':
+        if vault_cfg is None:
+            raise ValueError('self_accel="prepack" requires vault to be enabled')
+        if vault_cfg.adaptive_self:
+            raise ValueError('vault.adaptive_self=True requires self_accel="dynamic"')
+        if not vault_cfg.preload_self or (vault_cfg.use_reloc_worker and not vault_cfg.worker_preload_cache):
+            vault_cfg = dc.replace(
+                vault_cfg,
+                preload_self=True,
+                worker_preload_cache=True if vault_cfg.use_reloc_worker else vault_cfg.worker_preload_cache,
+            )
 
     if vault_cfg is not None:
         if engine_name != 'hir':
@@ -340,7 +386,7 @@ def install(
             raise RuntimeError(
                 'JIT is already installed with a different sync debug mode: shut it down before switching',
             )
-        if workers_alive and (dbg_sync or _RUNTIME.self_accel != bool(self_accel)):
+        if workers_alive and (dbg_sync or _RUNTIME.self_accel_mode != self_accel_mode):
             raise RuntimeError(
                 'JIT is already installed with a different self_accel mode: shut it down before switching',
             )
@@ -354,6 +400,8 @@ def install(
             setattr(vault_eng, 'direct_entries', eff_direct_entries)
         if hasattr(vault_eng, 'memory_model'):
             setattr(vault_eng, 'memory_model', eff_memory_model)
+        if self_accel_mode == 'prepack' and hasattr(vault_eng, 'self_enqueue'):
+            setattr(vault_eng, 'self_enqueue', False)
         eng = vault_eng
         session_engine_name = 'hir-vault'
     elif supports_direct_entries:
@@ -384,13 +432,13 @@ def install(
         _RUNTIME.last_session_engine = session_engine_name
         _RUNTIME.last_session_memory_model = eff_memory_model
         # After a bare `uninstall()`, recycle idle workers if the new install switches sync or self_accel.
-        if workers_alive and (dbg_sync or _RUNTIME.self_accel != bool(self_accel)):
+        if workers_alive and (dbg_sync or _RUNTIME.self_accel_mode != self_accel_mode):
             shutdown_runtime()
 
     # Start compile worker threads BEFORE enabling the eval-frame hook so worker bootstrap frames
     # (`threading.Thread._bootstrap*`, `run`, `JitRuntime._run`) already have `paal_rt_tls_disabled = True` and never
     # enter `paal_eval_frame` or enqueue stdlib `threading` internals for compilation.
-    start_runtime(compile_workers, self_accel=self_accel, debug=debug)
+    start_runtime(compile_workers, self_accel=self_accel_mode, debug=debug)
     sync_cb = _RUNTIME._drain_sync if dbg_sync else None  # noqa: SLF001
     dbg_mon_override = bool(debug is not None and (debug.compile_under_monitoring or debug.run_under_monitoring))
     # Keep the eval-frame hook disabled on the installing thread while completing install teardown/setup so
@@ -408,9 +456,9 @@ def install(
                     self_threshold=self_threshold,
                     self_prefixes=(
                         (_self_accel_prefixes() if self_packages is None else _self_accel_prefixes(norm_self_packages))
-                        if self_accel else None
+                        if self_accel_dynamic else None
                     ),
-                    self_interleave=self_interleave if self_accel else 0,
+                    self_interleave=self_interleave if self_accel_dynamic else 0,
                     self_max_bytecode=self_max_bytecode,
                     max_code_bytes=max_code_bytes,
                     high_watermark_bytes=high_watermark_bytes,
@@ -437,9 +485,9 @@ def install(
                     self_threshold=self_threshold,
                     self_prefixes=(
                         (_self_accel_prefixes() if self_packages is None else _self_accel_prefixes(norm_self_packages))
-                        if self_accel else None
+                        if self_accel_dynamic else None
                     ),
-                    self_interleave=self_interleave if self_accel else 0,
+                    self_interleave=self_interleave if self_accel_dynamic else 0,
                     self_max_bytecode=self_max_bytecode,
                     max_code_bytes=max_code_bytes,
                     high_watermark_bytes=high_watermark_bytes,
@@ -478,7 +526,7 @@ def install_from_config(cfg: InstallConfig) -> None:
         threshold=cfg.threshold if cfg.threshold is not None else DEFAULT_THRESHOLD,
         call_stats=bool(cfg.call_stats),
         compile_workers=cfg.compile_workers if cfg.compile_workers is not None else DEFAULT_COMPILE_WORKERS,
-        self_accel=bool(cfg.self_accel),
+        self_accel=cfg.self_accel,
         self_threshold=cfg.self_threshold if cfg.self_threshold is not None else DEFAULT_SELF_THRESHOLD,
         self_interleave=cfg.self_interleave if cfg.self_interleave is not None else DEFAULT_SELF_INTERLEAVE,
         self_max_bytecode=cfg.self_max_bytecode if cfg.self_max_bytecode is not None else DEFAULT_SELF_MAX_BYTECODE,

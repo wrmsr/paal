@@ -15,10 +15,14 @@ import types
 import typing as ta
 
 from . import api
+from .config import SELF_ACCEL_MODES
 from .config import CodeReclaimConfig
 from .config import DebugConfig
 from .config import InstallConfig
+from .config import SelfAccelMode
 from .config import VaultConfig
+from .config import is_installed_release
+from .config import normalize_self_accel
 from .engines import DEFAULT_ENGINE
 from .utils import dataclasses as dc
 
@@ -110,9 +114,14 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         '--self-accel',
-        action='store_true',
+        nargs='?',
+        const='dynamic',
+        choices=SELF_ACCEL_MODES,
         default=None,
-        help='enable live self-acceleration of the compiler (only supported with --hir)',
+        help=(
+            'compiler self-acceleration mode: off, prepack (baked vault prepack only), '
+            'or dynamic (live self-compilation; bare --self-accel selects dynamic)'
+        ),
     )
     parser.add_argument(
         '--self-packages',
@@ -197,8 +206,9 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         '--vault-read-only',
-        action='store_true',
-        default=False,
+        dest='vault_read_only',
+        action=argparse.BooleanOptionalAction,
+        default=None,
         help='load from vault without writing new packs (implies --vault)',
     )
     parser.add_argument(
@@ -311,7 +321,7 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
         args.vault_shared_dir is not None or
         args.vault_shared_read_only or
         args.vault_bundled is not None or
-        args.vault_read_only or
+        args.vault_read_only is not None or
         args.vault_no_compact or
         args.vault_reloc_worker is not None or
         args.vault_worker_preload is not None or
@@ -324,15 +334,18 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
     vault: VaultConfig | None = None
     if args.vault is not None or vault_implied:
         vault_enabled = bool(args.vault) if args.vault is not None else vault_implied
+        default_reloc_worker = is_installed_release()
         vault = VaultConfig(
             enabled=vault_enabled,
             cache_dir=args.vault_dir,
             shared_cache_dir=args.vault_shared_dir,
             shared_cache_read_only=bool(args.vault_shared_read_only),
             use_bundled=True if args.vault_bundled is None else bool(args.vault_bundled),
-            read_only=bool(args.vault_read_only),
+            read_only=False if args.vault_read_only is None else bool(args.vault_read_only),
             auto_compact=not bool(args.vault_no_compact),
-            use_reloc_worker=bool(args.vault_reloc_worker),
+            use_reloc_worker=(
+                default_reloc_worker if args.vault_reloc_worker is None else bool(args.vault_reloc_worker)
+            ),
             worker_preload_cache=bool(args.vault_worker_preload),
             lazy_compiler=args.vault_lazy_compiler,
             preload_self=bool(args.vault_preload_self),
@@ -363,8 +376,13 @@ def _validate_config(cfg: InstallConfig, parser: argparse.ArgumentParser) -> Ins
         parser.error('--direct-entries is only supported with --hir')
     if cfg.memory_model == 'relaxed' and engine != 'hir':
         parser.error('--memory-model=relaxed is only supported with --hir')
-    if cfg.self_accel and engine != 'hir':
+    sa_mode: SelfAccelMode | None = normalize_self_accel(cfg.self_accel) if cfg.self_accel is not None else None
+    if sa_mode is not None and sa_mode != 'off' and engine != 'hir':
         parser.error('--self-accel is only supported with --hir')
+    if sa_mode == 'prepack' and cfg.vault is not None and not cfg.vault.enabled:
+        parser.error('--self-accel=prepack requires vault to be enabled')
+    if sa_mode == 'prepack' and cfg.vault is not None and cfg.vault.adaptive_self:
+        parser.error('--vault-adaptive-self requires --self-accel=dynamic')
     if cfg.self_packages is not None:
         if engine != 'hir':
             parser.error('--self-packages is only supported with --hir')
@@ -393,7 +411,7 @@ def _validate_config(cfg: InstallConfig, parser: argparse.ArgumentParser) -> Ins
         )
         if effective_reclaim and cfg.debug is not None and cfg.debug.sync:
             parser.error('--reclaim-code / --max-code-bytes is not supported with --debug-sync')
-    if cfg.self_accel and cfg.debug is not None and cfg.debug.sync:
+    if sa_mode is not None and sa_mode != 'off' and cfg.debug is not None and cfg.debug.sync:
         parser.error('--self-accel is not supported with --debug-sync')
     return cfg
 
@@ -437,6 +455,9 @@ def _split_argv(argv: ta.Sequence[str]) -> tuple[list[str], Target | None]:
         if arg.startswith('-') and arg != '-':
             paal_opts.append(arg)
             if arg in _VALUE_OPTS and i + 1 < n:
+                paal_opts.append(argv[i + 1])
+                i += 2
+            elif arg == '--self-accel' and i + 1 < n and argv[i + 1] in SELF_ACCEL_MODES:
                 paal_opts.append(argv[i + 1])
                 i += 2
             else:

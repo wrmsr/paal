@@ -173,6 +173,49 @@ def _wait_idle(timeout=60.0):
     assert rt._RUNTIME.is_idle(), 'JIT runtime did not become idle'
 
 
+def _run_default():
+    def hot_default(n):
+        acc = 0
+        for i in range(n):
+            acc += (i * 7 + 5) ^ (i >> 1)
+        return acc
+
+    exp = sum((i * 7 + 5) ^ (i >> 1) for i in range(60))
+    assert paal.is_installed_release(), 'installed wheel must have __revision__ stamped'
+    paal.install(threshold=2)
+    try:
+        eng = rt._RUNTIME._engine
+        assert rt._RUNTIME.self_accel_mode == 'prepack', rt._RUNTIME.self_accel_mode
+        assert eng.config.read_only is True, eng.config
+        assert eng.config.use_reloc_worker is True, eng.config
+        assert eng.config.effective_lazy_compiler is True, eng.config
+        assert eng.self_enqueue is False, eng.self_enqueue
+        lp = dict(eng.last_preload or {})
+        lfr = dict(eng.stats.load_failure_reasons)
+        print('bundled default preload:', lp, 'load_failure_reasons:', lfr)
+        assert lp.get('compiler_deferred') == 1, lp
+        assert lp['vault_bootstrapped'] > 0 and lp['stubs_from_cache'] == 1 and not lfr, (lp, lfr)
+        for _ in range(4):
+            for _ in range(15):
+                assert hot_default(60) == exp
+            _wait_idle()
+        assert paal.is_compiled(hot_default) and not eng.errors, eng.errors
+        assert eng.self_enqueue is False, eng.self_enqueue
+        allowed_exact = {'paal.qbe', 'paal.asm', 'paal.asm.amd64', 'paal.asm.arm64'}
+        allowed_prefixes = ('paal.qbe.lite', 'paal.asm.lite', 'paal.asm.amd64.lite', 'paal.asm.arm64.lite')
+        leaked = sorted(
+            m for m in sys.modules
+            if (
+                m == 'paal.qbe' or m.startswith('paal.qbe.') or
+                m == 'paal.asm' or m.startswith('paal.asm.') or
+                m == 'paal.mir.render'
+            ) and m not in allowed_exact and not any(m == p or m.startswith(p + '.') for p in allowed_prefixes)
+        )
+        assert not leaked, f'non-lite backend modules leaked into parent: {leaked}'
+    finally:
+        paal.shutdown()
+
+
 def _run_inproc():
     def hot(n):
         acc = 0
@@ -181,7 +224,11 @@ def _run_inproc():
         return acc
 
     exp = sum((i * 3 + 1) ^ (i >> 1) for i in range(60))
-    paal.install(self_accel=True, threshold=2, vault=paal.VaultConfig(preload_self=True, read_only=True))
+    paal.install(
+        self_accel='prepack',
+        threshold=2,
+        vault=paal.VaultConfig(preload_self=True, read_only=True, use_reloc_worker=False, lazy_compiler=False),
+    )
     try:
         eng = rt._RUNTIME._engine
         lp = dict(eng.last_preload or {})
@@ -206,7 +253,7 @@ def _run_thin_worker():
 
     exp = sum((i * 5 + 3) ^ (i >> 2) for i in range(60))
     paal.install(
-        self_accel=True,
+        self_accel='prepack',
         threshold=2,
         vault=paal.VaultConfig(
             preload_self=True,
@@ -242,7 +289,9 @@ def _run_thin_worker():
         paal.shutdown()
 
 
-if sys.argv[1] == 'inproc':
+if sys.argv[1] == 'default':
+    _run_default()
+elif sys.argv[1] == 'inproc':
     _run_inproc()
 elif sys.argv[1] == 'worker':
     _run_thin_worker()
@@ -266,6 +315,7 @@ RUN \
     dists="$(for w in /wheels/*-"${PY}"-*.whl; do basename "${w}" | cut -d- -f1; done | sort -u)"; \
     /venv/bin/python /check.py "${PYTHON_VERSION}" ${dists}; \
     if [ "${BUNDLE_VAULT}" = "1" ]; then \
+        /venv/bin/python /smoke_bundle.py default; \
         /venv/bin/python /smoke_bundle.py inproc; \
         /venv/bin/python /smoke_bundle.py worker; \
     fi; \

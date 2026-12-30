@@ -111,7 +111,7 @@ def test_cli_help_and_validation() -> None:
         '--vault-preload-workers', '4',
         '-c', 'pass',
     ])
-    assert parsed_sa_vault.config.self_accel is True
+    assert parsed_sa_vault.config.self_accel == 'dynamic'
     assert parsed_sa_vault.config.self_packages == ('qbe', 'hir.vault')
     assert parsed_sa_vault.config.vault is not None
     assert parsed_sa_vault.config.vault.enabled is True
@@ -163,6 +163,34 @@ def test_cli_help_and_validation() -> None:
     res_rw_rote = _run_cli('--rote', '--vault-reloc-worker', '-c', 'pass')
     assert res_rw_rote.returncode == 2
     assert '--vault' in res_rw_rote.stderr
+
+    parsed_sa_prepack = cli.parse_args(['--self-accel=prepack', 'app.py', '--arg'])
+    assert parsed_sa_prepack.config.self_accel == 'prepack'
+    assert parsed_sa_prepack.target == cli.Target(kind='script', value='app.py', args=('--arg',))
+
+    parsed_sa_space = cli.parse_args(['--self-accel', 'prepack', 'app.py'])
+    assert parsed_sa_space.config.self_accel == 'prepack'
+    assert parsed_sa_space.target == cli.Target(kind='script', value='app.py')
+
+    parsed_sa_bare_script = cli.parse_args(['--self-accel', 'app.py'])
+    assert parsed_sa_bare_script.config.self_accel == 'dynamic'
+    assert parsed_sa_bare_script.target == cli.Target(kind='script', value='app.py')
+
+    parsed_sa_off = cli.parse_args(['--self-accel', 'off', '-c', 'pass'])
+    assert parsed_sa_off.config.self_accel == 'off'
+
+    parsed_ro_off = cli.parse_args(['--no-vault-read-only', '-c', 'pass'])
+    assert parsed_ro_off.config.vault is not None
+    assert parsed_ro_off.config.vault.enabled is True
+    assert parsed_ro_off.config.vault.read_only is False
+
+    res_prepack_no_vault = _run_cli('--self-accel=prepack', '--no-vault', '-c', 'pass')
+    assert res_prepack_no_vault.returncode == 2
+    assert 'prepack' in res_prepack_no_vault.stderr
+
+    res_prepack_adapt = _run_cli('--self-accel=prepack', '--vault-adaptive-self', '-c', 'pass')
+    assert res_prepack_adapt.returncode == 2
+    assert 'adaptive' in res_prepack_adapt.stderr
 
 
 def test_cli_command_c_with_args_and_jit() -> None:
@@ -282,9 +310,11 @@ def test_config_dataclass_and_marshaling() -> None:
     u_full: Config = msh.unmarshal(raw, Config)
     u_empty: Config = msh.unmarshal({}, Config)
     u_partial: Config = msh.unmarshal({'threshold': 7}, Config)
+    u_prepack: Config = msh.unmarshal({'self_accel': 'prepack'}, Config)
     assert u_full == full
     assert u_empty == Config()
     assert u_partial == Config(threshold=7)
+    assert u_prepack == Config(self_accel='prepack')
 
 
 def test_cli_parse_config_and_args() -> None:

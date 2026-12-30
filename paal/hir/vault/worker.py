@@ -687,6 +687,8 @@ def worker_main(
                     engine='hir-reloc-worker',
                     threshold=10**9,
                     compile_workers=0,
+                    self_accel='off',
+                    vault=False,
                     debug=DebugConfig(sync=True),
                 )
                 installed_jit = True

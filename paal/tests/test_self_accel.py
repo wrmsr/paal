@@ -452,6 +452,22 @@ def test_self_accel_api_validation_and_mode_switch_guard() -> None:
             install(engine='rote', hookless=False, self_accel=True)
         assert not is_installed()
 
+        with pytest.raises(ValueError, match='hir'):
+            install(engine='rote', hookless=False, self_accel='prepack')
+        assert not is_installed()
+
+        with pytest.raises(ValueError, match='self_accel'):
+            install(engine='hir', self_accel='bogus')  # type: ignore[arg-type]
+        assert not is_installed()
+
+        with pytest.raises(ValueError, match='vault'):
+            install(engine='hir', self_accel='prepack', vault=False)
+        assert not is_installed()
+
+        with pytest.raises(ValueError, match='adaptive_self'):
+            install(engine='hir', self_accel='prepack', vault=VaultConfig(adaptive_self=True))
+        assert not is_installed()
+
         with pytest.raises(ValueError, match='self_max_bytecode'):
             install(engine='hir', hookless=False, self_accel=True, self_max_bytecode=-1)
         assert not is_installed()
@@ -1242,3 +1258,228 @@ def test_self_accel_plus_vault_config_bootstraps_vault_and_compiler(
     assert o2['load_failures'] == 0, o2
     assert o2['errors'] == 0, o2
     assert o2['cache_errors'] == 0, o2
+
+
+def test_self_accel_prepack_empty_cache_never_dynamically_compiles(tmp_path: pathlib.Path) -> None:
+    """
+    `self_accel='prepack'` with an empty read-only Vault must NEVER fall back to dynamic self-compilation,
+    must keep `use_reloc_worker=True` + `lazy_compiler=True` non-lite backends out of the parent, and must
+    write zero files to disk.
+    """
+
+    empty_dir = tmp_path / 'empty_vault'
+    empty_dir.mkdir()
+    script = r"""
+import json, os, sys
+import paal
+from paal import VaultConfig, runtime as prt
+from paal.testing import wait_jit_idle
+
+empty_dir = sys.argv[1]
+assert not paal.is_installed_release()
+
+paal.install(
+    engine='hir',
+    threshold=2,
+    self_accel='prepack',
+    self_threshold=1,
+    vault=VaultConfig(
+        cache_dir=empty_dir,
+        use_bundled=False,
+        read_only=True,
+        use_reloc_worker=True,
+    ),
+)
+try:
+    eng = prt._RUNTIME._engine
+    self_jobs = []
+
+    def trace(kind, code, payload):
+        if kind in ('compiled', 'failed') and prt._RUNTIME.compiling_self:
+            self_jobs.append(code.co_qualname)
+
+    prt.add_runtime_trace_listener(trace)
+
+    def user_fn(n):
+        acc = 0
+        for i in range(n):
+            acc += (i * 3 + 1) ^ (i >> 1)
+        return acc
+
+    exp = sum((i * 3 + 1) ^ (i >> 1) for i in range(50))
+    for _ in range(4):
+        for _ in range(15):
+            assert user_fn(50) == exp
+        assert wait_jit_idle(timeout=60.0)
+    assert paal.is_compiled(user_fn)
+    allowed_exact = {'paal.qbe', 'paal.asm', 'paal.asm.amd64', 'paal.asm.arm64'}
+    allowed_prefixes = ('paal.qbe.lite', 'paal.asm.lite', 'paal.asm.amd64.lite', 'paal.asm.arm64.lite')
+    leaked = sorted(
+        m for m in sys.modules
+        if (
+            m == 'paal.qbe' or m.startswith('paal.qbe.') or
+            m == 'paal.asm' or m.startswith('paal.asm.') or
+            m == 'paal.mir.render'
+        ) and m not in allowed_exact and not any(m == p or m.startswith(p + '.') for p in allowed_prefixes)
+    )
+    print(json.dumps({
+        'mode': prt._RUNTIME.self_accel_mode,
+        'sa': prt._RUNTIME.self_accel,
+        'sa_dyn': prt._RUNTIME.self_accel_dynamic,
+        'self_enqueue': eng.self_enqueue,
+        'read_only': eng.config.read_only,
+        'use_reloc_worker': eng.config.use_reloc_worker,
+        'worker_preload_cache': eng.config.worker_preload_cache,
+        'preload_self': eng.config.preload_self,
+        'effective_lazy_compiler': eng.config.effective_lazy_compiler,
+        'self_jobs': self_jobs,
+        'errors': len(eng.errors),
+        'leaked': leaked,
+        'disk_entries': os.listdir(empty_dir),
+    }))
+finally:
+    paal.shutdown()
+"""
+    res = _run_py(script, str(empty_dir), timeout=120)
+    assert res.returncode == 0, (res.returncode, res.stdout[-1000:], res.stderr[-2000:])
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out['mode'] == 'prepack', out
+    assert out['sa'] is True and out['sa_dyn'] is False, out
+    assert out['self_enqueue'] is False, out
+    assert out['read_only'] is True, out
+    assert out['use_reloc_worker'] is True and out['worker_preload_cache'] is True, out
+    assert out['preload_self'] is True and out['effective_lazy_compiler'] is True, out
+    assert out['self_jobs'] == [], out
+    assert out['errors'] == 0, out
+    assert out['leaked'] == [], out
+    assert out['disk_entries'] == [], out
+
+
+def test_installed_release_revision_defaults() -> None:
+    """
+    When `paal.__about__.__revision__` is stamped (installed wheel/sdist), `paal.install()` and
+    `install_from_config(Config())` default to `self_accel='prepack'`, `use_reloc_worker=True`,
+    `lazy_compiler=True`, and read-only Layer 2 (`read_only=True`), while `engine='rote'`,
+    `debug=DebugConfig(sync=True)`, `vault=False`, and `self_accel='off'` stay cleanly respected.
+    """
+
+    script = r"""
+import json, sys
+import paal
+from paal import Config, DebugConfig, __about__, runtime as prt
+from paal.testing import wait_jit_idle
+
+assert not paal.is_installed_release()
+__about__.__revision__ = 'deadbeef' * 5
+assert paal.is_installed_release()
+
+# 1. Default bare `install_from_config(Config())` -> prepack + reloc_worker + lazy_compiler + read_only.
+paal.install_from_config(Config(threshold=2))
+try:
+    eng = prt._RUNTIME._engine
+    self_jobs = []
+
+    def trace(kind, code, payload):
+        if kind in ('compiled', 'failed') and prt._RUNTIME.compiling_self:
+            self_jobs.append(code.co_qualname)
+
+    prt.add_runtime_trace_listener(trace)
+    default_snap = {
+        'engine_name': prt._RUNTIME.engine_name,
+        'mode': prt._RUNTIME.self_accel_mode,
+        'self_enqueue': eng.self_enqueue,
+        'read_only': eng.config.read_only,
+        'use_bundled': eng.config.use_bundled,
+        'use_reloc_worker': eng.config.use_reloc_worker,
+        'worker_preload_cache': eng.config.worker_preload_cache,
+        'preload_self': eng.config.preload_self,
+        'effective_lazy_compiler': eng.config.effective_lazy_compiler,
+        'compiler_deferred': (eng.last_preload or {}).get('compiler_deferred'),
+    }
+
+    def f(n):
+        s = 0
+        for i in range(n):
+            s += i * 2 + 1
+        return s
+
+    exp = sum(i * 2 + 1 for i in range(40))
+    for _ in range(4):
+        for _ in range(15):
+            assert f(40) == exp
+        assert wait_jit_idle(timeout=60.0)
+    default_snap['compiled'] = paal.is_compiled(f)
+    default_snap['self_jobs'] = self_jobs
+    default_snap['errors'] = len(eng.errors)
+finally:
+    paal.shutdown()
+
+# 2. Explicit `self_accel='off'` in release mode disables prepack/dynamic self-accel while keeping thin read-only vault.
+paal.install(self_accel='off')
+try:
+    eng = prt._RUNTIME._engine
+    off_snap = {
+        'mode': prt._RUNTIME.self_accel_mode,
+        'read_only': eng.config.read_only,
+        'use_reloc_worker': eng.config.use_reloc_worker,
+        'preload_self': eng.config.preload_self,
+        'worker_preload_cache': eng.config.worker_preload_cache,
+    }
+finally:
+    paal.shutdown()
+
+# 3. Explicit `vault=False`, `engine='rote'`, and `debug=DebugConfig(sync=True)` work cleanly with zero errors.
+paal.install(vault=False)
+try:
+    no_vault_snap = {'engine_name': prt._RUNTIME.engine_name, 'mode': prt._RUNTIME.self_accel_mode}
+finally:
+    paal.shutdown()
+
+paal.install(engine='rote')
+try:
+    rote_snap = {'engine_name': prt._RUNTIME.engine_name, 'mode': prt._RUNTIME.self_accel_mode}
+finally:
+    paal.shutdown()
+
+paal.install(debug=DebugConfig(sync=True))
+try:
+    sync_snap = {'engine_name': prt._RUNTIME.engine_name, 'mode': prt._RUNTIME.self_accel_mode}
+finally:
+    paal.shutdown()
+
+print(json.dumps({
+    'default': default_snap,
+    'off': off_snap,
+    'no_vault': no_vault_snap,
+    'rote': rote_snap,
+    'sync': sync_snap,
+}))
+"""
+    res = _run_py(script, timeout=120)
+    assert res.returncode == 0, (res.returncode, res.stdout[-1000:], res.stderr[-2000:])
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out['default'] == {
+        'engine_name': 'hir-cached',
+        'mode': 'prepack',
+        'self_enqueue': False,
+        'read_only': True,
+        'use_bundled': True,
+        'use_reloc_worker': True,
+        'worker_preload_cache': True,
+        'preload_self': True,
+        'effective_lazy_compiler': True,
+        'compiler_deferred': 1,
+        'compiled': True,
+        'self_jobs': [],
+        'errors': 0,
+    }, out['default']
+    assert out['off'] == {
+        'mode': 'off',
+        'read_only': True,
+        'use_reloc_worker': True,
+        'preload_self': False,
+        'worker_preload_cache': False,
+    }, out['off']
+    assert out['no_vault'] == {'engine_name': 'hir', 'mode': 'off'}, out['no_vault']
+    assert out['rote'] == {'engine_name': 'rote', 'mode': 'off'}, out['rote']
+    assert out['sync'] == {'engine_name': 'hir', 'mode': 'off'}, out['sync']

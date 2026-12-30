@@ -769,20 +769,23 @@ def test_shared_cache_cross_venv_and_readonly_fallback(tmp_path: pathlib.Path) -
 # 5. Programmatic hot-set discovery, wheel bundling, cross-process reload, wheel injection, & CLI
 
 
-@pytest.mark.parametrize(('module', 'adaptive', 'expected'), [
-    ('paal.qbe.cfg', False, False),
-    ('paal.qbe.cfg', True, True),
-    ('paal.qbe_extra', False, True),
-    ('paal.hir.vault.loader', False, True),
-    ('app.model', False, True),
+@pytest.mark.parametrize(('module', 'adaptive', 'dynamic', 'expected'), [
+    ('paal.qbe.cfg', False, True, False),
+    ('paal.qbe.cfg', True, True, True),
+    ('paal.qbe_extra', False, True, True),
+    ('paal.hir.vault.loader', False, True, True),
+    ('app.model', False, True, True),
+    ('paal.qbe_extra', False, False, False),
+    ('paal.hir.vault.loader', False, False, False),
+    ('app.model', False, False, False),
 ])
-def test_self_preload_enqueue_policy(module: str, adaptive: bool, expected: bool) -> None:
+def test_self_preload_enqueue_policy(module: str, adaptive: bool, dynamic: bool, expected: bool) -> None:
     # Feed one matching artifact through the real preload loop, without installing native code.
     code = _bool_ref_sample.__code__.replace()
     pairs = [(code, ({'__name__': module}, builtins.__dict__))]
     store = unittest.mock.Mock()
     store.list_code_keys_and_qualnames.return_value = ({vault_engine.code_digest(code).hex()}, None)
-    runtime = unittest.mock.Mock(self_accel=False)
+    runtime = unittest.mock.Mock(self_accel=True, self_accel_dynamic=dynamic)
     eng = unittest.mock.Mock(direct_entries=False)
     eng.config = VaultConfig(preload_self=True, preload_modules=('app',))
     eng.router.read_stores_for_code.return_value = (store,)
@@ -874,7 +877,7 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
         bdir = sys.argv[1]
         paal.install(
             threshold=2,
-            self_accel=True,
+            self_accel='prepack',
             self_threshold=32,
             vault=VaultConfig(
                 use_bundled=True,

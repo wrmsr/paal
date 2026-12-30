@@ -25,6 +25,8 @@ from .hookless import HooklessSession
 lazy from .compiler import CompileFailure
 lazy from .compiler import format_instructions
 lazy from .config import DebugConfig
+lazy from .config import SelfAccelMode
+lazy from .config import normalize_self_accel
 lazy from .marks import marks_of
 lazy from .mir.stage import WorkerStage
 lazy from .mir.stage import set_stage
@@ -436,7 +438,7 @@ class JitRuntime:
         self._runners: list[ScratchRunner] = []
         self._clean_runner: CleanRunner | None = None
         self._workers: int = 0  # compile threads with a backend worker subprocess each (install(compile_workers=))
-        self._self_accel: bool = False  # live self-acceleration of compiler code on scratch threads
+        self._self_accel_mode: SelfAccelMode = 'off'  # compiler self-acceleration mode ('off' | 'prepack' | 'dynamic')
         self._reclaim_code: bool = False  # opt-in background Stage 2/3 code-memory reaping & cache sweep
         self._max_bytecode_bytes: int | None = None  # optional override for engine max bytecode size (0 = unlimited)
         self._debug: DebugConfig | None = None
@@ -463,8 +465,16 @@ class JitRuntime:
         return self._debug.raise_on_error if self._debug is not None else False
 
     @property
+    def self_accel_mode(self) -> SelfAccelMode:
+        return self._self_accel_mode
+
+    @property
     def self_accel(self) -> bool:
-        return self._self_accel
+        return self._self_accel_mode != 'off'
+
+    @property
+    def self_accel_dynamic(self) -> bool:
+        return self._self_accel_mode == 'dynamic'
 
     @property
     def reclaim_code(self) -> bool:
@@ -1046,7 +1056,7 @@ class JitRuntime:
             self,
             compile_workers: int = 0,
             *,
-            self_accel: bool = False,
+            self_accel: SelfAccelMode | bool = 'off',
             debug: DebugConfig | None = None,
     ) -> None:
         with self._lock:
@@ -1061,7 +1071,7 @@ class JitRuntime:
             if debug is not None and debug.sync:
                 self._stop_event = threading.Event()
                 self._workers = 0
-                self._self_accel = False
+                self._self_accel_mode = 'off'
                 return
 
             if self._thread is not None and self._thread.is_alive():
@@ -1069,10 +1079,10 @@ class JitRuntime:
 
             self._stop_event = threading.Event()
             self._workers = max(0, compile_workers)
-            self._self_accel = bool(self_accel)
-            # In live self-accel mode, run QBE+ASM in-process across free-threaded `ScratchRunner` threads rather than
-            # offloading over pipes to interpreted `paal.mir.worker` subprocesses (docs/106 Blocker 1).
-            use_subproc = self._workers > 0 and not self._self_accel
+            self._self_accel_mode = normalize_self_accel(self_accel)
+            # In self-accel mode (`'prepack'` or `'dynamic'`), keep QBE+ASM in-process (or on Vault's own
+            # `RelocWorkerPool`) rather than offloading over pipes to unaccelerated `paal.mir.worker` subprocesses.
+            use_subproc = self._workers > 0 and self._self_accel_mode == 'off'
             n = self._workers or 1
             _rt.set_thread_disabled(True)
             try:
@@ -1140,7 +1150,7 @@ class JitRuntime:
         with self._lock:
             clean_runner = self._clean_runner
             self._clean_runner = None
-            self._self_accel = False
+            self._self_accel_mode = 'off'
             reclaim_on_shutdown = self._reclaim_code
             self._reclaim_code = False
             self._debug = None
@@ -1162,7 +1172,7 @@ _RUNTIME: JitRuntime = JitRuntime()
 def start_runtime(
         compile_workers: int = 0,
         *,
-        self_accel: bool = False,
+        self_accel: SelfAccelMode | bool = 'off',
         debug: DebugConfig | None = None,
 ) -> None:
     _RUNTIME.start(compile_workers, self_accel=self_accel, debug=debug)

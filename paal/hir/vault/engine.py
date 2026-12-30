@@ -386,7 +386,8 @@ class CachingHirEngine(HirEngine):
                         bootstrap_vault=False,
                         compiler_prefixes=self_prefixes,
                     )
-                    self.self_enqueue = adaptive_self or not res['compiler_loaded']
+                    allow_dynamic = bool(getattr(runtime, 'self_accel_dynamic', False))
+                    self.self_enqueue = allow_dynamic and (adaptive_self or not res['compiler_loaded'])
                     if self.last_preload is not None:
                         self.last_preload = {
                             **self.last_preload,
@@ -431,7 +432,8 @@ class CachingHirEngine(HirEngine):
                 )
                 res['compiler_deferred'] = 1
                 self._pending_compiler_preload = (tuple(self_module_prefixes), adaptive_self)
-                self.self_enqueue = adaptive_self or not res['vault_bootstrapped']
+                allow_dynamic = bool(getattr(runtime, 'self_accel_dynamic', False))
+                self.self_enqueue = allow_dynamic and (adaptive_self or not res['vault_bootstrapped'])
                 self.last_preload = res
                 return res
 
@@ -460,7 +462,8 @@ class CachingHirEngine(HirEngine):
                 compiler_prefixes=self_module_prefixes,
             )
             self._compiler_loaded = True
-            self.self_enqueue = adaptive_self or not res['compiler_loaded']
+            allow_dynamic = bool(getattr(runtime, 'self_accel_dynamic', False))
+            self.self_enqueue = allow_dynamic and (adaptive_self or not res['compiler_loaded'])
             self.last_preload = res
             return res
 
