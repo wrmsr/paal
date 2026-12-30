@@ -108,7 +108,9 @@ class IrFunction:
     vararg: bool = False
     is_inline: bool = False
     is_constructor: bool = False
+    constructor_priority: int | None = None
     is_destructor: bool = False
+    destructor_priority: int | None = None
     section: str | None = None
 
 

@@ -12,6 +12,7 @@ from ...ir import IR_U64
 from ...ir import AtomicFence
 from ...ir import BinOp
 from ...ir import BinOpKind
+from ...ir import Blit
 from ...ir import Branch
 from ...ir import Call
 from ...ir import DbgLoc
@@ -97,10 +98,14 @@ class StmtLowerer:
     def lower_compound(self, comp: CompoundStmt, push_scope: bool = True) -> None:
         if push_scope:
             self._s.scopes.push()
+        self._s.push_cleanup_scope(id(comp))
         try:
             for item in comp.items:
                 self.lower_item(item)
+            if not self._s.cur_fb().is_terminated:
+                self._s.emit_current_scope_cleanups()
         finally:
+            self._s.pop_cleanup_scope()
             if push_scope:
                 self._s.scopes.pop()
 
@@ -153,12 +158,16 @@ class StmtLowerer:
         if isinstance(item, BreakStmt):
             if not self._s.break_stack:
                 raise LowerError('break statement outside loop or switch', location=item.span.to_location())
-            self._s.cur_fb().terminate(Jump(self._s.break_stack[-1]))
+            brk_lbl, brk_depth = self._s.break_stack[-1]
+            self._s.emit_cleanups_down_to(brk_depth)
+            self._s.cur_fb().terminate(Jump(brk_lbl))
             return
         if isinstance(item, ContinueStmt):
             if not self._s.continue_stack:
                 raise LowerError('continue statement outside loop', location=item.span.to_location())
-            self._s.cur_fb().terminate(Jump(self._s.continue_stack[-1]))
+            cnt_lbl, cnt_depth = self._s.continue_stack[-1]
+            self._s.emit_cleanups_down_to(cnt_depth)
+            self._s.cur_fb().terminate(Jump(cnt_lbl))
             return
         if isinstance(item, ReturnStmt):
             self._lower_return(item)
@@ -169,11 +178,15 @@ class StmtLowerer:
             if not fb.is_terminated:
                 fb.terminate(Jump(lbl))
             fb.switch_to(lbl)
+            if self._s.cleanup_scopes:
+                cur_sc = self._s.cleanup_scopes[-1]
+                self._s.visited_label_cleanup_counts[item.name] = (cur_sc.scope_id, len(cur_sc.entries))
             self.lower_item(item.stmt)
             return
         if isinstance(item, GotoStmt):
             fb = self._s.cur_fb()
             lbl = self._s.goto_labels.setdefault(item.label, fb.fresh_label(f'lbl_{item.label}_'))
+            self._s.emit_goto_cleanups(item.label)
             fb.terminate(Jump(lbl))
             return
         if isinstance(item, ComputedGotoStmt):
@@ -349,8 +362,9 @@ class StmtLowerer:
         cond = self._s.to_cond_i32(self._lower_expr(stmt.cond))
         fb.terminate(Branch(cond, body_lbl, end_lbl))
 
-        self._s.break_stack.append(end_lbl)
-        self._s.continue_stack.append(cond_lbl)
+        loop_depth = len(self._s.cleanup_scopes)
+        self._s.break_stack.append((end_lbl, loop_depth))
+        self._s.continue_stack.append((cond_lbl, loop_depth))
         try:
             fb.switch_to(body_lbl)
             self.lower_item(stmt.body)
@@ -368,8 +382,9 @@ class StmtLowerer:
         end_lbl = fb.fresh_label('do_end_')
 
         fb.terminate(Jump(body_lbl))
-        self._s.break_stack.append(end_lbl)
-        self._s.continue_stack.append(cond_lbl)
+        loop_depth = len(self._s.cleanup_scopes)
+        self._s.break_stack.append((end_lbl, loop_depth))
+        self._s.continue_stack.append((cond_lbl, loop_depth))
         try:
             fb.switch_to(body_lbl)
             self.lower_item(stmt.body)
@@ -387,6 +402,7 @@ class StmtLowerer:
     def _lower_for(self, stmt: ForStmt) -> None:
         fb = self._s.cur_fb()
         self._s.scopes.push()
+        self._s.push_cleanup_scope(id(stmt))
         try:
             if isinstance(stmt.init, DeclGroup):
                 self._lower_local_decl(stmt.init)
@@ -406,8 +422,9 @@ class StmtLowerer:
             else:
                 fb.terminate(Jump(body_lbl))
 
-            self._s.break_stack.append(end_lbl)
-            self._s.continue_stack.append(next_lbl)
+            hdr_depth = len(self._s.cleanup_scopes)
+            self._s.break_stack.append((end_lbl, hdr_depth))
+            self._s.continue_stack.append((next_lbl, hdr_depth))
             try:
                 fb.switch_to(body_lbl)
                 self.lower_item(stmt.body)
@@ -423,7 +440,10 @@ class StmtLowerer:
             if not fb.is_terminated:
                 fb.terminate(Jump(cond_lbl))
             fb.switch_to(end_lbl)
+            if not fb.is_terminated:
+                self._s.emit_current_scope_cleanups()
         finally:
+            self._s.pop_cleanup_scope()
             self._s.scopes.pop()
 
     def _collect_switch_cases(self, stmt: StmtNode, ctx: SwitchCtx) -> None:
@@ -476,7 +496,7 @@ class StmtLowerer:
 
         dead_lbl = fb.fresh_label('sw_body_')
         fb.switch_to(dead_lbl)
-        self._s.break_stack.append(end_lbl)
+        self._s.break_stack.append((end_lbl, len(self._s.cleanup_scopes)))
         self._s.switch_stack.append(ctx)
         try:
             self.lower_item(stmt.body)
@@ -510,14 +530,26 @@ class StmtLowerer:
     def _lower_return(self, stmt: ReturnStmt) -> None:
         fb = self._s.cur_fb()
         if stmt.value is None:
+            self._s.emit_cleanups_down_to(0)
             fb.terminate(Return(None))
             return
         val = self._lower_expr(stmt.value)
         if isinstance(self._s.cur_fn_ret, VoidType):
+            self._s.emit_cleanups_down_to(0)
             fb.terminate(Return(None))
             return
         if isinstance(self._s.cur_fn_ret, RecordRefType):
-            fb.terminate(Return(val.val))
+            ret_val = val.val
+            if self._s.has_active_cleanups():
+                # Snapshot returned aggregate before running cleanups so cleanup(&local) cannot clobber it.
+                sz = self._s.layout.size_of(self._s.cur_fn_ret)
+                al = self._s.layout.align_of(self._s.cur_fn_ret)
+                tmp = fb.alloca(sz, al, prefix='ret_tmp_')
+                fb.emit(Blit(dst=tmp, src=ret_val, size=sz))
+                ret_val = tmp
+            self._s.emit_cleanups_down_to(0)
+            fb.terminate(Return(ret_val))
             return
         conv = self._s.convert(val, self._s.cur_fn_ret)
+        self._s.emit_cleanups_down_to(0)
         fb.terminate(Return(conv.val))

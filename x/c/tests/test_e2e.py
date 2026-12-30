@@ -22,6 +22,7 @@ from ..configs import LinkConfig
 from ..configs import PreprocessConfig
 from ..driver import CompilerDriver
 from ..driver import SourceInput
+from ..errors import TypeCheckError
 from ..link import LinkInput
 from ..probe import HostToolchainProber
 from ..targets import target_darwin_arm64
@@ -641,3 +642,163 @@ def test_e2e_arm64_va_list_wchar_weak_undef_and_init_array(tmp_path):
     os.chmod(exe, os.stat(exe).st_mode | stat.S_IXUSR)
     proc = subprocess.run(['qemu-aarch64', exe], capture_output=True, text=True, check=False, timeout=15)
     assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_e2e_attribute_cleanup(tmp_path):
+    """Comprehensive differential test of `__attribute__((cleanup(fn)))` against host `gcc`."""
+
+    src = """
+    #include <stdio.h>
+    #include <stdlib.h>
+
+    #if !__has_attribute(cleanup)
+    #error "__has_attribute(cleanup) must be true"
+    #endif
+
+    static void cln_int(int *p) { printf("i:%d ", *p); *p = -1; }
+    static int cln_int_ret(int *p) { printf("r:%d ", *p); *p = -2; return 99; }
+    static void cln_ptr(void *vp) {
+        char **pp = (char **)vp;
+        printf("p:%s ", *pp ? *pp : "null");
+        *pp = NULL;
+    }
+
+    struct Pair { int a; int b; };
+    static void cln_pair(struct Pair *p) {
+        printf("pair:%d,%d ", p->a, p->b);
+        p->a = 0;
+        p->b = 0;
+    }
+
+    static int test_return_scalar(void) {
+        __attribute__((cleanup(cln_int))) int x = 42;
+        return x;
+    }
+
+    static struct Pair test_return_struct(void) {
+        struct Pair __attribute__((__cleanup__(cln_pair))) p = { 10, 20 };
+        return p;
+    }
+
+    static void test_void_fallthrough(void) {
+        int a __attribute__((cleanup(cln_int))) = 1, __attribute__((cleanup(cln_int_ret))) b = 2;
+        __attribute__((cleanup(cln_int))) int c = 3, d = 4;
+        char * __attribute__((cleanup(cln_ptr))) s = "ok";
+        (void)a; (void)b; (void)c; (void)d; (void)s;
+    }
+
+    static void test_loops_and_switch(void) {
+        for (int h __attribute__((cleanup(cln_int))) = 100; h < 103; h++) {
+            __attribute__((cleanup(cln_int))) int body = h * 10;
+            if (h == 100) {
+                __attribute__((cleanup(cln_int))) int inner = 1;
+                (void)inner;
+                continue;
+            }
+            if (h == 101) {
+                switch (h) {
+                    case 101: {
+                        __attribute__((cleanup(cln_int))) int swv = 77;
+                        (void)swv;
+                        break;
+                    }
+                }
+            }
+            if (h == 102) {
+                __attribute__((cleanup(cln_int))) int brkv = 99;
+                (void)brkv;
+                break;
+            }
+        }
+    }
+
+    static void test_goto_forward_and_backward(void) {
+        __attribute__((cleanup(cln_int))) int outer = 500;
+        (void)outer;
+        {
+            __attribute__((cleanup(cln_int))) int mid = 501;
+            (void)mid;
+            {
+                __attribute__((cleanup(cln_int))) int leaf = 502;
+                (void)leaf;
+                goto done;
+            }
+        }
+    done:
+        ;
+        int n = 0;
+        __attribute__((cleanup(cln_int))) int keep = 600;
+        (void)keep;
+    retry:
+        ;
+        __attribute__((cleanup(cln_int))) int per_iter = 700 + n;
+        (void)per_iter;
+        n++;
+        if (n < 2) {
+            goto retry;
+        }
+    }
+
+    static void test_stmt_expr(void) {
+        struct Pair got = ({
+            __attribute__((cleanup(cln_pair))) struct Pair tmp = { 7, 8 };
+            tmp;
+        });
+        printf("se:%d,%d ", got.a, got.b);
+    }
+
+    int main(void) {
+        int s = test_return_scalar();
+        printf("ret=%d | ", s);
+        struct Pair p = test_return_struct();
+        printf("retp=%d,%d | ", p.a, p.b);
+        test_void_fallthrough();
+        printf("| ");
+        test_loops_and_switch();
+        printf("| ");
+        test_goto_forward_and_backward();
+        printf("| ");
+        test_stmt_expr();
+        printf("\\n");
+        return 0;
+    }
+    """
+
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver()
+    comp = drv.compile_unit(
+        SourceInput('cleanup_test.c', src),
+        config=CompileConfig(target=bundle.target, preprocess=bundle.preprocess),
+    )
+    assert bundle.link is not None
+    linked = drv.link_units(
+        [LinkInput(name='cleanup_test.o', asm_module=comp.unit.asm_module)],
+        config=dc.replace(bundle.link, libraries=('c',)),
+    )
+    proc_xc = _run_linked_exe(tmp_path, 'cleanup_xc', linked.data)
+    assert proc_xc.returncode == 0, f'rc={proc_xc.returncode} stderr={proc_xc.stderr!r}'
+
+    # Differential check against host gcc (when available).
+    if shutil.which('gcc') is not None:
+        c_path = os.path.join(str(tmp_path), 'cleanup_test.c')
+        gcc_exe = os.path.join(str(tmp_path), 'cleanup_gcc')
+        with open(c_path, 'w', encoding='utf-8') as f:
+            f.write(src)
+        subprocess.run(['gcc', '-O1', c_path, '-o', gcc_exe], check=True)
+        proc_gcc = subprocess.run([gcc_exe], capture_output=True, text=True, check=True, timeout=10)
+        assert proc_xc.stdout == proc_gcc.stdout, f'x.c={proc_xc.stdout!r}\ngcc={proc_gcc.stdout!r}'
+    else:
+        assert proc_xc.stdout == (
+            'i:42 ret=42 | pair:10,20 retp=10,20 | p:ok i:4 i:3 r:2 i:1 | '
+            'i:1 i:1000 i:77 i:1010 i:99 i:1020 i:102 | '
+            'i:502 i:501 i:700 i:701 i:600 i:500 | pair:7,8 se:7,8 \n'
+        )
+
+    # Negative check: cleanup on static variable must be rejected.
+    bad_src = 'static void f(int *p) { (void)p; } void g(void) { static int x __attribute__((cleanup(f))) = 0; }'
+    with pytest.raises(TypeCheckError, match='cleanup'):
+        drv.compile_unit(
+            SourceInput('bad_cleanup.c', bad_src),
+            config=CompileConfig(target=bundle.target, preprocess=bundle.preprocess),
+        )

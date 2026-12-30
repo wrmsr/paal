@@ -48,6 +48,7 @@ from .elfdyn import plt_entry_size
 from .elfread import LinkObject
 from .elfread import LinkReloc
 from .elfread import link_object_from_module
+from .elfread import merge_priority_array_section
 from .interfaces import LinkInput
 from .interfaces import LinkOutput
 from .interfaces import ObjectLinker
@@ -391,6 +392,25 @@ class MachoLinker(ObjectLinker):
                     obj_sec_off[(oi, sk)] = len(buf)
                     buf.extend(sec.data)
 
+        priority_slot_remaps: dict[SectionKind, dict[tuple[int, int], int]] = {}
+        for arr_sk in (SectionKind.INIT_ARRAY, SectionKind.FINI_ARRAY):
+            if any(
+                (asec := obj.sections.get(arr_sk)) is not None and asec.entry_priorities
+                for obj in objects
+            ):
+                arr_buf, arr_al, slot_remap = merge_priority_array_section(objects, arr_sk)
+                merged_data[arr_sk] = arr_buf
+                merged_align[arr_sk] = max(merged_align[arr_sk], arr_al)
+                priority_slot_remaps[arr_sk] = slot_remap
+
+        def map_sec_off(oi: int, sk: SectionKind, local_off: int) -> int:
+            rmap = priority_slot_remaps.get(sk)
+            if rmap is not None:
+                slot = (local_off // 8) * 8
+                if (oi, slot) in rmap:
+                    return rmap[(oi, slot)] + (local_off - slot)
+            return obj_sec_off[(oi, sk)] + local_off
+
         # 2. Symbol resolution (strong global > weak global > merged COMMON; isolated per-object locals).
         global_defs: dict[str, tuple[SectionKind, int, bool]] = {}
         common_defs: dict[str, tuple[int, int]] = {}
@@ -406,7 +426,7 @@ class MachoLinker(ObjectLinker):
                     continue
                 if sym.section is None or (oi, sym.section) not in obj_sec_off:
                     continue
-                sec_off = obj_sec_off[(oi, sym.section)] + sym.offset
+                sec_off = map_sec_off(oi, sym.section, sym.offset)
                 if sym.is_global:
                     existing = global_defs.get(sym.name)
                     if existing is None or (existing[2] and not sym.is_weak):
@@ -449,9 +469,8 @@ class MachoLinker(ObjectLinker):
                 sec = obj.sections.get(sk)
                 if sec is None:
                     continue
-                base_off = obj_sec_off[(oi, sk)]
                 for r in sec.relocs:
-                    all_relocs.append((oi, sk, base_off + r.offset, r))
+                    all_relocs.append((oi, sk, map_sec_off(oi, sk, r.offset), r))
                     is_local_def = (
                         (r.is_local_symbol and (oi, r.symbol) in local_defs) or
                         (not r.is_local_symbol and r.symbol in global_defs)

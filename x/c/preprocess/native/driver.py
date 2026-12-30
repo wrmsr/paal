@@ -77,6 +77,7 @@ _SUPPORTED_BUILTINS: frozenset[str] = frozenset({
 _SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     'aligned',
     'always_inline',
+    'cleanup',
     'cold',
     'const',
     'constructor',

@@ -56,6 +56,7 @@ class LinkSection:
     size: int
     alignment: int
     relocs: tuple[LinkReloc, ...] = ()
+    entry_priorities: ta.Mapping[int, int] = dc.field(default_factory=dict)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -154,6 +155,7 @@ def link_object_from_module(name: str, arch: Arch, mod: Module) -> LinkObject:
             size=sec.size,
             alignment=max(1, sec.alignment),
             relocs=relocs,
+            entry_priorities=dict(sec.entry_priorities),
         )
 
     syms: list[LinkSymbol] = []
@@ -211,6 +213,48 @@ def _elf_section_kind(name: str, flags: int, sh_type: int) -> SectionKind | None
     return SectionKind.RODATA
 
 
+def _elf_array_priority(name: str, sk: SectionKind) -> int | None:
+    if sk is SectionKind.INIT_ARRAY and name.startswith('.init_array.'):
+        tail = name[len('.init_array.'):]
+        if tail.isdigit():
+            return int(tail)
+    if sk is SectionKind.FINI_ARRAY and name.startswith('.fini_array.'):
+        tail = name[len('.fini_array.'):]
+        if tail.isdigit():
+            return int(tail)
+    return None
+
+
+def merge_priority_array_section(
+        objects: ta.Sequence[LinkObject],
+        sk: SectionKind,
+) -> tuple[bytearray, int, dict[tuple[int, int], int]]:
+    """
+    Merge 8-byte pointer entries in `SectionKind.INIT_ARRAY` or `SectionKind.FINI_ARRAY` across `objects`,
+    sorted in ascending priority order (`0..65535` first, unprioritized last, stable within equal priority).
+    Returns `(merged_bytes, alignment, slot_remap)` where `slot_remap[(obj_idx, old_off)] = new_off`.
+    """
+
+    entries: list[tuple[tuple[bool, int], int, int, bytes]] = []
+    max_align = 8
+    for oi, obj in enumerate(objects):
+        sec = obj.sections.get(sk)
+        if sec is None or not sec.data:
+            continue
+        max_align = max(max_align, sec.alignment)
+        for off in range(0, len(sec.data), 8):
+            prio = sec.entry_priorities.get(off)
+            entries.append(((prio is None, prio or 0), oi, off, sec.data[off:off + 8]))
+
+    entries.sort(key=lambda e: e[0])
+    out = bytearray()
+    slot_remap: dict[tuple[int, int], int] = {}
+    for _key, oi, old_off, chunk in entries:
+        slot_remap[(oi, old_off)] = len(out)
+        out.extend(chunk)
+    return out, max_align, slot_remap
+
+
 def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
     """Parse an ELF64 `ET_REL` `.o` object into a `LinkObject`."""
 
@@ -235,6 +279,7 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
     kind_sizes: dict[SectionKind, int] = {}
     kind_aligns: dict[SectionKind, int] = {}
     kind_relocs: dict[SectionKind, list[LinkReloc]] = {}
+    kind_prios: dict[SectionKind, dict[int, int]] = {}
     shndx_placement: dict[int, tuple[SectionKind, int]] = {}
 
     for idx, sh in enumerate(shdrs):
@@ -256,6 +301,11 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
             buf.extend(bytes(pad))
             buf.extend(data[sh.sh_offset:sh.sh_offset + sh.sh_size])
             kind_sizes[sk] = len(buf)
+            prio = _elf_array_priority(sh_names[idx], sk)
+            if prio is not None:
+                pmap = kind_prios.setdefault(sk, {})
+                for slot in range(0, sh.sh_size, 8):
+                    pmap[off + slot] = prio
 
     symtab_idx = next((i for i, sh in enumerate(shdrs) if sh.sh_type == ec.SHT_SYMTAB), None)
     raw_syms: list[tuple[str, Elf64Symbol]] = []
@@ -336,6 +386,7 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
             size=kind_sizes[sk],
             alignment=kind_aligns.get(sk, 1),
             relocs=tuple(kind_relocs.get(sk, ())),
+            entry_priorities=kind_prios.get(sk, {}),
         )
         for sk in kind_sizes
     }

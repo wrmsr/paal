@@ -8,6 +8,8 @@ from ...ir import IR_I64
 from ...ir import IR_PTR
 from ...ir import BinOp
 from ...ir import BinOpKind
+from ...ir import Call
+from ...ir import CallArg
 from ...ir import Cast
 from ...ir import CmpOp
 from ...ir import CmpPred
@@ -20,20 +22,24 @@ from ...ir import IrValue
 from ...ir import Linkage
 from ...ir import PtrAdd
 from ...ir import Reg
+from ...ir import SymAddr
 from ...targets import TargetSpec
 from ...types import C_LONG
 from ...types import C_VOID
 from ...types import CType
+from ...types import FuncType
 from ...types import LayoutCalculator
 from ...types import PtrType
 from ...types import RecordRefType
 from ...types import RecordRegistry
+from ...types import VoidType
 from ...types import as_int_type
 from ...types import decay_type
 from ...types import strip_atomic
 from ..builder import FunctionIrBuilder
 from ..constexpr import ConstExprEvaluator
 from ..scopes import ScopeStack
+from ..scopes import SymbolEntry
 from ..typeconv import TypeConverter
 from ..typeresolve import TypeResolver
 
@@ -61,6 +67,19 @@ class SwitchCtx:
     cases: list[tuple[int, str]]
     default_label: str | None = None
     case_node_labels: dict[int, str] = dc.field(default_factory=dict)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CleanupEntry:
+    slot: Reg
+    var_ty: CType
+    fn_sym: SymbolEntry
+
+
+@dc.dataclass(slots=True)
+class CleanupScope:
+    scope_id: int
+    entries: list[CleanupEntry] = dc.field(default_factory=list)
 
 
 class LoweringState:
@@ -98,6 +117,8 @@ class LoweringState:
         self.defined_symbols: set[str] = set()
         self.declared_externs: set[str] = set()
         self.weak_externs: set[str] = set()
+        self.func_ctor_prio: dict[str, int | None] = {}
+        self.func_dtor_prio: dict[str, int | None] = {}
         self._string_pool: dict[tuple[int, bytes], str] = {}
         self._static_counter = 0
 
@@ -105,13 +126,84 @@ class LoweringState:
         self.fb: FunctionIrBuilder | None = None
         self.cur_fn_ret: CType = C_VOID
         self.cur_fn_name: str = ''
-        self.break_stack: list[str] = []
-        self.continue_stack: list[str] = []
+        self.break_stack: list[tuple[str, int]] = []
+        self.continue_stack: list[tuple[str, int]] = []
         self.switch_stack: list[SwitchCtx] = []
         self.goto_labels: dict[str, str] = {}
         self.label_addr_ids: dict[str, int] = {}
         self.computed_goto_slot: Reg | None = None
         self.computed_goto_dispatch_lbl: str | None = None
+        self.cleanup_scopes: list[CleanupScope] = []
+        self.label_scope_paths: dict[str, tuple[int, ...]] = {}
+        self.visited_label_cleanup_counts: dict[str, tuple[int, int]] = {}
+
+    def push_cleanup_scope(self, scope_id: int) -> None:
+        self.cleanup_scopes.append(CleanupScope(scope_id=scope_id))
+
+    def pop_cleanup_scope(self) -> None:
+        if self.cleanup_scopes:
+            self.cleanup_scopes.pop()
+
+    def register_cleanup(self, slot: Reg, var_ty: CType, fn_sym: SymbolEntry) -> None:
+        if not self.cleanup_scopes:
+            raise LowerError('internal error: cleanup variable registered outside any block scope')
+        self.cleanup_scopes[-1].entries.append(CleanupEntry(slot=slot, var_ty=var_ty, fn_sym=fn_sym))
+
+    def has_active_cleanups(self, from_depth: int = 0) -> bool:
+        return any(s.entries for s in self.cleanup_scopes[from_depth:])
+
+    def emit_cleanup_call(self, entry: CleanupEntry) -> None:
+        fb = self.cur_fb()
+        if fb.is_terminated:
+            return
+        fty = entry.fn_sym.ty
+        if not isinstance(fty, FuncType):
+            raise LowerError(f'cleanup target {entry.fn_sym.name!r} is not a function')
+        arg_tv = TypedVal(entry.slot, PtrType(entry.var_ty))
+        if fty.params:
+            param_ty = fty.params[0].ty
+            conv = self.convert(arg_tv, param_ty)
+            param_ir = self.typeconv.to_ir_type(param_ty)
+        else:
+            conv = arg_tv
+            param_ir = IR_PTR
+        ret_ir = self.typeconv.to_ir_type(fty.ret)
+        res = None if isinstance(fty.ret, VoidType) else fb.fresh_reg(ret_ir, prefix='cln_')
+        fb.emit(Call(
+            res,
+            SymAddr(entry.fn_sym.ir_name, extern=entry.fn_sym.is_extern),
+            (CallArg(conv.val, param_ir),),
+            ret_ir,
+        ))
+
+    def emit_cleanups_down_to(self, target_depth: int) -> None:
+        for scope in reversed(self.cleanup_scopes[target_depth:]):
+            for entry in reversed(scope.entries):
+                self.emit_cleanup_call(entry)
+
+    def emit_current_scope_cleanups(self) -> None:
+        if self.cleanup_scopes:
+            self.emit_cleanups_down_to(len(self.cleanup_scopes) - 1)
+
+    def emit_goto_cleanups(self, label_name: str) -> None:
+        if not self.has_active_cleanups():
+            return
+        cur_ids = [s.scope_id for s in self.cleanup_scopes]
+        target_path = self.label_scope_paths.get(label_name)
+        if target_path is None:
+            return
+        prefix = 0
+        while prefix < len(cur_ids) and prefix < len(target_path) and cur_ids[prefix] == target_path[prefix]:
+            prefix += 1
+        # Unwind all scopes exited by jumping from `cur_ids` to `target_path`.
+        self.emit_cleanups_down_to(prefix)
+        # If jumping backward within the same scope past cleanup variables declared after the label, unwind them too.
+        if prefix > 0 and label_name in self.visited_label_cleanup_counts:
+            lbl_sid, lbl_cnt = self.visited_label_cleanup_counts[label_name]
+            anc = self.cleanup_scopes[prefix - 1]
+            if anc.scope_id == lbl_sid and len(anc.entries) > lbl_cnt:
+                for entry in reversed(anc.entries[lbl_cnt:]):
+                    self.emit_cleanup_call(entry)
 
     def get_label_addr_id(self, label_name: str) -> int:
         existing = self.label_addr_ids.get(label_name)

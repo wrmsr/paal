@@ -75,6 +75,8 @@ python -m x.c dump-qbe --bundle host.json --asm main.c
   and `volatile` variable semantics (`++`, `+=`, `|=`, `setjmp`/`longjmp` safety), C11 §6.7.9 brace-elided & nested
   designated initializers, static compound literals, GNU statement expressions (`({ ... })`), computed gotos
   (`&&label` + `goto *ptr`), `typeof`, case ranges, K&R function definitions, `asm("sym")` renames, `__func__`,
+  `__attribute__((cleanup(fn)))`, prioritized `__attribute__((constructor(prio)))` / `destructor(prio)` (incl.
+  prototype propagation and `.init_array.<prio>` / `.fini_array.<prio>` cross-object sorting),
   `__builtin_{alloca,bswap*,clz*,ctz*,popcount*,choose_expr,expect,thread_pointer,va_*,memcpy,...}`, and `__atomic_*`.
 - **Backends (`paal.qbe` + `paal.asm`):**
   - Targets: `amd64-linux`, `arm64-linux`, `amd64-darwin`, `arm64-darwin`.

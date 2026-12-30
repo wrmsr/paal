@@ -41,7 +41,9 @@ class FunctionIrBuilder:
             vararg: bool = False,
             is_inline: bool = False,
             is_constructor: bool = False,
+            constructor_priority: int | None = None,
             is_destructor: bool = False,
+            destructor_priority: int | None = None,
             section: str | None = None,
     ) -> None:
         super().__init__()
@@ -53,7 +55,9 @@ class FunctionIrBuilder:
         self._vararg = vararg
         self._is_inline = is_inline
         self._is_constructor = is_constructor
+        self._constructor_priority = constructor_priority
         self._is_destructor = is_destructor
+        self._destructor_priority = destructor_priority
         self._section = section
 
         self._reg_counter = 0
@@ -142,6 +146,8 @@ class FunctionIrBuilder:
             vararg=self._vararg,
             is_inline=self._is_inline,
             is_constructor=self._is_constructor,
+            constructor_priority=self._constructor_priority,
             is_destructor=self._is_destructor,
+            destructor_priority=self._destructor_priority,
             section=self._section,
         )

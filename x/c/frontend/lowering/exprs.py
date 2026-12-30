@@ -386,16 +386,33 @@ class ExprLowerer:
         items = node.body.items
         if not items:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
+        fb = self._s.cur_fb()
         self._s.scopes.push()
+        self._s.push_cleanup_scope(id(node.body))
         try:
             for item in items[:-1]:
                 self._lower_stmt(item)
             last = items[-1]
             if isinstance(last, ExprStmt):
-                return self.lower_expr(last.expr)
-            self._lower_stmt(last)
-            return TypedVal(IntConst(0, IR_I32), C_VOID)
+                res = self.lower_expr(last.expr)
+                if (
+                    isinstance(res.ty, RecordRefType)
+                    and not fb.is_terminated
+                    and self._s.has_active_cleanups(len(self._s.cleanup_scopes) - 1)
+                ):
+                    sz = self._s.layout.size_of(res.ty)
+                    al = self._s.layout.align_of(res.ty)
+                    tmp = fb.alloca(sz, al, prefix='se_tmp_')
+                    fb.emit(Blit(dst=tmp, src=res.val, size=sz))
+                    res = TypedVal(tmp, res.ty)
+            else:
+                self._lower_stmt(last)
+                res = TypedVal(IntConst(0, IR_I32), C_VOID)
+            if not fb.is_terminated:
+                self._s.emit_current_scope_cleanups()
+            return res
         finally:
+            self._s.pop_cleanup_scope()
             self._s.scopes.pop()
 
     def _lower_ident(self, node: IdentExpr) -> TypedVal:

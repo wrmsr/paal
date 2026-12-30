@@ -271,24 +271,45 @@ class IrToQbeLowerer:
             recs.extend(self._lower_global(g, mod))
         for fn in mod.functions:
             recs.extend(self._lower_function(fn))
-            if fn.is_constructor:
-                sec = '"__DATA,__mod_init_func"' if mod.target.symbol_prefix == '_' else '".init_array"'
-                recs.append(il.DataBegin(
-                    name=f'__paal_ctor_{fn.name}',
-                    align=8,
-                    linkage=il.Linkage(export=False, section=sec),
-                ))
-                recs.append(il.DataItem(il.Size.L, il.SymRef(fn.name, 0)))
-                recs.append(il.DataEnd())
-            if fn.is_destructor:
-                sec = '"__DATA,__mod_term_func"' if mod.target.symbol_prefix == '_' else '".fini_array"'
-                recs.append(il.DataBegin(
-                    name=f'__paal_dtor_{fn.name}',
-                    align=8,
-                    linkage=il.Linkage(export=False, section=sec),
-                ))
-                recs.append(il.DataItem(il.Size.L, il.SymRef(fn.name, 0)))
-                recs.append(il.DataEnd())
+
+        is_darwin = mod.target.symbol_prefix == '_'
+        ctors = sorted(
+            (fn for fn in mod.functions if fn.is_constructor),
+            key=lambda fn: (fn.constructor_priority is None, fn.constructor_priority or 0),
+        )
+        for fn in ctors:
+            if is_darwin:
+                sec = '"__DATA,__mod_init_func"'
+            elif fn.constructor_priority is not None:
+                sec = f'".init_array.{fn.constructor_priority:05d}"'
+            else:
+                sec = '".init_array"'
+            recs.append(il.DataBegin(
+                name=f'__paal_ctor_{fn.name}',
+                align=8,
+                linkage=il.Linkage(export=False, section=sec),
+            ))
+            recs.append(il.DataItem(il.Size.L, il.SymRef(fn.name, 0)))
+            recs.append(il.DataEnd())
+
+        dtors = sorted(
+            (fn for fn in mod.functions if fn.is_destructor),
+            key=lambda fn: (fn.destructor_priority is None, fn.destructor_priority or 0),
+        )
+        for fn in dtors:
+            if is_darwin:
+                sec = '"__DATA,__mod_term_func"'
+            elif fn.destructor_priority is not None:
+                sec = f'".fini_array.{fn.destructor_priority:05d}"'
+            else:
+                sec = '".fini_array"'
+            recs.append(il.DataBegin(
+                name=f'__paal_dtor_{fn.name}',
+                align=8,
+                linkage=il.Linkage(export=False, section=sec),
+            ))
+            recs.append(il.DataItem(il.Size.L, il.SymRef(fn.name, 0)))
+            recs.append(il.DataEnd())
         return tuple(recs)
 
     def _fresh_tmp(self) -> str:

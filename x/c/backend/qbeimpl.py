@@ -9,6 +9,7 @@ from paal.asm.arm64.operands import Arm64SysReg
 from paal.asm.fragments import Fragment
 from paal.asm.modules import Module as AsmModule
 from paal.asm.sections import SectionKind
+from paal.asm.symbols import SectionSymbolDef
 from paal.asm.symbols import Symbol
 from paal.asm.symbols import SymbolBinding
 from paal.asm.symbols import SymbolKind
@@ -95,6 +96,17 @@ def _apply_weak_bindings(asm_module: AsmModule, ir_module: IrModule, qbe_target:
             sname = f'{pref}{wname}'
             if sname in undefs and sname not in asm_module.symbols:
                 asm_module.add_symbol(Symbol(sname, SymbolBinding.WEAK, SymbolKind.NONE, UndefinedSymbolDef()))
+    # Propagate constructor/destructor priorities onto INIT_ARRAY/FINI_ARRAY for targets (like Mach-O)
+    # whose section names cannot carry a `.NNNNN` suffix.
+    for fn in ir_module.functions:
+        if fn.is_constructor and fn.constructor_priority is not None:
+            csym = asm_module.symbols.get(f'{pref}__paal_ctor_{fn.name}')
+            if csym is not None and isinstance(csym.defn, SectionSymbolDef):
+                csym.defn.section.set_entry_priority(csym.defn.offset, fn.constructor_priority)
+        if fn.is_destructor and fn.destructor_priority is not None:
+            dsym = asm_module.symbols.get(f'{pref}__paal_dtor_{fn.name}')
+            if dsym is not None and isinstance(dsym.defn, SectionSymbolDef):
+                dsym.defn.section.set_entry_priority(dsym.defn.offset, fn.destructor_priority)
 
 
 def _resolve_qbe_target(target: TargetSpec) -> QbeTarget:

@@ -26,15 +26,25 @@ from ...ir import Store
 from ...ir import Switch
 from ...ir import Unreachable
 from ...parsing import ArrayDeclarator
+from ...parsing import CaseStmt
 from ...parsing import CompoundStmt
 from ...parsing import DeclGroup
+from ...parsing import DefaultStmt
+from ...parsing import DoWhileStmt
 from ...parsing import ExprNode
+from ...parsing import ForStmt
 from ...parsing import FuncDeclarator
 from ...parsing import FuncDefNode
 from ...parsing import GnuAttr
 from ...parsing import IdentDeclarator
+from ...parsing import IdentExpr
+from ...parsing import IfStmt
+from ...parsing import LabelStmt
+from ...parsing import PtrDeclarator
 from ...parsing import StaticAssertNode
+from ...parsing import SwitchStmt
 from ...parsing import TopLevelAsmNode
+from ...parsing import WhileStmt
 from ...parsing import declarator_name
 from ...types import C_LONG
 from ...types import ArrayType
@@ -79,6 +89,48 @@ def _attr_str_arg(attrs: ta.Sequence[GnuAttr], name: str) -> str | None:
                 return raw[1:-1]
             return raw
     return None
+
+
+def _collect_declarator_attrs(decl: ta.Any) -> tuple[GnuAttr, ...]:
+    """Collect any GNU attributes attached to pointer declarators (e.g. `char * __attribute__((cleanup(f))) p`)."""
+
+    out: list[GnuAttr] = []
+    cur = decl
+    while cur is not None:
+        if isinstance(cur, PtrDeclarator) and cur.attrs:
+            out.extend(cur.attrs)
+        cur = getattr(cur, 'inner', None)
+    return tuple(out)
+
+
+def _prescan_labels(node: ta.Any, path: tuple[int, ...], out: dict[str, tuple[int, ...]]) -> None:
+    """Pre-scan a function body's statement tree to map each `label:` name to its enclosing scope-id path."""
+
+    if node is None:
+        return
+    if isinstance(node, CompoundStmt):
+        sub_path = (*path, id(node))
+        for item in node.items:
+            _prescan_labels(item, sub_path, out)
+        return
+    if isinstance(node, ForStmt):
+        sub_path = (*path, id(node))
+        _prescan_labels(node.body, sub_path, out)
+        return
+    if isinstance(node, LabelStmt):
+        out[node.name] = path
+        _prescan_labels(node.stmt, path, out)
+        return
+    if isinstance(node, IfStmt):
+        _prescan_labels(node.then_body, path, out)
+        _prescan_labels(node.else_body, path, out)
+        return
+    if isinstance(node, (WhileStmt, DoWhileStmt, SwitchStmt)):
+        _prescan_labels(node.body, path, out)
+        return
+    if isinstance(node, (CaseStmt, DefaultStmt)):
+        _prescan_labels(node.stmt, path, out)
+        return
 
 
 class DeclLowerer:
@@ -132,12 +184,17 @@ class DeclLowerer:
                 self._s.scopes.define_typedef(c_name, ty)
                 continue
 
-            all_attrs = (*specs.attrs, *item.attrs)
+            all_attrs = (*specs.attrs, *item.attrs, *_collect_declarator_attrs(item.declarator))
             is_weak = any(a.name == 'weak' for a in all_attrs)
             section = _attr_str_arg(all_attrs, 'section')
             ir_name = item.asm_label or c_name
 
             if isinstance(ty, FuncType):
+                is_ctor, ctor_prio, is_dtor, dtor_prio = self._extract_ctor_dtor(all_attrs)
+                if is_ctor:
+                    self._record_ctor_dtor(self._s.func_ctor_prio, ir_name, ctor_prio, is_ctor=True)
+                if is_dtor:
+                    self._record_ctor_dtor(self._s.func_dtor_prio, ir_name, dtor_prio, is_ctor=False)
                 if self._s.scopes.lookup_symbol(c_name) is None or item.asm_label:
                     self._s.scopes.define_symbol(SymbolEntry(
                         name=c_name,
@@ -239,15 +296,72 @@ class DeclLowerer:
             if existing is not None and existing.is_extern:
                 self._s.declared_externs.discard(ir_name)
 
+    def _extract_ctor_dtor(
+            self,
+            all_attrs: ta.Sequence[GnuAttr],
+    ) -> tuple[bool, int | None, bool, int | None]:
+        is_ctor = False
+        ctor_prio: int | None = None
+        is_dtor = False
+        dtor_prio: int | None = None
+        for a in all_attrs:
+            if a.name == 'constructor':
+                is_ctor = True
+                if a.args:
+                    ctor_prio = self._eval_prio_arg(a)
+            elif a.name == 'destructor':
+                is_dtor = True
+                if a.args:
+                    dtor_prio = self._eval_prio_arg(a)
+        return is_ctor, ctor_prio, is_dtor, dtor_prio
+
+    def _eval_prio_arg(self, attr: GnuAttr) -> int:
+        arg = attr.args[0]
+        if isinstance(arg, ExprNode):
+            val = self._s.const_eval.eval_int(arg)
+        elif isinstance(arg, str) and arg.isdigit():
+            val = int(arg)
+        else:
+            raise TypeCheckError(
+                f'{attr.name} priority must be an integer constant expression',
+                location=attr.span.to_location(),
+            )
+        if val < 0 or val > 65535:
+            raise TypeCheckError(
+                f'{attr.name} priority out of range (0..65535): {val}',
+                location=attr.span.to_location(),
+            )
+        return val
+
+    def _record_ctor_dtor(
+            self,
+            table: dict[str, int | None],
+            ir_name: str,
+            prio: int | None,
+            *,
+            is_ctor: bool,
+    ) -> None:
+        if ir_name not in table or prio is not None:
+            table[ir_name] = prio
+        # If a redeclaration adds constructor/destructor after the definition, update it retroactively.
+        if ir_name in self._s.defined_symbols:
+            for idx, fn in enumerate(self._s.functions):
+                if fn.name == ir_name:
+                    eff_prio = table[ir_name]
+                    if is_ctor:
+                        self._s.functions[idx] = dc.replace(fn, is_constructor=True, constructor_priority=eff_prio)
+                    else:
+                        self._s.functions[idx] = dc.replace(fn, is_destructor=True, destructor_priority=eff_prio)
+                    break
+
     def lower_func_def(self, node: FuncDefNode) -> None:
         specs = node.specs
         storage = set(specs.storage)
         is_static = 'static' in storage
         is_inline = 'inline' in specs.func_specs
-        all_attrs = (*specs.attrs, *node.attrs)
+        all_attrs = (*specs.attrs, *node.attrs, *_collect_declarator_attrs(node.declarator))
         is_weak = any(a.name == 'weak' for a in all_attrs)
-        is_ctor = any(a.name == 'constructor' for a in all_attrs)
-        is_dtor = any(a.name == 'destructor' for a in all_attrs)
+        is_ctor, ctor_prio, is_dtor, dtor_prio = self._extract_ctor_dtor(all_attrs)
         section = _attr_str_arg(all_attrs, 'section')
 
         c_name = declarator_name(node.declarator)
@@ -273,9 +387,21 @@ class DeclLowerer:
                 params = tuple(FuncParamType(name=kn, ty=kr_map.get(kn, C_INT)) for kn in fdecl.kr_names)
                 ftype = FuncType(ret=ftype.ret, params=params, vararg=False, unprototyped=False)
 
-        # Preserve any `asm("...")` symbol rename from an earlier prototype.
+        # Preserve any `asm("...")` symbol rename and constructor/destructor attrs from earlier prototypes.
         prev = self._s.scopes.lookup_symbol(c_name)
         ir_name = prev.ir_name if (prev is not None and prev.ir_name) else c_name
+        if ir_name in self._s.func_ctor_prio:
+            is_ctor = True
+            if ctor_prio is None:
+                ctor_prio = self._s.func_ctor_prio[ir_name]
+        elif is_ctor:
+            self._s.func_ctor_prio[ir_name] = ctor_prio
+        if ir_name in self._s.func_dtor_prio:
+            is_dtor = True
+            if dtor_prio is None:
+                dtor_prio = self._s.func_dtor_prio[ir_name]
+        elif is_dtor:
+            self._s.func_dtor_prio[ir_name] = dtor_prio
 
         # In C11, a bare `inline` function (without `static` or `extern`) has inline-only linkage;
         # treating `static inline` as INTERNAL lets DeadGlobalStripPass drop unused header helpers.
@@ -315,7 +441,9 @@ class DeclLowerer:
             vararg=ftype.vararg,
             is_inline=is_inline,
             is_constructor=is_ctor,
+            constructor_priority=ctor_prio,
             is_destructor=is_dtor,
+            destructor_priority=dtor_prio,
             section=section,
         )
         self._s.fb = fb
@@ -328,6 +456,10 @@ class DeclLowerer:
         self._s.label_addr_ids.clear()
         self._s.computed_goto_slot = None
         self._s.computed_goto_dispatch_lbl = None
+        self._s.cleanup_scopes.clear()
+        self._s.label_scope_paths.clear()
+        self._s.visited_label_cleanup_counts.clear()
+        _prescan_labels(node.body, (), self._s.label_scope_paths)
         self._s.last_dbg_line = 0
 
         self._s.scopes.push()
@@ -396,6 +528,10 @@ class DeclLowerer:
             if not c_name:
                 continue
 
+            item_all_attrs = (*specs.attrs, *item.attrs, *_collect_declarator_attrs(item.declarator))
+            is_auto = not (is_typedef or is_extern or is_static or is_tls)
+            cleanup_fn = self._resolve_cleanup_attr(item_all_attrs, is_auto=is_auto)
+
             # Detect C99/C11 local VLA (`T a[n]` or `T a[n][K]`) before constant evaluation fails.
             if not (is_typedef or is_extern or is_static or is_tls):
                 vla_info = self._try_extract_vla(base_ty, item.declarator)
@@ -415,14 +551,17 @@ class DeclLowerer:
                         align = max(align, align_ov)
                     slot = fb.fresh_reg(IR_PTR, prefix=f'vla_{c_name}_')
                     fb.emit(DynAlloca(slot, byte_sz, align))
+                    vla_ty = ArrayType(elem_ty, None)
                     self._s.scopes.define_symbol(SymbolEntry(
                         name=c_name,
-                        ty=ArrayType(elem_ty, None),
+                        ty=vla_ty,
                         kind=SymKind.LOCAL,
                         ir_name=c_name,
                         addr_reg=slot,
                         vla_size_reg=byte_sz,
                     ))
+                    if cleanup_fn is not None:
+                        self._s.register_cleanup(slot, vla_ty, cleanup_fn)
                     continue
 
             ty = self._s.type_resolver.apply_declarator(base_ty, item.declarator)
@@ -490,6 +629,41 @@ class DeclLowerer:
             ))
             if item.init is not None:
                 self._inits.emit_local_init(slot, ty, item.init)
+            # Register cleanup AFTER init finishes so an early exit in the init does not clean up `slot`.
+            if cleanup_fn is not None:
+                self._s.register_cleanup(slot, ty, cleanup_fn)
+
+    def _resolve_cleanup_attr(self, attrs: ta.Sequence[GnuAttr], *, is_auto: bool) -> SymbolEntry | None:
+        attr = next((a for a in attrs if a.name == 'cleanup'), None)
+        if attr is None:
+            return None
+        if not is_auto:
+            raise TypeCheckError(
+                'cleanup attribute applies only to automatic local variables',
+                location=attr.span.to_location(),
+            )
+        if len(attr.args) != 1:
+            raise TypeCheckError(
+                'cleanup attribute requires exactly one function argument',
+                location=attr.span.to_location(),
+            )
+        arg = attr.args[0]
+        if isinstance(arg, str):
+            fn_name = arg
+        elif isinstance(arg, IdentExpr):
+            fn_name = arg.name
+        else:
+            raise TypeCheckError(
+                'cleanup attribute argument must be a function identifier',
+                location=attr.span.to_location(),
+            )
+        fn_sym = self._s.scopes.lookup_symbol(fn_name)
+        if fn_sym is None or not isinstance(fn_sym.ty, FuncType):
+            raise TypeCheckError(
+                f'cleanup function {fn_name!r} is not a declared function',
+                location=attr.span.to_location(),
+            )
+        return fn_sym
 
     def _try_extract_vla(self, base_ty: CType, decl: ta.Any) -> tuple[CType, ExprNode] | None:
         """If `decl` is a runtime-sized array (`T a[n]` or `T a[n][K]`), return `(elem_ty, count_expr)`."""

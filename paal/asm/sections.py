@@ -47,6 +47,7 @@ class Section:
         self._data = bytearray()
         self._zerofill_size = 0
         self._relocations: list[Relocation] = []
+        self._entry_priorities: dict[int, int] = {}
 
     def __repr__(self) -> str:
         return f'{self.__class__.__name__}({self._kind.name}, size={self.size})'
@@ -76,6 +77,15 @@ class Section:
     @property
     def relocations(self) -> ta.Sequence[Relocation]:
         return tuple(self._relocations)
+
+    @property
+    def entry_priorities(self) -> ta.Mapping[int, int]:
+        return self._entry_priorities
+
+    def set_entry_priority(self, offset: int, priority: int) -> None:
+        check.arg(offset >= 0)
+        check.arg(priority >= 0)
+        self._entry_priorities[offset] = priority
 
     #
 

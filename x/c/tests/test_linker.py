@@ -23,6 +23,7 @@ from ..configs import CompileConfig
 from ..configs import CrtMode
 from ..configs import LinkConfig
 from ..configs import OutputKind
+from ..configs import PreprocessConfig
 from ..driver import CompilerDriver
 from ..driver import SourceInput
 from ..link import LinkInput
@@ -118,6 +119,79 @@ def test_elf_constructors_and_destructors(tmp_path):
     proc = _run_exe(tmp_path, 'ctors', linked.data)
     assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
     assert proc.stdout == 'ctor\nmain:42\ndtor:42\n'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_elf_constructor_destructor_priorities_and_prototypes(tmp_path):
+    """Verify cross-object constructor/destructor priority sorting and forward/redecl prototype propagation."""
+
+    src_a = """
+    #include <stdio.h>
+
+    // Forward-prototype-only constructor(200) and destructor(101).
+    static void c_200(void) __attribute__((constructor(200)));
+    static void d_101(void) __attribute__((destructor(101)));
+
+    __attribute__((constructor(300)))
+    static void c_300(void) { printf("c300 "); }
+
+    static void c_200(void) { printf("c200 "); }
+
+    // Post-definition redeclaration adding constructor with default priority.
+    static void c_def(void) { printf("cdef "); }
+    static void c_def(void) __attribute__((constructor));
+
+    static void d_101(void) { printf("d101\\n"); }
+
+    __attribute__((destructor))
+    static void d_def(void) { printf("ddef "); }
+
+    int main(void) {
+        printf("MAIN ");
+        return 0;
+    }
+    """
+
+    src_b = """
+    #include <stdio.h>
+
+    __attribute__((constructor(101)))
+    static void c_101(void) { printf("c101 "); }
+
+    __attribute__((__constructor__(100 + 50)))
+    static void c_150(void) { printf("c150 "); }
+
+    __attribute__((destructor(200)))
+    static void d_200(void) { printf("d200 "); }
+
+    __attribute__((__destructor__(300)))
+    static void d_300(void) { printf("d300 "); }
+    """
+
+    drv = CompilerDriver()
+    bundle = HostToolchainProber().probe()
+    ccfg = CompileConfig(target=bundle.target, preprocess=bundle.preprocess)
+    obj_a = drv.compile_unit(SourceInput('a.c', src_a), config=ccfg)
+    obj_b = drv.compile_unit(SourceInput('b.c', src_b), config=ccfg)
+
+    # Confirm ElfWriter emitted real `.init_array.<NNNNN>` / `.fini_array.<NNNNN>` sections.
+    assert b'.init_array.00200\x00' in obj_a.object_bytes
+    assert b'.init_array.00300\x00' in obj_a.object_bytes
+    assert b'.fini_array.00101\x00' in obj_a.object_bytes
+    assert b'.init_array.00101\x00' in obj_b.object_bytes
+    assert b'.init_array.00150\x00' in obj_b.object_bytes
+
+    # Link via serialized ELF `.o` bytes to exercise ElfWriter -> read_elf_relocatable -> ElfLinker end-to-end.
+    linked = drv.link_units(
+        [
+            LinkInput('a.o', raw_bytes=obj_a.object_bytes),
+            LinkInput('b.o', raw_bytes=obj_b.object_bytes),
+        ],
+        config=bundle.effective_link,
+    )
+    proc = _run_exe(tmp_path, 'ctor_prio', linked.data)
+    assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
+    assert proc.stdout == 'c101 c150 c200 c300 cdef MAIN ddef d300 d200 d101\n'
 
 
 @pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
@@ -431,3 +505,51 @@ def test_elf_dwarf_debug_line_end_to_end(tmp_path):
                 seen_lines[int(parts[1])] = int(parts[0], 16)
         assert comp_va <= seen_lines[2] < seen_lines[3] < seen_lines[4] < main_va
         assert main_va <= seen_lines[7] < seen_lines[8]
+
+
+def test_macho_constructor_priority_ordering():
+    """Verify cross-object `constructor(priority)` ordering in Mach-O `__DATA,__mod_init_func`."""
+
+    target = target_darwin_arm64()
+    drv = CompilerDriver()
+    ccfg = CompileConfig(target=target, preprocess=PreprocessConfig(include_builtin_headers=True))
+
+    obj_a = drv.compile_unit(
+        SourceInput(
+            'a.c',
+            'void c_200(void) __attribute__((constructor(200)));\n'
+            'void c_200(void) {}\n'
+            '__attribute__((constructor)) void c_def(void) {}\n'
+            'int main(void) { return 0; }\n',
+        ),
+        config=ccfg,
+    )
+    obj_b = drv.compile_unit(
+        SourceInput(
+            'b.c',
+            '__attribute__((constructor(101))) void c_101(void) {}\n',
+        ),
+        config=ccfg,
+    )
+    linked = drv.link_units(
+        [
+            LinkInput('a.o', asm_module=obj_a.unit.asm_module),
+            LinkInput('b.o', asm_module=obj_b.unit.asm_module),
+        ],
+        config=LinkConfig(target=target, crt_mode=CrtMode.NONE, libraries=()),
+    )
+    m = MachoReader().read(linked.data)
+    init_sec = next(s for s in m.sections if s.sectname == '__mod_init_func')
+    assert len(init_sec.data) == 24
+    # In Mach-O with chained fixups, rebase entries store the target offset relative to text_base (0x100000000) in the
+    # low 36 bits of each 64-bit pointer slot (bind bit 63 == 0).
+    base = 0x100000000
+    ptrs = [
+        base + (int.from_bytes(init_sec.data[i:i + 8], 'little') & ((1 << 36) - 1))
+        for i in range(0, 24, 8)
+    ]
+    assert ptrs == [
+        linked.defined_symbols['_c_101'],
+        linked.defined_symbols['_c_200'],
+        linked.defined_symbols['_c_def'],
+    ]

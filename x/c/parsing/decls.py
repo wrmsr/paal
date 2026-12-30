@@ -289,9 +289,10 @@ class DeclParser:
             ))
             if self._s.match(TokenKind.COMMA) is None:
                 break
+            lead_attrs = self.parse_gnu_attrs()
             cur_decl = self.parse_declarator(allow_abstract=False)
             cur_asm = self.parse_optional_asm_label()
-            cur_attrs = self.parse_gnu_attrs()
+            cur_attrs = (*lead_attrs, *self.parse_gnu_attrs())
 
         end_tok = self._s.expect(TokenKind.SEMI, context='declaration')
         return DeclGroup(specs, tuple(declarators), span=start_span.merge(end_tok.span))

@@ -87,6 +87,17 @@ def _section_kind(name: str) -> SectionKind:
     raise UnsupportedFeatureError(f'unsupported section: {name!r}')
 
 
+def _section_priority(name: str) -> int | None:
+    clean = name.strip().strip('"')
+    base = clean.split(',', maxsplit=1)[0].strip().strip('"')
+    for prefix in ('.init_array.', '.fini_array.'):
+        if base.startswith(prefix):
+            tail = base[len(prefix):]
+            if tail.isdigit():
+                return int(tail)
+    return None
+
+
 def _lnk_section(ctx: Context, lnk: Lnk, default: SectionKind) -> SectionKind:
     # emit.py's emitlnk, section choice
     if lnk.thread:
@@ -320,6 +331,10 @@ class AsmOut:
         sec = self._module.section(kind)
         if lnk.align:
             sec.align_to(lnk.align)
+        if kind in (SectionKind.INIT_ARRAY, SectionKind.FINI_ARRAY) and lnk.sec is not None:
+            prio = _section_priority(lnk.sec)
+            if prio is not None:
+                sec.set_entry_priority(sec.size, prio)
         self._module.define_symbol(
             symbol_name(ctx, d.name),
             kind,
