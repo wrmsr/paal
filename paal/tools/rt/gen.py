@@ -96,22 +96,16 @@ def scan_rt_dir(rt_dir: str) -> tuple[list[MethodEntry], list[HelperEntry]]:
     seen_methods: dict[str, str] = {}
     for me in methods:
         if me.py_name in seen_methods:
-            raise ValueError(
-                f'duplicate RT_METHOD {me.py_name!r} in {seen_methods[me.py_name]} and {me.source}',
-            )
+            raise ValueError(f'duplicate RT_METHOD {me.py_name!r} in {seen_methods[me.py_name]} and {me.source}')
         seen_methods[me.py_name] = me.source
 
     seen_helper_names: dict[str, str] = {}
     seen_helper_syms: dict[str, str] = {}
     for he in helpers:
         if he.name in seen_helper_names:
-            raise ValueError(
-                f'duplicate RT_HELPER name {he.name!r} in {seen_helper_names[he.name]} and {he.source}',
-            )
+            raise ValueError(f'duplicate RT_HELPER name {he.name!r} in {seen_helper_names[he.name]} and {he.source}')
         if he.sym in seen_helper_syms:
-            raise ValueError(
-                f'duplicate RT_HELPER symbol {he.sym!r} in {seen_helper_syms[he.sym]} and {he.source}',
-            )
+            raise ValueError(f'duplicate RT_HELPER symbol {he.sym!r} in {seen_helper_syms[he.sym]} and {he.source}')
         seen_helper_names[he.name] = he.source
         seen_helper_syms[he.sym] = he.source
 
