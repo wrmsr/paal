@@ -80,9 +80,15 @@ def _no_gc_base(cls: type[T]) -> type[T]:
     Plain Python subclasses still receive `Py_TPFLAGS_HAVE_GC` from `type.__new__`, identical to inheriting `object`.
     """
 
+    # This must still work when `_rt` is not built (for example under `tools.precheck`). The codebase in general cannot
+    # require `_rt`, just the jit parts, but functionality in shared code can 'light up' when `_rt` is present.
     try:
         from .. import _rt  # noqa: PLC0415
     except ImportError:
+        return cls
+    try:
+        rt_make_struct_type = _rt.make_struct_type
+    except AttributeError:
         return cls
 
     cls_dict = dict(cls.__dict__)
@@ -90,7 +96,7 @@ def _no_gc_base(cls: type[T]) -> type[T]:
         cls_dict.pop(k, None)
 
     spec_name = f'{cls.__module__}.{cls.__name__}' if cls.__module__ else cls.__name__
-    newcls = _rt.make_struct_type(spec_name, cls.__bases__, type(cls), (), no_gc=True)
+    newcls = rt_make_struct_type(spec_name, cls.__bases__, type(cls), (), no_gc=True)
     newcls.__qualname__ = cls.__qualname__
     setattr(newcls, '__slots__', ())
     for k, v in cls_dict.items():
