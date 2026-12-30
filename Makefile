@@ -414,7 +414,90 @@ stamp-dist: venv
 		-d dist \
 		"paal.__about__:__revision__=$$REV"
 
+define _TEST_INSTALL_CHECK_IMPORT
+import sys
+import paal
+import paal.__about__ as ab
+
+assert not sys._is_gil_enabled()
+assert ab.__revision__ and ab.__revision__ != chr(36) + 'REV', ab.__revision__
+print(f'{sys.argv[1]} ok:', ab.__version__, ab.__revision__)
+endef
+
+define _TEST_INSTALL_CHECK_PREPACK
+import time
+import paal
+import paal.runtime as rt
+
+assert paal.is_installed_release()
+paal.install(threshold=2)
+
+eng = rt._RUNTIME._engine
+lp = eng.last_preload
+lfr = dict(eng.stats.load_failure_reasons)
+
+assert (
+    rt._RUNTIME.self_accel_mode == 'prepack' and
+    eng.config.read_only and
+    eng.config.use_reloc_worker and
+    eng.config.effective_lazy_compiler and
+    not eng.self_enqueue
+)
+assert (
+    lp.get('compiler_deferred') == 1 and
+    lp['vault_bootstrapped'] > 0 and
+    lp['stubs_from_cache'] == 1 and
+    not lfr
+), (lp, lfr)
+
+def f(n):
+    return sum(i * 3 + 1 for i in range(n))
+
+exp = sum(i * 3 + 1 for i in range(40))
+for _ in range(30):
+    f(40)
+
+dl = time.monotonic() + 60.0
+while not rt._RUNTIME.is_idle() and time.monotonic() < dl:
+    time.sleep(0.01)
+
+assert (
+    rt._RUNTIME.is_idle() and
+    not eng.errors and
+    not eng.self_enqueue and
+    f(40) == exp
+)
+
+paal.shutdown()
+print('wheel default prepack ok:', lp)
+endef
+
+define _TEST_INSTALL_CHECK_PREPACK_NO_PYC
+import paal
+import paal.runtime as rt
+
+assert paal.is_installed_release()
+paal.install(threshold=2)
+
+eng = rt._RUNTIME._engine
+lp = eng.last_preload
+lfr = dict(eng.stats.load_failure_reasons)
+
+assert (
+    lp.get('compiler_deferred') == 1 and
+    lp['vault_bootstrapped'] > 0 and
+    lp['stubs_from_cache'] == 1 and
+    not lfr
+), (lp, lfr)
+
+paal.shutdown()
+print('wheel no-pyc default prepack ok:', lp)
+endef
+
 .PHONY: test-install
+test-install: export _TEST_INSTALL_CHECK_IMPORT := $(value _TEST_INSTALL_CHECK_IMPORT)
+test-install: export _TEST_INSTALL_CHECK_PREPACK := $(value _TEST_INSTALL_CHECK_PREPACK)
+test-install: export _TEST_INSTALL_CHECK_PREPACK_NO_PYC := $(value _TEST_INSTALL_CHECK_PREPACK_NO_PYC)
 test-install: venv
 	set -euo pipefail ; \
 	DIST_ABS="$(abspath dist)" ; \
@@ -432,11 +515,11 @@ test-install: venv
 			fi ; \
 			"$$D/venv/bin/python3" -m pip install --no-cache-dir --no-index --find-links "$$DIST_ABS" --only-binary=:all: $$PKGS ; \
 		fi ; \
-		(cd "$$D" && PAAL_CONFIG=false "$$D/venv/bin/python3" -c "import sys, paal, paal.__about__ as ab; assert not sys._is_gil_enabled(); assert ab.__revision__ and ab.__revision__ != chr(36) + 'REV', ab.__revision__; print('$$MODE ok:', ab.__version__, ab.__revision__)") ; \
+		(cd "$$D" && PAAL_CONFIG=false "$$D/venv/bin/python3" -c "$$_TEST_INSTALL_CHECK_IMPORT" "$$MODE") ; \
 		if [ "$$MODE" = wheel ] && [ "${BUNDLE_VAULT}" = "1" ] ; then \
-			(cd "$$D" && PAAL_CONFIG=false "$$D/venv/bin/python3" -c "import time, paal, paal.runtime as rt; assert paal.is_installed_release(); paal.install(threshold=2); eng = rt._RUNTIME._engine; lp = eng.last_preload; lfr = dict(eng.stats.load_failure_reasons); assert rt._RUNTIME.self_accel_mode == 'prepack' and eng.config.read_only and eng.config.use_reloc_worker and eng.config.effective_lazy_compiler and not eng.self_enqueue; assert lp.get('compiler_deferred') == 1 and lp['vault_bootstrapped'] > 0 and lp['stubs_from_cache'] == 1 and not lfr, (lp, lfr); f = lambda n: sum(i * 3 + 1 for i in range(n)); exp = sum(i * 3 + 1 for i in range(40)); [f(40) for _ in range(30)]; dl = time.monotonic() + 60.0; exec('while not rt._RUNTIME.is_idle() and time.monotonic() < dl: time.sleep(0.01)'); assert rt._RUNTIME.is_idle() and not eng.errors and not eng.self_enqueue and f(40) == exp; paal.shutdown(); print('wheel default prepack ok:', lp)") ; \
+			(cd "$$D" && PAAL_CONFIG=false "$$D/venv/bin/python3" -c "$$_TEST_INSTALL_CHECK_PREPACK") ; \
 			find "$$D/venv" -name '__pycache__' -type d -exec rm -rf {} + ; \
-			(cd "$$D" && PAAL_CONFIG=false "$$D/venv/bin/python3" -B -c "import time, paal, paal.runtime as rt; assert paal.is_installed_release(); paal.install(threshold=2); eng = rt._RUNTIME._engine; lp = eng.last_preload; lfr = dict(eng.stats.load_failure_reasons); assert lp.get('compiler_deferred') == 1 and lp['vault_bootstrapped'] > 0 and lp['stubs_from_cache'] == 1 and not lfr, (lp, lfr); paal.shutdown(); print('wheel no-pyc default prepack ok:', lp)") ; \
+			(cd "$$D" && PAAL_CONFIG=false "$$D/venv/bin/python3" -B -c "$$_TEST_INSTALL_CHECK_PREPACK_NO_PYC") ; \
 		fi ; \
 		rm -rf "$$D" ; \
 		trap - EXIT ; \
