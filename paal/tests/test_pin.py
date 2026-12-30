@@ -59,6 +59,19 @@ def test_pyproject_requires_the_pin() -> None:
     assert project['requires-python'] == f'=={_pin()[0]}'
 
 
+def test_package_versions_agree() -> None:
+    ver = __about__.__version__
+    with open(_source_file('pyproject.toml'), 'rb') as f:
+        project = tomllib.load(f)['project']
+    assert project['version'] == ver
+    assert project['optional-dependencies']['autoload'] == [f'paal-autoload=={ver}']
+
+    with open(_source_file('paal_autoload', 'pyproject.toml'), 'rb') as f:
+        auto_project = tomllib.load(f)['project']
+    assert auto_project['version'] == ver
+    assert auto_project['dependencies'] == [f'paal=={ver}']
+
+
 def test_cpython_submodule_is_the_pin() -> None:
     patchlevel = _read(_source_file('ref', 'cpython', 'Include', 'patchlevel.h'))
     m = re.search(r'^#define PY_VERSION\s+"([^"]+)"', patchlevel, re.MULTILINE)

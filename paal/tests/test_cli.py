@@ -44,6 +44,10 @@ def test_cli_help_and_validation() -> None:
     assert '--vault-adaptive-self' in res.stdout
     assert '--vault-preload-modules' in res.stdout
     assert '--vault-preload-workers' in res.stdout
+    assert '--vault-shared-read-only' in res.stdout
+    assert '--vault-reloc-worker' in res.stdout
+    assert '--vault-worker-preload' in res.stdout
+    assert '--vault-lazy-compiler' in res.stdout
 
     res_missing = _run_cli('--hir')
     assert res_missing.returncode == 2
@@ -125,11 +129,40 @@ def test_cli_help_and_validation() -> None:
     assert parsed_preload_only.config.vault.shared_cache_dir is None
     assert parsed_preload_only.config.vault.use_bundled is True
 
-    parsed_shared = cli.parse_args(['--vault-shared-dir', 'var/paal_shared', '--no-vault-bundled', '-c', 'pass'])
+    parsed_shared = cli.parse_args([
+        '--vault-shared-dir', 'var/paal_shared', '--vault-shared-read-only', '--no-vault-bundled', '-c', 'pass',
+    ])
     assert parsed_shared.config.vault is not None
     assert parsed_shared.config.vault.enabled is True
     assert parsed_shared.config.vault.shared_cache_dir == 'var/paal_shared'
+    assert parsed_shared.config.vault.shared_cache_read_only is True
     assert parsed_shared.config.vault.use_bundled is False
+
+    parsed_rw = cli.parse_args([
+        '--vault-reloc-worker', '--vault-worker-preload', '--vault-preload-self', '-c', 'pass',
+    ])
+    assert parsed_rw.config.vault is not None
+    assert parsed_rw.config.vault.enabled is True
+    assert parsed_rw.config.vault.use_reloc_worker is True
+    assert parsed_rw.config.vault.worker_preload_cache is True
+    assert parsed_rw.config.vault.lazy_compiler is None
+    assert parsed_rw.config.vault.effective_lazy_compiler is True
+
+    parsed_rw_eager = cli.parse_args(['--vault-reloc-worker', '--no-vault-lazy-compiler', '-c', 'pass'])
+    assert parsed_rw_eager.config.vault is not None
+    assert parsed_rw_eager.config.vault.use_reloc_worker is True
+    assert parsed_rw_eager.config.vault.lazy_compiler is False
+    assert parsed_rw_eager.config.vault.effective_lazy_compiler is False
+
+    parsed_lazy = cli.parse_args(['--vault-lazy-compiler', '-c', 'pass'])
+    assert parsed_lazy.config.vault is not None
+    assert parsed_lazy.config.vault.use_reloc_worker is False
+    assert parsed_lazy.config.vault.lazy_compiler is True
+    assert parsed_lazy.config.vault.effective_lazy_compiler is True
+
+    res_rw_rote = _run_cli('--rote', '--vault-reloc-worker', '-c', 'pass')
+    assert res_rw_rote.returncode == 2
+    assert '--vault' in res_rw_rote.stderr
 
 
 def test_cli_command_c_with_args_and_jit() -> None:
@@ -342,6 +375,20 @@ def test_cli_vault_dir_train_and_reload(tmp_path: pathlib.Path) -> None:
     o2 = json.loads(r2.stdout.strip())
     assert o2['val'] == o1['val']
     assert o2['from_cache'] is True
+
+    r3 = _run_cli(
+        '--threshold', '2',
+        '--vault-dir', str(vdir),
+        '--vault-read-only',
+        '--vault-reloc-worker',
+        '--vault-worker-preload',
+        '--no-vault-bundled',
+        str(script),
+    )
+    assert r3.returncode == 0, r3.stderr
+    o3 = json.loads(r3.stdout.strip())
+    assert o3['val'] == o1['val']
+    assert o3['from_cache'] is True
 
 
 def test_cli_memory_model_flag() -> None:

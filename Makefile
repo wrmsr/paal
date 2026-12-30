@@ -277,10 +277,11 @@ ci-base-image-sha:
 
 MACOSX_DEPLOYMENT_TARGET=26.0
 BUNDLE_VAULT?=1
+BUNDLE_WORKERS?=0
 
 .PHONY: bundle-vault
 bundle-vault: venv
-	${PYTHON} -m paal.hir.vault bundle
+	${PYTHON} -m paal.hir.vault bundle --workers ${BUNDLE_WORKERS}
 
 .PHONY: package
 package: venv
@@ -305,7 +306,7 @@ package: venv
 			trap 'rm -rf "$$D"' EXIT ; \
 			${PYTHON} -m venv "$$D/venv" ; \
 			"$$D/venv/bin/python" -m pip install --no-deps --no-cache-dir "$$WHL" ; \
-			(cd "$$D" && "$$D/venv/bin/python" -m paal.hir.vault bundle --into-wheel "$(abspath .)/$$WHL") ; \
+			(cd "$$D" && "$$D/venv/bin/python" -m paal.hir.vault bundle --workers ${BUNDLE_WORKERS} --into-wheel "$(abspath .)/$$WHL") ; \
 			rm -rf "$$D" ; \
 			trap - EXIT ; \
 		done ; \
@@ -370,9 +371,10 @@ _docker-build-wheel:
 	| docker buildx build \
 		--platform "linux/$$DOCKER_WHEEL_ARCH" \
 		--file docker/wheel/Dockerfile \
-		--build-arg "PYTHONS=$(DOCKER_WHEEL_PYTHONS)" \
+		--build-arg "PY=$(DOCKER_WHEEL_PYTHONS)" \
 		--build-arg "PAAL_REVISION=$$REV" \
 		--build-arg "BUNDLE_VAULT=$(BUNDLE_VAULT)" \
+		--build-arg "BUNDLE_WORKERS=$(BUNDLE_WORKERS)" \
 		--target dist \
 		--output "type=local,dest=$(DOCKER_WHEEL_DIST)/" \
 		-
@@ -403,17 +405,32 @@ stamp-dist: venv
 	\
 	${PYTHON} -m paal.tools.stampdist \
 		-d dist \
-		'paal.__about__:__revision__=$$REV'
+		"paal.__about__:__revision__=$$REV"
 
 .PHONY: test-install
 test-install: venv
-	# FIXME: re-enable for '.whl'
-	for EXT in '.tar.gz' ; do \
+	set -euo pipefail ; \
+	DIST_ABS="$(abspath dist)" ; \
+	for MODE in sdist wheel ; do \
 		D=$$(mktemp -d) ; \
-		echo "$$D" ; \
+		trap 'rm -rf "$$D"' EXIT ; \
+		echo "$$MODE: $$D" ; \
 		${PYTHON} -m venv "$$D/venv" ; \
-		find dist -name "*$$EXT" | xargs "$$D/venv/bin/python3" -m pip install --no-cache-dir || exit 1 ; \
+		if [ "$$MODE" = sdist ] ; then \
+			find "$$DIST_ABS" -maxdepth 1 -name '*.tar.gz' -print0 | xargs -0 "$$D/venv/bin/python3" -m pip install --no-cache-dir ; \
+		else \
+			PKGS="paal" ; \
+			if compgen -G "$$DIST_ABS/paal_autoload-*.whl" > /dev/null ; then \
+				PKGS="$$PKGS paal-autoload" ; \
+			fi ; \
+			"$$D/venv/bin/python3" -m pip install --no-cache-dir --no-index --find-links "$$DIST_ABS" --only-binary=:all: $$PKGS ; \
+		fi ; \
+		(cd "$$D" && PAAL_CONFIG=false "$$D/venv/bin/python3" -c "import sys, paal, paal.__about__ as ab; assert not sys._is_gil_enabled(); assert ab.__revision__ and ab.__revision__ != chr(36) + 'REV', ab.__revision__; print('$$MODE ok:', ab.__version__, ab.__revision__)") ; \
+		if [ "$$MODE" = wheel ] && [ "${BUNDLE_VAULT}" = "1" ] ; then \
+			(cd "$$D" && PAAL_CONFIG=false "$$D/venv/bin/python3" -c "import time, paal, paal.runtime as rt; paal.install(self_accel=True, threshold=2, vault=paal.VaultConfig(preload_self=True, read_only=True)); eng = rt._RUNTIME._engine; lp = eng.last_preload; lfr = dict(eng.stats.load_failure_reasons); assert lp['loaded'] > 0 and lp['skipped'] == 0 and lp['stubs_from_cache'] == 1 and not lfr, (lp, lfr); f = lambda n: sum(i * 3 + 1 for i in range(n)); exp = sum(i * 3 + 1 for i in range(40)); [f(40) for _ in range(30)]; dl = time.monotonic() + 60.0; exec('while not rt._RUNTIME.is_idle() and time.monotonic() < dl: time.sleep(0.01)'); assert rt._RUNTIME.is_idle() and not eng.errors and f(40) == exp; paal.shutdown(); print('wheel bundle ok:', lp)") ; \
+		fi ; \
 		rm -rf "$$D" ; \
+		trap - EXIT ; \
 	done
 
 
@@ -445,5 +462,5 @@ publish: dist test-install
 
 .PHONY: _post-publish
 _post-publish:
-	${PYTHON} -m paal.tools.bumpversion -w paal/__about__.py
+	${PYTHON} -m paal.tools.bumpversion -w paal/__about__.py pyproject.toml paal_autoload/pyproject.toml
 	${MAKE} gen

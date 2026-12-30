@@ -7,5 +7,6 @@ include paal/viz/viz.mjs
 
 prune paal/tests
 prune paal/**/tests
+prune paal/hir/vault/bundled
 
 global-exclude conftest.py

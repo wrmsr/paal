@@ -38,6 +38,7 @@ ARG TARGETARCH
 ARG PYTHON_VERSION
 ARG PAAL_REVISION=""
 ARG BUNDLE_VAULT=0
+ARG BUNDLE_WORKERS=0
 
 # The one interpreter to wheel for, as its /opt/python/ dirname.
 ARG PY=cp315-cp315t
@@ -136,7 +137,7 @@ RUN set -eux; \
     "${pybin}/python" /check.py "${PYTHON_VERSION}" ${dists}; \
     if [ "${BUNDLE_VAULT}" = "1" ]; then \
         for whl in /out/*-"${PY}"-*.whl; do \
-            "${pybin}/python" -m paal.hir.vault bundle --into-wheel "${whl}"; \
+            "${pybin}/python" -m paal.hir.vault bundle --workers "${BUNDLE_WORKERS}" --into-wheel "${whl}"; \
         done; \
         ls -l /out; \
     fi
@@ -158,6 +159,97 @@ COPY --from=uv /uv /usr/local/bin/uv
 COPY --from=build /check.py /check.py
 COPY --from=build /out /wheels
 
+COPY <<'SMOKEEOF' /smoke_bundle.py
+import sys
+import time
+import paal
+import paal.runtime as rt
+
+
+def _wait_idle(timeout=60.0):
+    dl = time.monotonic() + timeout
+    while not rt._RUNTIME.is_idle() and time.monotonic() < dl:
+        time.sleep(0.01)
+    assert rt._RUNTIME.is_idle(), 'JIT runtime did not become idle'
+
+
+def _run_inproc():
+    def hot(n):
+        acc = 0
+        for i in range(n):
+            acc += (i * 3 + 1) ^ (i >> 1)
+        return acc
+
+    exp = sum((i * 3 + 1) ^ (i >> 1) for i in range(60))
+    paal.install(self_accel=True, threshold=2, vault=paal.VaultConfig(preload_self=True, read_only=True))
+    try:
+        eng = rt._RUNTIME._engine
+        lp = dict(eng.last_preload or {})
+        lfr = dict(eng.stats.load_failure_reasons)
+        print('bundled preload:', lp, 'load_failure_reasons:', lfr)
+        assert lp['loaded'] > 0 and lp['skipped'] == 0 and lp['stubs_from_cache'] == 1 and not lfr, (lp, lfr)
+        for _ in range(4):
+            for _ in range(15):
+                assert hot(60) == exp
+            _wait_idle()
+        assert paal.is_compiled(hot) and not eng.errors, eng.errors
+    finally:
+        paal.shutdown()
+
+
+def _run_thin_worker():
+    def hot_worker(n):
+        acc = 0
+        for i in range(n):
+            acc += (i * 5 + 3) ^ (i >> 2)
+        return acc
+
+    exp = sum((i * 5 + 3) ^ (i >> 2) for i in range(60))
+    paal.install(
+        self_accel=True,
+        threshold=2,
+        vault=paal.VaultConfig(
+            preload_self=True,
+            use_reloc_worker=True,
+            worker_preload_cache=True,
+            read_only=True,
+        ),
+    )
+    try:
+        eng = rt._RUNTIME._engine
+        lp = dict(eng.last_preload or {})
+        lfr = dict(eng.stats.load_failure_reasons)
+        print('bundled thin worker preload:', lp, 'load_failure_reasons:', lfr)
+        assert lp.get('compiler_deferred') == 1, lp
+        assert lp['vault_bootstrapped'] > 0 and lp['stubs_from_cache'] == 1 and not lfr, (lp, lfr)
+        for _ in range(4):
+            for _ in range(15):
+                assert hot_worker(60) == exp
+            _wait_idle()
+        assert paal.is_compiled(hot_worker) and not eng.errors, eng.errors
+        allowed_exact = {'paal.qbe', 'paal.asm', 'paal.asm.amd64', 'paal.asm.arm64'}
+        allowed_prefixes = ('paal.qbe.lite', 'paal.asm.lite', 'paal.asm.amd64.lite', 'paal.asm.arm64.lite')
+        leaked = sorted(
+            m for m in sys.modules
+            if (
+                m == 'paal.qbe' or m.startswith('paal.qbe.') or
+                m == 'paal.asm' or m.startswith('paal.asm.') or
+                m == 'paal.mir.render'
+            ) and m not in allowed_exact and not any(m == p or m.startswith(p + '.') for p in allowed_prefixes)
+        )
+        assert not leaked, f'non-lite backend modules leaked into parent: {leaked}'
+    finally:
+        paal.shutdown()
+
+
+if sys.argv[1] == 'inproc':
+    _run_inproc()
+elif sys.argv[1] == 'worker':
+    _run_thin_worker()
+else:
+    raise SystemExit(f'unknown mode: {sys.argv[1]!r}')
+SMOKEEOF
+
 ENV UV_PYTHON_INSTALL_DIR=/opt/python-ft
 ENV UV_PYTHON_DOWNLOADS_JSON_URL=https://raw.githubusercontent.com/astral-sh/uv/main/crates/uv-python-managed/download-metadata.json
 
@@ -174,7 +266,8 @@ RUN \
     dists="$(for w in /wheels/*-"${PY}"-*.whl; do basename "${w}" | cut -d- -f1; done | sort -u)"; \
     /venv/bin/python /check.py "${PYTHON_VERSION}" ${dists}; \
     if [ "${BUNDLE_VAULT}" = "1" ]; then \
-        /venv/bin/python -c "import paal, paal.runtime as rt; paal.install(self_accel=True, vault=paal.VaultConfig(preload_self=True, read_only=True)); eng = rt._RUNTIME._engine; lp = eng.last_preload; lfr = dict(eng.stats.load_failure_reasons); print('bundled preload:', lp, 'load_failure_reasons:', lfr); assert lp['loaded'] > 0 and lp['skipped'] == 0 and lp['stubs_from_cache'] == 1 and not lfr, (lp, lfr); paal.shutdown()"; \
+        /venv/bin/python /smoke_bundle.py inproc; \
+        /venv/bin/python /smoke_bundle.py worker; \
     fi; \
     \
     echo 'smoke test ok'

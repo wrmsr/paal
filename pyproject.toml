@@ -81,9 +81,6 @@ namespaces = false
 
     'autoload/autoload.start',
 
-    'hir/vault/bundled/**/*.pvpack',
-    'hir/vault/bundled/**/*.json',
-
     '.manifests.json',
 
     'viz/viz.html',
@@ -98,6 +95,9 @@ namespaces = false
 
     '**/conftest.py',
     'conftest.py',
+
+    '**/hir/vault/bundled/**',
+    'hir/vault/bundled/**',
 ]
 
 

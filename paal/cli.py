@@ -183,6 +183,12 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        '--vault-shared-read-only',
+        action='store_true',
+        default=False,
+        help='treat --vault-shared-dir as read-only and write new packs to local __pycache__ (implies --vault)',
+    )
+    parser.add_argument(
         '--vault-bundled',
         dest='vault_bundled',
         action=argparse.BooleanOptionalAction,
@@ -200,6 +206,30 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         action='store_true',
         default=False,
         help='disable automatic background compaction of vault packfiles',
+    )
+    parser.add_argument(
+        '--vault-reloc-worker',
+        dest='vault_reloc_worker',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help='offload relocatable and fallback backend compiles to isolated worker subprocesses (implies --vault)',
+    )
+    parser.add_argument(
+        '--vault-worker-preload',
+        dest='vault_worker_preload',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help='preload cached/bundled compiler backend code inside reloc worker subprocesses (implies --vault)',
+    )
+    parser.add_argument(
+        '--vault-lazy-compiler',
+        dest='vault_lazy_compiler',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            'defer importing/warming compiler packages until first vault cache miss '
+            '(default: enabled with --vault-reloc-worker; implies --vault)'
+        ),
     )
     parser.add_argument(
         '--vault-preload-self',
@@ -279,9 +309,13 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
     vault_implied = bool(
         args.vault_dir is not None or
         args.vault_shared_dir is not None or
+        args.vault_shared_read_only or
         args.vault_bundled is not None or
         args.vault_read_only or
         args.vault_no_compact or
+        args.vault_reloc_worker is not None or
+        args.vault_worker_preload is not None or
+        args.vault_lazy_compiler is not None or
         args.vault_preload_self or
         args.vault_adaptive_self or
         args.vault_preload_modules is not None or
@@ -294,9 +328,13 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
             enabled=vault_enabled,
             cache_dir=args.vault_dir,
             shared_cache_dir=args.vault_shared_dir,
+            shared_cache_read_only=bool(args.vault_shared_read_only),
             use_bundled=True if args.vault_bundled is None else bool(args.vault_bundled),
             read_only=bool(args.vault_read_only),
             auto_compact=not bool(args.vault_no_compact),
+            use_reloc_worker=bool(args.vault_reloc_worker),
+            worker_preload_cache=bool(args.vault_worker_preload),
+            lazy_compiler=args.vault_lazy_compiler,
             preload_self=bool(args.vault_preload_self),
             adaptive_self=bool(args.vault_adaptive_self),
             preload_modules=vault_preload_modules,
