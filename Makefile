@@ -414,6 +414,8 @@ stamp-dist: venv
 		-d dist \
 		"paal.__about__:__revision__=$$REV"
 
+# FIXME: convert to a .py obviously lol
+
 define _TEST_INSTALL_CHECK_IMPORT
 import sys
 import paal
