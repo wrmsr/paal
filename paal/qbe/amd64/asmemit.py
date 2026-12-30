@@ -20,10 +20,10 @@ from ...asm.amd64.assembler import Amd64Assembler
 from ...asm.amd64.encoding import encode_amd64
 from ...asm.amd64.operands import RIP
 from ...asm.amd64.operands import Amd64Memory
+from ...asm.amd64.operands import Amd64Segment
 from ...asm.amd64.registers import Amd64Register
 from ...asm.amd64.registers import Amd64RegisterClass
 from ...asm.amd64.registers import Amd64Registers
-from ...asm.errors import UnsupportedFeatureError
 from ...asm.labels import Label
 from ...asm.relocations import SymbolRef
 from ...asm.relocations import SymbolRefModifier
@@ -53,6 +53,7 @@ from ..types import RMEM
 from ..types import RSLOT
 from ..types import RTMP
 from ..types import SEXT
+from ..types import SEXTTHR
 from ..types import SGLO
 from ..types import STHR
 from ..types import TMP
@@ -267,7 +268,12 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         # emit.py's _emitcon, as an operand value
         if con.type == CADDR:
             if con.sym.type == STHR:
-                raise UnsupportedFeatureError('thread-local storage is not supported')
+                check(not self._ctx.T.apple)
+                return SymbolRef(
+                    symbol_name(self._ctx, str_(self._ctx, con.sym.id)),
+                    con.bits,
+                    SymbolRefModifier.TPOFF,
+                )
             check((con.sym.type & ~SEXT) == SGLO)
             return SymbolRef(symbol_name(self._ctx, str_(self._ctx, con.sym.id)), con.bits)
 
@@ -291,10 +297,11 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         # emit.py's _emit_mem (mutations of the Mem included), as the operand its text reads as
         m = self._slotless(e.fn.mem[ref_val(ref)], e)
         disp: int | SymbolRef = 0 if m.offset.type == CUNDEF else self._con(m.offset)
+        seg = Amd64Segment.FS if (m.offset.type == CADDR and m.offset.sym.type == STHR) else None
         if not req(m.base, R):
             base: Amd64Register | None = _reg(ref_val(m.base), _SLONG)
 
-        elif m.offset.type == CADDR:
+        elif m.offset.type == CADDR and seg is None:
             base = RIP
 
         else:
@@ -303,8 +310,8 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         if base is RIP:
             return Amd64Memory(RIP, None, 1, disp)
         if not req(m.index, R):
-            return Amd64Memory(base, _reg(ref_val(m.index), _SLONG), m.scale, disp)
-        return Amd64Memory(base, None, 1, disp)
+            return Amd64Memory(base, _reg(ref_val(m.index), _SLONG), m.scale, disp, seg)
+        return Amd64Memory(base, None, 1, disp, seg)
 
     def _operand(self, sp: _Spec, i: Ins, e: _E) -> ta.Any:  # noqa: C901
         kind = sp.kind
@@ -336,6 +343,8 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 off = e.fn.con[ref_val(ref)]
                 v = self._con(off)
                 if off.type == CADDR:
+                    if off.sym.type == STHR:
+                        return Amd64Memory(None, None, 1, v, Amd64Segment.FS)
                     return Amd64Memory(RIP, None, 1, v)
                 return Amd64Memory(None, None, 1, v)
 
@@ -359,7 +368,9 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         if kind == 'lit':
             return sp.lit
-        raise UnsupportedFeatureError('thread-local storage is not supported')
+        if kind == 'tls':
+            return Amd64Memory(None, None, 1, 0, Amd64Segment.FS)
+        return die(f'unhandled operand spec kind {kind!r}')
 
     def _emitf(self, s: str, i: Ins, e: _E) -> None:
         if s[0] == '+' and req(i.arg1, i.to):
@@ -405,16 +416,34 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
     def _emit_symbol_addr(self, i: Ins, e: _E) -> None:
         con = e.fn.con[ref_val(i.arg0)]
         check(is_reg(i.to) and con.type == CADDR)
-        if con.sym.type & STHR:
-            raise UnsupportedFeatureError('thread-local storage is not supported')
+        sym = symbol_name(self._ctx, str_(self._ctx, con.sym.id))
+        reg_to = _reg(ref_val(i.to), _SLONG)
+        if self._ctx.T.apple and (con.sym.type & STHR):
+            tlvp = SymbolRef(sym, 0, SymbolRefModifier.TLVP)
+            self._emit('movq', Amd64Memory(RIP, None, 1, tlvp), reg_to)
+            return
+
         if self._ctx.T.windows and con.sym.type != SGLO:
             die('extern/thread unsupported on amd64_win')
+
+        if con.sym.type == STHR:
+            self._emit('movq', Amd64Memory(None, None, 1, 0, Amd64Segment.FS), reg_to)
+            tpoff = SymbolRef(sym, con.bits, SymbolRefModifier.TPOFF)
+            self._emit('leaq', Amd64Memory(reg_to, None, 1, tpoff), reg_to)
+            return
+
+        if con.sym.type == SEXTTHR:
+            check(not con.bits)
+            self._emit('movq', Amd64Memory(None, None, 1, 0, Amd64Segment.FS), reg_to)
+            got_tp = SymbolRef(sym, 0, SymbolRefModifier.GOTTPOFF)
+            self._emit('addq', Amd64Memory(RIP, None, 1, got_tp), reg_to)
+            return
 
         if con.sym.type == SEXT:
             # load address from the GOT
             check(not con.bits)
-            got = SymbolRef(symbol_name(self._ctx, str_(self._ctx, con.sym.id)), 0, SymbolRefModifier.GOTPCREL)
-            self._emit('movq', Amd64Memory(RIP, None, 1, got), _reg(ref_val(i.to), _SLONG))
+            got = SymbolRef(sym, 0, SymbolRefModifier.GOTPCREL)
+            self._emit('movq', Amd64Memory(RIP, None, 1, got), reg_to)
             return
 
         self._emit_table(i, e)
@@ -428,7 +457,8 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             self._emit('callq', Amd64Memory(None, None, 1, v))
 
     def _emit_dbgloc(self, i: Ins, e: _E) -> None:
-        return  # (debug info: no code)
+        self._rec = None
+        self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
 
     def _emit_retaddr(self, i: Ins, e: _E) -> None:
         check(e.fp == RBP and is_reg(i.to))
@@ -638,6 +668,11 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             run_data: bytearray | None = None
             for i in b.ins:
                 op_i = i.op
+                if op_i == O.dbgloc:
+                    self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
+                    run_data = None
+                    continue
+
                 if op_i == O.coldmap:
                     sidx = rsval(i.arg0)
                     site = fn.cold_sites[sidx]

@@ -1,0 +1,121 @@
+"""Unit tests for the in-house pure-Python C11+GNU `NativePreprocessor`."""
+import pytest
+
+from ..configs import PreprocessConfig
+from ..errors import PreprocessError
+from ..preprocess import NativePreprocessor
+from ..targets import target_linux_amd64
+from ..vfs import DictFs
+
+
+def _pp(src: str, *, files: dict[str, bytes] | None = None, include_dirs: tuple[str, ...] = ('/inc',)) -> str:
+    vfs = DictFs(files or {})
+    cfg = PreprocessConfig(include_dirs=include_dirs, include_builtin_headers=False)
+    res = NativePreprocessor().preprocess(src, filename='/src/main.c', target=target_linux_amd64(), config=cfg, vfs=vfs)
+    return res.source
+
+
+def test_native_pp_blue_painting_paste_stringify_and_gnu_varargs():
+    src = """
+    #define SELF SELF + 1
+    #define A B
+    #define B A
+    #define STR(x) #x
+    #define CAT2(a, b) a ## b
+    #define CAT(a, b) CAT2(a, b)
+    #define LOG(fmt, ...) printf(fmt, ## __VA_ARGS__)
+    #define NAMED(fmt, args...) fprintf(stderr, fmt, ## args)
+
+    int v1 = SELF;
+    int v2 = A;
+    const char *s = STR(hello   world);
+    int CAT(foo_, 42) = 99;
+    void f(void) {
+        LOG("hi");
+        LOG("x=%d", 10);
+        NAMED("empty");
+        NAMED("k=%d,%d", 1, 2);
+    }
+    """
+    out = _pp(src)
+    assert 'int v1 = SELF + 1;' in out
+    assert 'int v2 = A;' in out
+    assert 'const char *s = "hello world";' in out
+    assert 'int foo_42 = 99;' in out
+    assert 'printf("hi");' in out
+    assert 'printf("x=%d", 10);' in out
+    assert 'fprintf(stderr, "empty");' in out
+    assert 'fprintf(stderr, "k=%d,%d", 1, 2);' in out
+
+
+def test_native_pp_if_expressions_and_builtins():
+    src = """
+    #define TEN 10
+    #if (-1 < 0U)
+    int bad_signed_cmp = 1;
+    #else
+    int good_unsigned_cmp = 1;
+    #endif
+
+    #if defined(TEN) && (TEN * 2 + 5 == 25) && ('A' == 65) && (0x10 == 16)
+    int expr_ok = 1;
+    #endif
+
+    #if __has_builtin(__builtin_clz) && __has_attribute(weak) && !__has_builtin(__no_such_builtin_xyz)
+    int has_ok = 1;
+    #endif
+
+    #if __has_include(<found.h>) && !__has_include(<missing.h>)
+    int has_inc_ok = 1;
+    #endif
+
+    int c0 = __COUNTER__;
+    int c1 = __COUNTER__;
+    """
+    out = _pp(src, files={'/inc/found.h': b'int ok;\n'})
+    assert 'bad_signed_cmp' not in out
+    assert 'good_unsigned_cmp = 1;' in out
+    assert 'expr_ok = 1;' in out
+    assert 'has_ok = 1;' in out
+    assert 'has_inc_ok = 1;' in out
+    assert 'int c0 = 0;' in out
+    assert 'int c1 = 1;' in out
+
+
+def test_native_pp_include_next_pragma_once_and_guards():
+    files = {
+        '/inc1/hdr.h': b'#include_next <hdr.h>\nint from_inc1 = 1;\n',
+        '/inc2/hdr.h': b'int from_inc2 = 2;\n',
+        '/inc1/once.h': b'#pragma once\nint only_once = 1;\n',
+        '/inc1/guarded.h': b'#ifndef G_H\n#define G_H\nint guarded_x = 1;\n#endif\n',
+    }
+    src = """
+    #define HDR_NAME "once.h"
+    #include <hdr.h>
+    #include HDR_NAME
+    #include "once.h"
+    #include <guarded.h>
+    #include <guarded.h>
+    """
+    out = _pp(src, files=files, include_dirs=('/inc1', '/inc2'))
+    assert out.count('from_inc2') == 1
+    assert out.count('from_inc1') == 1
+    assert out.index('from_inc2') < out.index('from_inc1')
+    assert out.count('only_once') == 1
+    assert out.count('guarded_x') == 1
+
+
+def test_native_pp_error_directive_and_nested_macros():
+    with pytest.raises(PreprocessError, match='boom'):
+        _pp('#error boom\n')
+
+    src = """
+    #define ADD(a, b) ((a) + (b))
+    #define MUL2(x) ADD(x, x)
+    int r = MUL2(21);
+    """
+    vfs = DictFs({})
+    cfg = PreprocessConfig(include_builtin_headers=False)
+    t = target_linux_amd64()
+    n_out = NativePreprocessor().preprocess(src, filename='t.c', target=t, config=cfg, vfs=vfs).source
+    assert '((21) + (21))' in n_out

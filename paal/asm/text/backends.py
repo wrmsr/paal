@@ -27,6 +27,7 @@ from .amd64ops import Indirect
 from .amd64ops import parse_amd64_operands
 from .arm64ops import as_barrier
 from .arm64ops import as_condition
+from .arm64ops import as_sysreg
 from .arm64ops import parse_arm64_operands
 
 
@@ -348,6 +349,9 @@ class Arm64TextBackend(TextBackend):
                 elif mnemonic == 'dmb':
                     if (barrier := as_barrier(last.name)) is not None:
                         operands = [barrier]
+                elif mnemonic == 'mrs':
+                    if (sysreg := as_sysreg(last.name)) is not None:
+                        operands = [*operands[:-1], sysreg]
                 elif mnemonic == 'adrp' and len(operands) == 2 and last.modifier is SymbolRefModifier.PLAIN:
                     operands = [operands[0], SymbolRef(last.name, last.addend, SymbolRefModifier.PAGE)]
                 elif last.modifier is SymbolRefModifier.PLAIN and mnemonic in _ARM64_LABEL_BRANCHES:

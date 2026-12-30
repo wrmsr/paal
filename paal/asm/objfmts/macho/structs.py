@@ -14,6 +14,10 @@ _SECTION = struct.Struct('<16s16sQQIIIIIIII')
 _SYMTAB = struct.Struct('<IIIIII')
 _DYSYMTAB = struct.Struct('<II' + 'II' * 9)
 _BUILD_VERSION = struct.Struct('<IIIIII')
+_ENTRY_POINT = struct.Struct('<IIQQ')
+_DYLINKER_HDR = struct.Struct('<III')
+_DYLIB_HDR = struct.Struct('<IIIIII')
+_LINKEDIT_DATA = struct.Struct('<IIII')
 _NLIST = struct.Struct('<IBBHQ')
 _RELOC = struct.Struct('<iI')
 
@@ -22,6 +26,10 @@ SEGMENT_SIZE = _SEGMENT.size
 SECTION_SIZE = _SECTION.size
 NLIST_SIZE = _NLIST.size
 RELOC_SIZE = _RELOC.size
+
+
+def _align8(n: int) -> int:
+    return (n + 7) & ~7
 
 
 def _fixed16(s: str) -> bytes:
@@ -148,6 +156,7 @@ class SegmentCommand64:
     maxprot: int = 7
     initprot: int = 7
     flags: int = 0
+    segname: str = ''
 
     @property
     def cmdsize(self) -> int:
@@ -157,7 +166,7 @@ class SegmentCommand64:
         return _SEGMENT.pack(
             consts.LC_SEGMENT_64,
             self.cmdsize,
-            _fixed16(''),
+            _fixed16(self.segname),
             self.vmaddr,
             self.vmsize,
             self.fileoff,
@@ -167,6 +176,78 @@ class SegmentCommand64:
             self.nsects,
             self.flags,
         )
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
+class EntryPointCommand:
+    entryoff: int
+    stacksize: int = 0
+
+    @property
+    def cmdsize(self) -> int:
+        return _ENTRY_POINT.size
+
+    def pack(self) -> bytes:
+        return _ENTRY_POINT.pack(consts.LC_MAIN, _ENTRY_POINT.size, self.entryoff, self.stacksize)
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
+class DylinkerCommand:
+    name: str
+
+    @property
+    def cmdsize(self) -> int:
+        return _align8(_DYLINKER_HDR.size + len(self.name.encode('utf-8')) + 1)
+
+    def pack(self) -> bytes:
+        raw = self.name.encode('utf-8') + b'\x00'
+        sz = _align8(_DYLINKER_HDR.size + len(raw))
+        hdr = _DYLINKER_HDR.pack(consts.LC_LOAD_DYLINKER, sz, _DYLINKER_HDR.size)
+        return hdr + raw + bytes(sz - _DYLINKER_HDR.size - len(raw))
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
+class DylibCommand:
+    name: str
+    cmd: int = consts.LC_LOAD_DYLIB
+    timestamp: int = 2
+    current_version: int = 0x10000
+    compatibility_version: int = 0x10000
+
+    @property
+    def cmdsize(self) -> int:
+        return _align8(_DYLIB_HDR.size + len(self.name.encode('utf-8')) + 1)
+
+    def pack(self) -> bytes:
+        raw = self.name.encode('utf-8') + b'\x00'
+        sz = _align8(_DYLIB_HDR.size + len(raw))
+        hdr = _DYLIB_HDR.pack(
+            self.cmd,
+            sz,
+            _DYLIB_HDR.size,
+            self.timestamp,
+            self.current_version,
+            self.compatibility_version,
+        )
+        return hdr + raw + bytes(sz - _DYLIB_HDR.size - len(raw))
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
+class LinkeditDataCommand:
+    cmd: int
+    dataoff: int
+    datasize: int
+
+    @property
+    def cmdsize(self) -> int:
+        return _LINKEDIT_DATA.size
+
+    def pack(self) -> bytes:
+        return _LINKEDIT_DATA.pack(self.cmd, _LINKEDIT_DATA.size, self.dataoff, self.datasize)
 
 
 @dc.dataclass(frozen=True, slots=True)

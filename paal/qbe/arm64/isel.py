@@ -26,6 +26,8 @@ from ..ops import OFLAG
 from ..ops import OXSEL
 from ..ops import J
 from ..ops import O
+from ..ops import is_atomic_op
+from ..ops import is_atomic_store
 from ..ops import is_load
 from ..ops import is_store
 from ..ops import optab
@@ -155,16 +157,25 @@ _SCMP = 2
 _SALLOC = 3
 _SCALL = 4
 _SCASB = 5
+_SCMPXCHG = 6
 
 _SELKIND: ta.Sequence[int] = tuple(
     _SALLOC if OALLOC <= op <= OALLOC1 else
     _SCMP if ISCMP[op][0] else
     _SCALL if op == O.call else
     _SCASB if op == O.casb else
+    _SCMPXCHG if O.cmpxchgb <= op <= O.cmpxchgl else
     _SNOP if op == O.nop else
     _SEMIT
     for op in range(NOP)
 )
+
+_ARM64_CMPXCHG_MAP: ta.Mapping[int, tuple[int, int, int, int]] = frozendict({
+    O.cmpxchgb: (O.xcmpxchgb, O.loadub, KW, 1),
+    O.cmpxchgh: (O.xcmpxchgh, O.loaduh, KW, 2),
+    O.cmpxchgw: (O.xcmpxchgw, O.loaduw, KW, 4),
+    O.cmpxchgl: (O.xcmpxchgl, O.load, KL, 8),
+})
 
 # The jump an integer's (in)equality with zero is, by the compare's class and its condition: jnz and its kin (ops.J).
 _JZERO: ta.Mapping[int, ta.Mapping[int, int]] = frozendict({
@@ -451,6 +462,36 @@ class _Arm64Isel:
 
             return
 
+        if kind == _SCMPXCHG:
+            xop, load_op, ck, stride = _ARM64_CMPXCHG_MAP[i.op]
+            addr = i.arg0
+            r_pair = i.arg1
+            if ref_type(addr) != RTMP or fn.tmp[ref_val(addr)].slot != -1:
+                r_addr = new_tmp(ctx, 'cas', KL, fn)
+            else:
+                r_addr = addr
+            if ref_type(r_pair) != RTMP or fn.tmp[ref_val(r_pair)].slot != -1:
+                r_p0 = new_tmp(ctx, 'casp', KL, fn)
+            else:
+                r_p0 = r_pair
+            r_p1 = new_tmp(ctx, 'casp', KL, fn)
+            r_des = new_tmp(ctx, 'cas', ck, fn)
+
+            emit(ctx, O.copy, ck, i.to, TMP(R0), R)
+            emit(ctx, xop, ck, R, r_addr, r_des)
+            emit(ctx, load_op, ck, TMP(R0), r_p0, R)
+            emit(ctx, load_op, ck, r_des, r_p1, R)
+            emit(ctx, O.add, KL, r_p1, r_p0, get_con(stride, fn))
+            if r_p0 != r_pair:
+                emit(ctx, O.copy, KL, r_p0, r_pair, R)
+                i_cp = ctx.insb[ctx.curi]
+                i_cp.arg0 = self._fixarg(r_pair, KL, False, fn)
+            if r_addr != addr:
+                emit(ctx, O.copy, KL, r_addr, addr, R)
+                i_ca = ctx.insb[ctx.curi]
+                i_ca.arg0 = self._fixarg(addr, KL, False, fn)
+            return
+
         if kind == _SNOP:
             return
         curi = ctx.curi - 1
@@ -472,7 +513,8 @@ class _Arm64Isel:
             i.arg0 = SLOT(tmp[rv].slot)
 
         elif (
-                i.op in (O.storeb, O.storeh, O.storew, O.storel, O.stlrl, O.stlrb)
+                (is_store(i.op) or is_atomic_store(i.op))
+                and i.op not in (O.stores, O.stored)
                 and rt == RCON
                 and fn.con[rv].type == CBITS
                 and fn.con[rv].bits == 0
@@ -509,7 +551,7 @@ class _Arm64Isel:
                 found = True
                 break
 
-            if ins_j.op in (O.call, O.coldmap, O.casb, O.xcasb):
+            if ins_j.op in (O.call, O.coldmap) or is_atomic_op(ins_j.op):
                 return False
 
         if not found:
@@ -675,7 +717,7 @@ class _Arm64Isel:
                 found = True
                 break
 
-            if ins_j.op in (O.call, O.coldmap, O.casb, O.xcasb):
+            if ins_j.op in (O.call, O.coldmap) or is_atomic_op(ins_j.op):
                 return None
 
         if not found:
@@ -739,7 +781,7 @@ class _Arm64Isel:
                         ir_idx = j
                         break
 
-                    if ins_j.op in (O.call, O.coldmap, O.casb, O.xcasb):
+                    if ins_j.op in (O.call, O.coldmap) or is_atomic_op(ins_j.op):
                         break
 
         cc = CINE

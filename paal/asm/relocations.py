@@ -30,13 +30,22 @@ class SymbolRefModifier(Enum):
     a concrete RelocationKind, and reject anything else.
     """
 
-    PLAIN = enum.auto()        # direct reference (calls, jumps, data)
-    PAGE = enum.auto()         # arm64 adrp page-high bits
-    PAGEOFF = enum.auto()      # arm64 :lo12: / @pageoff low 12 bits
-    GOT_PAGE = enum.auto()     # arm64 GOT entry page
-    GOT_PAGEOFF = enum.auto()  # arm64 GOT entry page offset
-    GOTPCREL = enum.auto()     # amd64 pc-relative GOT entry load
-    PLT = enum.auto()          # amd64 @plt call
+    PLAIN = enum.auto()          # direct reference (calls, jumps, data)
+    PAGE = enum.auto()           # arm64 adrp page-high bits
+    PAGEOFF = enum.auto()        # arm64 :lo12: / @pageoff low 12 bits
+    GOT_PAGE = enum.auto()       # arm64 GOT entry page
+    GOT_PAGEOFF = enum.auto()    # arm64 GOT entry page offset
+    GOTPCREL = enum.auto()       # amd64 pc-relative GOT entry load
+    PLT = enum.auto()            # amd64 @plt call
+    TPOFF = enum.auto()          # amd64 ELF @tpoff thread-pointer offset
+    GOTTPOFF = enum.auto()       # amd64 ELF @gottpoff initial-exec TLS GOT offset
+    TLVP = enum.auto()           # amd64 Mach-O @tlvp thread-local variable pointer
+    TPREL_HI12 = enum.auto()     # arm64 ELF #:tprel_hi12:sym, lsl #12
+    TPREL_LO12_NC = enum.auto()  # arm64 ELF #:tprel_lo12_nc:sym
+    GOTTPREL_PAGE = enum.auto()  # arm64 ELF :gottprel:sym
+    GOTTPREL_LO12 = enum.auto()  # arm64 ELF #:gottprel_lo12:sym
+    TLVP_PAGE = enum.auto()      # arm64 Mach-O @tlvppage
+    TLVP_PAGEOFF = enum.auto()   # arm64 Mach-O @tlvppageoff
 
 
 @dc.dataclass(frozen=True, slots=True)

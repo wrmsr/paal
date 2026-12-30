@@ -36,6 +36,7 @@ from .operands import Arm64MemReg
 from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
 from .operands import Arm64ShiftKind
+from .operands import Arm64SysReg
 from .registers import Arm64Register
 from .registers import Arm64RegisterKind
 from .registers import find_register
@@ -322,7 +323,11 @@ class AddSubImmField(Arm64OperandField):
 
     def matches(self, v: ta.Any) -> bool:
         if isinstance(v, SymbolRef):
-            return v.modifier is SymbolRefModifier.PAGEOFF
+            return v.modifier in (
+                SymbolRefModifier.PAGEOFF,
+                SymbolRefModifier.TPREL_HI12,
+                SymbolRefModifier.TPREL_LO12_NC,
+            )
         if isinstance(v, Arm64ShiftedImmediate):
             return v.value <= 0xfff and v.shift in (0, 12)
         if isinstance(v, int) and not isinstance(v, bool):
@@ -331,6 +336,10 @@ class AddSubImmField(Arm64OperandField):
 
     def encode(self, v: ta.Any) -> EncodedOperand:
         if isinstance(v, SymbolRef):
+            if v.modifier is SymbolRefModifier.TPREL_HI12:
+                return 1 << 22, _reloc(Arm64RelocationKind.TLSLE_ADD_TPREL_HI12, v)
+            if v.modifier is SymbolRefModifier.TPREL_LO12_NC:
+                return 0, _reloc(Arm64RelocationKind.TLSLE_ADD_TPREL_LO12_NC, v)
             return 0, _reloc(Arm64RelocationKind.ADD_LO12, v)
         if isinstance(v, Arm64ShiftedImmediate):
             return (v.value << 10) | ((1 << 22) if v.shift == 12 else 0), None
@@ -442,7 +451,12 @@ class AdrpField(Arm64OperandField):
 
     def matches(self, v: ta.Any) -> bool:
         if isinstance(v, SymbolRef):
-            return v.modifier in (SymbolRefModifier.PAGE, SymbolRefModifier.GOT_PAGE)
+            return v.modifier in (
+                SymbolRefModifier.PAGE,
+                SymbolRefModifier.GOT_PAGE,
+                SymbolRefModifier.GOTTPREL_PAGE,
+                SymbolRefModifier.TLVP_PAGE,
+            )
         if isinstance(v, int) and not isinstance(v, bool):
             return v % 4096 == 0 and fits_sint(v >> 12, 21)
         return False
@@ -453,6 +467,14 @@ class AdrpField(Arm64OperandField):
                 if v.addend:
                     raise UnsupportedFeatureError('GOT page references cannot carry addends')
                 return 0, _reloc(Arm64RelocationKind.GOT_PAGE21, v)
+            if v.modifier is SymbolRefModifier.GOTTPREL_PAGE:
+                if v.addend:
+                    raise UnsupportedFeatureError('GOTTPREL page references cannot carry addends')
+                return 0, _reloc(Arm64RelocationKind.TLSIE_ADR_GOTTPREL_PAGE21, v)
+            if v.modifier is SymbolRefModifier.TLVP_PAGE:
+                if v.addend:
+                    raise UnsupportedFeatureError('TLVP page references cannot carry addends')
+                return 0, _reloc(Arm64RelocationKind.TLVP_LOAD_PAGE21, v)
             return 0, _reloc(Arm64RelocationKind.ADR_PAGE21, v)
         imm = to_unsigned(check.isinstance(v, int) >> 12, 21)
         return ((imm & 0b11) << 29) | ((imm >> 2) << 5), None
@@ -484,7 +506,14 @@ class MemUImm12Field(Arm64OperandField):
         if isinstance(v.offset, SymbolRef):
             if v.offset.modifier is SymbolRefModifier.PAGEOFF:
                 return True
-            return v.offset.modifier is SymbolRefModifier.GOT_PAGEOFF and self.scale == 8
+            return (
+                v.offset.modifier in (
+                    SymbolRefModifier.GOT_PAGEOFF,
+                    SymbolRefModifier.GOTTPREL_LO12,
+                    SymbolRefModifier.TLVP_PAGEOFF,
+                )
+                and self.scale == 8
+            )
         return v.offset % self.scale == 0 and 0 <= v.offset // self.scale <= 0xfff
 
     def encode(self, v: ta.Any) -> EncodedOperand:
@@ -495,6 +524,14 @@ class MemUImm12Field(Arm64OperandField):
                 if m.offset.addend:
                     raise UnsupportedFeatureError('GOT page-offset references cannot carry addends')
                 return base, _reloc(Arm64RelocationKind.GOT_LO12, m.offset)
+            if m.offset.modifier is SymbolRefModifier.GOTTPREL_LO12:
+                if m.offset.addend:
+                    raise UnsupportedFeatureError('GOTTPREL page-offset references cannot carry addends')
+                return base, _reloc(Arm64RelocationKind.TLSIE_LD64_GOTTPREL_LO12_NC, m.offset)
+            if m.offset.modifier is SymbolRefModifier.TLVP_PAGEOFF:
+                if m.offset.addend:
+                    raise UnsupportedFeatureError('TLVP page-offset references cannot carry addends')
+                return base, _reloc(Arm64RelocationKind.TLVP_LOAD_PAGEOFF12, m.offset)
             return base, _reloc(_LDST_LO12_BY_SCALE[self.scale], m.offset)
         return base | ((m.offset // self.scale) << 10), None
 
@@ -699,3 +736,26 @@ class BtiField(Arm64OperandField):
 
     def decode(self, word: int) -> ta.Any:
         return Arm64BtiKind((word >> 6) & 0b11)
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class SysRegField(Arm64OperandField):
+    """System register field in `mrs` (bits 19:5)."""
+
+    @property
+    def bit_mask(self) -> int:
+        return 0x7fff << 5
+
+    def matches(self, v: ta.Any) -> bool:
+        return isinstance(v, Arm64SysReg)
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        return check.isinstance(v, Arm64SysReg).value << 5, None
+
+    def decode(self, word: int) -> ta.Any:
+        v = (word >> 5) & 0x7fff
+        try:
+            return Arm64SysReg(v)
+        except ValueError:
+            raise DecodingError(f'unsupported system register: {v:#x}') from None

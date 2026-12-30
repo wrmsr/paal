@@ -1,0 +1,147 @@
+"""Mutable SSA/CFG builder for constructing a single `IrFunction` during AST lowering."""
+import typing as ta
+
+from ..ir import IR_PTR
+from ..ir import IR_VOID
+from ..ir import Alloca
+from ..ir import IrBlock
+from ..ir import IrFunction
+from ..ir import IrInst
+from ..ir import IrParam
+from ..ir import IrTerm
+from ..ir import IrType
+from ..ir import Linkage
+from ..ir import Reg
+from ..ir import Return
+from ..ir import Unreachable
+
+
+##
+
+
+class _BlockBuilder:
+    def __init__(self, label: str) -> None:
+        super().__init__()
+
+        self.label = label
+        self.insts: list[IrInst] = []
+        self.term: IrTerm | None = None
+
+
+class FunctionIrBuilder:
+    """Builds basic blocks and hoists all `Alloca`s into the entry block so QBE promotes locals to SSA."""
+
+    def __init__(
+            self,
+            *,
+            name: str,
+            ret_ty: IrType,
+            params: ta.Sequence[IrParam],
+            linkage: Linkage = Linkage.EXTERNAL,
+            vararg: bool = False,
+            is_inline: bool = False,
+            is_constructor: bool = False,
+            is_destructor: bool = False,
+            section: str | None = None,
+    ) -> None:
+        super().__init__()
+
+        self._name = name
+        self._ret_ty = ret_ty
+        self._params = tuple(params)
+        self._linkage = linkage
+        self._vararg = vararg
+        self._is_inline = is_inline
+        self._is_constructor = is_constructor
+        self._is_destructor = is_destructor
+        self._section = section
+
+        self._reg_counter = 0
+        self._lbl_counter = 0
+        self._entry_allocas: list[Alloca] = []
+        self._blocks: list[_BlockBuilder] = []
+        self._by_label: dict[str, _BlockBuilder] = {}
+
+        self._entry = self.new_block('entry')
+        self._cur: _BlockBuilder = self._entry
+
+    @property
+    def current_label(self) -> str:
+        return self._cur.label
+
+    @property
+    def is_terminated(self) -> bool:
+        return self._cur.term is not None
+
+    def fresh_reg(self, ty: IrType, prefix: str = 't') -> Reg:
+        idx = self._reg_counter
+        self._reg_counter += 1
+        return Reg(f'{prefix}{idx}', ty)
+
+    def fresh_label(self, prefix: str = 'L') -> str:
+        idx = self._lbl_counter
+        self._lbl_counter += 1
+        return f'{prefix}{idx}'
+
+    def new_block(self, label: str | None = None) -> _BlockBuilder:
+        lbl = label if label is not None else self.fresh_label()
+        bb = _BlockBuilder(lbl)
+        self._blocks.append(bb)
+        self._by_label[lbl] = bb
+        return bb
+
+    def get_or_create_block(self, label: str) -> _BlockBuilder:
+        bb = self._by_label.get(label)
+        if bb is not None:
+            return bb
+        return self.new_block(label)
+
+    def switch_to(self, label: str) -> None:
+        self._cur = self.get_or_create_block(label)
+
+    def alloca(self, size: int, align: int, prefix: str = 'a') -> Reg:
+        reg = self.fresh_reg(IR_PTR, prefix=prefix)
+        self._entry_allocas.append(Alloca(reg, max(1, size), max(1, align)))
+        return reg
+
+    def emit(self, inst: IrInst) -> None:
+        if self._cur.term is None:
+            self._cur.insts.append(inst)
+
+    def terminate(self, term: IrTerm) -> None:
+        if self._cur.term is None:
+            self._cur.term = term
+
+    def finish(self, *, implicit_zero_return: bool = False) -> IrFunction:
+        # Prepend all hoisted entry-block allocas to the entry block.
+        self._entry.insts = [*self._entry_allocas, *self._entry.insts]
+
+        out_blocks: list[IrBlock] = []
+        for bb in self._blocks:
+            term = bb.term
+            if term is None:
+                if self._ret_ty == IR_VOID:
+                    term = Return(None)
+                elif implicit_zero_return:
+                    from ..ir import IntConst  # noqa: PLC0415
+                    from ..ir import ScalarType  # noqa: PLC0415
+                    if isinstance(self._ret_ty, ScalarType) and self._ret_ty.is_int:
+                        term = Return(IntConst(0, self._ret_ty))
+                    else:
+                        term = Unreachable()
+                else:
+                    term = Unreachable()
+            out_blocks.append(IrBlock(bb.label, tuple(bb.insts), term))
+
+        return IrFunction(
+            name=self._name,
+            ret_ty=self._ret_ty,
+            params=self._params,
+            blocks=tuple(out_blocks),
+            linkage=self._linkage,
+            vararg=self._vararg,
+            is_inline=self._is_inline,
+            is_constructor=self._is_constructor,
+            is_destructor=self._is_destructor,
+            section=self._section,
+        )

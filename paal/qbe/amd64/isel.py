@@ -21,6 +21,9 @@ from ..ops import NOP
 from ..ops import OXSEL
 from ..ops import J
 from ..ops import O
+from ..ops import is_atomic_load
+from ..ops import is_atomic_op
+from ..ops import is_atomic_store
 from ..ops import is_ext
 from ..ops import is_load
 from ..ops import is_store
@@ -237,6 +240,8 @@ _SULTOF = 9
 _SFTOU = 10
 _SALLOC = 11
 _SCASB = 12
+_SATOMIC_RMW = 13
+_SCMPXCHG = 14
 
 
 def _selkind(op: int) -> int:
@@ -252,11 +257,15 @@ def _selkind(op: int) -> int:
         return _SFTOU
     if op == O.casb:
         return _SCASB
+    if O.xchgb <= op <= O.xaddl:
+        return _SATOMIC_RMW
+    if O.cmpxchgb <= op <= O.cmpxchgl:
+        return _SCMPXCHG
     if op == O.nop:
         return _SNOP
-    if is_store(op) or op in (O.stlrl, O.stlrb):
+    if is_store(op) or is_atomic_store(op):
         return _SSTORE
-    if is_load(op) or op == O.ldarl:
+    if is_load(op) or is_atomic_load(op):
         return _SLOAD
 
     if op in (
@@ -279,6 +288,7 @@ def _selkind(op: int) -> int:
             O.exts,
             O.sqrtd,
             O.retaddr,
+            O.fence,
             O.truncd,
             O.cast,
     ) or is_xsel(op) or is_ext(op):
@@ -310,14 +320,9 @@ _ZFLAG: ta.Sequence[bool] = tuple(bool(o.zflag) for o in amd64_op())
 _LFLAG: ta.Sequence[bool] = tuple(bool(o.lflag) for o in amd64_op())
 _SHIFTS: ta.AbstractSet[int] = frozenset((O.shl, O.shr, O.sar))
 _MEM_CLOBBER: ta.Sequence[bool] = tuple(
-    is_store(op) or op in (
+    is_store(op) or is_atomic_op(op) or op in (
         O.call,
         O.coldmap,
-        O.casb,
-        O.xcasb,
-        O.ldarl,
-        O.stlrl,
-        O.stlrb,
         O.salloc,
         O.blit0,
         O.blit1,
@@ -707,7 +712,7 @@ class _Amd64Isel:
         tmp = fn.tmp
         if (
                 ref_type(to) == RTMP and ref_val(to) >= TMP0
-                and tmp[ref_val(to)].nuse == 0 and i.op not in (O.casb, O.ldarl)
+                and tmp[ref_val(to)].nuse == 0 and not is_atomic_op(i.op)
         ):
             # an unused result, and no register among the operands
             a0, a1 = i.arg0, i.arg1
@@ -807,6 +812,10 @@ class _Amd64Isel:
                 return
         elif kind == _SCASB:
             self._sel_casb(i, tn, fn)
+        elif kind == _SATOMIC_RMW:
+            self._sel_atomic_rmw(i, tn, fn)
+        elif kind == _SCMPXCHG:
+            self._sel_cmpxchg(i, tn, fn)
         elif kind == _SSHIFT:
             if not self._sel_shift(i, fn):
                 return
@@ -889,6 +898,56 @@ class _Amd64Isel:
         self._fixarg_at(ctx.insb[ctx.curi], 0, KL, fn)
         emit(ctx, O.copy, KW, TMP(RAX), get_con(exp, fn), R)
         emit(ctx, O.copy, KW, r_des, get_con(des, fn), R)
+
+    _ATOMIC_RMW_MAP: ta.ClassVar[ta.Mapping[int, tuple[int, int]]] = frozendict({
+        O.xchgb: (O.xxchgb, KW),
+        O.xchgh: (O.xxchgh, KW),
+        O.xchgw: (O.xxchgw, KW),
+        O.xchgl: (O.xxchgl, KL),
+        O.xaddb: (O.xxaddb, KW),
+        O.xaddh: (O.xxaddh, KW),
+        O.xaddw: (O.xxaddw, KW),
+        O.xaddl: (O.xxaddl, KL),
+    })
+
+    _CMPXCHG_MAP: ta.ClassVar[ta.Mapping[int, tuple[int, int, int, int]]] = frozendict({
+        O.cmpxchgb: (O.xcmpxchgb, O.loadub, KW, 1),
+        O.cmpxchgh: (O.xcmpxchgh, O.loaduh, KW, 2),
+        O.cmpxchgw: (O.xcmpxchgw, O.loaduw, KW, 4),
+        O.cmpxchgl: (O.xcmpxchgl, O.load, KL, 8),
+    })
+
+    def _sel_atomic_rmw(self, i: Ins, tn: ta.Mapping[int, Num], fn: Fn) -> None:
+        ctx = self._ctx
+        xop, k = self._ATOMIC_RMW_MAP[i.op]
+        addr_m = self._seladdr(i.arg1, tn, fn)
+        emit(ctx, O.copy, k, i.to, TMP(RAX), R)
+        emit(ctx, xop, k, R, addr_m, R)
+        self._fixarg_at(ctx.insb[ctx.curi], 0, KL, fn)
+        emit(ctx, O.copy, k, TMP(RAX), i.arg0, R)
+        self._fixarg_at(ctx.insb[ctx.curi], 0, k, fn)
+
+    def _sel_cmpxchg(self, i: Ins, tn: ta.Mapping[int, Num], fn: Fn) -> None:
+        ctx = self._ctx
+        xop, load_op, k, stride = self._CMPXCHG_MAP[i.op]
+        addr_m = self._seladdr(i.arg0, tn, fn)
+        r_pair = i.arg1
+        if ref_type(r_pair) != RTMP or fn.tmp[ref_val(r_pair)].slot != -1:
+            r_p0 = new_tmp(ctx, 'casp', KL, fn)
+        else:
+            r_p0 = r_pair
+        r_p1 = new_tmp(ctx, 'casp', KL, fn)
+        r_des = new_tmp(ctx, 'cas', k, fn)
+
+        emit(ctx, O.copy, k, i.to, TMP(RAX), R)
+        emit(ctx, xop, k, R, addr_m, r_des)
+        self._fixarg_at(ctx.insb[ctx.curi], 0, KL, fn)
+        emit(ctx, load_op, k, TMP(RAX), r_p0, R)
+        emit(ctx, load_op, k, r_des, r_p1, R)
+        emit(ctx, O.add, KL, r_p1, r_p0, get_con(stride, fn))
+        if r_p0 != r_pair:
+            emit(ctx, O.copy, KL, r_p0, r_pair, R)
+            self._fixarg_at(ctx.insb[ctx.curi], 0, KL, fn)
 
     def _sel_shift(self, i: Ins, fn: Fn) -> bool:
         ctx = self._ctx

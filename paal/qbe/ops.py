@@ -185,15 +185,45 @@ class O(enum.IntEnum):
     xselfo = enum.auto()
     xselfuo = enum.auto()
 
-    # Paal extension ops (not in upstream qbe ops.h): 64/8-bit acquire/release load/store, atomic byte CAS, f64 sqrt,
-    # caller return address (for TSan __tsan_func_entry).
+    # Paal extension ops (not in upstream qbe ops.h): acquire/release load/store, memory fence, atomic RMW/CAS,
+    # f64 sqrt, caller return address (for TSan __tsan_func_entry).
     ldarl = enum.auto()
     stlrl = enum.auto()
     stlrb = enum.auto()
     casb = enum.auto()
     sqrtd = enum.auto()
     retaddr = enum.auto()
+    ldarb = enum.auto()
+    ldarh = enum.auto()
+    ldarw = enum.auto()
+    stlrh = enum.auto()
+    stlrw = enum.auto()
+    fence = enum.auto()
+    xchgb = enum.auto()
+    xchgh = enum.auto()
+    xchgw = enum.auto()
+    xchgl = enum.auto()
+    xaddb = enum.auto()
+    xaddh = enum.auto()
+    xaddw = enum.auto()
+    xaddl = enum.auto()
+    cmpxchgb = enum.auto()
+    cmpxchgh = enum.auto()
+    cmpxchgw = enum.auto()
+    cmpxchgl = enum.auto()
     xcasb = enum.auto()  # post-isel lowered form (amd64 lock cmpxchgb / arm64 nonzero-desired LL/SC)
+    xxchgb = enum.auto()
+    xxchgh = enum.auto()
+    xxchgw = enum.auto()
+    xxchgl = enum.auto()
+    xxaddb = enum.auto()
+    xxaddh = enum.auto()
+    xxaddw = enum.auto()
+    xxaddl = enum.auto()
+    xcmpxchgb = enum.auto()
+    xcmpxchgh = enum.auto()
+    xcmpxchgw = enum.auto()
+    xcmpxchgl = enum.auto()
     coldmap = enum.auto()  # generic cold stackmap exit / call (arg0 = INT(cold_site_idx), arg1 = R | RCALL)
 
 
@@ -446,7 +476,37 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('casb', 'meeeweee', '0000000001', (0, 0, 0), 0),
     ('sqrtd', 'eeedxxxx', '0000000000', (0, 0, 1), 0),
     ('retaddr', 'exeeexee', '0000000001', (0, 0, 1), 0),
+    ('ldarb', 'meeexeee', '0000000001', (0, 0, 1), 0),
+    ('ldarh', 'meeexeee', '0000000001', (0, 0, 1), 0),
+    ('ldarw', 'meeexeee', '0000000001', (0, 0, 1), 0),
+    ('stlrh', 'weeemeee', '0000000001', (0, 0, 1), 0),
+    ('stlrw', 'weeemeee', '0000000001', (0, 0, 1), 0),
+    ('fence', 'xeeexeee', '0000000001', (0, 0, 0), 0),
+    ('xchgb', 'weeemeee', '0000000001', (0, 0, 0), 0),
+    ('xchgh', 'weeemeee', '0000000001', (0, 0, 0), 0),
+    ('xchgw', 'weeemeee', '0000000001', (0, 0, 0), 0),
+    ('xchgl', 'eleeemee', '0000000001', (0, 0, 0), 0),
+    ('xaddb', 'weeemeee', '0000000001', (0, 0, 0), 0),
+    ('xaddh', 'weeemeee', '0000000001', (0, 0, 0), 0),
+    ('xaddw', 'weeemeee', '0000000001', (0, 0, 0), 0),
+    ('xaddl', 'eleeemee', '0000000001', (0, 0, 0), 0),
+    ('cmpxchgb', 'meeemeee', '0000000001', (0, 0, 0), 0),
+    ('cmpxchgh', 'meeemeee', '0000000001', (0, 0, 0), 0),
+    ('cmpxchgw', 'meeemeee', '0000000001', (0, 0, 0), 0),
+    ('cmpxchgl', 'emeeemee', '0000000001', (0, 0, 0), 0),
     ('xcasb', 'meeeweee', '0000000001', (0, 1, 0), 0),
+    ('xxchgb', 'meeexeee', '0000000001', (0, 0, 0), 0),
+    ('xxchgh', 'meeexeee', '0000000001', (0, 0, 0), 0),
+    ('xxchgw', 'meeexeee', '0000000001', (0, 0, 0), 0),
+    ('xxchgl', 'emeeexee', '0000000001', (0, 0, 0), 0),
+    ('xxaddb', 'meeexeee', '0000000001', (0, 1, 0), 0),
+    ('xxaddh', 'meeexeee', '0000000001', (0, 1, 0), 0),
+    ('xxaddw', 'meeexeee', '0000000001', (0, 1, 0), 0),
+    ('xxaddl', 'emeeexee', '0000000001', (0, 1, 0), 0),
+    ('xcmpxchgb', 'meeeweee', '0000000001', (0, 1, 0), 0),
+    ('xcmpxchgh', 'meeeweee', '0000000001', (0, 1, 0), 0),
+    ('xcmpxchgw', 'meeeweee', '0000000001', (0, 1, 0), 0),
+    ('xcmpxchgl', 'emeeelee', '0000000001', (0, 1, 0), 0),
     ('coldmap', 'eeeeeeee', '0000000001', (0, 0, 0), 0),
 )
 
@@ -552,4 +612,20 @@ def is_xsel(o: int) -> bool:
 
 
 def is_pub_op(o: int) -> bool:
-    return (0 < o < NPUBOP) or (O.ldarl <= o <= O.retaddr)
+    return (0 < o < NPUBOP) or (O.ldarl <= o <= O.cmpxchgl)
+
+
+def is_atomic_load(o: int) -> bool:
+    return o == O.ldarl or (O.ldarb <= o <= O.ldarw)
+
+
+def is_atomic_store(o: int) -> bool:
+    return o in (O.stlrl, O.stlrb, O.stlrh, O.stlrw)
+
+
+def is_atomic_rmw(o: int) -> bool:
+    return o in (O.casb, O.xcasb) or (O.xchgb <= o <= O.cmpxchgl) or (O.xxchgb <= o <= O.xcmpxchgl)
+
+
+def is_atomic_op(o: int) -> bool:
+    return is_atomic_load(o) or is_atomic_store(o) or o == O.fence or is_atomic_rmw(o)

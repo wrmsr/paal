@@ -8,7 +8,9 @@ import typing as ta
 
 from ....utils import check
 from ....utils import dataclasses as dc
+from ...amd64.relocationkinds import Amd64RelocationKind
 from ...arches import Arch
+from ...arm64.lite.fields import Arm64RelocationKind
 from ...modules import Module
 from ...sections import Section
 from ...sections import SectionKind
@@ -34,22 +36,51 @@ _ALLOC_ORDER: ta.Sequence[SectionKind] = (
     SectionKind.TEXT,
     SectionKind.RODATA,
     SectionKind.DATA,
+    SectionKind.INIT_ARRAY,
+    SectionKind.FINI_ARRAY,
+    SectionKind.TDATA,
     SectionKind.BSS,
+    SectionKind.TBSS,
+    SectionKind.DEBUG_LINE,
 )
 
 _SECTION_NAMES: ta.Mapping[SectionKind, str] = frozendict({
     SectionKind.TEXT: '.text',
     SectionKind.RODATA: '.rodata',
     SectionKind.DATA: '.data',
+    SectionKind.INIT_ARRAY: '.init_array',
+    SectionKind.FINI_ARRAY: '.fini_array',
+    SectionKind.TDATA: '.tdata',
     SectionKind.BSS: '.bss',
+    SectionKind.TBSS: '.tbss',
+    SectionKind.DEBUG_LINE: '.debug_line',
 })
 
 _SECTION_FLAGS: ta.Mapping[SectionKind, int] = frozendict({
     SectionKind.TEXT: consts.SHF_ALLOC | consts.SHF_EXECINSTR,
     SectionKind.RODATA: consts.SHF_ALLOC,
     SectionKind.DATA: consts.SHF_ALLOC | consts.SHF_WRITE,
+    SectionKind.INIT_ARRAY: consts.SHF_ALLOC | consts.SHF_WRITE,
+    SectionKind.FINI_ARRAY: consts.SHF_ALLOC | consts.SHF_WRITE,
+    SectionKind.TDATA: consts.SHF_ALLOC | consts.SHF_WRITE | consts.SHF_TLS,
     SectionKind.BSS: consts.SHF_ALLOC | consts.SHF_WRITE,
+    SectionKind.TBSS: consts.SHF_ALLOC | consts.SHF_WRITE | consts.SHF_TLS,
+    SectionKind.DEBUG_LINE: 0,
 })
+
+_SECTION_TYPES: ta.Mapping[SectionKind, int] = frozendict({
+    SectionKind.INIT_ARRAY: consts.SHT_INIT_ARRAY,
+    SectionKind.FINI_ARRAY: consts.SHT_FINI_ARRAY,
+})
+
+_TLS_RELOC_KINDS: ta.AbstractSet[ta.Any] = frozenset((
+    Amd64RelocationKind.TPOFF32,
+    Amd64RelocationKind.GOTTPOFF,
+    Arm64RelocationKind.TLSLE_ADD_TPREL_HI12,
+    Arm64RelocationKind.TLSLE_ADD_TPREL_LO12_NC,
+    Arm64RelocationKind.TLSIE_ADR_GOTTPREL_PAGE21,
+    Arm64RelocationKind.TLSIE_LD64_GOTTPREL_LO12_NC,
+))
 
 _SYMBOL_TYPES: ta.Mapping[SymbolKind, int] = frozendict({
     SymbolKind.NONE: consts.STT_NOTYPE,
@@ -108,12 +139,14 @@ class ElfWriter:
         blobs: list[_Blob] = []
         for k in present:
             sec = sections[k]
+            sh_type = _SECTION_TYPES.get(k, consts.SHT_NOBITS if k.is_zerofill else consts.SHT_PROGBITS)
             blobs.append(_Blob(
                 _SECTION_NAMES[k],
-                consts.SHT_NOBITS if k.is_zerofill else consts.SHT_PROGBITS,
+                sh_type,
                 _SECTION_FLAGS[k],
                 b'' if k.is_zerofill else sec.data,
                 max(1, sec.alignment),
+                entsize=8 if k in (SectionKind.INIT_ARRAY, SectionKind.FINI_ARRAY) else 0,
                 size_override=sec.size if k.is_zerofill else None,
             ))
         blobs.append(_Blob(
@@ -161,7 +194,7 @@ class ElfWriter:
 
         defined = [s for s in module.symbols.values() if not isinstance(s.defn, UndefinedSymbolDef)]
         locals_ = [s for s in defined if s.binding is SymbolBinding.LOCAL]
-        globals_ = [s for s in defined if s.binding is SymbolBinding.GLOBAL]
+        globals_ = [s for s in defined if s.binding in (SymbolBinding.GLOBAL, SymbolBinding.WEAK)]
 
         for s in locals_:
             sym_index[s.name] = len(syms)
@@ -171,11 +204,17 @@ class ElfWriter:
             syms.append(self._encode_symbol(s, alloc_index, strtab))
 
         # undefined symbols referenced by relocations
+        tls_undefs: set[str] = set()
+        for sec in module.sections:
+            for r in sec.relocations:
+                if r.kind in _TLS_RELOC_KINDS and isinstance(r.target, str):
+                    tls_undefs.add(r.target)
         for name in module.undefined_symbol_names():
             if name in sym_index:
                 continue
             sym_index[name] = len(syms)
-            syms.append(Elf64Symbol(strtab.add(name), consts.st_info(consts.STB_GLOBAL, consts.STT_NOTYPE), 0, 0, 0, 0))
+            stype = consts.STT_TLS if name in tls_undefs else consts.STT_NOTYPE
+            syms.append(Elf64Symbol(strtab.add(name), consts.st_info(consts.STB_GLOBAL, stype), 0, 0, 0, 0))
 
         # let section-relative relocations (rare for us) also resolve to section symbols by name if needed
         for k in present:
@@ -189,15 +228,23 @@ class ElfWriter:
             alloc_index: ta.Mapping[SectionKind, int],
             strtab: StringTable,
     ) -> Elf64Symbol:
-        binding = consts.STB_LOCAL if s.binding is SymbolBinding.LOCAL else consts.STB_GLOBAL
+        if s.binding is SymbolBinding.LOCAL:
+            binding = consts.STB_LOCAL
+        elif s.binding is SymbolBinding.WEAK:
+            binding = consts.STB_WEAK
+        else:
+            binding = consts.STB_GLOBAL
         stype = _SYMBOL_TYPES[s.kind]
         name = strtab.add(s.name)
         if isinstance(s.defn, SectionSymbolDef):
+            sec_kind = s.defn.section.kind
+            if sec_kind in (SectionKind.TDATA, SectionKind.TBSS):
+                stype = consts.STT_TLS
             return Elf64Symbol(
                 name,
                 consts.st_info(binding, stype),
                 0,
-                alloc_index[s.defn.section.kind],
+                alloc_index[sec_kind],
                 s.defn.offset,
                 s.size,
             )

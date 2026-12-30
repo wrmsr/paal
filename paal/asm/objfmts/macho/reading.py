@@ -66,6 +66,7 @@ class ReadMachoSection:
     size: int
     flags: int
     data: bytes = dc.field() | dc.field_options(repr_fn='short')
+    align: int = 0
 
 
 class MachoObject:
@@ -75,6 +76,10 @@ class MachoObject:
             sections: ta.Sequence[ReadMachoSection],
             symbols: ta.Sequence[ReadMachoSymbol],
             relocations: ta.Mapping[str, ta.Sequence[ReadMachoRelocation]],
+            *,
+            filetype: int = consts.MH_OBJECT,
+            flags: int = 0,
+            load_commands: ta.Sequence[int] = (),
     ) -> None:
         super().__init__()
 
@@ -82,10 +87,25 @@ class MachoObject:
         self._sections = tuple(sections)
         self._symbols = tuple(symbols)
         self._relocations = {k: tuple(v) for k, v in relocations.items()}
+        self._filetype = filetype
+        self._flags = flags
+        self._load_commands = tuple(load_commands)
 
     @property
     def machine_arch(self) -> Arch:
         return self._arch
+
+    @property
+    def filetype(self) -> int:
+        return self._filetype
+
+    @property
+    def flags(self) -> int:
+        return self._flags
+
+    @property
+    def load_commands(self) -> tuple[int, ...]:
+        return self._load_commands
 
     @property
     def sections(self) -> ta.Sequence[ReadMachoSection]:
@@ -108,7 +128,7 @@ class MachoObject:
 class MachoReader:
     def read(self, data: bytes) -> MachoObject:
         header = MachHeader.unpack(data)
-        if header.filetype != consts.MH_OBJECT:
+        if header.filetype not in (consts.MH_OBJECT, consts.MH_EXECUTE, consts.MH_DYLIB):
             raise ObjectFormatError(f'unsupported Mach-O filetype: {header.filetype}')
         arch = _ARCH.get(header.cputype)
         if arch is None:
@@ -117,10 +137,12 @@ class MachoReader:
         sections: list[Section64] = []
         symbols: list[ReadMachoSymbol] = []
         sym_names: list[str] = []
+        load_cmds: list[int] = []
 
         off = HEADER_SIZE
         for _ in range(header.ncmds):
             cmd, cmdsize = int.from_bytes(data[off:off + 4], 'little'), int.from_bytes(data[off + 4:off + 8], 'little')
+            load_cmds.append(cmd)
             if cmd == consts.LC_SEGMENT_64:
                 nsects = int.from_bytes(data[off + 64:off + 68], 'little')
                 for i in range(nsects):
@@ -136,12 +158,22 @@ class MachoReader:
                 s.addr,
                 s.size,
                 s.flags,
-                b'' if (s.flags & 0xff) == consts.S_ZEROFILL else data[s.offset:s.offset + s.size],
+                b'' if (s.flags & 0xff) in (consts.S_ZEROFILL, consts.S_THREAD_LOCAL_ZEROFILL)
+                else data[s.offset:s.offset + s.size],
+                s.align,
             )
             for s in sections
         ]
         relocations = self._read_relocations(data, sections, sym_names)
-        return MachoObject(arch, read_sections, symbols, relocations)
+        return MachoObject(
+            arch,
+            read_sections,
+            symbols,
+            relocations,
+            filetype=header.filetype,
+            flags=header.flags,
+            load_commands=load_cmds,
+        )
 
     def _read_symbols(self, data: bytes, off: int) -> tuple[list[ReadMachoSymbol], list[str]]:
         symoff = int.from_bytes(data[off + 8:off + 12], 'little')
@@ -157,7 +189,10 @@ class MachoReader:
             name = _cstr(strtab, nl.n_strx)
             names.append(name)
             defined = (nl.n_type & consts.N_TYPE) == consts.N_SECT
-            binding = SymbolBinding.GLOBAL if nl.n_type & consts.N_EXT else SymbolBinding.LOCAL
+            if nl.n_type & consts.N_EXT:
+                binding = SymbolBinding.WEAK if (nl.n_desc & consts.N_WEAK_DEF) else SymbolBinding.GLOBAL
+            else:
+                binding = SymbolBinding.LOCAL
             out.append(ReadMachoSymbol(
                 name=name,
                 binding=binding,

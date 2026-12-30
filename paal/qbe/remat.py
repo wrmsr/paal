@@ -6,6 +6,7 @@ from .lite.bits import wrap64
 from .load import loadsz
 from .load import storesz
 from .ops import O
+from .ops import is_atomic_op
 from .ops import is_ext
 from .ops import is_load
 from .ops import is_store
@@ -304,7 +305,7 @@ def _mem_offset_ok(op: int, delta: int, is_arm64: bool) -> bool:
         return False
     if not is_arm64:
         return True
-    if op in (O.ldarl, O.stlrl, O.stlrb):
+    if is_atomic_op(op):
         return False
     sz = loadsz(Ins(op, KL, R, R, R)) if is_load(op) else storesz(Ins(op, KL, R, R, R))
     return -256 <= delta <= 255 or (0 <= delta <= 4095 * sz and (delta % sz) == 0)

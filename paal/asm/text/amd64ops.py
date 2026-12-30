@@ -1,7 +1,7 @@
 """
 Parsing of amd64 AT&T operand text into asm operands. Handles ``%reg``, ``$imm`` (and ``$sym``), the
-``disp(base,index,scale)`` memory forms, ``sym(%rip)``, bare symbols (branch targets), and the ``*`` indirect prefix.
-Segment-override (TLS) operands are recognized and rejected.
+``disp(base,index,scale)`` memory forms, ``sym(%rip)``, ``%fs:``/``%gs:`` TLS segment overrides, bare symbols (branch
+targets), and the ``*`` indirect prefix.
 """
 import typing as ta
 
@@ -9,6 +9,7 @@ from ...utils import dataclasses as dc
 from ..amd64.operands import RIP
 from ..amd64.operands import Amd64Memory
 from ..amd64.operands import Amd64Register
+from ..amd64.operands import Amd64Segment
 from ..amd64.registers import Amd64Registers
 from ..errors import AsmParseError
 from ..errors import UnsupportedFeatureError
@@ -81,6 +82,12 @@ def _modifier(suffix: str) -> tuple[SymbolRefModifier, str]:
         return SymbolRefModifier.PLT, suffix[3:]
     if low.startswith('gotpcrel'):
         return SymbolRefModifier.GOTPCREL, suffix[8:]
+    if low.startswith('gottpoff'):
+        return SymbolRefModifier.GOTTPOFF, suffix[8:]
+    if low.startswith('tpoff'):
+        return SymbolRefModifier.TPOFF, suffix[5:]
+    if low.startswith('tlvp'):
+        return SymbolRefModifier.TLVP, suffix[4:]
     raise UnsupportedFeatureError(f'unsupported symbol modifier: @{suffix}')
 
 
@@ -99,7 +106,7 @@ def _parse_disp(tok: str) -> int | SymbolRef:
     return _parse_symbol(tok.strip())
 
 
-def _parse_memory(disp_str: str, inner: str) -> Amd64Memory:
+def _parse_memory(disp_str: str, inner: str, *, segment: Amd64Segment | None = None) -> Amd64Memory:
     # Fast path for the common `disp(%base)` form (no comma in inner).
     if ',' not in inner:
         s = inner.strip()
@@ -111,8 +118,8 @@ def _parse_memory(disp_str: str, inner: str) -> Amd64Memory:
             base = _reg(s)
         disp = _parse_disp(disp_str)
         if base is RIP:
-            return Amd64Memory(RIP, None, 1, disp)
-        return Amd64Memory(base, None, 1, disp)
+            return Amd64Memory(RIP, None, 1, disp, segment)
+        return Amd64Memory(base, None, 1, disp, segment)
 
     # inner is the comma-separated base,index,scale (any may be empty)
     parts = inner.split(',')
@@ -131,8 +138,19 @@ def _parse_memory(disp_str: str, inner: str) -> Amd64Memory:
             scale = _parse_int(p2)
     disp = _parse_disp(disp_str)
     if base is RIP:
-        return Amd64Memory(RIP, None, 1, disp)
-    return Amd64Memory(base, index, scale, disp)
+        return Amd64Memory(RIP, None, 1, disp, segment)
+    return Amd64Memory(base, index, scale, disp, segment)
+
+
+def _parse_segmented(seg_s: str, rest: str) -> Amd64Memory:
+    seg = Amd64Segment.FS if seg_s == '%fs' else Amd64Segment.GS
+    rest = rest.strip()
+    if '(' in rest:
+        lp = rest.find('(')
+        if rest[-1] != ')':
+            raise AsmParseError(f'malformed segmented memory operand: {seg_s}:{rest!r}')
+        return _parse_memory(rest[:lp], rest[lp + 1:-1], segment=seg)
+    return Amd64Memory(None, None, 1, _parse_disp(rest), seg)
 
 
 def _reg(tok: str) -> Amd64Register:
@@ -156,8 +174,10 @@ def parse_amd64_operand(tok: str) -> ta.Any:
     if c0 == '%':
         if (reg := _REGISTERS_PCT.get(tok)) is not None:
             return reg
-        if ':' in tok and tok.split(':', 1)[0] in ('%fs', '%gs'):
-            raise UnsupportedFeatureError('segment-override (TLS) operands are not supported')
+        if ':' in tok:
+            seg_s, rest = tok.split(':', 1)
+            if seg_s in ('%fs', '%gs'):
+                return _parse_segmented(seg_s, rest)
         raise AsmParseError(f'unknown register: {tok}')
 
     if c0 == '$':
@@ -169,8 +189,10 @@ def parse_amd64_operand(tok: str) -> ta.Any:
     if c0 == '*':
         return Indirect(parse_amd64_operand(tok[1:]))
 
-    if ':' in tok and tok.split(':', 1)[0] in ('%fs', '%gs'):
-        raise UnsupportedFeatureError('segment-override (TLS) operands are not supported')
+    if ':' in tok:
+        seg_s, rest = tok.split(':', 1)
+        if seg_s in ('%fs', '%gs'):
+            return _parse_segmented(seg_s, rest)
 
     if '(' in tok:
         lp = tok.find('(')

@@ -214,7 +214,10 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.storew, KW, 'str %W0, %M1'),
         (O.storel, KW, 'str %L0, %M1'),
         (O.stlrl, _KA, 'stlr %L0, %M1'),
+        (O.stlrw, _KA, 'stlr %W0, %M1'),
+        (O.stlrh, _KA, 'stlrh %W0, %M1'),
         (O.stlrb, _KA, 'stlrb %W0, %M1'),
+        (O.fence, _KA, 'dmb ish'),
         (O.stores, KW, 'str %S0, %M1'),
         (O.stored, KW, 'str %D0, %M1'),
         (O.loadsb, _KI, 'ldrsb %=, %M0'),
@@ -226,6 +229,9 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.loaduw, _KI, 'ldr %W=, %M0'),
         (O.load, _KA, 'ldr %=, %M0'),
         (O.ldarl, KL, 'ldar %L=, %M0'),
+        (O.ldarw, _KI, 'ldar %W=, %M0'),
+        (O.ldarh, _KI, 'ldarh %W=, %M0'),
+        (O.ldarb, _KI, 'ldarb %W=, %M0'),
         (O.extsb, _KI, 'sxtb %=, %W0'),
         (O.extub, _KI, 'uxtb %W=, %W0'),
         (O.extsh, _KI, 'sxth %=, %W0'),
@@ -495,11 +501,16 @@ class _Arm64Emitfn:
                 s = '\tadrp\tR, SO\n\tadd\tR, R, #:lo12:SO\n'
 
         elif c.sym.type in (SEXTTHR, STHR):
-            if c.sym.type == SEXTTHR and not self._ctx.T.apple:
-                die('extern thread unavailable on arm64')
-
             if self._ctx.T.apple:
                 s = '\tadrp\tR, S@tlvppage\n\tldr\tR, [R, S@tlvppageoff]\n'
+            elif c.sym.type == SEXTTHR:
+                check(c.bits == 0)
+                s = (
+                    '\tmrs\tR, tpidr_el0\n'
+                    '\tadrp\tx16, :gottprel:S\n'
+                    '\tldr\tx16, [x16, #:gottprel_lo12:S]\n'
+                    '\tadd\tR, R, x16\n'
+                )
             else:
                 s = '\tmrs\tR, tpidr_el0\n\tadd\tR, R, #:tprel_hi12:SO, lsl #12\n\tadd\tR, R, #:tprel_lo12_nc:SO\n'
 
@@ -794,6 +805,14 @@ class _Arm64Emitfn:
             )
             return
 
+        if O.xchgb <= i.op <= O.xaddl:
+            self._emit_atomic_rmw(i, e)
+            return
+
+        if O.xcmpxchgb <= i.op <= O.xcmpxchgl:
+            self._emit_xcmpxchg(i, e)
+            return
+
         if is_load(i.op):
             i = self._fixmem(i, 0, e)
 
@@ -801,6 +820,76 @@ class _Arm64Emitfn:
             i = self._fixmem(i, 1, e)
 
         self._emitins_table(i, e)
+
+    def _emit_atomic_rmw(self, i: Ins, e: _E) -> None:
+        check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0) and is_reg(i.arg1))
+        op = i.op
+        is_add = op >= O.xaddb
+        idx = (op - O.xaddb) if is_add else (op - O.xchgb)
+        sfx = ('b', 'h', '', '')[idx]
+        k = KL if idx == 3 else KW
+        val_s = _rname(ref_val(i.arg0), k)
+        addr_s = _rname(ref_val(i.arg1), KL)
+        if req(i.to, R):
+            dst_s = 'xzr' if k == KL else 'wzr'
+        else:
+            dst_s = _rname(ref_val(i.to), k)
+        if self._ctx.T.lse:
+            mn = ('ldaddal' if is_add else 'swpal') + sfx
+            e.f.write(f'\t{mn}\t{val_s}, {dst_s}, [{addr_s}]\n')
+            return
+        cid = self._ctx[self._cas0]
+        self._ctx[self._cas0] = cid + 1
+        la = f'{self._ctx.T.asloc}cas{cid}a'
+        r16 = 'x16' if k == KL else 'w16'
+        r17 = 'x17' if k == KL else 'w17'
+        if not is_add:
+            tail = '' if req(i.to, R) else f'\tmov\t{dst_s}, {r17}\n'
+            e.f.write(
+                f'{la}:\n'
+                f'\tldaxr{sfx}\t{r17}, [{addr_s}]\n'
+                f'\tstlxr{sfx}\tw16, {val_s}, [{addr_s}]\n'
+                f'\tcbnz\tw16, {la}\n'
+                f'{tail}',
+            )
+        else:
+            tail = '' if req(i.to, R) else f'\tsub\t{dst_s}, {r16}, {val_s}\n'
+            e.f.write(
+                f'{la}:\n'
+                f'\tldaxr{sfx}\t{r17}, [{addr_s}]\n'
+                f'\tadd\t{r16}, {r17}, {val_s}\n'
+                f'\tstlxr{sfx}\tw17, {r16}, [{addr_s}]\n'
+                f'\tcbnz\tw17, {la}\n'
+                f'{tail}',
+            )
+
+    def _emit_xcmpxchg(self, i: Ins, e: _E) -> None:
+        check(is_reg(i.arg0) and is_reg(i.arg1))
+        idx = i.op - O.xcmpxchgb
+        sfx = ('b', 'h', '', '')[idx]
+        k = KL if idx == 3 else KW
+        addr_s = _rname(ref_val(i.arg0), KL)
+        des_s = _rname(ref_val(i.arg1), k)
+        r0 = 'x0' if k == KL else 'w0'
+        if self._ctx.T.lse:
+            e.f.write(f'\tcasal{sfx}\t{r0}, {des_s}, [{addr_s}]\n')
+            return
+        cid = self._ctx[self._cas0]
+        self._ctx[self._cas0] = cid + 1
+        loc = self._ctx.T.asloc
+        la = f'{loc}cas{cid}a'
+        lb = f'{loc}cas{cid}b'
+        r17 = 'x17' if k == KL else 'w17'
+        e.f.write(
+            f'{la}:\n'
+            f'\tldaxr{sfx}\t{r17}, [{addr_s}]\n'
+            f'\tcmp\t{r17}, {r0}\n'
+            f'\tb.ne\t{lb}\n'
+            f'\tstlxr{sfx}\tw16, {des_s}, [{addr_s}]\n'
+            f'\tcbnz\tw16, {la}\n'
+            f'{lb}:\n'
+            f'\tmov\t{r0}, {r17}\n',
+        )
 
     def _emitins_table(self, i: Ins, e: _E) -> None:
         if i.op == O.acmp and i.to != R:

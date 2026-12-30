@@ -9,8 +9,8 @@ padding, branch relaxation and offsets come out the same. What differs is what a
 to a function stays a relocation here where the text frontend resolves a same-section local one in place, and only
 functions, data and constants get symbols, not every label. Linked, the two are the same image (tests/test_asmemit.py).
 
-Debug info (``dbgfile``/``dbgloc``) and comments have no code and are dropped. Thread-local storage, which asm does
-not support, raises.
+Debug info (``dbgfile``/``dbgloc``) is recorded into a DWARF v4 ``.debug_line`` section when present; comments have no
+code and are dropped. Thread-local storage is lowered directly to native ELF/Mach-O TLS relocations.
 """
 import typing as ta
 
@@ -20,6 +20,8 @@ from ..asm.errors import UnsupportedFeatureError
 from ..asm.labels import Label
 from ..asm.lite.relocations import RelocationKind
 from ..asm.modules import Module
+from ..asm.objfmts.dwarf import LineRow
+from ..asm.objfmts.dwarf import encode_debug_line
 from ..asm.relocations import Relocation
 from ..asm.sections import Section
 from ..asm.sections import SectionKind
@@ -62,14 +64,25 @@ def symbol_name(ctx: Context, name: str) -> str:
 
 def _section_kind(name: str) -> SectionKind:
     # an explicit `section "..."` (the text frontend's spellings; anything else is refused there too)
-    base = name.split(',', maxsplit=1)[0].strip().strip('"')
-    if base == '.text' or name.startswith('__TEXT,__text'):
+    clean = name.strip().strip('"')
+    base = clean.split(',', maxsplit=1)[0].strip().strip('"')
+    if base == '.text' or clean.startswith('__TEXT,__text'):
         return SectionKind.TEXT
-    if base == '.data' or name.startswith('__DATA,__data'):
+    if base == '.data' or clean.startswith('__DATA,__data'):
         return SectionKind.DATA
-    if base == '.bss' or name.startswith('__DATA,__bss'):
+    if base == '.bss' or clean.startswith('__DATA,__bss'):
         return SectionKind.BSS
-    if base.startswith('.rodata') or name.startswith(('__TEXT,__const', '__TEXT,__literal')):
+    if base == '.tdata' or clean.startswith('__DATA,__thread_data'):
+        return SectionKind.TDATA
+    if base == '.tbss' or clean.startswith('__DATA,__thread_bss'):
+        return SectionKind.TBSS
+    if clean.startswith('__DATA,__thread_vars'):
+        return SectionKind.TLV_VARS
+    if base.startswith('.init_array') or clean.startswith('__DATA,__mod_init_func'):
+        return SectionKind.INIT_ARRAY
+    if base.startswith('.fini_array') or clean.startswith('__DATA,__mod_term_func'):
+        return SectionKind.FINI_ARRAY
+    if base.startswith('.rodata') or clean.startswith(('__TEXT,__const', '__TEXT,__literal')):
         return SectionKind.RODATA
     raise UnsupportedFeatureError(f'unsupported section: {name!r}')
 
@@ -77,7 +90,11 @@ def _section_kind(name: str) -> SectionKind:
 def _lnk_section(ctx: Context, lnk: Lnk, default: SectionKind) -> SectionKind:
     # emit.py's emitlnk, section choice
     if lnk.thread:
-        raise UnsupportedFeatureError('thread-local storage is not supported')
+        if default is SectionKind.TEXT:
+            raise UnsupportedFeatureError('thread-local functions are not supported')
+        if ctx.T.apple:
+            return SectionKind.TDATA
+        return SectionKind.TDATA if default is SectionKind.DATA else SectionKind.TBSS
     if lnk.sec is None:
         return default
     return _section_kind(lnk.sec if lnk.secf is None else f'{lnk.sec},{lnk.secf}')
@@ -218,6 +235,24 @@ class AsmOut:
         self._zero = 0
         self._dsec: Section | None = None
         self._stackmaps: dict[str, dict[int, tuple[StackMapLoc, ...]]] = {}
+        self._dbg_files: list[str] = []
+        self._dbg_locs: list[tuple[Label, int, int, int]] = []
+
+    def dbgfile(self, name: str) -> None:
+        """Record a QBE `dbgfile` source filename (1-based index for subsequent `dbgloc` records)."""
+
+        clean = name.strip()
+        if len(clean) >= 2 and clean[0] == '"' and clean[-1] == '"':
+            clean = clean[1:-1]
+        self._dbg_files.append(clean)
+
+    def dbgloc(self, line: int, col: int = 0) -> None:
+        """Record a QBE `dbgloc` line/column position bound to the current machine-code offset."""
+
+        if not self._dbg_files or line <= 0:
+            return
+        lbl = self._asm.bind()
+        self._dbg_locs.append((lbl, len(self._dbg_files), line, max(0, col)))
 
     @property
     def arch(self) -> Arch:
@@ -255,6 +290,33 @@ class AsmOut:
 
     def _define(self, ctx: Context, d: Dat, kind: SectionKind) -> Section:
         lnk = ta.cast(Lnk, d.lnk)
+        if ctx.T.apple and lnk.thread:
+            # Matches emit.py's emitlnk: descriptor in __thread_vars + data in __thread_data under sym$tlv$init.
+            sym = symbol_name(ctx, d.name)
+            init_sym = f'{sym}$tlv$init'
+            vsec = self._module.section(SectionKind.TLV_VARS)
+            self._module.define_symbol(
+                sym,
+                SectionKind.TLV_VARS,
+                vsec.size,
+                binding=SymbolBinding.GLOBAL if lnk.export else SymbolBinding.LOCAL,
+            )
+            abs8 = _abs_kind(self._arch, 8)
+            vsec.put(bytes(8), [Relocation(0, abs8, '__tlv_bootstrap', 0)])
+            vsec.put(bytes(8))
+            vsec.put(bytes(8), [Relocation(0, abs8, init_sym, 0)])
+
+            sec = self._module.section(SectionKind.TDATA)
+            if lnk.align:
+                sec.align_to(lnk.align)
+            self._module.define_symbol(
+                init_sym,
+                SectionKind.TDATA,
+                sec.size,
+                binding=SymbolBinding.LOCAL,
+            )
+            return sec
+
         sec = self._module.section(kind)
         if lnk.align:
             sec.align_to(lnk.align)
@@ -358,5 +420,21 @@ class AsmOut:
                     SectionSymbolDef(sec, base + start),
                     frag.label_offsets[f.end] - start,
                 ))
+
+            if self._dbg_files and self._dbg_locs:
+                first_fn = self._functions[0]
+                first_start = frag.label_offsets[first_fn.start]
+                rows = [
+                    LineRow(base + frag.label_offsets[lbl], fidx, line, col)
+                    for lbl, fidx, line, col in self._dbg_locs
+                ]
+                dl_bytes, addr_off = encode_debug_line(
+                    self._dbg_files,
+                    rows,
+                    end_offset=base + len(frag.data),
+                    base_address=0,
+                )
+                dsec = self._module.section(SectionKind.DEBUG_LINE)
+                dsec.put(dl_bytes, [Relocation(addr_off, _abs_kind(self._arch, 8), first_fn.name, -first_start)])
 
         return self._module

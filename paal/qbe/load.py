@@ -21,6 +21,7 @@ from .check import die
 from .check import nn
 from .ops import NOP
 from .ops import O
+from .ops import is_atomic_op
 from .ops import is_load
 from .ops import is_store
 from .types import ACON
@@ -154,11 +155,7 @@ _MEMKIND: ta.Sequence[int] = tuple(
     _MBARRIER if op in (
         O.call,
         O.coldmap,
-        O.ldarl,
-        O.stlrl,
-        O.stlrb,
-        O.casb,
-    ) else
+    ) or is_atomic_op(op) else
     _MXXX
     for op in range(NOP)
 )

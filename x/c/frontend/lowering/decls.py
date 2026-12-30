@@ -1,0 +1,498 @@
+"""Declaration and function-definition lowering for `x.c.frontend.lowering`."""
+import typing as ta
+
+from paal.utils import check
+from paal.utils import dataclasses as dc
+
+from ...errors import LowerError
+from ...errors import TypeCheckError
+from ...ir import IR_I64
+from ...ir import IR_PTR
+from ...ir import AggType
+from ...ir import BinOp
+from ...ir import BinOpKind
+from ...ir import Blit
+from ...ir import DataItem
+from ...ir import DataZero
+from ...ir import DynAlloca
+from ...ir import IntConst
+from ...ir import IrGlobal
+from ...ir import IrParam
+from ...ir import Linkage
+from ...ir import Load
+from ...ir import Reg
+from ...ir import ScalarType
+from ...ir import Store
+from ...ir import Switch
+from ...ir import Unreachable
+from ...parsing import ArrayDeclarator
+from ...parsing import CompoundStmt
+from ...parsing import DeclGroup
+from ...parsing import ExprNode
+from ...parsing import FuncDeclarator
+from ...parsing import FuncDefNode
+from ...parsing import GnuAttr
+from ...parsing import IdentDeclarator
+from ...parsing import StaticAssertNode
+from ...parsing import TopLevelAsmNode
+from ...parsing import declarator_name
+from ...types import C_LONG
+from ...types import ArrayType
+from ...types import CType
+from ...types import FuncParamType
+from ...types import FuncType
+from ...types import decay_type
+from ..builder import FunctionIrBuilder
+from ..scopes import SymbolEntry
+from ..scopes import SymKind
+from .inits import InitLowerer
+from .state import LoweringState
+from .state import TypedVal
+
+
+##
+
+
+def _attr_str_arg(attrs: ta.Sequence[GnuAttr], name: str) -> str | None:
+    for a in attrs:
+        if a.name == name and a.args and isinstance(a.args[0], str):
+            raw = a.args[0]
+            if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+                return raw[1:-1]
+            return raw
+    return None
+
+
+class DeclLowerer:
+    """Lowers top-level declarations, function definitions (incl. K&R), static asserts, and local variables."""
+
+    def __init__(
+            self,
+            state: LoweringState,
+            *,
+            inits: InitLowerer,
+            lower_compound: ta.Callable[[CompoundStmt, bool], None],
+            lower_expr: ta.Callable[[ExprNode], TypedVal],
+    ) -> None:
+        super().__init__()
+
+        self._s = state
+        self._inits = inits
+        self._lower_compound = lower_compound
+        self._lower_expr = lower_expr
+
+    def lower_static_assert(self, node: StaticAssertNode) -> None:
+        if self._s.const_eval.eval_int(node.cond) == 0:
+            msg = node.message or 'static assertion failed'
+            raise TypeCheckError(f'_Static_assert failed: {msg}', location=node.span.to_location())
+
+    def lower_top_level_asm(self, node: TopLevelAsmNode) -> None:
+        # Top-level empty/comment asm directives are ignored cleanly; non-empty ones fail closed only when needed.
+        if node.template.strip('" \t\n'):
+            raise LowerError(f'unsupported top-level inline asm: {node.template!r}', location=node.span.to_location())
+
+    def lower_global_decl_group(self, group: DeclGroup) -> None:
+        specs = group.specs
+        base_ty = self._s.type_resolver.resolve_specs(specs)
+        if not group.declarators:
+            return
+
+        storage = set(specs.storage)
+        is_typedef = 'typedef' in storage
+        is_extern = 'extern' in storage
+        is_static = 'static' in storage
+        is_tls = '_Thread_local' in storage
+        is_inline = 'inline' in specs.func_specs
+
+        for item in group.declarators:
+            ty = self._s.type_resolver.apply_declarator(base_ty, item.declarator)
+            c_name = declarator_name(item.declarator)
+            if not c_name:
+                continue
+
+            if is_typedef:
+                self._s.scopes.define_typedef(c_name, ty)
+                continue
+
+            all_attrs = (*specs.attrs, *item.attrs)
+            is_weak = any(a.name == 'weak' for a in all_attrs)
+            section = _attr_str_arg(all_attrs, 'section')
+            ir_name = item.asm_label or c_name
+
+            if isinstance(ty, FuncType):
+                if self._s.scopes.lookup_symbol(c_name) is None or item.asm_label:
+                    self._s.scopes.define_symbol(SymbolEntry(
+                        name=c_name,
+                        ty=ty,
+                        kind=SymKind.FUNC,
+                        ir_name=ir_name,
+                        is_extern=not is_static,
+                        is_static=is_static,
+                        is_inline=is_inline,
+                    ))
+                if not is_static:
+                    self._s.declared_externs.add(ir_name)
+                continue
+
+            if isinstance(ty, ArrayType) and ty.length is None and item.init is not None:
+                ty = self._inits.infer_array_length(ty, item.init)
+
+            existing = self._s.scopes.lookup_symbol(c_name)
+            self._s.scopes.define_symbol(SymbolEntry(
+                name=c_name,
+                ty=ty,
+                kind=SymKind.GLOBAL,
+                ir_name=ir_name,
+                is_extern=is_extern and item.init is None,
+                is_static=is_static,
+                is_thread_local=is_tls,
+            ))
+
+            if is_extern and item.init is None:
+                self._s.declared_externs.add(ir_name)
+                continue
+
+            if ir_name in self._s.defined_symbols and item.init is None:
+                continue
+
+            if item.init is not None and ir_name in self._s.defined_symbols:
+                self._s.globals_list = [g for g in self._s.globals_list if g.name != ir_name]
+
+            align = self._s.layout.align_of(ty)
+            align_ov = self._s.type_resolver.extract_align_override(specs, item.attrs)
+            if align_ov is not None:
+                align = max(align, align_ov)
+            is_const = 'const' in specs.quals and not is_tls
+
+            if item.init is None:
+                size = self._s.layout.size_of(ty)
+                if is_static:
+                    linkage = Linkage.INTERNAL
+                elif is_weak:
+                    linkage = Linkage.WEAK
+                elif is_tls:
+                    linkage = Linkage.EXTERNAL
+                else:
+                    linkage = Linkage.COMMON
+                self._s.globals_list.append(IrGlobal(
+                    name=ir_name,
+                    align=align,
+                    linkage=linkage,
+                    readonly=False,
+                    thread_local=is_tls,
+                    section=section,
+                    items=(DataZero(size),),
+                ))
+            else:
+                data_items = self._inits.build_static_init(ty, item.init)
+                if is_static:
+                    linkage = Linkage.INTERNAL
+                elif is_weak:
+                    linkage = Linkage.WEAK
+                else:
+                    linkage = Linkage.EXTERNAL
+                self._s.globals_list.append(IrGlobal(
+                    name=ir_name,
+                    align=align,
+                    linkage=linkage,
+                    readonly=is_const,
+                    thread_local=is_tls,
+                    section=section,
+                    items=tuple(data_items),
+                ))
+
+            self._s.defined_symbols.add(ir_name)
+            if existing is not None and existing.is_extern:
+                self._s.declared_externs.discard(ir_name)
+
+    def lower_func_def(self, node: FuncDefNode) -> None:
+        specs = node.specs
+        storage = set(specs.storage)
+        is_static = 'static' in storage
+        is_inline = 'inline' in specs.func_specs
+        all_attrs = (*specs.attrs, *node.attrs)
+        is_weak = any(a.name == 'weak' for a in all_attrs)
+        is_ctor = any(a.name == 'constructor' for a in all_attrs)
+        is_dtor = any(a.name == 'destructor' for a in all_attrs)
+        section = _attr_str_arg(all_attrs, 'section')
+
+        c_name = declarator_name(node.declarator)
+        if not c_name:
+            raise TypeCheckError('function definition missing name', location=node.span.to_location())
+
+        ftype = self._s.type_resolver.resolve_decl(specs, node.declarator)
+        if not isinstance(ftype, FuncType):
+            raise TypeCheckError(f'expected function type for {c_name!r}', location=node.span.to_location())
+
+        # Resolve K&R parameter declarations if present.
+        if node.kr_decls:
+            kr_map: dict[str, CType] = {}
+            for grp in node.kr_decls:
+                kr_base = self._s.type_resolver.resolve_specs(grp.specs)
+                for d in grp.declarators:
+                    pn = declarator_name(d.declarator)
+                    if pn:
+                        kr_map[pn] = decay_type(self._s.type_resolver.apply_declarator(kr_base, d.declarator))
+            fdecl = self._find_func_decl(node.declarator)
+            if fdecl is not None and fdecl.kr_names:
+                from ...types import C_INT  # noqa: PLC0415
+                params = tuple(FuncParamType(name=kn, ty=kr_map.get(kn, C_INT)) for kn in fdecl.kr_names)
+                ftype = FuncType(ret=ftype.ret, params=params, vararg=False, unprototyped=False)
+
+        # Preserve any `asm("...")` symbol rename from an earlier prototype.
+        prev = self._s.scopes.lookup_symbol(c_name)
+        ir_name = prev.ir_name if (prev is not None and prev.ir_name) else c_name
+
+        # In C11, a bare `inline` function (without `static` or `extern`) has inline-only linkage;
+        # treating `static inline` as INTERNAL lets DeadGlobalStripPass drop unused header helpers.
+        if is_static or (is_inline and 'extern' not in storage):
+            linkage = Linkage.INTERNAL
+        elif is_weak:
+            linkage = Linkage.WEAK
+        else:
+            linkage = Linkage.EXTERNAL
+
+        self._s.scopes.define_symbol(SymbolEntry(
+            name=c_name,
+            ty=ftype,
+            kind=SymKind.FUNC,
+            ir_name=ir_name,
+            is_extern=(linkage is not Linkage.INTERNAL),
+            is_static=(linkage is Linkage.INTERNAL),
+            is_inline=is_inline,
+        ))
+        self._s.defined_symbols.add(ir_name)
+        self._s.declared_externs.discard(ir_name)
+
+        ret_ir = self._s.typeconv.to_ir_type(ftype.ret)
+        ir_params: list[IrParam] = []
+        param_meta: list[tuple[str | None, CType, str]] = []
+        for idx, p in enumerate(ftype.params):
+            pname = f'p_{p.name}_{idx}' if p.name else f'p_{idx}'
+            pty_ir = self._s.typeconv.to_ir_type(p.ty)
+            ir_params.append(IrParam(pname, pty_ir))
+            param_meta.append((p.name, p.ty, pname))
+
+        fb = FunctionIrBuilder(
+            name=ir_name,
+            ret_ty=ret_ir,
+            params=ir_params,
+            linkage=linkage,
+            vararg=ftype.vararg,
+            is_inline=is_inline,
+            is_constructor=is_ctor,
+            is_destructor=is_dtor,
+            section=section,
+        )
+        self._s.fb = fb
+        self._s.cur_fn_ret = ftype.ret
+        self._s.cur_fn_name = ir_name
+        self._s.break_stack.clear()
+        self._s.continue_stack.clear()
+        self._s.switch_stack.clear()
+        self._s.goto_labels.clear()
+        self._s.label_addr_ids.clear()
+        self._s.computed_goto_slot = None
+        self._s.computed_goto_dispatch_lbl = None
+        self._s.last_dbg_line = 0
+
+        self._s.scopes.push()
+        try:
+            for idx, (pn, pty, ir_pname) in enumerate(param_meta):
+                ir_p = ir_params[idx]
+                slot = fb.alloca(
+                    self._s.layout.size_of(pty),
+                    self._s.layout.align_of(pty),
+                    prefix=f'arg_{pn or idx}_',
+                )
+                if isinstance(ir_p.ty, AggType):
+                    fb.emit(Blit(dst=slot, src=Reg(ir_pname, ir_p.ty), size=ir_p.ty.size))
+                else:
+                    sty = check.isinstance(ir_p.ty, ScalarType)
+                    fb.emit(Store(addr=slot, value=Reg(ir_pname, sty), store_ty=sty))
+                if pn:
+                    self._s.scopes.define_symbol(SymbolEntry(
+                        name=pn,
+                        ty=pty,
+                        kind=SymKind.LOCAL,
+                        ir_name=pn,
+                        addr_reg=slot,
+                    ))
+
+            self._lower_compound(node.body, False)
+            self._emit_computed_goto_dispatch(fb)
+        finally:
+            self._s.scopes.pop()
+            self._s.fb = None
+
+        self._s.functions.append(fb.finish(implicit_zero_return=(c_name == 'main')))
+
+    def _emit_computed_goto_dispatch(self, fb: FunctionIrBuilder) -> None:
+        disp_lbl = self._s.computed_goto_dispatch_lbl
+        slot = self._s.computed_goto_slot
+        if disp_lbl is None or slot is None:
+            return
+        default_lbl = fb.fresh_label('cg_undef_')
+        fb.switch_to(disp_lbl)
+        lid = fb.fresh_reg(IR_I64, prefix='cg_id_')
+        fb.emit(Load(lid, slot, IR_I64))
+        cases = tuple(
+            (idx, self._s.goto_labels[name])
+            for name, idx in self._s.label_addr_ids.items()
+            if name in self._s.goto_labels
+        )
+        fb.terminate(Switch(lid, cases, default_lbl))
+        fb.switch_to(default_lbl)
+        fb.terminate(Unreachable())
+
+    def lower_local_decl_group(self, group: DeclGroup) -> None:
+        specs = group.specs
+        base_ty = self._s.type_resolver.resolve_specs(specs)
+        if not group.declarators:
+            return
+
+        storage = set(specs.storage)
+        is_typedef = 'typedef' in storage
+        is_extern = 'extern' in storage
+        is_static = 'static' in storage
+        is_tls = '_Thread_local' in storage
+
+        for item in group.declarators:
+            c_name = declarator_name(item.declarator)
+            if not c_name:
+                continue
+
+            # Detect C99/C11 local VLA (`T a[n]` or `T a[n][K]`) before constant evaluation fails.
+            if not (is_typedef or is_extern or is_static or is_tls):
+                vla_info = self._try_extract_vla(base_ty, item.declarator)
+                if vla_info is not None:
+                    elem_ty, count_expr = vla_info
+                    fb = self._s.cur_fb()
+                    cnt_tv = self._s.convert(self._lower_expr(count_expr), C_LONG)
+                    elem_sz = self._s.layout.size_of(elem_ty)
+                    byte_sz = fb.fresh_reg(IR_I64, prefix=f'vla_sz_{c_name}_')
+                    if elem_sz == 1:
+                        fb.emit(BinOp(byte_sz, BinOpKind.ADD, cnt_tv.val, IntConst(0, IR_I64)))
+                    else:
+                        fb.emit(BinOp(byte_sz, BinOpKind.MUL, cnt_tv.val, IntConst(elem_sz, IR_I64)))
+                    align = max(8, self._s.layout.align_of(elem_ty))
+                    align_ov = self._s.type_resolver.extract_align_override(specs, item.attrs)
+                    if align_ov is not None:
+                        align = max(align, align_ov)
+                    slot = fb.fresh_reg(IR_PTR, prefix=f'vla_{c_name}_')
+                    fb.emit(DynAlloca(slot, byte_sz, align))
+                    self._s.scopes.define_symbol(SymbolEntry(
+                        name=c_name,
+                        ty=ArrayType(elem_ty, None),
+                        kind=SymKind.LOCAL,
+                        ir_name=c_name,
+                        addr_reg=slot,
+                        vla_size_reg=byte_sz,
+                    ))
+                    continue
+
+            ty = self._s.type_resolver.apply_declarator(base_ty, item.declarator)
+
+            if is_typedef:
+                self._s.scopes.define_typedef(c_name, ty)
+                continue
+
+            if isinstance(ty, ArrayType) and ty.length is None and item.init is not None:
+                ty = self._inits.infer_array_length(ty, item.init)
+
+            if is_extern or isinstance(ty, FuncType):
+                ir_name = item.asm_label or c_name
+                if self._s.scopes.lookup_symbol(c_name) is None:
+                    self._s.scopes.define_symbol(SymbolEntry(
+                        name=c_name,
+                        ty=ty,
+                        kind=SymKind.FUNC if isinstance(ty, FuncType) else SymKind.GLOBAL,
+                        ir_name=ir_name,
+                        is_extern=True,
+                        is_thread_local=is_tls,
+                    ))
+                self._s.declared_externs.add(ir_name)
+                continue
+
+            align = self._s.layout.align_of(ty)
+            align_ov = self._s.type_resolver.extract_align_override(specs, item.attrs)
+            if align_ov is not None:
+                align = max(align, align_ov)
+
+            if is_static or is_tls:
+                idx = self._s.next_static_id()
+                ir_name = f'.Lstatic_{self._s.cur_fn_name}_{c_name}_{idx}'
+                if item.init is None:
+                    data_items: list[DataItem] = [DataZero(self._s.layout.size_of(ty))]
+                else:
+                    data_items = self._inits.build_static_init(ty, item.init)
+                self._s.globals_list.append(IrGlobal(
+                    name=ir_name,
+                    align=align,
+                    linkage=Linkage.INTERNAL,
+                    readonly=('const' in specs.quals and not is_tls),
+                    thread_local=is_tls,
+                    items=tuple(data_items),
+                ))
+                self._s.defined_symbols.add(ir_name)
+                self._s.scopes.define_symbol(SymbolEntry(
+                    name=c_name,
+                    ty=ty,
+                    kind=SymKind.STATIC_LOCAL,
+                    ir_name=ir_name,
+                    is_static=True,
+                    is_thread_local=is_tls,
+                ))
+                continue
+
+            fb = self._s.cur_fb()
+            slot = fb.alloca(self._s.layout.size_of(ty), align, prefix=f'v_{c_name}_')
+            self._s.scopes.define_symbol(SymbolEntry(
+                name=c_name,
+                ty=ty,
+                kind=SymKind.LOCAL,
+                ir_name=c_name,
+                addr_reg=slot,
+            ))
+            if item.init is not None:
+                self._inits.emit_local_init(slot, ty, item.init)
+
+    def _try_extract_vla(self, base_ty: CType, decl: ta.Any) -> tuple[CType, ExprNode] | None:
+        """If `decl` is a runtime-sized array (`T a[n]` or `T a[n][K]`), return `(elem_ty, count_expr)`."""
+
+        # Walk declarator chain looking for an ArrayDeclarator wrapping IdentDeclarator whose size isn't constant.
+        chain: list[ta.Any] = []
+        cur = decl
+        while cur is not None:
+            chain.append(cur)
+            if isinstance(cur, IdentDeclarator):
+                break
+            cur = getattr(cur, 'inner', None)
+        if len(chain) < 2 or not isinstance(chain[-1], IdentDeclarator):
+            return None
+        vla_node = chain[-2]
+        if not isinstance(vla_node, ArrayDeclarator) or vla_node.size is None:
+            return None
+        try:
+            self._s.const_eval.eval_int(vla_node.size)
+            return None  # Constant size - handle as a regular fixed-size stack array.
+        except (TypeCheckError, LowerError):
+            pass
+        # Build the element type from everything outside `vla_node`.
+        elem_ty = base_ty
+        for node in chain[:-2]:
+            elem_ty = self._s.type_resolver.apply_declarator(elem_ty, dc.replace(node, inner=IdentDeclarator(None)))
+        return elem_ty, vla_node.size
+
+    def _find_func_decl(self, decl: ta.Any) -> FuncDeclarator | None:
+        cur = decl
+        found: FuncDeclarator | None = None
+        while cur is not None:
+            if isinstance(cur, FuncDeclarator):
+                found = cur
+                cur = cur.inner
+            elif hasattr(cur, 'inner'):
+                cur = cur.inner
+            else:
+                break
+        return found

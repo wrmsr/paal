@@ -70,7 +70,12 @@ _SECTION_ORDER: ta.Sequence[SectionKind] = (
     SectionKind.TEXT,
     SectionKind.RODATA,
     SectionKind.DATA,
+    SectionKind.INIT_ARRAY,
+    SectionKind.FINI_ARRAY,
+    SectionKind.TDATA,
+    SectionKind.TLV_VARS,
     SectionKind.BSS,
+    SectionKind.TBSS,
 )
 
 

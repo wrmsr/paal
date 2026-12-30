@@ -33,6 +33,7 @@ _MACHINE_ARCH: ta.Mapping[int, Arch] = frozendict({
 _BINDINGS: ta.Mapping[int, SymbolBinding] = frozendict({
     consts.STB_LOCAL: SymbolBinding.LOCAL,
     consts.STB_GLOBAL: SymbolBinding.GLOBAL,
+    consts.STB_WEAK: SymbolBinding.WEAK,
 })
 
 _KINDS: ta.Mapping[int, SymbolKind] = frozendict({

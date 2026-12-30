@@ -20,6 +20,7 @@ type Arm64Operand = ta.Union[  # noqa
     Arm64Condition,
     Arm64Barrier,
     Arm64BtiKind,
+    Arm64SysReg,
     Arm64RegShift,
     Arm64ShiftedImmediate,
     Arm64MemOffset,
@@ -73,6 +74,13 @@ class Arm64BtiKind(Enum):
     C = 0b01
     J = 0b10
     JC = 0b11
+
+
+class Arm64SysReg(Enum):
+    """System register encodings for `mrs` (bits 19:5: op0[0]:op1:CRn:CRm:op2)."""
+
+    TPIDR_EL0 = 0x5e82  # op0=3 (low bit 1), op1=3, CRn=13, CRm=0, op2=2
+    TPIDRRO_EL0 = 0x5e83  # op0=3 (low bit 1), op1=3, CRn=13, CRm=0, op2=3
 
 
 class Arm64ShiftKind(Enum):

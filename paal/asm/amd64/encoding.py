@@ -40,6 +40,7 @@ from .instructions import Amd64Instruction
 from .operands import Amd64Memory
 from .operands import Amd64Operand
 from .operands import Amd64Register
+from .operands import Amd64Segment
 from .registers import Amd64RegisterClass
 from .relocationkinds import Amd64RelocationKind
 from .specs import AMD64_SPECS_BY_MNEMONIC
@@ -286,6 +287,7 @@ def _assemble_general(  # noqa: C901
 
     rm_blob = b''
     rm_reloc: Relocation | None = None
+    seg_byte = b''
     if has_modrm:
         if reg_num is None:
             reg_num = modrm_ext
@@ -294,6 +296,8 @@ def _assemble_general(  # noqa: C901
             rex |= (((reg_num >> 3) & 1) << 2) | ((number >> 3) & 1)
             rm_blob = _BYTES[0xc0 | ((reg_num & 0b111) << 3) | (number & 0b111)]
         elif isinstance(rm, Amd64Memory):
+            if rm.segment is not None:
+                seg_byte = _BYTES[rm.segment.value]
             mrm = memory_rm(rm, imm_size)
             rex |= (((reg_num >> 3) & 1) << 2) | (mrm[0] << 1) | mrm[1]
             rm_blob = _BYTES[(mrm[2] << 6) | ((reg_num & 0b111) << 3) | mrm[3]]
@@ -316,7 +320,7 @@ def _assemble_general(  # noqa: C901
     if opcode_reg is not None:
         opcode = opcode[:-1] + _BYTES[opcode[-1] | (opcode_reg & 0b111)]
 
-    out = b'\xf0' + prefixes if lock else prefixes
+    out = (b'\xf0' if lock else b'') + seg_byte + prefixes
     if emit_rex:
         out += _BYTES[rex]
     out += opcode
@@ -1037,11 +1041,15 @@ def _ensure_mnemonic(mnemonic: str) -> tuple[tuple[_Form, ...], ...] | None:
 ##
 
 
-def _apply_lock(res: _Encoded) -> _Encoded:
+def _apply_prefix(res: _Encoded, seg: Amd64Segment | None, lock: bool) -> _Encoded:
+    pfx = (b'\xf0' if lock else b'') + (_BYTES[seg.value] if seg is not None else b'')
+    if not pfx:
+        return res
     data, relocs = res
     if relocs:
-        return b'\xf0' + data, tuple(r.shifted(1) for r in relocs)
-    return b'\xf0' + data, ()
+        n = len(pfx)
+        return pfx + data, tuple(r.shifted(n) for r in relocs)
+    return pfx + data, ()
 
 
 def encode_amd64(  # noqa: C901
@@ -1075,7 +1083,12 @@ def encode_amd64(  # noqa: C901
                 fn2 = _IDX2.get(key2)
         if fn2 is not None:
             if (res := fn2(o0, o1)) is not None:
-                return _apply_lock(res) if lock else res
+                seg = (
+                    ta.cast(Amd64Memory, o0).segment if k0 is Amd64Memory else
+                    ta.cast(Amd64Memory, o1).segment if k1 is Amd64Memory else
+                    None
+                )
+                return _apply_prefix(res, seg, lock) if (lock or seg is not None) else res
             raise EncodingError(
                 f'no encodable form of {mnemonic!r} for operands {operands!r} '
                 f'({len(AMD64_SPECS_BY_MNEMONIC[mnemonic])} forms considered)',
@@ -1098,7 +1111,8 @@ def encode_amd64(  # noqa: C901
                 fn1 = _IDX1.get(key1)
         if fn1 is not None:
             if (res := fn1(o0)) is not None:
-                return _apply_lock(res) if lock else res
+                seg = ta.cast(Amd64Memory, o0).segment if k0 is Amd64Memory else None
+                return _apply_prefix(res, seg, lock) if (lock or seg is not None) else res
             raise EncodingError(
                 f'no encodable form of {mnemonic!r} for operands {operands!r} '
                 f'({len(AMD64_SPECS_BY_MNEMONIC[mnemonic])} forms considered)',
@@ -1114,7 +1128,7 @@ def encode_amd64(  # noqa: C901
                 _warm_mnemonic(mnemonic)
                 res0 = _IDX0.get(mnemonic)
         if res0 is not None:
-            return _apply_lock(res0) if lock else res0
+            return _apply_prefix(res0, None, lock) if lock else res0
 
     elif n == 3:
         o0 = operands[0]
@@ -1143,7 +1157,7 @@ def encode_amd64(  # noqa: C901
                 fn3 = _IDX3.get(key3)
         if fn3 is not None:
             if (res := fn3(o0, o1, o2)) is not None:
-                return _apply_lock(res) if lock else res
+                return _apply_prefix(res, None, lock) if lock else res
             raise EncodingError(
                 f'no encodable form of {mnemonic!r} for operands {operands!r} '
                 f'({len(AMD64_SPECS_BY_MNEMONIC[mnemonic])} forms considered)',

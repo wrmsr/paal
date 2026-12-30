@@ -17,6 +17,7 @@ import typing as ta
 
 from ...asm.arm64.assembler import Arm64Assembler
 from ...asm.arm64.encoding import encode_arm64
+from ...asm.arm64.operands import Arm64Barrier
 from ...asm.arm64.operands import Arm64Condition
 from ...asm.arm64.operands import Arm64MemOffset
 from ...asm.arm64.operands import Arm64MemPostIndex
@@ -25,9 +26,9 @@ from ...asm.arm64.operands import Arm64MemReg
 from ...asm.arm64.operands import Arm64RegShift
 from ...asm.arm64.operands import Arm64ShiftedImmediate
 from ...asm.arm64.operands import Arm64ShiftKind
+from ...asm.arm64.operands import Arm64SysReg
 from ...asm.arm64.registers import Arm64Register
 from ...asm.arm64.registers import Arm64Registers
-from ...asm.errors import UnsupportedFeatureError
 from ...asm.labels import Label
 from ...asm.relocations import SymbolRef
 from ...asm.relocations import SymbolRefModifier
@@ -124,6 +125,7 @@ _X30 = Arm64Registers.X30
 _SP = Arm64Registers.SP
 
 _CONDITIONS: ta.Mapping[str, Arm64Condition] = frozendict({c.name.lower(): c for c in Arm64Condition})
+_BARRIERS: ta.Mapping[str, Arm64Barrier] = frozendict({b.name.lower(): b for b in Arm64Barrier})
 
 _BCC: ta.Mapping[int, tuple[str, str]] = frozendict({c: (f'b.{s}', f'b.{n}') for c, (s, n) in _CTOA.items()})
 
@@ -166,6 +168,8 @@ def _compile_operand(tok: str) -> _Spec:
             return _Spec('lit', reg)
         if (cond := _CONDITIONS.get(tok)) is not None:
             return _Spec('lit', cond)
+        if (bar := _BARRIERS.get(tok)) is not None:
+            return _Spec('lit', bar)
         return die(f'invalid template operand {tok!r}')
 
     i = 1
@@ -354,7 +358,19 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             emit('add', rn, rn, SymbolRef(name, c.bits, SymbolRefModifier.PAGEOFF))
 
         elif c.sym.type in (SEXTTHR, STHR):
-            raise UnsupportedFeatureError('thread-local storage is not supported')
+            if self._ctx.T.apple:
+                emit('adrp', rn, SymbolRef(name, 0, SymbolRefModifier.TLVP_PAGE))
+                emit('ldr', rn, Arm64MemOffset(rn, SymbolRef(name, 0, SymbolRefModifier.TLVP_PAGEOFF)))
+            elif c.sym.type == SEXTTHR:
+                check(c.bits == 0)
+                emit('mrs', rn, Arm64SysReg.TPIDR_EL0)
+                emit('adrp', _X16, SymbolRef(name, 0, SymbolRefModifier.GOTTPREL_PAGE))
+                emit('ldr', _X16, Arm64MemOffset(_X16, SymbolRef(name, 0, SymbolRefModifier.GOTTPREL_LO12)))
+                emit('add', rn, rn, _X16)
+            else:
+                emit('mrs', rn, Arm64SysReg.TPIDR_EL0)
+                emit('add', rn, rn, SymbolRef(name, c.bits, SymbolRefModifier.TPREL_HI12))
+                emit('add', rn, rn, SymbolRef(name, c.bits, SymbolRefModifier.TPREL_LO12_NC))
 
         elif c.sym.type == SEXT:
             # qbe 80d745c: an extern's offset is added after the GOT load (isel splits it off), never folded in here
@@ -444,7 +460,9 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             return
 
         if i.op == O.dbgloc:
-            return  # (debug info: no code)
+            self._rec = None
+            self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
+            return
 
         if i.op == O.retaddr:
             check(is_reg(i.to))
@@ -489,6 +507,14 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 emit('cset', _reg(ref_val(i.to), KW), Arm64Condition.EQ)
             return
 
+        if O.xchgb <= i.op <= O.xaddl:
+            self._emit_atomic_rmw_asm(i)
+            return
+
+        if O.xcmpxchgb <= i.op <= O.xcmpxchgl:
+            self._emit_xcmpxchg_asm(i)
+            return
+
         if is_load(i.op):
             i = self._fixmem(i, 0, e)
 
@@ -496,6 +522,62 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             i = self._fixmem(i, 1, e)
 
         self._emitins_table(i, e)
+
+    def _emit_atomic_rmw_asm(self, i: Ins) -> None:
+        check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0) and is_reg(i.arg1))
+        emit = self._emit
+        op = i.op
+        is_add = op >= O.xaddb
+        idx = (op - O.xaddb) if is_add else (op - O.xchgb)
+        sfx = ('b', 'h', '', '')[idx]
+        k = KL if idx == 3 else KW
+        val_r = _reg(ref_val(i.arg0), k)
+        addr_m = Arm64MemOffset(_reg(ref_val(i.arg1), KL), 0)
+        if req(i.to, R):
+            dst_r = Arm64Registers.XZR if k == KL else Arm64Registers.WZR
+        else:
+            dst_r = _reg(ref_val(i.to), k)
+        if self._ctx.T.lse:
+            emit(('ldaddal' if is_add else 'swpal') + sfx, val_r, dst_r, addr_m)
+            return
+        w16 = Arm64Registers.W16
+        w17 = Arm64Registers.W17
+        r16 = Arm64Registers.X16 if k == KL else w16
+        r17 = Arm64Registers.X17 if k == KL else w17
+        if not is_add:
+            emit(f'ldaxr{sfx}', r17, addr_m)
+            emit(f'stlxr{sfx}', w16, val_r, addr_m)
+            emit('cbnz', w16, -8)
+            if not req(i.to, R):
+                emit('mov', dst_r, r17)
+        else:
+            emit(f'ldaxr{sfx}', r17, addr_m)
+            emit('add', r16, r17, val_r)
+            emit(f'stlxr{sfx}', w17, r16, addr_m)
+            emit('cbnz', w17, -12)
+            if not req(i.to, R):
+                emit('sub', dst_r, r16, val_r)
+
+    def _emit_xcmpxchg_asm(self, i: Ins) -> None:
+        check(is_reg(i.arg0) and is_reg(i.arg1))
+        emit = self._emit
+        idx = i.op - O.xcmpxchgb
+        sfx = ('b', 'h', '', '')[idx]
+        k = KL if idx == 3 else KW
+        addr_m = Arm64MemOffset(_reg(ref_val(i.arg0), KL), 0)
+        des_r = _reg(ref_val(i.arg1), k)
+        r0 = Arm64Registers.X0 if k == KL else Arm64Registers.W0
+        if self._ctx.T.lse:
+            emit(f'casal{sfx}', r0, des_r, addr_m)
+            return
+        w16 = Arm64Registers.W16
+        r17 = Arm64Registers.X17 if k == KL else Arm64Registers.W17
+        emit(f'ldaxr{sfx}', r17, addr_m)
+        emit('cmp', r17, r0)
+        emit('b.ne', 12)
+        emit(f'stlxr{sfx}', w16, des_r, addr_m)
+        emit('cbnz', w16, -16)
+        emit('mov', r0, r17)
 
     def _sp_add(self, mnemonic: str, n: int) -> None:
         # `add`/`sub sp, sp, n` for a frame adjustment: an immediate, or through x16 when it is too big for one
@@ -739,6 +821,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     continue
 
                 i = item
+                if i.op == O.dbgloc:
+                    self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
+                    run_data = None
+                    continue
+
                 if i.op == O.coldmap:
                     sidx = rsval(i.arg0)
                     site = fn.cold_sites[sidx]

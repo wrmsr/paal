@@ -1,0 +1,849 @@
+"""
+Static and local initializer lowering with full C11 + GNU C coverage:
+- Nested multi-level designators (`.a.b[2].c = v`, `[lo ... hi].x = v`)
+- Anonymous struct/union promoted member designators
+- Static & local bitfield initialization
+- C11 §6.7.9 brace elision (`int m[2][2] = {1, 2, 3, 4};`, nested struct elision)
+- Static compound literals & address-of-member/element (`&g.field`, `&g[i]`, `(int[]){1, 2}`)
+"""
+import struct
+import typing as ta
+
+from ...errors import LowerError
+from ...errors import TypeCheckError
+from ...ir import IR_U8
+from ...ir import AtomicStore
+from ...ir import Blit
+from ...ir import DataBytes
+from ...ir import DataItem
+from ...ir import DataSymRef
+from ...ir import DataZero
+from ...ir import IntConst
+from ...ir import IrGlobal
+from ...ir import IrValue
+from ...ir import Linkage
+from ...ir import MemoryOrder
+from ...ir import Store
+from ...ir import ZeroMem
+from ...parsing import BinaryExpr
+from ...parsing import CastExpr
+from ...parsing import CompoundLitExpr
+from ...parsing import ExprNode
+from ...parsing import FieldDesignator
+from ...parsing import FloatLitExpr
+from ...parsing import IdentExpr
+from ...parsing import IndexDesignator
+from ...parsing import IndexExpr
+from ...parsing import InitItem
+from ...parsing import InitList
+from ...parsing import MemberExpr
+from ...parsing import StringLitExpr
+from ...parsing import UnaryExpr
+from ...types import ArrayType
+from ...types import CType
+from ...types import FloatKind
+from ...types import FloatType
+from ...types import FuncType
+from ...types import IntRank
+from ...types import IntType
+from ...types import PtrType
+from ...types import RecordRefType
+from ...types import is_atomic_type
+from ...types import is_volatile_type
+from ..literals import parse_float_literal
+from ..literals import parse_string_parts
+from ..scopes import SymKind
+from .state import LoweringState
+from .state import LValue
+from .state import TypedVal
+
+
+##
+
+
+def _is_char_array(ty: CType) -> bool:
+    return isinstance(ty, ArrayType) and isinstance(ty.elem, IntType) and ty.elem.rank is IntRank.CHAR
+
+
+class _StaticImage:
+    """
+    Sparse byte + pointer-relocation builder for static initializers.
+    Handles arbitrary overwrites, nested designators, bitfields, and huge sparse zero arrays in O(written bytes).
+    """
+
+    def __init__(self, size: int, *, ptr_size: int) -> None:
+        super().__init__()
+
+        self.size = size
+        self.ptr_size = ptr_size
+        self._bytes: dict[int, int] = {}
+        self._relocs: dict[int, DataSymRef] = {}
+
+    def _clear_relocs_in(self, start: int, end: int) -> None:
+        if not self._relocs:
+            return
+        to_del = [off for off in self._relocs if off < end and off + self.ptr_size > start]
+        for off in to_del:
+            del self._relocs[off]
+
+    def put_bytes(self, offset: int, data: bytes) -> None:
+        if offset < 0 or offset >= self.size:
+            return
+        limit = min(len(data), self.size - offset)
+        self._clear_relocs_in(offset, offset + limit)
+        for i in range(limit):
+            b = data[i]
+            if b:
+                self._bytes[offset + i] = b
+            else:
+                self._bytes.pop(offset + i, None)
+
+    def put_int(self, offset: int, size: int, value: int) -> None:
+        mask = (1 << (size * 8)) - 1
+        self.put_bytes(offset, (value & mask).to_bytes(size, 'little'))
+
+    def put_float(self, offset: int, size: int, value: float) -> None:
+        fmt = '<f' if size == 4 else '<d'
+        self.put_bytes(offset, struct.pack(fmt, value))
+
+    def put_bitfield(
+            self,
+            offset: int,
+            storage_size: int,
+            bit_offset: int,
+            bit_width: int,
+            value: int,
+    ) -> None:
+        cur = 0
+        for i in range(storage_size):
+            cur |= self._bytes.get(offset + i, 0) << (i * 8)
+        field_mask = (1 << bit_width) - 1
+        cur &= ~(field_mask << bit_offset)
+        cur |= (value & field_mask) << bit_offset
+        self.put_int(offset, storage_size, cur)
+
+    def put_reloc(self, offset: int, ref: DataSymRef) -> None:
+        if offset < 0 or offset + self.ptr_size > self.size:
+            return
+        self._clear_relocs_in(offset, offset + self.ptr_size)
+        for i in range(self.ptr_size):
+            self._bytes.pop(offset + i, None)
+        self._relocs[offset] = ref
+
+    def to_data_items(self) -> list[DataItem]:
+        if self.size <= 0:
+            return []
+        events = sorted(set(self._bytes) | set(self._relocs))
+        if not events:
+            return [DataZero(self.size)]
+
+        out: list[DataItem] = []
+        cursor = 0
+        idx = 0
+        n = len(events)
+        while idx < n:
+            pos = events[idx]
+            if pos < cursor:
+                idx += 1
+                continue
+            if pos > cursor:
+                out.append(DataZero(pos - cursor))
+                cursor = pos
+            if pos in self._relocs:
+                out.append(self._relocs[pos])
+                cursor = pos + self.ptr_size
+                idx += 1
+                continue
+            # Coalesce contiguous non-zero byte run (stopping before any reloc or gap).
+            buf = bytearray()
+            while cursor < self.size and cursor not in self._relocs and cursor in self._bytes:
+                buf.append(self._bytes[cursor])
+                cursor += 1
+            out.append(DataBytes(bytes(buf)))
+            while idx < n and events[idx] < cursor:
+                idx += 1
+
+        if cursor < self.size:
+            out.append(DataZero(self.size - cursor))
+        return out
+
+
+##
+
+
+class InitLowerer:
+    """Lowers static/global and local stack initializers (arrays, structs, unions, nested designators, scalars)."""
+
+    def __init__(
+            self,
+            state: LoweringState,
+            *,
+            lower_expr: ta.Callable[[ExprNode], TypedVal],
+            store_lvalue: ta.Callable[[LValue, TypedVal], TypedVal],
+    ) -> None:
+        super().__init__()
+
+        self._s = state
+        self._lower_expr = lower_expr
+        self._store_lvalue = store_lvalue
+
+    def infer_array_length(self, ty: ArrayType, init: InitList | ExprNode) -> ArrayType:
+        if isinstance(init, StringLitExpr):
+            bs = parse_string_parts(init.parts)
+            return ArrayType(ty.elem, len(bs) + 1)
+        if isinstance(init, InitList):
+            if _is_char_array(ty) and len(init.items) == 1 and isinstance(init.items[0].value, StringLitExpr):
+                bs = parse_string_parts(init.items[0].value.parts)
+                return ArrayType(ty.elem, len(bs) + 1)
+            max_idx = 0
+            cur = 0
+            pos = 0
+            items = init.items
+            while pos < len(items):
+                item = items[pos]
+                if item.designators and isinstance(item.designators[0], IndexDesignator):
+                    des = item.designators[0]
+                    cur = self._s.const_eval.eval_int(des.end_index if des.end_index is not None else des.index)
+                    pos += 1
+                elif self._needs_brace_elision(ty.elem, item):
+                    pos = self._skip_brace_elided(ty.elem, items, pos)
+                else:
+                    pos += 1
+                cur += 1
+                max_idx = max(max_idx, cur)
+            return ArrayType(ty.elem, max_idx)
+        raise LowerError('cannot infer array length from initializer')
+
+    def _needs_brace_elision(self, target_ty: CType, item: InitItem) -> bool:
+        if item.designators:
+            return False
+        if not isinstance(target_ty, (ArrayType, RecordRefType)):
+            return False
+        if isinstance(item.value, InitList):
+            return False
+        if _is_char_array(target_ty) and isinstance(item.value, StringLitExpr):
+            return False
+        if isinstance(target_ty, RecordRefType) and isinstance(item.value, CompoundLitExpr):
+            return False
+        return True
+
+    def _skip_brace_elided(self, ty: CType, items: ta.Sequence[InitItem], pos: int) -> int:
+        """Advance `pos` across `items` by the number of flat initializer elements consumed by `ty`."""
+
+        if pos >= len(items) or items[pos].designators:
+            return pos
+        if isinstance(ty, ArrayType):
+            if _is_char_array(ty) and isinstance(items[pos].value, StringLitExpr):
+                return pos + 1
+            count = ty.length if ty.length is not None else 0
+            for _ in range(count):
+                if pos >= len(items) or items[pos].designators:
+                    break
+                if self._needs_brace_elision(ty.elem, items[pos]):
+                    pos = self._skip_brace_elided(ty.elem, items, pos)
+                else:
+                    pos += 1
+            return pos
+        if isinstance(ty, RecordRefType):
+            rl = self._s.layout.record_layout(ty.record_id)
+            if self._s.records.get(ty.record_id).is_union:
+                if rl.fields:
+                    fl = rl.fields[0]
+                    if self._needs_brace_elision(fl.ty, items[pos]):
+                        return self._skip_brace_elided(fl.ty, items, pos)
+                    return pos + 1
+                return pos
+            for fl in rl.fields:
+                if pos >= len(items) or items[pos].designators:
+                    break
+                if fl.name is None and fl.bit_width is not None:
+                    continue
+                if self._needs_brace_elision(fl.ty, items[pos]):
+                    pos = self._skip_brace_elided(fl.ty, items, pos)
+                else:
+                    pos += 1
+            return pos
+        return pos + 1
+
+    ##
+    # Static / global initializers -> `list[DataItem]`.
+
+    def build_static_init(self, ty: CType, init: InitList | ExprNode) -> list[DataItem]:
+        size = self._s.layout.size_of(ty)
+        img = _StaticImage(size, ptr_size=self._s.target.ptr_size)
+        self._fill_static(img, 0, ty, init)
+        return img.to_data_items()
+
+    def _fill_static(
+            self,
+            img: _StaticImage,
+            base_off: int,
+            ty: CType,
+            init: InitList | ExprNode,
+    ) -> None:
+        if isinstance(init, CompoundLitExpr) and isinstance(ty, (RecordRefType, ArrayType)):
+            self._fill_static(img, base_off, ty, init.init)
+            return
+
+        if isinstance(ty, ArrayType):
+            self._fill_static_array(img, base_off, ty, init)
+            return
+
+        if isinstance(ty, RecordRefType):
+            self._fill_static_record(img, base_off, ty, init)
+            return
+
+        # Scalar initializer (allow single-element `{val}` or `{}` brace wrapping per C11).
+        if isinstance(init, InitList):
+            if not init.items:
+                return
+            self._fill_static(img, base_off, ty, init.items[0].value)
+            return
+
+        if isinstance(ty, FloatType):
+            fval = self._eval_static_float(init)
+            img.put_float(base_off, 4 if ty.kind is FloatKind.FLOAT else 8, fval)
+            return
+
+        if isinstance(ty, PtrType):
+            sym_ref = self._try_eval_static_addr(init)
+            if sym_ref is not None:
+                img.put_reloc(base_off, sym_ref)
+                return
+            ival = self._s.const_eval.eval_int(init)
+            img.put_int(base_off, self._s.target.ptr_size, ival)
+            return
+
+        ival = self._s.const_eval.eval_int(init)
+        img.put_int(base_off, self._s.layout.size_of(ty), ival)
+
+    def _fill_static_array(
+            self,
+            img: _StaticImage,
+            base_off: int,
+            ty: ArrayType,
+            init: InitList | ExprNode,
+    ) -> None:
+        if isinstance(init, StringLitExpr):
+            bs = parse_string_parts(init.parts)
+            length = ty.length if ty.length is not None else len(bs) + 1
+            img.put_bytes(base_off, bs[:length])
+            return
+
+        if not isinstance(init, InitList):
+            raise LowerError('unsupported static array initializer')
+
+        if _is_char_array(ty) and len(init.items) == 1 and not init.items[0].designators:
+            if isinstance(init.items[0].value, StringLitExpr):
+                bs = parse_string_parts(init.items[0].value.parts)
+                length = ty.length if ty.length is not None else len(bs) + 1
+                img.put_bytes(base_off, bs[:length])
+                return
+
+        elem_sz = self._s.layout.size_of(ty.elem)
+        arr_len = ty.length
+        items = init.items
+        idx = 0
+        pos = 0
+        while pos < len(items):
+            item = items[pos]
+            if item.designators and isinstance(item.designators[0], IndexDesignator):
+                des = item.designators[0]
+                lo = self._s.const_eval.eval_int(des.index)
+                hi = self._s.const_eval.eval_int(des.end_index) if des.end_index is not None else lo
+                for k in range(lo, hi + 1):
+                    if arr_len is None or k < arr_len:
+                        self._fill_static_designated(
+                            img,
+                            base_off + k * elem_sz,
+                            ty.elem,
+                            item.designators[1:],
+                            item.value,
+                        )
+                idx = hi + 1
+                pos += 1
+                continue
+
+            if arr_len is not None and idx >= arr_len:
+                break
+            sub_off = base_off + idx * elem_sz
+            if self._needs_brace_elision(ty.elem, item):
+                pos = self._fill_static_brace_elided(img, sub_off, ty.elem, items, pos)
+            else:
+                self._fill_static(img, sub_off, ty.elem, item.value)
+                pos += 1
+            idx += 1
+
+    def _fill_static_record(
+            self,
+            img: _StaticImage,
+            base_off: int,
+            ty: RecordRefType,
+            init: InitList | ExprNode,
+    ) -> None:
+        if not isinstance(init, InitList):
+            raise LowerError('record static initializer must be brace-enclosed')
+        rl = self._s.layout.record_layout(ty.record_id)
+        if not init.items:
+            return
+
+        if self._s.records.get(ty.record_id).is_union:
+            for item in init.items:
+                if item.designators and isinstance(item.designators[0], FieldDesignator):
+                    fl = rl.by_name[item.designators[0].name]
+                    self._fill_static_field(img, base_off, fl, item.designators[1:], item.value)
+                elif rl.fields:
+                    fl = rl.fields[0]
+                    if self._needs_brace_elision(fl.ty, item):
+                        self._fill_static_brace_elided(img, base_off + fl.offset, fl.ty, [item], 0)
+                    else:
+                        self._fill_static_field(img, base_off, fl, (), item.value)
+            return
+
+        items = init.items
+        fidx = 0
+        pos = 0
+        while pos < len(items):
+            item = items[pos]
+            if item.designators and isinstance(item.designators[0], FieldDesignator):
+                fname = item.designators[0].name
+                fl = rl.by_name[fname]
+                self._fill_static_field(img, base_off, fl, item.designators[1:], item.value)
+                fidx = self._next_field_index_after(rl, fname, fl.offset)
+                pos += 1
+                continue
+
+            while fidx < len(rl.fields) and rl.fields[fidx].name is None and rl.fields[fidx].bit_width is not None:
+                fidx += 1
+            if fidx >= len(rl.fields):
+                break
+            fl = rl.fields[fidx]
+            if self._needs_brace_elision(fl.ty, item):
+                pos = self._fill_static_brace_elided(img, base_off + fl.offset, fl.ty, items, pos)
+            else:
+                self._fill_static_field(img, base_off, fl, (), item.value)
+                pos += 1
+            fidx += 1
+
+    def _next_field_index_after(self, rl: ta.Any, fname: str, fl_offset: int) -> int:
+        for k, cand in enumerate(rl.fields):
+            if cand.name == fname:
+                return k + 1
+        # Promoted anonymous record field: advance past its enclosing anonymous member.
+        for k, cand in enumerate(rl.fields):
+            if cand.name is None and isinstance(cand.ty, RecordRefType):
+                sz = self._s.layout.size_of(cand.ty)
+                if cand.offset <= fl_offset < cand.offset + sz:
+                    return k + 1
+        return len(rl.fields)
+
+    def _fill_static_field(
+            self,
+            img: _StaticImage,
+            rec_base: int,
+            fl: ta.Any,
+            rest_des: ta.Sequence[ta.Any],
+            val: InitList | ExprNode,
+    ) -> None:
+        if rest_des:
+            self._fill_static_designated(img, rec_base + fl.offset, fl.ty, rest_des, val)
+            return
+        if fl.bit_width is not None:
+            raw_val = val
+            if isinstance(raw_val, InitList):
+                if not raw_val.items:
+                    return
+                raw_val = raw_val.items[0].value
+            if not isinstance(raw_val, ExprNode):
+                raise LowerError('bitfield static initializer must be an integer constant expression')
+            ival = self._s.const_eval.eval_int(raw_val)
+            img.put_bitfield(
+                rec_base + fl.offset,
+                self._s.layout.size_of(fl.ty),
+                fl.bit_offset or 0,
+                fl.bit_width,
+                ival,
+            )
+            return
+        self._fill_static(img, rec_base + fl.offset, fl.ty, val)
+
+    def _fill_static_designated(
+            self,
+            img: _StaticImage,
+            base_off: int,
+            ty: CType,
+            rest: ta.Sequence[ta.Any],
+            val: InitList | ExprNode,
+    ) -> None:
+        if not rest:
+            self._fill_static(img, base_off, ty, val)
+            return
+        head = rest[0]
+        if isinstance(head, FieldDesignator) and isinstance(ty, RecordRefType):
+            fl = self._s.layout.record_layout(ty.record_id).by_name[head.name]
+            self._fill_static_field(img, base_off, fl, rest[1:], val)
+            return
+        if isinstance(head, IndexDesignator) and isinstance(ty, ArrayType):
+            lo = self._s.const_eval.eval_int(head.index)
+            hi = self._s.const_eval.eval_int(head.end_index) if head.end_index is not None else lo
+            elem_sz = self._s.layout.size_of(ty.elem)
+            for k in range(lo, hi + 1):
+                self._fill_static_designated(img, base_off + k * elem_sz, ty.elem, rest[1:], val)
+            return
+        raise LowerError(f'invalid nested static designator {head!r} for type {ty!r}')
+
+    def _fill_static_brace_elided(
+            self,
+            img: _StaticImage,
+            base_off: int,
+            ty: CType,
+            items: ta.Sequence[InitItem],
+            pos: int,
+    ) -> int:
+        if pos >= len(items) or items[pos].designators:
+            return pos
+        if isinstance(ty, ArrayType):
+            if _is_char_array(ty) and isinstance(items[pos].value, StringLitExpr):
+                self._fill_static(img, base_off, ty, items[pos].value)
+                return pos + 1
+            count = ty.length if ty.length is not None else 0
+            elem_sz = self._s.layout.size_of(ty.elem)
+            for idx in range(count):
+                if pos >= len(items) or items[pos].designators:
+                    break
+                sub_off = base_off + idx * elem_sz
+                if self._needs_brace_elision(ty.elem, items[pos]):
+                    pos = self._fill_static_brace_elided(img, sub_off, ty.elem, items, pos)
+                else:
+                    self._fill_static(img, sub_off, ty.elem, items[pos].value)
+                    pos += 1
+            return pos
+        if isinstance(ty, RecordRefType):
+            rl = self._s.layout.record_layout(ty.record_id)
+            if self._s.records.get(ty.record_id).is_union:
+                if rl.fields:
+                    fl = rl.fields[0]
+                    if self._needs_brace_elision(fl.ty, items[pos]):
+                        return self._fill_static_brace_elided(img, base_off + fl.offset, fl.ty, items, pos)
+                    self._fill_static_field(img, base_off, fl, (), items[pos].value)
+                    return pos + 1
+                return pos
+            for fl in rl.fields:
+                if pos >= len(items) or items[pos].designators:
+                    break
+                if fl.name is None and fl.bit_width is not None:
+                    continue
+                if self._needs_brace_elision(fl.ty, items[pos]):
+                    pos = self._fill_static_brace_elided(img, base_off + fl.offset, fl.ty, items, pos)
+                else:
+                    self._fill_static_field(img, base_off, fl, (), items[pos].value)
+                    pos += 1
+            return pos
+        self._fill_static(img, base_off, ty, items[pos].value)
+        return pos + 1
+
+    def _eval_static_float(self, node: ExprNode) -> float:
+        if isinstance(node, FloatLitExpr):
+            val, _ = parse_float_literal(node.raw)
+            return val
+        if isinstance(node, UnaryExpr) and node.op == '-':
+            return -self._eval_static_float(node.operand)
+        if isinstance(node, UnaryExpr) and node.op == '+':
+            return self._eval_static_float(node.operand)
+        if isinstance(node, CastExpr):
+            return self._eval_static_float(node.expr)
+        return float(self._s.const_eval.eval_int(node))
+
+    def _try_eval_static_addr(self, node: ExprNode) -> DataSymRef | None:
+        if isinstance(node, CastExpr):
+            return self._try_eval_static_addr(node.expr)
+        if isinstance(node, StringLitExpr):
+            return DataSymRef(self._s.intern_string(parse_string_parts(node.parts)), 0)
+        if isinstance(node, CompoundLitExpr):
+            ty = self._s.type_resolver.resolve_type_name(node.type_name)
+            if isinstance(ty, ArrayType) and ty.length is None:
+                ty = self.infer_array_length(ty, node.init)
+            idx = self._s.next_static_id()
+            ir_name = f'.Lclit_{idx}'
+            data_items = self.build_static_init(ty, node.init)
+            self._s.globals_list.append(IrGlobal(
+                name=ir_name,
+                align=self._s.layout.align_of(ty),
+                linkage=Linkage.INTERNAL,
+                readonly=False,
+                items=tuple(data_items),
+            ))
+            self._s.defined_symbols.add(ir_name)
+            return DataSymRef(ir_name, 0)
+        if isinstance(node, IdentExpr):
+            sym = self._s.scopes.lookup_symbol(node.name)
+            if sym is not None and sym.kind in (SymKind.GLOBAL, SymKind.FUNC, SymKind.STATIC_LOCAL):
+                if isinstance(sym.ty, (ArrayType, FuncType)):
+                    return DataSymRef(sym.ir_name, 0)
+        if isinstance(node, UnaryExpr) and node.op == '&':
+            return self._try_eval_static_lvalue_addr(node.operand)
+        if isinstance(node, BinaryExpr) and node.op in ('+', '-'):
+            base = self._try_eval_static_addr(node.left)
+            if base is not None:
+                off = self._s.const_eval.eval_int(node.right)
+                # Scale offset if pointer arithmetic on typed static address.
+                stride = self._static_ptr_stride(node.left)
+                if node.op == '-':
+                    off = -off
+                return DataSymRef(base.symbol, base.offset + off * stride)
+        return None
+
+    def _static_ptr_stride(self, node: ExprNode) -> int:
+        try:
+            infer = self._s.const_eval._infer_expr_type  # noqa: SLF001
+            ty = infer(node) if infer is not None else None
+        except (TypeCheckError, LowerError):
+            return 1
+        if isinstance(ty, ArrayType):
+            return self._s.layout.size_of(ty.elem)
+        if isinstance(ty, PtrType):
+            return self._s.layout.size_of(ty.pointee)
+        return 1
+
+    def _try_eval_static_lvalue_addr(self, node: ExprNode) -> DataSymRef | None:
+        if isinstance(node, IdentExpr):
+            sym = self._s.scopes.lookup_symbol(node.name)
+            if sym is not None and sym.kind in (SymKind.GLOBAL, SymKind.FUNC, SymKind.STATIC_LOCAL):
+                return DataSymRef(sym.ir_name, 0)
+            return None
+        if isinstance(node, CompoundLitExpr):
+            return self._try_eval_static_addr(node)
+        if isinstance(node, MemberExpr) and not node.via_ptr:
+            base = self._try_eval_static_lvalue_addr(node.base)
+            if base is None:
+                return None
+            base_ty = self._static_lvalue_type(node.base)
+            if isinstance(base_ty, RecordRefType):
+                fl = self._s.layout.record_layout(base_ty.record_id).by_name.get(node.member)
+                if fl is not None:
+                    return DataSymRef(base.symbol, base.offset + fl.offset)
+            return None
+        if isinstance(node, IndexExpr):
+            base = self._try_eval_static_lvalue_addr(node.base)
+            if base is None:
+                return None
+            base_ty = self._static_lvalue_type(node.base)
+            if isinstance(base_ty, ArrayType):
+                idx = self._s.const_eval.eval_int(node.index)
+                return DataSymRef(base.symbol, base.offset + idx * self._s.layout.size_of(base_ty.elem))
+            return None
+        return None
+
+    def _static_lvalue_type(self, node: ExprNode) -> CType | None:
+        if isinstance(node, IdentExpr):
+            sym = self._s.scopes.lookup_symbol(node.name)
+            return sym.ty if sym is not None else None
+        if isinstance(node, MemberExpr) and not node.via_ptr:
+            bt = self._static_lvalue_type(node.base)
+            if isinstance(bt, RecordRefType):
+                fl = self._s.layout.record_layout(bt.record_id).by_name.get(node.member)
+                return fl.ty if fl is not None else None
+        if isinstance(node, IndexExpr):
+            bt = self._static_lvalue_type(node.base)
+            if isinstance(bt, ArrayType):
+                return bt.elem
+        return None
+
+    ##
+    # Local stack initializers (supports nested `.a.b[i].c`, `[lo ... hi]`, and brace elision).
+
+    def emit_local_init(self, addr: IrValue, ty: CType, init: InitList | ExprNode) -> None:
+        fb = self._s.cur_fb()
+        if isinstance(ty, ArrayType):
+            fb.emit(ZeroMem(addr, self._s.layout.size_of(ty)))
+            if isinstance(init, StringLitExpr):
+                bs = parse_string_parts(init.parts)
+                limit = ty.length if ty.length is not None else len(bs) + 1
+                for i, b in enumerate(bs[:limit]):
+                    fb.emit(Store(self._s.ptr_add_const(addr, i), IntConst(b, IR_U8), IR_U8))
+                return
+            if isinstance(init, InitList):
+                if _is_char_array(ty) and len(init.items) == 1 and not init.items[0].designators:
+                    if isinstance(init.items[0].value, StringLitExpr):
+                        self.emit_local_init(addr, ty, init.items[0].value)
+                        return
+                elem_sz = self._s.layout.size_of(ty.elem)
+                items = init.items
+                idx = 0
+                pos = 0
+                while pos < len(items):
+                    item = items[pos]
+                    if item.designators and isinstance(item.designators[0], IndexDesignator):
+                        des = item.designators[0]
+                        lo = self._s.const_eval.eval_int(des.index)
+                        hi = self._s.const_eval.eval_int(des.end_index) if des.end_index is not None else lo
+                        for k in range(lo, hi + 1):
+                            sub_addr = self._s.ptr_add_const(addr, k * elem_sz)
+                            self._emit_designated_tail(sub_addr, ty.elem, item.designators[1:], item.value)
+                        idx = hi + 1
+                        pos += 1
+                        continue
+                    sub_addr = self._s.ptr_add_const(addr, idx * elem_sz)
+                    if self._needs_brace_elision(ty.elem, item):
+                        pos = self._emit_local_brace_elided(sub_addr, ty.elem, items, pos)
+                    else:
+                        self.emit_local_init(sub_addr, ty.elem, item.value)
+                        pos += 1
+                    idx += 1
+                return
+            raise LowerError('unsupported local array initializer')
+
+        if isinstance(ty, RecordRefType):
+            if isinstance(init, InitList):
+                rl = self._s.layout.record_layout(ty.record_id)
+                fb.emit(ZeroMem(addr, rl.size))
+                items = init.items
+                fidx = 0
+                pos = 0
+                while pos < len(items):
+                    item = items[pos]
+                    if item.designators and isinstance(item.designators[0], FieldDesignator):
+                        fname = item.designators[0].name
+                        fl = rl.by_name[fname]
+                        fidx = self._next_field_index_after(rl, fname, fl.offset)
+                        sub_addr = self._s.ptr_add_const(addr, fl.offset)
+                        if len(item.designators) > 1:
+                            self._emit_designated_tail(sub_addr, fl.ty, item.designators[1:], item.value)
+                        elif fl.bit_width is not None:
+                            raw_val = item.value if isinstance(item.value, ExprNode) else item.value.items[0].value
+                            if not isinstance(raw_val, ExprNode):
+                                raise LowerError('nested init list not supported for bitfield')
+                            self._store_lvalue(
+                                LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width),
+                                self._lower_expr(raw_val),
+                            )
+                        else:
+                            self.emit_local_init(sub_addr, fl.ty, item.value)
+                        pos += 1
+                        continue
+                    while (
+                        fidx < len(rl.fields)
+                        and rl.fields[fidx].name is None
+                        and rl.fields[fidx].bit_width is not None
+                    ):
+                        fidx += 1
+                    if fidx >= len(rl.fields):
+                        break
+                    fl = rl.fields[fidx]
+                    sub_addr = self._s.ptr_add_const(addr, fl.offset)
+                    if fl.bit_width is not None and isinstance(item.value, ExprNode):
+                        rhs = self._lower_expr(item.value)
+                        self._store_lvalue(LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width), rhs)
+                        pos += 1
+                    elif self._needs_brace_elision(fl.ty, item):
+                        pos = self._emit_local_brace_elided(sub_addr, fl.ty, items, pos)
+                    else:
+                        self.emit_local_init(sub_addr, fl.ty, item.value)
+                        pos += 1
+                    fidx += 1
+                return
+            rhs = self._lower_expr(init)
+            fb.emit(Blit(dst=addr, src=rhs.val, size=self._s.layout.size_of(ty)))
+            return
+
+        if isinstance(init, InitList):
+            if not init.items:
+                fb.emit(ZeroMem(addr, self._s.layout.size_of(ty)))
+                return
+            self.emit_local_init(addr, ty, init.items[0].value)
+            return
+
+        rhs = self._lower_expr(init)
+        conv = self._s.convert(rhs, ty)
+        sc_ty = self._s.typeconv.to_ir_scalar(ty)
+        if is_atomic_type(ty):
+            fb.emit(AtomicStore(addr, conv.val, sc_ty, MemoryOrder.SEQ_CST))
+        else:
+            fb.emit(Store(addr, conv.val, sc_ty, volatile=is_volatile_type(ty)))
+
+    def _emit_local_brace_elided(
+            self,
+            addr: IrValue,
+            ty: CType,
+            items: ta.Sequence[InitItem],
+            pos: int,
+    ) -> int:
+        if pos >= len(items) or items[pos].designators:
+            return pos
+        if isinstance(ty, ArrayType):
+            if _is_char_array(ty) and isinstance(items[pos].value, StringLitExpr):
+                self.emit_local_init(addr, ty, items[pos].value)
+                return pos + 1
+            count = ty.length if ty.length is not None else 0
+            elem_sz = self._s.layout.size_of(ty.elem)
+            for idx in range(count):
+                if pos >= len(items) or items[pos].designators:
+                    break
+                sub_addr = self._s.ptr_add_const(addr, idx * elem_sz)
+                if self._needs_brace_elision(ty.elem, items[pos]):
+                    pos = self._emit_local_brace_elided(sub_addr, ty.elem, items, pos)
+                else:
+                    self.emit_local_init(sub_addr, ty.elem, items[pos].value)
+                    pos += 1
+            return pos
+        if isinstance(ty, RecordRefType):
+            rl = self._s.layout.record_layout(ty.record_id)
+            if self._s.records.get(ty.record_id).is_union:
+                if rl.fields:
+                    fl = rl.fields[0]
+                    sub_addr = self._s.ptr_add_const(addr, fl.offset)
+                    if self._needs_brace_elision(fl.ty, items[pos]):
+                        return self._emit_local_brace_elided(sub_addr, fl.ty, items, pos)
+                    self.emit_local_init(sub_addr, fl.ty, items[pos].value)
+                    return pos + 1
+                return pos
+            for fl in rl.fields:
+                if pos >= len(items) or items[pos].designators:
+                    break
+                if fl.name is None and fl.bit_width is not None:
+                    continue
+                sub_addr = self._s.ptr_add_const(addr, fl.offset)
+                val_node = items[pos].value
+                if fl.bit_width is not None and isinstance(val_node, ExprNode):
+                    self._store_lvalue(
+                        LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width),
+                        self._lower_expr(val_node),
+                    )
+                    pos += 1
+                elif self._needs_brace_elision(fl.ty, items[pos]):
+                    pos = self._emit_local_brace_elided(sub_addr, fl.ty, items, pos)
+                else:
+                    self.emit_local_init(sub_addr, fl.ty, items[pos].value)
+                    pos += 1
+            return pos
+        self.emit_local_init(addr, ty, items[pos].value)
+        return pos + 1
+
+    def _emit_designated_tail(
+            self,
+            addr: IrValue,
+            ty: CType,
+            rest: ta.Sequence[ta.Any],
+            val: InitList | ExprNode,
+    ) -> None:
+        if not rest:
+            self.emit_local_init(addr, ty, val)
+            return
+        head = rest[0]
+        if isinstance(head, FieldDesignator) and isinstance(ty, RecordRefType):
+            fl = self._s.layout.record_layout(ty.record_id).by_name[head.name]
+            sub_addr = self._s.ptr_add_const(addr, fl.offset)
+            if not rest[1:] and fl.bit_width is not None and isinstance(val, ExprNode):
+                self._store_lvalue(LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width), self._lower_expr(val))
+                return
+            self._emit_designated_tail(sub_addr, fl.ty, rest[1:], val)
+            return
+        if isinstance(head, IndexDesignator) and isinstance(ty, ArrayType):
+            lo = self._s.const_eval.eval_int(head.index)
+            hi = self._s.const_eval.eval_int(head.end_index) if head.end_index is not None else lo
+            elem_sz = self._s.layout.size_of(ty.elem)
+            for k in range(lo, hi + 1):
+                sub_addr = self._s.ptr_add_const(addr, k * elem_sz)
+                self._emit_designated_tail(sub_addr, ty.elem, rest[1:], val)
+            return
+        raise LowerError(f'invalid nested designator {head!r} for type {ty!r}')

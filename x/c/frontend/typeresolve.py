@@ -1,0 +1,319 @@
+"""C11 + GNU C type-specifier and declarator resolver operating on native `x.c.parsing.ast` nodes."""
+import typing as ta
+
+from ..errors import TypeCheckError
+from ..parsing import ArrayDeclarator
+from ..parsing import AtomicTypeSpec
+from ..parsing import BuiltinTypeSpec
+from ..parsing import DeclaratorNode
+from ..parsing import DeclSpecs
+from ..parsing import EnumSpec
+from ..parsing import ExprNode
+from ..parsing import FieldDeclNode
+from ..parsing import FuncDeclarator
+from ..parsing import GnuAttr
+from ..parsing import IdentDeclarator
+from ..parsing import PtrDeclarator
+from ..parsing import RecordSpec
+from ..parsing import StaticAssertNode
+from ..parsing import TypedefNameSpec
+from ..parsing import TypeNameNode
+from ..parsing import TypeofSpec
+from ..parsing import declarator_name
+from ..types import C_BOOL
+from ..types import C_DOUBLE
+from ..types import C_FLOAT
+from ..types import C_INT
+from ..types import C_LDOUBLE
+from ..types import C_LLONG
+from ..types import C_LONG
+from ..types import C_SCHAR
+from ..types import C_SHORT
+from ..types import C_UCHAR
+from ..types import C_UINT
+from ..types import C_ULLONG
+from ..types import C_ULONG
+from ..types import C_USHORT
+from ..types import C_VOID
+from ..types import ArrayType
+from ..types import CType
+from ..types import EnumType
+from ..types import FieldDecl
+from ..types import FuncParamType
+from ..types import FuncType
+from ..types import LayoutCalculator
+from ..types import PtrType
+from ..types import RecordRefType
+from ..types import RecordRegistry
+from ..types import VoidType
+from ..types import decay_type
+from ..types import make_atomic
+from ..types import make_volatile
+from .scopes import ScopeStack
+from .scopes import SymbolEntry
+from .scopes import SymKind
+
+
+##
+
+
+class TypeResolver:
+    """Resolves native `DeclSpecs`, `DeclaratorNode`, `TypeNameNode`, `RecordSpec`, and `EnumSpec` into `CType`."""
+
+    def __init__(
+            self,
+            *,
+            layout: LayoutCalculator,
+            records: RecordRegistry,
+            scopes: ScopeStack,
+            eval_const: ta.Callable[[ExprNode], int],
+            infer_expr_type: ta.Callable[[ExprNode], CType] | None = None,
+    ) -> None:
+        super().__init__()
+
+        self._layout = layout
+        self._records = records
+        self._scopes = scopes
+        self._eval_const = eval_const
+        self._infer_expr_type = infer_expr_type
+
+    def set_infer_expr_type(self, fn: ta.Callable[[ExprNode], CType]) -> None:
+        self._infer_expr_type = fn
+
+    def resolve_type_name(self, tname: TypeNameNode) -> CType:
+        base = self.resolve_specs(tname.specs)
+        return self.apply_declarator(base, tname.declarator)
+
+    def resolve_decl(self, specs: DeclSpecs, declarator: DeclaratorNode | None) -> CType:
+        base = self.resolve_specs(specs)
+        return self.apply_declarator(base, declarator)
+
+    def resolve_specs(self, specs: DeclSpecs) -> CType:
+        ty = self._resolve_specs_inner(specs)
+        if '_Atomic' in specs.quals:
+            ty = make_atomic(ty)
+        if 'volatile' in specs.quals:
+            ty = make_volatile(ty)
+        return ty
+
+    def _resolve_specs_inner(self, specs: DeclSpecs) -> CType:
+        if not specs.type_specs:
+            return C_INT
+
+        # Single non-builtin specifier (struct/union/enum/typedef/typeof/_Atomic(T)).
+        if len(specs.type_specs) == 1:
+            ts = specs.type_specs[0]
+            if isinstance(ts, TypedefNameSpec):
+                return self._lookup_typedef(ts)
+            if isinstance(ts, RecordSpec):
+                return self._resolve_record(ts, extra_attrs=specs.attrs)
+            if isinstance(ts, EnumSpec):
+                return self._resolve_enum(ts)
+            if isinstance(ts, AtomicTypeSpec):
+                return make_atomic(self.resolve_type_name(ts.type_name))
+            if isinstance(ts, TypeofSpec):
+                return self._resolve_typeof(ts)
+
+        # Builtin primitive specifier combination.
+        counts: dict[str, int] = {}
+        for ts in specs.type_specs:
+            if isinstance(ts, BuiltinTypeSpec):
+                counts[ts.name] = counts.get(ts.name, 0) + 1
+            elif isinstance(ts, TypedefNameSpec):
+                return self._lookup_typedef(ts)
+            elif isinstance(ts, RecordSpec):
+                return self._resolve_record(ts, extra_attrs=specs.attrs)
+            elif isinstance(ts, EnumSpec):
+                return self._resolve_enum(ts)
+            elif isinstance(ts, AtomicTypeSpec):
+                return make_atomic(self.resolve_type_name(ts.type_name))
+            elif isinstance(ts, TypeofSpec):
+                return self._resolve_typeof(ts)
+
+        if 'void' in counts:
+            return C_VOID
+        if '_Bool' in counts:
+            return C_BOOL
+        if 'float' in counts or '_Float32' in counts:
+            return C_FLOAT
+        if 'double' in counts or '_Float64' in counts or '_Float32x' in counts:
+            return C_LDOUBLE if 'long' in counts else C_DOUBLE
+        if '_Float128' in counts or '_Float64x' in counts:
+            return C_LDOUBLE
+
+        unsigned = 'unsigned' in counts
+        signed = 'signed' in counts
+
+        if 'char' in counts:
+            if unsigned:
+                return C_UCHAR
+            if signed:
+                return C_SCHAR
+            return self._layout.char_type()
+        if 'short' in counts:
+            return C_USHORT if unsigned else C_SHORT
+        longs = counts.get('long', 0)
+        if longs >= 2 or '__int128' in counts:
+            return C_ULLONG if unsigned else C_LLONG
+        if longs == 1:
+            return C_ULONG if unsigned else C_LONG
+        if 'int' in counts or unsigned or signed:
+            return C_UINT if unsigned else C_INT
+
+        raise TypeCheckError(f'unrecognized C type specifiers: {specs.type_specs!r}', location=specs.span.to_location())
+
+    def apply_declarator(self, base_ty: CType, decl: DeclaratorNode | None) -> CType:
+        """Apply a root-to-leaf declarator chain to `base_ty`."""
+
+        cur = base_ty
+        node = decl
+        while node is not None:
+            if isinstance(node, IdentDeclarator):
+                return cur
+            if isinstance(node, PtrDeclarator):
+                cur = PtrType(
+                    cur,
+                    is_const='const' in node.quals,
+                    is_atomic='_Atomic' in node.quals,
+                    is_volatile='volatile' in node.quals,
+                )
+                node = node.inner
+            elif isinstance(node, ArrayDeclarator):
+                length: int | None = None
+                if node.size is not None:
+                    length = self._eval_const(node.size)
+                cur = ArrayType(cur, length)
+                node = node.inner
+            elif isinstance(node, FuncDeclarator):
+                cur = self._build_func_type(cur, node)
+                node = node.inner
+            else:
+                raise TypeCheckError(f'unsupported declarator node: {type(node).__name__}')
+        return cur
+
+    def extract_align_override(self, specs: DeclSpecs, attrs: ta.Sequence[GnuAttr] = ()) -> int | None:
+        align_ov: int | None = None
+        for al in specs.alignas:
+            if isinstance(al.target, TypeNameNode):
+                v = self._layout.align_of(self.resolve_type_name(al.target))
+            else:
+                v = self._eval_const(al.target)
+            align_ov = v if align_ov is None else max(align_ov, v)
+        for attr in (*specs.attrs, *attrs):
+            if attr.name == 'aligned':
+                if attr.args and isinstance(attr.args[0], ExprNode):
+                    v = self._eval_const(attr.args[0])
+                else:
+                    v = self._layout.target.max_align
+                align_ov = v if align_ov is None else max(align_ov, v)
+        return align_ov
+
+    def _lookup_typedef(self, ts: TypedefNameSpec) -> CType:
+        td = self._scopes.lookup_typedef(ts.name)
+        if td is not None:
+            return td
+        if ts.name == '__builtin_va_list':
+            # Default builtin va_list pointer representation if `<stdarg.h>` wasn't included.
+            return PtrType(C_VOID)
+        if ts.name == '__uint128_t':
+            return C_ULLONG
+        if ts.name == '__int128_t':
+            return C_LLONG
+        raise TypeCheckError(f'unknown typedef name: {ts.name!r}', location=ts.span.to_location())
+
+    def _resolve_typeof(self, ts: TypeofSpec) -> CType:
+        if isinstance(ts.target, TypeNameNode):
+            return self.resolve_type_name(ts.target)
+        if self._infer_expr_type is not None:
+            return self._infer_expr_type(ts.target)
+        raise TypeCheckError(
+            'cannot resolve typeof(expr) without expression type inference',
+            location=ts.span.to_location(),
+        )
+
+    def _build_func_type(self, ret_ty: CType, fdecl: FuncDeclarator) -> FuncType:
+        if fdecl.unprototyped:
+            return FuncType(ret=ret_ty, params=(), vararg=False, unprototyped=True)
+        if not fdecl.params:
+            return FuncType(ret=ret_ty, params=(), vararg=fdecl.vararg, unprototyped=False)
+        if (
+            len(fdecl.params) == 1 and
+            declarator_name(fdecl.params[0].declarator) is None and
+            isinstance(self.resolve_decl(fdecl.params[0].specs, fdecl.params[0].declarator), VoidType)
+        ):
+            return FuncType(ret=ret_ty, params=(), vararg=False, unprototyped=False)
+
+        params: list[FuncParamType] = []
+        for p in fdecl.params:
+            pty = decay_type(self.resolve_decl(p.specs, p.declarator))
+            pname = declarator_name(p.declarator)
+            params.append(FuncParamType(name=pname, ty=pty))
+        return FuncType(ret=ret_ty, params=tuple(params), vararg=fdecl.vararg, unprototyped=False)
+
+    def _resolve_record(self, node: RecordSpec, *, extra_attrs: ta.Sequence[GnuAttr] = ()) -> RecordRefType:
+        tag = node.tag
+        has_body = node.members is not None
+
+        ref: RecordRefType | None = None
+        if tag is not None:
+            existing = self._scopes.lookup_tag_local(tag) if has_body else self._scopes.lookup_tag(tag)
+            if isinstance(existing, RecordRefType):
+                if existing.is_union != node.is_union:
+                    raise TypeCheckError(
+                        f'tag {tag!r} redeclared with different struct/union kind',
+                        location=node.span.to_location(),
+                    )
+                ref = existing
+
+        if ref is None:
+            ref = self._records.declare(tag, is_union=node.is_union)
+            if tag is not None:
+                self._scopes.define_tag(tag, ref)
+
+        if has_body and node.members is not None:
+            all_attrs = (*node.attrs, *extra_attrs)
+            is_packed = any(a.name == 'packed' for a in all_attrs)
+            align_ov: int | None = None
+            for attr in all_attrs:
+                if attr.name == 'aligned':
+                    if attr.args and isinstance(attr.args[0], ExprNode):
+                        v = self._eval_const(attr.args[0])
+                    else:
+                        v = self._layout.target.max_align
+                    align_ov = v if align_ov is None else max(align_ov, v)
+
+            fields: list[FieldDecl] = []
+            for mem in node.members:
+                if isinstance(mem, StaticAssertNode):
+                    if self._eval_const(mem.cond) == 0:
+                        raise TypeCheckError('_Static_assert failed inside record', location=mem.span.to_location())
+                    continue
+                if isinstance(mem, FieldDeclNode):
+                    fty = self.resolve_decl(mem.specs, mem.declarator)
+                    fname = declarator_name(mem.declarator)
+                    bwidth = self._eval_const(mem.bit_width) if mem.bit_width is not None else None
+                    fields.append(FieldDecl(name=fname, ty=fty, bit_width=bwidth))
+
+            self._records.define(ref.record_id, fields, align_override=align_ov, is_packed=is_packed)
+
+        return ref
+
+    def _resolve_enum(self, node: EnumSpec) -> EnumType:
+        ety = EnumType(tag=node.tag, underlying=C_INT)
+        if node.tag is not None:
+            self._scopes.define_tag(node.tag, ety)
+
+        if node.enumerators is not None:
+            next_val = 0
+            for item in node.enumerators:
+                if item.value is not None:
+                    next_val = self._eval_const(item.value)
+                self._scopes.define_symbol(SymbolEntry(
+                    name=item.name,
+                    ty=C_INT,
+                    kind=SymKind.ENUM_CONST,
+                    enum_value=next_val,
+                ))
+                next_val += 1
+
+        return ety

@@ -1491,22 +1491,23 @@ def _process_dataclass__5a6ebca6249a646af781ba0104304949e4753d8a():
 
 
 @_register(
-    installer_sha1='655a94c882d0184db6c22af6c90f97b964ac609f',
+    installer_sha1='6fcc77edb427eadea3b597e1afc4329598a82067',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
             "e, False, False), ((('base', True, True, None, True, False, None, False, None), 'instance', 'value', False"
             "), (('index', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('scale', T"
             "rue, True, None, True, False, None, False, None), 'instance', 'value', False), (('disp', True, True, None,"
-            " True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, T"
-            "rue), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            " True, False, None, False, None), 'instance', 'value', False), (('segment', True, True, None, True, False,"
+            " None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, True), ((), ()"
+            ", False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.amd64.operands', 'Amd64Memory'),
     ),
 )
-def _process_dataclass__655a94c882d0184db6c22af6c90f97b964ac609f():
+def _process_dataclass__6fcc77edb427eadea3b597e1afc4329598a82067():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1517,6 +1518,7 @@ def _process_dataclass__655a94c882d0184db6c22af6c90f97b964ac609f():
         __dc_gen__init__default__disp__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__default__index__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__scale__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__segment__ = __dc_gen__spec__.fields[4].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -1533,13 +1535,14 @@ def _process_dataclass__655a94c882d0184db6c22af6c90f97b964ac609f():
                     self.base == other.base and
                     self.index == other.index and
                     self.scale == other.scale and
-                    self.disp == other.disp
+                    self.disp == other.disp and
+                    self.segment == other.segment
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('base', 'index', 'scale', 'disp'))
+        __dc_gen__frozen_field_names__ = frozenset(('base', 'index', 'scale', 'disp', 'segment'))
 
         def __setattr__(
             self,
@@ -1568,6 +1571,7 @@ def _process_dataclass__655a94c882d0184db6c22af6c90f97b964ac609f():
                 self.index,
                 self.scale,
                 self.disp,
+                self.segment,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -1578,11 +1582,13 @@ def _process_dataclass__655a94c882d0184db6c22af6c90f97b964ac609f():
             index=__dc_gen__init__default__index__,
             scale=__dc_gen__init__default__scale__,
             disp=__dc_gen__init__default__disp__,
+            segment=__dc_gen__init__default__segment__,
         ):
             __dc_gen__object_setattr__(self, 'base', base)
             __dc_gen__object_setattr__(self, 'index', index)
             __dc_gen__object_setattr__(self, 'scale', scale)
             __dc_gen__object_setattr__(self, 'disp', disp)
+            __dc_gen__object_setattr__(self, 'segment', segment)
             self.__post_init__()
 
         __dc_gen__set_cls_attr__(
@@ -1596,6 +1602,7 @@ def _process_dataclass__655a94c882d0184db6c22af6c90f97b964ac609f():
                 'index',
                 'scale',
                 'disp',
+                'segment',
             ),
             return_type=None,
         )
@@ -1607,7 +1614,8 @@ def _process_dataclass__655a94c882d0184db6c22af6c90f97b964ac609f():
                 f"base={self.base!r}, "
                 f"index={self.index!r}, "
                 f"scale={self.scale!r}, "
-                f"disp={self.disp!r}"
+                f"disp={self.disp!r}, "
+                f"segment={self.segment!r}"
                 ")"
             )
 

@@ -12,8 +12,10 @@ import typing as ta
 from ...utils import dataclasses as dc
 from ..load import loadsz
 from ..load import storesz
+from ..ops import NOP
 from ..ops import J
 from ..ops import O
+from ..ops import is_atomic_op
 from ..ops import is_load
 from ..ops import is_store
 from ..types import CBITS
@@ -59,11 +61,7 @@ _PURE_STOP_OPS: ta.AbstractSet[int] = frozenset((
     O.salloc,
     O.swap,
     O.dbgloc,
-    O.ldarl,
-    O.stlrl,
-    O.stlrb,
-    O.casb,
-    O.xcasb,
+    *(op for op in range(NOP) if is_atomic_op(op)),
 ))
 
 

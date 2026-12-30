@@ -26,16 +26,23 @@ def _format_symbol_ref(ref: SymbolRef, *, dialect: AsmDialect) -> str:
         return f'{ref.name}@plt{add}'
     if ref.modifier is SymbolRefModifier.GOTPCREL:
         return f'{ref.name}@gotpcrel{add}'
+    if ref.modifier is SymbolRefModifier.TPOFF:
+        return f'{ref.name}@tpoff{add}'
+    if ref.modifier is SymbolRefModifier.GOTTPOFF:
+        return f'{ref.name}@gottpoff{add}'
+    if ref.modifier is SymbolRefModifier.TLVP:
+        return f'{ref.name}@tlvp{add}'
     raise UnsupportedFeatureError(f'symbol modifier not printable on amd64: {ref.modifier.name}')
 
 
 def _format_memory(m: Amd64Memory, *, dialect: AsmDialect) -> str:
+    seg_pfx = f'%{m.segment.name.lower()}:' if m.segment is not None else ''
     if m.is_rip_relative:
         if isinstance(m.disp, SymbolRef):
-            return f'{_format_symbol_ref(m.disp, dialect=dialect)}(%rip)'
+            return f'{seg_pfx}{_format_symbol_ref(m.disp, dialect=dialect)}(%rip)'
         if isinstance(m.disp, Label):
-            return f'{m.disp.name if m.disp.name is not None else repr(m.disp)}(%rip)'
-        return f'{m.disp}(%rip)'
+            return f'{seg_pfx}{m.disp.name if m.disp.name is not None else repr(m.disp)}(%rip)'
+        return f'{seg_pfx}{m.disp}(%rip)'
 
     if isinstance(m.disp, SymbolRef):
         disp_str = _format_symbol_ref(m.disp, dialect=dialect)
@@ -45,14 +52,14 @@ def _format_memory(m: Amd64Memory, *, dialect: AsmDialect) -> str:
         disp_str = ''
 
     if m.base is None and m.index is None:
-        return disp_str  # absolute
+        return f'{seg_pfx}{disp_str}'  # absolute
 
     inner = ''
     if m.base is not None:
         inner += f'%{m.base.name}'
     if m.index is not None:
         inner += f',%{m.index.name},{m.scale}'
-    return f'{disp_str}({inner})'
+    return f'{seg_pfx}{disp_str}({inner})'
 
 
 def format_amd64_operand(v: Amd64Operand, *, dialect: AsmDialect = AsmDialect.ELF) -> str:

@@ -12,6 +12,7 @@ from .check import check
 from .gcm import pinned
 from .ops import J
 from .ops import O
+from .ops import is_atomic_op
 from .types import CBITS
 from .types import KL
 from .types import KW
@@ -257,7 +258,7 @@ def place_compares(fn: Fn) -> int:
             b = b.link
             continue
         p = i.iid
-        if any(j.op in (O.call, O.coldmap, O.casb) for j in b.ins[p + 1:]):
+        if any(j.op in (O.call, O.coldmap) or is_atomic_op(j.op) for j in b.ins[p + 1:]):
             b = b.link
             continue
         del b.ins[p]

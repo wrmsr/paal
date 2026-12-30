@@ -143,9 +143,13 @@ _OSTORED = int(O.stored)
 _OVASTART = int(O.vastart)
 _OSTLRL = int(O.stlrl)
 _OSTLRB = int(O.stlrb)
+_OSTLRH = int(O.stlrh)
+_OSTLRW = int(O.stlrw)
+_OFENCE = int(O.fence)
 _OLDARL = int(O.ldarl)
 _OSQRTD = int(O.sqrtd)
 _ORETADDR = int(O.retaddr)
+_OCMPXCHGL = int(O.cmpxchgl)
 _NPUBOP = int(NPUBOP)
 
 
@@ -479,7 +483,7 @@ class Builder:
         # The inline field's getter materializes a fresh Def on every read.
         dst = rec.dst
         if dst is None:
-            if not (_OSTOREB <= op <= _OSTORED or op in (_OVASTART, _OSTLRL, _OSTLRB)):
+            if not (_OSTOREB <= op <= _OSTORED or op in (_OVASTART, _OSTLRL, _OSTLRB, _OSTLRH, _OSTLRW, _OFENCE)):
                 self.err('label, instruction or jump expected')
             r = R
             k = KW
@@ -492,7 +496,7 @@ class Builder:
             else:
                 k = kk
 
-        if not (0 < op < _NPUBOP or _OLDARL <= op <= _ORETADDR):
+        if not (0 < op < _NPUBOP or _OLDARL <= op <= _OCMPXCHGL):
             self.err('invalid instruction')
         if op == _ORETADDR:
             self._curf.leaf = False

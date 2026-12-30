@@ -24,10 +24,16 @@ class SectionKind(Enum):
     DATA = enum.auto()
     RODATA = enum.auto()
     BSS = enum.auto()
+    TDATA = enum.auto()
+    TBSS = enum.auto()
+    TLV_VARS = enum.auto()
+    INIT_ARRAY = enum.auto()
+    FINI_ARRAY = enum.auto()
+    DEBUG_LINE = enum.auto()
 
     @property
     def is_zerofill(self) -> bool:
-        return self is SectionKind.BSS
+        return self in (SectionKind.BSS, SectionKind.TBSS)
 
 
 class Section:

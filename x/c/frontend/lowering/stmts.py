@@ -1,0 +1,412 @@
+"""C11 + GNU C statement lowering (control flow, loops, switch incl. GNU case ranges, labels, goto, asm barriers)."""
+import typing as ta
+
+from paal.utils import check
+
+from ...errors import LowerError
+from ...ir import IR_I64
+from ...ir import IR_PTR
+from ...ir import AtomicFence
+from ...ir import Branch
+from ...ir import Call
+from ...ir import DbgLoc
+from ...ir import Jump
+from ...ir import MemoryOrder
+from ...ir import Return
+from ...ir import Store
+from ...ir import Switch
+from ...ir import SymAddr
+from ...parsing import AsmStmt
+from ...parsing import BreakStmt
+from ...parsing import CaseStmt
+from ...parsing import CompoundStmt
+from ...parsing import ComputedGotoStmt
+from ...parsing import ContinueStmt
+from ...parsing import DeclGroup
+from ...parsing import DefaultStmt
+from ...parsing import DoWhileStmt
+from ...parsing import EmptyStmt
+from ...parsing import ExprNode
+from ...parsing import ExprStmt
+from ...parsing import ForStmt
+from ...parsing import GotoStmt
+from ...parsing import IfStmt
+from ...parsing import LabelStmt
+from ...parsing import LocalLabelDecl
+from ...parsing import ReturnStmt
+from ...parsing import StaticAssertNode
+from ...parsing import StmtNode
+from ...parsing import SwitchStmt
+from ...parsing import WhileStmt
+from ...types import C_LONG
+from ...types import C_VOID_PTR
+from ...types import RecordRefType
+from ...types import VoidType
+from .state import LoweringState
+from .state import LValue
+from .state import SwitchCtx
+from .state import TypedVal
+
+
+##
+
+_TP_READ_MARKERS = (
+    'fs:0',
+    'fs:[0]',
+    'gs:0',
+    'gs:[0]',
+    'tpidr_el0',
+    'tpidrro_el0',
+)
+
+
+class StmtLowerer:
+    """Lowers C11 + GNU C statements into basic blocks and terminators on `LoweringState.cur_fb()`."""
+
+    def __init__(
+            self,
+            state: LoweringState,
+            *,
+            lower_expr: ta.Callable[[ExprNode], TypedVal],
+            lower_lvalue: ta.Callable[[ExprNode], LValue],
+            store_lvalue: ta.Callable[[LValue, TypedVal], TypedVal],
+            lower_local_decl: ta.Callable[[DeclGroup], None],
+            lower_static_assert: ta.Callable[[StaticAssertNode], None],
+    ) -> None:
+        super().__init__()
+
+        self._s = state
+        self._lower_expr = lower_expr
+        self._lower_lvalue = lower_lvalue
+        self._store_lvalue = store_lvalue
+        self._lower_local_decl = lower_local_decl
+        self._lower_static_assert = lower_static_assert
+
+    def lower_compound(self, comp: CompoundStmt, push_scope: bool = True) -> None:
+        if push_scope:
+            self._s.scopes.push()
+        try:
+            for item in comp.items:
+                self.lower_item(item)
+        finally:
+            if push_scope:
+                self._s.scopes.pop()
+
+    def lower_item(self, item: ta.Any) -> None:
+        if item is None or isinstance(item, (EmptyStmt, LocalLabelDecl)):
+            return
+        if isinstance(item, StaticAssertNode):
+            self._lower_static_assert(item)
+            return
+        if self._s.debug_info and not isinstance(item, CompoundStmt):
+            span = getattr(item, 'span', None)
+            if (
+                span is not None
+                and span.line > 0
+                and span.line != self._s.last_dbg_line
+                and (not self._s.source_filename or span.filename == self._s.source_filename)
+            ):
+                self._s.last_dbg_line = span.line
+                self._s.cur_fb().emit(DbgLoc(span.line, max(0, span.column)))
+        if isinstance(item, DeclGroup):
+            self._lower_local_decl(item)
+            return
+        if isinstance(item, CompoundStmt):
+            self.lower_compound(item, push_scope=True)
+            return
+        if isinstance(item, ExprStmt):
+            self._lower_expr(item.expr)
+            return
+        if isinstance(item, IfStmt):
+            self._lower_if(item)
+            return
+        if isinstance(item, WhileStmt):
+            self._lower_while(item)
+            return
+        if isinstance(item, DoWhileStmt):
+            self._lower_dowhile(item)
+            return
+        if isinstance(item, ForStmt):
+            self._lower_for(item)
+            return
+        if isinstance(item, SwitchStmt):
+            self._lower_switch(item)
+            return
+        if isinstance(item, CaseStmt):
+            self._lower_case(item)
+            return
+        if isinstance(item, DefaultStmt):
+            self._lower_default(item)
+            return
+        if isinstance(item, BreakStmt):
+            if not self._s.break_stack:
+                raise LowerError('break statement outside loop or switch', location=item.span.to_location())
+            self._s.cur_fb().terminate(Jump(self._s.break_stack[-1]))
+            return
+        if isinstance(item, ContinueStmt):
+            if not self._s.continue_stack:
+                raise LowerError('continue statement outside loop', location=item.span.to_location())
+            self._s.cur_fb().terminate(Jump(self._s.continue_stack[-1]))
+            return
+        if isinstance(item, ReturnStmt):
+            self._lower_return(item)
+            return
+        if isinstance(item, LabelStmt):
+            fb = self._s.cur_fb()
+            lbl = self._s.goto_labels.setdefault(item.name, fb.fresh_label(f'lbl_{item.name}_'))
+            if not fb.is_terminated:
+                fb.terminate(Jump(lbl))
+            fb.switch_to(lbl)
+            self.lower_item(item.stmt)
+            return
+        if isinstance(item, GotoStmt):
+            fb = self._s.cur_fb()
+            lbl = self._s.goto_labels.setdefault(item.label, fb.fresh_label(f'lbl_{item.label}_'))
+            fb.terminate(Jump(lbl))
+            return
+        if isinstance(item, ComputedGotoStmt):
+            fb = self._s.cur_fb()
+            target_tv = self._s.convert(self._lower_expr(item.target), C_LONG)
+            if self._s.computed_goto_slot is None:
+                self._s.computed_goto_slot = fb.alloca(8, 8, prefix='cg_tgt_')
+                self._s.computed_goto_dispatch_lbl = fb.fresh_label('cg_disp_')
+            fb.emit(Store(self._s.computed_goto_slot, target_tv.val, IR_I64))
+            fb.terminate(Jump(check.not_none(self._s.computed_goto_dispatch_lbl)))
+            return
+        if isinstance(item, AsmStmt):
+            self._lower_asm_stmt(item)
+            return
+        raise LowerError(f'unsupported statement node: {type(item).__name__}')
+
+    def _lower_asm_stmt(self, stmt: AsmStmt) -> None:
+        # Handle pure compiler/memory barriers (`__asm__ volatile("" ::: "memory")`), pause hints, and thread-pointer
+        # reads (`movq %%fs:0, %0` / `movq %%gs:0, %0` / `mrs %0, tpidr_el0` / `mrs %0, tpidrro_el0`).
+        tmpl = stmt.template.strip('" \t\n')
+        if not tmpl and not stmt.outputs and not stmt.inputs:
+            if any('memory' in c for c in stmt.clobbers):
+                self._s.cur_fb().emit(AtomicFence(MemoryOrder.ACQ_REL))
+            return
+        if tmpl in ('pause', 'rep; nop', 'yield', 'isb', 'dmb ish', 'mfence') and not stmt.outputs and not stmt.inputs:
+            self._s.cur_fb().emit(AtomicFence(MemoryOrder.RELAXED))
+            return
+        lower_tmpl = tmpl.lower()
+        if (
+            len(stmt.outputs) == 1
+            and not stmt.inputs
+            and any(m in lower_tmpl for m in _TP_READ_MARKERS)
+        ):
+            fb = self._s.cur_fb()
+            reg = fb.fresh_reg(IR_PTR, prefix='tp_')
+            fb.emit(Call(reg, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))
+            lv = self._lower_lvalue(stmt.outputs[0].expr)
+            self._store_lvalue(lv, TypedVal(reg, C_VOID_PTR))
+            return
+        raise LowerError(f'unsupported inline asm statement: {stmt.template!r}', location=stmt.span.to_location())
+
+    def _lower_if(self, stmt: IfStmt) -> None:
+        fb = self._s.cur_fb()
+        cond = self._s.to_cond_i32(self._lower_expr(stmt.cond))
+        then_lbl = fb.fresh_label('if_then_')
+        end_lbl = fb.fresh_label('if_end_')
+        if stmt.else_body is not None:
+            else_lbl = fb.fresh_label('if_else_')
+            fb.terminate(Branch(cond, then_lbl, else_lbl))
+            fb.switch_to(then_lbl)
+            self.lower_item(stmt.then_body)
+            if not fb.is_terminated:
+                fb.terminate(Jump(end_lbl))
+            fb.switch_to(else_lbl)
+            self.lower_item(stmt.else_body)
+            if not fb.is_terminated:
+                fb.terminate(Jump(end_lbl))
+        else:
+            fb.terminate(Branch(cond, then_lbl, end_lbl))
+            fb.switch_to(then_lbl)
+            self.lower_item(stmt.then_body)
+            if not fb.is_terminated:
+                fb.terminate(Jump(end_lbl))
+        fb.switch_to(end_lbl)
+
+    def _lower_while(self, stmt: WhileStmt) -> None:
+        fb = self._s.cur_fb()
+        cond_lbl = fb.fresh_label('while_cond_')
+        body_lbl = fb.fresh_label('while_body_')
+        end_lbl = fb.fresh_label('while_end_')
+
+        fb.terminate(Jump(cond_lbl))
+        fb.switch_to(cond_lbl)
+        cond = self._s.to_cond_i32(self._lower_expr(stmt.cond))
+        fb.terminate(Branch(cond, body_lbl, end_lbl))
+
+        self._s.break_stack.append(end_lbl)
+        self._s.continue_stack.append(cond_lbl)
+        try:
+            fb.switch_to(body_lbl)
+            self.lower_item(stmt.body)
+            if not fb.is_terminated:
+                fb.terminate(Jump(cond_lbl))
+        finally:
+            self._s.break_stack.pop()
+            self._s.continue_stack.pop()
+        fb.switch_to(end_lbl)
+
+    def _lower_dowhile(self, stmt: DoWhileStmt) -> None:
+        fb = self._s.cur_fb()
+        body_lbl = fb.fresh_label('do_body_')
+        cond_lbl = fb.fresh_label('do_cond_')
+        end_lbl = fb.fresh_label('do_end_')
+
+        fb.terminate(Jump(body_lbl))
+        self._s.break_stack.append(end_lbl)
+        self._s.continue_stack.append(cond_lbl)
+        try:
+            fb.switch_to(body_lbl)
+            self.lower_item(stmt.body)
+            if not fb.is_terminated:
+                fb.terminate(Jump(cond_lbl))
+        finally:
+            self._s.break_stack.pop()
+            self._s.continue_stack.pop()
+
+        fb.switch_to(cond_lbl)
+        cond = self._s.to_cond_i32(self._lower_expr(stmt.cond))
+        fb.terminate(Branch(cond, body_lbl, end_lbl))
+        fb.switch_to(end_lbl)
+
+    def _lower_for(self, stmt: ForStmt) -> None:
+        fb = self._s.cur_fb()
+        self._s.scopes.push()
+        try:
+            if isinstance(stmt.init, DeclGroup):
+                self._lower_local_decl(stmt.init)
+            elif stmt.init is not None:
+                self._lower_expr(stmt.init)
+
+            cond_lbl = fb.fresh_label('for_cond_')
+            body_lbl = fb.fresh_label('for_body_')
+            next_lbl = fb.fresh_label('for_next_')
+            end_lbl = fb.fresh_label('for_end_')
+
+            fb.terminate(Jump(cond_lbl))
+            fb.switch_to(cond_lbl)
+            if stmt.cond is not None:
+                cond = self._s.to_cond_i32(self._lower_expr(stmt.cond))
+                fb.terminate(Branch(cond, body_lbl, end_lbl))
+            else:
+                fb.terminate(Jump(body_lbl))
+
+            self._s.break_stack.append(end_lbl)
+            self._s.continue_stack.append(next_lbl)
+            try:
+                fb.switch_to(body_lbl)
+                self.lower_item(stmt.body)
+                if not fb.is_terminated:
+                    fb.terminate(Jump(next_lbl))
+            finally:
+                self._s.break_stack.pop()
+                self._s.continue_stack.pop()
+
+            fb.switch_to(next_lbl)
+            if stmt.step is not None:
+                self._lower_expr(stmt.step)
+            if not fb.is_terminated:
+                fb.terminate(Jump(cond_lbl))
+            fb.switch_to(end_lbl)
+        finally:
+            self._s.scopes.pop()
+
+    def _collect_switch_cases(self, stmt: StmtNode, ctx: SwitchCtx) -> None:
+        if isinstance(stmt, SwitchStmt):
+            return
+        fb = self._s.cur_fb()
+        if isinstance(stmt, CaseStmt):
+            lo = self._s.const_eval.eval_int(stmt.value)
+            hi = self._s.const_eval.eval_int(stmt.end_value) if stmt.end_value is not None else lo
+            lbl = fb.fresh_label('sw_case_')
+            for v in range(lo, hi + 1):
+                ctx.cases.append((v, lbl))
+            ctx.case_node_labels[id(stmt)] = lbl
+            self._collect_switch_cases(stmt.stmt, ctx)
+            return
+        if isinstance(stmt, DefaultStmt):
+            lbl = fb.fresh_label('sw_default_')
+            ctx.default_label = lbl
+            ctx.case_node_labels[id(stmt)] = lbl
+            self._collect_switch_cases(stmt.stmt, ctx)
+            return
+        if isinstance(stmt, CompoundStmt):
+            for it in stmt.items:
+                if isinstance(it, StmtNode):
+                    self._collect_switch_cases(it, ctx)
+            return
+        if isinstance(stmt, IfStmt):
+            self._collect_switch_cases(stmt.then_body, ctx)
+            if stmt.else_body is not None:
+                self._collect_switch_cases(stmt.else_body, ctx)
+            return
+        if isinstance(stmt, (WhileStmt, DoWhileStmt, ForStmt)):
+            self._collect_switch_cases(stmt.body, ctx)
+            return
+        if isinstance(stmt, LabelStmt):
+            self._collect_switch_cases(stmt.stmt, ctx)
+
+    def _lower_switch(self, stmt: SwitchStmt) -> None:
+        fb = self._s.cur_fb()
+        val = self._lower_expr(stmt.cond)
+        promoted = self._s.layout.promote_int(val.ty)
+        scrut = self._s.convert(val, promoted)
+
+        end_lbl = fb.fresh_label('sw_end_')
+        ctx = SwitchCtx(break_label=end_lbl, cases=[])
+        self._collect_switch_cases(stmt.body, ctx)
+
+        default_target = ctx.default_label if ctx.default_label is not None else end_lbl
+        fb.terminate(Switch(scrut.val, tuple(ctx.cases), default_target))
+
+        dead_lbl = fb.fresh_label('sw_body_')
+        fb.switch_to(dead_lbl)
+        self._s.break_stack.append(end_lbl)
+        self._s.switch_stack.append(ctx)
+        try:
+            self.lower_item(stmt.body)
+            if not fb.is_terminated:
+                fb.terminate(Jump(end_lbl))
+        finally:
+            self._s.switch_stack.pop()
+            self._s.break_stack.pop()
+        fb.switch_to(end_lbl)
+
+    def _lower_case(self, stmt: CaseStmt) -> None:
+        if not self._s.switch_stack:
+            raise LowerError('case label outside switch', location=stmt.span.to_location())
+        lbl = self._s.switch_stack[-1].case_node_labels[id(stmt)]
+        fb = self._s.cur_fb()
+        if not fb.is_terminated:
+            fb.terminate(Jump(lbl))
+        fb.switch_to(lbl)
+        self.lower_item(stmt.stmt)
+
+    def _lower_default(self, stmt: DefaultStmt) -> None:
+        if not self._s.switch_stack:
+            raise LowerError('default label outside switch', location=stmt.span.to_location())
+        lbl = self._s.switch_stack[-1].case_node_labels[id(stmt)]
+        fb = self._s.cur_fb()
+        if not fb.is_terminated:
+            fb.terminate(Jump(lbl))
+        fb.switch_to(lbl)
+        self.lower_item(stmt.stmt)
+
+    def _lower_return(self, stmt: ReturnStmt) -> None:
+        fb = self._s.cur_fb()
+        if stmt.value is None:
+            fb.terminate(Return(None))
+            return
+        val = self._lower_expr(stmt.value)
+        if isinstance(self._s.cur_fn_ret, VoidType):
+            fb.terminate(Return(None))
+            return
+        if isinstance(self._s.cur_fn_ret, RecordRefType):
+            fb.terminate(Return(val.val))
+            return
+        conv = self._s.convert(val, self._s.cur_fn_ret)
+        fb.terminate(Return(conv.val))

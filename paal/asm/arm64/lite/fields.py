@@ -19,3 +19,9 @@ class Arm64RelocationKind(RelocationKind):
     LDST128_LO12 = 'ldst128_lo12'
     GOT_PAGE21 = 'got_page21'    # adrp of a GOT entry
     GOT_LO12 = 'got_lo12'        # 64-bit load of a GOT entry :got_lo12:
+    TLSLE_ADD_TPREL_HI12 = 'tlsle_add_tprel_hi12'        # add #:tprel_hi12:sym, lsl #12
+    TLSLE_ADD_TPREL_LO12_NC = 'tlsle_add_tprel_lo12_nc'  # add #:tprel_lo12_nc:sym
+    TLSIE_ADR_GOTTPREL_PAGE21 = 'tlsie_adr_gottprel_page21'        # adrp :gottprel:sym
+    TLSIE_LD64_GOTTPREL_LO12_NC = 'tlsie_ld64_gottprel_lo12_nc'    # ldr [base, #:gottprel_lo12:sym]
+    TLVP_LOAD_PAGE21 = 'tlvp_load_page21'          # Mach-O adrp sym@tlvppage
+    TLVP_LOAD_PAGEOFF12 = 'tlvp_load_pageoff12'    # Mach-O ldr [base, sym@tlvppageoff]

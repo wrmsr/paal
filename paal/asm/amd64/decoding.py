@@ -19,7 +19,9 @@ from .forms import RegRole
 from .forms import RelRole
 from .forms import RmRole
 from .instructions import Amd64Instruction
+from .operands import Amd64Memory
 from .operands import Amd64Operand
+from .operands import Amd64Segment
 from .registers import Amd64Register
 from .registers import Amd64RegisterClass
 from .registers import find_register
@@ -43,13 +45,16 @@ _UNPACK_I64 = struct.Struct('<q').unpack_from
 _UNPACK_U64 = struct.Struct('<Q').unpack_from
 
 # Legacy prefix bitmask table indexed by byte value:
-# bit 0 = 0x66, bit 1 = 0xf2, bit 2 = 0xf3, bit 3 = 0xf0 (lock), bit 4 = other legacy prefix.
+# bit 0 = 0x66, bit 1 = 0xf2, bit 2 = 0xf3, bit 3 = 0xf0 (lock), bit 4 = other legacy prefix,
+# bit 5 = 0x64 (%fs), bit 6 = 0x65 (%gs).
 _PREFIX_BITS: tuple[int, ...] = tuple(
     1 if b == 0x66 else
     2 if b == 0xf2 else
     4 if b == 0xf3 else
     8 if b == 0xf0 else
-    16 if b in (0x67, 0x2e, 0x36, 0x3e, 0x26, 0x64, 0x65) else
+    32 if b == 0x64 else
+    64 if b == 0x65 else
+    16 if b in (0x67, 0x2e, 0x36, 0x3e, 0x26) else
     0
     for b in range(256)
 )
@@ -612,7 +617,16 @@ def decode_amd64_instruction(data: bytes, pos: int = 0) -> _Decoded:  # noqa: C9
             continue
         if suffix_len and data[pos:pos + suffix_len] != suffix:
             continue
-        return dec_fn(data, start, pos, n, last_op, rex_r, rex_x, rex_b, bool(pfx & 8))
+        dec = dec_fn(data, start, pos, n, last_op, rex_r, rex_x, rex_b, bool(pfx & 8))
+        if pfx & (32 | 64):
+            seg = Amd64Segment.FS if (pfx & 32) else Amd64Segment.GS
+            inst = dec.inst
+            ops = tuple(
+                Amd64Memory(o.base, o.index, o.scale, o.disp, seg) if isinstance(o, Amd64Memory) else o
+                for o in inst.operands
+            )
+            return _Decoded(Amd64Instruction(inst.mnemonic, ops, lock=inst.lock), dec.length)
+        return dec
 
     op_hex = f'0f{last_op:02x}' if b0 == 0x0f else f'{b0:02x}'
     raise DecodingError(f'no form matches opcode {op_hex} (prefixes/rex/digit mismatch)')

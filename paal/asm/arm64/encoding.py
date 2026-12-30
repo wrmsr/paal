@@ -41,6 +41,7 @@ from .fields import MovWideAliasField
 from .fields import RegField
 from .fields import RegShiftField
 from .fields import ShiftAmountField
+from .fields import SysRegField
 from .immediates import encode_logical_immediate
 from .immediates import movz_chunk
 from .instructions import Arm64Instruction
@@ -52,6 +53,7 @@ from .operands import Arm64MemOffset
 from .operands import Arm64Operand
 from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
+from .operands import Arm64SysReg
 from .registers import Arm64Register
 from .registers import Arm64RegisterKind
 from .specs import ARM64_SPECS_BY_MNEMONIC
@@ -113,6 +115,10 @@ def _enc_bti(v: Arm64BtiKind) -> int:
     return v.value << 6
 
 
+def _enc_sysreg(v: Arm64SysReg) -> int:
+    return v.value << 5
+
+
 def _enc_bit_high(v: int) -> int | None:
     if 32 <= v < 64:
         return (v - 32) << 19
@@ -137,8 +143,13 @@ def _enc_addsub_shifted(v: Arm64ShiftedImmediate) -> int | None:
 
 
 def _enc_addsub_sym(v: SymbolRef) -> tuple[int, Relocation] | None:
-    if v.modifier is SymbolRefModifier.PAGEOFF:
+    mod = v.modifier
+    if mod is SymbolRefModifier.PAGEOFF:
         return 0, Relocation(0, Arm64RelocationKind.ADD_LO12, v.name, v.addend)
+    if mod is SymbolRefModifier.TPREL_HI12:
+        return 1 << 22, Relocation(0, Arm64RelocationKind.TLSLE_ADD_TPREL_HI12, v.name, v.addend)
+    if mod is SymbolRefModifier.TPREL_LO12_NC:
+        return 0, Relocation(0, Arm64RelocationKind.TLSLE_ADD_TPREL_LO12_NC, v.name, v.addend)
     return None
 
 
@@ -157,6 +168,14 @@ def _enc_adrp_sym(v: SymbolRef) -> tuple[int, Relocation] | None:
         if v.addend:
             raise UnsupportedFeatureError('GOT page references cannot carry addends')
         return 0, Relocation(0, Arm64RelocationKind.GOT_PAGE21, v.name, 0)
+    if mod is SymbolRefModifier.GOTTPREL_PAGE:
+        if v.addend:
+            raise UnsupportedFeatureError('GOTTPREL page references cannot carry addends')
+        return 0, Relocation(0, Arm64RelocationKind.TLSIE_ADR_GOTTPREL_PAGE21, v.name, 0)
+    if mod is SymbolRefModifier.TLVP_PAGE:
+        if v.addend:
+            raise UnsupportedFeatureError('TLVP page references cannot carry addends')
+        return 0, Relocation(0, Arm64RelocationKind.TLVP_LOAD_PAGE21, v.name, 0)
     return None
 
 
@@ -279,6 +298,14 @@ def _make_mem_uimm12_enc(scale: int) -> _ExtraEnc:
                 if off.addend:
                     raise UnsupportedFeatureError('GOT page-offset references cannot carry addends')
                 return v.base.index << 5, Relocation(0, Arm64RelocationKind.GOT_LO12, off.name, 0)
+            if mod is SymbolRefModifier.GOTTPREL_LO12 and allow_got:
+                if off.addend:
+                    raise UnsupportedFeatureError('GOTTPREL page-offset references cannot carry addends')
+                return v.base.index << 5, Relocation(0, Arm64RelocationKind.TLSIE_LD64_GOTTPREL_LO12_NC, off.name, 0)
+            if mod is SymbolRefModifier.TLVP_PAGEOFF and allow_got:
+                if off.addend:
+                    raise UnsupportedFeatureError('TLVP page-offset references cannot carry addends')
+                return v.base.index << 5, Relocation(0, Arm64RelocationKind.TLVP_LOAD_PAGEOFF12, off.name, 0)
 
         return None
 
@@ -413,6 +440,9 @@ def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _
 
     if ft is BtiField:
         return {Arm64BtiKind: (None, _enc_bti)}
+
+    if ft is SysRegField:
+        return {Arm64SysReg: (None, _enc_sysreg)}
 
     return None
 

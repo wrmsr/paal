@@ -19,6 +19,7 @@ from .operands import Arm64MemReg
 from .operands import Arm64Operand
 from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
+from .operands import Arm64SysReg
 from .registers import Arm64Register
 
 
@@ -46,6 +47,14 @@ def _format_symbol_ref(ref: SymbolRef, *, dialect: AsmDialect, in_memory_operand
             return f':got:{name}{add}'
         if ref.modifier is SymbolRefModifier.GOT_PAGEOFF:
             return f'#:got_lo12:{name}{add}'
+        if ref.modifier is SymbolRefModifier.TPREL_HI12:
+            return f'#:tprel_hi12:{name}{add}, lsl #12'
+        if ref.modifier is SymbolRefModifier.TPREL_LO12_NC:
+            return f'#:tprel_lo12_nc:{name}{add}'
+        if ref.modifier is SymbolRefModifier.GOTTPREL_PAGE:
+            return f':gottprel:{name}{add}'
+        if ref.modifier is SymbolRefModifier.GOTTPREL_LO12:
+            return f'#:gottprel_lo12:{name}{add}'
     else:
         if ref.modifier is SymbolRefModifier.PLAIN:
             return f'{name}{add}'
@@ -57,6 +66,10 @@ def _format_symbol_ref(ref: SymbolRef, *, dialect: AsmDialect, in_memory_operand
             return f'{name}@gotpage{add}'
         if ref.modifier is SymbolRefModifier.GOT_PAGEOFF:
             return f'{name}@gotpageoff{add}'
+        if ref.modifier is SymbolRefModifier.TLVP_PAGE:
+            return f'{name}@tlvppage{add}'
+        if ref.modifier is SymbolRefModifier.TLVP_PAGEOFF:
+            return f'{name}@tlvppageoff{add}'
 
     raise UnsupportedFeatureError(f'symbol modifier not printable on arm64/{dialect.name}: {ref.modifier.name}')
 
@@ -105,6 +118,9 @@ def format_arm64_operand(v: Arm64Operand, *, dialect: AsmDialect = AsmDialect.EL
 
     if isinstance(v, Arm64BtiKind):
         return '' if v is Arm64BtiKind.NONE else v.name.lower()
+
+    if isinstance(v, Arm64SysReg):
+        return v.name.lower()
 
     raise TypeError(f'unprintable arm64 operand: {v!r}')
 

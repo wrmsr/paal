@@ -1,0 +1,899 @@
+"""C11 + GNU C expression, lvalue, call, `_Generic`, and C11 atomic builtin lowering."""
+import typing as ta
+
+from ...errors import LowerError
+from ...errors import TypeCheckError
+from ...ir import IR_F32
+from ...ir import IR_F64
+from ...ir import IR_I32
+from ...ir import IR_I64
+from ...ir import IR_PTR
+from ...ir import IR_VOID
+from ...ir import AtomicLoad
+from ...ir import AtomicRmw
+from ...ir import AtomicRmwKind
+from ...ir import AtomicStore
+from ...ir import BinOp
+from ...ir import BinOpKind
+from ...ir import Blit
+from ...ir import Branch
+from ...ir import Call
+from ...ir import CallArg
+from ...ir import Cast
+from ...ir import CmpOp
+from ...ir import CmpPred
+from ...ir import FloatConst
+from ...ir import IntConst
+from ...ir import IrValue
+from ...ir import Jump
+from ...ir import Load
+from ...ir import MemoryOrder
+from ...ir import Phi
+from ...ir import Store
+from ...ir import SymAddr
+from ...ir import UnaryOp
+from ...ir import UnaryOpKind
+from ...ir import VaArg
+from ...parsing import AlignofExpr
+from ...parsing import AssignExpr
+from ...parsing import BinaryExpr
+from ...parsing import BuiltinOffsetofExpr
+from ...parsing import BuiltinTypesCompatExpr
+from ...parsing import BuiltinVaArgExpr
+from ...parsing import CallExpr
+from ...parsing import CastExpr
+from ...parsing import CharLitExpr
+from ...parsing import CommaExpr
+from ...parsing import CompoundLitExpr
+from ...parsing import ExprNode
+from ...parsing import ExprStmt
+from ...parsing import FloatLitExpr
+from ...parsing import GenericExpr
+from ...parsing import IdentExpr
+from ...parsing import IndexExpr
+from ...parsing import IntLitExpr
+from ...parsing import LabelAddrExpr
+from ...parsing import MemberExpr
+from ...parsing import SizeofExpr
+from ...parsing import SourceSpan
+from ...parsing import StmtExpr
+from ...parsing import StringLitExpr
+from ...parsing import TernaryExpr
+from ...parsing import UnaryExpr
+from ...types import C_FLOAT
+from ...types import C_INT
+from ...types import C_LONG
+from ...types import C_VOID
+from ...types import C_VOID_PTR
+from ...types import ArrayType
+from ...types import CType
+from ...types import FloatType
+from ...types import FuncType
+from ...types import PtrType
+from ...types import RecordRefType
+from ...types import VoidType
+from ...types import decay_type
+from ...types import is_arithmetic_type
+from ...types import is_atomic_type
+from ...types import is_integer_type
+from ...types import is_volatile_type
+from ...types import strip_atomic
+from ..literals import parse_char_literal
+from ..literals import parse_float_literal
+from ..literals import parse_int_literal
+from ..literals import parse_string_parts
+from ..scopes import SymKind
+from .builtins import BuiltinLowerer
+from .state import LoweringState
+from .state import LValue
+from .state import TypedVal
+
+
+##
+
+
+_BINOP_MAP: ta.Mapping[str, BinOpKind] = frozendict({
+    '+': BinOpKind.ADD,
+    '-': BinOpKind.SUB,
+    '*': BinOpKind.MUL,
+    '/': BinOpKind.DIV,
+    '%': BinOpKind.REM,
+    '&': BinOpKind.AND,
+    '|': BinOpKind.OR,
+    '^': BinOpKind.XOR,
+    '<<': BinOpKind.SHL,
+    '>>': BinOpKind.SHR,
+})
+
+_CMP_MAP: ta.Mapping[str, CmpPred] = frozendict({
+    '==': CmpPred.EQ,
+    '!=': CmpPred.NE,
+    '<': CmpPred.LT,
+    '<=': CmpPred.LE,
+    '>': CmpPred.GT,
+    '>=': CmpPred.GE,
+})
+
+_ATOMIC_COMPOUND_RMW: ta.Mapping[str, AtomicRmwKind] = frozendict({
+    '+': AtomicRmwKind.ADD,
+    '-': AtomicRmwKind.SUB,
+    '&': AtomicRmwKind.AND,
+    '|': AtomicRmwKind.OR,
+    '^': AtomicRmwKind.XOR,
+})
+
+
+def _strip_generic_quals(ty: CType) -> CType:
+    ty = strip_atomic(ty)
+    if isinstance(ty, PtrType) and ty.is_const:
+        return PtrType(ty.pointee, is_const=False, is_atomic=False)
+    return ty
+
+
+class ExprLowerer:
+    """Lowers C11 + GNU C expressions, lvalues, calls, `_Generic`, and builtins into C-IR."""
+
+    def __init__(
+            self,
+            state: LoweringState,
+            *,
+            emit_local_init: ta.Callable[[IrValue, CType, ta.Any], None],
+            lower_stmt: ta.Callable[[ta.Any], None],
+    ) -> None:
+        super().__init__()
+
+        self._s = state
+        self._emit_local_init = emit_local_init
+        self._lower_stmt = lower_stmt
+        self._builtins = BuiltinLowerer(
+            state,
+            lower_expr=self.lower_expr,
+            lower_lvalue=self.lower_lvalue,
+            infer_expr_type=self.infer_expr_type,
+        )
+
+    ##
+    # Pure expression type inference (for `sizeof(expr)`, `typeof(expr)`, `_Generic`).
+
+    def infer_expr_type(self, node: ExprNode) -> CType:
+        if isinstance(node, IntLitExpr):
+            _, ity = parse_int_literal(node.raw, self._s.target)
+            return ity
+        if isinstance(node, FloatLitExpr):
+            _, fty = parse_float_literal(node.raw)
+            return fty
+        if isinstance(node, CharLitExpr):
+            return C_INT
+        if isinstance(node, StringLitExpr):
+            return ArrayType(self._s.layout.char_type(), len(parse_string_parts(node.parts)) + 1)
+        if isinstance(node, IdentExpr):
+            if node.name in ('__func__', '__FUNCTION__', '__PRETTY_FUNCTION__'):
+                return ArrayType(self._s.layout.char_type(), len(self._s.cur_fn_name.encode('utf-8')) + 1)
+            sym = self._s.scopes.lookup_symbol(node.name)
+            if sym is None:
+                raise TypeCheckError(f'undeclared identifier: {node.name!r}', location=node.span.to_location())
+            return sym.ty
+        if isinstance(node, IndexExpr):
+            bt = decay_type(self.infer_expr_type(node.base))
+            if isinstance(bt, PtrType):
+                return bt.pointee
+            it = decay_type(self.infer_expr_type(node.index))
+            if isinstance(it, PtrType):
+                return it.pointee
+            raise TypeCheckError('subscripted value is not a pointer or array', location=node.span.to_location())
+        if isinstance(node, MemberExpr):
+            base = self.infer_expr_type(node.base)
+            if node.via_ptr:
+                base = decay_type(base)
+                if not isinstance(base, PtrType):
+                    raise TypeCheckError('-> requires pointer to struct/union', location=node.span.to_location())
+                base = base.pointee
+            if not isinstance(base, RecordRefType):
+                raise TypeCheckError('member access on non-record type', location=node.span.to_location())
+            fl = self._s.layout.record_layout(base.record_id).by_name.get(node.member)
+            if fl is None:
+                raise TypeCheckError(f'unknown member {node.member!r}', location=node.span.to_location())
+            return fl.ty
+        if isinstance(node, UnaryExpr):
+            if node.op == '*':
+                pty = decay_type(self.infer_expr_type(node.operand))
+                if not isinstance(pty, PtrType):
+                    raise TypeCheckError('dereference of non-pointer', location=node.span.to_location())
+                return pty.pointee
+            if node.op == '&':
+                return PtrType(self.infer_expr_type(node.operand))
+            if node.op == '!':
+                return C_INT
+            op_ty = self.infer_expr_type(node.operand)
+            if node.op in ('+', '-', '~') and is_integer_type(op_ty):
+                return self._s.layout.promote_int(op_ty)
+            return op_ty
+        if isinstance(node, (SizeofExpr, AlignofExpr, BuiltinOffsetofExpr)):
+            return self._s.layout.size_t()
+        if isinstance(node, BuiltinTypesCompatExpr):
+            return C_INT
+        if isinstance(node, BuiltinVaArgExpr):
+            return self._s.type_resolver.resolve_type_name(node.type_name)
+        if isinstance(node, CastExpr):
+            return self._s.type_resolver.resolve_type_name(node.type_name)
+        if isinstance(node, CompoundLitExpr):
+            return self._s.type_resolver.resolve_type_name(node.type_name)
+        if isinstance(node, CallExpr):
+            if isinstance(node.callee, IdentExpr):
+                bty = self._builtins.infer_builtin_return_type(node.callee.name, node.args)
+                if bty is not None:
+                    return bty
+            fty = decay_type(self.infer_expr_type(node.callee))
+            if isinstance(fty, PtrType) and isinstance(fty.pointee, FuncType):
+                return fty.pointee.ret
+            return C_INT
+        if isinstance(node, LabelAddrExpr):
+            return C_VOID_PTR
+        if isinstance(node, BinaryExpr):
+            if node.op in ('==', '!=', '<', '<=', '>', '>=', '&&', '||'):
+                return C_INT
+            lt = decay_type(self.infer_expr_type(node.left))
+            rt = decay_type(self.infer_expr_type(node.right))
+            if isinstance(lt, PtrType) and isinstance(rt, PtrType):
+                return self._s.layout.ptrdiff_t()
+            if isinstance(lt, PtrType):
+                return lt
+            if isinstance(rt, PtrType):
+                return rt
+            if node.op in ('<<', '>>'):
+                return self._s.layout.promote_int(lt)
+            return self._s.layout.usual_arith_type(lt, rt)
+        if isinstance(node, AssignExpr):
+            return self.infer_expr_type(node.target)
+        if isinstance(node, TernaryExpr):
+            lt = decay_type(self.infer_expr_type(node.if_true if node.if_true is not None else node.cond))
+            rt = decay_type(self.infer_expr_type(node.if_false))
+            if is_arithmetic_type(lt) and is_arithmetic_type(rt):
+                return self._s.layout.usual_arith_type(lt, rt)
+            return lt
+        if isinstance(node, CommaExpr):
+            return self.infer_expr_type(node.exprs[-1])
+        if isinstance(node, GenericExpr):
+            chosen = self._select_generic(node)
+            return self.infer_expr_type(chosen)
+        if isinstance(node, StmtExpr):
+            if node.body.items and isinstance(node.body.items[-1], ExprStmt):
+                return self.infer_expr_type(node.body.items[-1].expr)
+            return C_VOID
+        return C_INT
+
+    ##
+    # Main expression lowering.
+
+    def lower_expr(self, node: ExprNode) -> TypedVal:
+        if isinstance(node, IntLitExpr):
+            ival, ity = parse_int_literal(node.raw, self._s.target)
+            return TypedVal(IntConst(ival, self._s.typeconv.to_ir_scalar(ity)), ity)
+
+        if isinstance(node, FloatLitExpr):
+            fval, fty = parse_float_literal(node.raw)
+            ir_ty = IR_F32 if fty == C_FLOAT else IR_F64
+            return TypedVal(FloatConst(fval, ir_ty), fty)
+
+        if isinstance(node, CharLitExpr):
+            return TypedVal(IntConst(parse_char_literal(node.raw), IR_I32), C_INT)
+
+        if isinstance(node, StringLitExpr):
+            sym = self._s.intern_string(parse_string_parts(node.parts))
+            return TypedVal(SymAddr(sym, extern=False), PtrType(self._s.layout.char_type(), is_const=True))
+
+        if isinstance(node, IdentExpr):
+            return self._lower_ident(node)
+
+        if isinstance(node, UnaryExpr):
+            return self._lower_unary(node)
+
+        if isinstance(node, SizeofExpr):
+            if isinstance(node.target, IdentExpr):
+                vla_sym = self._s.scopes.lookup_symbol(node.target.name)
+                if vla_sym is not None and vla_sym.vla_size_reg is not None:
+                    return TypedVal(vla_sym.vla_size_reg, self._s.layout.size_t())
+            val = self._s.const_eval.eval_int(node)
+            st = self._s.layout.size_t()
+            return TypedVal(IntConst(val, self._s.typeconv.to_ir_scalar(st)), st)
+
+        if isinstance(node, (AlignofExpr, BuiltinOffsetofExpr)):
+            val = self._s.const_eval.eval_int(node)
+            st = self._s.layout.size_t()
+            return TypedVal(IntConst(val, self._s.typeconv.to_ir_scalar(st)), st)
+
+        if isinstance(node, BuiltinTypesCompatExpr):
+            val = self._s.const_eval.eval_int(node)
+            return TypedVal(IntConst(val, IR_I32), C_INT)
+
+        if isinstance(node, BuiltinVaArgExpr):
+            ap_val = self._lower_va_list_ptr(node.ap)
+            arg_cty = self._s.type_resolver.resolve_type_name(node.type_name)
+            ir_ty = self._s.typeconv.to_ir_scalar(arg_cty)
+            res = self._s.cur_fb().fresh_reg(ir_ty)
+            self._s.cur_fb().emit(VaArg(res, ap_val, ir_ty))
+            return TypedVal(res, arg_cty)
+
+        if isinstance(node, BinaryExpr):
+            return self._lower_binary(node)
+
+        if isinstance(node, AssignExpr):
+            return self._lower_assign(node)
+
+        if isinstance(node, TernaryExpr):
+            return self._lower_ternary(node)
+
+        if isinstance(node, CastExpr):
+            dst_ty = self._s.type_resolver.resolve_type_name(node.type_name)
+            cast_val = self.lower_expr(node.expr)
+            if isinstance(dst_ty, VoidType):
+                return TypedVal(IntConst(0, IR_I32), C_VOID)
+            return self._s.convert(cast_val, dst_ty)
+
+        if isinstance(node, (IndexExpr, MemberExpr)):
+            return self.load_lvalue(self.lower_lvalue(node))
+
+        if isinstance(node, CallExpr):
+            return self._lower_call(node)
+
+        if isinstance(node, CommaExpr):
+            comma_res = TypedVal(IntConst(0, IR_I32), C_VOID)
+            for e in node.exprs:
+                comma_res = self.lower_expr(e)
+            return comma_res
+
+        if isinstance(node, CompoundLitExpr):
+            ty = self._s.type_resolver.resolve_type_name(node.type_name)
+            slot = self._s.cur_fb().alloca(self._s.layout.size_of(ty), self._s.layout.align_of(ty), prefix='clit_')
+            self._emit_local_init(slot, ty, node.init)
+            return self.load_lvalue(LValue(slot, ty))
+
+        if isinstance(node, StmtExpr):
+            return self._lower_stmt_expr(node)
+
+        if isinstance(node, GenericExpr):
+            return self.lower_expr(self._select_generic(node))
+
+        if isinstance(node, LabelAddrExpr):
+            lid = self._s.get_label_addr_id(node.label)
+            return TypedVal(IntConst(lid, IR_PTR), C_VOID_PTR)
+
+        raise LowerError(f'unsupported expression node: {type(node).__name__}')
+
+    def _select_generic(self, node: GenericExpr) -> ExprNode:
+        ctrl_ty = _strip_generic_quals(decay_type(self.infer_expr_type(node.control)))
+        default_expr: ExprNode | None = None
+        for assoc in node.assocs:
+            if assoc.type_name is None:
+                default_expr = assoc.expr
+            else:
+                cand_ty = _strip_generic_quals(self._s.type_resolver.resolve_type_name(assoc.type_name))
+                if cand_ty == ctrl_ty:
+                    return assoc.expr
+        if default_expr is not None:
+            return default_expr
+        raise TypeCheckError(f'no matching _Generic association for {ctrl_ty!r}', location=node.span.to_location())
+
+    def _lower_stmt_expr(self, node: StmtExpr) -> TypedVal:
+        items = node.body.items
+        if not items:
+            return TypedVal(IntConst(0, IR_I32), C_VOID)
+        self._s.scopes.push()
+        try:
+            for item in items[:-1]:
+                self._lower_stmt(item)
+            last = items[-1]
+            if isinstance(last, ExprStmt):
+                return self.lower_expr(last.expr)
+            self._lower_stmt(last)
+            return TypedVal(IntConst(0, IR_I32), C_VOID)
+        finally:
+            self._s.scopes.pop()
+
+    def _lower_ident(self, node: IdentExpr) -> TypedVal:
+        if node.name in ('__func__', '__FUNCTION__', '__PRETTY_FUNCTION__'):
+            raw = self._s.cur_fn_name.encode('utf-8')
+            sym_name = self._s.intern_string(raw)
+            return TypedVal(SymAddr(sym_name, extern=False), PtrType(self._s.layout.char_type(), is_const=True))
+        sym = self._s.scopes.lookup_symbol(node.name)
+        if sym is None:
+            raise TypeCheckError(f'undeclared identifier: {node.name!r}', location=node.span.to_location())
+        if sym.kind is SymKind.ENUM_CONST and sym.enum_value is not None:
+            return TypedVal(IntConst(sym.enum_value, IR_I32), C_INT)
+        if sym.kind is SymKind.FUNC:
+            is_ext = sym.is_extern and sym.ir_name not in self._s.defined_symbols
+            return TypedVal(SymAddr(sym.ir_name, extern=is_ext), PtrType(sym.ty))
+        return self.load_lvalue(self.lower_lvalue(node))
+
+    ##
+    # LValues & load/store.
+
+    def lower_lvalue(self, node: ExprNode) -> LValue:
+        if isinstance(node, IdentExpr):
+            if node.name in ('__func__', '__FUNCTION__', '__PRETTY_FUNCTION__'):
+                raw = self._s.cur_fn_name.encode('utf-8')
+                sym_name = self._s.intern_string(raw)
+                return LValue(SymAddr(sym_name, extern=False), ArrayType(self._s.layout.char_type(), len(raw) + 1))
+            sym = self._s.scopes.lookup_symbol(node.name)
+            if sym is None:
+                raise TypeCheckError(f'undeclared identifier: {node.name!r}', location=node.span.to_location())
+            if sym.kind is SymKind.LOCAL and sym.addr_reg is not None:
+                return LValue(sym.addr_reg, sym.ty)
+            if sym.kind in (SymKind.GLOBAL, SymKind.STATIC_LOCAL, SymKind.FUNC):
+                is_ext = sym.is_extern and sym.ir_name not in self._s.defined_symbols
+                return LValue(SymAddr(sym.ir_name, extern=is_ext, thread_local=sym.is_thread_local), sym.ty)
+            raise LowerError(f'identifier {node.name!r} is not an lvalue', location=node.span.to_location())
+
+        if isinstance(node, UnaryExpr) and node.op == '*':
+            ptr_val = self.lower_expr(node.operand)
+            ptr_ty = decay_type(ptr_val.ty)
+            if not isinstance(ptr_ty, PtrType):
+                raise TypeCheckError('cannot dereference non-pointer', location=node.span.to_location())
+            return LValue(ptr_val.val, ptr_ty.pointee)
+
+        if isinstance(node, IndexExpr):
+            left = self.lower_expr(node.base)
+            right = self.lower_expr(node.index)
+            lt = decay_type(left.ty)
+            rt = decay_type(right.ty)
+            if isinstance(lt, PtrType):
+                elem_addr = self._s.emit_ptr_index(left.val, lt, right)
+                return LValue(elem_addr, lt.pointee)
+            if isinstance(rt, PtrType):
+                elem_addr = self._s.emit_ptr_index(right.val, rt, left)
+                return LValue(elem_addr, rt.pointee)
+            raise TypeCheckError('array subscript requires pointer and integer', location=node.span.to_location())
+
+        if isinstance(node, MemberExpr):
+            if node.via_ptr:
+                base_tv = self.lower_expr(node.base)
+                bty = decay_type(base_tv.ty)
+                if not isinstance(bty, PtrType) or not isinstance(bty.pointee, RecordRefType):
+                    raise TypeCheckError('-> requires pointer to struct or union', location=node.span.to_location())
+                base_addr = base_tv.val
+                rec_ty = bty.pointee
+            else:
+                is_lv_base = (
+                    isinstance(node.base, (IdentExpr, IndexExpr, MemberExpr, CompoundLitExpr))
+                    or (isinstance(node.base, UnaryExpr) and node.base.op == '*')
+                )
+                if is_lv_base:
+                    base_lv = self.lower_lvalue(node.base)
+                    if not isinstance(base_lv.ty, RecordRefType):
+                        raise TypeCheckError('. requires struct or union lvalue', location=node.span.to_location())
+                    base_addr = base_lv.addr
+                    rec_ty = base_lv.ty
+                else:
+                    base_tv = self.lower_expr(node.base)
+                    if not isinstance(base_tv.ty, RecordRefType):
+                        raise TypeCheckError('. requires struct or union value', location=node.span.to_location())
+                    base_addr = base_tv.val
+                    rec_ty = base_tv.ty
+
+            rl = self._s.layout.record_layout(rec_ty.record_id)
+            fl = rl.by_name.get(node.member)
+            if fl is None:
+                raise TypeCheckError(
+                    f'no member named {node.member!r} in record {rec_ty.tag or "<anon>"}',
+                    location=node.span.to_location(),
+                )
+            return LValue(
+                self._s.ptr_add_const(base_addr, fl.offset),
+                fl.ty,
+                bit_offset=fl.bit_offset,
+                bit_width=fl.bit_width,
+            )
+
+        if isinstance(node, CompoundLitExpr):
+            ty = self._s.type_resolver.resolve_type_name(node.type_name)
+            slot = self._s.cur_fb().alloca(self._s.layout.size_of(ty), self._s.layout.align_of(ty), prefix='clit_')
+            self._emit_local_init(slot, ty, node.init)
+            return LValue(slot, ty)
+
+        raise LowerError(f'expression is not a valid lvalue: {type(node).__name__}')
+
+    def load_lvalue(self, lv: LValue) -> TypedVal:
+        if isinstance(lv.ty, ArrayType):
+            return TypedVal(lv.addr, PtrType(lv.ty.elem))
+        if isinstance(lv.ty, FuncType):
+            return TypedVal(lv.addr, PtrType(lv.ty))
+        if isinstance(lv.ty, RecordRefType):
+            return TypedVal(lv.addr, lv.ty)
+
+        fb = self._s.cur_fb()
+        ir_ty = self._s.typeconv.to_ir_scalar(lv.ty)
+        res = fb.fresh_reg(ir_ty)
+        if is_atomic_type(lv.ty):
+            fb.emit(AtomicLoad(res, lv.addr, ir_ty, MemoryOrder.SEQ_CST))
+            return TypedVal(res, strip_atomic(lv.ty))
+        fb.emit(Load(res, lv.addr, ir_ty, volatile=is_volatile_type(lv.ty)))
+
+        if lv.bit_width is not None and lv.bit_offset is not None:
+            unit_bits = ir_ty.bit_width
+            shl_amt = unit_bits - lv.bit_offset - lv.bit_width
+            shr_amt = unit_bits - lv.bit_width
+            t1 = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(t1, BinOpKind.SHL, res, IntConst(shl_amt, ir_ty)))
+            t2 = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(t2, BinOpKind.SHR, t1, IntConst(shr_amt, ir_ty)))
+            return TypedVal(t2, strip_atomic(lv.ty))
+
+        return TypedVal(res, strip_atomic(lv.ty))
+
+    def store_lvalue(self, lv: LValue, rhs: TypedVal) -> TypedVal:
+        fb = self._s.cur_fb()
+        if isinstance(lv.ty, RecordRefType):
+            fb.emit(Blit(dst=lv.addr, src=rhs.val, size=self._s.layout.size_of(lv.ty)))
+            return TypedVal(lv.addr, lv.ty)
+
+        conv = self._s.convert(rhs, lv.ty)
+        ir_ty = self._s.typeconv.to_ir_scalar(lv.ty)
+
+        if is_atomic_type(lv.ty):
+            fb.emit(AtomicStore(lv.addr, conv.val, ir_ty, MemoryOrder.SEQ_CST))
+            return conv
+
+        if lv.bit_width is not None and lv.bit_offset is not None:
+            old = fb.fresh_reg(ir_ty)
+            fb.emit(Load(old, lv.addr, ir_ty))
+            field_mask = (1 << lv.bit_width) - 1
+            clear_mask = ~(field_mask << lv.bit_offset)
+            masked_old = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(masked_old, BinOpKind.AND, old, IntConst(clear_mask, ir_ty)))
+            masked_new = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(masked_new, BinOpKind.AND, conv.val, IntConst(field_mask, ir_ty)))
+            shifted_new = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(shifted_new, BinOpKind.SHL, masked_new, IntConst(lv.bit_offset, ir_ty)))
+            combined = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(combined, BinOpKind.OR, masked_old, shifted_new))
+            fb.emit(Store(lv.addr, combined, ir_ty))
+            return conv
+
+        fb.emit(Store(lv.addr, conv.val, ir_ty, volatile=is_volatile_type(lv.ty)))
+        return conv
+
+    ##
+    # Unary, binary, ternary, and assignment lowering.
+
+    def _lower_unary(self, node: UnaryExpr) -> TypedVal:
+        op = node.op
+        if op == '&':
+            lv = self.lower_lvalue(node.operand)
+            return TypedVal(lv.addr, PtrType(lv.ty))
+        if op == '*':
+            return self.load_lvalue(self.lower_lvalue(node))
+        if op in ('++', '--', 'post++', 'post--'):
+            lv = self.lower_lvalue(node.operand)
+            delta = 1 if op in ('++', 'post++') else -1
+            if is_atomic_type(lv.ty) and not isinstance(lv.ty, FloatType):
+                fb = self._s.cur_fb()
+                clean_ty = strip_atomic(lv.ty)
+                ir_ty = self._s.typeconv.to_ir_scalar(clean_ty)
+                step = self._s.layout.size_of(clean_ty.pointee) if isinstance(clean_ty, PtrType) else 1
+                rmw_op = AtomicRmwKind.ADD if delta > 0 else AtomicRmwKind.SUB
+                old_r = fb.fresh_reg(ir_ty)
+                fb.emit(AtomicRmw(old_r, rmw_op, lv.addr, IntConst(step, ir_ty), ir_ty, MemoryOrder.SEQ_CST))
+                if op in ('post++', 'post--'):
+                    return TypedVal(old_r, clean_ty)
+                if isinstance(clean_ty, PtrType):
+                    return TypedVal(self._s.ptr_add_const(old_r, delta * step), clean_ty)
+                new_r = fb.fresh_reg(ir_ty)
+                fb.emit(BinOp(new_r, BinOpKind.ADD if delta > 0 else BinOpKind.SUB, old_r, IntConst(step, ir_ty)))
+                return TypedVal(new_r, clean_ty)
+            old = self.load_lvalue(lv)
+            new_val = self._emit_inc_dec(old, delta)
+            self.store_lvalue(lv, new_val)
+            return new_val if op in ('++', '--') else old
+
+        val = self.lower_expr(node.operand)
+        if op == '+':
+            if is_integer_type(val.ty):
+                return self._s.convert(val, self._s.layout.promote_int(val.ty))
+            return val
+        if op == '-':
+            if is_integer_type(val.ty):
+                val = self._s.convert(val, self._s.layout.promote_int(val.ty))
+            ir_ty = self._s.typeconv.to_ir_scalar(val.ty)
+            res = self._s.cur_fb().fresh_reg(ir_ty)
+            self._s.cur_fb().emit(UnaryOp(res, UnaryOpKind.NEG, val.val))
+            return TypedVal(res, val.ty)
+        if op == '~':
+            val = self._s.convert(val, self._s.layout.promote_int(val.ty))
+            ir_ty = self._s.typeconv.to_ir_scalar(val.ty)
+            res = self._s.cur_fb().fresh_reg(ir_ty)
+            self._s.cur_fb().emit(UnaryOp(res, UnaryOpKind.BITNOT, val.val))
+            return TypedVal(res, val.ty)
+        if op == '!':
+            ir_ty = self._s.typeconv.to_ir_scalar(decay_type(val.ty))
+            zero: IrValue = FloatConst(0.0, ir_ty) if ir_ty.is_float else IntConst(0, ir_ty)
+            res = self._s.cur_fb().fresh_reg(IR_I32)
+            self._s.cur_fb().emit(CmpOp(res, CmpPred.EQ, val.val, zero))
+            return TypedVal(res, C_INT)
+        raise LowerError(f'unsupported unary operator: {op!r}', location=node.span.to_location())
+
+    def _emit_inc_dec(self, val: TypedVal, delta: int) -> TypedVal:
+        fb = self._s.cur_fb()
+        if isinstance(val.ty, PtrType):
+            stride = self._s.layout.size_of(val.ty.pointee)
+            return TypedVal(self._s.ptr_add_const(val.val, delta * stride), val.ty)
+        if isinstance(val.ty, FloatType):
+            ir_ty = self._s.typeconv.to_ir_scalar(val.ty)
+            res = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(res, BinOpKind.ADD, val.val, FloatConst(float(delta), ir_ty)))
+            return TypedVal(res, val.ty)
+        promoted = self._s.layout.promote_int(val.ty)
+        pv = self._s.convert(val, promoted)
+        ir_ty = self._s.typeconv.to_ir_scalar(promoted)
+        res = fb.fresh_reg(ir_ty)
+        fb.emit(BinOp(res, BinOpKind.ADD, pv.val, IntConst(delta, ir_ty)))
+        return self._s.convert(TypedVal(res, promoted), val.ty)
+
+    def _lower_binary(self, node: BinaryExpr) -> TypedVal:
+        if node.op == '&&':
+            return self._lower_logical_and(node.left, node.right)
+        if node.op == '||':
+            return self._lower_logical_or(node.left, node.right)
+        left = self.lower_expr(node.left)
+        right = self.lower_expr(node.right)
+        return self._emit_binary_values(node.op, left, right, span=node.span)
+
+    def _emit_binary_values(self, op: str, left: TypedVal, right: TypedVal, *, span: SourceSpan) -> TypedVal:
+        fb = self._s.cur_fb()
+        lt = decay_type(left.ty)
+        rt = decay_type(right.ty)
+
+        if op == '+' and isinstance(lt, PtrType):
+            return TypedVal(self._s.emit_ptr_index(left.val, lt, right), lt)
+        if op == '+' and isinstance(rt, PtrType):
+            return TypedVal(self._s.emit_ptr_index(right.val, rt, left), rt)
+        if op == '-' and isinstance(lt, PtrType) and not isinstance(rt, PtrType):
+            idx64 = self._s.convert(right, C_LONG).val
+            neg_idx = fb.fresh_reg(IR_I64)
+            fb.emit(UnaryOp(neg_idx, UnaryOpKind.NEG, idx64))
+            return TypedVal(self._s.emit_ptr_index(left.val, lt, TypedVal(neg_idx, C_LONG)), lt)
+        if op == '-' and isinstance(lt, PtrType) and isinstance(rt, PtrType):
+            li = fb.fresh_reg(IR_I64)
+            ri = fb.fresh_reg(IR_I64)
+            fb.emit(Cast(li, left.val, IR_I64))
+            fb.emit(Cast(ri, right.val, IR_I64))
+            diff = fb.fresh_reg(IR_I64)
+            fb.emit(BinOp(diff, BinOpKind.SUB, li, ri))
+            stride = self._s.layout.size_of(lt.pointee)
+            if stride > 1:
+                quot = fb.fresh_reg(IR_I64)
+                fb.emit(BinOp(quot, BinOpKind.DIV, diff, IntConst(stride, IR_I64)))
+                diff = quot
+            return TypedVal(diff, self._s.layout.ptrdiff_t())
+
+        if op in _CMP_MAP:
+            pred = _CMP_MAP[op]
+            if isinstance(lt, PtrType) or isinstance(rt, PtrType):
+                lv_val = self._s.convert(left, C_VOID_PTR).val
+                rv_val = self._s.convert(right, C_VOID_PTR).val
+            else:
+                common = self._s.layout.usual_arith_type(lt, rt)
+                lv_val = self._s.convert(left, common).val
+                rv_val = self._s.convert(right, common).val
+            res = fb.fresh_reg(IR_I32)
+            fb.emit(CmpOp(res, pred, lv_val, rv_val))
+            return TypedVal(res, C_INT)
+
+        if op in ('<<', '>>'):
+            l_prom = self._s.layout.promote_int(lt)
+            lconv = self._s.convert(left, l_prom)
+            rconv = self._s.convert(right, l_prom)
+            ir_ty = self._s.typeconv.to_ir_scalar(l_prom)
+            res = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(res, _BINOP_MAP[op], lconv.val, rconv.val))
+            return TypedVal(res, l_prom)
+
+        if op in _BINOP_MAP:
+            common = self._s.layout.usual_arith_type(lt, rt)
+            lconv = self._s.convert(left, common)
+            rconv = self._s.convert(right, common)
+            ir_ty = self._s.typeconv.to_ir_scalar(common)
+            res = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(res, _BINOP_MAP[op], lconv.val, rconv.val))
+            return TypedVal(res, common)
+
+        raise LowerError(f'unsupported binary operator: {op!r}', location=span.to_location())
+
+    def _lower_logical_and(self, left_node: ExprNode, right_node: ExprNode) -> TypedVal:
+        fb = self._s.cur_fb()
+        lcond = self._s.to_cond_i32(self.lower_expr(left_node))
+        lhs_blk = fb.current_label
+        rhs_lbl = fb.fresh_label('and_rhs_')
+        end_lbl = fb.fresh_label('and_end_')
+        fb.terminate(Branch(lcond, rhs_lbl, end_lbl))
+
+        fb.switch_to(rhs_lbl)
+        rcond = self._s.to_cond_i32(self.lower_expr(right_node))
+        rhs_end = fb.current_label
+        fb.terminate(Jump(end_lbl))
+
+        fb.switch_to(end_lbl)
+        res = fb.fresh_reg(IR_I32)
+        fb.emit(Phi(res, ((lhs_blk, IntConst(0, IR_I32)), (rhs_end, rcond))))
+        return TypedVal(res, C_INT)
+
+    def _lower_logical_or(self, left_node: ExprNode, right_node: ExprNode) -> TypedVal:
+        fb = self._s.cur_fb()
+        lcond = self._s.to_cond_i32(self.lower_expr(left_node))
+        lhs_blk = fb.current_label
+        rhs_lbl = fb.fresh_label('or_rhs_')
+        end_lbl = fb.fresh_label('or_end_')
+        fb.terminate(Branch(lcond, end_lbl, rhs_lbl))
+
+        fb.switch_to(rhs_lbl)
+        rcond = self._s.to_cond_i32(self.lower_expr(right_node))
+        rhs_end = fb.current_label
+        fb.terminate(Jump(end_lbl))
+
+        fb.switch_to(end_lbl)
+        res = fb.fresh_reg(IR_I32)
+        fb.emit(Phi(res, ((lhs_blk, IntConst(1, IR_I32)), (rhs_end, rcond))))
+        return TypedVal(res, C_INT)
+
+    def _lower_ternary(self, node: TernaryExpr) -> TypedVal:
+        fb = self._s.cur_fb()
+        cond_raw = self.lower_expr(node.cond)
+        cond_i32 = self._s.to_cond_i32(cond_raw)
+        then_lbl = fb.fresh_label('tern_t_')
+        else_lbl = fb.fresh_label('tern_f_')
+        end_lbl = fb.fresh_label('tern_end_')
+        fb.terminate(Branch(cond_i32, then_lbl, else_lbl))
+
+        fb.switch_to(then_lbl)
+        tval = cond_raw if node.if_true is None else self.lower_expr(node.if_true)
+        t_end = fb.current_label
+
+        fb.switch_to(else_lbl)
+        fval = self.lower_expr(node.if_false)
+        f_end = fb.current_label
+
+        tt = decay_type(tval.ty)
+        ft = decay_type(fval.ty)
+        if isinstance(tt, VoidType) or isinstance(ft, VoidType):
+            fb.switch_to(t_end)
+            fb.terminate(Jump(end_lbl))
+            fb.switch_to(f_end)
+            fb.terminate(Jump(end_lbl))
+            fb.switch_to(end_lbl)
+            return TypedVal(IntConst(0, IR_I32), C_VOID)
+
+        if is_arithmetic_type(tt) and is_arithmetic_type(ft):
+            res_ty = self._s.layout.usual_arith_type(tt, ft)
+        elif isinstance(tt, PtrType):
+            res_ty = tt
+        elif isinstance(ft, PtrType):
+            res_ty = ft
+        else:
+            res_ty = tt
+
+        fb.switch_to(t_end)
+        tc = self._s.convert(tval, res_ty)
+        t_final = fb.current_label
+        fb.terminate(Jump(end_lbl))
+
+        fb.switch_to(f_end)
+        fc = self._s.convert(fval, res_ty)
+        f_final = fb.current_label
+        fb.terminate(Jump(end_lbl))
+
+        fb.switch_to(end_lbl)
+        ir_ty = IR_PTR if isinstance(res_ty, RecordRefType) else self._s.typeconv.to_ir_type(res_ty)
+        res = fb.fresh_reg(ir_ty)
+        fb.emit(Phi(res, ((t_final, tc.val), (f_final, fc.val))))
+        return TypedVal(res, res_ty)
+
+    def _lower_assign(self, node: AssignExpr) -> TypedVal:
+        lv = self.lower_lvalue(node.target)
+        if node.op == '=':
+            rhs = self.lower_expr(node.value)
+            return self.store_lvalue(lv, rhs)
+        base_op = node.op[:-1]
+        if is_atomic_type(lv.ty) and base_op in _ATOMIC_COMPOUND_RMW and not isinstance(lv.ty, FloatType):
+            fb = self._s.cur_fb()
+            clean_ty = strip_atomic(lv.ty)
+            ir_ty = self._s.typeconv.to_ir_scalar(clean_ty)
+            rhs = self.lower_expr(node.value)
+            if isinstance(clean_ty, PtrType):
+                idx64 = self._s.convert(rhs, C_LONG).val
+                stride = self._s.layout.size_of(clean_ty.pointee)
+                if stride != 1:
+                    scaled = fb.fresh_reg(IR_I64)
+                    fb.emit(BinOp(scaled, BinOpKind.MUL, idx64, IntConst(stride, IR_I64)))
+                    rhs_val: IrValue = scaled
+                else:
+                    rhs_val = idx64
+            else:
+                rhs_val = self._s.convert(rhs, clean_ty).val
+            old_r = fb.fresh_reg(ir_ty)
+            fb.emit(AtomicRmw(old_r, _ATOMIC_COMPOUND_RMW[base_op], lv.addr, rhs_val, ir_ty, MemoryOrder.SEQ_CST))
+            res_r = fb.fresh_reg(ir_ty)
+            fb.emit(BinOp(res_r, _BINOP_MAP[base_op], old_r, rhs_val))
+            return TypedVal(res_r, clean_ty)
+        old = self.load_lvalue(lv)
+        rhs = self.lower_expr(node.value)
+        computed = self._emit_binary_values(base_op, old, rhs, span=node.span)
+        return self.store_lvalue(lv, computed)
+
+    ##
+    # Calls & compiler builtins (delegated to `BuiltinLowerer`).
+
+    def _lower_call(self, node: CallExpr) -> TypedVal:
+        fb = self._s.cur_fb()
+        if isinstance(node.callee, IdentExpr):
+            builtin_res = self._builtins.try_lower_call(node.callee.name, node.args, node.span)
+            if builtin_res is not None:
+                return builtin_res
+
+        callee_val: IrValue
+        ftype: FuncType | None = None
+        if isinstance(node.callee, IdentExpr):
+            sym = self._s.scopes.lookup_symbol(node.callee.name)
+            if sym is not None and sym.kind is SymKind.FUNC and isinstance(sym.ty, FuncType):
+                callee_val = SymAddr(sym.ir_name, extern=False)
+                ftype = sym.ty
+            elif sym is not None:
+                loaded = self._lower_ident(node.callee)
+                callee_val = loaded.val
+                if isinstance(loaded.ty, PtrType) and isinstance(loaded.ty.pointee, FuncType):
+                    ftype = loaded.ty.pointee
+            else:
+                callee_val = SymAddr(node.callee.name, extern=False)
+                self._s.declared_externs.add(node.callee.name)
+                ftype = FuncType(ret=C_INT, params=(), vararg=True, unprototyped=True)
+        else:
+            loaded = self.lower_expr(node.callee)
+            callee_val = loaded.val
+            dty = decay_type(loaded.ty)
+            if isinstance(dty, PtrType) and isinstance(dty.pointee, FuncType):
+                ftype = dty.pointee
+
+        if ftype is None:
+            raise TypeCheckError(
+                'called object is not a function or function pointer',
+                location=node.span.to_location(),
+            )
+
+        call_args: list[CallArg] = []
+        fixed_n = len(ftype.params)
+        vararg_start = fixed_n if (ftype.vararg or ftype.unprototyped) else None
+
+        for idx, arg_node in enumerate(node.args):
+            av = self.lower_expr(arg_node)
+            if idx < fixed_n:
+                param_ty = ftype.params[idx].ty
+                if isinstance(param_ty, RecordRefType):
+                    call_args.append(CallArg(av.val, self._s.typeconv.to_ir_type(param_ty)))
+                else:
+                    cv = self._s.convert(av, param_ty)
+                    call_args.append(CallArg(cv.val, self._s.typeconv.to_ir_type(param_ty)))
+            else:
+                promo_ty = self._s.layout.default_vararg_promote(decay_type(av.ty))
+                if isinstance(promo_ty, RecordRefType):
+                    call_args.append(CallArg(av.val, self._s.typeconv.to_ir_type(promo_ty)))
+                else:
+                    cv = self._s.convert(av, promo_ty)
+                    call_args.append(CallArg(cv.val, self._s.typeconv.to_ir_type(promo_ty)))
+
+        ret_ir = self._s.typeconv.to_ir_type(ftype.ret)
+        if isinstance(ftype.ret, VoidType):
+            fb.emit(Call(None, callee_val, tuple(call_args), IR_VOID, vararg_start=vararg_start))
+            return TypedVal(IntConst(0, IR_I32), C_VOID)
+
+        res = fb.fresh_reg(ret_ir)
+        fb.emit(Call(res, callee_val, tuple(call_args), ret_ir, vararg_start=vararg_start))
+        if isinstance(ftype.ret, RecordRefType):
+            slot = fb.alloca(self._s.layout.size_of(ftype.ret), self._s.layout.align_of(ftype.ret), prefix='ret_agg_')
+            fb.emit(Blit(dst=slot, src=res, size=self._s.layout.size_of(ftype.ret)))
+            return TypedVal(slot, ftype.ret)
+        return TypedVal(res, ftype.ret)
+
+    def _lower_va_list_ptr(self, node: ExprNode) -> IrValue:
+        lv = self.lower_lvalue(node)
+        if isinstance(lv.ty, PtrType) and isinstance(lv.ty.pointee, RecordRefType):
+            # AMD64 SysV `va_list` parameter decays from `struct[1]` to `struct *`; load the pointer.
+            return self.load_lvalue(lv).val
+        return lv.addr

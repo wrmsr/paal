@@ -12,3 +12,6 @@ class Amd64RelocationKind(RelocationKind):
     PC32 = 'pc32'          # pc-relative 32-bit (rip-relative memory, data pc-rel)
     PLT32 = 'plt32'        # pc-relative call/jump via PLT
     GOTPCREL = 'gotpcrel'  # pc-relative load of a GOT entry
+    TPOFF32 = 'tpoff32'    # ELF local-exec TLS offset from thread pointer (%fs:0)
+    GOTTPOFF = 'gottpoff'  # ELF initial-exec TLS pc-relative GOT entry load
+    TLVP = 'tlvp'          # Mach-O pc-relative TLV descriptor load

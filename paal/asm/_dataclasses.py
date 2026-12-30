@@ -529,6 +529,128 @@ def _process_dataclass__696db0647972d1c0692d62d32e2c19652ceabbf7():
 
 
 @_register(
+    installer_sha1='ed244c085264169a8413b3bb942c43a875d4a7b6',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False, False), ((('offset', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('file_index', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "line', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('column', True,"
+            " True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',"
+            "), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.objfmts.dwarf', 'LineRow'),
+    ),
+)
+def _process_dataclass__ed244c085264169a8413b3bb942c43a875d4a7b6():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__column__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.offset == other.offset and
+                    self.file_index == other.file_index and
+                    self.line == other.line and
+                    self.column == other.column
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('offset', 'file_index', 'line', 'column'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.offset,
+                self.file_index,
+                self.line,
+                self.column,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            offset,
+            file_index,
+            line,
+            column=__dc_gen__init__default__column__,
+        ):
+            __dc_gen__object_setattr__(self, 'offset', offset)
+            __dc_gen__object_setattr__(self, 'file_index', file_index)
+            __dc_gen__object_setattr__(self, 'line', line)
+            __dc_gen__object_setattr__(self, 'column', column)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'offset',
+                'file_index',
+                'line',
+                'column',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"offset={self.offset!r}, "
+                f"file_index={self.file_index!r}, "
+                f"line={self.line!r}, "
+                f"column={self.column!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='09e86ba2d4fdab8d529763e1f353f425b11201db',
     spec_keys=(
         (
@@ -925,7 +1047,115 @@ def _process_dataclass__9de3695ca56e7e02d71f42fb81796914c0380c5b():
 
 
 @_register(
-    installer_sha1='3125351d96660fdd7175dacf59cae9c5207a804a',
+    installer_sha1='7cc6b06326c3c9170c5083494e310a17200c797b',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False, False), ((('d_tag', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('d_val', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), "
+            "((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,))"
+            ")"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.objfmts.elf.structs', 'Elf64Dyn'),
+    ),
+)
+def _process_dataclass__7cc6b06326c3c9170c5083494e310a17200c797b():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.d_tag == other.d_tag and
+                    self.d_val == other.d_val
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('d_tag', 'd_val'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.d_tag,
+                self.d_val,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            d_tag,
+            d_val,
+        ):
+            __dc_gen__object_setattr__(self, 'd_tag', d_tag)
+            __dc_gen__object_setattr__(self, 'd_val', d_val)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'd_tag',
+                'd_val',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"d_tag={self.d_tag!r}, "
+                f"d_val={self.d_val!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='59524c82ed0f2bb1a6c293f6cb7f879e904b6f83',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -936,15 +1166,17 @@ def _process_dataclass__9de3695ca56e7e02d71f42fb81796914c0380c5b():
             ", None, True, False, None, False, None), 'instance', 'missing', False), (('e_entry', True, True, None, Tru"
             "e, False, None, False, None), 'instance', 'value', False), (('e_phoff', True, True, None, True, False, Non"
             "e, False, None), 'instance', 'value', False), (('e_flags', True, True, None, True, False, None, False, Non"
-            "e), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False),"
-            " (), (False,), (False,), (None,), (None,)))"
+            "e), 'instance', 'value', False), (('e_phentsize', True, True, None, True, False, None, False, None), 'inst"
+            "ance', 'value', False), (('e_phnum', True, True, None, True, False, None, False, None), 'instance', 'value"
+            "', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,"
+            "), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.objfmts.elf.structs', 'Elf64Header'),
     ),
 )
-def _process_dataclass__3125351d96660fdd7175dacf59cae9c5207a804a():
+def _process_dataclass__59524c82ed0f2bb1a6c293f6cb7f879e904b6f83():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -953,6 +1185,8 @@ def _process_dataclass__3125351d96660fdd7175dacf59cae9c5207a804a():
     ):
         __dc_gen__init__default__e_entry__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__e_flags__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__e_phentsize__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__e_phnum__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__e_phoff__ = __dc_gen__spec__.fields[6].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
@@ -974,13 +1208,15 @@ def _process_dataclass__3125351d96660fdd7175dacf59cae9c5207a804a():
                     self.e_shstrndx == other.e_shstrndx and
                     self.e_entry == other.e_entry and
                     self.e_phoff == other.e_phoff and
-                    self.e_flags == other.e_flags
+                    self.e_flags == other.e_flags and
+                    self.e_phentsize == other.e_phentsize and
+                    self.e_phnum == other.e_phnum
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('e_type', 'e_machine', 'e_shoff', 'e_shnum', 'e_shstrndx', 'e_entry', 'e_phoff', 'e_flags'))
+        __dc_gen__frozen_field_names__ = frozenset(('e_type', 'e_machine', 'e_shoff', 'e_shnum', 'e_shstrndx', 'e_entry', 'e_phoff', 'e_flags', 'e_phentsize', 'e_phnum'))
 
         def __setattr__(
             self,
@@ -1013,6 +1249,8 @@ def _process_dataclass__3125351d96660fdd7175dacf59cae9c5207a804a():
                 self.e_entry,
                 self.e_phoff,
                 self.e_flags,
+                self.e_phentsize,
+                self.e_phnum,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -1027,6 +1265,8 @@ def _process_dataclass__3125351d96660fdd7175dacf59cae9c5207a804a():
             e_entry=__dc_gen__init__default__e_entry__,
             e_phoff=__dc_gen__init__default__e_phoff__,
             e_flags=__dc_gen__init__default__e_flags__,
+            e_phentsize=__dc_gen__init__default__e_phentsize__,
+            e_phnum=__dc_gen__init__default__e_phnum__,
         ):
             __dc_gen__object_setattr__(self, 'e_type', e_type)
             __dc_gen__object_setattr__(self, 'e_machine', e_machine)
@@ -1036,6 +1276,8 @@ def _process_dataclass__3125351d96660fdd7175dacf59cae9c5207a804a():
             __dc_gen__object_setattr__(self, 'e_entry', e_entry)
             __dc_gen__object_setattr__(self, 'e_phoff', e_phoff)
             __dc_gen__object_setattr__(self, 'e_flags', e_flags)
+            __dc_gen__object_setattr__(self, 'e_phentsize', e_phentsize)
+            __dc_gen__object_setattr__(self, 'e_phnum', e_phnum)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -1052,6 +1294,8 @@ def _process_dataclass__3125351d96660fdd7175dacf59cae9c5207a804a():
                 'e_entry',
                 'e_phoff',
                 'e_flags',
+                'e_phentsize',
+                'e_phnum',
             ),
             return_type=None,
         )
@@ -1067,7 +1311,158 @@ def _process_dataclass__3125351d96660fdd7175dacf59cae9c5207a804a():
                 f"e_shstrndx={self.e_shstrndx!r}, "
                 f"e_entry={self.e_entry!r}, "
                 f"e_phoff={self.e_phoff!r}, "
-                f"e_flags={self.e_flags!r}"
+                f"e_flags={self.e_flags!r}, "
+                f"e_phentsize={self.e_phentsize!r}, "
+                f"e_phnum={self.e_phnum!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='0e4b687d3d0087d3a0b18835d5ccaa5f934acaba',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False, False), ((('p_type', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('p_flags', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('p_o"
+            "ffset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('p_vaddr', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('p_paddr', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'missing', False), (('p_filesz', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', False), (('p_memsz', True, True, None, True, False, None"
+            ", False, None), 'instance', 'missing', False), (('p_align', True, True, None, True, False, None, False, No"
+            "ne), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, Fals"
+            "e), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.objfmts.elf.structs', 'Elf64ProgramHeader'),
+    ),
+)
+def _process_dataclass__0e4b687d3d0087d3a0b18835d5ccaa5f934acaba():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.p_type == other.p_type and
+                    self.p_flags == other.p_flags and
+                    self.p_offset == other.p_offset and
+                    self.p_vaddr == other.p_vaddr and
+                    self.p_paddr == other.p_paddr and
+                    self.p_filesz == other.p_filesz and
+                    self.p_memsz == other.p_memsz and
+                    self.p_align == other.p_align
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('p_type', 'p_flags', 'p_offset', 'p_vaddr', 'p_paddr', 'p_filesz', 'p_memsz', 'p_align'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.p_type,
+                self.p_flags,
+                self.p_offset,
+                self.p_vaddr,
+                self.p_paddr,
+                self.p_filesz,
+                self.p_memsz,
+                self.p_align,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            p_type,
+            p_flags,
+            p_offset,
+            p_vaddr,
+            p_paddr,
+            p_filesz,
+            p_memsz,
+            p_align,
+        ):
+            __dc_gen__object_setattr__(self, 'p_type', p_type)
+            __dc_gen__object_setattr__(self, 'p_flags', p_flags)
+            __dc_gen__object_setattr__(self, 'p_offset', p_offset)
+            __dc_gen__object_setattr__(self, 'p_vaddr', p_vaddr)
+            __dc_gen__object_setattr__(self, 'p_paddr', p_paddr)
+            __dc_gen__object_setattr__(self, 'p_filesz', p_filesz)
+            __dc_gen__object_setattr__(self, 'p_memsz', p_memsz)
+            __dc_gen__object_setattr__(self, 'p_align', p_align)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'p_type',
+                'p_flags',
+                'p_offset',
+                'p_vaddr',
+                'p_paddr',
+                'p_filesz',
+                'p_memsz',
+                'p_align',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"p_type={self.p_type!r}, "
+                f"p_flags={self.p_flags!r}, "
+                f"p_offset={self.p_offset!r}, "
+                f"p_vaddr={self.p_vaddr!r}, "
+                f"p_paddr={self.p_paddr!r}, "
+                f"p_filesz={self.p_filesz!r}, "
+                f"p_memsz={self.p_memsz!r}, "
+                f"p_align={self.p_align!r}"
                 ")"
             )
 
@@ -1873,7 +2268,7 @@ def _process_dataclass__c948d635954e173a55086806c8a47ba17d4d44a5():
 
 
 @_register(
-    installer_sha1='f071701d504afb4bc5a5691c97b054d051d776a6',
+    installer_sha1='c0239f7c14e75fcac3f67eca7bef99bdd9bc8fd2',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -1882,21 +2277,23 @@ def _process_dataclass__c948d635954e173a55086806c8a47ba17d4d44a5():
             "ddr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('size', True, Tr"
             "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('flags', True, True, None, Tru"
             "e, False, None, False, None), 'instance', 'missing', False), (('data', True, True, None, True, False, None"
-            ", False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('add',), (False, False), ((), ()"
-            ", False, False), (), (False,), (False,), (None,), (None,)))"
+            ", False, None), 'instance', 'missing', 'short'), (('align', True, True, None, True, False, None, False, No"
+            "ne), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False)"
+            ", (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.objfmts.macho.reading', 'ReadMachoSection'),
     ),
 )
-def _process_dataclass__f071701d504afb4bc5a5691c97b054d051d776a6():
+def _process_dataclass__c0239f7c14e75fcac3f67eca7bef99bdd9bc8fd2():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__align__ = __dc_gen__spec__.fields[6].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -1916,13 +2313,14 @@ def _process_dataclass__f071701d504afb4bc5a5691c97b054d051d776a6():
                     self.addr == other.addr and
                     self.size == other.size and
                     self.flags == other.flags and
-                    self.data == other.data
+                    self.data == other.data and
+                    self.align == other.align
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('sectname', 'segname', 'addr', 'size', 'flags', 'data'))
+        __dc_gen__frozen_field_names__ = frozenset(('sectname', 'segname', 'addr', 'size', 'flags', 'data', 'align'))
 
         def __setattr__(
             self,
@@ -1953,6 +2351,7 @@ def _process_dataclass__f071701d504afb4bc5a5691c97b054d051d776a6():
                 self.size,
                 self.flags,
                 self.data,
+                self.align,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -1965,6 +2364,7 @@ def _process_dataclass__f071701d504afb4bc5a5691c97b054d051d776a6():
             size,
             flags,
             data,
+            align=__dc_gen__init__default__align__,
         ):
             __dc_gen__object_setattr__(self, 'sectname', sectname)
             __dc_gen__object_setattr__(self, 'segname', segname)
@@ -1972,6 +2372,7 @@ def _process_dataclass__f071701d504afb4bc5a5691c97b054d051d776a6():
             __dc_gen__object_setattr__(self, 'size', size)
             __dc_gen__object_setattr__(self, 'flags', flags)
             __dc_gen__object_setattr__(self, 'data', data)
+            __dc_gen__object_setattr__(self, 'align', align)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -1986,6 +2387,7 @@ def _process_dataclass__f071701d504afb4bc5a5691c97b054d051d776a6():
                 'size',
                 'flags',
                 'data',
+                'align',
             ),
             return_type=None,
         )
@@ -2000,6 +2402,7 @@ def _process_dataclass__f071701d504afb4bc5a5691c97b054d051d776a6():
             parts.append(f"flags={self.flags!r}")
             if (s := __dc_gen__short_repr__(self.data)) is not None:
                 parts.append(f"data={s}")
+            parts.append(f"align={self.align!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -2262,6 +2665,239 @@ def _process_dataclass__3daa337e5c364328c105d174811660a2a48a687e():
 
 
 @_register(
+    installer_sha1='8d6262cbf53b113373ccde3e17a7c5246ee8a08b',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('cmd', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('timestamp',"
+            " True, True, None, True, False, None, False, None), 'instance', 'value', False), (('current_version', True"
+            ", True, None, True, False, None, False, None), 'instance', 'value', False), (('compatibility_version', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add"
+            "',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.objfmts.macho.structs', 'DylibCommand'),
+    ),
+)
+def _process_dataclass__8d6262cbf53b113373ccde3e17a7c5246ee8a08b():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__cmd__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__compatibility_version__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__current_version__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__timestamp__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.name == other.name and
+                    self.cmd == other.cmd and
+                    self.timestamp == other.timestamp and
+                    self.current_version == other.current_version and
+                    self.compatibility_version == other.compatibility_version
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('name', 'cmd', 'timestamp', 'current_version', 'compatibility_version'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.name,
+                self.cmd,
+                self.timestamp,
+                self.current_version,
+                self.compatibility_version,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            name,
+            cmd=__dc_gen__init__default__cmd__,
+            timestamp=__dc_gen__init__default__timestamp__,
+            current_version=__dc_gen__init__default__current_version__,
+            compatibility_version=__dc_gen__init__default__compatibility_version__,
+        ):
+            __dc_gen__object_setattr__(self, 'name', name)
+            __dc_gen__object_setattr__(self, 'cmd', cmd)
+            __dc_gen__object_setattr__(self, 'timestamp', timestamp)
+            __dc_gen__object_setattr__(self, 'current_version', current_version)
+            __dc_gen__object_setattr__(self, 'compatibility_version', compatibility_version)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'name',
+                'cmd',
+                'timestamp',
+                'current_version',
+                'compatibility_version',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"name={self.name!r}, "
+                f"cmd={self.cmd!r}, "
+                f"timestamp={self.timestamp!r}, "
+                f"current_version={self.current_version!r}, "
+                f"compatibility_version={self.compatibility_version!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='5b821eb5b0ec8224ffaeaeab2f739f09d5718b57',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "),), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (Non"
+            "e,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.objfmts.macho.structs', 'DylinkerCommand'),
+    ),
+)
+def _process_dataclass__5b821eb5b0ec8224ffaeaeab2f739f09d5718b57():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.name == other.name
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('name',))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.name,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            name,
+        ):
+            __dc_gen__object_setattr__(self, 'name', name)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'name',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"name={self.name!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='65342f86f83daeaf6a6ab3d43b8e18122f1d93bb',
     spec_keys=(
         (
@@ -2388,6 +3024,229 @@ def _process_dataclass__65342f86f83daeaf6a6ab3d43b8e18122f1d93bb():
                 f"nextdefsym={self.nextdefsym!r}, "
                 f"iundefsym={self.iundefsym!r}, "
                 f"nundefsym={self.nundefsym!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='6bd0c4ecebf1303ea0412af7a731b4cf5e94e265',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False, False), ((('entryoff', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
+            "alse), (('stacksize', True, True, None, True, False, None, False, None), 'instance', 'value', False)), Fal"
+            "se), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (No"
+            "ne,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.objfmts.macho.structs', 'EntryPointCommand'),
+    ),
+)
+def _process_dataclass__6bd0c4ecebf1303ea0412af7a731b4cf5e94e265():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__stacksize__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.entryoff == other.entryoff and
+                    self.stacksize == other.stacksize
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('entryoff', 'stacksize'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.entryoff,
+                self.stacksize,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            entryoff,
+            stacksize=__dc_gen__init__default__stacksize__,
+        ):
+            __dc_gen__object_setattr__(self, 'entryoff', entryoff)
+            __dc_gen__object_setattr__(self, 'stacksize', stacksize)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'entryoff',
+                'stacksize',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"entryoff={self.entryoff!r}, "
+                f"stacksize={self.stacksize!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='6e0ea0a2642956d53a323de154e881b577cc409d',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False, False), ((('cmd', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ", (('dataoff', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('datasi"
+            "ze', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,),"
+            " (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.objfmts.macho.structs', 'LinkeditDataCommand'),
+    ),
+)
+def _process_dataclass__6e0ea0a2642956d53a323de154e881b577cc409d():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.cmd == other.cmd and
+                    self.dataoff == other.dataoff and
+                    self.datasize == other.datasize
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('cmd', 'dataoff', 'datasize'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.cmd,
+                self.dataoff,
+                self.datasize,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            cmd,
+            dataoff,
+            datasize,
+        ):
+            __dc_gen__object_setattr__(self, 'cmd', cmd)
+            __dc_gen__object_setattr__(self, 'dataoff', dataoff)
+            __dc_gen__object_setattr__(self, 'datasize', datasize)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'cmd',
+                'dataoff',
+                'datasize',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"cmd={self.cmd!r}, "
+                f"dataoff={self.dataoff!r}, "
+                f"datasize={self.datasize!r}"
                 ")"
             )
 
@@ -2951,7 +3810,7 @@ def _process_dataclass__3dccec33aaf9827f9b59ed6bed80504546409728():
 
 
 @_register(
-    installer_sha1='db4732cde0ad91f19108b3a65e55401668658b59',
+    installer_sha1='a5760fa49c46ddf15473d0e2f43935d7f2fb2180',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -2962,15 +3821,16 @@ def _process_dataclass__3dccec33aaf9827f9b59ed6bed80504546409728():
             ", False, None, False, None), 'instance', 'value', False), (('maxprot', True, True, None, True, False, None"
             ", False, None), 'instance', 'value', False), (('initprot', True, True, None, True, False, None, False, Non"
             "e), 'instance', 'value', False), (('flags', True, True, None, True, False, None, False, None), 'instance',"
-            " 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), "
-            "(False,), (None,), (None,)))"
+            " 'value', False), (('segname', True, True, None, True, False, None, False, None), 'instance', 'value', Fal"
+            "se)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (No"
+            "ne,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.objfmts.macho.structs', 'SegmentCommand64'),
     ),
 )
-def _process_dataclass__db4732cde0ad91f19108b3a65e55401668658b59():
+def _process_dataclass__a5760fa49c46ddf15473d0e2f43935d7f2fb2180():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2982,6 +3842,7 @@ def _process_dataclass__db4732cde0ad91f19108b3a65e55401668658b59():
         __dc_gen__init__default__flags__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__initprot__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__maxprot__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__segname__ = __dc_gen__spec__.fields[8].default
         __dc_gen__init__default__vmaddr__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__vmsize__ = __dc_gen__spec__.fields[2].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
@@ -3004,13 +3865,14 @@ def _process_dataclass__db4732cde0ad91f19108b3a65e55401668658b59():
                     self.filesize == other.filesize and
                     self.maxprot == other.maxprot and
                     self.initprot == other.initprot and
-                    self.flags == other.flags
+                    self.flags == other.flags and
+                    self.segname == other.segname
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('nsects', 'vmaddr', 'vmsize', 'fileoff', 'filesize', 'maxprot', 'initprot', 'flags'))
+        __dc_gen__frozen_field_names__ = frozenset(('nsects', 'vmaddr', 'vmsize', 'fileoff', 'filesize', 'maxprot', 'initprot', 'flags', 'segname'))
 
         def __setattr__(
             self,
@@ -3043,6 +3905,7 @@ def _process_dataclass__db4732cde0ad91f19108b3a65e55401668658b59():
                 self.maxprot,
                 self.initprot,
                 self.flags,
+                self.segname,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -3057,6 +3920,7 @@ def _process_dataclass__db4732cde0ad91f19108b3a65e55401668658b59():
             maxprot=__dc_gen__init__default__maxprot__,
             initprot=__dc_gen__init__default__initprot__,
             flags=__dc_gen__init__default__flags__,
+            segname=__dc_gen__init__default__segname__,
         ):
             __dc_gen__object_setattr__(self, 'nsects', nsects)
             __dc_gen__object_setattr__(self, 'vmaddr', vmaddr)
@@ -3066,6 +3930,7 @@ def _process_dataclass__db4732cde0ad91f19108b3a65e55401668658b59():
             __dc_gen__object_setattr__(self, 'maxprot', maxprot)
             __dc_gen__object_setattr__(self, 'initprot', initprot)
             __dc_gen__object_setattr__(self, 'flags', flags)
+            __dc_gen__object_setattr__(self, 'segname', segname)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -3082,6 +3947,7 @@ def _process_dataclass__db4732cde0ad91f19108b3a65e55401668658b59():
                 'maxprot',
                 'initprot',
                 'flags',
+                'segname',
             ),
             return_type=None,
         )
@@ -3097,7 +3963,8 @@ def _process_dataclass__db4732cde0ad91f19108b3a65e55401668658b59():
                 f"filesize={self.filesize!r}, "
                 f"maxprot={self.maxprot!r}, "
                 f"initprot={self.initprot!r}, "
-                f"flags={self.flags!r}"
+                f"flags={self.flags!r}, "
+                f"segname={self.segname!r}"
                 ")"
             )
 

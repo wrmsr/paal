@@ -44,27 +44,51 @@ from .targets import macho_target
 ##
 
 
-# section list order; __bss (zerofill) must come last in the segment
+# section list order; zerofill sections (__bss, __thread_bss) must come last in the segment
 _SECTION_ORDER: ta.Sequence[SectionKind] = (
     SectionKind.TEXT,
     SectionKind.RODATA,
     SectionKind.DATA,
+    SectionKind.INIT_ARRAY,
+    SectionKind.FINI_ARRAY,
+    SectionKind.TDATA,
+    SectionKind.TLV_VARS,
+    SectionKind.DEBUG_LINE,
     SectionKind.BSS,
+    SectionKind.TBSS,
 )
 
 _SECT_SEG_NAMES: ta.Mapping[SectionKind, tuple[str, str]] = frozendict({
     SectionKind.TEXT: ('__text', '__TEXT'),
     SectionKind.RODATA: ('__const', '__TEXT'),
     SectionKind.DATA: ('__data', '__DATA'),
+    SectionKind.INIT_ARRAY: ('__mod_init_func', '__DATA'),
+    SectionKind.FINI_ARRAY: ('__mod_term_func', '__DATA'),
+    SectionKind.TDATA: ('__thread_data', '__DATA'),
+    SectionKind.TLV_VARS: ('__thread_vars', '__DATA'),
+    SectionKind.DEBUG_LINE: ('__debug_line', '__DWARF'),
     SectionKind.BSS: ('__bss', '__DATA'),
+    SectionKind.TBSS: ('__thread_bss', '__DATA'),
 })
 
 
 def _section_flags(kind: SectionKind) -> int:
     if kind is SectionKind.TEXT:
         return consts.S_ATTR_PURE_INSTRUCTIONS | consts.S_ATTR_SOME_INSTRUCTIONS
+    if kind is SectionKind.DEBUG_LINE:
+        return consts.S_ATTR_DEBUG
     if kind is SectionKind.BSS:
         return consts.S_ZEROFILL
+    if kind is SectionKind.INIT_ARRAY:
+        return consts.S_MOD_INIT_FUNC_POINTERS
+    if kind is SectionKind.FINI_ARRAY:
+        return consts.S_MOD_TERM_FUNC_POINTERS
+    if kind is SectionKind.TDATA:
+        return consts.S_THREAD_LOCAL_REGULAR
+    if kind is SectionKind.TBSS:
+        return consts.S_THREAD_LOCAL_ZEROFILL
+    if kind is SectionKind.TLV_VARS:
+        return consts.S_THREAD_LOCAL_VARIABLES
     return consts.S_REGULAR
 
 
@@ -143,7 +167,7 @@ class MachoWriter:
 
         defined = [s for s in module.symbols.values() if not isinstance(s.defn, UndefinedSymbolDef)]
         locals_ = [s for s in defined if s.binding is SymbolBinding.LOCAL]
-        globals_ = [s for s in defined if s.binding is SymbolBinding.GLOBAL]
+        globals_ = [s for s in defined if s.binding in (SymbolBinding.GLOBAL, SymbolBinding.WEAK)]
         undef_names = [n for n in module.undefined_symbol_names() if n not in module.symbols]
 
         strtab = bytearray(b'\x00')
@@ -170,7 +194,8 @@ class MachoWriter:
                 raise UnsupportedFeatureError('common symbols are not supported in Mach-O output')
             else:
                 raise TypeError(sym.defn)
-            nlists.append(Nlist64(add_str(sym.name), n_type, n_sect, 0, n_value))
+            n_desc = consts.N_WEAK_DEF if sym.binding is SymbolBinding.WEAK else 0
+            nlists.append(Nlist64(add_str(sym.name), n_type, n_sect, n_desc, n_value))
 
         for s in locals_:
             emit(s, ext=False)

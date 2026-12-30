@@ -351,7 +351,8 @@ class Driver:
 
     def _dbgfile(self, fn: str) -> None:
         if self.asm is not None:
-            return  # (debug info is text only)
+            self.asm.dbgfile(fn)
+            return
         emitdbgfile(self.ctx, fn, nn(self.outf))
 
     def parse(

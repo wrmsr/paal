@@ -55,6 +55,16 @@ def _section_kind(name: str) -> SectionKind | None:
         return SectionKind.DATA
     if base == '.bss' or name.startswith('__DATA,__bss'):
         return SectionKind.BSS
+    if base == '.tdata' or name.startswith('__DATA,__thread_data'):
+        return SectionKind.TDATA
+    if base == '.tbss' or name.startswith('__DATA,__thread_bss'):
+        return SectionKind.TBSS
+    if name.startswith('__DATA,__thread_vars'):
+        return SectionKind.TLV_VARS
+    if base.startswith('.init_array') or name.startswith('__DATA,__mod_init_func'):
+        return SectionKind.INIT_ARRAY
+    if base.startswith('.fini_array') or name.startswith('__DATA,__mod_term_func'):
+        return SectionKind.FINI_ARRAY
     if base.startswith('.rodata') or name.startswith(('__TEXT,__const', '__TEXT,__literal')):
         return SectionKind.RODATA
     if base == '.note.GNU-stack' or base.startswith(('.debug', '.comment')):

@@ -17,6 +17,7 @@ from .sections import Section
 class SymbolBinding(Enum):
     LOCAL = enum.auto()
     GLOBAL = enum.auto()
+    WEAK = enum.auto()
 
 
 class SymbolKind(Enum):

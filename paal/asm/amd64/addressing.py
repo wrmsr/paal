@@ -74,11 +74,21 @@ def _pc32_reloc(ref: SymbolRef, *, trailing: int) -> Relocation:
         kind = Amd64RelocationKind.PC32
     elif ref.modifier is SymbolRefModifier.GOTPCREL:
         kind = Amd64RelocationKind.GOTPCREL
+    elif ref.modifier is SymbolRefModifier.GOTTPOFF:
+        kind = Amd64RelocationKind.GOTTPOFF
+    elif ref.modifier is SymbolRefModifier.TLVP:
+        kind = Amd64RelocationKind.TLVP
     else:
         raise EncodingError(f'unsupported memory symbol modifier: {ref.modifier.name}')
     # the disp32 field follows the 1-byte ModRM (rip-relative addressing never has a SIB), so the relocation
     # applies one byte past the start of the modrm/sib/disp blob
     return Relocation(1, kind, ref.name, ref.addend - 4 - trailing)
+
+
+def _disp32_sym_reloc(ref: SymbolRef, *, disp_offset: int) -> Relocation:
+    if ref.modifier is SymbolRefModifier.TPOFF:
+        return Relocation(disp_offset, Amd64RelocationKind.TPOFF32, ref.name, ref.addend)
+    raise EncodingError(f'symbolic displacement requires rip-relative addressing: {ref!r}')
 
 
 def encode_memory_rm(m: Amd64Memory, *, trailing: int) -> EncodedRm:
@@ -96,8 +106,12 @@ def memory_rm(m: Amd64Memory, trailing: int) -> MemoryRm:
             raise EncodingError('unpatched label displacement')
         return 0, 0, 0b00, 0b101, None, _i32(disp), None
 
-    if type(disp) is not int and isinstance(disp, (SymbolRef, Label)):
-        raise EncodingError('symbolic displacement requires rip-relative addressing')
+    sym_disp: SymbolRef | None = None
+    if type(disp) is not int:
+        if isinstance(disp, SymbolRef):
+            sym_disp = disp
+        else:
+            raise EncodingError('symbolic displacement requires rip-relative addressing')
 
     index = m.index
 
@@ -112,14 +126,18 @@ def memory_rm(m: Amd64Memory, trailing: int) -> MemoryRm:
             rex_x = 0
             scale = 0
         sib = (scale << 6) | (index_low << 3) | 0b101
-        return rex_x, 0, 0b00, 0b100, sib, _i32(disp), None
+        if sym_disp is not None:
+            return rex_x, 0, 0b00, 0b100, sib, b'\x00\x00\x00\x00', _disp32_sym_reloc(sym_disp, disp_offset=2)
+        return rex_x, 0, 0b00, 0b100, sib, _i32(ta.cast(int, disp)), None
 
     base_low = base.number & 0b111
     rex_b = (base.number >> 3) & 1
 
     if index is None and base_low != 0b100:
         # no SIB needed (base is not rsp/r12)
-        mod, dispb = _mod_disp(disp, base_low)
+        if sym_disp is not None:
+            return 0, rex_b, 0b10, base_low, None, b'\x00\x00\x00\x00', _disp32_sym_reloc(sym_disp, disp_offset=1)
+        mod, dispb = _mod_disp(ta.cast(int, disp), base_low)
         return 0, rex_b, mod, base_low, None, dispb, None
 
     # SIB form (base is rsp/r12, or an index is present)
@@ -131,8 +149,10 @@ def memory_rm(m: Amd64Memory, trailing: int) -> MemoryRm:
         index_low = 0b100  # no index
         rex_x = 0
         scale = 0
-    mod, dispb = _mod_disp(disp, base_low)
     sib = (scale << 6) | (index_low << 3) | base_low
+    if sym_disp is not None:
+        return rex_x, rex_b, 0b10, 0b100, sib, b'\x00\x00\x00\x00', _disp32_sym_reloc(sym_disp, disp_offset=2)
+    mod, dispb = _mod_disp(ta.cast(int, disp), base_low)
     return rex_x, rex_b, mod, 0b100, sib, dispb, None
 
 
@@ -156,8 +176,12 @@ def memory_rm_bytes(m: Amd64Memory, reg_low3: int, trailing: int) -> tuple[int, 
             return 0, _PACK_B_I32(0x05 | reg_bits, disp), None
         raise ValueError(f'displacement {disp:#x} does not fit in 32 bits')
 
-    if type(disp) is not int and isinstance(disp, (SymbolRef, Label)):
-        raise EncodingError('symbolic displacement requires rip-relative addressing')
+    sym_disp: SymbolRef | None = None
+    if type(disp) is not int:
+        if isinstance(disp, SymbolRef):
+            sym_disp = disp
+        else:
+            raise EncodingError('symbolic displacement requires rip-relative addressing')
 
     index = m.index
 
@@ -169,22 +193,28 @@ def memory_rm_bytes(m: Amd64Memory, reg_low3: int, trailing: int) -> tuple[int, 
         else:
             rex_xb = 0
             sib = 0x25
-        if -0x80000000 <= disp < 0x80000000:
-            return rex_xb, _PACK_BB_I32(0x04 | reg_bits, sib, disp), None
-        raise ValueError(f'displacement {disp:#x} does not fit in 32 bits')
+        if sym_disp is not None:
+            return rex_xb, _PACK_BB_I32(0x04 | reg_bits, sib, 0), _disp32_sym_reloc(sym_disp, disp_offset=2)
+        idisp = ta.cast(int, disp)
+        if -0x80000000 <= idisp < 0x80000000:
+            return rex_xb, _PACK_BB_I32(0x04 | reg_bits, sib, idisp), None
+        raise ValueError(f'displacement {idisp:#x} does not fit in 32 bits')
 
     base_num = base.number
     base_low = base_num & 0b111
     rex_b = (base_num >> 3) & 1
 
     if index is None and base_low != 0b100:
-        if disp == 0 and base_low != 0b101:
+        if sym_disp is not None:
+            return rex_b, _PACK_B_I32(0x80 | reg_bits | base_low, 0), _disp32_sym_reloc(sym_disp, disp_offset=1)
+        idisp = ta.cast(int, disp)
+        if idisp == 0 and base_low != 0b101:
             return rex_b, _BYTES[reg_bits | base_low], None
-        if -0x80 <= disp < 0x80:
-            return rex_b, bytes((0x40 | reg_bits | base_low, disp & 0xff)), None
-        if -0x80000000 <= disp < 0x80000000:
-            return rex_b, _PACK_B_I32(0x80 | reg_bits | base_low, disp), None
-        raise ValueError(f'displacement {disp:#x} does not fit in 32 bits')
+        if -0x80 <= idisp < 0x80:
+            return rex_b, bytes((0x40 | reg_bits | base_low, idisp & 0xff)), None
+        if -0x80000000 <= idisp < 0x80000000:
+            return rex_b, _PACK_B_I32(0x80 | reg_bits | base_low, idisp), None
+        raise ValueError(f'displacement {idisp:#x} does not fit in 32 bits')
 
     if index is not None:
         idx_num = index.number
@@ -194,13 +224,16 @@ def memory_rm_bytes(m: Amd64Memory, reg_low3: int, trailing: int) -> tuple[int, 
         rex_xb = rex_b
         sib = 0x20 | base_low
 
-    if disp == 0 and base_low != 0b101:
+    if sym_disp is not None:
+        return rex_xb, _PACK_BB_I32(0x84 | reg_bits, sib, 0), _disp32_sym_reloc(sym_disp, disp_offset=2)
+    idisp = ta.cast(int, disp)
+    if idisp == 0 and base_low != 0b101:
         return rex_xb, bytes((0x04 | reg_bits, sib)), None
-    if -0x80 <= disp < 0x80:
-        return rex_xb, bytes((0x44 | reg_bits, sib, disp & 0xff)), None
-    if -0x80000000 <= disp < 0x80000000:
-        return rex_xb, _PACK_BB_I32(0x84 | reg_bits, sib, disp), None
-    raise ValueError(f'displacement {disp:#x} does not fit in 32 bits')
+    if -0x80 <= idisp < 0x80:
+        return rex_xb, bytes((0x44 | reg_bits, sib, idisp & 0xff)), None
+    if -0x80000000 <= idisp < 0x80000000:
+        return rex_xb, _PACK_BB_I32(0x84 | reg_bits, sib, idisp), None
+    raise ValueError(f'displacement {idisp:#x} does not fit in 32 bits')
 
 
 def _mod_disp(disp: int, base_low: int) -> tuple[int, bytes]:

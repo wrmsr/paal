@@ -33,6 +33,7 @@ from .fields import MovWideAliasField
 from .fields import RegField
 from .fields import RegShiftField
 from .fields import ShiftAmountField
+from .fields import SysRegField
 from .immediates import move_wide_preferred
 from .lite.fields import Arm64RelocationKind
 from .operands import Arm64Condition
@@ -494,17 +495,21 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
 
     put(_spec('ldar', 0xc8dffc00, _x(0), MemBaseField()))
     put(_spec('ldar', 0x88dffc00, _w(0), MemBaseField()))
+    put(_spec('ldarh', 0x48dffc00, _w(0), MemBaseField()))
     put(_spec('ldarb', 0x08dffc00, _w(0), MemBaseField()))
     put(_spec('stlr', 0xc89ffc00, _x(0), MemBaseField()))
     put(_spec('stlr', 0x889ffc00, _w(0), MemBaseField()))
+    put(_spec('stlrh', 0x489ffc00, _w(0), MemBaseField()))
     put(_spec('stlrb', 0x089ffc00, _w(0), MemBaseField()))
     put(_spec('ldaxr', 0xc85ffc00, _x(0), MemBaseField()))
     put(_spec('ldaxr', 0x885ffc00, _w(0), MemBaseField()))
+    put(_spec('ldaxrh', 0x485ffc00, _w(0), MemBaseField()))
     put(_spec('ldaxrb', 0x085ffc00, _w(0), MemBaseField()))
     put(_spec('ldxr', 0xc85f7c00, _x(0), MemBaseField()))
     put(_spec('ldxr', 0x885f7c00, _w(0), MemBaseField()))
     put(_spec('stlxr', 0xc800fc00, _w(16), _x(0), MemBaseField()))
     put(_spec('stlxr', 0x8800fc00, _w(16), _w(0), MemBaseField()))
+    put(_spec('stlxrh', 0x4800fc00, _w(16), _w(0), MemBaseField()))
     put(_spec('stlxrb', 0x0800fc00, _w(16), _w(0), MemBaseField()))
     put(_spec('stxr', 0xc8007c00, _w(16), _x(0), MemBaseField()))
     put(_spec('stxr', 0x88007c00, _w(16), _w(0), MemBaseField()))
@@ -519,11 +524,15 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
         put(_spec(mn, base32, _w(16), _w(0), MemBaseField()))
         put(_spec(mn, base32 | 0x40000000, _x(16), _x(0), MemBaseField()))
 
-    for mn, base8 in (
+    for mn, base_sub in (
             ('casb', 0x08a07c00), ('casab', 0x08e07c00),
             ('caslb', 0x08a0fc00), ('casalb', 0x08e0fc00),
+            ('cash', 0x48a07c00), ('casah', 0x48e07c00),
+            ('caslh', 0x48a0fc00), ('casalh', 0x48e0fc00),
+            ('swpalb', 0x38e08000), ('swpalh', 0x78e08000),
+            ('ldaddalb', 0x38e00000), ('ldaddalh', 0x78e00000),
     ):
-        put(_spec(mn, base8, _w(16), _w(0), MemBaseField()))
+        put(_spec(mn, base_sub, _w(16), _w(0), MemBaseField()))
 
     # floating point
 
@@ -579,6 +588,7 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('hint', 0xd503201f, ImmField(5, 7)))
     put(_spec('brk', 0xd4200000, ImmField(5, 16)))
     put(_spec('dmb', 0xd50330bf, BarrierField()))
+    put(_spec('mrs', 0xd5300000, _x(0), SysRegField()))
 
     return tuple(specs)
 

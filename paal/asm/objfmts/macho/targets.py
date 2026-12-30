@@ -38,6 +38,7 @@ def _amd64() -> MachoTarget:
         k.PC32: MachoReloc(c.X86_64_RELOC_SIGNED, 1, 2),
         k.PLT32: MachoReloc(c.X86_64_RELOC_BRANCH, 1, 2),
         k.GOTPCREL: MachoReloc(c.X86_64_RELOC_GOT_LOAD, 1, 2),
+        k.TLVP: MachoReloc(c.X86_64_RELOC_TLV, 1, 2),
     }, addend_in_place=True)
 
 
@@ -58,6 +59,8 @@ def _arm64() -> MachoTarget:
         k.LDST128_LO12: ldst_off,
         k.GOT_PAGE21: MachoReloc(c.ARM64_RELOC_GOT_LOAD_PAGE21, 1, 2),
         k.GOT_LO12: MachoReloc(c.ARM64_RELOC_GOT_LOAD_PAGEOFF12, 0, 2),
+        k.TLVP_LOAD_PAGE21: MachoReloc(c.ARM64_RELOC_TLVP_LOAD_PAGE21, 1, 2),
+        k.TLVP_LOAD_PAGEOFF12: MachoReloc(c.ARM64_RELOC_TLVP_LOAD_PAGEOFF12, 0, 2),
     }, addend_in_place=False)
 
 

@@ -77,8 +77,8 @@ def test_decode_garbage():
         decode_arm64_word(0x00000000)  # an unallocated arm64 word
 
 
-def test_text_rejects_tls():
-    src = '.text\nf:\n adrp x0, sym\n add x0, x0, #:tprel_lo12_nc:sym\n'
+def test_text_rejects_unsupported_tls():
+    src = '.text\nf:\n adrp x0, :tlsdesc:sym\n'
     with pytest.raises(UnsupportedFeatureError):
         assemble_text(src, Arch.ARM64)
 

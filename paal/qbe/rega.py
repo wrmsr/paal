@@ -20,6 +20,7 @@ from .check import nn
 from .ops import NOP
 from .ops import J
 from .ops import O
+from .ops import is_atomic_rmw
 from .ops import optab
 from .types import KL
 from .types import RCALL
@@ -1396,8 +1397,6 @@ class _Rega:
         call = O.call
         coldmap = O.coldmap
         copy = O.copy
-        casb = O.casb
-        xcasb = O.xcasb
         ja = b.jmp.arg
         if ref_type(ja) == RTMP and ref_val(ja) != 0:
             jv = ref_val(ja)
@@ -1451,7 +1450,7 @@ class _Rega:
                         rf = self._rfree(cur, r)
                         if rf == -1:
                             check(not r < TMP0)  # not is_reg(i.to)
-                            if op in (casb, xcasb):
+                            if is_atomic_rmw(op):
                                 i.to = R
                             else:
                                 ctx.curi += 1

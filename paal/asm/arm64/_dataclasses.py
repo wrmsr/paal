@@ -44,6 +44,7 @@ IMPLEMENTATION_KEY = '6edd1e1376cc776e4aa3debbfad8eeba96364f413a2e407e2e770a9887
         ('paal.asm.arm64.fields', 'BitHighField'),
         ('paal.asm.arm64.fields', 'BtiField'),
         ('paal.asm.arm64.fields', 'MemBaseField'),
+        ('paal.asm.arm64.fields', 'SysRegField'),
     ),
 )
 def _process_dataclass__5f45be0dadd3ab0ce11b392c5a140502124b40d0():

@@ -64,6 +64,14 @@ class Module:
         self._symbols[sym.name] = sym
         return sym
 
+    def set_symbol_binding(self, name: str, binding: SymbolBinding) -> Symbol:
+        sym = self._symbols.get(name)
+        if sym is None:
+            raise SymbolError(f'symbol not defined: {name!r}')
+        updated = Symbol(sym.name, binding, sym.kind, sym.defn, sym.size)
+        self._symbols[name] = updated
+        return updated
+
     def define_symbol(
             self,
             name: str,

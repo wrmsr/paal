@@ -16,6 +16,7 @@ from ..arm64.operands import Arm64Register
 from ..arm64.operands import Arm64RegShift
 from ..arm64.operands import Arm64ShiftedImmediate
 from ..arm64.operands import Arm64ShiftKind
+from ..arm64.operands import Arm64SysReg
 from ..arm64.registers import Arm64Registers
 from ..errors import AsmParseError
 from ..errors import UnsupportedFeatureError
@@ -38,17 +39,22 @@ _BARRIERS: ta.Mapping[str, Arm64Barrier] = frozendict({b.name.lower(): b for b i
 
 _SHIFTS: ta.Mapping[str, Arm64ShiftKind] = frozendict({s.name.lower(): s for s in Arm64ShiftKind})
 
+_SYSREGS: ta.Mapping[str, Arm64SysReg] = frozendict({s.name.lower(): s for s in Arm64SysReg})
+
 # the ELF arm64 :modifier: relocation operators
 _RELOC_OPERATORS: ta.Mapping[str, SymbolRefModifier] = frozendict({
     'lo12': SymbolRefModifier.PAGEOFF,
     'got': SymbolRefModifier.GOT_PAGE,
     'got_lo12': SymbolRefModifier.GOT_PAGEOFF,
+    'tprel_hi12': SymbolRefModifier.TPREL_HI12,
+    'tprel_lo12_nc': SymbolRefModifier.TPREL_LO12_NC,
+    'gottprel': SymbolRefModifier.GOTTPREL_PAGE,
+    'gottprel_lo12': SymbolRefModifier.GOTTPREL_LO12,
 })
 
 _TLS_OPERATORS = (
     'tprel',
     'tlsdesc',
-    'gottprel',
     'dtprel',
 )
 
@@ -88,11 +94,11 @@ _AT_OPERATORS: ta.Mapping[str, SymbolRefModifier] = frozendict({
     'pageoff': SymbolRefModifier.PAGEOFF,
     'gotpage': SymbolRefModifier.GOT_PAGE,
     'gotpageoff': SymbolRefModifier.GOT_PAGEOFF,
+    'tlvppage': SymbolRefModifier.TLVP_PAGE,
+    'tlvppageoff': SymbolRefModifier.TLVP_PAGEOFF,
 })
 
 _AT_TLS_OPERATORS = (
-    'tlvppage',
-    'tlvppageoff',
     'gotpage_off',
 )
 
@@ -159,6 +165,8 @@ def _parse_memory(inner: str, *, pre_index: bool) -> Arm64MemOffset | Arm64MemPr
             off_tok = off_tok[1:].strip()
         if off_tok and off_tok[0] == ':':
             offset = _parse_reloc_operator(off_tok)
+        elif '@' in off_tok:
+            offset = _parse_symbol(off_tok)
         else:
             offset = int(off_tok, 0)
     if pre_index:
@@ -210,13 +218,19 @@ def _assemble_operands(tokens: list[str]) -> list:
             append(Arm64MemPostIndex(base, int(off_s, 0)))
             i += 2
             continue
-        # a shifted immediate `#imm, lsl #n` also spans a comma
+        # a shifted immediate `#imm, lsl #n` or `#:tprel_hi12:sym, lsl #12` spans a comma
         if c0 == '#' and i + 1 < n:
             nxt = tokens[i + 1]
             if len(nxt) >= 3 and nxt[:3].lower() == 'lsl':
-                value = int(tok[1:].strip(), 0)
+                body = tok[1:].strip()
                 shift = int(nxt.split('#', 1)[1].strip(), 0)
-                append(Arm64ShiftedImmediate(value, shift))
+                if body.startswith(':'):
+                    ref = _parse_reloc_operator(body)
+                    if ref.modifier is not SymbolRefModifier.TPREL_HI12 or shift != 12:
+                        raise AsmParseError(f'unexpected shifted relocation operand: {tok}, {nxt}')
+                    append(ref)
+                else:
+                    append(Arm64ShiftedImmediate(int(body, 0), shift))
                 i += 2
                 continue
         append(_parse_single(tok))
@@ -256,6 +270,10 @@ def as_condition(name: str) -> Arm64Condition | None:
 
 def as_barrier(name: str) -> Arm64Barrier | None:
     return _BARRIERS.get(name)
+
+
+def as_sysreg(name: str) -> Arm64SysReg | None:
+    return _SYSREGS.get(name.lower())
 
 
 def _looks_like_immediate(tok: str) -> bool:

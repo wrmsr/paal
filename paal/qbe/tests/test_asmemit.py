@@ -15,7 +15,6 @@ import pytest
 
 from ...asm.arches import Arch
 from ...asm.dialects import AsmDialect
-from ...asm.errors import UnsupportedFeatureError
 from ...asm.linking import Amd64Linker
 from ...asm.linking import Arm64Linker
 from ...asm.linking import Linker
@@ -57,9 +56,6 @@ _TARGETS = frozendict({
     'amd64_sysv': (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),
     'amd64_apple': (amd64_targ.t_amd64_apple, Arch.AMD64, AsmDialect.MACHO),
 })
-
-# thread-local storage: asm supports none of it, so both ways refuse these
-_TLS = frozenset(['tls.ssa'])
 
 
 def _ctx(target):
@@ -117,10 +113,6 @@ def test_the_asm_emitter_links_to_what_the_text_does(any_ssa_file, target):
         text = f.read()
     if harness.target_skipped(text, target):
         pytest.skip(f'skip-marked for {target}')
-    if os.path.basename(any_ssa_file) in _TLS:
-        with pytest.raises(UnsupportedFeatureError):
-            _by_asm(text, target)
-        return
 
     by_text = _by_text(text, target)
     by_asm = _by_asm(text, target)

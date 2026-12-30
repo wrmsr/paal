@@ -1,0 +1,369 @@
+"""
+Round-trip, asm-emitter identity, and runtime tests for QBE's C11 atomic and TLS extensions across amd64 and arm64
+(both baseline LL/SC and ARMv8.1 LSE).
+"""
+import io
+import os.path
+import shutil
+import subprocess
+
+import pytest
+
+from ...asm.arches import Arch
+from ...asm.dialects import AsmDialect
+from ...asm.linking import Amd64Linker
+from ...asm.linking import Arm64Linker
+from ...asm.linking import Linker
+from ...asm.linking import link_module
+from ...asm.lite.errors import RelocationError
+from ...asm.objfmts.elf.writing import ElfWriter
+from ...asm.objfmts.macho.writing import MachoWriter
+from ...asm.relocations import Relocation
+from ...asm.sections import SectionKind
+from ...asm.text.parsing import assemble_text
+from .. import il
+from .. import parse
+from .. import util
+from ..amd64 import targ as amd64_targ
+from ..arm64 import targ as arm64_targ
+from ..asmemit import AsmOut
+from ..check import nn
+from ..driver import Driver
+from ..util import Context
+from . import harness
+
+
+_ATOMICS_IL = """
+export function w $test_ldar_stlr_b(l %p, w %v) {
+@start
+\tstlrb %v, %p
+\tfence
+\t%r =w ldarb %p
+\tret %r
+}
+
+export function w $test_ldar_stlr_h(l %p, w %v) {
+@start
+\tstlrh %v, %p
+\t%r =w ldarh %p
+\tret %r
+}
+
+export function w $test_ldar_stlr_w(l %p, w %v) {
+@start
+\tstlrw %v, %p
+\t%r =w ldarw %p
+\tret %r
+}
+
+export function l $test_ldar_stlr_l(l %p, l %v) {
+@start
+\tstlrl %v, %p
+\t%r =l ldarl %p
+\tret %r
+}
+
+export function w $test_xchg_b(l %p, w %v) {
+@start
+\t%r =w xchgb %v, %p
+\tret %r
+}
+
+export function w $test_xchg_h(l %p, w %v) {
+@start
+\t%r =w xchgh %v, %p
+\tret %r
+}
+
+export function w $test_xchg_w(l %p, w %v) {
+@start
+\t%r =w xchgw %v, %p
+\tret %r
+}
+
+export function l $test_xchg_l(l %p, l %v) {
+@start
+\t%r =l xchgl %v, %p
+\tret %r
+}
+
+export function w $test_xadd_b(l %p, w %d) {
+@start
+\t%r =w xaddb %d, %p
+\tret %r
+}
+
+export function w $test_xadd_h(l %p, w %d) {
+@start
+\t%r =w xaddh %d, %p
+\tret %r
+}
+
+export function w $test_xadd_w(l %p, w %d) {
+@start
+\t%r =w xaddw %d, %p
+\tret %r
+}
+
+export function l $test_xadd_l(l %p, l %d) {
+@start
+\t%r =l xaddl %d, %p
+\tret %r
+}
+
+export function $test_dead_rmw(l %p) {
+@start
+\t%unused1 =w xchgw 7, %p
+\t%unused2 =w xaddw 1, %p
+\tret
+}
+
+export function w $test_cmpxchg_b(l %p, w %exp, w %des) {
+@start
+\t%pair =l alloc4 4
+\tstoreb %exp, %pair
+\t%p1 =l add %pair, 1
+\tstoreb %des, %p1
+\t%old =w cmpxchgb %p, %pair
+\tret %old
+}
+
+export function w $test_cmpxchg_h(l %p, w %exp, w %des) {
+@start
+\t%pair =l alloc4 4
+\tstoreh %exp, %pair
+\t%p1 =l add %pair, 2
+\tstoreh %des, %p1
+\t%old =w cmpxchgh %p, %pair
+\tret %old
+}
+
+export function w $test_cmpxchg_w(l %p, w %exp, w %des) {
+@start
+\t%pair =l alloc8 8
+\tstorew %exp, %pair
+\t%p1 =l add %pair, 4
+\tstorew %des, %p1
+\t%old =w cmpxchgw %p, %pair
+\tret %old
+}
+
+export function l $test_cmpxchg_l(l %p, l %exp, l %des) {
+@start
+\t%pair =l alloc8 16
+\tstorel %exp, %pair
+\t%p1 =l add %pair, 8
+\tstorel %des, %p1
+\t%old =l cmpxchgl %p, %pair
+\tret %old
+}
+"""
+
+_EXT_TLS_IL = """
+export function l $ext_tls_addr() {
+@start
+\tret extern thread $ext_tls_var
+}
+"""
+
+
+class _RecLinker(Linker):
+    def __init__(self, arch: Arch) -> None:
+        super().__init__()
+        self._inner = Amd64Linker() if arch is Arch.AMD64 else Arm64Linker()
+        self.unapplied: list[Relocation] = []
+
+    def apply(self, buf, reloc, *, symbol_addr, field_addr):
+        try:
+            self._inner.apply(buf, reloc, symbol_addr=symbol_addr, field_addr=field_addr)
+        except RelocationError:
+            self.unapplied.append(reloc)
+
+
+def _check_text_matches_asm(il_text: str, targ_fn, arch: Arch, dialect: AsmDialect) -> None:
+    ctx_t = Context()
+    util.set_target(ctx_t, targ_fn())
+    sio = io.StringIO()
+    Driver(ctx_t, sio).parse(io.StringIO(il_text), '-')
+    nn(ctx_t.T.emitfin)(ctx_t, sio)
+    by_text = assemble_text(sio.getvalue(), arch, dialect=dialect)
+
+    ctx_a = Context()
+    util.set_target(ctx_a, targ_fn())
+    out = AsmOut(arch)
+    Driver(ctx_a, None, asm=out).parse(io.StringIO(il_text), '-')
+    by_asm = out.finish(ctx_a)
+
+    externs = sorted(set(by_text.undefined_symbol_names()) | set(by_asm.undefined_symbol_names()))
+    extra = {n: 0x800000 + 16 * i for i, n in enumerate(externs)}
+    lt, la = _RecLinker(arch), _RecLinker(arch)
+    wt = link_module(lt, by_text, base=0x400000, extra_symbols=extra)
+    wa = link_module(la, by_asm, base=0x400000, extra_symbols=extra)
+    assert wa.data == wt.data
+    assert la.unapplied == lt.unapplied
+
+
+def test_atomic_il_text_roundtrip():
+    recs1 = list(parse.parse_records(io.StringIO(_ATOMICS_IL), '-'))
+    rendered = il.render(recs1)
+    recs2 = list(parse.parse_records(io.StringIO(rendered), '-'))
+    assert recs1 == recs2
+
+
+@pytest.mark.parametrize(
+    ('targ_fn', 'arch', 'dialect'),
+    [
+        (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),
+        (amd64_targ.t_amd64_apple, Arch.AMD64, AsmDialect.MACHO),
+        (lambda: arm64_targ.t_arm64(lse=False), Arch.ARM64, AsmDialect.ELF),
+        (lambda: arm64_targ.t_arm64(lse=True), Arch.ARM64, AsmDialect.ELF),
+        (arm64_targ.t_arm64_apple, Arch.ARM64, AsmDialect.MACHO),
+    ],
+)
+def test_atomics_and_ext_tls_emit_matches_asmemit(targ_fn, arch, dialect):
+    _check_text_matches_asm(_ATOMICS_IL, targ_fn, arch, dialect)
+    _check_text_matches_asm(_EXT_TLS_IL, targ_fn, arch, dialect)
+
+
+def test_atomics_native_execution(tmp_path):
+    if harness.native_target() != 'amd64_sysv':
+        pytest.skip('native amd64_sysv required')
+    ctx = Context()
+    util.set_target(ctx, amd64_targ.t_amd64_sysv())
+    out = AsmOut(Arch.AMD64)
+    Driver(ctx, None, asm=out).parse(io.StringIO(_ATOMICS_IL), '-')
+    obj_path = os.path.join(tmp_path, 'atomics.o')
+    with open(obj_path, 'wb') as f:
+        f.write(ElfWriter(Arch.AMD64).write(out.finish(ctx)))
+
+    drv_path = os.path.join(tmp_path, 'driver.c')
+    exe_path = os.path.join(tmp_path, 'test_atomics')
+    with open(drv_path, 'w') as f:
+        f.write("""
+#include <stdint.h>
+#include <pthread.h>
+
+extern uint32_t test_ldar_stlr_b(uint8_t *, uint32_t);
+extern uint32_t test_ldar_stlr_h(uint16_t *, uint32_t);
+extern uint32_t test_ldar_stlr_w(uint32_t *, uint32_t);
+extern uint64_t test_ldar_stlr_l(uint64_t *, uint64_t);
+extern uint32_t test_xchg_b(uint8_t *, uint32_t);
+extern uint32_t test_xchg_h(uint16_t *, uint32_t);
+extern uint32_t test_xchg_w(uint32_t *, uint32_t);
+extern uint64_t test_xchg_l(uint64_t *, uint64_t);
+extern uint32_t test_xadd_b(uint8_t *, uint32_t);
+extern uint32_t test_xadd_h(uint16_t *, uint32_t);
+extern uint32_t test_xadd_w(uint32_t *, uint32_t);
+extern uint64_t test_xadd_l(uint64_t *, uint64_t);
+extern void test_dead_rmw(uint32_t *);
+extern uint32_t test_cmpxchg_b(uint8_t *, uint32_t, uint32_t);
+extern uint32_t test_cmpxchg_h(uint16_t *, uint32_t, uint32_t);
+extern uint32_t test_cmpxchg_w(uint32_t *, uint32_t, uint32_t);
+extern uint64_t test_cmpxchg_l(uint64_t *, uint64_t, uint64_t);
+
+static uint64_t g_counter = 0;
+static void *worker(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 10000; i++) {
+        test_xadd_l(&g_counter, 1);
+    }
+    return 0;
+}
+
+int main(void) {
+    uint8_t b = 0;
+    uint16_t h = 0;
+    uint32_t w = 0;
+    uint64_t l = 0;
+    if (test_ldar_stlr_b(&b, 0xAB) != 0xAB) return 1;
+    if (test_ldar_stlr_h(&h, 0xBEEF) != 0xBEEF) return 2;
+    if (test_ldar_stlr_w(&w, 0xCAFEBABEu) != 0xCAFEBABEu) return 3;
+    if (test_ldar_stlr_l(&l, 0x0123456789ABCDEFull) != 0x0123456789ABCDEFull) return 4;
+
+    if (test_xchg_b(&b, 0xCD) != 0xAB || b != 0xCD) return 5;
+    if (test_xchg_h(&h, 0x1234) != 0xBEEF || h != 0x1234) return 6;
+    if (test_xchg_w(&w, 0x11223344u) != 0xCAFEBABEu || w != 0x11223344u) return 7;
+    if (test_xchg_l(&l, 0xFEDCBA9876543210ull) != 0x0123456789ABCDEFull || l != 0xFEDCBA9876543210ull) return 8;
+
+    if (test_xadd_b(&b, 0x10) != 0xCD || b != 0xDD) return 9;
+    if (test_xadd_h(&h, 0x0100) != 0x1234 || h != 0x1334) return 10;
+    if (test_xadd_w(&w, 0x00000010u) != 0x11223344u || w != 0x11223354u) return 11;
+    if (test_xadd_l(&l, 16) != 0xFEDCBA9876543210ull || l != 0xFEDCBA9876543220ull) return 12;
+
+    test_dead_rmw(&w);
+    if (w != 8) return 13;
+
+    if (test_cmpxchg_b(&b, 0x00, 0x99) != 0xDD || b != 0xDD) return 14;
+    if (test_cmpxchg_b(&b, 0xDD, 0x99) != 0xDD || b != 0x99) return 15;
+    if (test_cmpxchg_h(&h, 0x0000, 0x7777) != 0x1334 || h != 0x1334) return 16;
+    if (test_cmpxchg_h(&h, 0x1334, 0x7777) != 0x1334 || h != 0x7777) return 17;
+    if (test_cmpxchg_w(&w, 99, 42) != 8 || w != 8) return 18;
+    if (test_cmpxchg_w(&w, 8, 42) != 8 || w != 42) return 19;
+    if (test_cmpxchg_l(&l, 1, 0x5555555555555555ull) != 0xFEDCBA9876543220ull) return 20;
+    if (test_cmpxchg_l(&l, 0xFEDCBA9876543220ull, 0x5555555555555555ull) != 0xFEDCBA9876543220ull) return 21;
+    if (l != 0x5555555555555555ull) return 22;
+
+    pthread_t ts[4];
+    for (int i = 0; i < 4; i++) pthread_create(&ts[i], 0, worker, 0);
+    for (int i = 0; i < 4; i++) pthread_join(ts[i], 0);
+    if (g_counter != 40000) return 23;
+    return 0;
+}
+""")
+    subprocess.run(['cc', '-pthread', '-o', exe_path, drv_path, obj_path], check=True)  # noqa: S603, S607
+    subprocess.run([exe_path], check=True)  # noqa: S603
+
+
+@pytest.mark.parametrize(
+    ('targ_fn', 'arch', 'is_macho'),
+    [
+        (amd64_targ.t_amd64_sysv, Arch.AMD64, False),
+        (arm64_targ.t_arm64, Arch.ARM64, False),
+        (amd64_targ.t_amd64_apple, Arch.AMD64, True),
+        (arm64_targ.t_arm64_apple, Arch.ARM64, True),
+    ],
+)
+def test_dwarf_debug_line_emission(targ_fn, arch, is_macho, tmp_path):
+    """QBE `dbgfile` + `dbgloc` emit standards-compliant DWARF v4 `.debug_line` across all 4 targets."""
+
+    src = """
+dbgfile "demo.c"
+export function w $add_mul(w %a, w %b) {
+@start
+    dbgloc 10, 5
+    %c =w add %a, %b
+    dbgloc 11, 5
+    %d =w mul %c, 3
+    dbgloc 12, 5
+    ret %d
+}
+export function w $add_mul2(w %a, w %b) {
+@start
+    dbgloc 10, 5
+    %c =w add %a, %b
+    dbgloc 20, 5
+    ret %c
+}
+"""
+    ctx = Context()
+    util.set_target(ctx, targ_fn())
+    out = AsmOut(arch)
+    Driver(ctx, None, asm=out).parse(io.StringIO(src), 'demo.ssa')
+    mod = out.finish(ctx)
+    assert SectionKind.DEBUG_LINE in {s.kind for s in mod.sections}
+    # Repeated dbgloc 10, 5 across functions must not be swallowed by the instruction memo.
+    assert len(out._dbg_locs) == 5  # noqa: SLF001
+
+    raw = MachoWriter(arch).write(mod) if is_macho else ElfWriter(arch).write(mod)
+    if shutil.which('llvm-dwarfdump') is not None:
+        obj_p = os.path.join(str(tmp_path), f'{arch.name}_{int(is_macho)}.o')
+        with open(obj_p, 'wb') as f:
+            f.write(raw)
+        proc = subprocess.run(
+            ['llvm-dwarfdump', '--debug-line', obj_p],  # noqa: S603, S607
+            capture_output=True, text=True, check=False, timeout=10,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert 'demo.c' in proc.stdout
+        assert '10' in proc.stdout and '11' in proc.stdout and '12' in proc.stdout and '20' in proc.stdout
+        assert 'end_sequence' in proc.stdout
