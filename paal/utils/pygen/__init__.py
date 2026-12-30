@@ -1,12 +1,3 @@
-from .aot import (
-    AOT_HEADER_LINES,
-    GENERATED_MARKER,
-    WriteStatus,
-    is_generated_py_file,
-    is_generated_source,
-    remove_generated_file,
-    write_generated_file,
-)
 from .bindings import (
     BindingTable,
     Call,
@@ -23,6 +14,7 @@ from .bindings import (
     render_path,
     resolve_path,
 )
+
 from .keys import (
     UncacheableKeyError,
     implementation_key,
@@ -31,10 +23,22 @@ from .keys import (
     schema_stamp,
     sha256_key,
 )
+
 from .names import (
     NameScope,
     sanitize_ident,
 )
+
+from .pregen import (
+    PREGEN_HEADER_LINES,
+    GENERATED_MARKER,
+    WriteStatus,
+    is_generated_py_file,
+    is_generated_source,
+    remove_generated_file,
+    write_generated_file,
+)
+
 from .runtime import (
     call_with_cloned_code,
     clone_attr_code,
@@ -42,6 +46,7 @@ from .runtime import (
     clone_function_code,
     exec_module,
 )
+
 from .writer import (
     DEFAULT_INDENT,
     DEFAULT_LINE_WIDTH,

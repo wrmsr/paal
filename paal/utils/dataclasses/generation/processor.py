@@ -1,7 +1,7 @@
 """
 `GeneratorProcessor` (`GENERATION` phase) and `PostSlotsGeneratorProcessor` (`POST_SLOTS` phase).
 
-Checks AOT `_dataclasses.py` modules BEFORE running any `Generator.generate()` method. On cache hit, invokes the
+Checks pregen `_dataclasses.py` modules BEFORE running any `Generator.generate()` method. On cache hit, invokes the
 prebuilt installer factory via `call_with_cloned_code` so every inner generated function gets its own fresh
 `PyCodeObject` and valid `func_version == co_version`. On cache miss, compiles via `OpCompiler`, executes once, and
 optionally invokes a codegen capture callback.
@@ -132,7 +132,7 @@ class GeneratorProcessor(Processor):
         for g in all_generators():
             g.check(self._ctx)
 
-    def _try_run_aot(self, cls: type) -> bool:
+    def _try_run_pregen(self, cls: type) -> bool:
         cg_pkg = self._ctx.pkg_cfg.pkg
         if cg_pkg is None:
             return False
@@ -227,7 +227,7 @@ class GeneratorProcessor(Processor):
 
         cg = self._ctx.option(Codegen)
         if not (cg is not None and cg.force) and self._ctx.pkg_cfg.cfg.codegen:
-            if self._try_run_aot(cls):
+            if self._try_run_pregen(cls):
                 return cls
 
         self._run_jit(cls)

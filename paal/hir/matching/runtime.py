@@ -1,5 +1,5 @@
 """
-Runtime materializer, `CompiledMatcher`, and lazy pre-compile AOT loader (`ModulePrebuiltLoader`, `define_matcher`).
+Runtime materializer, `CompiledMatcher`, and lazy pre-compile pregen loader (`ModulePrebuiltLoader`, `define_matcher`).
 
 Checks `PrebuiltLoader` using the pre-compile SHA-256 `ruleset_key` BEFORE calling `compile_ruleset()` or
 `generate_source()`. On cache miss (or when tracing), materializes generated Python into a `types.ModuleType` via
@@ -57,7 +57,7 @@ MATCHER_DEF_ATTR = '__paal_matcher_def__'
 
 class PrebuiltLoader(Abstract):
     """
-    Hook for loading a prebuilt AOT `.py`/`.pyc` matcher module BEFORE compiling the decision tree or source.
+    Hook for loading a prebuilt pregen `.py`/`.pyc` matcher module BEFORE compiling the decision tree or source.
 
     A returned module must expose `FINGERPRINT: str`, `DISPATCH: Mapping[type, Callable]`, and `FALLBACK`, and
     (if present) `IMPLEMENTATION_KEY: str`.
@@ -68,17 +68,17 @@ class PrebuiltLoader(Abstract):
         raise NotImplementedError
 
 
-def sibling_aot_module_name(owner_module: str) -> str:
-    """Compute default sibling AOT module name: `pkg.foo` -> `pkg._matchers_foo`."""
+def sibling_pregen_module_name(owner_module: str) -> str:
+    """Compute default sibling pregen module name: `pkg.foo` -> `pkg._matchers_foo`."""
 
     pkg, dot, base = owner_module.rpartition('.')
-    aot_base = f'_matchers_{base}'
-    return f'{pkg}{dot}{aot_base}' if dot else aot_base
+    pregen_base = f'_matchers_{base}'
+    return f'{pkg}{dot}{pregen_base}' if dot else pregen_base
 
 
 @ta.final
 class ModulePrebuiltLoader(PrebuiltLoader):
-    """Loads a prebuilt sibling `_matchers_<mod>.py` AOT module by dotted import name."""
+    """Loads a prebuilt sibling `_matchers_<mod>.py` pregen module by dotted import name."""
 
     def __init__(self, module_name: str) -> None:
         super().__init__()
@@ -108,27 +108,27 @@ class ModulePrebuiltLoader(PrebuiltLoader):
 
 @dc.dataclass(frozen=True, slots=True)
 class MatcherDefinition:
-    """Declarative AOT registration metadata attached by `define_matcher(...)`."""
+    """Declarative pregen registration metadata attached by `define_matcher(...)`."""
 
     rules_fn: ta.Callable[[], RuleSet[ta.Any, ta.Any]]
     owner_module: str
-    aot_module: str
+    pregen_module: str
 
 
 def define_matcher(
         rules_fn: ta.Callable[[], RuleSet[CtxT, ResT]],
         *,
         module: str,
-        aot_module: str | None = None,
+        pregen_module: str | None = None,
 ) -> ta.Callable[[], CompiledMatcher[CtxT, ResT]]:
     """
-    Declare a lazy, thread-safe, AOT-enabled compiled matcher factory for a production `RuleSet`.
+    Declare a lazy, thread-safe, pregen-enabled compiled matcher factory for a production `RuleSet`.
 
     Looks up the prebuilt sibling `_matchers_<module>.py` BEFORE compiling the decision tree or generating Python
-    source; transparently falls back to runtime compilation when the AOT file is absent or stale.
+    source; transparently falls back to runtime compilation when the pregen file is absent or stale.
     """
 
-    target_mod = aot_module or sibling_aot_module_name(module)
+    target_mod = pregen_module or sibling_pregen_module_name(module)
     loader = ModulePrebuiltLoader(target_mod)
 
     @locked_cached_nullary
@@ -141,7 +141,7 @@ def define_matcher(
         MatcherDefinition(
             rules_fn=rules_fn,
             owner_module=module,
-            aot_module=target_mod,
+            pregen_module=target_mod,
         ),
     )
     return _get_matcher
@@ -205,7 +205,7 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
     `table` is a `frozendict[type, Callable]` so hot pass loops can hoist `dispatch = matcher.table` into a local
     and dispatch via `dispatch.get(type(op))` with zero synchronization and inline probe-0 lookup under HIR.
 
-    When loaded from a prebuilt AOT module, `.source` is constructed lazily on first access so normal runtime imports
+    When loaded from a prebuilt pregen module, `.source` is constructed lazily on first access so normal runtime imports
     never run `compile_ruleset()` or `generate_source()`.
     """
 
@@ -286,8 +286,8 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
     def dispatch_for(self, key: ta.Any) -> ta.Callable[..., ResT | None] | None:
         return self.table.get(key)
 
-    def render_aot_module(self, *, target_module: str | None = None) -> str:
-        return self.source.render_aot_module(target_module=target_module)
+    def render_pregen_module(self, *, target_module: str | None = None) -> str:
+        return self.source.render_pregen_module(target_module=target_module)
 
 
 ##

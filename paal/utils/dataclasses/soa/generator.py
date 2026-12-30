@@ -1,4 +1,4 @@
-"""`SoaGenerator`: `post_slots`-stage AOT generator producing SoA view and columnar storage companion classes."""
+"""`SoaGenerator`: `post_slots`-stage pregen generator producing SoA view and columnar storage companion classes."""
 import dataclasses as dc
 import typing as ta
 

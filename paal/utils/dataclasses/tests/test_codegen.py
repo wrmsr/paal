@@ -1,4 +1,6 @@
-"""Tests for dataclass AOT codegen discovery, subprocess & inproc dumping, cascading subpackages, courtesy, and CLI."""
+"""
+Tests for dataclass pregen codegen discovery, subprocess & inproc dumping, cascading subpackages, courtesy, and CLI.
+"""
 import os
 import os.path
 import sys

@@ -14,7 +14,7 @@ Why keep symbolic profiles alongside compiled native artifacts?
 1. **Graceful degradation on layout/validation miss:** if a class layout shifted so the cached machine code cannot
    be attached directly, hydrating the profile lets HIR jump straight to tier-2 optimizing compile without paying
    tier-1 warm-up + profiling overhead!
-2. **Offline/AOT compilation:** real workload profiles collected once can be persisted and replayed to compile
+2. **Offline/Pregen compilation:** real workload profiles collected once can be persisted and replayed to compile
    `paal` or user modules offline.
 """
 import ctypes as ct

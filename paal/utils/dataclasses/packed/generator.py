@@ -1,4 +1,4 @@
-"""`PackedGenerator`: `post_slots`-stage AOT generator producing `Packed` AoS view and storage companion classes."""
+"""`PackedGenerator`: `post_slots`-stage pregen generator producing `Packed` AoS view and storage companion classes."""
 import dataclasses as dc
 import typing as ta
 

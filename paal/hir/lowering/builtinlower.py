@@ -214,7 +214,7 @@ def _frameless_builtin_rules() -> RuleSet[FramelessBuiltinCtx, MirValue]:
 default_frameless_builtin_matcher = define_matcher(
     _frameless_builtin_rules,
     module=__name__,
-    aot_module=f'{__package__}._matchers_builtinlowerfl',
+    pregen_module=f'{__package__}._matchers_builtinlowerfl',
 )
 
 
@@ -474,5 +474,5 @@ def _framed_builtin_rules() -> RuleSet[FramedBuiltinCtx, MirValue]:
 default_framed_builtin_matcher = define_matcher(
     _framed_builtin_rules,
     module=__name__,
-    aot_module=f'{__package__}._matchers_builtinlower',
+    pregen_module=f'{__package__}._matchers_builtinlower',
 )

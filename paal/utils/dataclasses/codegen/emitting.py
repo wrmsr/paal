@@ -10,7 +10,7 @@ import os.path
 import typing as ta
 
 from ...check import check
-from ...pygen import AOT_HEADER_LINES
+from ...pygen import PREGEN_HEADER_LINES
 from ...pygen import PyWriter
 from ...pygen import WriteStatus
 from ...pygen import remove_generated_file
@@ -40,7 +40,7 @@ class EmitResult:
 
 
 def _emit_registry_boilerplate(w: PyWriter, impl_key: str) -> None:
-    for line in AOT_HEADER_LINES:
+    for line in PREGEN_HEADER_LINES:
         w.line(line)
     w.blanks(2)
     w.line('##')

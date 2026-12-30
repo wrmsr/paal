@@ -1,5 +1,5 @@
 # flake8: noqa: E402
-"""Typed declarative pattern matching, decision-tree compilation, AOT codegen, and composable rule sets for HIR."""
+"""Typed declarative pattern matching, decision-tree compilation, code pregen, and composable rule sets for HIR."""
 import importlib
 import typing as ta
 
@@ -101,7 +101,7 @@ if ta.TYPE_CHECKING:
     from .runtime import RuleStat as RuleStat
     from .runtime import compile_matcher as compile_matcher
     from .runtime import define_matcher as define_matcher
-    from .runtime import sibling_aot_module_name as sibling_aot_module_name
+    from .runtime import sibling_pregen_module_name as sibling_pregen_module_name
     from .tree import CompiledRuleTree as CompiledRuleTree
     from .tree import DecisionNode as DecisionNode
     from .tree import FailNode as FailNode
@@ -197,7 +197,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     'RuleStat': ('.runtime', 'RuleStat'),
     'compile_matcher': ('.runtime', 'compile_matcher'),
     'define_matcher': ('.runtime', 'define_matcher'),
-    'sibling_aot_module_name': ('.runtime', 'sibling_aot_module_name'),
+    'sibling_pregen_module_name': ('.runtime', 'sibling_pregen_module_name'),
     'CompiledRuleTree': ('.tree', 'CompiledRuleTree'),
     'DecisionNode': ('.tree', 'DecisionNode'),
     'FailNode': ('.tree', 'FailNode'),

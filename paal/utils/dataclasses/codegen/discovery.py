@@ -1,4 +1,4 @@
-"""AST-based package and module discovery for dataclass AOT codegen (no eager imports)."""
+"""AST-based package and module discovery for dataclass pregen codegen (no eager imports)."""
 import ast
 import dataclasses as dc
 import os

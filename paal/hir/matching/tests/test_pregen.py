@@ -1,5 +1,5 @@
 # ruff: noqa: SLF001
-"""Tests for pre-compile SHA-256 `ruleset_key`, lazy AOT `PrebuiltLoader`, `define_matcher`, `aotgen`, and CLI."""
+"""Tests for pre-compile SHA-256 `ruleset_key`, lazy pregen `PrebuiltLoader`, `define_matcher`, `pregen`, and CLI."""
 import os
 import os.path
 import sys
@@ -23,9 +23,9 @@ from .. import op_pat
 from .. import ruleset_key
 from .. import runtime as matching_runtime
 from .. import var
-from ..aotgen import generate_matchers
 from ..cli.main import main as cli_main
 from ..keys import matcher_implementation_key
+from ..pregen import generate_matchers
 
 
 ##
@@ -94,27 +94,27 @@ def test_ruleset_key_determinism_sensitivity_and_uncacheable() -> None:
 def test_prebuilt_hit_never_calls_compile_ruleset_or_generate_source(
         monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rb = RuleBuilder[None, int](name='lazy_aot_demo', pass_ctx=False)
+    rb = RuleBuilder[None, int](name='lazy_pregen_demo', pass_ctx=False)
     rb.on()(_top_const_inc)
     rs = rb.build()
 
     rkey = ruleset_key(rs)
-    aot_src = compile_matcher(rs).render_aot_module()
+    pregen_src = compile_matcher(rs).render_pregen_module()
 
-    mod = types.ModuleType('paal.hir.matching._test_lazy_aot_mod')
-    exec(compile(aot_src, '<test-lazy-aot>', 'exec'), mod.__dict__)  # noqa: S102
+    mod = types.ModuleType('paal.hir.matching._test_lazy_pregen_mod')
+    exec(compile(pregen_src, '<test-lazy-pregen>', 'exec'), mod.__dict__)  # noqa: S102
     assert mod.__dict__['IMPLEMENTATION_KEY'] == matcher_implementation_key()
     assert mod.__dict__['FINGERPRINT'] == rkey
 
     class _Loader(PrebuiltLoader):
         def try_load(self, name: str, fingerprint: str) -> types.ModuleType | None:
-            assert name == 'lazy_aot_demo'
+            assert name == 'lazy_pregen_demo'
             assert fingerprint == rkey
             return mod
 
-    # Sabotage BOTH `compile_ruleset` AND `generate_source` to prove neither runs on AOT hit!
+    # Sabotage BOTH `compile_ruleset` AND `generate_source` to prove neither runs on pregen hit!
     def _boom(*args: ta.Any, **kwargs: ta.Any) -> ta.Any:
-        raise AssertionError('compile_ruleset / generate_source MUST NOT run on AOT hit!')
+        raise AssertionError('compile_ruleset / generate_source MUST NOT run on pregen hit!')
 
     monkeypatch.setattr(matching_runtime, 'compile_ruleset', _boom)
     monkeypatch.setattr(matching_runtime, 'generate_source', _boom)
@@ -146,12 +146,12 @@ def test_production_matchers_load_prebuilt_from_sibling_modules() -> None:
         assert getattr(m.module, 'FINGERPRINT') == m.fingerprint
 
 
-def test_aotgen_cli_courtesy_and_orphan_cleanup(
+def test_pregen_cli_courtesy_and_orphan_cleanup(
         tmp_path: ta.Any,
         capsys: pytest.CaptureFixture[str],
 ) -> None:
     tmp_dir = str(tmp_path)
-    pkg = '_paal_matcher_aot_fixture'
+    pkg = '_paal_matcher_pregen_fixture'
     pkg_dir = os.path.join(tmp_dir, pkg)
     os.makedirs(pkg_dir, exist_ok=True)
 

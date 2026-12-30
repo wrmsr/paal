@@ -1,4 +1,4 @@
-"""`Generator` interface and `Generation` result record supporting two-stage (`pre_slots` / `post_slots`) AOT."""
+"""`Generator` interface and `Generation` result record supporting two-stage (`pre_slots` / `post_slots`) pregen."""
 import abc
 import dataclasses as dc
 import typing as ta
@@ -26,8 +26,8 @@ class Generator(Abstract):
     """
     Declarative code generator for one dataclass concern.
 
-    `check(ctx)` and `cache_key(ctx)` run before AOT lookup and must never build source strings or inspect opaque
-    runtime values. `generate(ctx)` runs ONLY on AOT cache miss (or during `make gen`).
+    `check(ctx)` and `cache_key(ctx)` run before pregen lookup and must never build source strings or inspect opaque
+    runtime values. `generate(ctx)` runs ONLY on pregen cache miss (or during `make gen`).
     """
 
     stage: ta.ClassVar[GenerationStage] = 'pre_slots'

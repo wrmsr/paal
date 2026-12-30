@@ -43,7 +43,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='python -m paal.utils.dataclasses.cli')
     sub = parser.add_subparsers(dest='command', required=True)
 
-    p_gen = sub.add_parser('gen', help='Generate AOT _dataclasses.py modules for init_package()-configured packages.')
+    p_gen = sub.add_parser(
+        'gen',
+        help='Generate pregen _dataclasses.py modules for init_package()-configured packages.',
+    )
     p_gen.add_argument('paths', nargs='*', help='Root directories to scan (default: paal).')
     p_gen.add_argument('--dry-run', action='store_true', help='Run discovery and compilation without writing files.')
     p_gen.add_argument('--print', dest='print_code', action='store_true', help='Print generated source to stdout.')

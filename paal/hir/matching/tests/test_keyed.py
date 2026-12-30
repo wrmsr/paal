@@ -1,5 +1,7 @@
 # ruff: noqa: S101
-"""Tests for keyed root dispatch, C descriptor AOT bindings, guard hoisting, traits, negation, and infallible mode."""
+"""
+Tests for keyed root dispatch, C descriptor pregen bindings, guard hoisting, traits, negation, and infallible mode.
+"""
 import dataclasses as dc
 import io
 import types
@@ -55,7 +57,7 @@ class _CallSite:
     kw: bool = False
 
 
-# Top-level handlers for AOT roundtrip testing.
+# Top-level handlers for pregen roundtrip testing.
 
 
 def _h_load_fast(ctx: list[str], instr: _Instr) -> None:
@@ -115,14 +117,14 @@ def test_attr_path_keyed_dispatch_and_direct_passthrough() -> None:
     assert m.dispatch_by == ('opinfo', 'name')
 
     # Infallible rules with a fallback still skip `if _r is not None:` and dispatch directly!
-    aot_src = m.render_aot_module()
-    assert "DISPATCH_BY: ta.Any = ('opinfo', 'name')" in aot_src
-    assert "'LOAD_FAST': _h__h_load_fast" in aot_src
-    assert "'LOAD_FAST_CHECK': _h__h_load_fast" in aot_src
-    assert "'STORE_FAST': _h__h_store_fast" in aot_src
+    pregen_src = m.render_pregen_module()
+    assert "DISPATCH_BY: ta.Any = ('opinfo', 'name')" in pregen_src
+    assert "'LOAD_FAST': _h__h_load_fast" in pregen_src
+    assert "'LOAD_FAST_CHECK': _h__h_load_fast" in pregen_src
+    assert "'STORE_FAST': _h__h_store_fast" in pregen_src
 
     ns: dict[str, ta.Any] = {}
-    exec(compile(aot_src, '<aot-instr>', 'exec'), ns)  # noqa: S102
+    exec(compile(pregen_src, '<pregen-instr>', 'exec'), ns)  # noqa: S102
     assert ns['FINGERPRINT'] == m.fingerprint
 
     log: list[str] = []
@@ -139,7 +141,7 @@ def test_attr_path_keyed_dispatch_and_direct_passthrough() -> None:
     assert log2 == ['lf:9']
 
 
-def test_callable_and_descriptor_keyed_dispatch_aot_roundtrip() -> None:
+def test_callable_and_descriptor_keyed_dispatch_pregen_roundtrip() -> None:
     rb = RuleBuilder[list[str], str](name='builtin_dispatch', dispatch_by='obj')
     rb.on_key(len)(_h_call_len_1)
     rb.on_key(list.append)(_h_call_list_append)
@@ -149,10 +151,10 @@ def test_callable_and_descriptor_keyed_dispatch_aot_roundtrip() -> None:
 
     rs = rb.build()
     m = compile_matcher(rs)
-    aot_src = m.render_aot_module()
+    pregen_src = m.render_pregen_module()
 
-    mod = types.ModuleType('paal.hir.matching._test_aot_callables')
-    exec(compile(aot_src, '<aot-callables>', 'exec'), mod.__dict__)  # noqa: S102
+    mod = types.ModuleType('paal.hir.matching._test_pregen_callables')
+    exec(compile(pregen_src, '<pregen-callables>', 'exec'), mod.__dict__)  # noqa: S102
     assert mod.__dict__['FINGERPRINT'] == m.fingerprint
 
     class _Loader(PrebuiltLoader):

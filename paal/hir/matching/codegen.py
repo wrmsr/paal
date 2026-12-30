@@ -1,5 +1,5 @@
 """
-AOT-ready Python source code generator for `CompiledRuleTree`, built on `paal.utils.pygen`.
+pregen-ready Python source code generator for `CompiledRuleTree`, built on `paal.utils.pygen`.
 
 Generates small, flat, JIT-friendly per-root-Op Python functions (`def _match_<OpName>(ctx, op): ...`) using exact
 `type(x) is _T_Cls` checks, hoisted path locals, `SwitchNode` `if`/`elif` chains, direct positional calls for Layer 2C
@@ -11,7 +11,7 @@ import typing as ta
 
 from ...utils import check
 from ...utils import dataclasses as dc
-from ...utils.pygen import AOT_HEADER_LINES
+from ...utils.pygen import PREGEN_HEADER_LINES
 from ...utils.pygen import BindingTable
 from ...utils.pygen import ImportBinding
 from ...utils.pygen import PyWriter
@@ -72,7 +72,7 @@ class CompiledSource:
     Deterministic generated Python source + symbol manifest for a compiled `RuleSet`.
 
     Can be executed dynamically at boot (`runtime.py`) or rendered to a standalone `.py` file via
-    `render_aot_module()` for build-time AOT compilation.
+    `render_pregen_module()` for build-time compilation.
     """
 
     name: str
@@ -86,9 +86,9 @@ class CompiledSource:
     module_source: str
     dispatch_by: DispatchBy = 'type'
 
-    def render_aot_module(self, *, target_module: str | None = None) -> str:
+    def render_pregen_module(self, *, target_module: str | None = None) -> str:
         """
-        Render a standalone importable Python module for build-time AOT compilation.
+        Render a standalone importable Python module for build-time compilation.
 
         When `target_module` is provided, bindings within the same top-level package (e.g. `paal.*`) are rendered as
         relative imports separated from stdlib/external imports by a blank line. Raises `ValueError` if any bound
@@ -96,7 +96,7 @@ class CompiledSource:
         """
 
         w = PyWriter()
-        for line in AOT_HEADER_LINES:
+        for line in PREGEN_HEADER_LINES:
             w.line(line)
         w.line(f'"""Prebuilt compiled matcher for {self.name!r} (fingerprint={self.fingerprint[:16]})."""')
         render_binding_imports(
@@ -485,7 +485,7 @@ def generate_source(
         trace: bool = False,
         fingerprint: str | None = None,
 ) -> CompiledSource:
-    """Generate clean, deterministic, AOT-ready Python source for `tree`."""
+    """Generate clean, deterministic, pregen-ready Python source for `tree`."""
 
     bindings = BindingTable()
     pass_ctx = tree.rules[0].pass_ctx if tree.rules else True

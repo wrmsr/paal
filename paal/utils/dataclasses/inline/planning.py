@@ -577,7 +577,7 @@ def _inline_slot_contributor(
 @register_processor_type(phase=ProcessorPhase.PRE_GENERATION)
 class InlinePlanProcessor(Processor):
     def check(self) -> None:
-        # Validate inline fields up front so errors fail fast even when init=False or on AOT hit.
+        # Validate inline fields up front so errors fail fast even when init=False or on pregen hit.
         self._ctx[InlinePlans]
 
     def process(self, cls: type) -> type:

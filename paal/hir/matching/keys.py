@@ -2,7 +2,7 @@
 Pre-compile SHA-256 structural cache keys for HIR `RuleSet`s (Strategy 2 in `paal.utils.pygen.keys`).
 
 Computes a deterministic digest directly from the `RuleSet` AST BEFORE decision-tree compilation (`compile_ruleset`) or
-source generation (`generate_source`) runs, so AOT cache hits skip all compilation work completely.
+source generation (`generate_source`) runs, so pregen cache hits skip all compilation work completely.
 """
 import enum
 import typing as ta
@@ -42,7 +42,7 @@ MATCHER_FORMAT_VERSION = 2
 
 @cached_nullary
 def matcher_implementation_key() -> str:
-    """Digest of matcher rule/pattern schemas and AOT format version."""
+    """Digest of matcher rule/pattern schemas and pregen format version."""
 
     return pygen_implementation_key(
         'hir.matching',

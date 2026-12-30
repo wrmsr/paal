@@ -178,7 +178,7 @@ def _viter_lower_rules() -> RuleSet[VirtualIterLowerCtx, None]:
 default_viter_lower_matcher = define_matcher(
     _viter_lower_rules,
     module=__name__,
-    aot_module=f'{__package__}._matchers_viterlower',
+    pregen_module=f'{__package__}._matchers_viterlower',
 )
 
 

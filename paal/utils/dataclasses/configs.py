@@ -1,4 +1,4 @@
-"""Per-package dataclass AOT configuration registry (`init_package`, cascading prefix trie)."""
+"""Per-package dataclass pregen configuration registry (`init_package`, cascading prefix trie)."""
 import dataclasses as dc
 import threading
 import typing as ta
@@ -48,7 +48,7 @@ DEFAULT_NAMED_PACKAGE_CONFIG = NamedPackageConfig(None, DEFAULT_PACKAGE_CONFIG)
 
 @ta.final
 class PackageConfigCache:
-    """Thread-safe cascading package-prefix trie for dataclass AOT configs."""
+    """Thread-safe cascading package-prefix trie for dataclass pregen configs."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -132,7 +132,7 @@ def init_package(
         codegen_mode: CodegenMode = 'checked',
         codegen_inproc: bool = False,
 ) -> None:
-    """Register dataclass processing/AOT configuration for the calling package (cascades to subpackages)."""
+    """Register dataclass processing/pregen configuration for the calling package (cascades to subpackages)."""
 
     pkg = check.non_empty_str(init_globals['__package__'])
     if init_globals['__name__'] not in (pkg, '__main__'):

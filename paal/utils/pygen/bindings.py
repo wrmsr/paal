@@ -1,9 +1,10 @@
 """
 Static import bindings, runtime global references, and declarative value-extraction paths.
 
-Supports both AOT models shared across `paal`:
-1. Top-level importable bindings (`BindingTable` / `ImportBinding`, used by `hir/matching` and standalone AOT modules).
-2. Parameterized installer bindings (`GlobalRef` + `Val` paths, used by `dataclasses` so one AOT installer can bind
+Supports both pregen models shared across `paal`:
+1. Top-level importable bindings (`BindingTable` / `ImportBinding`, used by `hir/matching` and standalone pregen
+   modules).
+2. Parameterized installer bindings (`GlobalRef` + `Val` paths, used by `dataclasses` so one pregen installer can bind
    per-class opaque runtime values without putting them in cache keys).
 """
 import abc
@@ -140,7 +141,7 @@ class ImportBinding:
 
 
 class BindingTable:
-    """Deduplicated symbol table mapping external runtime objects to deterministic identifiers and AOT imports."""
+    """Deduplicated symbol table mapping external runtime objects to deterministic identifiers and pregen imports."""
 
     def __init__(self, *, sym_prefix: str = '_') -> None:
         super().__init__()
@@ -336,7 +337,7 @@ def render_binding_imports(
         if b.import_module is None or b.import_qualname is None or '<locals>' in b.import_qualname:
             ctx = f' for {context_name!r}' if context_name else ''
             raise ValueError(
-                f'Cannot render AOT module{ctx}: binding {b.sym!r} ({b.value!r}) is not top-level importable',
+                f'Cannot render pregen module{ctx}: binding {b.sym!r} ({b.value!r}) is not top-level importable',
             )
         if '.' not in b.import_qualname:
             _add_stmt(b.import_module, b.import_qualname, b.sym)

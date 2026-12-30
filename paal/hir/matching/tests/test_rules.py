@@ -1,5 +1,5 @@
 # ruff: noqa: S101
-"""Tests for Layer 2C rules, `RuleSet` composition, tracing, AOT rendering, `PrebuiltLoader`, `OpTraits`, and DI."""
+"""Tests for Layer 2C rules, `RuleSet` composition, tracing, pregen rendering, `PrebuiltLoader`, `OpTraits`, and DI."""
 import sys
 import types
 import typing as ta
@@ -107,8 +107,8 @@ def _is_positive_ci(ci: ConstInt) -> bool:
     return ci.value > 0
 
 
-# Top-level handlers so AOT rendering can import them cleanly.
-def _aot_add_zero(
+# Top-level handlers so pregen rendering can import them cleanly.
+def _pregen_add_zero(
         ctx: list[str],
         op: ta.Annotated[IntBinary, AttrEq('op', 'add')],
         a: Value,
@@ -118,7 +118,7 @@ def _aot_add_zero(
     return a
 
 
-def _aot_sub_self(ctx: list[str], op: ta.Annotated[IntBinary, AttrEq('op', 'sub')]) -> int | None:
+def _pregen_sub_self(ctx: list[str], op: ta.Annotated[IntBinary, AttrEq('op', 'sub')]) -> int | None:
     if op.args[0] is op.args[1]:
         ctx.append('sub_self')
         return 0
@@ -247,19 +247,19 @@ def test_ruleset_immutability_composition_and_tracing() -> None:
     assert compile_matcher(no_base).match(log, ConstInt(value=5)) is None
 
 
-def test_aot_render_and_prebuilt_loader_hook() -> None:
-    rb = RuleBuilder[list[str], ta.Any](name='aot_demo')
-    rb.on(group='arith')(_aot_add_zero)
-    rb.on(group='arith')(_aot_sub_self)
+def test_pregen_render_and_prebuilt_loader_hook() -> None:
+    rb = RuleBuilder[list[str], ta.Any](name='pregen_demo')
+    rb.on(group='arith')(_pregen_add_zero)
+    rb.on(group='arith')(_pregen_sub_self)
     rs = rb.build()
 
     m = compile_matcher(rs)
-    aot_src = m.render_aot_module()
-    assert '# @paal-generated' in aot_src
-    assert m.fingerprint in aot_src
+    pregen_src = m.render_pregen_module()
+    assert '# @paal-generated' in pregen_src
+    assert m.fingerprint in pregen_src
 
-    mod = types.ModuleType('paal.hir.matching._test_aot_demo')
-    exec(compile(aot_src, '<test-aot>', 'exec'), mod.__dict__)  # noqa: S102
+    mod = types.ModuleType('paal.hir.matching._test_pregen_demo')
+    exec(compile(pregen_src, '<test-pregen>', 'exec'), mod.__dict__)  # noqa: S102
     assert mod.__dict__['FINGERPRINT'] == m.fingerprint
 
     class _MockPrebuiltLoader(PrebuiltLoader):
@@ -276,7 +276,7 @@ def test_aot_render_and_prebuilt_loader_hook() -> None:
     m_pre = compile_matcher(rs, prebuilt=loader_hit)
     assert m_pre.prebuilt is True
     assert m_pre.module is mod
-    assert loader_hit.calls == [('aot_demo', m.fingerprint)]
+    assert loader_hit.calls == [('pregen_demo', m.fingerprint)]
 
     log: list[str] = []
     v = UnboxInt(args=[Const(obj=1, type=int)])
@@ -285,26 +285,26 @@ def test_aot_render_and_prebuilt_loader_hook() -> None:
     assert log == ['add0', 'sub_self']
 
     # Stale fingerprint falls back cleanly to runtime compilation.
-    stale_mod = types.ModuleType('paal.hir.matching._test_aot_stale')
+    stale_mod = types.ModuleType('paal.hir.matching._test_pregen_stale')
     stale_mod.__dict__['FINGERPRINT'] = 'deadbeef'
     stale_mod.__dict__['DISPATCH'] = frozendict()
     m_stale = compile_matcher(rs, prebuilt=_MockPrebuiltLoader(stale_mod))
     assert m_stale.prebuilt is False
 
-    # Production matchers all render standalone AOT modules cleanly.
+    # Production matchers all render standalone pregen modules cleanly.
     for prod_m in (
             default_fold_matcher(),
             default_range_matcher(),
             default_core_lower_matcher(),
             default_pea_step_matcher(),
     ):
-        psrc = prod_m.render_aot_module()
+        psrc = prod_m.render_pregen_module()
         pns: dict[str, ta.Any] = {}
-        exec(compile(psrc, f'<aot-{prod_m.name}>', 'exec'), pns)  # noqa: S102
+        exec(compile(psrc, f'<pregen-{prod_m.name}>', 'exec'), pns)  # noqa: S102
         assert pns['FINGERPRINT'] == prod_m.fingerprint
         assert set(pns['DISPATCH'].keys()) == set(prod_m.table.keys())
 
-    # Local closure handler fails closed on render_aot_module().
+    # Local closure handler fails closed on render_pregen_module().
     rb_loc = RuleBuilder[None, int](name='local_only', pass_ctx=False)
 
     @rb_loc.on()
@@ -312,7 +312,7 @@ def test_aot_render_and_prebuilt_loader_hook() -> None:
         return op.value
 
     with pytest.raises(ValueError, match='not top-level importable'):
-        compile_matcher(rb_loc.build()).render_aot_module()
+        compile_matcher(rb_loc.build()).render_pregen_module()
 
 
 def test_op_traits_and_op_ids_complete() -> None:

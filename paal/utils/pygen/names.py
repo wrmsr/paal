@@ -26,7 +26,7 @@ class NameScope:
 
     User-visible names (such as field names) are passed in `reserved` so generated parameter, temporary, and tagged
     identifiers never collide with user names or Python keywords while remaining human-readable and 100% deterministic
-    across runs for AOT cache stability.
+    across runs for pregen cache stability.
     """
 
     def __init__(

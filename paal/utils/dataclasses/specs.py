@@ -236,7 +236,7 @@ def get_field_options(f: dc.Field) -> FieldOptions:
 
 
 ##
-# Normalized immutable specs (structural inputs + opaque runtime bindings separated for AOT keying).
+# Normalized immutable specs (structural inputs + opaque runtime bindings separated for pregen keying).
 
 @dc.dataclass(frozen=True, kw_only=True, eq=False, slots=True)
 class FieldSpec:

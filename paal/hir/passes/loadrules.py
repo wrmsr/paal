@@ -557,7 +557,7 @@ def default_mut_read_rules() -> RuleSet[MutForwardCtx, bool]:
 default_mut_read_matcher = define_matcher(
     default_mut_read_rules,
     module=__name__,
-    aot_module=f'{__package__}._matchers_loadreads',
+    pregen_module=f'{__package__}._matchers_loadreads',
 )
 
 
@@ -832,5 +832,5 @@ def default_mut_effect_rules() -> RuleSet[MutForwardCtx, None]:
 default_mut_effect_matcher = define_matcher(
     default_mut_effect_rules,
     module=__name__,
-    aot_module=f'{__package__}._matchers_loadeffects',
+    pregen_module=f'{__package__}._matchers_loadeffects',
 )

@@ -1,5 +1,5 @@
 """
-Top-level dataclass AOT codegen orchestrator (`run_codegen`, `CodegenOptions`).
+Top-level dataclass pregen codegen orchestrator (`run_codegen`, `CodegenOptions`).
 
 Partitions discovered packages into:
 - disabled (`codegen=False`): courteously removes any stale generated `_dataclasses.py` without importing;

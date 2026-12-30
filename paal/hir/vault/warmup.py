@@ -1,4 +1,4 @@
-"""Lazy clean-thread warmup for `paal/hir/vault` AOT matchers (keeps load path free of compiler imports)."""
+"""Lazy clean-thread warmup for `paal/hir/vault` pregen matchers (keeps load path free of compiler imports)."""
 import threading
 import typing as ta
 
@@ -14,7 +14,7 @@ _WARMED_BACKEND = threading.Event()
 
 def warm_vault_loader(*, run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None) -> None:
     """
-    Materialize Vault's load-path AOT matchers (`refrules`, `validrules`, `slotrules`) and epoch once on the clean
+    Materialize Vault's load-path pregen matchers (`refrules`, `validrules`, `slotrules`) and epoch once on the clean
     thread without importing any compiler modules (`qbe`, `asm`, `mir`, `llpy`, `hir.ir.ops`, `analyzerules`).
     """
 
@@ -54,7 +54,7 @@ def warm_vault_compiler(
         include_backend: bool = True,
 ) -> None:
     """
-    Materialize Vault's compile-path AOT matchers (`analyzerules`, `flowtypes`), `llpy` helpers, and optionally the
+    Materialize Vault's compile-path pregen matchers (`analyzerules`, `flowtypes`), `llpy` helpers, and optionally the
     in-process QBE+ASM backend (`_ensure_backend_loaded`) once on the clean thread.
     """
 

@@ -1,5 +1,7 @@
 # ruff: noqa: SLF001
-"""Tests for dataclass AOT cache hits, zero eager generation, opaque bindings, PyCodeObject cloning, and fallbacks."""
+"""
+Tests for dataclass pregen cache hits, zero eager generation, opaque bindings, PyCodeObject cloning, and fallbacks.
+"""
 import sys
 import types
 import typing as ta
@@ -33,19 +35,19 @@ from ..processing.driving import processing_options_context
 _COUNTER = 0
 
 
-def _fresh_pkg(prefix: str = '_paal_dc_aot_test') -> str:
+def _fresh_pkg(prefix: str = '_paal_dc_pregen_test') -> str:
     global _COUNTER
     _COUNTER += 1
     return f'{prefix}_{_COUNTER}'
 
 
-class _AotHarness:
+class _PregenHarness:
     """In-memory harness that compiles a batch of dataclasses into a synthetic `_dataclasses` module."""
 
     def __init__(self, pkg_name: str, *, mode: dc.CodegenMode = 'checked') -> None:
         self.pkg_name = pkg_name
         self.mod_name = f'{pkg_name}.models'
-        self.aot_mod_name = f'{pkg_name}._dataclasses'
+        self.pregen_mod_name = f'{pkg_name}._dataclasses'
         self.mode = mode
         self._registered_mods: list[str] = []
 
@@ -58,7 +60,7 @@ class _AotHarness:
         for m in self._registered_mods:
             sys.modules.pop(m, None)
 
-    def build_aot_from(self, define_fn: ta.Callable[[str], ta.Any]) -> str:
+    def build_pregen_from(self, define_fn: ta.Callable[[str], ta.Any]) -> str:
         dumped = []
 
         def cb(ctx, prepared, comp):
@@ -80,35 +82,35 @@ class _AotHarness:
 
         pkg_mod = types.ModuleType(self.pkg_name)
         pkg_mod.__path__ = []
-        mod = types.ModuleType(self.aot_mod_name)
-        exec(compile(code, f'<{self.aot_mod_name}>', 'exec'), mod.__dict__)  # noqa: S102
+        mod = types.ModuleType(self.pregen_mod_name)
+        exec(compile(code, f'<{self.pregen_mod_name}>', 'exec'), mod.__dict__)  # noqa: S102
         setattr(pkg_mod, '_dataclasses', mod)
         sys.modules[self.pkg_name] = pkg_mod
-        sys.modules[self.aot_mod_name] = mod
-        self._registered_mods.extend([self.aot_mod_name, self.pkg_name])
+        sys.modules[self.pregen_mod_name] = mod
+        self._registered_mods.extend([self.pregen_mod_name, self.pkg_name])
         return code
 
 
 class _OpaqueTrap:
-    """Object whose `__repr__`, `__eq__`, and `__hash__` explode if touched during AOT key lookup."""
+    """Object whose `__repr__`, `__eq__`, and `__hash__` explode if touched during pregen key lookup."""
 
     def __init__(self, tag: str) -> None:
         self.tag = tag
 
     def __repr__(self) -> str:
-        raise AssertionError('Opaque default __repr__ must not be called during AOT caching')
+        raise AssertionError('Opaque default __repr__ must not be called during pregen caching')
 
     def __eq__(self, other: object) -> bool:
-        raise AssertionError('Opaque default __eq__ must not be called during AOT caching')
+        raise AssertionError('Opaque default __eq__ must not be called during pregen caching')
 
     def __hash__(self) -> int:
-        raise AssertionError('Opaque default __hash__ must not be called during AOT caching')
+        raise AssertionError('Opaque default __hash__ must not be called during pregen caching')
 
 
 ##
 
 
-def test_aot_hit_never_calls_generate_including_inline_soa_repr_and_replace(
+def test_pregen_hit_never_calls_generate_including_inline_soa_repr_and_replace(
         monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     @dc.dataclass(frozen=True, slots=True)
@@ -146,12 +148,12 @@ class Cached:
         exec(compile(src, f'<{mod_name}>', 'exec'), ns)  # noqa: S102
         return (ns['Plain'], ns['Row'], ns['Cached'])
 
-    with _AotHarness(_fresh_pkg()) as h:
-        h.build_aot_from(_define_models)
+    with _PregenHarness(_fresh_pkg()) as h:
+        h.build_pregen_from(_define_models)
 
-        # Sabotage EVERY `Generator.generate()` AND `GeneratorProcessor._run_jit` to prove ZERO calls on AOT hit!
+        # Sabotage EVERY `Generator.generate()` AND `GeneratorProcessor._run_jit` to prove ZERO calls on pregen hit!
         def _boom(*args: ta.Any, **kwargs: ta.Any) -> ta.Any:
-            raise AssertionError('Generator.generate() / _run_jit must NOT be called on AOT hit!')
+            raise AssertionError('Generator.generate() / _run_jit must NOT be called on pregen hit!')
 
         for g_ty in all_generator_types():
             monkeypatch.setattr(g_ty, 'generate', _boom)
@@ -159,7 +161,7 @@ class Cached:
 
         plain_cls, row_cls, cached_cls = _define_models(h.mod_name)
 
-        # Verify full runtime behavior on AOT-installed classes.
+        # Verify full runtime behavior on pregen-installed classes.
         p = plain_cls(1, 'ok')
         assert p == plain_cls(1, 'ok') and p < plain_cls(2, 'ok')
         assert dc.replace(p, a=9) == plain_cls(9, 'ok')
@@ -223,16 +225,16 @@ class ModelB:
         exec(compile(src, f'<{mod_name}>', 'exec'), ns)  # noqa: S102
         return (ns['ModelA'], ns['ModelB'])
 
-    with _AotHarness(_fresh_pkg()) as h:
-        h.build_aot_from(lambda m: _define_pair(m, trap_a, trap_b))
-        aot_mod = sys.modules[h.aot_mod_name]
+    with _PregenHarness(_fresh_pkg()) as h:
+        h.build_pregen_from(lambda m: _define_pair(m, trap_a, trap_b))
+        pregen_mod = sys.modules[h.pregen_mod_name]
         # Both classes must deduplicate into ONE single installer entry!
-        assert len(aot_mod.REGISTRY_BY_SPEC_KEY) == 1
-        assert len(aot_mod.REGISTRY_BY_CLS_NAME) == 2
+        assert len(pregen_mod.REGISTRY_BY_SPEC_KEY) == 1
+        assert len(pregen_mod.REGISTRY_BY_CLS_NAME) == 2
 
-        # Now instantiate under strict AOT-only mode with brand-new opaque traps!
+        # Now instantiate under strict pregen-only mode with brand-new opaque traps!
         def _boom(*args: ta.Any, **kwargs: ta.Any) -> ta.Any:
-            raise AssertionError('Expected AOT hit')
+            raise AssertionError('Expected pregen hit')
 
         monkeypatch.setattr(GeneratorProcessor, '_run_jit', _boom)
 
@@ -304,7 +306,7 @@ class ModelB:
         assert pb[0].inner == _InnerB(2) and type(pb[0].inner) is _InnerB
 
 
-def test_aot_invalidation_modes_warnings_and_checks() -> None:
+def test_pregen_invalidation_modes_warnings_and_checks() -> None:
     def _define_v1(mod_name: str) -> type:
         ns: dict[str, ta.Any] = {'dc': dc, '__name__': mod_name}
         exec(
@@ -333,8 +335,8 @@ class Point:
         return ns['Point']
 
     # 1. Checked mode: structural change misses cache, warns when Verbosity(warn=True), and falls back to JIT.
-    with _AotHarness(_fresh_pkg(), mode='checked') as h:
-        h.build_aot_from(_define_v1)
+    with _PregenHarness(_fresh_pkg(), mode='checked') as h:
+        h.build_pregen_from(_define_v1)
 
         with warnings.catch_warnings(record=True) as wlog:
             warnings.simplefilter('always')
@@ -345,20 +347,20 @@ class Point:
         assert point_v2(1, 2, 3) == point_v2(1, 2, 3)
 
         # IMPLEMENTATION_KEY mismatch forces JIT fallback cleanly.
-        aot_mod = sys.modules[h.aot_mod_name]
-        setattr(aot_mod, 'IMPLEMENTATION_KEY', 'stale-impl-key')
+        pregen_mod = sys.modules[h.pregen_mod_name]
+        setattr(pregen_mod, 'IMPLEMENTATION_KEY', 'stale-impl-key')
         point_v1 = _define_v1(h.mod_name)
         assert point_v1(4, 5) == point_v1(4, 5)
 
     # 2. Trusted mode: matches by `(cls_module, cls_qualname)` without calling `processing_key`.
-    with _AotHarness(_fresh_pkg(), mode='trusted') as h:
-        h.build_aot_from(_define_v1)
+    with _PregenHarness(_fresh_pkg(), mode='trusted') as h:
+        h.build_pregen_from(_define_v1)
         point_trusted = _define_v1(h.mod_name)
         assert point_trusted(7, 8) == point_trusted(7, 8)
 
-    # 3. `check()` validations still raise even on AOT-configured packages.
-    with _AotHarness(_fresh_pkg(), mode='checked') as h:
-        h.build_aot_from(_define_v1)
+    # 3. `check()` validations still raise even on pregen-configured packages.
+    with _PregenHarness(_fresh_pkg(), mode='checked') as h:
+        h.build_pregen_from(_define_v1)
         ns: dict[str, ta.Any] = {'dc': dc, '__name__': h.mod_name}
         with pytest.raises(TypeError, match='non-default argument'):
             exec(

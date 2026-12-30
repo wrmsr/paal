@@ -29,264 +29,6 @@ IMPLEMENTATION_KEY = '6edd1e1376cc776e4aa3debbfad8eeba96364f413a2e407e2e770a9887
 
 
 @_register(
-    installer_sha1='5272bc8f88d236264bca0df9278eabd4d85a5028',
-    spec_keys=(
-        (
-            "(((True, True, True, False, False, True, True, True, False, False, False, None, False, False, False, False"
-            ", False, False), ((('module_name', True, True, None, True, True, None, False, None), 'instance', 'missing'"
-            ", False), (('file_path', True, True, None, True, True, None, False, None), 'instance', 'missing', False), "
-            "(('root_dir', True, True, None, True, True, None, False, None), 'instance', 'missing', False)), False), (("
-            "False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
-        ),
-    ),
-    cls_names=(
-        ('paal.hir.matching.aotgen', 'DiscoveredMatcherModule'),
-    ),
-)
-def _process_dataclass__5272bc8f88d236264bca0df9278eabd4d85a5028():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
-        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
-        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-
-        def __eq__(
-            self,
-            other,
-        ):
-            if self is other:
-                return True
-            if other.__class__ is self.__class__:
-                return (
-                    self.module_name == other.module_name and
-                    self.file_path == other.file_path and
-                    self.root_dir == other.root_dir
-                )
-            return NotImplemented
-
-        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
-
-        __dc_gen__frozen_field_names__ = frozenset(('module_name', 'file_path', 'root_dir'))
-
-        def __setattr__(
-            self,
-            name,
-            value,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
-            super(__class__, self).__setattr__(name, value)
-
-        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
-
-        def __delattr__(
-            self,
-            name,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
-            super(__class__, self).__delattr__(name)
-
-        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-        def __hash__(self):
-            return hash((
-                self.module_name,
-                self.file_path,
-                self.root_dir,
-            ))
-
-        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
-
-        def __init__(
-            self,
-            *,
-            module_name,
-            file_path,
-            root_dir,
-        ):
-            __dc_gen__object_setattr__(self, 'module_name', module_name)
-            __dc_gen__object_setattr__(self, 'file_path', file_path)
-            __dc_gen__object_setattr__(self, 'root_dir', root_dir)
-
-        __dc_gen__set_cls_attr__(
-            __class__,
-            '__init__',
-            __init__,
-            'skip',
-            set_qualname=True,
-            annotation_fields=(
-                'module_name',
-                'file_path',
-                'root_dir',
-            ),
-            return_type=None,
-        )
-
-        @__dc_gen__recursive_repr__()
-        def __repr__(self):
-            return (
-                f"{self.__class__.__qualname__}("
-                f"module_name={self.module_name!r}, "
-                f"file_path={self.file_path!r}, "
-                f"root_dir={self.root_dir!r}"
-                ")"
-            )
-
-        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
-    installer_sha1='773dc431df4f5fa88bc88e2d4caa1f703f721a9a',
-    spec_keys=(
-        (
-            "(((True, True, True, False, False, True, True, True, False, False, False, None, False, False, False, False"
-            ", False, False), ((('matcher_name', True, True, None, True, True, None, False, None), 'instance', 'missing"
-            "', False), (('owner_module', True, True, None, True, True, None, False, None), 'instance', 'missing', Fals"
-            "e), (('aot_module', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('ou"
-            "t_path', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('status', True"
-            ", True, None, True, True, None, False, None), 'instance', 'missing', False), (('num_rules', True, True, No"
-            "ne, True, True, None, False, None), 'instance', 'missing', False), (('num_roots', True, True, None, True, "
-            "True, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False),"
-            " ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
-        ),
-    ),
-    cls_names=(
-        ('paal.hir.matching.aotgen', 'MatcherEmitResult'),
-    ),
-)
-def _process_dataclass__773dc431df4f5fa88bc88e2d4caa1f703f721a9a():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
-        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
-        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-
-        def __eq__(
-            self,
-            other,
-        ):
-            if self is other:
-                return True
-            if other.__class__ is self.__class__:
-                return (
-                    self.matcher_name == other.matcher_name and
-                    self.owner_module == other.owner_module and
-                    self.aot_module == other.aot_module and
-                    self.out_path == other.out_path and
-                    self.status == other.status and
-                    self.num_rules == other.num_rules and
-                    self.num_roots == other.num_roots
-                )
-            return NotImplemented
-
-        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
-
-        __dc_gen__frozen_field_names__ = frozenset(('matcher_name', 'owner_module', 'aot_module', 'out_path', 'status', 'num_rules', 'num_roots'))
-
-        def __setattr__(
-            self,
-            name,
-            value,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
-            super(__class__, self).__setattr__(name, value)
-
-        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
-
-        def __delattr__(
-            self,
-            name,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
-            super(__class__, self).__delattr__(name)
-
-        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-        def __hash__(self):
-            return hash((
-                self.matcher_name,
-                self.owner_module,
-                self.aot_module,
-                self.out_path,
-                self.status,
-                self.num_rules,
-                self.num_roots,
-            ))
-
-        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
-
-        def __init__(
-            self,
-            *,
-            matcher_name,
-            owner_module,
-            aot_module,
-            out_path,
-            status,
-            num_rules,
-            num_roots,
-        ):
-            __dc_gen__object_setattr__(self, 'matcher_name', matcher_name)
-            __dc_gen__object_setattr__(self, 'owner_module', owner_module)
-            __dc_gen__object_setattr__(self, 'aot_module', aot_module)
-            __dc_gen__object_setattr__(self, 'out_path', out_path)
-            __dc_gen__object_setattr__(self, 'status', status)
-            __dc_gen__object_setattr__(self, 'num_rules', num_rules)
-            __dc_gen__object_setattr__(self, 'num_roots', num_roots)
-
-        __dc_gen__set_cls_attr__(
-            __class__,
-            '__init__',
-            __init__,
-            'skip',
-            set_qualname=True,
-            annotation_fields=(
-                'matcher_name',
-                'owner_module',
-                'aot_module',
-                'out_path',
-                'status',
-                'num_rules',
-                'num_roots',
-            ),
-            return_type=None,
-        )
-
-        @__dc_gen__recursive_repr__()
-        def __repr__(self):
-            return (
-                f"{self.__class__.__qualname__}("
-                f"matcher_name={self.matcher_name!r}, "
-                f"owner_module={self.owner_module!r}, "
-                f"aot_module={self.aot_module!r}, "
-                f"out_path={self.out_path!r}, "
-                f"status={self.status!r}, "
-                f"num_rules={self.num_rules!r}, "
-                f"num_roots={self.num_roots!r}"
-                ")"
-            )
-
-        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
     installer_sha1='b6b5dd17d59170c3ade6a87a2e46dafe718d62b7',
     spec_keys=(
         (
@@ -3435,6 +3177,264 @@ def _process_dataclass__00efd7e52c868dd4aabccbd2c50cbb026f803bad():
 
 
 @_register(
+    installer_sha1='5272bc8f88d236264bca0df9278eabd4d85a5028',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, True, False, False, False, None, False, False, False, False"
+            ", False, False), ((('module_name', True, True, None, True, True, None, False, None), 'instance', 'missing'"
+            ", False), (('file_path', True, True, None, True, True, None, False, None), 'instance', 'missing', False), "
+            "(('root_dir', True, True, None, True, True, None, False, None), 'instance', 'missing', False)), False), (("
+            "False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.matching.pregen', 'DiscoveredMatcherModule'),
+    ),
+)
+def _process_dataclass__5272bc8f88d236264bca0df9278eabd4d85a5028():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.module_name == other.module_name and
+                    self.file_path == other.file_path and
+                    self.root_dir == other.root_dir
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('module_name', 'file_path', 'root_dir'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.module_name,
+                self.file_path,
+                self.root_dir,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            *,
+            module_name,
+            file_path,
+            root_dir,
+        ):
+            __dc_gen__object_setattr__(self, 'module_name', module_name)
+            __dc_gen__object_setattr__(self, 'file_path', file_path)
+            __dc_gen__object_setattr__(self, 'root_dir', root_dir)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'module_name',
+                'file_path',
+                'root_dir',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"module_name={self.module_name!r}, "
+                f"file_path={self.file_path!r}, "
+                f"root_dir={self.root_dir!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='3ce3140b8d62b1d691a4b8fa7c0040c6045d0447',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, True, False, False, False, None, False, False, False, False"
+            ", False, False), ((('matcher_name', True, True, None, True, True, None, False, None), 'instance', 'missing"
+            "', False), (('owner_module', True, True, None, True, True, None, False, None), 'instance', 'missing', Fals"
+            "e), (('pregen_module', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (("
+            "'out_path', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('status', T"
+            "rue, True, None, True, True, None, False, None), 'instance', 'missing', False), (('num_rules', True, True,"
+            " None, True, True, None, False, None), 'instance', 'missing', False), (('num_roots', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, Fals"
+            "e), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.matching.pregen', 'MatcherEmitResult'),
+    ),
+)
+def _process_dataclass__3ce3140b8d62b1d691a4b8fa7c0040c6045d0447():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.matcher_name == other.matcher_name and
+                    self.owner_module == other.owner_module and
+                    self.pregen_module == other.pregen_module and
+                    self.out_path == other.out_path and
+                    self.status == other.status and
+                    self.num_rules == other.num_rules and
+                    self.num_roots == other.num_roots
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('matcher_name', 'owner_module', 'pregen_module', 'out_path', 'status', 'num_rules', 'num_roots'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.matcher_name,
+                self.owner_module,
+                self.pregen_module,
+                self.out_path,
+                self.status,
+                self.num_rules,
+                self.num_roots,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            *,
+            matcher_name,
+            owner_module,
+            pregen_module,
+            out_path,
+            status,
+            num_rules,
+            num_roots,
+        ):
+            __dc_gen__object_setattr__(self, 'matcher_name', matcher_name)
+            __dc_gen__object_setattr__(self, 'owner_module', owner_module)
+            __dc_gen__object_setattr__(self, 'pregen_module', pregen_module)
+            __dc_gen__object_setattr__(self, 'out_path', out_path)
+            __dc_gen__object_setattr__(self, 'status', status)
+            __dc_gen__object_setattr__(self, 'num_rules', num_rules)
+            __dc_gen__object_setattr__(self, 'num_roots', num_roots)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'matcher_name',
+                'owner_module',
+                'pregen_module',
+                'out_path',
+                'status',
+                'num_rules',
+                'num_roots',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"matcher_name={self.matcher_name!r}, "
+                f"owner_module={self.owner_module!r}, "
+                f"pregen_module={self.pregen_module!r}, "
+                f"out_path={self.out_path!r}, "
+                f"status={self.status!r}, "
+                f"num_rules={self.num_rules!r}, "
+                f"num_roots={self.num_roots!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='70464fcc54241dae2cbac03e084b6d09462cf04b',
     spec_keys=(
         (
@@ -3892,22 +3892,22 @@ def _process_dataclass__7dd62d03e38b9eb834c0cb6d90cbdd2ebdd5007f():
 
 
 @_register(
-    installer_sha1='4d1585eaa7a88aa340814e442d07e13b4998db19',
+    installer_sha1='b5e73250e171555ea3de797c04adef81e1aa2edb',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
             ", False, False), ((('rules_fn', True, True, None, True, False, None, False, None), 'instance', 'missing', "
             "False), (('owner_module', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
-            ", (('aot_module', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False"
-            "), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None"
-            ",)))"
+            ", (('pregen_module', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fa"
+            "lse), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (N"
+            "one,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.matching.runtime', 'MatcherDefinition'),
     ),
 )
-def _process_dataclass__4d1585eaa7a88aa340814e442d07e13b4998db19():
+def _process_dataclass__b5e73250e171555ea3de797c04adef81e1aa2edb():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3929,13 +3929,13 @@ def _process_dataclass__4d1585eaa7a88aa340814e442d07e13b4998db19():
                 return (
                     self.rules_fn == other.rules_fn and
                     self.owner_module == other.owner_module and
-                    self.aot_module == other.aot_module
+                    self.pregen_module == other.pregen_module
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('rules_fn', 'owner_module', 'aot_module'))
+        __dc_gen__frozen_field_names__ = frozenset(('rules_fn', 'owner_module', 'pregen_module'))
 
         def __setattr__(
             self,
@@ -3962,7 +3962,7 @@ def _process_dataclass__4d1585eaa7a88aa340814e442d07e13b4998db19():
             return hash((
                 self.rules_fn,
                 self.owner_module,
-                self.aot_module,
+                self.pregen_module,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -3971,11 +3971,11 @@ def _process_dataclass__4d1585eaa7a88aa340814e442d07e13b4998db19():
             self,
             rules_fn,
             owner_module,
-            aot_module,
+            pregen_module,
         ):
             __dc_gen__object_setattr__(self, 'rules_fn', rules_fn)
             __dc_gen__object_setattr__(self, 'owner_module', owner_module)
-            __dc_gen__object_setattr__(self, 'aot_module', aot_module)
+            __dc_gen__object_setattr__(self, 'pregen_module', pregen_module)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -3986,7 +3986,7 @@ def _process_dataclass__4d1585eaa7a88aa340814e442d07e13b4998db19():
             annotation_fields=(
                 'rules_fn',
                 'owner_module',
-                'aot_module',
+                'pregen_module',
             ),
             return_type=None,
         )
@@ -3997,7 +3997,7 @@ def _process_dataclass__4d1585eaa7a88aa340814e442d07e13b4998db19():
                 f"{self.__class__.__qualname__}("
                 f"rules_fn={self.rules_fn!r}, "
                 f"owner_module={self.owner_module!r}, "
-                f"aot_module={self.aot_module!r}"
+                f"pregen_module={self.pregen_module!r}"
                 ")"
             )
 

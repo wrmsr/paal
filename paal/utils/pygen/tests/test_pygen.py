@@ -19,7 +19,6 @@ from .. import Item
 from .. import NameScope
 from .. import PyWriter
 from .. import UncacheableKeyError
-from .. import aot
 from .. import call_with_cloned_code
 from .. import clone_attr_code
 from .. import clone_code
@@ -27,6 +26,7 @@ from .. import exec_module
 from .. import implementation_key
 from .. import import_info
 from .. import literal_key
+from .. import pregen
 from .. import relative_import_spec
 from .. import render_binding_imports
 from .. import render_path
@@ -362,31 +362,31 @@ def test_runtime_exec_module_and_code_cloning():
     assert h3().x == 1 and h4().x == 1
 
 
-def test_aot_courteous_file_io():
+def test_pregen_courteous_file_io():
     with tempfile.TemporaryDirectory() as td:
         fp = os.path.join(td, '_gen.py')
-        content = '\n'.join([*aot.AOT_HEADER_LINES, '', 'X = 1', ''])
+        content = '\n'.join([*pregen.PREGEN_HEADER_LINES, '', 'X = 1', ''])
 
-        assert aot.write_generated_file(fp, content) == 'created'
-        assert aot.is_generated_py_file(fp)
+        assert pregen.write_generated_file(fp, content) == 'created'
+        assert pregen.is_generated_py_file(fp)
 
         # Preserve mtime when unchanged
         os.utime(fp, (1_000_000, 1_000_000))
-        assert aot.write_generated_file(fp, content) == 'unchanged'
+        assert pregen.write_generated_file(fp, content) == 'unchanged'
         assert int(os.path.getmtime(fp)) == 1_000_000
 
         # Update when changed
-        assert aot.write_generated_file(fp, content + 'Y = 2\n') == 'updated'
-        assert aot.remove_generated_file(fp) == 'deleted'
+        assert pregen.write_generated_file(fp, content + 'Y = 2\n') == 'updated'
+        assert pregen.remove_generated_file(fp) == 'deleted'
         assert not os.path.exists(fp)
-        assert aot.remove_generated_file(fp) == 'absent'
+        assert pregen.remove_generated_file(fp) == 'absent'
 
         # Refuse to overwrite or remove non-generated file
         manual = os.path.join(td, 'handwritten.py')
         with open(manual, 'w', encoding='utf-8') as f:
             f.write('X = 1\n')
-        assert not aot.is_generated_py_file(manual)
+        assert not pregen.is_generated_py_file(manual)
         with pytest.raises(RuntimeError, match='Refusing to overwrite'):
-            aot.write_generated_file(manual, content)
+            pregen.write_generated_file(manual, content)
         with pytest.raises(RuntimeError, match='Refusing to remove'):
-            aot.remove_generated_file(manual)
+            pregen.remove_generated_file(manual)

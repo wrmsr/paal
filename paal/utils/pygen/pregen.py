@@ -1,4 +1,4 @@
-"""Shared AOT generated-file conventions, safe-overwrite checks, and courteous file writers."""
+"""Shared pregen generated-file conventions, safe-overwrite checks, and courteous file writers."""
 import os
 import os.path
 import typing as ta
@@ -9,7 +9,7 @@ import typing as ta
 
 GENERATED_MARKER = '# @paal-generated'
 
-AOT_HEADER_LINES: tuple[str, ...] = (
+PREGEN_HEADER_LINES: tuple[str, ...] = (
     GENERATED_MARKER,
     '# type: ignore',
     '# ruff: noqa',

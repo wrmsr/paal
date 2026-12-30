@@ -128,7 +128,7 @@ def clone_attr_code(
     """
     Clone `CodeType`s on a generated function, property, descriptor, or companion class.
 
-    Ensures distinct classes sharing a deduplicated AOT installer receive independent `PyCodeObject`s for monomorphic
+    Ensures distinct classes sharing a deduplicated pregen installer receive independent `PyCodeObject`s for monomorphic
     per-class profiling and specialization.
     """
 

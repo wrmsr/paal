@@ -1,5 +1,5 @@
 """
-AST-based discovery and courteous AOT emitter for `define_matcher(...)` declarations in `paal.hir`.
+AST-based discovery and courteous pregen emitter for `define_matcher(...)` declarations in `paal.hir`.
 
 Discovers owning modules containing `define_matcher(...)`, compiles each `RuleSet` to its standalone sibling
 `_matchers_<module>.py`, writes courteously (preserving mtime when unchanged), and removes orphaned generated
@@ -50,7 +50,7 @@ class DiscoveredMatcherModule:
 class MatcherEmitResult:
     matcher_name: str
     owner_module: str
-    aot_module: str
+    pregen_module: str
     out_path: str
     status: WriteStatus
     num_rules: int
@@ -113,8 +113,8 @@ def discover_matcher_modules(root_dirs: ta.Iterable[str]) -> list[DiscoveredMatc
     return [found[k] for k in sorted(found)]
 
 
-def _aot_module_file_path(aot_module: str, import_root: str) -> str:
-    parts = aot_module.split('.')
+def _pregen_module_file_path(pregen_module: str, import_root: str) -> str:
+    parts = pregen_module.split('.')
     return os.path.abspath(os.path.join(import_root, *parts[:-1], f'{parts[-1]}.py'))
 
 
@@ -161,11 +161,11 @@ def generate_matchers(
             if isinstance(mdef, MatcherDefinition) and mdef.owner_module == dm.module_name:
                 defs.append(mdef)
 
-        for mdef in sorted(defs, key=lambda d: d.aot_module):
-            out_path = _aot_module_file_path(mdef.aot_module, dm.root_dir)
+        for mdef in sorted(defs, key=lambda d: d.pregen_module):
+            out_path = _pregen_module_file_path(mdef.pregen_module, dm.root_dir)
             if out_path in target_paths_seen:
                 raise RuntimeError(
-                    f'Duplicate AOT matcher target {out_path!r} claimed by both '
+                    f'Duplicate pregen matcher target {out_path!r} claimed by both '
                     f'{target_paths_seen[out_path]!r} and {mdef.owner_module!r}',
                 )
             target_paths_seen[out_path] = mdef.owner_module
@@ -174,7 +174,7 @@ def generate_matchers(
             rkey = ruleset_key(rs)
             tree = compile_ruleset(rs)
             src = generate_source(tree, fingerprint=rkey)
-            code = src.render_aot_module(target_module=mdef.aot_module)
+            code = src.render_pregen_module(target_module=mdef.pregen_module)
 
             if print_code:
                 print(code)
@@ -183,7 +183,7 @@ def generate_matchers(
             results.append(MatcherEmitResult(
                 matcher_name=rs.name,
                 owner_module=mdef.owner_module,
-                aot_module=mdef.aot_module,
+                pregen_module=mdef.pregen_module,
                 out_path=out_path,
                 status=status,
                 num_rules=len(rs.rules),
@@ -197,7 +197,7 @@ def generate_matchers(
             results.append(MatcherEmitResult(
                 matcher_name='<orphan>',
                 owner_module='',
-                aot_module='',
+                pregen_module='',
                 out_path=stale_path,
                 status=status,
                 num_rules=0,

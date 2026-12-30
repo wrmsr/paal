@@ -50,7 +50,7 @@ _PROCESSING_OPTIONS: contextvars.ContextVar[tuple[ProcessingOption, ...]] = cont
 
 @contextlib.contextmanager
 def processing_options_context(*opts: ProcessingOption) -> ta.Iterator[None]:
-    """Thread/context-local processing option override (used by AOT codegen and tests)."""
+    """Thread/context-local processing option override (used by pregen codegen and tests)."""
 
     cur = _PROCESSING_OPTIONS.get()
     tok = _PROCESSING_OPTIONS.set((*cur, *opts))

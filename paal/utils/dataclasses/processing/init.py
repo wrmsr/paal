@@ -46,7 +46,7 @@ class _FieldInit(ta.NamedTuple):
 
 def _check_defaults(ctx: ProcessingContext) -> None:
     # Make sure we don't have fields without defaults following fields with defaults. This actually would be caught
-    # when exec-ing the function source code, but catching it here gives a better error message and runs even on AOT
+    # when exec-ing the function source code, but catching it here gives a better error message and runs even on pregen
     # hit or when the class defines its own __init__.
     seen_default: dc.Field | None = None
     for f in ctx[InitFields].std:
