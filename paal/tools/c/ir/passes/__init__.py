@@ -22,3 +22,7 @@ from .inline import (
 from .strip import (
     DeadGlobalStripPass,
 )
+
+from .unroll import (
+    LoopUnrollPass,
+)

@@ -351,9 +351,12 @@ class ElfLinker(ObjectLinker):
         global_defs: dict[str, tuple[SectionKind, int, bool, bool, int]] = {}
         common_defs: dict[str, tuple[int, int]] = {}
         local_defs: dict[tuple[int, str], tuple[SectionKind, int]] = {}
+        hidden_global_syms: set[str] = {'__dso_handle'}
 
         for oi, obj in enumerate(objects):
             for sym in obj.symbols:
+                if sym.is_global and sym.is_hidden:
+                    hidden_global_syms.add(sym.name)
                 if sym.is_common:
                     prev = common_defs.get(sym.name)
                     if prev is None:
@@ -572,10 +575,10 @@ class ElfLinker(ObjectLinker):
                 if gd_relax.get((sk, m_off)) is None:
                     register_tls_gd(tls_key)
 
-        # In ET_DYN (or ET_EXEC with export_dynamic / -rdynamic), export all defined globals in .dynsym
-        # (keeping `__dso_handle` hidden so every DSO retains its own unique identity).
+        # In ET_DYN (or ET_EXEC with export_dynamic / -rdynamic), export default-visibility defined globals in .dynsym
+        # (keeping hidden symbols and `__dso_handle` private to this DSO).
         exported_dyn_syms: list[str] = (
-            sorted(s for s in global_defs if s != '__dso_handle')
+            sorted(s for s in global_defs if s not in hidden_global_syms)
             if (is_shared or config.export_dynamic) else []
         )
         is_dynamic = is_shared or bool(needed_sonames) or bool(tls_gd_syms) or has_tls_ld_slot
@@ -631,7 +634,10 @@ class ElfLinker(ObjectLinker):
             if is_shared
             else sum(1 for oi_k, s in tls_got_syms if oi_k is None and s in undef_dyn_set)
         )
-        tls_gd_rela_count = sum(1 if oi_k is not None else 2 for oi_k, _ in tls_gd_syms)
+        tls_gd_rela_count = sum(
+            1 if (oi_k is not None or (s in global_defs and s not in dynsym_idx)) else 2
+            for oi_k, s in tls_gd_syms
+        )
         tls_ld_rela_count = 1 if has_tls_ld_slot else 0
 
         rela_dyn_count = (
@@ -936,6 +942,13 @@ class ElfLinker(ObjectLinker):
                         r_info=ec.r_info(0, tpoff64_type),
                         r_addend=resolved_locals[(oi_k, name)],
                     ))
+                elif name in resolved_globals and name not in dynsym_idx:
+                    # Hidden global TLS symbol defined in this ET_DYN: sym=0 + module-relative TLS offset.
+                    rela_dyn_entries.append(Elf64Rela(
+                        r_offset=slot_vaddr,
+                        r_info=ec.r_info(0, tpoff64_type),
+                        r_addend=resolved_globals[name],
+                    ))
                 else:
                     rela_dyn_entries.append(Elf64Rela(
                         r_offset=slot_vaddr,
@@ -961,13 +974,14 @@ class ElfLinker(ObjectLinker):
             mod_vaddr = base + got_off + mod_slot_idx * 8
             off_vaddr = base + got_off + off_slot_idx * 8
             tls_gd_vaddr_by_key[tkey] = mod_vaddr
-            if oi_k is not None:
+            if oi_k is not None or (name in resolved_globals and name not in dynsym_idx):
                 rela_dyn_entries.append(Elf64Rela(
                     r_offset=mod_vaddr,
                     r_info=ec.r_info(0, ec.R_X86_64_DTPMOD64),
                     r_addend=0,
                 ))
-                got_buf[off_slot_idx * 8:off_slot_idx * 8 + 8] = _PACK_U64(resolved_locals[(oi_k, name)])
+                tls_off_val = resolved_locals[(oi_k, name)] if oi_k is not None else resolved_globals[name]
+                got_buf[off_slot_idx * 8:off_slot_idx * 8 + 8] = _PACK_U64(tls_off_val)
             else:
                 rela_dyn_entries.append(Elf64Rela(
                     r_offset=mod_vaddr,

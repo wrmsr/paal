@@ -5922,7 +5922,7 @@ def _process_dataclass__00b9efccdf706d7a6b356ccb668f0607b708d4b6():
 
 
 @_register(
-    installer_sha1='fb5b84ebb8f1129af73fd4f9725332da1f9952bc',
+    installer_sha1='eee6cfd563aa46256e7086a463f4288e17fd052c',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
@@ -5930,15 +5930,16 @@ def _process_dataclass__00b9efccdf706d7a6b356ccb668f0607b708d4b6():
             "se), (('binding', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kin"
             "d', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('defn', True, True"
             ", None, True, False, None, False, None), 'instance', 'missing', False), (('size', True, True, None, True, "
-            "False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), "
-            "((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "False, None, False, None), 'instance', 'value', False), (('visibility', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), F"
+            "alse, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.symbols', 'Symbol'),
     ),
 )
-def _process_dataclass__fb5b84ebb8f1129af73fd4f9725332da1f9952bc():
+def _process_dataclass__eee6cfd563aa46256e7086a463f4288e17fd052c():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5946,6 +5947,7 @@ def _process_dataclass__fb5b84ebb8f1129af73fd4f9725332da1f9952bc():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__size__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__visibility__ = __dc_gen__spec__.fields[5].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -5963,13 +5965,14 @@ def _process_dataclass__fb5b84ebb8f1129af73fd4f9725332da1f9952bc():
                     self.binding == other.binding and
                     self.kind == other.kind and
                     self.defn == other.defn and
-                    self.size == other.size
+                    self.size == other.size and
+                    self.visibility == other.visibility
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('name', 'binding', 'kind', 'defn', 'size'))
+        __dc_gen__frozen_field_names__ = frozenset(('name', 'binding', 'kind', 'defn', 'size', 'visibility'))
 
         def __setattr__(
             self,
@@ -5999,6 +6002,7 @@ def _process_dataclass__fb5b84ebb8f1129af73fd4f9725332da1f9952bc():
                 self.kind,
                 self.defn,
                 self.size,
+                self.visibility,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -6010,12 +6014,14 @@ def _process_dataclass__fb5b84ebb8f1129af73fd4f9725332da1f9952bc():
             kind,
             defn,
             size=__dc_gen__init__default__size__,
+            visibility=__dc_gen__init__default__visibility__,
         ):
             __dc_gen__object_setattr__(self, 'name', name)
             __dc_gen__object_setattr__(self, 'binding', binding)
             __dc_gen__object_setattr__(self, 'kind', kind)
             __dc_gen__object_setattr__(self, 'defn', defn)
             __dc_gen__object_setattr__(self, 'size', size)
+            __dc_gen__object_setattr__(self, 'visibility', visibility)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -6029,6 +6035,7 @@ def _process_dataclass__fb5b84ebb8f1129af73fd4f9725332da1f9952bc():
                 'kind',
                 'defn',
                 'size',
+                'visibility',
             ),
             return_type=None,
         )
@@ -6041,7 +6048,8 @@ def _process_dataclass__fb5b84ebb8f1129af73fd4f9725332da1f9952bc():
                 f"binding={self.binding!r}, "
                 f"kind={self.kind!r}, "
                 f"defn={self.defn!r}, "
-                f"size={self.size!r}"
+                f"size={self.size!r}, "
+                f"visibility={self.visibility!r}"
                 ")"
             )
 

@@ -22,6 +22,7 @@ from ...symbols import CommonSymbolDef
 from ...symbols import SectionSymbolDef
 from ...symbols import Symbol
 from ...symbols import SymbolBinding
+from ...symbols import SymbolVisibility
 from ...symbols import UndefinedSymbolDef
 from . import consts
 from .structs import HEADER_SIZE
@@ -193,7 +194,8 @@ class MachoWriter:
         def emit(sym: Symbol, ext: bool) -> None:
             sym_index[sym.name] = len(nlists)
             if isinstance(sym.defn, SectionSymbolDef):
-                n_type = consts.N_SECT | (consts.N_EXT if ext else 0)
+                pext = consts.N_PEXT if (ext and sym.visibility is SymbolVisibility.HIDDEN) else 0
+                n_type = consts.N_SECT | (consts.N_EXT if ext else 0) | pext
                 n_sect = sec_index[sym.defn.section.kind]
                 n_value = addr_of_section[sym.defn.section.kind] + sym.defn.offset
             elif isinstance(sym.defn, CommonSymbolDef):

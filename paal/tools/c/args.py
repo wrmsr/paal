@@ -19,6 +19,7 @@ from .configs import OptimizeConfig
 from .configs import OutputKind
 from .configs import PlatformBundle
 from .configs import PreprocessConfig
+from .configs import SymbolVisibility
 from .errors import ConfigError
 from .targets import TargetOs
 from .targets import TargetSpec
@@ -165,8 +166,6 @@ _IGNORED_EXACT_FLAGS: frozenset[str] = frozenset({
     '-fno-ident',
     '-frecord-gcc-switches',
     '-fno-record-gcc-switches',
-    '-funroll-loops',
-    '-fno-unroll-loops',
     '-ftree-vectorize',
     '-fno-tree-vectorize',
     '-fvectorize',
@@ -175,8 +174,6 @@ _IGNORED_EXACT_FLAGS: frozenset[str] = frozenset({
     '-fno-slp-vectorize',
     '-fbuiltin',
     '-fno-builtin',
-    '-fno-lto',
-    '-flto',
     '-fno-stack-protector',
     '-fstack-protector',
     '-fstack-protector-all',
@@ -198,7 +195,6 @@ _IGNORED_EXACT_FLAGS: frozenset[str] = frozenset({
 
 _IGNORED_PREFIX_FLAGS: tuple[str, ...] = (
     '-W',
-    '-fvisibility=',
     '-fdiagnostics-',
     '-ffile-prefix-map=',
     '-fdebug-prefix-map=',
@@ -209,7 +205,6 @@ _IGNORED_PREFIX_FLAGS: tuple[str, ...] = (
     '-fno-builtin-',
     '-fcf-protection',
     '-fstack-protector',
-    '-flto=',
     '-fprofile-',
     '-fuse-ld=',
     '-falign-',
@@ -416,12 +411,25 @@ def _opt_config_for_flag(flag: str) -> OptimizeConfig | None:
             qbe_fast=False,
         )
 
-    if flag in ('-O2', '-Os', '-Oz'):
+    if flag in ('-Os', '-Oz'):
         return OptimizeConfig(
             level=2,
             inline=True,
             fold_constants=True,
             simplify_cfg=True,
+            unroll=False,
+            dce=True,
+            strip_dead_globals=True,
+            qbe_fast=False,
+        )
+
+    if flag == '-O2':
+        return OptimizeConfig(
+            level=2,
+            inline=True,
+            fold_constants=True,
+            simplify_cfg=True,
+            unroll=True,
             dce=True,
             strip_dead_globals=True,
             qbe_fast=False,
@@ -433,6 +441,7 @@ def _opt_config_for_flag(flag: str) -> OptimizeConfig | None:
             inline=True,
             fold_constants=True,
             simplify_cfg=True,
+            unroll=True,
             dce=True,
             strip_dead_globals=True,
             qbe_fast=False,
@@ -504,6 +513,9 @@ class _ParseState:
     # Compile / optimization accumulators
     optimize: OptimizeConfig = dc.field(default_factory=OptimizeConfig)
     inline_override: bool | None = None
+    unroll_override: bool | None = None
+    lto_override: bool | None = None
+    default_visibility: SymbolVisibility = SymbolVisibility.DEFAULT
     debug_info: bool = False
     frame_pointer: bool = True
     unwind_tables: bool = True
@@ -927,6 +939,30 @@ class GccArgParser:
             st.inline_override = True
             return True
 
+        if tok == '-funroll-loops':
+            st.unroll_override = True
+            return True
+        if tok == '-fno-unroll-loops':
+            st.unroll_override = False
+            return True
+
+        if tok == '-flto' or tok.startswith('-flto='):
+            st.lto_override = True
+            return True
+        if tok == '-fno-lto':
+            st.lto_override = False
+            return True
+
+        if tok.startswith('-fvisibility='):
+            vis = tok[len('-fvisibility='):]
+            if vis in ('default', 'protected'):
+                st.default_visibility = SymbolVisibility.DEFAULT
+            elif vis in ('hidden', 'internal'):
+                st.default_visibility = SymbolVisibility.HIDDEN
+            else:
+                raise ConfigError(f'unsupported symbol visibility: {vis!r}')
+            return True
+
         dbg = _debug_flag_value(tok)
         if dbg is not None:
             st.debug_info = dbg
@@ -1254,16 +1290,20 @@ class GccArgParser:
             gnu_compat_shims=base_pp.gnu_compat_shims,
         )
 
-        eff_opt = (
-            dc.replace(st.optimize, inline=st.inline_override)
-            if st.inline_override is not None else st.optimize
-        )
+        eff_opt = st.optimize
+        if st.inline_override is not None:
+            eff_opt = dc.replace(eff_opt, inline=st.inline_override)
+        if st.unroll_override is not None:
+            eff_opt = dc.replace(eff_opt, unroll=st.unroll_override)
+        if st.lto_override is not None:
+            eff_opt = dc.replace(eff_opt, lto=st.lto_override)
 
         eff_pic = st.pic if st.pic is not None else st.shared
         compile_cfg = CompileConfig(
             target=st.target,
             preprocess=pp_cfg,
             optimize=eff_opt,
+            default_visibility=st.default_visibility,
             debug_info=st.debug_info,
             frame_pointer=st.frame_pointer,
             unwind_tables=st.unwind_tables,

@@ -229,6 +229,14 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
     elif op == O.extuw:
         x = lo32(l_u)
 
+    elif op == O.ctz:
+        v = l_u if w else lo32(l_u)
+        x = (64 if w else 32) if v == 0 else (v & -v).bit_length() - 1
+
+    elif op == O.clz:
+        v = l_u if w else lo32(l_u)
+        x = (64 if w else 32) - v.bit_length()
+
     elif op == O.stosi:
         x = _f_to_i64(bits_to_f32(l_s)) if w else _f_to_i32(bits_to_f32(l_s))
 

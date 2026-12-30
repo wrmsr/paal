@@ -18,7 +18,10 @@ from ....utils import dataclasses as dc
 from ..configs import CompileConfig
 from ..configs import CrtMode
 from ..configs import LinkConfig
+from ..configs import OptimizeConfig
+from ..configs import OutputKind
 from ..configs import PreprocessConfig
+from ..configs import SymbolVisibility
 from ..driver import CompilerDriver
 from ..driver import SourceInput
 from ..errors import TypeCheckError
@@ -801,3 +804,212 @@ def test_e2e_attribute_cleanup(tmp_path):
             SourceInput('bad_cleanup.c', bad_src),
             config=CompileConfig(target=bundle.target, preprocess=bundle.preprocess),
         )
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_e2e_bitcount_and_loop_unroll_execution(tmp_path) -> None:
+    """Verify hardware `ctz`/`clz`, SWAR `popcount`, and full/partial loop unrolling edge cases at runtime."""
+
+    src = """
+    #include <limits.h>
+    #include <stdint.h>
+    #include <stdio.h>
+
+    __attribute__((noinline)) static int sum_const4(const int *a) {
+        int s = 0;
+        for (int i = 0; i < 4; i++) s += a[i];
+        return s;
+    }
+
+    __attribute__((noinline)) static int sum_const0(const int *a) {
+        int s = 99;
+        for (int i = 5; i < 5; i++) s += a[i];
+        return s;
+    }
+
+    __attribute__((noinline)) static int sum_up(const int *a, int n) {
+        int s = 0;
+        for (int i = 0; i < n; i++) s += a[i];
+        return s;
+    }
+
+    __attribute__((noinline)) static int sum_down(const int *a, int n) {
+        int s = 0;
+        for (int i = n; i > 0; i--) s += a[i - 1];
+        return s;
+    }
+
+    __attribute__((noinline)) static int sum_near_int_max(int start, int lim) {
+        int cnt = 0;
+        for (int i = start; i < lim; i++) cnt++;
+        return cnt;
+    }
+
+    int main(void) {
+        volatile unsigned int u32_1 = 1U;
+        volatile unsigned int u32_hi = 0x80000000U;
+        volatile unsigned int u32_mid = 0x00108000U;
+        volatile unsigned long long u64_1 = 1ULL;
+        volatile unsigned long long u64_hi = 1ULL << 63;
+        volatile unsigned long long u64_pat = 0xF0F00F0F5555AAAAULL;
+        volatile unsigned int u32_zero = 0U;
+        volatile unsigned long long u64_zero = 0ULL;
+
+        if (__builtin_ctz(u32_1) != 0) return 1;
+        if (__builtin_ctz(u32_hi) != 31) return 2;
+        if (__builtin_ctz(u32_mid) != 15) return 3;
+        if (__builtin_clz(u32_1) != 31) return 4;
+        if (__builtin_clz(u32_hi) != 0) return 5;
+        if (__builtin_clz(u32_mid) != 11) return 6;
+        if (__builtin_ctzll(u64_1) != 0) return 7;
+        if (__builtin_ctzll(u64_hi) != 63) return 8;
+        if (__builtin_ctzll(u64_pat) != 1) return 9;
+        if (__builtin_clzll(u64_1) != 63) return 10;
+        if (__builtin_clzll(u64_hi) != 0) return 11;
+        if (__builtin_clzll(0x0000100000000000ULL) != 19) return 12;
+        if (__builtin_popcount(u32_zero) != 0) return 13;
+        if (__builtin_popcount(0xFFFFFFFFU) != 32) return 14;
+        if (__builtin_popcount(0x12345678U) != 13) return 15;
+        if (__builtin_popcountll(u64_zero) != 0) return 16;
+        if (__builtin_popcountll(~0ULL) != 64) return 17;
+        if (__builtin_popcountll(u64_pat) != 32) return 18;
+
+        int arr[17];
+        for (int i = 0; i < 17; i++) arr[i] = i + 1;
+        if (sum_const4(arr) != 10) return 20;
+        if (sum_const0(arr) != 99) return 21;
+        if (sum_up(arr, -3) != 0) return 22;
+        if (sum_up(arr, 0) != 0) return 23;
+        if (sum_up(arr, 1) != 1) return 24;
+        if (sum_up(arr, 3) != 6) return 25;
+        if (sum_up(arr, 4) != 10) return 26;
+        if (sum_up(arr, 5) != 15) return 27;
+        if (sum_up(arr, 17) != 153) return 28;
+        if (sum_down(arr, 0) != 0) return 29;
+        if (sum_down(arr, 5) != 15) return 30;
+        if (sum_down(arr, 17) != 153) return 31;
+        if (sum_near_int_max(INT_MAX - 5, INT_MAX) != 5) return 32;
+        if (sum_near_int_max(INT_MAX - 1, INT_MAX) != 1) return 33;
+        if (sum_near_int_max(INT_MAX, INT_MAX) != 0) return 34;
+        if (sum_near_int_max(-6, 4) != 10) return 35;
+
+        printf("ok\\n");
+        return 0;
+    }
+    """
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver(verify_ir=True)
+    _, linked = drv.build_with_bundle(
+        [SourceInput('bits_unr.c', src)],
+        bundle=bundle,
+        optimize=OptimizeConfig(level=3, unroll=True),
+    )
+    proc = _run_linked_exe(tmp_path, 'bits_unr', linked.data)
+    assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
+    assert proc.stdout == 'ok\n'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_e2e_ir_lto_and_hidden_visibility_shared_lib(tmp_path) -> None:
+    """
+    End-to-end IR-level LTO verification:
+    1. Multi-TU LTO executable with colliding statics, common/weak/strong globals, and cross-TU inlining.
+    2. Multi-TU LTO partitioned shared library with `-fvisibility=hidden`, explicit `visibility("default")`,
+       and hidden `__thread` variables verifying `.dynsym` export filtering and `ctypes.CDLL` execution.
+    """
+
+    import ctypes  # noqa: PLC0415
+
+    from ..link.elfread import read_elf_shared_library  # noqa: PLC0415
+
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver(verify_ir=True)
+    opt_lto = OptimizeConfig(level=3, unroll=True, lto=True)
+
+    # 1. Multi-TU LTO executable
+    tu1 = SourceInput('tu1.c', """
+    int common_val;
+    __attribute__((weak)) int weak_fn(int x) { return x + 1000; }
+    static int priv(int x) { return x * 3; }
+    int cross_add(int a, int b) { return priv(a) + b + common_val; }
+    """)
+    tu2 = SourceInput('tu2.c', """
+    #include <stdio.h>
+    int common_val;
+    extern int cross_add(int a, int b);
+    int weak_fn(int x) { return x + 2; }
+    static int priv(int x) { return x + 50; }
+    int main(void) {
+        common_val = 10;
+        int r = cross_add(4, 5) + priv(1) + weak_fn(7);
+        printf("%d\\n", r);
+        return 0;
+    }
+    """)
+    res_exec, linked_exec = drv.build_with_bundle([tu1, tu2], bundle=bundle, optimize=opt_lto)
+    assert len(res_exec) == 1
+    assert 'cross_add' not in {f.name for f in res_exec[0].ir_module.functions}
+    proc = _run_linked_exe(tmp_path, 'lto_exec', linked_exec.data)
+    assert proc.returncode == 0
+    assert proc.stdout == '87\n'
+
+    # 2. Multi-TU LTO partitioned shared lib with default_visibility=HIDDEN + hidden TLS
+    d1 = SourceInput('d1.c', """
+    __thread int hidden_tls = 13;
+    int hidden_global = 5;
+    int hidden_calc(int n) {
+        int s = hidden_tls + hidden_global;
+        for (int i = 0; i < n; i++) s += i;
+        return s;
+    }
+    """)
+    d2 = SourceInput('d2.c', """
+    extern __thread int hidden_tls;
+    extern int hidden_global;
+    extern int hidden_calc(int n);
+    __attribute__((visibility("default")))
+    int exported_api(int n) {
+        hidden_tls += 1;
+        return hidden_calc(n) + hidden_global;
+    }
+    """)
+    ccfg = CompileConfig(
+        target=bundle.target,
+        preprocess=bundle.preprocess,
+        optimize=opt_lto,
+        default_visibility=SymbolVisibility.HIDDEN,
+        pic=True,
+    )
+    assert bundle.link is not None
+    lcfg = dc.replace(
+        bundle.link,
+        output_kind=OutputKind.SHARED_LIB,
+        crt_mode=CrtMode.NONE,
+        libraries=('c',),
+        allow_undefined=True,
+    )
+    parts = drv.compile_units_lto(
+        [d1, d2],
+        compile_config=ccfg,
+        link_config=lcfg,
+        vfs=bundle.build_vfs(),
+        num_partitions=2,
+    )
+    so_out = drv.link_units(
+        [LinkInput(name=r.ir_module.name, asm_module=r.unit.asm_module) for r in parts],
+        config=lcfg,
+        vfs=bundle.build_vfs(),
+    )
+    sinfo = read_elf_shared_library('liblto.so', so_out.data)
+    assert sinfo.exported_symbols == frozenset({'exported_api'})
+
+    so_path = str(tmp_path / 'liblto.so')
+    with open(so_path, 'wb') as f:
+        f.write(so_out.data)
+    lib = ctypes.CDLL(so_path)
+    lib.exported_api.argtypes = [ctypes.c_int]
+    lib.exported_api.restype = ctypes.c_int
+    # 1st call: hidden_tls becomes 14, hidden_calc(6)=14+5+15=34, +5 => 39
+    assert lib.exported_api(6) == 39
+    # 2nd call: hidden_tls becomes 15, hidden_calc(6)=15+5+15=35, +5 => 40
+    assert lib.exported_api(6) == 40

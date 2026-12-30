@@ -74,6 +74,8 @@ class BinOpKind(Enum):
 class UnaryOpKind(Enum):
     NEG = 'neg'
     BITNOT = 'bitnot'
+    CTZ = 'ctz'
+    CLZ = 'clz'
 
 
 class CmpPred(Enum):

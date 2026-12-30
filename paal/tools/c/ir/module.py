@@ -2,6 +2,7 @@
 from ....utils import dataclasses as dc
 from ....utils.abstract import Abstract
 from ....utils.enum import Enum
+from ..configs import SymbolVisibility
 from ..targets import TargetSpec
 from .ops import IrInst
 from .ops import IrTerm
@@ -79,6 +80,7 @@ class IrGlobal:
     name: str
     align: int
     linkage: Linkage = Linkage.EXTERNAL
+    visibility: SymbolVisibility = SymbolVisibility.DEFAULT
     readonly: bool = False
     thread_local: bool = False
     section: str | None = None
@@ -105,6 +107,7 @@ class IrFunction:
     params: tuple[IrParam, ...]
     blocks: tuple[IrBlock, ...]
     linkage: Linkage = Linkage.EXTERNAL
+    visibility: SymbolVisibility = SymbolVisibility.DEFAULT
     vararg: bool = False
     is_inline: bool = False
     is_always_inline: bool = False

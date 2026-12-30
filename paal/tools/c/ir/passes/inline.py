@@ -334,6 +334,7 @@ class InlinePass(IrPass):
             max_non_inline_sites_per_fn: int = 64,
             max_caller_insts: int = 280_000,
             max_caller_blocks: int = 1536,
+            max_always_inline_caller_blocks: int = 16_384,
     ) -> None:
         super().__init__()
 
@@ -347,6 +348,7 @@ class InlinePass(IrPass):
         self._max_non_inline_sites_per_fn = max_non_inline_sites_per_fn
         self._max_caller_insts = max_caller_insts
         self._max_caller_blocks = max_caller_blocks
+        self._max_always_inline_caller_blocks = max_always_inline_caller_blocks
 
     @property
     def name(self) -> str:
@@ -382,6 +384,7 @@ class InlinePass(IrPass):
         # Compute bottom-up post-order over the intra-module call graph so leaf helpers (e.g. `_Py_ThreadId`,
         # `_Py_atomic_*`) flatten into mid-level `static inline`s before those inline into top-level callers.
         callees_of: dict[str, list[str]] = {}
+        call_site_counts: dict[str, int] = {}
         for f in mod.functions:
             seen_c: set[str] = set()
             cs: list[str] = []
@@ -389,9 +392,11 @@ class InlinePass(IrPass):
                 for inst in blk.insts:
                     if isinstance(inst, Call) and isinstance(inst.callee, SymAddr):
                         cn = inst.callee.name
-                        if cn != f.name and cn in fn_by_name and cn not in seen_c:
-                            seen_c.add(cn)
-                            cs.append(cn)
+                        if cn != f.name and cn in fn_by_name:
+                            call_site_counts[cn] = call_site_counts.get(cn, 0) + 1
+                            if cn not in seen_c:
+                                seen_c.add(cn)
+                                cs.append(cn)
             callees_of[f.name] = cs
 
         state: dict[str, int] = {}  # 0/absent=unvisited, 1=visiting, 2=done
@@ -428,7 +433,8 @@ class InlinePass(IrPass):
         processed: dict[str, IrFunction] = {}
         for fname in order:
             orig_f = fn_by_name[fname]
-            updated_f = self._inline_in_fn(orig_f, candidates)
+            hot_always_inline = orig_f.is_always_inline and call_site_counts.get(fname, 0) >= 8
+            updated_f = self._inline_in_fn(orig_f, candidates, hot_always_inline=hot_always_inline)
             processed[fname] = updated_f
             if updated_f is not orig_f:
                 new_c = self._make_candidate(updated_f)
@@ -442,7 +448,13 @@ class InlinePass(IrPass):
             functions=tuple(processed[f.name] for f in mod.functions),
         )
 
-    def _inline_in_fn(self, fn: IrFunction, candidates: ta.Mapping[str, _Candidate]) -> IrFunction:
+    def _inline_in_fn(
+            self,
+            fn: IrFunction,
+            candidates: ta.Mapping[str, _Candidate],
+            *,
+            hot_always_inline: bool = False,
+    ) -> IrFunction:
         # Fast pre-check: skip scanning/rebuilding if `fn` calls no candidate.
         has_candidate = False
         for blk in fn.blocks:
@@ -490,6 +502,7 @@ class InlinePass(IrPass):
                     cand,
                     caller_insts=caller_insts,
                     caller_blocks=caller_blocks,
+                    caller_hot_always_inline=hot_always_inline,
                     medium_sites=medium_sites,
                     non_inline_sites=non_inline_sites,
                 ):
@@ -667,6 +680,7 @@ class InlinePass(IrPass):
             *,
             caller_insts: int,
             caller_blocks: int,
+            caller_hot_always_inline: bool,
             medium_sites: int,
             non_inline_sites: int,
     ) -> bool:
@@ -684,14 +698,20 @@ class InlinePass(IrPass):
         if caller_insts + cand.n_insts > self._max_caller_insts:
             return False
 
-        # Prevent large multi-block helpers (even `always_inline`) from blowing up caller CFG block count into
-        # thousands of blocks where downstream SSA/load-opt passes go quadratic, while still letting small helpers
-        # (<= 8 blocks) inline freely into large dispatch functions.
-        if len(callee.blocks) > 8 and caller_blocks + len(callee.blocks) > self._max_caller_blocks:
+        # Avoid bloating a hot `always_inline` function (called many times) with large heuristic multi-block helpers
+        # before it gets cloned into all of its call sites.
+        if caller_hot_always_inline and not callee.is_always_inline and len(callee.blocks) > 4:
             return False
 
         if callee.is_always_inline:
+            if len(callee.blocks) > 8 and caller_blocks + len(callee.blocks) > self._max_always_inline_caller_blocks:
+                return False
             return cand.n_insts <= self._max_always_inline_insts
+
+        # Prevent large heuristic multi-block helpers from blowing up caller CFG block count while still letting small
+        # helpers (<= 8 blocks) inline freely into large dispatch functions.
+        if len(callee.blocks) > 8 and caller_blocks + len(callee.blocks) > self._max_caller_blocks:
+            return False
 
         has_sym_arg = any(isinstance(a.value, SymAddr) for a in inst.args)
 

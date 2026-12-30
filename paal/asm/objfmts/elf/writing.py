@@ -18,6 +18,7 @@ from ...symbols import SectionSymbolDef
 from ...symbols import Symbol
 from ...symbols import SymbolBinding
 from ...symbols import SymbolKind
+from ...symbols import SymbolVisibility
 from ...symbols import UndefinedSymbolDef
 from . import consts
 from .structs import Elf64Header
@@ -290,6 +291,7 @@ class ElfWriter:
         else:
             binding = consts.STB_GLOBAL
         stype = _SYMBOL_TYPES[s.kind]
+        st_other = consts.STV_HIDDEN if s.visibility is SymbolVisibility.HIDDEN else consts.STV_DEFAULT
         name = strtab.add(s.name)
         if isinstance(s.defn, SectionSymbolDef):
             sec_kind = s.defn.section.kind
@@ -303,7 +305,7 @@ class ElfWriter:
             return Elf64Symbol(
                 name,
                 consts.st_info(binding, stype),
-                0,
+                st_other,
                 shndx,
                 off,
                 s.size,
@@ -312,7 +314,7 @@ class ElfWriter:
             return Elf64Symbol(
                 name,
                 consts.st_info(consts.STB_GLOBAL, consts.STT_OBJECT),
-                0,
+                st_other,
                 consts.SHN_COMMON,
                 s.defn.alignment,
                 s.defn.size,

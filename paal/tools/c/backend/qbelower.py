@@ -847,6 +847,10 @@ class IrToQbeLowerer:
             out.append(il.Ins(O.neg, (operand,), il.Def(inst.result.name, cls)))
         elif inst.op is UnaryOpKind.BITNOT:
             out.append(il.Ins(O.xor, (operand, il.Int(-1)), il.Def(inst.result.name, cls)))
+        elif inst.op is UnaryOpKind.CTZ:
+            out.append(il.Ins(O.ctz, (operand,), il.Def(inst.result.name, cls)))
+        elif inst.op is UnaryOpKind.CLZ:
+            out.append(il.Ins(O.clz, (operand,), il.Def(inst.result.name, cls)))
         else:
             raise CodeGenError(f'unsupported unary op: {inst.op!r}')
 

@@ -292,6 +292,8 @@ def _selkind(op: int) -> int:
             O.sqrtd,
             O.retaddr,
             O.readtp,
+            O.ctz,
+            O.clz,
             O.fence,
             O.truncd,
             O.cast,
@@ -405,7 +407,7 @@ class _Amd64Isel:
                 emit(ctx, O.copy, KL, r1, r0, R)
                 return r1
 
-            if is_xsel(op):
+            if is_xsel(op) or op in (O.ctz, O.clz):
                 check(i is not None)
                 r1 = new_tmp(ctx, 'isel', nn(i).cls, fn)
                 emit(ctx, O.copy, nn(i).cls, r1, r0, R)

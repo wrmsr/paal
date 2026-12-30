@@ -38,6 +38,13 @@ class CrtMode(Enum):
     NONE = 'none'
 
 
+@msh.set_marshal_via(msh.EnumMarshalerFactory(msh.EnumMode.VALUE))
+@msh.set_unmarshal_via(msh.EnumUnmarshalerFactory(msh.EnumMode.VALUE))
+class SymbolVisibility(Enum):
+    DEFAULT = 'default'
+    HIDDEN = 'hidden'
+
+
 @dc.dataclass(frozen=True, kw_only=True, slots=True)
 class PreprocessConfig:
     include_dirs: tuple[str, ...] = ()
@@ -56,9 +63,11 @@ class OptimizeConfig:
     inline: bool = True
     fold_constants: bool = True
     simplify_cfg: bool = True
+    unroll: bool = False
     dce: bool = True
     strip_dead_globals: bool = True
     qbe_fast: bool = False
+    lto: bool = False
 
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)
@@ -66,6 +75,7 @@ class CompileConfig:
     target: TargetSpec = dc.field(default_factory=host_target)
     preprocess: PreprocessConfig = dc.field(default_factory=PreprocessConfig)
     optimize: OptimizeConfig = dc.field(default_factory=OptimizeConfig)
+    default_visibility: SymbolVisibility = SymbolVisibility.DEFAULT
     debug_info: bool = False
     frame_pointer: bool = True
     unwind_tables: bool = True

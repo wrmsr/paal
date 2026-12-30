@@ -415,8 +415,11 @@ class MachoLinker(ObjectLinker):
         global_defs: dict[str, tuple[SectionKind, int, bool]] = {}
         common_defs: dict[str, tuple[int, int]] = {}
         local_defs: dict[tuple[int, str], tuple[SectionKind, int]] = {}
+        hidden_global_syms: set[str] = set()
         for oi, obj in enumerate(objects):
             for sym in obj.symbols:
+                if sym.is_global and sym.is_hidden:
+                    hidden_global_syms.add(sym.name)
                 if sym.is_common:
                     prev = common_defs.get(sym.name)
                     if prev is None:
@@ -725,8 +728,12 @@ class MachoLinker(ObjectLinker):
             data_seg_index=data_seg_idx,
         )
 
-        # Exports trie (for dylibs or exported _main).
-        export_list = sorted((name, va - text_base) for name, va in resolved_globals.items())
+        # Exports trie (for dylibs or exported _main, excluding hidden symbols).
+        export_list = sorted(
+            (name, va - text_base)
+            for name, va in resolved_globals.items()
+            if name not in hidden_global_syms
+        )
         exports_blob = _build_exports_trie(export_list)
 
         # Symbol table + string table.
@@ -770,7 +777,8 @@ class MachoLinker(ObjectLinker):
             stroff = len(strtab)
             strtab.extend(name.encode('utf-8') + b'\x00')
             ndesc = mc.N_WEAK_DEF if is_weak else 0
-            nlists.append(Nlist64(stroff, mc.N_SECT | mc.N_EXT, sect_idx_map[sk], ndesc, sec_vaddr[sk] + off))
+            pext = mc.N_PEXT if name in hidden_global_syms else 0
+            nlists.append(Nlist64(stroff, mc.N_SECT | mc.N_EXT | pext, sect_idx_map[sk], ndesc, sec_vaddr[sk] + off))
         n_extdef = len(nlists)
         for name in imports:
             stroff = len(strtab)

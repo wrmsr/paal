@@ -338,6 +338,13 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('uxtb', 0x53001c00, _w(0), _w(5), priority=10))
     put(_spec('uxth', 0x53003c00, _w(0), _w(5), priority=10))
 
+    # bit manipulation (1-source data processing)
+
+    put(_spec('rbit', 0xdac00000, _x(0), _x(5)))
+    put(_spec('rbit', 0x5ac00000, _w(0), _w(5)))
+    put(_spec('clz', 0xdac01000, _x(0), _x(5)))
+    put(_spec('clz', 0x5ac01000, _w(0), _w(5)))
+
     # multiply / divide
 
     put(_spec('madd', 0x9b000000, _x(0), _x(5), _x(16), _x(10)))

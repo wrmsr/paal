@@ -563,7 +563,7 @@ def _process_dataclass__dea533471af575316382148341ee354bd03d35a2():
 
 
 @_register(
-    installer_sha1='f98df564ac74e28c3c1bd23d9b7271867f85f3e6',
+    installer_sha1='0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -571,40 +571,41 @@ def _process_dataclass__dea533471af575316382148341ee354bd03d35a2():
             "e), (('ret_ty', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('param"
             "s', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('blocks', True, Tr"
             "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('linkage', True, True, None, T"
-            "rue, False, None, False, None), 'instance', 'value', False), (('vararg', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'value', False), (('is_inline', True, True, None, True, False, None, False, "
-            "None), 'instance', 'value', False), (('is_always_inline', True, True, None, True, False, None, False, None"
-            "), 'instance', 'value', False), (('is_noinline', True, True, None, True, False, None, False, None), 'insta"
-            "nce', 'value', False), (('is_constructor', True, True, None, True, False, None, False, None), 'instance', "
-            "'value', False), (('constructor_priority', True, True, None, True, False, None, False, None), 'instance', "
-            "'value', False), (('is_destructor', True, True, None, True, False, None, False, None), 'instance', 'value'"
-            ", False), (('destructor_priority', True, True, None, True, False, None, False, None), 'instance', 'value',"
-            " False), (('section', True, True, None, True, False, None, False, None), 'instance', 'value', False)), Fal"
-            "se), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (No"
-            "ne,)))"
+            "rue, False, None, False, None), 'instance', 'value', False), (('visibility', True, True, None, True, False"
+            ", None, False, None), 'instance', 'value', False), (('vararg', True, True, None, True, False, None, False,"
+            " None), 'instance', 'value', False), (('is_inline', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'value', False), (('is_always_inline', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', False), (('is_noinline', True, True, None, True, False, None, False, None), 'instance', 'val"
+            "ue', False), (('is_constructor', True, True, None, True, False, None, False, None), 'instance', 'value', F"
+            "alse), (('constructor_priority', True, True, None, True, False, None, False, None), 'instance', 'value', F"
+            "alse), (('is_destructor', True, True, None, True, False, None, False, None), 'instance', 'value', False), "
+            "(('destructor_priority', True, True, None, True, False, None, False, None), 'instance', 'value', False), ("
+            "('section', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((Fal"
+            "se,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.tools.c.ir.module', 'IrFunction'),
     ),
 )
-def _process_dataclass__f98df564ac74e28c3c1bd23d9b7271867f85f3e6():
+def _process_dataclass__0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__constructor_priority__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__destructor_priority__ = __dc_gen__spec__.fields[12].default
-        __dc_gen__init__default__is_always_inline__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__is_constructor__ = __dc_gen__spec__.fields[9].default
-        __dc_gen__init__default__is_destructor__ = __dc_gen__spec__.fields[11].default
-        __dc_gen__init__default__is_inline__ = __dc_gen__spec__.fields[6].default
-        __dc_gen__init__default__is_noinline__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__constructor_priority__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__destructor_priority__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__is_always_inline__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__is_constructor__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__is_destructor__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__is_inline__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__is_noinline__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__linkage__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__section__ = __dc_gen__spec__.fields[13].default
-        __dc_gen__init__default__vararg__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__section__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__vararg__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__visibility__ = __dc_gen__spec__.fields[5].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -623,6 +624,7 @@ def _process_dataclass__f98df564ac74e28c3c1bd23d9b7271867f85f3e6():
                     self.params == other.params and
                     self.blocks == other.blocks and
                     self.linkage == other.linkage and
+                    self.visibility == other.visibility and
                     self.vararg == other.vararg and
                     self.is_inline == other.is_inline and
                     self.is_always_inline == other.is_always_inline and
@@ -637,7 +639,7 @@ def _process_dataclass__f98df564ac74e28c3c1bd23d9b7271867f85f3e6():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('name', 'ret_ty', 'params', 'blocks', 'linkage', 'vararg', 'is_inline', 'is_always_inline', 'is_noinline', 'is_constructor', 'constructor_priority', 'is_destructor', 'destructor_priority', 'section'))
+        __dc_gen__frozen_field_names__ = frozenset(('name', 'ret_ty', 'params', 'blocks', 'linkage', 'visibility', 'vararg', 'is_inline', 'is_always_inline', 'is_noinline', 'is_constructor', 'constructor_priority', 'is_destructor', 'destructor_priority', 'section'))
 
         def __setattr__(
             self,
@@ -667,6 +669,7 @@ def _process_dataclass__f98df564ac74e28c3c1bd23d9b7271867f85f3e6():
                 self.params,
                 self.blocks,
                 self.linkage,
+                self.visibility,
                 self.vararg,
                 self.is_inline,
                 self.is_always_inline,
@@ -687,6 +690,7 @@ def _process_dataclass__f98df564ac74e28c3c1bd23d9b7271867f85f3e6():
             params,
             blocks,
             linkage=__dc_gen__init__default__linkage__,
+            visibility=__dc_gen__init__default__visibility__,
             vararg=__dc_gen__init__default__vararg__,
             is_inline=__dc_gen__init__default__is_inline__,
             is_always_inline=__dc_gen__init__default__is_always_inline__,
@@ -702,6 +706,7 @@ def _process_dataclass__f98df564ac74e28c3c1bd23d9b7271867f85f3e6():
             __dc_gen__object_setattr__(self, 'params', params)
             __dc_gen__object_setattr__(self, 'blocks', blocks)
             __dc_gen__object_setattr__(self, 'linkage', linkage)
+            __dc_gen__object_setattr__(self, 'visibility', visibility)
             __dc_gen__object_setattr__(self, 'vararg', vararg)
             __dc_gen__object_setattr__(self, 'is_inline', is_inline)
             __dc_gen__object_setattr__(self, 'is_always_inline', is_always_inline)
@@ -724,6 +729,7 @@ def _process_dataclass__f98df564ac74e28c3c1bd23d9b7271867f85f3e6():
                 'params',
                 'blocks',
                 'linkage',
+                'visibility',
                 'vararg',
                 'is_inline',
                 'is_always_inline',
@@ -746,6 +752,7 @@ def _process_dataclass__f98df564ac74e28c3c1bd23d9b7271867f85f3e6():
                 f"params={self.params!r}, "
                 f"blocks={self.blocks!r}, "
                 f"linkage={self.linkage!r}, "
+                f"visibility={self.visibility!r}, "
                 f"vararg={self.vararg!r}, "
                 f"is_inline={self.is_inline!r}, "
                 f"is_always_inline={self.is_always_inline!r}, "
@@ -764,36 +771,38 @@ def _process_dataclass__f98df564ac74e28c3c1bd23d9b7271867f85f3e6():
 
 
 @_register(
-    installer_sha1='748f1fde7e67084944baae9d2b27bbe52c9c5ddf',
+    installer_sha1='7537f4384e7ab69aee857aecb1e6f7206abdbfbe',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
             ", False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
             "e), (('align', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('linkag"
-            "e', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('readonly', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'value', False), (('thread_local', True, True, None"
-            ", True, False, None, False, None), 'instance', 'value', False), (('section', True, True, None, True, False"
-            ", None, False, None), 'instance', 'value', False), (('items', True, True, None, True, False, None, False, "
-            "None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, Fals"
-            "e), (), (False,), (False,), (None,), (None,)))"
+            "e', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('visibility', True, "
+            "True, None, True, False, None, False, None), 'instance', 'value', False), (('readonly', True, True, None, "
+            "True, False, None, False, None), 'instance', 'value', False), (('thread_local', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'value', False), (('section', True, True, None, True, False, None, Fa"
+            "lse, None), 'instance', 'value', False), (('items', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (F"
+            "alse,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.tools.c.ir.module', 'IrGlobal'),
     ),
 )
-def _process_dataclass__748f1fde7e67084944baae9d2b27bbe52c9c5ddf():
+def _process_dataclass__7537f4384e7ab69aee857aecb1e6f7206abdbfbe():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__items__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__items__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__linkage__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__readonly__ = __dc_gen__spec__.fields[3].default
-        __dc_gen__init__default__section__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__default__thread_local__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__readonly__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__section__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__thread_local__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__visibility__ = __dc_gen__spec__.fields[3].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -810,6 +819,7 @@ def _process_dataclass__748f1fde7e67084944baae9d2b27bbe52c9c5ddf():
                     self.name == other.name and
                     self.align == other.align and
                     self.linkage == other.linkage and
+                    self.visibility == other.visibility and
                     self.readonly == other.readonly and
                     self.thread_local == other.thread_local and
                     self.section == other.section and
@@ -819,7 +829,7 @@ def _process_dataclass__748f1fde7e67084944baae9d2b27bbe52c9c5ddf():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('name', 'align', 'linkage', 'readonly', 'thread_local', 'section', 'items'))
+        __dc_gen__frozen_field_names__ = frozenset(('name', 'align', 'linkage', 'visibility', 'readonly', 'thread_local', 'section', 'items'))
 
         def __setattr__(
             self,
@@ -847,6 +857,7 @@ def _process_dataclass__748f1fde7e67084944baae9d2b27bbe52c9c5ddf():
                 self.name,
                 self.align,
                 self.linkage,
+                self.visibility,
                 self.readonly,
                 self.thread_local,
                 self.section,
@@ -860,6 +871,7 @@ def _process_dataclass__748f1fde7e67084944baae9d2b27bbe52c9c5ddf():
             name,
             align,
             linkage=__dc_gen__init__default__linkage__,
+            visibility=__dc_gen__init__default__visibility__,
             readonly=__dc_gen__init__default__readonly__,
             thread_local=__dc_gen__init__default__thread_local__,
             section=__dc_gen__init__default__section__,
@@ -868,6 +880,7 @@ def _process_dataclass__748f1fde7e67084944baae9d2b27bbe52c9c5ddf():
             __dc_gen__object_setattr__(self, 'name', name)
             __dc_gen__object_setattr__(self, 'align', align)
             __dc_gen__object_setattr__(self, 'linkage', linkage)
+            __dc_gen__object_setattr__(self, 'visibility', visibility)
             __dc_gen__object_setattr__(self, 'readonly', readonly)
             __dc_gen__object_setattr__(self, 'thread_local', thread_local)
             __dc_gen__object_setattr__(self, 'section', section)
@@ -883,6 +896,7 @@ def _process_dataclass__748f1fde7e67084944baae9d2b27bbe52c9c5ddf():
                 'name',
                 'align',
                 'linkage',
+                'visibility',
                 'readonly',
                 'thread_local',
                 'section',
@@ -898,6 +912,7 @@ def _process_dataclass__748f1fde7e67084944baae9d2b27bbe52c9c5ddf():
                 f"name={self.name!r}, "
                 f"align={self.align!r}, "
                 f"linkage={self.linkage!r}, "
+                f"visibility={self.visibility!r}, "
                 f"readonly={self.readonly!r}, "
                 f"thread_local={self.thread_local!r}, "
                 f"section={self.section!r}, "
@@ -4840,6 +4855,183 @@ def _process_dataclass__9957c9f75da396e1bdd76499bdc17d7c0503e954():
                 f"n_insts={self.n_insts!r}, "
                 f"agg_param_readonly={self.agg_param_readonly!r}, "
                 f"single_return_block={self.single_return_block!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='5468d319f2fb395682479c215e5d6039d6359579',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('preheader', True, True, None, True, False, None, False, None), 'instance', 'missing',"
+            " False), (('header', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "body_blocks', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('exit_lb"
+            "l', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('iv_slot', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('iv_ty', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', False), (('header_iv_reg', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'missing', False), (('pred', True, True, None, True, False, None, Fa"
+            "lse, None), 'instance', 'missing', False), (('limit', True, True, None, True, False, None, False, None), '"
+            "instance', 'missing', False), (('limit_slot', True, True, None, True, False, None, False, None), 'instance"
+            "', 'missing', False), (('step', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "False), (('step_store_idx', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (Non"
+            "e,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.tools.c.ir.passes.unroll', '_CountedLoop'),
+    ),
+)
+def _process_dataclass__5468d319f2fb395682479c215e5d6039d6359579():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.preheader == other.preheader and
+                    self.header == other.header and
+                    self.body_blocks == other.body_blocks and
+                    self.exit_lbl == other.exit_lbl and
+                    self.iv_slot == other.iv_slot and
+                    self.iv_ty == other.iv_ty and
+                    self.header_iv_reg == other.header_iv_reg and
+                    self.pred == other.pred and
+                    self.limit == other.limit and
+                    self.limit_slot == other.limit_slot and
+                    self.step == other.step and
+                    self.step_store_idx == other.step_store_idx
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('preheader', 'header', 'body_blocks', 'exit_lbl', 'iv_slot', 'iv_ty', 'header_iv_reg', 'pred', 'limit', 'limit_slot', 'step', 'step_store_idx'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.preheader,
+                self.header,
+                self.body_blocks,
+                self.exit_lbl,
+                self.iv_slot,
+                self.iv_ty,
+                self.header_iv_reg,
+                self.pred,
+                self.limit,
+                self.limit_slot,
+                self.step,
+                self.step_store_idx,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            preheader,
+            header,
+            body_blocks,
+            exit_lbl,
+            iv_slot,
+            iv_ty,
+            header_iv_reg,
+            pred,
+            limit,
+            limit_slot,
+            step,
+            step_store_idx,
+        ):
+            __dc_gen__object_setattr__(self, 'preheader', preheader)
+            __dc_gen__object_setattr__(self, 'header', header)
+            __dc_gen__object_setattr__(self, 'body_blocks', body_blocks)
+            __dc_gen__object_setattr__(self, 'exit_lbl', exit_lbl)
+            __dc_gen__object_setattr__(self, 'iv_slot', iv_slot)
+            __dc_gen__object_setattr__(self, 'iv_ty', iv_ty)
+            __dc_gen__object_setattr__(self, 'header_iv_reg', header_iv_reg)
+            __dc_gen__object_setattr__(self, 'pred', pred)
+            __dc_gen__object_setattr__(self, 'limit', limit)
+            __dc_gen__object_setattr__(self, 'limit_slot', limit_slot)
+            __dc_gen__object_setattr__(self, 'step', step)
+            __dc_gen__object_setattr__(self, 'step_store_idx', step_store_idx)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'preheader',
+                'header',
+                'body_blocks',
+                'exit_lbl',
+                'iv_slot',
+                'iv_ty',
+                'header_iv_reg',
+                'pred',
+                'limit',
+                'limit_slot',
+                'step',
+                'step_store_idx',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"preheader={self.preheader!r}, "
+                f"header={self.header!r}, "
+                f"body_blocks={self.body_blocks!r}, "
+                f"exit_lbl={self.exit_lbl!r}, "
+                f"iv_slot={self.iv_slot!r}, "
+                f"iv_ty={self.iv_ty!r}, "
+                f"header_iv_reg={self.header_iv_reg!r}, "
+                f"pred={self.pred!r}, "
+                f"limit={self.limit!r}, "
+                f"limit_slot={self.limit_slot!r}, "
+                f"step={self.step!r}, "
+                f"step_store_idx={self.step_store_idx!r}"
                 ")"
             )
 

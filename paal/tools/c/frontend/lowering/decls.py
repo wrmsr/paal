@@ -3,6 +3,7 @@ import typing as ta
 
 from .....utils import check
 from .....utils import dataclasses as dc
+from ...configs import SymbolVisibility
 from ...errors import LowerError
 from ...errors import TypeCheckError
 from ...ir import IR_I64
@@ -88,6 +89,17 @@ def _attr_str_arg(attrs: ta.Sequence[GnuAttr], name: str) -> str | None:
             if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
                 return raw[1:-1]
             return raw
+    return None
+
+
+def _extract_visibility(attrs: ta.Sequence[GnuAttr]) -> SymbolVisibility | None:
+    raw = _attr_str_arg(attrs, 'visibility') or _attr_str_arg(attrs, '__visibility__')
+    if raw is None:
+        return None
+    if raw in ('default', 'protected'):
+        return SymbolVisibility.DEFAULT
+    if raw in ('hidden', 'internal'):
+        return SymbolVisibility.HIDDEN
     return None
 
 
@@ -193,9 +205,12 @@ class DeclLowerer:
             all_attrs = (*specs.attrs, *item.attrs, *_collect_declarator_attrs(item.declarator))
             is_weak = any(a.name == 'weak' for a in all_attrs)
             section = _attr_str_arg(all_attrs, 'section')
+            explicit_vis = _extract_visibility(all_attrs)
             ir_name = item.asm_label or c_name
 
             if isinstance(ty, FuncType):
+                if explicit_vis is not None:
+                    self._record_visibility(ir_name, explicit_vis)
                 is_ctor, ctor_prio, is_dtor, dtor_prio = self._extract_ctor_dtor(all_attrs)
                 if is_ctor:
                     self._record_ctor_dtor(self._s.func_ctor_prio, ir_name, ctor_prio, is_ctor=True)
@@ -240,13 +255,20 @@ class DeclLowerer:
             ))
 
             if is_extern and item.init is None:
+                if explicit_vis is not None:
+                    self._record_visibility(ir_name, explicit_vis)
                 self._s.declared_externs.add(ir_name)
                 if is_weak:
                     self._s.weak_externs.add(ir_name)
                 continue
 
             if ir_name in self._s.defined_symbols and item.init is None:
+                if explicit_vis is not None:
+                    self._record_visibility(ir_name, explicit_vis)
                 continue
+
+            if explicit_vis is not None:
+                self._s.symbol_visibility[ir_name] = explicit_vis
 
             if item.init is not None and ir_name in self._s.defined_symbols:
                 self._s.globals_list = [g for g in self._s.globals_list if g.name != ir_name]
@@ -271,10 +293,12 @@ class DeclLowerer:
                     linkage = Linkage.EXTERNAL
                 else:
                     linkage = Linkage.COMMON
+                vis = self._resolve_visibility(ir_name, linkage)
                 self._s.globals_list.append(IrGlobal(
                     name=ir_name,
                     align=align,
                     linkage=linkage,
+                    visibility=vis,
                     readonly=False,
                     thread_local=is_tls,
                     section=section,
@@ -288,10 +312,12 @@ class DeclLowerer:
                     linkage = Linkage.WEAK
                 else:
                     linkage = Linkage.EXTERNAL
+                vis = self._resolve_visibility(ir_name, linkage)
                 self._s.globals_list.append(IrGlobal(
                     name=ir_name,
                     align=align,
                     linkage=linkage,
+                    visibility=vis,
                     readonly=is_const,
                     thread_local=is_tls,
                     section=section,
@@ -339,6 +365,26 @@ class DeclLowerer:
             )
         return val
 
+    def _record_visibility(self, ir_name: str, vis: SymbolVisibility) -> None:
+        self._s.symbol_visibility[ir_name] = vis
+        if ir_name in self._s.defined_symbols:
+            for idx, fn in enumerate(self._s.functions):
+                if fn.name == ir_name:
+                    self._s.functions[idx] = dc.replace(fn, visibility=vis)
+                    return
+            for idx, g in enumerate(self._s.globals_list):
+                if g.name == ir_name:
+                    self._s.globals_list[idx] = dc.replace(g, visibility=vis)
+                    return
+
+    def _resolve_visibility(self, ir_name: str, linkage: Linkage) -> SymbolVisibility:
+        if linkage is Linkage.INTERNAL:
+            return SymbolVisibility.HIDDEN
+        explicit = self._s.symbol_visibility.get(ir_name)
+        if explicit is not None:
+            return explicit
+        return self._s.default_visibility
+
     def _record_ctor_dtor(
             self,
             table: dict[str, int | None],
@@ -371,6 +417,7 @@ class DeclLowerer:
         is_weak = any(a.name == 'weak' for a in all_attrs)
         is_ctor, ctor_prio, is_dtor, dtor_prio = self._extract_ctor_dtor(all_attrs)
         section = _attr_str_arg(all_attrs, 'section')
+        explicit_vis = _extract_visibility(all_attrs)
 
         c_name = declarator_name(node.declarator)
         if not c_name:
@@ -420,6 +467,10 @@ class DeclLowerer:
         else:
             linkage = Linkage.EXTERNAL
 
+        if explicit_vis is not None:
+            self._s.symbol_visibility[ir_name] = explicit_vis
+        visibility = self._resolve_visibility(ir_name, linkage)
+
         self._s.scopes.define_symbol(SymbolEntry(
             name=c_name,
             ty=ftype,
@@ -446,6 +497,7 @@ class DeclLowerer:
             ret_ty=ret_ir,
             params=ir_params,
             linkage=linkage,
+            visibility=visibility,
             vararg=ftype.vararg,
             is_inline=is_inline,
             is_always_inline=is_always_inline,

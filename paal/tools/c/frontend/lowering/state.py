@@ -1,6 +1,7 @@
 """Shared mutable lowering state and value/lvalue wrappers for `paal.tools.c.frontend.lowering`."""
 
 from .....utils import dataclasses as dc
+from ...configs import SymbolVisibility
 from ...errors import LowerError
 from ...ir import IR_I32
 from ...ir import IR_I64
@@ -85,12 +86,20 @@ class CleanupScope:
 class LoweringState:
     """Centralized translation-unit & active-function state shared downward by lowering collaborators."""
 
-    def __init__(self, *, target: TargetSpec, debug_info: bool = False, source_filename: str = '') -> None:
+    def __init__(
+            self,
+            *,
+            target: TargetSpec,
+            debug_info: bool = False,
+            source_filename: str = '',
+            default_visibility: SymbolVisibility = SymbolVisibility.DEFAULT,
+    ) -> None:
         super().__init__()
 
         self.target = target
         self.debug_info = debug_info
         self.source_filename = source_filename
+        self.default_visibility = default_visibility
         self.last_dbg_line = 0
         self.records = RecordRegistry()
         self.layout = LayoutCalculator(target, self.records)
@@ -119,6 +128,7 @@ class LoweringState:
         self.weak_externs: set[str] = set()
         self.func_ctor_prio: dict[str, int | None] = {}
         self.func_dtor_prio: dict[str, int | None] = {}
+        self.symbol_visibility: dict[str, SymbolVisibility] = {}
         self._string_pool: dict[tuple[int, bytes], str] = {}
         self._static_counter = 0
 

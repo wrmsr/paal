@@ -20,22 +20,20 @@ from ...ir import AtomicStore
 from ...ir import BinOp
 from ...ir import BinOpKind
 from ...ir import Blit
-from ...ir import Branch
 from ...ir import Call
 from ...ir import CallArg
 from ...ir import Cast
-from ...ir import CmpOp
-from ...ir import CmpPred
 from ...ir import DynAlloca
 from ...ir import FloatConst
 from ...ir import IntConst
 from ...ir import IrValue
-from ...ir import Jump
 from ...ir import Load
 from ...ir import MemoryOrder
 from ...ir import ReadTp
 from ...ir import Store
 from ...ir import SymAddr
+from ...ir import UnaryOp
+from ...ir import UnaryOpKind
 from ...ir import Unreachable
 from ...ir import VaStart
 from ...parsing import ExprNode
@@ -531,79 +529,54 @@ class BuiltinLowerer:
         return TypedVal(acc64 if acc64 is not None else IntConst(0, IR_U64), C_ULONG)
 
     def _lower_bitcount(self, kind: str, name: str, arg: ExprNode) -> TypedVal:
-        """Portable IR lowering for `__builtin_{clz,ctz,popcount}{,l,ll}`."""
+        """Lower `__builtin_{clz,ctz}` to first-class hardware QBE ops and `popcount` to branchless SWAR."""
 
         fb = self._s.cur_fb()
         is64 = name.endswith(('l', 'll'))
-        bits = 64 if is64 else 32
         cty = C_ULONG if is64 else C_UINT
         irty = IR_U64 if is64 else IR_U32
         v = self._s.convert(self._lower_expr(arg), cty).val
 
         if kind == 'popcount':
-            slot_c = fb.alloca(4, 4, prefix='popc_')
-            slot_x = fb.alloca(8 if is64 else 4, 8 if is64 else 4, prefix='popx_')
-            fb.emit(Store(slot_c, IntConst(0, IR_I32), IR_I32))
-            fb.emit(Store(slot_x, v, irty))
-            lp = fb.fresh_label('pop_lp_')
-            bd = fb.fresh_label('pop_bd_')
-            dn = fb.fresh_label('pop_dn_')
-            fb.terminate(Jump(lp))
-            fb.switch_to(lp)
-            xv = fb.fresh_reg(irty)
-            fb.emit(Load(xv, slot_x, irty))
-            nz = fb.fresh_reg(IR_I32)
-            fb.emit(CmpOp(nz, CmpPred.NE, xv, IntConst(0, irty)))
-            fb.terminate(Branch(nz, bd, dn))
-            fb.switch_to(bd)
-            xm1 = fb.fresh_reg(irty)
-            fb.emit(BinOp(xm1, BinOpKind.SUB, xv, IntConst(1, irty)))
-            xn = fb.fresh_reg(irty)
-            fb.emit(BinOp(xn, BinOpKind.AND, xv, xm1))
-            fb.emit(Store(slot_x, xn, irty))
-            cv = fb.fresh_reg(IR_I32)
-            fb.emit(Load(cv, slot_c, IR_I32))
-            cn = fb.fresh_reg(IR_I32)
-            fb.emit(BinOp(cn, BinOpKind.ADD, cv, IntConst(1, IR_I32)))
-            fb.emit(Store(slot_c, cn, IR_I32))
-            fb.terminate(Jump(lp))
-            fb.switch_to(dn)
+            # Branchless SWAR Hamming weight (zero allocas, zero branches, 32-bit and 64-bit).
+            m1 = IntConst(0x5555555555555555 if is64 else 0x55555555, irty)
+            m2 = IntConst(0x3333333333333333 if is64 else 0x33333333, irty)
+            m4 = IntConst(0x0F0F0F0F0F0F0F0F if is64 else 0x0F0F0F0F, irty)
+            h01 = IntConst(0x0101010101010101 if is64 else 0x01010101, irty)
+            s1 = fb.fresh_reg(irty)
+            fb.emit(BinOp(s1, BinOpKind.SHR, v, IntConst(1, irty)))
+            a1 = fb.fresh_reg(irty)
+            fb.emit(BinOp(a1, BinOpKind.AND, s1, m1))
+            x1 = fb.fresh_reg(irty)
+            fb.emit(BinOp(x1, BinOpKind.SUB, v, a1))
+
+            l2 = fb.fresh_reg(irty)
+            fb.emit(BinOp(l2, BinOpKind.AND, x1, m2))
+            s2 = fb.fresh_reg(irty)
+            fb.emit(BinOp(s2, BinOpKind.SHR, x1, IntConst(2, irty)))
+            r2 = fb.fresh_reg(irty)
+            fb.emit(BinOp(r2, BinOpKind.AND, s2, m2))
+            x2 = fb.fresh_reg(irty)
+            fb.emit(BinOp(x2, BinOpKind.ADD, l2, r2))
+
+            s4 = fb.fresh_reg(irty)
+            fb.emit(BinOp(s4, BinOpKind.SHR, x2, IntConst(4, irty)))
+            a4 = fb.fresh_reg(irty)
+            fb.emit(BinOp(a4, BinOpKind.ADD, x2, s4))
+            x4 = fb.fresh_reg(irty)
+            fb.emit(BinOp(x4, BinOpKind.AND, a4, m4))
+
+            prod = fb.fresh_reg(irty)
+            fb.emit(BinOp(prod, BinOpKind.MUL, x4, h01))
+            cnt = fb.fresh_reg(irty)
+            fb.emit(BinOp(cnt, BinOpKind.SHR, prod, IntConst(56 if is64 else 24, irty)))
             out = fb.fresh_reg(IR_I32)
-            fb.emit(Load(out, slot_c, IR_I32))
+            fb.emit(Cast(out, cnt, IR_I32))
             return TypedVal(out, C_INT)
 
-        slot_c = fb.alloca(4, 4, prefix='bc_')
-        slot_x = fb.alloca(8 if is64 else 4, 8 if is64 else 4, prefix='bx_')
-        fb.emit(Store(slot_c, IntConst(0, IR_I32), IR_I32))
-        fb.emit(Store(slot_x, v, irty))
-        lp = fb.fresh_label('bc_lp_')
-        bd = fb.fresh_label('bc_bd_')
-        dn = fb.fresh_label('bc_dn_')
-        fb.terminate(Jump(lp))
-        fb.switch_to(lp)
-        xv = fb.fresh_reg(irty)
-        fb.emit(Load(xv, slot_x, irty))
-        mask = (1 << (bits - 1)) if kind == 'clz' else 1
-        bit_v = fb.fresh_reg(irty)
-        fb.emit(BinOp(bit_v, BinOpKind.AND, xv, IntConst(mask, irty)))
-        cv = fb.fresh_reg(IR_I32)
-        fb.emit(Load(cv, slot_c, IR_I32))
-        is_zero = fb.fresh_reg(IR_I32)
-        fb.emit(CmpOp(is_zero, CmpPred.EQ, bit_v, IntConst(0, irty)))
-        in_range = fb.fresh_reg(IR_I32)
-        fb.emit(CmpOp(in_range, CmpPred.LT, cv, IntConst(bits, IR_I32)))
-        cont = fb.fresh_reg(IR_I32)
-        fb.emit(BinOp(cont, BinOpKind.AND, is_zero, in_range))
-        fb.terminate(Branch(cont, bd, dn))
-        fb.switch_to(bd)
-        xn = fb.fresh_reg(irty)
-        fb.emit(BinOp(xn, BinOpKind.SHL if kind == 'clz' else BinOpKind.SHR, xv, IntConst(1, irty)))
-        fb.emit(Store(slot_x, xn, irty))
-        cn = fb.fresh_reg(IR_I32)
-        fb.emit(BinOp(cn, BinOpKind.ADD, cv, IntConst(1, IR_I32)))
-        fb.emit(Store(slot_c, cn, IR_I32))
-        fb.terminate(Jump(lp))
-        fb.switch_to(dn)
+        uop = UnaryOpKind.CTZ if kind == 'ctz' else UnaryOpKind.CLZ
+        raw = fb.fresh_reg(irty)
+        fb.emit(UnaryOp(raw, uop, v))
         out = fb.fresh_reg(IR_I32)
-        fb.emit(Load(out, slot_c, IR_I32))
+        fb.emit(Cast(out, raw, IR_I32))
         return TypedVal(out, C_INT)

@@ -18,14 +18,18 @@ from .configs import LinkConfig
 from .configs import OptimizeConfig
 from .configs import OutputKind
 from .configs import PlatformBundle
+from .configs import SymbolVisibility
 from .frontend import AstLowerer
 from .ir import IrModule
 from .ir import IrVerifier
+from .ir import link_ir_modules
+from .ir import partition_ir_module
 from .ir.passes import ConstantFoldingPass
 from .ir.passes import DeadCodeElimPass
 from .ir.passes import DeadGlobalStripPass
 from .ir.passes import InlinePass
 from .ir.passes import IrPass
+from .ir.passes import LoopUnrollPass
 from .ir.passes import PassManager
 from .ir.passes import SimplifyCfgPass
 from .link import ElfLinker
@@ -85,6 +89,14 @@ def build_default_pass_manager(
                 passes.append(SimplifyCfgPass())
         if optimize.dce:
             passes.append(DeadCodeElimPass())
+        if optimize.unroll:
+            passes.append(LoopUnrollPass())
+            if optimize.fold_constants:
+                passes.append(ConstantFoldingPass())
+            if optimize.simplify_cfg:
+                passes.append(SimplifyCfgPass())
+            if optimize.dce:
+                passes.append(DeadCodeElimPass())
         if optimize.strip_dead_globals:
             passes.append(DeadGlobalStripPass())
     return PassManager(passes, verifier=verifier, verify_each=verify_each)
@@ -128,6 +140,7 @@ class CompilerDriver:
             *,
             config: CompileConfig,
             vfs: VirtualFs | None = None,
+            run_passes: bool = True,
     ) -> IrModule:
         eff_vfs = vfs if vfs is not None else HostFs()
         src = source_input.source if source_input.source is not None else eff_vfs.read_text(source_input.filename)
@@ -140,12 +153,19 @@ class CompilerDriver:
             vfs=eff_vfs,
         )
         ast = self._parser.parse(pp_res.source, filename=source_input.filename)
-        ir_mod = AstLowerer(target=config.target, debug_info=config.debug_info).lower(
+        ir_mod = AstLowerer(
+            target=config.target,
+            debug_info=config.debug_info,
+            default_visibility=config.default_visibility,
+        ).lower(
             ast,
             module_name=source_input.filename,
         )
         if self._verify_ir:
             self._verifier.verify_module(ir_mod)
+
+        if not run_passes:
+            return ir_mod
 
         pm = build_default_pass_manager(
             config.optimize,
@@ -154,14 +174,12 @@ class CompilerDriver:
         )
         return pm.run(ir_mod)
 
-    def compile_unit(
+    def compile_ir_module(
             self,
-            source_input: SourceInput,
+            ir_mod: IrModule,
             *,
             config: CompileConfig,
-            vfs: VirtualFs | None = None,
     ) -> CompileResult:
-        ir_mod = self.compile_to_ir(source_input, config=config, vfs=vfs)
         unit = self._codegen.generate(
             ir_mod,
             optimize=config.optimize,
@@ -173,6 +191,77 @@ class CompilerDriver:
         )
         obj_bytes = encode_relocatable_object(unit)
         return CompileResult(ir_module=ir_mod, unit=unit, object_bytes=obj_bytes)
+
+    def compile_unit(
+            self,
+            source_input: SourceInput,
+            *,
+            config: CompileConfig,
+            vfs: VirtualFs | None = None,
+    ) -> CompileResult:
+        ir_mod = self.compile_to_ir(source_input, config=config, vfs=vfs)
+        return self.compile_ir_module(ir_mod, config=config)
+
+    def compile_units_lto(
+            self,
+            sources: ta.Sequence[SourceInput],
+            *,
+            compile_config: CompileConfig,
+            link_config: LinkConfig,
+            vfs: VirtualFs | None = None,
+            num_partitions: int = 1,
+            keep_exported: ta.AbstractSet[str] = frozenset(),
+    ) -> tuple[CompileResult, ...]:
+        """Compile multiple translation units, merge at C-IR level, optimize whole-program, and lower to objects."""
+
+        eff_vfs = vfs if vfs is not None else HostFs()
+        strip_pass = (
+            DeadGlobalStripPass()
+            if (compile_config.optimize.level > 0 and compile_config.optimize.strip_dead_globals) else None
+        )
+        raw_mods: list[IrModule] = []
+        for s in sources:
+            m = self.compile_to_ir(s, config=compile_config, vfs=eff_vfs, run_passes=False)
+            if strip_pass is not None:
+                m = strip_pass.run(m)
+            raw_mods.append(m)
+
+        # When extra external objects/archives are linked alongside LTO sources, only internalize HIDDEN symbols
+        # so symbols defined here remain visible to those external objects.
+        internalize_all = (
+            link_config.output_kind is OutputKind.EXECUTABLE
+            and not link_config.export_dynamic
+            and not link_config.extra_objects
+        )
+        pinned = set(keep_exported)
+        if link_config.output_kind is OutputKind.EXECUTABLE:
+            pinned.add(link_config.main_symbol)
+            pinned.add(link_config.entry_symbol)
+
+        merged = link_ir_modules(
+            raw_mods,
+            output_kind=link_config.output_kind,
+            entry_symbol=link_config.main_symbol,
+            export_dynamic=link_config.export_dynamic,
+            keep_exported=pinned,
+            internalize=True,
+            internalize_all_non_entry=internalize_all,
+        )
+        if self._verify_ir:
+            self._verifier.verify_module(merged)
+
+        pm = build_default_pass_manager(
+            compile_config.optimize,
+            verifier=self._verifier,
+            verify_each=self._verify_ir,
+        )
+        opt_merged = pm.run(merged)
+        partitions = partition_ir_module(opt_merged, num_partitions)
+        if self._verify_ir and len(partitions) > 1:
+            for part in partitions:
+                self._verifier.verify_module(part)
+
+        return tuple(self.compile_ir_module(part, config=compile_config) for part in partitions)
 
     def link_units(
             self,
@@ -194,8 +283,19 @@ class CompilerDriver:
             vfs: VirtualFs | None = None,
     ) -> tuple[tuple[CompileResult, ...], LinkOutput]:
         eff_vfs = vfs if vfs is not None else HostFs()
+        if compile_config.optimize.lto and len(sources) > 1:
+            lto_results = self.compile_units_lto(
+                sources,
+                compile_config=compile_config,
+                link_config=link_config,
+                vfs=eff_vfs,
+            )
+            link_inputs = [LinkInput(name=res.ir_module.name, asm_module=res.unit.asm_module) for res in lto_results]
+            linked = self.link_units(link_inputs, config=link_config, vfs=eff_vfs)
+            return lto_results, linked
+
         results: list[CompileResult] = []
-        link_inputs: list[LinkInput] = []
+        link_inputs = []
         for s in sources:
             res = self.compile_unit(s, config=compile_config, vfs=eff_vfs)
             results.append(res)
@@ -209,6 +309,7 @@ class CompilerDriver:
             *,
             bundle: PlatformBundle,
             optimize: OptimizeConfig | None = None,
+            default_visibility: SymbolVisibility = SymbolVisibility.DEFAULT,
             extra_defines: ta.Sequence[tuple[str, str]] = (),
             extra_include_dirs: ta.Sequence[str] = (),
             extra_libraries: ta.Sequence[str] = (),
@@ -222,6 +323,7 @@ class CompilerDriver:
             target=bundle.target,
             preprocess=pp_cfg,
             optimize=optimize if optimize is not None else OptimizeConfig(),
+            default_visibility=default_visibility,
             pic=True,
         )
         base_link = bundle.effective_link
@@ -243,6 +345,7 @@ class CompilerDriver:
             bundle: PlatformBundle,
             soname: str | None = None,
             optimize: OptimizeConfig | None = None,
+            default_visibility: SymbolVisibility = SymbolVisibility.DEFAULT,
             extra_defines: ta.Sequence[tuple[str, str]] = (),
             extra_include_dirs: ta.Sequence[str] = (),
             extra_libraries: ta.Sequence[str] = (),
@@ -257,6 +360,7 @@ class CompilerDriver:
             target=bundle.target,
             preprocess=pp_cfg,
             optimize=optimize if optimize is not None else OptimizeConfig(),
+            default_visibility=default_visibility,
             pic=True,
         )
         base_link = bundle.effective_link

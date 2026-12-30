@@ -322,6 +322,8 @@ def _build_specs() -> tuple[Amd64Encoding, ...]:  # noqa: PLR0915
             rex_w=rex_w,
             opsize16=opsize16,
         )
+        b.add('bsf' + suffix, (0x0f, 0xbc), (_rm(*gp), _reg(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        b.add('bsr' + suffix, (0x0f, 0xbd), (_rm(*gp), _reg(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
 
     # shifts
     _add_shift(b, 'shl', 4)

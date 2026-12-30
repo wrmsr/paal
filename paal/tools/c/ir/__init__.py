@@ -13,6 +13,11 @@ _dc.init_package(
 ##
 
 
+from .link import (
+    link_ir_modules,
+    partition_ir_module,
+)
+
 from .module import (
     DataBytes,
     DataFloat,

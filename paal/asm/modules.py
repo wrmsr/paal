@@ -20,6 +20,7 @@ from .symbols import SectionSymbolDef
 from .symbols import Symbol
 from .symbols import SymbolBinding
 from .symbols import SymbolKind
+from .symbols import SymbolVisibility
 from .symbols import UndefinedSymbolDef
 
 
@@ -68,7 +69,15 @@ class Module:
         sym = self._symbols.get(name)
         if sym is None:
             raise SymbolError(f'symbol not defined: {name!r}')
-        updated = Symbol(sym.name, binding, sym.kind, sym.defn, sym.size)
+        updated = Symbol(sym.name, binding, sym.kind, sym.defn, sym.size, sym.visibility)
+        self._symbols[name] = updated
+        return updated
+
+    def set_symbol_visibility(self, name: str, visibility: SymbolVisibility) -> Symbol:
+        sym = self._symbols.get(name)
+        if sym is None:
+            raise SymbolError(f'symbol not defined: {name!r}')
+        updated = Symbol(sym.name, sym.binding, sym.kind, sym.defn, sym.size, visibility)
         self._symbols[name] = updated
         return updated
 

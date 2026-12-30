@@ -62,6 +62,12 @@ STT_FUNC = 2
 STT_SECTION = 3
 STT_TLS = 6
 
+# symbol visibility (st_other & 0x3)
+STV_DEFAULT = 0
+STV_INTERNAL = 1
+STV_HIDDEN = 2
+STV_PROTECTED = 3
+
 # program header types & flags
 PT_LOAD = 1
 PT_DYNAMIC = 2
@@ -117,6 +123,10 @@ def st_binding(info: int) -> int:
 
 def st_type(info: int) -> int:
     return info & 0xf
+
+
+def st_visibility(other: int) -> int:
+    return other & 0x3
 
 
 def r_info(sym: int, rtype: int) -> int:

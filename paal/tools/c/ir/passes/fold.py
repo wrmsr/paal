@@ -210,9 +210,18 @@ def _fold_unary(op: UnaryOpKind, operand: IrValue, res_ty: ScalarType) -> IrValu
             return IntConst(_mask_int(-operand.value, res_ty), res_ty)
         if op is UnaryOpKind.BITNOT:
             return IntConst(_mask_int(~operand.value, res_ty), res_ty)
+        if op is UnaryOpKind.CTZ:
+            bits = res_ty.bit_width
+            v = operand.value & ((1 << bits) - 1)
+            r = bits if v == 0 else (v & -v).bit_length() - 1
+            return IntConst(r, res_ty)
+        if op is UnaryOpKind.CLZ:
+            bits = res_ty.bit_width
+            v = operand.value & ((1 << bits) - 1)
+            return IntConst(bits - v.bit_length(), res_ty)
     if isinstance(operand, FloatConst) and res_ty.is_float and op is UnaryOpKind.NEG:
-        r = -operand.value
-        return FloatConst(_trunc_f32(r) if res_ty.kind is ScalarKind.F32 else r, res_ty)
+        fr = -operand.value
+        return FloatConst(_trunc_f32(fr) if res_ty.kind is ScalarKind.F32 else fr, res_ty)
     return None
 
 

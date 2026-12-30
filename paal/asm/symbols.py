@@ -26,6 +26,11 @@ class SymbolKind(Enum):
     OBJECT = enum.auto()
 
 
+class SymbolVisibility(Enum):
+    DEFAULT = enum.auto()
+    HIDDEN = enum.auto()
+
+
 ##
 
 
@@ -66,3 +71,4 @@ class Symbol:
     kind: SymbolKind
     defn: SymbolDef
     size: int = 0
+    visibility: SymbolVisibility = SymbolVisibility.DEFAULT

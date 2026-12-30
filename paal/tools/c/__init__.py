@@ -6,6 +6,7 @@ from .configs import (
     OutputKind,
     PlatformBundle,
     PreprocessConfig,
+    SymbolVisibility,
     load_platform_bundle,
     save_platform_bundle,
 )

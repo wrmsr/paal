@@ -517,3 +517,95 @@ export function l $tp_cse() {
     Driver(ctx_bin, None, asm=aout).build(recs1, 'readtp.ssa')
     mod = aout.finish(ctx_bin)
     assert len(next(s for s in mod.sections if s.kind is SectionKind.TEXT).data) > 0
+
+
+@pytest.mark.parametrize(
+    ('targ_fn', 'arch', 'expected_insns', 'check_elf_identity'),
+    [
+        (amd64_targ.t_amd64_sysv, Arch.AMD64, ('bsfl', 'bsfq', 'bsrl', 'bsrq'), True),
+        (amd64_targ.t_amd64_apple, Arch.AMD64, ('bsfl', 'bsfq', 'bsrl', 'bsrq'), False),
+        (arm64_targ.t_arm64, Arch.ARM64, ('rbit', 'clz'), True),
+        (arm64_targ.t_arm64_apple, Arch.ARM64, ('rbit', 'clz'), False),
+    ],
+)
+def test_ctz_clz_roundtrip_fold_gvn_and_asmemit_identity(targ_fn, arch, expected_insns, check_elf_identity):
+    """Verify `ctz`/`clz` round-trip losslessly, constant-fold, CSE via GVN, and match text vs binary asmemit."""
+
+    src = """
+export function w $ctz32_cse(w %x) {
+@start
+    %a =w ctz %x
+    %b =w ctz %x
+    %r =w add %a, %b
+    ret %r
+}
+
+export function l $ctz64(l %x) {
+@start
+    %a =l ctz %x
+    ret %a
+}
+
+export function w $clz32(w %x) {
+@start
+    %a =w clz %x
+    ret %a
+}
+
+export function l $clz64(l %x) {
+@start
+    %a =l clz %x
+    ret %a
+}
+
+export function l $fold_consts() {
+@start
+    %a =w ctz 4096
+    %b =w clz 16
+    %c =l clz 4096
+    %a64 =l extsw %a
+    %b64 =l extsw %b
+    %s1 =l add %a64, %b64
+    %s2 =l add %s1, %c
+    ret %s2
+}
+"""
+    recs1 = list(parse.parse_records(io.StringIO(src), 'bitcnt.ssa'))
+    rendered = il.render(recs1)
+    recs2 = list(parse.parse_records(io.StringIO(rendered), 'bitcnt2.ssa'))
+    assert recs1 == recs2
+    assert 'ctz ' in rendered and 'clz ' in rendered
+
+    for fast in (False, True):
+        ctx_txt = Context()
+        util.set_target(ctx_txt, targ_fn())
+        ctx_txt.options['verify_analyses'] = True
+        ctx_txt.options['fast'] = fast
+        buf = io.StringIO()
+        Driver(ctx_txt, buf).build(recs1, 'bitcnt.ssa')
+        asm_text = buf.getvalue()
+
+        for insn in expected_insns:
+            assert insn in asm_text, f'missing {insn!r} (fast={fast}):\n{asm_text}'
+
+        if not fast:
+            # In optimized mode, `fold_consts` folds `12 + 27 + 51 = 90` directly and `ctz32_cse` CSEs duplicate ctz.
+            assert '90' in asm_text
+            ctz32_body = asm_text.split('ctz32_cse', 1)[1].split('ctz64', 1)[0]
+            first_op = 'bsfl' if arch is Arch.AMD64 else 'rbit'
+            assert ctz32_body.count(first_op) == 1, f'expected GVN CSE in ctz32_cse:\n{ctz32_body}'
+
+        ctx_bin = Context()
+        util.set_target(ctx_bin, targ_fn())
+        ctx_bin.options['verify_analyses'] = True
+        ctx_bin.options['fast'] = fast
+        aout = AsmOut(arch)
+        Driver(ctx_bin, None, asm=aout).build(recs1, 'bitcnt.ssa')
+        mod_bin = aout.finish(ctx_bin)
+        txt_bin = next(s for s in mod_bin.sections if s.kind is SectionKind.TEXT)
+        assert len(txt_bin.data) > 0
+
+        if check_elf_identity:
+            mod_txt = assemble_text(asm_text, arch, dialect=AsmDialect.ELF)
+            txt_txt = next(s for s in mod_txt.sections if s.kind is SectionKind.TEXT)
+            assert txt_bin.data == txt_txt.data, f'text vs binary mismatch (fast={fast})'

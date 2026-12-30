@@ -1,4 +1,5 @@
 """Top-level `AstLowerer` composing decomposed declaration, initializer, statement, and expression lowerers."""
+from ...configs import SymbolVisibility
 from ...errors import LowerError
 from ...ir import IrModule
 from ...parsing import DeclGroup
@@ -20,10 +21,20 @@ from .stmts import StmtLowerer
 class AstLowerer:
     """Lowers a native `TranslationUnit` AST into a typed, verifiable `IrModule`."""
 
-    def __init__(self, *, target: TargetSpec, debug_info: bool = False) -> None:
+    def __init__(
+            self,
+            *,
+            target: TargetSpec,
+            debug_info: bool = False,
+            default_visibility: SymbolVisibility = SymbolVisibility.DEFAULT,
+    ) -> None:
         super().__init__()
 
-        self._s = LoweringState(target=target, debug_info=debug_info)
+        self._s = LoweringState(
+            target=target,
+            debug_info=debug_info,
+            default_visibility=default_visibility,
+        )
 
         # Compose collaborators cleanly via late-bound callbacks (zero god-object inheritance or cycles).
         inits: InitLowerer

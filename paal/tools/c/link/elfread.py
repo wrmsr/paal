@@ -29,6 +29,7 @@ from ....asm.symbols import CommonSymbolDef
 from ....asm.symbols import SectionSymbolDef
 from ....asm.symbols import SymbolBinding
 from ....asm.symbols import SymbolKind
+from ....asm.symbols import SymbolVisibility
 from ....asm.symbols import UndefinedSymbolDef
 from ....utils import dataclasses as dc
 from ..errors import LinkError
@@ -69,6 +70,7 @@ class LinkSymbol:
     is_common: bool = False
     is_func: bool = False
     is_tls: bool = False
+    is_hidden: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -174,6 +176,7 @@ def link_object_from_module(name: str, arch: Arch, mod: Module) -> LinkObject:
                 is_weak=sym.binding is SymbolBinding.WEAK,
                 is_func=sym.kind is SymbolKind.FUNCTION,
                 is_tls=sk in (SectionKind.TDATA, SectionKind.TBSS),
+                is_hidden=sym.visibility is SymbolVisibility.HIDDEN,
             ))
         elif isinstance(sym.defn, CommonSymbolDef):
             syms.append(LinkSymbol(
@@ -184,6 +187,7 @@ def link_object_from_module(name: str, arch: Arch, mod: Module) -> LinkObject:
                 alignment=sym.defn.alignment,
                 is_global=True,
                 is_common=True,
+                is_hidden=sym.visibility is SymbolVisibility.HIDDEN,
             ))
 
     weak_undefs = frozenset(
@@ -347,6 +351,7 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
                     alignment=max(1, es.st_value),
                     is_global=True,
                     is_common=True,
+                    is_hidden=ec.st_visibility(es.st_other) in (ec.STV_HIDDEN, ec.STV_INTERNAL),
                 ))
             elif es.st_shndx in shndx_placement:
                 sk, base_off = shndx_placement[es.st_shndx]
@@ -360,6 +365,7 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
                     is_weak=binding == ec.STB_WEAK,
                     is_func=stype == ec.STT_FUNC,
                     is_tls=(stype == ec.STT_TLS or sk in (SectionKind.TDATA, SectionKind.TBSS)),
+                    is_hidden=ec.st_visibility(es.st_other) in (ec.STV_HIDDEN, ec.STV_INTERNAL),
                 ))
 
     for sh in shdrs:

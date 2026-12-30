@@ -19,6 +19,7 @@ from ..configs import LinkConfig
 from ..configs import OutputKind
 from ..configs import PlatformBundle
 from ..configs import PreprocessConfig
+from ..configs import SymbolVisibility
 from ..driver import CompilerDriver
 from ..driver import SourceInput
 from ..errors import ConfigError
@@ -549,3 +550,33 @@ def test_e2e_gcc_command_compile_include_rpath_and_execute(tmp_path) -> None:
     env = {k: v for k, v in os.environ.items() if k != 'LD_LIBRARY_PATH'}
     proc = subprocess.run([app_cmd.output_path], capture_output=True, text=True, env=env, check=True)
     assert proc.stdout == 'val=130\n'
+
+
+def test_lto_unroll_and_visibility_flags() -> None:
+    cmd_o1 = parse_gcc_args(['-O1', '-c', 'a.c'], strict=True)
+    assert cmd_o1.compile_config.optimize.unroll is False
+    assert cmd_o1.compile_config.optimize.lto is False
+    assert cmd_o1.compile_config.default_visibility is SymbolVisibility.DEFAULT
+
+    cmd_o2 = parse_gcc_args(['-O2', '-c', 'a.c'], strict=True)
+    assert cmd_o2.compile_config.optimize.unroll is True
+
+    cmd_os = parse_gcc_args(['-Os', '-c', 'a.c'], strict=True)
+    assert cmd_os.compile_config.optimize.unroll is False
+
+    cmd_lto = parse_gcc_args(
+        ['-flto=auto', '-O3', '-fno-unroll-loops', '-fvisibility=hidden', '-c', 'a.c'],
+        strict=True,
+    )
+    assert cmd_lto.compile_config.optimize.lto is True
+    assert cmd_lto.compile_config.optimize.unroll is False
+    assert cmd_lto.compile_config.default_visibility is SymbolVisibility.HIDDEN
+    assert cmd_lto.unknown_flags == ()
+
+    cmd_nolto = parse_gcc_args(
+        ['-flto', '-fno-lto', '-O1', '-funroll-loops', '-fvisibility=default', '-c', 'a.c'],
+        strict=True,
+    )
+    assert cmd_nolto.compile_config.optimize.lto is False
+    assert cmd_nolto.compile_config.optimize.unroll is True
+    assert cmd_nolto.compile_config.default_visibility is SymbolVisibility.DEFAULT

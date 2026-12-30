@@ -172,6 +172,7 @@ class _LoadOpt:
         self._curf: Fn = Fn()
         self._inum: int = 0  # current insertion number
         self._ilog: list[_Insert] = []  # global insertion log
+        self._phi_by_bid: dict[int, list[_Insert]] = {}  # per-block index of phi entries in _ilog
 
     def _iins(self, cls: int, op: int, a0: Ref, a1: Ref, l: _Loc) -> Ref:
         ist = _Insert(
@@ -272,7 +273,14 @@ class _LoadOpt:
 
     def _bail(self, sl: _Slice, msk: int, il: _Loc, oldl: int, oldt: int) -> Ref:
         del self._curf.tmp[oldt:]
-        del self._ilog[oldl:]
+        ilog = self._ilog
+        if oldl < len(ilog):
+            phi_by_bid = self._phi_by_bid
+            for idx in range(len(ilog) - 1, oldl - 1, -1):
+                rem = ilog[idx]
+                if rem.isphi:
+                    phi_by_bid[rem.bid].pop()
+            del ilog[oldl:]
         if il.type != LLOAD:
             return R
         return self._load(sl, msk, il)
@@ -514,13 +522,12 @@ class _LoadOpt:
                     break
 
                 phi_hit = False
-                for ist in ilog:
+                for ist in self._phi_by_bid.get(cur_b.id, ()):
+                    phi_m = nn(ist.phi_m)
                     if (
-                            ist.isphi and
-                            ist.bid == cur_b.id and
-                            req(nn(ist.phi_m).ref, cur_sl.ref) and
-                            nn(ist.phi_m).off == cur_sl.off and
-                            nn(ist.phi_m).sz == cur_sl.sz
+                            req(phi_m.ref, cur_sl.ref) and
+                            phi_m.off == cur_sl.off and
+                            phi_m.sz == cur_sl.sz
                     ):
                         r = nn(ist.phi_p).to
                         if cur_msk != msks:
@@ -571,6 +578,7 @@ class _LoadOpt:
                     phi_p=p,
                 )
                 ilog.append(ist)
+                self._phi_by_bid.setdefault(cur_b.id, []).append(ist)
                 bp0 = cur_b.pred[0]
                 if bp0.s2 is None and bp0.targets is None and cur_l.type != LNOLOAD and bp0.loop < nn(cur_l.blk).loop:
                     ltype = LLOAD
@@ -750,6 +758,7 @@ class _LoadOpt:
         self._curf = fn
         ilog = self._ilog
         ilog.clear()
+        self._phi_by_bid.clear()
         self._inum = 0
         found: list[Ins] = []  # the loads whose contents were found: their second argument has them
         b = fn.start
@@ -818,6 +827,7 @@ class _LoadOpt:
             b.ins = ib
 
         ilog.clear()
+        self._phi_by_bid.clear()
         if self._ctx.debug['M']:
             sys.stderr.write('\n> After load elimination:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)

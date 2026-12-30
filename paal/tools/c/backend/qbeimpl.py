@@ -13,6 +13,7 @@ from ....asm.symbols import SectionSymbolDef
 from ....asm.symbols import Symbol
 from ....asm.symbols import SymbolBinding
 from ....asm.symbols import SymbolKind
+from ....asm.symbols import SymbolVisibility as AsmSymbolVisibility
 from ....asm.symbols import UndefinedSymbolDef
 from ....qbe import il
 from ....qbe import util as qbe_util
@@ -23,6 +24,7 @@ from ....qbe.check import nn
 from ....qbe.driver import Driver
 from ....qbe.types import Target as QbeTarget
 from ..configs import OptimizeConfig
+from ..configs import SymbolVisibility
 from ..errors import CodeGenError
 from ..ir import IrModule
 from ..ir import Linkage
@@ -81,16 +83,26 @@ def _apply_weak_bindings(asm_module: AsmModule, ir_module: IrModule, qbe_target:
     pref = qbe_target.assym
 
     for g in ir_module.globals_:
-        if g.linkage is Linkage.WEAK:
-            sname = f'{pref}{g.name}'
-            if sname in asm_module.symbols:
-                asm_module.set_symbol_binding(sname, SymbolBinding.WEAK)
+        sname = f'{pref}{g.name}'
+        if g.linkage is Linkage.WEAK and sname in asm_module.symbols:
+            asm_module.set_symbol_binding(sname, SymbolBinding.WEAK)
+        if (
+            g.linkage is not Linkage.INTERNAL
+            and g.visibility is SymbolVisibility.HIDDEN
+            and sname in asm_module.symbols
+        ):
+            asm_module.set_symbol_visibility(sname, AsmSymbolVisibility.HIDDEN)
 
     for fn in ir_module.functions:
-        if fn.linkage is Linkage.WEAK:
-            sname = f'{pref}{fn.name}'
-            if sname in asm_module.symbols:
-                asm_module.set_symbol_binding(sname, SymbolBinding.WEAK)
+        sname = f'{pref}{fn.name}'
+        if fn.linkage is Linkage.WEAK and sname in asm_module.symbols:
+            asm_module.set_symbol_binding(sname, SymbolBinding.WEAK)
+        if (
+            fn.linkage is not Linkage.INTERNAL
+            and fn.visibility is SymbolVisibility.HIDDEN
+            and sname in asm_module.symbols
+        ):
+            asm_module.set_symbol_visibility(sname, AsmSymbolVisibility.HIDDEN)
 
     if ir_module.weak_extern_symbols:
         undefs = set(asm_module.undefined_symbol_names())

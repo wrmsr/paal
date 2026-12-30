@@ -1,6 +1,7 @@
 """Mutable SSA/CFG builder for constructing a single `IrFunction` during AST lowering."""
 import typing as ta
 
+from ..configs import SymbolVisibility
 from ..ir import IR_PTR
 from ..ir import IR_VOID
 from ..ir import Alloca
@@ -38,6 +39,7 @@ class FunctionIrBuilder:
             ret_ty: IrType,
             params: ta.Sequence[IrParam],
             linkage: Linkage = Linkage.EXTERNAL,
+            visibility: SymbolVisibility = SymbolVisibility.DEFAULT,
             vararg: bool = False,
             is_inline: bool = False,
             is_always_inline: bool = False,
@@ -54,6 +56,7 @@ class FunctionIrBuilder:
         self._ret_ty = ret_ty
         self._params = tuple(params)
         self._linkage = linkage
+        self._visibility = visibility
         self._vararg = vararg
         self._is_inline = is_inline
         self._is_always_inline = is_always_inline
@@ -147,6 +150,7 @@ class FunctionIrBuilder:
             params=self._params,
             blocks=tuple(out_blocks),
             linkage=self._linkage,
+            visibility=self._visibility,
             vararg=self._vararg,
             is_inline=self._is_inline,
             is_always_inline=self._is_always_inline,
