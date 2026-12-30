@@ -150,6 +150,8 @@ class DeclLowerer:
                     ))
                 if not is_static:
                     self._s.declared_externs.add(ir_name)
+                    if is_weak:
+                        self._s.weak_externs.add(ir_name)
                 continue
 
             if isinstance(ty, ArrayType) and ty.length is None and item.init is not None:
@@ -176,6 +178,8 @@ class DeclLowerer:
 
             if is_extern and item.init is None:
                 self._s.declared_externs.add(ir_name)
+                if is_weak:
+                    self._s.weak_externs.add(ir_name)
                 continue
 
             if ir_name in self._s.defined_symbols and item.init is None:

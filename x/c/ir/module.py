@@ -120,3 +120,4 @@ class IrModule:
     globals_: tuple[IrGlobal, ...] = ()
     functions: tuple[IrFunction, ...] = ()
     extern_symbols: frozenset[str] = frozenset()
+    weak_extern_symbols: frozenset[str] = frozenset()

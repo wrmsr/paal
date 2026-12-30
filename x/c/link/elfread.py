@@ -30,6 +30,7 @@ from paal.asm.symbols import CommonSymbolDef
 from paal.asm.symbols import SectionSymbolDef
 from paal.asm.symbols import SymbolBinding
 from paal.asm.symbols import SymbolKind
+from paal.asm.symbols import UndefinedSymbolDef
 from paal.utils import dataclasses as dc
 
 from ..errors import LinkError
@@ -77,6 +78,7 @@ class LinkObject:
     arch: Arch
     sections: ta.Mapping[SectionKind, LinkSection]
     symbols: tuple[LinkSymbol, ...]
+    weak_undef_symbols: frozenset[str] = frozenset()
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -105,8 +107,11 @@ _ELF_AMD64_RELOC_MAP: ta.Mapping[int, RelocationKind] = frozendict({
 
 _ELF_ARM64_RELOC_MAP: ta.Mapping[int, RelocationKind] = frozendict({
     ec.R_AARCH64_ABS64: Arm64RelocationKind.ABS64,
+    ec.R_AARCH64_ABS32: Arm64RelocationKind.ABS32,
+    ec.R_AARCH64_PREL32: Arm64RelocationKind.PREL32,
     ec.R_AARCH64_CALL26: Arm64RelocationKind.CALL26,
     ec.R_AARCH64_JUMP26: Arm64RelocationKind.JUMP26,
+    ec.R_AARCH64_CONDBR19: Arm64RelocationKind.CONDBR19,
     ec.R_AARCH64_ADR_PREL_PG_HI21: Arm64RelocationKind.ADR_PAGE21,
     ec.R_AARCH64_ADD_ABS_LO12_NC: Arm64RelocationKind.ADD_LO12,
     ec.R_AARCH64_LDST8_ABS_LO12_NC: Arm64RelocationKind.LDST8_LO12,
@@ -177,13 +182,19 @@ def link_object_from_module(name: str, arch: Arch, mod: Module) -> LinkObject:
                 is_common=True,
             ))
 
-    return LinkObject(name=name, arch=arch, sections=sections, symbols=tuple(syms))
+    weak_undefs = frozenset(
+        s.name for s in mod.symbols.values()
+        if s.binding is SymbolBinding.WEAK and isinstance(s.defn, UndefinedSymbolDef)
+    )
+    return LinkObject(name=name, arch=arch, sections=sections, symbols=tuple(syms), weak_undef_symbols=weak_undefs)
 
 
 def _elf_section_kind(name: str, flags: int, sh_type: int) -> SectionKind | None:
     if name == '.debug_line':
         return SectionKind.DEBUG_LINE
     if not (flags & ec.SHF_ALLOC):
+        return None
+    if name.startswith(('.eh_frame', '.note.')):
         return None
     if flags & ec.SHF_TLS:
         return SectionKind.TBSS if sh_type == ec.SHT_NOBITS else SectionKind.TDATA
@@ -249,6 +260,7 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
     symtab_idx = next((i for i, sh in enumerate(shdrs) if sh.sh_type == ec.SHT_SYMTAB), None)
     raw_syms: list[tuple[str, Elf64Symbol]] = []
     out_syms: list[LinkSymbol] = []
+    weak_undefs: set[str] = set()
     if symtab_idx is not None:
         symtab = shdrs[symtab_idx]
         strtab = shdrs[symtab.sh_link]
@@ -263,6 +275,10 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
                 sname = f'__sec_{es.st_shndx}_{sh_names[es.st_shndx]}'
             raw_syms.append((sname, es))
             if i == 0:
+                continue
+            if es.st_shndx == ec.SHN_UNDEF:
+                if binding == ec.STB_WEAK and sname:
+                    weak_undefs.add(sname)
                 continue
             if es.st_shndx == ec.SHN_COMMON:
                 out_syms.append(LinkSymbol(
@@ -323,7 +339,13 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
         )
         for sk in kind_sizes
     }
-    return LinkObject(name=name, arch=arch, sections=sections, symbols=tuple(out_syms))
+    return LinkObject(
+        name=name,
+        arch=arch,
+        sections=sections,
+        symbols=tuple(out_syms),
+        weak_undef_symbols=frozenset(weak_undefs),
+    )
 
 
 def read_elf_shared_library(path: str, data: bytes) -> SharedLibraryInfo:

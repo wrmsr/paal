@@ -96,22 +96,34 @@ python -m x.c dump-qbe --bundle host.json --asm main.c
 ## Verified Milestones & Future Roadmap
 
 - **Verified natively on Linux `amd64`:**
-  - **Full CPython 3.15.3 (`ref/cpython`):** all 204 core `.c`/`.S` translation units compiled and linked purely in
-    Python into `Programs/_freeze_module` (which self-froze all 25 frozen stdlib modules) and the standalone 5.34 MB
-    `python` executable (`export_dynamic=True`), plus 22 dynamic stdlib `.so` extensions (`math`, `_math_integer`,
-    `cmath`, `_json`, `_pickle`, `_struct`, `_random`, `zlib`, `binascii`, `unicodedata`, `array`, `_bisect`,
-    `_heapq`, `_csv`, `select`, `fcntl`, `mmap`, `_socket`, `grp`, `resource`, `termios`, `_posixsubprocess`)
-    loaded live via `dlopen()` — passing 40 official CPython `Lib/test/` suites (5,400+ tests including `test_int`,
-    `test_float`, `test_math`, `test_dict`, `test_set`, `test_ast`, `test_patma`, `test_re`, `test_pickle`,
-    `test_json`, `test_struct`, `test_zlib`, `test_array`, `test_weakref`, `test_coroutines`, `test_gc`).
+  - **Full CPython 3.15.3 (`ref/cpython`) — both standard-GIL and free-threaded (`--disable-gil` + `mimalloc`):**
+    - Standard-GIL: all 204 core `.c`/`.S` translation units compiled and linked purely in Python into
+      `Programs/_freeze_module` (self-freezing all 25 frozen stdlib modules) and the standalone 5.34 MB `python`
+      executable (`export_dynamic=True`), plus 22 dynamic stdlib `.so` extensions loaded live via `dlopen()`, passing
+      40 official CPython `Lib/test/` suites (5,400+ tests).
+    - Free-threaded (`--disable-gil`, `Py_GIL_DISABLED=1`, `WITH_MIMALLOC=1`): all 204 core units (including the full
+      `mimalloc` allocator, C11 atomics, `_Thread_local` / `PT_TLS`, QSBR, and critical sections) + all 22 `3.15t`
+      dynamic `.so` extensions compiled and linked purely in Python (`sys._is_gil_enabled() == False`, 2.27x 4-thread
+      CPU-bound speedup), passing 63 official CPython + `test_free_threading.*` suites (6,200+ tests, zero failures).
   - Multi-file FIPS 180-4 SHA-256, recursive-descent JSON parser, FNV-1a hash table + `qsort`/`bsearch` callbacks,
     computed-goto bytecode VM + `setjmp`/`longjmp`, 36-header POSIX app (`sigaction`, `mmap`, `pipe`/`poll`,
     `dlopen`/`dlsym`), 4-thread C11 atomics & `_Thread_local` (`PT_TLS`), and free-threaded (`Py_MOD_GIL_NOT_USED`)
     CPython 3.15t C extensions compiled against `<Python.h>` + `.zip` SDK bundles.
-- **Verified cross-compiled to `arm64-linux` under `qemu-aarch64`:** freestanding multi-file SHA-256 and C11 atomics.
+- **Verified cross-compiled to `arm64-linux` (`aarch64-linux-musl`) under `qemu-aarch64`:**
+  - **Full CPython 3.15.3 (`ref/cpython`) — both standard-GIL and free-threaded (`--disable-gil` + `mimalloc`):**
+    - Standard-GIL: all 221 translation units (core + 21 static stdlib modules) cross-compiled from `amd64-linux` and
+      statically linked purely in Python into a 7.05 MB `EM_AARCH64` executable in 2.20s, booting under `qemu-aarch64`
+      (`platform.machine() == 'aarch64'`) and passing 27/27 non-musl-quirk official `Lib/test/` suites (5,978/5,982
+      tests; the only 4 diffs are musl's missing ISO-8859-1 locale and musl/Zig `log2` subnormal precision).
+    - Free-threaded (`--disable-gil`, `Py_GIL_DISABLED=1`, `WITH_MIMALLOC=1`): all 221 units (including `mimalloc`,
+      ARMv8 LL/SC atomics, Variant I `PT_TLS`, and `mrs tpidr_el0`) cross-compiled and statically linked into a
+      7.49 MB `EM_AARCH64` executable in 2.36s (`sys._is_gil_enabled() == False`), passing 18/18 official
+      `test_free_threading.*` suites (126 tests) under `qemu-aarch64`.
+  - Freestanding multi-file SHA-256, C11 atomics, `va_list` forwarding, unsigned `wchar_t`, weak externs, and
+    `.init_array` constructors.
 - **Verified structurally for `arm64-darwin` & `amd64-darwin`:** `MH_EXECUTE`, `MH_DYLIB`, `.a` archives, TLV, and
   weak symbols validated via `MachoReader` and `llvm-objdump --macho` (not yet executed on live macOS hardware).
 - **Next steps:**
   1. Live macOS `arm64` / `amd64` execution validation of `MachoLinker` outputs and CPython builds on Darwin.
   2. Richer DWARF `.debug_info`/`.debug_abbrev` DIEs (function/variable types) building on `.debug_line`.
-  3. Enabling CPython `--with-computed-gotos`, `--disable-gil`, and remaining optional stdlib extensions.
+  3. Enabling CPython `--with-computed-gotos` and remaining optional stdlib extensions.

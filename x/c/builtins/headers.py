@@ -28,7 +28,7 @@ def _stdarg_header(target: TargetSpec) -> str:
         va_decl = 'typedef char *__builtin_va_list;\n'
     else:
         va_decl = (
-            'typedef struct {\n'
+            'typedef struct __va_list {\n'
             '    void *__stack;\n'
             '    void *__gr_top;\n'
             '    void *__vr_top;\n'
@@ -42,6 +42,9 @@ def _stdarg_header(target: TargetSpec) -> str:
         f'{va_decl}'
         'typedef __builtin_va_list va_list;\n'
         'typedef __builtin_va_list __gnuc_va_list;\n'
+        'typedef __builtin_va_list __isoc_va_list;\n'
+        '#define __DEFINED_va_list\n'
+        '#define __DEFINED___isoc_va_list\n'
         '#define va_start(ap, last) __builtin_va_start(ap, last)\n'
         '#define va_arg(ap, type) __builtin_va_arg(ap, type)\n'
         '#define va_end(ap) ((void)0)\n'
@@ -50,14 +53,19 @@ def _stdarg_header(target: TargetSpec) -> str:
     )
 
 
-def _stddef_header() -> str:
+def _stddef_header(target: TargetSpec) -> str:
+    wchar_ty = 'unsigned int' if (target.arch is Arch.ARM64 and target.os is TargetOs.LINUX) else 'int'
     return (
         '#ifndef _PAAL_C_STDDEF_H\n'
         '#define _PAAL_C_STDDEF_H\n'
         'typedef unsigned long size_t;\n'
         'typedef long ptrdiff_t;\n'
-        'typedef int wchar_t;\n'
+        f'typedef {wchar_ty} wchar_t;\n'
         'typedef struct { long long __ll; double __d; } max_align_t;\n'
+        '#define __DEFINED_size_t\n'
+        '#define __DEFINED_ptrdiff_t\n'
+        '#define __DEFINED_wchar_t\n'
+        '#define __DEFINED_max_align_t\n'
         '#ifndef NULL\n'
         '#define NULL ((void *)0)\n'
         '#endif\n'
@@ -360,7 +368,7 @@ def build_builtin_headers_fs(target: TargetSpec) -> DictFs:
 
     headers = {
         'stdarg.h': _stdarg_header(target),
-        'stddef.h': _stddef_header(),
+        'stddef.h': _stddef_header(target),
         'stdbool.h': _stdbool_header(),
         'stdint.h': _stdint_header(),
         'limits.h': _limits_header(target),

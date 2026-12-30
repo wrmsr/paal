@@ -227,7 +227,7 @@ def resolve_libraries_and_archives(
                 defined.add(s.name)
         for sec in obj.sections.values():
             for r in sec.relocs:
-                if not r.is_local_symbol and r.symbol not in local_names:
+                if not r.is_local_symbol and r.symbol not in local_names and r.symbol not in obj.weak_undef_symbols:
                     needed.add(r.symbol)
 
     for obj in out_objects:

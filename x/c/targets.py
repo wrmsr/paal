@@ -98,7 +98,9 @@ class TargetSpec:
             '__SIZEOF_LONG_DOUBLE__': str(self.long_double_size),
             '__SIZE_TYPE__': 'unsigned long',
             '__PTRDIFF_TYPE__': 'long',
-            '__WCHAR_TYPE__': 'int',
+            '__WCHAR_TYPE__': (
+                'unsigned int' if (self.arch is Arch.ARM64 and self.os is TargetOs.LINUX) else 'int'
+            ),
             '__WINT_TYPE__': 'unsigned int',
             '__INT8_TYPE__': 'signed char',
             '__INT16_TYPE__': 'short',
@@ -125,6 +127,7 @@ class TargetSpec:
         elif self.arch is Arch.ARM64:
             defs['__aarch64__'] = '1'
             defs['__arm64__'] = '1'
+            defs['__AARCH64EL__'] = '1'
 
         if self.os is TargetOs.LINUX:
             defs['__linux__'] = '1'

@@ -203,12 +203,19 @@ class ElfWriter:
             sym_index[s.name] = len(syms)
             syms.append(self._encode_symbol(s, alloc_index, strtab))
 
-        # undefined symbols referenced by relocations
+        # undefined symbols referenced by relocations (including explicit UndefinedSymbolDef entries)
         tls_undefs: set[str] = set()
         for sec in module.sections:
             for r in sec.relocations:
                 if r.kind in _TLS_RELOC_KINDS and isinstance(r.target, str):
                     tls_undefs.add(r.target)
+        for s in module.symbols.values():
+            if not isinstance(s.defn, UndefinedSymbolDef) or s.name in sym_index:
+                continue
+            sym_index[s.name] = len(syms)
+            binding = consts.STB_WEAK if s.binding is SymbolBinding.WEAK else consts.STB_GLOBAL
+            stype = consts.STT_TLS if s.name in tls_undefs else _SYMBOL_TYPES[s.kind]
+            syms.append(Elf64Symbol(strtab.add(s.name), consts.st_info(binding, stype), 0, 0, 0, 0))
         for name in module.undefined_symbol_names():
             if name in sym_index:
                 continue

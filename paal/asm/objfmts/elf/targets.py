@@ -39,8 +39,11 @@ def _arm64() -> ElfTarget:
     c = consts
     return ElfTarget(c.EM_AARCH64, {
         k.ABS64: c.R_AARCH64_ABS64,
+        k.ABS32: c.R_AARCH64_ABS32,
+        k.PREL32: c.R_AARCH64_PREL32,
         k.CALL26: c.R_AARCH64_CALL26,
         k.JUMP26: c.R_AARCH64_JUMP26,
+        k.CONDBR19: c.R_AARCH64_CONDBR19,
         k.ADR_PAGE21: c.R_AARCH64_ADR_PREL_PG_HI21,
         k.ADD_LO12: c.R_AARCH64_ADD_ABS_LO12_NC,
         k.LDST8_LO12: c.R_AARCH64_LDST8_ABS_LO12_NC,

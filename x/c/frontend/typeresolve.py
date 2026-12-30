@@ -1,6 +1,8 @@
 """C11 + GNU C type-specifier and declarator resolver operating on native `x.c.parsing.ast` nodes."""
 import typing as ta
 
+from paal.asm.arches import Arch
+
 from ..errors import TypeCheckError
 from ..parsing import ArrayDeclarator
 from ..parsing import AtomicTypeSpec
@@ -20,6 +22,7 @@ from ..parsing import TypedefNameSpec
 from ..parsing import TypeNameNode
 from ..parsing import TypeofSpec
 from ..parsing import declarator_name
+from ..targets import TargetOs
 from ..types import C_BOOL
 from ..types import C_DOUBLE
 from ..types import C_FLOAT
@@ -213,7 +216,22 @@ class TypeResolver:
         if td is not None:
             return td
         if ts.name == '__builtin_va_list':
-            # Default builtin va_list pointer representation if `<stdarg.h>` wasn't included.
+            # Default builtin va_list representation if `<stdarg.h>` wasn't included yet.
+            t = self._layout.target
+            if t.arch is Arch.ARM64 and t.os is TargetOs.LINUX:
+                existing = self._scopes.lookup_tag('__va_list')
+                if isinstance(existing, RecordRefType):
+                    return existing
+                ref = self._records.declare('__va_list', is_union=False)
+                self._scopes.define_tag('__va_list', ref)
+                self._records.define(ref.record_id, (
+                    FieldDecl(name='__stack', ty=PtrType(C_VOID)),
+                    FieldDecl(name='__gr_top', ty=PtrType(C_VOID)),
+                    FieldDecl(name='__vr_top', ty=PtrType(C_VOID)),
+                    FieldDecl(name='__gr_offs', ty=C_INT),
+                    FieldDecl(name='__vr_offs', ty=C_INT),
+                ))
+                return ref
             return PtrType(C_VOID)
         if ts.name == '__uint128_t':
             return C_ULLONG

@@ -502,3 +502,142 @@ def test_e2e_cpython_bringup_regressions(tmp_path):
     assert b'exported_probe_fn\x00' in linked.data
     proc = _run_linked_exe(tmp_path, 'cpy_regressions', linked.data)
     assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_e2e_mimalloc_tls_slot_and_builtins(tmp_path):
+    """Covers mimalloc/free-threading primitives: `%fs:ofs` TLS slot read, `__builtin_assume_aligned`, fences."""
+
+    src = """
+    #include <pthread.h>
+    #include <stddef.h>
+    #include <stdint.h>
+
+    static inline void *read_tls_slot(size_t slot) {
+        void *res;
+        const size_t ofs = slot * sizeof(void *);
+        __asm__("movq %%fs:%1, %0" : "=r"(res) : "m"(*((void **)ofs)) : );
+        return res;
+    }
+
+    static void *worker(void *arg) {
+        uintptr_t *out = (uintptr_t *)__builtin_assume_aligned(arg, 8);
+        __builtin_assume(out != NULL);
+        __asm__ volatile("nop" ::: "memory");
+        __asm__ volatile("mfence");
+        void *tp = __builtin_thread_pointer();
+        void *s0 = read_tls_slot(0);
+        if (tp == NULL || tp != s0) {
+            *out = 0;
+        } else {
+            *out = (uintptr_t)tp;
+        }
+        return NULL;
+    }
+
+    int main(void) {
+        uintptr_t main_tp = (uintptr_t)read_tls_slot(0);
+        if (main_tp == 0 || main_tp != (uintptr_t)__builtin_thread_pointer()) return 1;
+        uintptr_t t1_tp = 0, t2_tp = 0;
+        pthread_t th1, th2;
+        if (pthread_create(&th1, NULL, worker, &t1_tp) != 0) return 2;
+        if (pthread_create(&th2, NULL, worker, &t2_tp) != 0) return 3;
+        pthread_join(th1, NULL);
+        pthread_join(th2, NULL);
+        if (t1_tp == 0 || t2_tp == 0) return 4;
+        if (t1_tp == main_tp || t2_tp == main_tp || t1_tp == t2_tp) return 5;
+        return 0;
+    }
+    """
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver()
+    comp = drv.compile_unit(
+        SourceInput('mimalloc_tls.c', src),
+        config=CompileConfig(target=bundle.target, preprocess=bundle.preprocess),
+    )
+    assert bundle.link is not None
+    linked = drv.link_units(
+        [LinkInput(name='mimalloc_tls.o', asm_module=comp.unit.asm_module)],
+        config=dc.replace(bundle.link, libraries=('c',)),
+    )
+    proc = _run_linked_exe(tmp_path, 'mimalloc_tls', linked.data)
+    assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
+
+
+@pytest.mark.skipif(shutil.which('qemu-aarch64') is None, reason='requires qemu-aarch64')
+def test_e2e_arm64_va_list_wchar_weak_undef_and_init_array(tmp_path):
+    """Cross-compile & run arm64-linux ELF testing va_list forwarding, unsigned wchar_t, weak undefs, init_array."""
+
+    src = """
+    // Forward-declare using __builtin_va_list BEFORE <stdarg.h> is included!
+    static int vsum(int count, __builtin_va_list ap);
+    #include <stdarg.h>
+    #include <stddef.h>
+
+    #if !defined(__aarch64__) || !defined(__AARCH64EL__)
+    #error "expected __aarch64__ and __AARCH64EL__"
+    #endif
+    _Static_assert((wchar_t)-1 > 0, "arm64-linux wchar_t must be unsigned");
+    _Static_assert((char)-1 > 0, "arm64-linux char must be unsigned");
+
+    extern void (*__init_array_start[])(void);
+    extern void (*__init_array_end[])(void);
+    __attribute__((weak)) extern int unresolved_optional_hook(void);
+
+    static int g_ctor_ran = 0;
+
+    __attribute__((constructor))
+    static void my_ctor(void) {
+        g_ctor_ran = 17;
+    }
+
+    static int vsum(int count, va_list ap) {
+        int acc = 0;
+        for (int i = 0; i < count; i++) {
+            acc += va_arg(ap, int);
+        }
+        return acc;
+    }
+
+    static int sum_all(int count, ...) {
+        va_list ap, ap2;
+        va_start(ap, count);
+        va_copy(ap2, ap);
+        int a = vsum(count, ap);
+        int b = vsum(count, ap2);
+        va_end(ap2);
+        va_end(ap);
+        return a + b;
+    }
+
+    int main(void) {
+        // Run init_array manually (freestanding syscall CRT skips libc __libc_start_main).
+        for (void (**fn)(void) = __init_array_start; fn < __init_array_end; fn++) {
+            (*fn)();
+        }
+        if (g_ctor_ran != 17) return 1;
+        if (unresolved_optional_hook != (int (*)(void))0) return 2;
+        int total = sum_all(5, 1, 2, 3, 4, 5);
+        if (total != 30) return 3;
+        return 0;
+    }
+    """
+    target = target_linux_arm64()
+    drv = CompilerDriver()
+    comp = drv.compile_unit(
+        SourceInput('arm64_abi.c', src),
+        config=CompileConfig(
+            target=target,
+            preprocess=PreprocessConfig(include_builtin_headers=True, gnu_compat_shims=False),
+        ),
+    )
+    linked = drv.link_units(
+        [LinkInput(name='arm64_abi.o', raw_bytes=comp.object_bytes)],
+        config=LinkConfig(target=target, libraries=(), crt_mode=CrtMode.BUILTIN_SYSCALL),
+    )
+    exe = os.path.join(str(tmp_path), 'arm64_abi')
+    with open(exe, 'wb') as f:
+        f.write(linked.data)
+    os.chmod(exe, os.stat(exe).st_mode | stat.S_IXUSR)
+    proc = subprocess.run(['qemu-aarch64', exe], capture_output=True, text=True, check=False, timeout=15)
+    assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'

@@ -110,7 +110,12 @@ class BuiltinLowerer:
             return C_UINT
         if name == '__builtin_bswap64':
             return C_ULONG
-        if name in ('__builtin_thread_pointer', '__builtin_frame_address', '__builtin_alloca'):
+        if name in (
+            '__builtin_thread_pointer',
+            '__builtin_frame_address',
+            '__builtin_alloca',
+            '__builtin_assume_aligned',
+        ):
             return C_VOID_PTR
         if name in ('__builtin_inff', '__builtin_huge_valf', '__builtin_nanf'):
             return C_FLOAT
@@ -153,8 +158,10 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
         if name == '__builtin_constant_p':
             return TypedVal(IntConst(0, IR_I32), C_INT)
-        if name == '__builtin_prefetch':
+        if name in ('__builtin_prefetch', '__builtin_assume'):
             return TypedVal(IntConst(0, IR_I32), C_VOID)
+        if name == '__builtin_assume_aligned':
+            return self._s.convert(self._lower_expr(args[0]), C_VOID_PTR)
         if name == '__builtin_thread_pointer':
             reg = fb.fresh_reg(IR_PTR, prefix='tp_')
             fb.emit(Call(reg, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))

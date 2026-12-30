@@ -83,6 +83,22 @@ _ALL_LINK_SECTIONS: tuple[SectionKind, ...] = (
 )
 
 
+_LINKER_PROVIDED_SYMBOLS: frozenset[str] = frozenset((
+    '__preinit_array_start',
+    '__preinit_array_end',
+    '__init_array_start',
+    '__init_array_end',
+    '__fini_array_start',
+    '__fini_array_end',
+    '_DYNAMIC',
+    '__ehdr_start',
+    '_edata',
+    '__bss_start',
+    '_end',
+    '_GLOBAL_OFFSET_TABLE_',
+))
+
+
 def _is_got_reloc(kind: RelocationKind) -> bool:
     return kind in (
         Amd64RelocationKind.GOTPCREL,
@@ -253,7 +269,7 @@ class ElfLinker(ObjectLinker):
                         common_defs[sym.name] = (max(prev[0], sym.size), max(prev[1], sym.alignment))
                     continue
 
-                if sym.section is None:
+                if sym.section is None or (oi, sym.section) not in obj_sec_off:
                     continue
                 sec_off = obj_sec_off[(oi, sym.section)] + sym.offset
                 if sym.is_global:
@@ -294,6 +310,21 @@ class ElfLinker(ObjectLinker):
                     return slib.soname, slib.exported_symbol_versions.get(sym_name)
             return None
 
+        weak_undef_all: set[str] = set()
+        strong_undef_all: set[str] = set()
+        for obj in objects:
+            weak_undef_all.update(obj.weak_undef_symbols)
+        for obj in objects:
+            for sk in _MERGED_DATA_KINDS:
+                sec = obj.sections.get(sk)
+                if sec is None:
+                    continue
+                for r in sec.relocs:
+                    if not r.is_local_symbol and r.symbol not in global_defs and r.symbol not in obj.weak_undef_symbols:
+                        strong_undef_all.add(r.symbol)
+        unresolved_weak_syms: set[str] = set()
+        used_linker_syms: set[str] = set()
+
         for oi, obj in enumerate(objects):
             for sk in _MERGED_DATA_KINDS:
                 sec = obj.sections.get(sk)
@@ -309,8 +340,26 @@ class ElfLinker(ObjectLinker):
                     if is_shared and sk is SectionKind.RODATA and _is_abs64_reloc(r.kind):
                         rodata_needs_rw = True
                     if not is_defined_locally:
+                        if not r.is_local_symbol and r.symbol in _LINKER_PROVIDED_SYMBOLS:
+                            used_linker_syms.add(r.symbol)
+                            if _is_got_reloc(r.kind):
+                                if r.symbol not in got_sym_set:
+                                    got_sym_set.add(r.symbol)
+                                    got_syms.append(r.symbol)
+                            continue
                         found = find_in_shared(r.symbol)
                         if found is None:
+                            if (
+                                not r.is_local_symbol
+                                and r.symbol in weak_undef_all
+                                and r.symbol not in strong_undef_all
+                            ):
+                                unresolved_weak_syms.add(r.symbol)
+                                if _is_got_reloc(r.kind):
+                                    if r.symbol not in got_sym_set:
+                                        got_sym_set.add(r.symbol)
+                                        got_syms.append(r.symbol)
+                                continue
                             if not (is_shared and config.allow_undefined):
                                 raise LinkError(f'undefined symbol {r.symbol!r} referenced by {obj.name!r}')
                         else:
@@ -566,6 +615,24 @@ class ElfLinker(ObjectLinker):
             name: (tls_offset_for(sk, off) if sk in (SectionKind.TDATA, SectionKind.TBSS) else sec_vaddr[sk] + off)
             for name, (sk, off, _weak, _is_fn, _sz) in global_defs.items()
         }
+        linker_sym_addrs: dict[str, int] = {
+            '__preinit_array_start': base + init_array_off,
+            '__preinit_array_end': base + init_array_off,
+            '__init_array_start': base + init_array_off,
+            '__init_array_end': base + init_array_off + len(merged_data[SectionKind.INIT_ARRAY]),
+            '__fini_array_start': base + fini_array_off,
+            '__fini_array_end': base + fini_array_off + len(merged_data[SectionKind.FINI_ARRAY]),
+            '_DYNAMIC': (base + dynamic_off) if is_dynamic else 0,
+            '__ehdr_start': base,
+            '_edata': rw_vaddr + rw_filesz,
+            '__bss_start': base + bss_off,
+            '_end': rw_vaddr + rw_memsz,
+            '_GLOBAL_OFFSET_TABLE_': base + got_off,
+        }
+        for sname in used_linker_syms:
+            resolved_globals.setdefault(sname, linker_sym_addrs[sname])
+        for sname in unresolved_weak_syms:
+            resolved_globals.setdefault(sname, 0)
         resolved_locals: dict[tuple[int, str], int] = {
             key: (tls_offset_for(sk, off) if sk in (SectionKind.TDATA, SectionKind.TBSS) else sec_vaddr[sk] + off)
             for key, (sk, off) in local_defs.items()
@@ -593,14 +660,15 @@ class ElfLinker(ObjectLinker):
             slot_vaddr = base + got_off + idx * 8
             got_vaddr_by_sym[name] = slot_vaddr
             if name in resolved_globals and name not in undef_dyn_set:
-                if is_shared:
+                val = resolved_globals[name]
+                if is_shared and val != 0:
                     rela_dyn_entries.append(Elf64Rela(
                         r_offset=slot_vaddr,
                         r_info=ec.r_info(0, rel_type),
-                        r_addend=resolved_globals[name],
+                        r_addend=val,
                     ))
                 else:
-                    got_buf[idx * 8:idx * 8 + 8] = _PACK_U64(resolved_globals[name])
+                    got_buf[idx * 8:idx * 8 + 8] = _PACK_U64(val)
             else:
                 rela_dyn_entries.append(Elf64Rela(
                     r_offset=slot_vaddr,

@@ -97,6 +97,7 @@ class LoweringState:
         self.functions: list[IrFunction] = []
         self.defined_symbols: set[str] = set()
         self.declared_externs: set[str] = set()
+        self.weak_externs: set[str] = set()
         self._string_pool: dict[tuple[int, bytes], str] = {}
         self._static_counter = 0
 

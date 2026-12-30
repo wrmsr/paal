@@ -18,7 +18,9 @@ from ...ir import DbgLoc
 from ...ir import IntConst
 from ...ir import IrValue
 from ...ir import Jump
+from ...ir import Load
 from ...ir import MemoryOrder
+from ...ir import PtrAdd
 from ...ir import Return
 from ...ir import Store
 from ...ir import Switch
@@ -196,8 +198,12 @@ class StmtLowerer:
             if any('memory' in c for c in stmt.clobbers):
                 self._s.cur_fb().emit(AtomicFence(MemoryOrder.ACQ_REL))
             return
-        if tmpl in ('pause', 'rep; nop', 'yield', 'isb', 'dmb ish', 'mfence') and not stmt.outputs and not stmt.inputs:
-            self._s.cur_fb().emit(AtomicFence(MemoryOrder.RELAXED))
+        if tmpl in ('dmb ish', 'mfence') and not stmt.outputs and not stmt.inputs:
+            self._s.cur_fb().emit(AtomicFence(MemoryOrder.SEQ_CST))
+            return
+        if tmpl in ('pause', 'rep; nop', 'yield', 'isb', 'nop') and not stmt.outputs and not stmt.inputs:
+            order = MemoryOrder.ACQ_REL if any('memory' in c for c in stmt.clobbers) else MemoryOrder.RELAXED
+            self._s.cur_fb().emit(AtomicFence(order))
             return
         lower_tmpl = tmpl.lower()
         if (
@@ -208,8 +214,46 @@ class StmtLowerer:
             fb = self._s.cur_fb()
             reg = fb.fresh_reg(IR_PTR, prefix='tp_')
             fb.emit(Call(reg, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))
+            out_val: IrValue = reg
+            if 'bic' in lower_tmpl and '#7' in lower_tmpl:
+                masked = fb.fresh_reg(IR_PTR, prefix='tp_m_')
+                fb.emit(BinOp(masked, BinOpKind.AND, reg, IntConst(~7 & 0xFFFFFFFFFFFFFFFF, IR_PTR)))
+                out_val = masked
             lv = self._lower_lvalue(stmt.outputs[0].expr)
-            self._store_lvalue(lv, TypedVal(reg, C_VOID_PTR))
+            self._store_lvalue(lv, TypedVal(out_val, C_VOID_PTR))
+            return
+        norm_tmpl = ' '.join(lower_tmpl.replace(',', ', ').split())
+        if (
+            len(stmt.outputs) == 1
+            and len(stmt.inputs) == 1
+            and norm_tmpl in ('movq %%fs:%1, %0', 'movq %%gs:%1, %0', 'movq %fs:%1, %0', 'movq %gs:%1, %0')
+        ):
+            # Read qword from thread-pointer base + byte offset (`"m" (*((void **)ofs))` -> address is `ofs`).
+            fb = self._s.cur_fb()
+            ofs_lv = self._lower_lvalue(stmt.inputs[0].expr)
+            tp = fb.fresh_reg(IR_PTR, prefix='tp_')
+            fb.emit(Call(tp, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))
+            slot_ptr = fb.fresh_reg(IR_PTR, prefix='tls_slot_')
+            fb.emit(PtrAdd(slot_ptr, tp, ofs_lv.addr))
+            val = fb.fresh_reg(IR_PTR, prefix='tls_val_')
+            fb.emit(Load(val, slot_ptr, IR_PTR))
+            lv = self._lower_lvalue(stmt.outputs[0].expr)
+            self._store_lvalue(lv, TypedVal(val, C_VOID_PTR))
+            return
+        if (
+            len(stmt.outputs) == 1
+            and len(stmt.inputs) == 1
+            and norm_tmpl in ('movq %1, %%fs:%0', 'movq %1, %%gs:%0', 'movq %1, %fs:%0', 'movq %1, %gs:%0')
+        ):
+            # Write qword to thread-pointer base + byte offset (`"=m" (*((void **)ofs))`).
+            fb = self._s.cur_fb()
+            ofs_lv = self._lower_lvalue(stmt.outputs[0].expr)
+            val_tv = self._s.convert(self._lower_expr(stmt.inputs[0].expr), C_VOID_PTR)
+            tp = fb.fresh_reg(IR_PTR, prefix='tp_')
+            fb.emit(Call(tp, SymAddr('__paal_read_tp', extern=False), (), IR_PTR))
+            slot_ptr = fb.fresh_reg(IR_PTR, prefix='tls_slot_')
+            fb.emit(PtrAdd(slot_ptr, tp, ofs_lv.addr))
+            fb.emit(Store(slot_ptr, val_tv.val, IR_PTR))
             return
         if len(stmt.outputs) == 1 and not stmt.inputs and lower_tmpl.startswith('fnstcw'):
             # QBE uses SSE2 exclusively on amd64; report standard 53-bit round-to-even x87 control word (0x027f).

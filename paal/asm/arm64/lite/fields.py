@@ -8,8 +8,11 @@ class Arm64RelocationKind(RelocationKind):
     """The arm64 relocation concepts; object-format writers map these to concrete ELF/Mach-O types."""
 
     ABS64 = 'abs64'              # 64-bit absolute (data)
+    ABS32 = 'abs32'              # 32-bit absolute (data)
+    PREL32 = 'prel32'            # 32-bit PC-relative (data / jump tables)
     CALL26 = 'call26'            # bl
     JUMP26 = 'jump26'            # b
+    CONDBR19 = 'condbr19'        # b.cond / cbz / cbnz 19-bit PC-relative
     ADR_PAGE21 = 'adr_page21'    # adrp page-high bits
     ADD_LO12 = 'add_lo12'        # add :lo12:
     LDST8_LO12 = 'ldst8_lo12'    # sized load/store :lo12:

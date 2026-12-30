@@ -75,6 +75,7 @@ class AstLowerer:
                 raise LowerError(f'unsupported top-level AST node: {type(decl).__name__}')
 
         externs = frozenset(self._s.declared_externs - self._s.defined_symbols)
+        weak_externs = frozenset(self._s.weak_externs - self._s.defined_symbols)
         return IrModule(
             name=module_name or tu.filename,
             target=self._s.target,
@@ -82,4 +83,5 @@ class AstLowerer:
             globals_=tuple(self._s.globals_list),
             functions=tuple(self._s.functions),
             extern_symbols=externs,
+            weak_extern_symbols=weak_externs,
         )

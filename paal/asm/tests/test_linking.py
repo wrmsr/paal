@@ -93,3 +93,26 @@ def test_amd64_relocation_ranges():
             patch(K.ABS32, value)
     with pytest.raises(RelocationError, match='GOTPCREL'):
         patch(K.GOTPCREL, 100)
+
+
+def test_arm64_extra_relocations():
+    # ABS32
+    frag = Fragment(bytes(4), [Relocation(0, Arm64RelocationKind.ABS32, 't', 4)])
+    got = resolve_fragment(Arm64Linker(), frag, base=0, symbols={'t': 0x12345670})
+    assert got == (0x12345674).to_bytes(4, 'little')
+
+    # PREL32 (signed 32-bit PC-relative)
+    frag_p = Fragment(bytes(4), [Relocation(0, Arm64RelocationKind.PREL32, 't', 0)])
+    assert resolve_fragment(Arm64Linker(), frag_p, base=0x2000, symbols={'t': 0x1fc0}) == (-0x40).to_bytes(
+        4, 'little', signed=True,
+    )
+
+    # CONDBR19 (e.g. `b.eq` base word 0x54000000, target +16 -> imm19 = 4 at bits [23:5])
+    base_word = (0x54000000).to_bytes(4, 'little')
+    frag_c = Fragment(base_word, [Relocation(0, Arm64RelocationKind.CONDBR19, 't', 0)])
+    patched = int.from_bytes(resolve_fragment(Arm64Linker(), frag_c, base=0x1000, symbols={'t': 0x1010}), 'little')
+    assert patched == (0x54000000 | (4 << 5))
+
+    # CONDBR19 negative offset (-8 -> imm19 = -2 & 0x7ffff)
+    patched_neg = int.from_bytes(resolve_fragment(Arm64Linker(), frag_c, base=0x1000, symbols={'t': 0x0ff8}), 'little')
+    assert patched_neg == (0x54000000 | (((-2) & 0x7ffff) << 5))

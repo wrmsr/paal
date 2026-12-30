@@ -9,8 +9,10 @@ from paal.asm.arm64.operands import Arm64SysReg
 from paal.asm.fragments import Fragment
 from paal.asm.modules import Module as AsmModule
 from paal.asm.sections import SectionKind
+from paal.asm.symbols import Symbol
 from paal.asm.symbols import SymbolBinding
 from paal.asm.symbols import SymbolKind
+from paal.asm.symbols import UndefinedSymbolDef
 from paal.qbe import il
 from paal.qbe import util as qbe_util
 from paal.qbe.amd64 import targ as amd64_targ
@@ -87,6 +89,12 @@ def _apply_weak_bindings(asm_module: AsmModule, ir_module: IrModule, qbe_target:
             sname = f'{pref}{fn.name}'
             if sname in asm_module.symbols:
                 asm_module.set_symbol_binding(sname, SymbolBinding.WEAK)
+    if ir_module.weak_extern_symbols:
+        undefs = set(asm_module.undefined_symbol_names())
+        for wname in ir_module.weak_extern_symbols:
+            sname = f'{pref}{wname}'
+            if sname in undefs and sname not in asm_module.symbols:
+                asm_module.add_symbol(Symbol(sname, SymbolBinding.WEAK, SymbolKind.NONE, UndefinedSymbolDef()))
 
 
 def _resolve_qbe_target(target: TargetSpec) -> QbeTarget:
