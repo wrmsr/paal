@@ -2,6 +2,10 @@
 
 #include "py.h"
 
+
+// === === === //
+
+
 // Fast initial-exec TLS model on Linux (one thread-pointer-relative load instead of __tls_get_addr).
 #if defined(__linux__)
 #define RT_TLS_FAST __attribute__((tls_model("initial-exec")))

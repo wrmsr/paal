@@ -16,6 +16,9 @@
 #include "internal/pycore_instruments.h"  // _PyCoMonitoringData, _PY_MONITORING_UNGROUPED_EVENTS
 
 
+// === === === //
+
+
 // The generated code's entry: (tstate, frame, code state, thread id, bytecode base). The last two are values the
 // generated code cannot compute itself without what QBE lacks - the thread pointer (_Py_ThreadId(): the biased-
 // refcount owner id the inlined incref/decref compare ob_tid against) and an acquire load (_PyFrame_GetBytecode reads

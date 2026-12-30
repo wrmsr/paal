@@ -16,6 +16,9 @@
 #include <string.h>
 
 
+// === === === //
+
+
 #define STRUCT_META_MAGIC 0x50414153u  // "PAAS"
 static const char STRUCT_META_CAP_NAME[] = "paal._rt.struct_meta";
 

@@ -6,6 +6,9 @@
 #include <string.h>
 
 
+// === === === //
+
+
 static inline bool
 vec_grow_raw(void **data, size_t *cap, size_t elem_size, size_t min_cap)
 {

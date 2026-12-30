@@ -5,6 +5,9 @@
 #include "internal/pycore_lock.h"  // PyMutex_LockFlags, _Py_LOCK_DONT_DETACH
 
 
+// === === === //
+
+
 // Token-pasting helpers for anonymous scope guards.
 #define RT_CAT_(a, b) a##b
 #define RT_CAT(a, b) RT_CAT_(a, b)

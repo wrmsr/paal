@@ -3,6 +3,9 @@
 #include "py.h"
 
 
+// === === === //
+
+
 // Compile-time mapping from CPython's four PyMethodDef function pointer signatures to kind tags (0..3).
 // Any incompatible C function signature fails compilation inside `_Generic`.
 #define RT_CFUNC_KIND(fn) _Generic((fn), \

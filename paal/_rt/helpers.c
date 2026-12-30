@@ -20,6 +20,8 @@
 #include "internal/pycore_unicodeobject.h"     // _PyUnicode_Equal
 
 
+// === === === //
+
 
 static uint64_t
 helper_return_42()

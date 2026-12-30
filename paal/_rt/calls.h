@@ -6,6 +6,9 @@
 #include "py.h"
 
 
+// === === === //
+
+
 // Capture CPython's default `_PyFunction_Vectorcall` and heap-instance `slot_tp_call` probe once at module init.
 int
 find_default_function_vectorcall(void);

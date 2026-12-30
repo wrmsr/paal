@@ -3,6 +3,9 @@
 #include "py.h"
 
 
+// === === === //
+
+
 // Lifetime-segregated executable code pools (HotSpot JEP 197 / HHVM style):
 //   STUBS:     process-lifetime shared stubs (`llpy`, `entries`, `rote/stubs`), never freed.
 //   TRANSIENT: short-lived profiling/baseline compiles (`hir_first`, `rote`); chunks empty cleanly once promoted.

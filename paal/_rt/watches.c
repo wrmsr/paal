@@ -19,6 +19,8 @@
 #include "internal/pycore_typeobject.h"        // _PyType_LookupRef
 
 
+// === === === //
+
 
 // The entry index of `name` in a combined unicode-keyed table, or -1. Under the owning dict's critical section, so the
 // entries cannot move; deleted entries have a NULL key. Comparing two exact str cannot run Python code.
