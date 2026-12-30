@@ -3,19 +3,19 @@
 import argparse
 
 lazy from .cli import (
-    ArgparseCli as Cli,
+    Cli,
 )
 
 lazy from .parsers import (
-    ArgparseArg as Arg,
-    argparse_arg as arg,
-    argparse_arg_ as arg_,
+    Arg,
+    arg,
+    arg_,
 
-    ArgparseCmdFn as CmdFn,
-    ArgparseCmd as Cmd,
-    argparse_cmd as cmd,
+    ArgparseCmdFn,
+    Cmd,
+    cmd,
 
-    configure_argparse_parser_class_parser as configure_parser_class_parser,
+    configure_parser_class_parser,
 )
 
 lazy from .utils import (

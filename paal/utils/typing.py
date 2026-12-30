@@ -5,10 +5,13 @@ from . import dataclasses as dc
 
 
 T = ta.TypeVar('T')
+U = ta.TypeVar('U')
 
 A0 = ta.TypeVar('A0')
 A1 = ta.TypeVar('A1')
 A2 = ta.TypeVar('A2')
+
+P = ta.ParamSpec('P')
 
 
 ##
@@ -119,3 +122,46 @@ class CanInt(ta.Protocol):
 class CanFloat(ta.Protocol):
     def __float__(self) -> float:
         ...
+
+
+##
+
+
+class static_check_isinstance(ta.Generic[T]):  # noqa
+    def __init__(self, *o: T) -> None:
+        pass
+
+    def __call__(self, o: T) -> T:
+        return o
+
+
+class static_check_issubclass(ta.Generic[T]):  # noqa
+    def __init__(self, *t: type[T]) -> None:
+        pass
+
+    def __call__(self, t: type[T]) -> type[T]:
+        return t
+
+
+def copy_type(o: T) -> ta.Callable[[ta.Any], T]:
+    """https://github.com/python/typing/issues/769#issuecomment-903760354"""
+
+    return lambda x: x
+
+
+class copy_params(ta.Generic[U]):  # noqa
+    def __call__(self, o: ta.Callable[P, T]) -> ta.Callable[[ta.Any], ta.Callable[P, U]]:
+        return lambda x: x
+
+
+##
+
+
+@ta.runtime_checkable
+class ExitStackLike(ta.Protocol):
+    def enter_context(self, cm: ta.ContextManager[T]) -> T: ...
+
+
+@ta.runtime_checkable
+class AsyncExitStackLike(ExitStackLike, ta.Protocol):
+    def enter_async_context(self, cm: ta.AsyncContextManager[T]) -> ta.Awaitable[T]: ...

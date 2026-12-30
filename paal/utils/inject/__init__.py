@@ -13,6 +13,27 @@ _dc.init_package(
 ##
 
 
+lazy from .helpers.id import (
+    Id,
+)
+
+lazy from .helpers.late import (
+    Late,
+    bind_late,
+)
+
+lazy from .helpers.managed import (
+    create_managed_injector,
+    make_managed_provider,
+)
+
+lazy from .helpers.multis import (
+    ItemsBinderHelper,
+    bind_map_entry_const,
+    bind_set_entry_const,
+    items_binder_helper,
+)
+
 lazy from .binder import (
     bind,
     bind_as_fn,
@@ -45,22 +66,6 @@ lazy from .errors import (
     DeadInjectorError,
     DuplicateMapKeyError,
     UnboundKeyError,
-)
-
-lazy from .helpers.id import (
-    Id,
-)
-
-lazy from .helpers.late import (
-    Late,
-    bind_late,
-)
-
-lazy from .helpers.multis import (
-    ItemsBinderHelper,
-    bind_map_entry_const,
-    bind_set_entry_const,
-    items_binder_helper,
 )
 
 lazy from .injector import (

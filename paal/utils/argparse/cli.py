@@ -1,15 +1,3 @@
-"""
-FIXME:
- - exit_on_error lol
-
-TODO:
- - default command
- - auto match all underscores to hyphens
- - pre-run, post-run hooks
- - exitstack?
- - suggestion - difflib.get_close_matches
- - add_argument_group - group kw on ArgparseKwarg?
-"""
 import argparse
 import inspect
 import sys
@@ -17,14 +5,14 @@ import typing as ta
 
 from ..abstract import Abstract
 from ..check import check
-from .parsers import ArgparseCmd
-from .parsers import ArgparseParserClass
+from .parsers import Cmd
+from .parsers import ParserClass
 
 
 ##
 
 
-class ArgparseCli(ArgparseParserClass, Abstract):
+class Cli(ParserClass, Abstract):
     def __init__(self, argv: ta.Sequence[str] | None = None) -> None:
         super().__init__()
 
@@ -46,7 +34,7 @@ class ArgparseCli(ArgparseParserClass, Abstract):
 
     #
 
-    def _bind_cli_cmd(self, cmd: ArgparseCmd) -> ta.Callable:
+    def _bind_cli_cmd(self, cmd: Cmd) -> ta.Callable:
         return cmd.__get__(self, type(self))
 
     def prepare_cli_run(self) -> ta.Callable | None:
@@ -99,7 +87,7 @@ class ArgparseCli(ArgparseParserClass, Abstract):
             is_async = True
         else:
             tfn = fn
-            if isinstance(tfn, ArgparseCmd):
+            if isinstance(tfn, Cmd):
                 tfn = tfn.fn
             is_async = inspect.iscoroutinefunction(tfn)
 

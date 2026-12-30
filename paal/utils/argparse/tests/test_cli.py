@@ -8,12 +8,12 @@ from .. import parsers
 ##
 
 
-class JunkCli(cli.ArgparseCli):
+class JunkCli(cli.Cli):
     num_runs = 0
 
-    @parsers.argparse_cmd(
-        parsers.argparse_arg('foo', metavar='foo'),
-        parsers.argparse_arg('--bar', dest='bar', action='store_true'),
+    @parsers.cmd(
+        parsers.arg('foo', metavar='foo'),
+        parsers.arg('--bar', dest='bar', action='store_true'),
     )
     def run(self) -> None:
         self.num_runs += 1
@@ -30,11 +30,11 @@ class TestCli(unittest.TestCase):
 ##
 
 
-class ClassVarCli(cli.ArgparseCli):
-    _foo = parsers.argparse_arg('--foo')
+class ClassVarCli(cli.Cli):
+    _foo = parsers.arg('--foo')
 
-    @parsers.argparse_cmd(
-        parsers.argparse_arg('--bar'),
+    @parsers.cmd(
+        parsers.arg('--bar'),
     )
     def baz(self) -> None:
         pass
@@ -49,16 +49,16 @@ class TestClassVar(unittest.TestCase):
 ##
 
 
-class FormatHelpCli(cli.ArgparseCli):
-    _baz = parsers.argparse_arg('--baz')
+class FormatHelpCli(cli.Cli):
+    _baz = parsers.arg('--baz')
 
-    @parsers.argparse_cmd(
-        parsers.argparse_arg('qux'),
+    @parsers.cmd(
+        parsers.arg('qux'),
     )
     def foo(self):
         pass
 
-    @parsers.argparse_cmd()
+    @parsers.cmd()
     def bar(self):
         pass
 
@@ -99,11 +99,11 @@ class TestFormatHelp(unittest.TestCase):
 
 class TestInheritance(unittest.TestCase):
     def test_mro_precedence(self):
-        class IntValueCli(cli.ArgparseCli):
-            value: int = parsers.argparse_arg_('--value')
+        class IntValueCli(cli.Cli):
+            value: int = parsers.arg_('--value')
 
-        class StrValueCli(cli.ArgparseCli):
-            value: int = parsers.argparse_arg_('--value', type=str)
+        class StrValueCli(cli.Cli):
+            value: int = parsers.arg_('--value', type=str)
 
         class CombinedCli(IntValueCli, StrValueCli):
             pass
@@ -112,8 +112,8 @@ class TestInheritance(unittest.TestCase):
         self.assertEqual(c.value, 42)
 
     def test_normal_attribute_shadows_inherited_arg(self):
-        class BaseCli(cli.ArgparseCli):
-            value = parsers.argparse_arg('--value')
+        class BaseCli(cli.Cli):
+            value = parsers.arg('--value')
 
         class ChildCli(BaseCli):
             value = 'constant'
@@ -125,16 +125,16 @@ class TestInheritance(unittest.TestCase):
 ##
 
 
-class AsyncCli(cli.ArgparseCli):
-    @parsers.argparse_cmd()
+class AsyncCli(cli.Cli):
+    @parsers.cmd()
     async def async_run(self):
         return 3
 
-    @parsers.argparse_cmd()
+    @parsers.cmd()
     def sync_run(self):
         return 4
 
-    @parsers.argparse_cmd()
+    @parsers.cmd()
     async def invalid_run(self):
         return 'invalid'
 

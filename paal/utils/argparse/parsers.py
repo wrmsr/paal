@@ -16,7 +16,7 @@ ArgparseCmdFn: ta.TypeAlias = ta.Callable[[], int | None | ta.Awaitable[int | No
 
 
 @dc.dataclass(eq=False)
-class ArgparseArg:
+class Arg:
     args: ta.Sequence[ta.Any]
     kwargs: ta.Mapping[str, ta.Any]
     group: str | None = None
@@ -28,31 +28,31 @@ class ArgparseArg:
         return getattr(instance.args, self.dest)  # type: ignore
 
 
-def argparse_arg(*args, **kwargs) -> ArgparseArg:
-    return ArgparseArg(
+def arg(*args, **kwargs) -> Arg:
+    return Arg(
         args=args,
         group=kwargs.pop('group', None),
         kwargs=kwargs,
     )
 
 
-def argparse_arg_(*args, **kwargs) -> ta.Any:
-    return argparse_arg(*args, **kwargs)
+def arg_(*args, **kwargs) -> ta.Any:
+    return arg(*args, **kwargs)
 
 
 #
 
 
 @dc.dataclass(eq=False)
-class ArgparseCmd:
+class Cmd:
     name: str
     fn: ArgparseCmdFn
-    args: ta.Sequence[ArgparseArg] = ()  # noqa
+    args: ta.Sequence[Arg] = ()  # noqa
 
     # _: dc.KW_ONLY
 
     aliases: ta.Sequence[str] | None = None
-    parent: ArgparseCmd | None = None
+    parent: Cmd | None = None
     accepts_unknown: bool = False
     default: bool = False
 
@@ -66,12 +66,12 @@ class ArgparseCmd:
 
         check_name(self.name)
         check.arg(callable(self.fn))
-        check.arg(all(isinstance(a, ArgparseArg) for a in self.args))
+        check.arg(all(isinstance(a, Arg) for a in self.args))
 
         check.not_isinstance(self.aliases, str)
         for a in self.aliases or []:
             check_name(a)
-        check.isinstance(self.parent, (ArgparseCmd, type(None)))
+        check.isinstance(self.parent, (Cmd, type(None)))
         check.isinstance(self.accepts_unknown, bool)
 
         functools.update_wrapper(self, self.fn)
@@ -85,27 +85,27 @@ class ArgparseCmd:
         return self.fn(*args, **kwargs)
 
 
-def argparse_cmd(
-        *args: ArgparseArg,
+def cmd(
+        *args: Arg,
         name: str | None = None,
 
         aliases: ta.Iterable[str] | None = None,
-        parent: ArgparseCmd | None = None,
+        parent: Cmd | None = None,
         accepts_unknown: bool = False,
         default: bool = False,
 
         no_help: bool = False,
 ) -> ta.Any:  # ta.Callable[[ArgparseCmdFn], ArgparseCmd]:  # FIXME
     for arg in args:
-        check.isinstance(arg, ArgparseArg)
+        check.isinstance(arg, Arg)
     check.isinstance(name, (str, type(None)))
 
-    check.isinstance(parent, (ArgparseCmd, type(None)))
+    check.isinstance(parent, (Cmd, type(None)))
     check.not_isinstance(aliases, str)
     check.isinstance(default, bool)
 
     def inner(fn):
-        return ArgparseCmd(
+        return Cmd(
             (name if name is not None else fn.__name__).replace('_', '-'),
             fn,
             args,
@@ -124,7 +124,7 @@ def argparse_cmd(
 ##
 
 
-def _get_argparse_arg_ann_kwargs(ann: ta.Any) -> ta.Mapping[str, ta.Any]:
+def _get_arg_ann_kwargs(ann: ta.Any) -> ta.Mapping[str, ta.Any]:
     if ann is str:
         return {}
     elif ann is int:
@@ -134,19 +134,19 @@ def _get_argparse_arg_ann_kwargs(ann: ta.Any) -> ta.Mapping[str, ta.Any]:
     elif ann is list:
         return {'action': 'append'}
     elif is_optional_alias(ann):
-        return _get_argparse_arg_ann_kwargs(get_optional_alias_arg(ann))
+        return _get_arg_ann_kwargs(get_optional_alias_arg(ann))
     else:
         raise TypeError(ann)
 
 
-class _ArgparseParserClassAnnotationBox:
+class _ParserClassAnnotationBox:
     def __init__(self, annotations: ta.Mapping[str, ta.Any]) -> None:
         super().__init__()
 
         self.__annotations__ = annotations  # type: ignore
 
 
-def configure_argparse_parser_class_parser(
+def configure_parser_class_parser(
         cls: type,
         parser: argparse.ArgumentParser | None = None,
 ) -> argparse.ArgumentParser:
@@ -156,7 +156,7 @@ def configure_argparse_parser_class_parser(
         bns = bcls.__dict__
         bseen = set()  # type: ignore
         for k, v in bns.items():
-            if isinstance(v, (ArgparseCmd, ArgparseArg)):
+            if isinstance(v, (Cmd, Arg)):
                 check.not_in(v, bseen)
                 bseen.add(v)
                 objs[k] = v
@@ -165,7 +165,7 @@ def configure_argparse_parser_class_parser(
 
     #
 
-    anns = ta.get_type_hints(_ArgparseParserClassAnnotationBox({
+    anns = ta.get_type_hints(_ParserClassAnnotationBox({
         k: v
         for bcls in reversed(cls.__mro__)
         for k, v in getattr(bcls, '__annotations__', {}).items()
@@ -180,10 +180,10 @@ def configure_argparse_parser_class_parser(
 
     subparsers = parser.add_subparsers()
 
-    default_cmd: ArgparseCmd | None = None
+    default_cmd: Cmd | None = None
 
     for att, obj in objs.items():
-        if isinstance(obj, ArgparseCmd):
+        if isinstance(obj, Cmd):
             if obj.parent is not None:
                 raise NotImplementedError
 
@@ -215,13 +215,13 @@ def configure_argparse_parser_class_parser(
 
                 subparser.set_defaults(_cmd=obj)
 
-        elif isinstance(obj, ArgparseArg):
+        elif isinstance(obj, Arg):
             if obj.group is not None:
                 # FIXME: add_argument_group
                 raise NotImplementedError
 
             if att in anns:
-                ann_kwargs = _get_argparse_arg_ann_kwargs(anns[att])
+                ann_kwargs = _get_arg_ann_kwargs(anns[att])
                 obj.kwargs = {**ann_kwargs, **obj.kwargs}
 
             if not obj.dest:
@@ -244,7 +244,7 @@ def configure_argparse_parser_class_parser(
 ##
 
 
-class ArgparseParserClass(Abstract):
+class ParserClass(Abstract):
     def __init_subclass__(cls, **kwargs: ta.Any) -> None:
         super().__init_subclass__(**kwargs)
 
@@ -255,7 +255,7 @@ class ArgparseParserClass(Abstract):
         else:
             parser = argparse.ArgumentParser()
 
-        configure_argparse_parser_class_parser(cls, parser)
+        configure_parser_class_parser(cls, parser)
 
         setattr(cls, '_parser', parser)
 
