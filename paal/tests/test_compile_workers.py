@@ -17,11 +17,13 @@ import pytest
 from .. import get_compiled_metadata
 from .. import install
 from .. import shutdown
+from ..engines import register_engine
 from ..mir.stage import WorkerStage
 from ..mir.stage import run_stage_in_process
 from ..qbe import il as qbe_il
 from ..qbe.ops import O
 from ..runtime import _RUNTIME
+from ..runtime import is_runtime_idle
 from ..testing import native_backend
 from ..testing import wait_jit_idle
 
@@ -164,4 +166,43 @@ def test_idle_multiworker_does_not_retain_dynamic_code() -> None:
                 gc.collect()
             assert ref() is None, f'dynamic code {idx} retained by parked worker'
     finally:
+        shutdown()
+
+
+def test_is_runtime_idle_waits_for_engine_on_idle() -> None:
+    """`is_runtime_idle()` must stay False until `engine.on_idle()` finishes draining post-compile work."""
+
+    entered_idle = threading.Event()
+    release_idle = threading.Event()
+    idle_calls = 0
+
+    class _IdleGateEngine:
+        name = '_test_idle_gate_engine'
+
+        def compile_one(self, runtime, code, dicts) -> None:
+            runtime.engine_compiled_nothing()
+
+        def on_idle(self) -> None:
+            nonlocal idle_calls
+            idle_calls += 1
+            entered_idle.set()
+            release_idle.wait(timeout=10.0)
+
+    register_engine('_test_idle_gate_engine', _IdleGateEngine())
+    install(engine='_test_idle_gate_engine', threshold=1, compile_workers=0, direct_entries=False)
+    try:
+        ns: dict = {}
+        exec(compile('def ping(x):\n    return x + 1\n', '<idle_gate>', 'exec'), ns)  # noqa: S102
+        ping = ns['ping']
+        assert ping(1) == 2
+        assert ping(2) == 3
+
+        assert entered_idle.wait(timeout=5.0), 'engine.on_idle() was not invoked after compile drained'
+        assert not is_runtime_idle(), 'is_runtime_idle() returned True while engine.on_idle() was still running'
+        release_idle.set()
+        wait_jit_idle(timeout=5.0)
+        assert is_runtime_idle()
+        assert idle_calls >= 1
+    finally:
+        release_idle.set()
         shutdown()

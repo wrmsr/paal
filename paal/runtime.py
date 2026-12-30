@@ -488,6 +488,8 @@ class JitRuntime:
 
         self._busy = 0  # compile threads with a compile in flight (docs/54: there may be several)
         self._user_busy = 0  # compile threads currently serving a user (non-self_accel) compile request
+        self._idle_flush_pending = False  # engine.on_idle() due once compiles drain (served by worker 0)
+        self._idle_flush_busy = 0  # engine.on_idle() currently executing
         self._swaps = 0  # stop-the-worlds made to give functions the vectorcall entry (paal.hookless)
         self._swapped = 0  # ... and the functions given it
         self._compiles = 0  # every compile attempted, for observing that a workload has settled (bench)
@@ -589,8 +591,10 @@ class JitRuntime:
                 _rt.get_compile_queue_length(user_only=True) == 0 and
                 not (self.hookless_session.is_active() and _rt.pending_swaps(user_only=True))
             )
+        has_workers = bool(self._threads)
         return (
             self._busy == 0 and
+            (not has_workers or (not self._idle_flush_pending and self._idle_flush_busy == 0)) and
             _rt.get_compile_queue_length() == 0 and
             not (self.hookless_session.is_active() and _rt.pending_swaps())
         )
@@ -761,11 +765,26 @@ class JitRuntime:
                                     swapped_at = now
                             except MemoryError:
                                 pass
-                    if first and idle == 1 and self._busy == 0:
+                    if first and self._idle_flush_pending and self._busy == 0:
                         try:
-                            self.notify_engine_idle()
+                            qlen = _rt.get_compile_queue_length()
                         except MemoryError:
-                            pass
+                            qlen = 1
+                        if qlen == 0:
+                            run_idle_flush = False
+                            with self._lock:
+                                if self._idle_flush_pending and self._busy == 0:
+                                    self._idle_flush_pending = False
+                                    self._idle_flush_busy += 1
+                                    run_idle_flush = True
+                            if run_idle_flush:
+                                try:
+                                    self.notify_engine_idle()
+                                except MemoryError:
+                                    pass
+                                finally:
+                                    with self._lock:
+                                        self._idle_flush_busy -= 1
                     if first and self._reclaim_code and idle == 2 and self._compiles != last_reclaim_compiles:
                         try:
                             reclaimed_at = time.monotonic()
@@ -786,9 +805,12 @@ class JitRuntime:
                             pass
 
                     has_pending_swaps = first and self.hookless_session.is_active() and _rt.pending_swaps() > 0
+                    has_pending_flush = first and self._idle_flush_pending
                     try:
                         stop.wait(
-                            _IDLE_POLL_S if (idle < _IDLE_SETTLED_AFTER or has_pending_swaps) else _IDLE_SETTLED_POLL_S,
+                            _IDLE_POLL_S
+                            if (idle < _IDLE_SETTLED_AFTER or has_pending_swaps or has_pending_flush) else
+                            _IDLE_SETTLED_POLL_S,
                         )
                     except MemoryError:
                         pass
@@ -805,6 +827,8 @@ class JitRuntime:
                     if not is_self:
                         self._user_busy += 1
                     self._compiles += 1
+                    if getattr(self._engine, 'on_idle', None) is not None:
+                        self._idle_flush_pending = True
 
                 req_taken = taken
                 cancelled = False
@@ -908,6 +932,7 @@ class JitRuntime:
         with self._lock:
             self._engine = engine
             self._engine_name = engine.name if engine is not None else engine_name
+            self._idle_flush_pending = False
 
     def add_trace_listener(self, listener: TraceListener) -> None:
         with self._lock:
@@ -1274,6 +1299,8 @@ class JitRuntime:
         with self._lock:
             clean_runner = self._clean_runner
             self._clean_runner = None
+            self._idle_flush_pending = False
+            self._idle_flush_busy = 0
         if clean_runner is not None:
             clean_runner.stop(timeout=_SHUTDOWN_JOIN_TIMEOUT_S, raise_on_timeout=True)
 
@@ -1301,6 +1328,8 @@ class JitRuntime:
         self._clean_runner = None
         self._busy = 0
         self._user_busy = 0
+        self._idle_flush_pending = False
+        self._idle_flush_busy = 0
         if had and _rt.is_installed() and not self.sync:
             self._spawn_workers_locked(reuse_stages=False)
 
@@ -1362,6 +1391,8 @@ class JitRuntime:
             with self._lock:
                 clean_runner = self._clean_runner
                 self._clean_runner = None
+                self._idle_flush_pending = False
+                self._idle_flush_busy = 0
                 self._self_accel_mode = 'off'
                 reclaim_on_shutdown = self._reclaim_code
                 self._reclaim_code = False
@@ -1442,6 +1473,9 @@ _RUNTIME_CONTROL_FUNCS: tuple[ta.Any, ...] = (
     JitRuntime.reset_after_fork_child,
     JitRuntime.shutdown,
     JitRuntime.is_idle,
+    JitRuntime.compiles,
+    JitRuntime.optimized_compiles,
+    JitRuntime.is_stopping,
     JitRuntime.flush_swaps,
     JitRuntime.get_compile_failure,
     JitRuntime.get_compiled_metadata,
@@ -1470,4 +1504,7 @@ def disable_runtime_control_code() -> None:
     """
 
     for fn in _RUNTIME_CONTROL_FUNCS:
-        _rt.disable_code(fn.__code__)
+        if isinstance(fn, property):
+            fn = fn.fget
+        if fn is not None:
+            _rt.disable_code(fn.__code__)

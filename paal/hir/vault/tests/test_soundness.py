@@ -344,45 +344,63 @@ try:
         # Warm up and drain any lazy background compiles (including >PAAL_DEOPT_STORM=64 storm recompiles on
         # intentional-deopt fixtures) before measuring steady-state refcount and block delta!
         for _ in range(10):
+            paal._rt.set_thread_disabled(True)
             c_prev = paal.runtime._RUNTIME.compiles
+            d_prev = [paal._rt.get_code_state(fn.__code__)["deopts"] for fn in _fixtures.ALL_WORKLOAD_FUNCS]
+            paal._rt.set_thread_disabled(False)
             for _ in range(70):
                 _fixtures.run_all_workloads()
             dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
             while not paal.runtime.is_runtime_idle() and time.perf_counter() < dl:
                 time.sleep(0.01)
-            if (
+            paal._rt.set_thread_disabled(True)
+            d_after = [paal._rt.get_code_state(fn.__code__)["deopts"] for fn in _fixtures.ALL_WORKLOAD_FUNCS]
+            settled = (
                 paal.runtime._RUNTIME.compiles == c_prev
+                and d_after == d_prev
                 and all(
                     (md := paal.get_compiled_metadata(fn.__code__)) is not None
                     and md.get("tier") == "optimizing"
                     and not md.get("held_back")
                     for fn in _fixtures.ALL_WORKLOAD_FUNCS
                 )
-            ):
+            )
+            paal._rt.set_thread_disabled(False)
+            if settled:
                 dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
                 while not paal.runtime.is_runtime_idle() and time.perf_counter() < dl:
                     time.sleep(0.01)
                 break
+        # Keep JIT disabled across test-harness GC so finalizers on Vault internals (`PackReader.__del__`) cannot
+        # enqueue unrelated background compiles right on the boundary of the leak-measurement window.
+        paal._rt.set_thread_disabled(True)
         gc.collect()
         rc_point_before = sys.getrefcount(_fixtures.Point)
         rc_str_before = sys.getrefcount("  HelloWorld123  ")
         blocks_before = sys.getallocatedblocks()
+        compiles_before = paal.runtime._RUNTIME.compiles
+        paal._rt.set_thread_disabled(False)
 
         for _ in range(500):
             _fixtures.run_all_workloads()
         dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
         while not paal.runtime.is_runtime_idle() and time.perf_counter() < dl:
             time.sleep(0.01)
+        paal._rt.set_thread_disabled(True)
         gc.collect()
         rc_point_after = sys.getrefcount(_fixtures.Point)
         rc_str_after = sys.getrefcount("  HelloWorld123  ")
         blocks_after = sys.getallocatedblocks()
+        compiles_after = paal.runtime._RUNTIME.compiles
+        paal._rt.set_thread_disabled(False)
 
         assert abs(rc_point_after - rc_point_before) <= 2, f"Point ref drift: {rc_point_before} -> {rc_point_after}"
         assert abs(rc_str_after - rc_str_before) <= 2, f"str refcount drift: {rc_str_before} -> {rc_str_after}"
         # Allow small allocator churn, forbid linear leak across 500 full workload runs (>5000 blocks would be a leak).
-        assert blocks_after - blocks_before < 2000, f"block leak: {blocks_before} -> {blocks_after}"
-        print(f"LEAK_OK blocks_delta={blocks_after - blocks_before}")
+        assert blocks_after - blocks_before < 2000, (
+            f"block leak: {blocks_before} -> {blocks_after} (compiles {compiles_before} -> {compiles_after})"
+        )
+        print(f"LEAK_OK blocks_delta={blocks_after - blocks_before} compiles={compiles_before}->{compiles_after}")
 finally:
     paal.uninstall()
 """)
