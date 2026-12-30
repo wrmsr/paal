@@ -940,7 +940,7 @@ py_set_unboxed_entry(PyObject *module, PyObject *args)
         }
     }
     if (old_ub != NULL) {
-        RetiredCompile retired;
+        RetiredCompile retired = {0};
         retired.unboxed_target = old_ub;
         retired.has_frameless = true;
         retired.has_unboxed = true;
@@ -1068,7 +1068,7 @@ py_disable_code(PyObject *module, PyObject *arg)
     }
     PyCodeObject *code = (PyCodeObject *)arg;
 
-    RetiredCompile retired;
+    RetiredCompile retired = {0};
     bool has_retired = false;
     {
         RUNTIME_LOCK_GUARD();
@@ -1630,7 +1630,7 @@ py_mark_failed(PyObject *module, PyObject *args)
 
     PyCodeObject *code = (PyCodeObject *)code_obj;
 
-    RetiredCompile retired;
+    RetiredCompile retired = {0};
     bool has_retired = false;
     {
         RUNTIME_LOCK_GUARD();
@@ -1750,7 +1750,7 @@ py_attach_code(PyObject *module, PyObject *args)
     PyCodeObject *code = (PyCodeObject *)code_obj;
     void *entry = (char *)(mem->addr) + (size_t)entry_offset;
 
-    RetiredCompile retired;
+    RetiredCompile retired = {0};
     bool has_retired = false;
     PYREF stashed_hookless_wref = NULL;
     CodeState *attached_code_state = NULL;

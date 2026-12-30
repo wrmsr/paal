@@ -1338,6 +1338,440 @@ class SynthStrictRelaxedRacesProfile(SourceProfile):
         return '\n'.join(lines) + '\n'
 
 
+##
+# Compositional Profile 9: Dense jump tables, match/case & ARM64 adr cross-arch lowering
+
+
+class SynthJumpTablesAndSwitchesProfile(SourceProfile):
+    """
+    Synthesizes dense 16-24 arm integer and IntEnum dispatch tables using both `match`/`case` and chained
+    `if`/`elif`, with loop-carried accumulators, nested loops, out-of-range defaults, and cold exception/deopt
+    arms to stress QBE jump-table emission and ARM64 `adr` cross-arch lowering.
+    """
+
+    @property
+    def name(self) -> str:
+        return 'synth_jump_tables_and_switches'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        n_arms = rng.randint(16, 22)
+        base_k = rng.randint(0, 7)
+        bias = rng.randint(1, 13)
+        weights = [rng.randint(1, 19) for _ in range(n_arms)]
+        offsets = [rng.randint(-9, 17) for _ in range(n_arms)]
+
+        lines = [
+            f'# seed={seed} n_arms={n_arms} base_k={base_k} bias={bias}',
+            'import enum',
+            '',
+            'class OpCode(enum.IntEnum):',
+        ]
+        for i in range(n_arms):
+            lines.append(f'    OP_{i} = {base_k + i}')
+        lines.extend([
+            '',
+            'def dense_elif_dispatch(ops, seed_acc, raise_bad):',
+            '    acc = seed_acc',
+            '    alt = 1',
+            '    for op in ops:',
+        ])
+        for i in range(n_arms):
+            kw = 'if' if i == 0 else 'elif'
+            w = weights[i]
+            off = offsets[i]
+            lines.append(f'        {kw} op == {base_k + i}:')
+            if i % 5 == 0:
+                lines.append(f'            acc = acc + {w} + (alt & 7)')
+                lines.append(f'            alt = (alt + {i + 3}) & 255')
+            elif i % 5 == 1:
+                lines.append(f'            acc = (acc ^ {w + bias}) + {off}')
+            elif i % 5 == 2:
+                lines.append(f'            acc = acc + ({w} * (i_inner := (alt & 3) + 1)) + {off}')
+            elif i % 5 == 3:
+                lines.append(f'            acc = acc - {w} + {off * 2}')
+                lines.append('            alt = (alt * 3 + 1) & 255')
+            else:
+                lines.append(f'            acc = acc + ({w} << 1) + {off}')
+        lines.extend([
+            '        else:',
+            '            if raise_bad:',
+            '                raise ValueError(f"bad_op:{op}")',
+            f'            acc = acc + {bias} + (op if isinstance(op, int) else 0)',
+            '    return (acc, alt)',
+            '',
+            'def match_case_dispatch(ops, init_v):',
+            '    tot = init_v',
+            '    for idx, op in enumerate(ops):',
+            '        match op:',
+        ])
+        for i in range(n_arms):
+            w = weights[n_arms - 1 - i]
+            lines.append(f'            case {base_k + i}:')
+            lines.append(f'                tot = tot + {w} + idx')
+        lines.extend([
+            '            case _:',
+            f'                tot = tot - {bias} - idx',
+            '    return tot',
+            '',
+            'def target_jump_tables(step, adversarial):',
+            f'    seq = tuple({base_k} + ((i * 5 + step) % {n_arms}) for i in range({n_arms + 6}))',
+            '    if adversarial:',
+            f'        seq = seq + ({base_k - 1}, {base_k + n_arms + 3}, OpCode.OP_0, OpCode.OP_{n_arms - 1})',
+            '    r1 = dense_elif_dispatch(seq, step * 3, False)',
+            '    r2 = match_case_dispatch(seq, step * 7)',
+            '    if adversarial:',
+            '        try:',
+            f'            dense_elif_dispatch(({base_k}, {base_k + n_arms + 5}), step, True)',
+            '            r3 = ("no_exc", 0)',
+            '        except ValueError as e:',
+            '            r3 = ("exc", str(e))',
+            '    else:',
+            '        r3 = ("ok", r1[0] + r2)',
+            '    return (r1, r2, r3)',
+            '',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 3',
+            'MUTATE_PHASES = 0',
+            'TARGETS = ("dense_elif_dispatch", "match_case_dispatch", "target_jump_tables")',
+            'REFCOUNT_WATCH = ("OpCode", "dense_elif_dispatch", "match_case_dispatch")',
+            '',
+            'def run_typical(step):',
+            '    return target_jump_tables(step, False)',
+            '',
+            'def run_adversarial(step):',
+            '    return target_jump_tables(step + 4, True)',
+            '',
+            'def refcount_probe(sentinels):',
+            f'    seq = ({base_k}, {base_k + 1}, {base_k + n_arms - 1})',
+            '    r = dense_elif_dispatch(seq, 1, False)',
+            '    return (r[0], sentinels[0] is sentinels[0], len(sentinels))',
+        ])
+        return '\n'.join(lines) + '\n'
+
+
+##
+# Compositional Profile 10: Protocol-entry HIR_FINISH_POST_LEAF, frame introspection & __del__ ordering
+
+
+class SynthPostLeafProtocolsProfile(SourceProfile):
+    """
+    Synthesizes temporary protocol-entry receivers across frameless, spliced, and framed callers (`in`, `not in`,
+    `len`, `__setitem__`, `bool`) whose protocol return values inspect `sys._getframe`, check receiver weakref
+    liveness in `__bool__`/`__index__`/`__del__`, or raise mid-post-conversion (`HIR_FINISH_POST_LEAF`).
+    """
+
+    @property
+    def name(self) -> str:
+        return 'synth_post_leaf_protocols'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        good_len = rng.randint(3, 19)
+        bias = rng.randint(1, 9)
+
+        lines = [
+            f'# seed={seed} good_len={good_len} bias={bias}',
+            'import sys',
+            'import weakref',
+            '',
+            'class PostResult:',
+            '    def __init__(self, owner, mode, log):',
+            '        self.ref = weakref.ref(owner)',
+            '        self.mode = mode',
+            '        self.log = log',
+            '    def __bool__(self):',
+            '        alive = self.ref() is not None',
+            '        if self.mode == "frame":',
+            '            _ = sys._getframe(0).f_code.co_name',
+            '        self.log.append(("bool", alive))',
+            '        if self.mode == "boom_bool":',
+            '            raise RuntimeError("post_bool_boom")',
+            '        return alive',
+            '    def __index__(self):',
+            '        alive = self.ref() is not None',
+            '        if self.mode == "frame":',
+            '            _ = sys._getframe(0).f_code.co_name',
+            '        self.log.append(("index", alive))',
+            '        if self.mode == "boom_index":',
+            '            raise TypeError("post_index_boom")',
+            '        if self.mode == "neg_len":',
+            '            return -1',
+            f'        return {good_len} if alive else 0',
+            '    def __del__(self):',
+            '        if hasattr(self, "mode") and self.mode == "drop":',
+            '            self.log.append(("del", self.ref() is not None))',
+            '',
+            'class PostBox:',
+            '    def __init__(self, mode, log):',
+            '        self.mode = mode',
+            '        self.log = log',
+            '    def __contains__(self, item):',
+            '        if self.mode == "frame":',
+            '            _ = sys._getframe(1).f_code.co_name',
+            '        if self.mode == "boom_in":',
+            '            raise KeyError("contains_boom")',
+            '        return PostResult(self, self.mode, self.log)',
+            '    def __len__(self):',
+            '        if self.mode == "frame":',
+            '            _ = sys._getframe(1).f_code.co_name',
+            '        return PostResult(self, self.mode, self.log)',
+            '    def __setitem__(self, k, v):',
+            '        if self.mode == "frame":',
+            '            _ = sys._getframe(1).f_code.co_name',
+            '        return PostResult(self, "drop", self.log)',
+            '',
+            'def _make_box(mode, log):',
+            '    return PostBox(mode, log)',
+            '',
+            'def splice_in_tmp(mode, log):',
+            '    a = ("k" in _make_box(mode, log))',
+            '    b = ("k" not in _make_box(mode, log))',
+            '    return (a, b)',
+            '',
+            'def splice_len_tmp(mode, log):',
+            '    return len(_make_box(mode, log))',
+            '',
+            'def splice_setitem_tmp(mode, log, v):',
+            '    _make_box(mode, log)["k"] = v',
+            f'    return v + {bias}',
+            '',
+            'def target_post_leaf(step, mode):',
+            '    log = []',
+            '    out = []',
+            '    for tag, fn in (',
+            '        ("in", lambda: splice_in_tmp(mode, log)),',
+            '        ("len", lambda: splice_len_tmp(mode, log)),',
+            '        ("set", lambda: splice_setitem_tmp(mode, log, step)),',
+            '    ):',
+            '        try:',
+            '            out.append((tag, "ok", fn()))',
+            '        except Exception as e:',
+            '            out.append((tag, "exc", type(e).__name__))',
+            '    return (tuple(out), tuple(log))',
+            '',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 5',
+            'MUTATE_PHASES = 0',
+            (
+                'TARGETS = ("_make_box", "splice_in_tmp", "splice_len_tmp", '
+                '"splice_setitem_tmp", "target_post_leaf")'
+            ),
+            'REFCOUNT_WATCH = ("PostResult", "PostBox", "splice_in_tmp")',
+            '',
+            'def run_typical(step):',
+            '    return target_post_leaf(step, "ok" if (step & 1) == 0 else "frame")',
+            '',
+            'def run_adversarial(step):',
+            '    modes = ("frame", "boom_bool", "boom_index", "neg_len", "boom_in")',
+            '    return target_post_leaf(step + 3, modes[step % len(modes)])',
+            '',
+            'def refcount_probe(sentinels):',
+            '    log = []',
+            '    a = splice_in_tmp("ok", log)',
+            '    b = splice_len_tmp("ok", log)',
+            '    c = splice_setitem_tmp("ok", log, 1)',
+            '    return (a, b, c, sentinels[0] is sentinels[0])',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
+##
+# Compositional Profile 11: C11 paal.gc + unboxed/packed structs + cycles + resurrection
+
+
+class SynthGcUnboxedResurrectionProfile(SourceProfile):
+    """
+    Synthesizes programs combining `paal.utils.dataclasses` (`unboxed=True`, `packed=True`), cyclic object graphs,
+    weakrefs, `__del__` finalizer resurrection, dynamic class/watcher churn, and `paal.gc.collect()` (when
+    available) to torture the C11 `gc.c`, `structs.c`, `htab.h`, and `watches.c` subsystems.
+    """
+
+    @property
+    def name(self) -> str:
+        return 'synth_gc_unboxed_resurrection'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        n_nodes = rng.randint(6, 14)
+        bias = rng.randint(1, 11)
+
+        lines = [
+            f'# seed={seed} n_nodes={n_nodes} bias={bias}',
+            'import gc',
+            'import weakref',
+            'from paal.utils import dataclasses as pdc',
+            '',
+            'try:',
+            '    import paal.gc as _pgc',
+            'except Exception:',
+            '    _pgc = None',
+            '',
+            '@pdc.dataclass(slots=True)',
+            '@pdc.class_options(unboxed=True)',
+            'class GcStructNode:',
+            '    tag: int = pdc.field(default=0) | pdc.field_options(unboxed="i32")',
+            '    val: int = pdc.field(default=0) | pdc.field_options(unboxed="i32")',
+            '    nxt: object = None',
+            '',
+            '@pdc.dataclass(slots=True)',
+            '@pdc.class_options(unboxed=True, packed=True)',
+            'class GcPackedItem:',
+            '    k: int = pdc.field(default=0) | pdc.field_options(unboxed="i32")',
+            '    v: int = pdc.field(default=0) | pdc.field_options(unboxed="i32")',
+            '    ref: object = None',
+            '',
+            'class ResurrectingNode:',
+            '    def __init__(self, ident, vault, allow_resurrect):',
+            '        self.ident = ident',
+            '        self.vault = vault',
+            '        self.allow_resurrect = allow_resurrect',
+            '        self.peer = None',
+            '    def __del__(self):',
+            '        if self.allow_resurrect:',
+            '            self.allow_resurrect = False',
+            '            self.vault.append(self)',
+            '',
+            'def _run_gc(use_paal_gc):',
+            '    if use_paal_gc and _pgc is not None:',
+            '        _pgc.collect()',
+            '    else:',
+            '        gc.collect()',
+            '',
+            'def build_and_collect_cycles(step, use_paal_gc):',
+            '    # 1. Cyclic unboxed structs + packed container.',
+            '    nodes = [GcStructNode(i, i * 2 + step, None) for i in range(6)]',
+            '    for i in range(len(nodes)):',
+            '        nodes[i].nxt = nodes[(i + 1) % len(nodes)]',
+            '    pk = pdc.Packed(GcPackedItem)',
+            f'    for i in range({n_nodes}):',
+            '        pk.append(GcPackedItem(i + step, i * 3 + 1, nodes[i % len(nodes)]))',
+            '    s_sum = sum(pk[i].k + pk[i].v + pk[i].ref.val for i in range(len(pk)))',
+            '    del pk, nodes',
+            '',
+            '    # 2. Pure Python cycle with weakrefs + one resurrecting finalizer.',
+            '    saved = []',
+            '    wrs = []',
+            '    a = ResurrectingNode(step + 1, saved, True)',
+            '    b = ResurrectingNode(step + 2, saved, False)',
+            '    a.peer = b',
+            '    b.peer = a',
+            '    wrs.append(weakref.ref(a))',
+            '    wrs.append(weakref.ref(b))',
+            '    del a, b',
+            '    _run_gc(use_paal_gc)',
+            '    resurrected_ids = tuple(sorted(o.ident for o in saved))',
+            '    saved.clear()',
+            '    _run_gc(use_paal_gc)',
+            '    alive_after = sum(1 for w in wrs if w() is not None)',
+            f'    return (s_sum + {bias}, resurrected_ids, alive_after)',
+            '',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 2',
+            'MUTATE_PHASES = 0',
+            'TARGETS = ("_run_gc", "build_and_collect_cycles")',
+            'REFCOUNT_WATCH = ("GcStructNode", "GcPackedItem", "ResurrectingNode")',
+            '',
+            'def run_typical(step):',
+            '    return build_and_collect_cycles(step, (step & 1) == 0)',
+            '',
+            'def run_adversarial(step):',
+            '    return build_and_collect_cycles(step + 10, True)',
+            '',
+            'def refcount_probe(sentinels):',
+            '    n = GcStructNode(1, 2, sentinels[0])',
+            '    pk = pdc.Packed(GcPackedItem)',
+            '    pk.append(GcPackedItem(3, 4, sentinels[1]))',
+            '    ok = (n.nxt is sentinels[0]) and (pk[0].ref is sentinels[1])',
+            '    del n, pk',
+            '    return (ok, len(sentinels))',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
+##
+# Compositional Profile 12: Portable immortality & Vault -B relocatable constant folding
+
+
+class SynthPortableImmortalsProfile(SourceProfile):
+    """
+    Synthesizes programs exercising `is_portably_immortal` and `graph.relocating` with non-small ints,
+    runtime-constructed tuples, strings, frozensets, frozendicts, enums, ranges, phis, and closures that must
+    never bake non-portable process-local immortal addresses into relocatable Vault artifacts.
+    """
+
+    @property
+    def name(self) -> str:
+        return 'synth_portable_immortals'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        big1 = rng.randint(10_000_000, 99_999_999)
+        big2 = (1 << rng.randint(66, 78)) + rng.randint(1, 999)
+        tag = f'pi_{seed}_{rng.randint(100, 999)}'
+
+        lines = [
+            f'# seed={seed} big1={big1} tag={tag}',
+            'import enum',
+            '',
+            'class Color(enum.Enum):',
+            f'    RED = ({big1}, "{tag}_r")',
+            f'    GREEN = ({big1 + 1}, "{tag}_g")',
+            f'    BLUE = ({big1 + 2}, "{tag}_b")',
+            '',
+            f'NON_SMALL_INT = {big1}',
+            f'BIG_INT = {big2}',
+            f'RUNTIME_TUPLE = tuple(range({big1}, {big1 + 5}))',
+            f'RUNTIME_FSET = frozenset(("{tag}_a", "{tag}_b", {big1}))',
+            f'RUNTIME_FDICT = frozendict({{"k1": {big1}, "k2": {big2}, "k3": "{tag}"}})',
+            'RUNTIME_STR = "".join(["x", "y", str(NON_SMALL_INT)])',
+            '',
+            'def fold_constants(step, flag):',
+            '    x = NON_SMALL_INT if flag else BIG_INT',
+            '    t = RUNTIME_TUPLE if (step & 1) == 0 else (NON_SMALL_INT, BIG_INT)',
+            '    acc = x + t[0] + len(RUNTIME_STR)',
+            '    if (f"{tag}_a" in RUNTIME_FSET) and (NON_SMALL_INT in RUNTIME_FSET):',
+            '        acc = acc + RUNTIME_FDICT["k1"]',
+            '    if flag:',
+            '        c = Color.RED',
+            '    else:',
+            '        c = Color.BLUE',
+            '    return (acc, c.value, RUNTIME_FDICT["k3"], len(t))',
+            '',
+            'def closure_over_non_portable(step, default_t=RUNTIME_TUPLE, default_n=NON_SMALL_INT):',
+            '    local_s = f"{RUNTIME_STR}:{step}"',
+            '    def inner(v):',
+            '        return v + default_n + default_t[v % len(default_t)] + len(local_s)',
+            '    tot = 0',
+            '    for i in range(6):',
+            '        tot = tot + inner(i + step)',
+            '    return tot',
+            '',
+            'def target_portable_immortals(step, flag):',
+            '    r1 = fold_constants(step, flag)',
+            '    r2 = closure_over_non_portable(step)',
+            '    return (r1, r2)',
+            '',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 3',
+            'MUTATE_PHASES = 1',
+            'TARGETS = ("fold_constants", "closure_over_non_portable", "target_portable_immortals")',
+            'REFCOUNT_WATCH = ("RUNTIME_TUPLE", "RUNTIME_FSET", "RUNTIME_FDICT", "fold_constants")',
+            '',
+            'def run_typical(step):',
+            '    return target_portable_immortals(step, (step & 1) == 0)',
+            '',
+            'def run_adversarial(step):',
+            '    return target_portable_immortals(step + 7, (step & 1) == 1)',
+            '',
+            'def mutate_state(phase):',
+            '    global NON_SMALL_INT',
+            f'    NON_SMALL_INT = {big1} + 100 + phase',
+            '',
+            'def refcount_probe(sentinels):',
+            '    r = fold_constants(1, True)',
+            '    c = closure_over_non_portable(2)',
+            '    return (r[3], c, sentinels[0] is sentinels[0])',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
 SYNTH_SOURCE_PROFILES: tuple[tuple[SourceProfile, float], ...] = (
     (SynthAliasLoopsProfile(), 1.8),
     (SynthVarargsGuardsProfile(), 1.8),
@@ -1347,4 +1781,8 @@ SYNTH_SOURCE_PROFILES: tuple[tuple[SourceProfile, float], ...] = (
     (SynthVirtualFuncGenexprProfile(), 1.9),
     (SynthSuperGetattr3XcloseProfile(), 1.9),
     (SynthStrictRelaxedRacesProfile(), 1.8),
+    (SynthJumpTablesAndSwitchesProfile(), 1.9),
+    (SynthPostLeafProtocolsProfile(), 1.9),
+    (SynthGcUnboxedResurrectionProfile(), 1.8),
+    (SynthPortableImmortalsProfile(), 1.9),
 )

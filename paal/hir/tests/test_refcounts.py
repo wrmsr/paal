@@ -368,6 +368,7 @@ def _count_leaked(
         types_: tuple[type, ...],
         body: ta.Callable[[], None],
 ) -> tuple[int, list[str]]:
+    from ... import _rt  # noqa: PLC0415
     from ... import disable_code  # noqa: PLC0415
     from ...engines import get_engine  # noqa: PLC0415
     from ...testing import wait_jit_idle  # noqa: PLC0415
@@ -375,26 +376,39 @@ def _count_leaked(
     # Disable compilation of the test-harness wrapper `body` itself so it cannot promote to Tier 2 mid-measurement
     # (whose compiler metadata/keepalives otherwise show up as tuple/list/dict objects in `gc.get_objects()`).
     disable_code(body)
+    disable_code(_count_leaked)
     by_tier = getattr(get_engine('hir'), 'by_tier', None)
 
     def _compiles() -> int:
         return sum(by_tier.values()) if isinstance(by_tier, dict) else 0
 
-    # Warm inner helpers/genexprs until two consecutive passes trigger zero compiles.
+    disable_code(_compiles)
+
+    # Warm inner helpers/genexprs until three consecutive passes trigger zero compiles.
     calm = 0
-    for _ in range(25):
+    for _ in range(30):
         before = _compiles()
         body()
-        assert wait_jit_idle()
+        _rt.set_thread_disabled(True)
+        try:
+            idle_ok = wait_jit_idle()
+        finally:
+            _rt.set_thread_disabled(False)
+        assert idle_ok
         calm = calm + 1 if _compiles() == before else 0
-        if calm >= 2:
+        if calm >= 3:
             break
+    _rt.set_thread_disabled(True)
     gc.collect()
     gc.disable()
     try:
         before = _compiles()
         ids0 = {id(o) for o in gc.get_objects()}
-        body()
+        _rt.set_thread_disabled(False)
+        try:
+            body()
+        finally:
+            _rt.set_thread_disabled(True)
         assert wait_jit_idle()
         assert _compiles() == before, 'unexpected background compile during leak measurement'
         leaked = [
@@ -403,6 +417,7 @@ def _count_leaked(
             if id(o) not in ids0 and type(o) in types_
         ]
     finally:
+        _rt.set_thread_disabled(False)
         gc.enable()
     return len(leaked), leaked[:10]
 

@@ -208,10 +208,13 @@ def _emit_mat_alloc(
         mat_state: FrameState,
 ) -> Value:
     g = cm._g  # noqa: SLF001
+    # Match `instr` to `mat_state`'s own frame (outer or active spliced callee) rather than the original allocation
+    # site, which may live inside a different `try`/`except` block or a spliced callee with disjoint handler offsets.
+    mat_instr = mat_state.callee.instr if mat_state.callee is not None else mat_state.instr
     ai = ta.cast(Op, g.add(AllocInstance(
         cls=desc.cls,
         version=desc.version,
-        instr=desc.instr,
+        instr=mat_instr,
         state=mat_state,
         type=desc.cls,
     )))
@@ -238,7 +241,7 @@ def _emit_mat_alloc(
                 fresh=True,
                 owned=is_fresh_box,
                 keeps=False,
-                instr=desc.instr,
+                instr=mat_instr,
                 state=mat_state,
             ))))
 
@@ -268,13 +271,13 @@ def _emit_mat_record(
         mat_state: FrameState,
 ) -> Value:
     g = cm._g  # noqa: SLF001
+    mat_instr = mat_state.callee.instr if mat_state.callee is not None else mat_state.instr
     if desc.cls.__dictoffset__ == 0:
         # Slotted dataclass: direct `AllocInstance` + `StoreField(fresh=True)` (frameless-safe & zero guards)
-        instr = desc.alloc_op.state.instr if desc.alloc_op.state is not None else mat_state.instr
         ai = ta.cast(Op, g.add(AllocInstance(
             cls=desc.cls,
             version=desc.version,
-            instr=instr,
+            instr=mat_instr,
             state=mat_state,
             type=desc.cls,
         )))
@@ -293,7 +296,7 @@ def _emit_mat_record(
                 fresh=True,
                 owned=is_fresh_box,
                 keeps=False,
-                instr=instr,
+                instr=mat_instr,
                 state=mat_state,
             ))))
         return ai
@@ -310,7 +313,6 @@ def _emit_mat_record(
             temp_boxes.append(fv)
 
     cell_cr = desc.alloc_op.cell if isinstance(desc.alloc_op, CallRecord) else 0
-    instr_cr = desc.alloc_op.instr  # type: ignore[attr-defined]
     c_cls_cr = ta.cast(Op, g.add(Const(obj=desc.cls, type=type)))
     c_null_cr = ta.cast(Op, g.add(Null()))
     out_ops.append(c_cls_cr)
@@ -319,7 +321,7 @@ def _emit_mat_record(
         args=[c_cls_cr, c_null_cr, *fargs],
         ctor=desc.ctor,
         cell=cell_cr,
-        instr=instr_cr,
+        instr=mat_instr,
         pure=True,
         unchecked=True,
         state=mat_state,

@@ -986,7 +986,12 @@ class BuiltinRules:
         elif isinstance(container.value, VirtualEmptyDict):
             container = st.stack[-2] = frames.as_object(container)
 
-        seen = self._scopes.profile.operand_types(instr.offset) or (None, None)
+        raw_seen = self._scopes.profile.operand_types(instr.offset)
+        seen: tuple[type | None, type | None] = (
+            (raw_seen[0], raw_seen[1]) if raw_seen and len(raw_seen) >= 2 else
+            (raw_seen[0], None) if raw_seen else
+            (None, None)
+        )
         kind = frames.taken_for(container, seen[0])
         if kind in (dict, frozendict) or (kind is not None and is_plain_dict_subclass(kind, '__getitem__')):
             return self._subscript_dict(instr, container, index, kind, seen)
@@ -1313,10 +1318,17 @@ class BuiltinRules:
         if isinstance(haystack.value, (VirtualTuple, VirtualEmptyDict, VirtualFunc)):
             haystack = st.stack[-1] = frames.as_object(haystack)
 
-        seen = scopes.profile.operand_types(instr.offset) or (None, None)
+        raw_seen = scopes.profile.operand_types(instr.offset)
+        if raw_seen is None:
+            s0, s1 = None, None
+        elif len(raw_seen) >= 2:
+            s0, s1 = raw_seen[0], raw_seen[1]
+        else:
+            # Receivers-only reprofiling on CONTAINS_OP watches operand 1 (haystack), not operand 0 (needle).
+            s0, s1 = None, raw_seen[0]
         known_n = frames.known_type(needle.value)
         known_h = frames.known_type(haystack.value)
-        nt, ht = frames.taken_for(needle, seen[0]), frames.taken_for(haystack, seen[1])
+        nt, ht = frames.taken_for(needle, s0), frames.taken_for(haystack, s1)
         state = frames.frame_state(instr)
 
         if self._contains_unboxed_int(instr, needle, haystack, nt, ht, known_h, state):

@@ -4,6 +4,7 @@ import collections.abc
 import concurrent.futures as cf
 import dataclasses as dc
 import functools
+import gc
 import math
 import re
 import sys
@@ -773,6 +774,132 @@ def test_call_map_ctor_and_isinstance_caches(monkeypatch) -> None:
         assert scalar_or_container(_LateSeq()) == 0
         collections.abc.Sequence.register(_LateSeq)
         assert scalar_or_container(_LateSeq()) == 3
+
+
+def test_call_map_ctor_gc_get_objects_no_null_or_resize_crash() -> None:
+    """`call_map_ctor` must not expose NULL-slot containers or unlocked lists to `gc.get_objects()`."""
+
+    stashed: list[list[ta.Any]] = []
+    seen_null: list[str] = []
+
+    def cb(x: int) -> int:
+        if x == 0:
+            objs = gc.get_objects()
+            stashed.append(objs)
+            for o in objs:
+                if (type(o) is list or type(o) is tuple) and len(o) == 99:
+                    if '<NULL>' in repr(o):
+                        seen_null.append(repr(o)[:64])
+                    else:
+                        # Reading element 0 used to SIGSEGV immediately when a half-built output container escaped.
+                        assert o[0] is not None
+        if x == -1:
+            raise ValueError('boom')
+        return x + 1
+
+    def map_list(xs: ta.Sequence[int]) -> list[int]:
+        return list(map(cb, xs))
+
+    def map_tuple(xs: ta.Sequence[int]) -> tuple[int, ...]:
+        return tuple(map(cb, xs))
+
+    with hir_session(direct_entries=True):
+        drive(cb, [(1,), (2,)])
+        drive(map_list, [([1, 2, 3],), ((1, 2, 3),)])
+        drive(map_tuple, [([1, 2, 3],), ((1, 2, 3),)])
+        assert 'CallMapCtor' in graph_of(map_list)
+        assert 'CallMapCtor' in graph_of(map_tuple)
+
+        # Tuple input > 32 (heap-buffer path): must never expose NULL-element list/tuple to `gc.get_objects()`.
+        assert map_list(tuple(range(99))) == [i + 1 for i in range(99)]
+        assert map_tuple(tuple(range(99))) == tuple(i + 1 for i in range(99))
+        # List input > 32 (dynamic growth path): must never hit CPython 3.15t's unlocked `ensure_shared_on_resize`.
+        assert map_list(list(range(99))) == [i + 1 for i in range(99)]
+        assert map_tuple(list(range(99))) == tuple(i + 1 for i in range(99))
+        # Small inputs <= 32 (stack-buffer path) + empty inputs.
+        assert map_list((0, 1, 2)) == [1, 2, 3]
+        assert map_tuple([0, 1, 2]) == (1, 2, 3)
+        assert map_list(()) == []
+        assert map_tuple([]) == ()
+        assert not seen_null
+
+        # Mid-loop exception cleanup on both stack-buffer (<= 32) and heap-spill (> 32) paths.
+        with pytest.raises(ValueError, match='boom'):
+            map_list([1, 2, -1, 4])
+        with pytest.raises(ValueError, match='boom'):
+            map_tuple((*range(1, 50), -1, 51))
+        with pytest.raises(ValueError, match='boom'):
+            map_list([*range(1, 50), -1, 51])
+        stashed.clear()
+
+
+def test_pea_materialize_from_spliced_try_except_callee() -> None:
+    """
+    Regression (docs/145 BUG-9): PEA materializing a dict-backed or slotted object allocated inside a spliced callee's
+    `try`/`except` block must attach the materialization site's own `DecodedInstr`, not the callee's (whose exception
+    handler offset does not exist in the caller's bytecode table).
+    """
+
+    class _DictBox:
+        def __init__(self, tag: int, log: list[int]) -> None:
+            super().__init__()
+            self.tag = tag
+            self.log = log
+
+        def __contains__(self, item: str) -> bool:
+            self.log.append(self.tag)
+            return item == 'k'
+
+        def __len__(self) -> int:
+            return self.tag + 1
+
+        def __setitem__(self, k: str, v: int) -> None:
+            self.log.append(self.tag + v)
+
+    class _SlotBox:
+        __slots__ = ('tag',)
+
+        def __init__(self, tag: int) -> None:
+            super().__init__()
+            self.tag = tag
+
+        def __contains__(self, item: str) -> bool:
+            return item == 'k' and self.tag > 0
+
+    def _make_dict(tag: int, log: list[int]) -> _DictBox:
+        try:
+            return _DictBox(tag, log)
+        except ArithmeticError:
+            return _DictBox(-1, log)
+
+    def _make_slot(tag: int) -> _SlotBox:
+        try:
+            return _SlotBox(tag)
+        except ArithmeticError:
+            return _SlotBox(-1)
+
+    def use_dict_protocols(tag: int) -> tuple[bool, bool, int, tuple[int, ...]]:
+        log: list[int] = []
+        a = 'k' in _make_dict(tag, log)
+        b = 'z' not in _make_dict(tag, log)
+        c = len(_make_dict(tag, log))
+        _make_dict(tag, log)['x'] = 5
+        return (a, b, c, tuple(log))
+
+    def use_slot_protocols(tag: int) -> tuple[bool, bool]:
+        return ('k' in _make_slot(tag), 'k' not in _make_slot(tag))
+
+    with hir_session(direct_entries=True):
+        drive(_make_dict, [(1, []), (2, [])])
+        drive(_make_slot, [(1,), (2,)])
+        drive(use_dict_protocols, [(1,), (2,), (3,)])
+        drive(use_slot_protocols, [(1,), (2,), (3,)])
+        assert wait_jit_idle(timeout=30.0)
+        assert api.get_compile_failure(use_dict_protocols) is None
+        assert api.get_compile_failure(use_slot_protocols) is None
+        assert use_dict_protocols(4) == (True, True, 5, (4, 4, 9))
+        assert use_slot_protocols(4) == (True, False)
+        assert use_slot_protocols(0) == (False, True)
 
 
 class _TestListSubclass(list):

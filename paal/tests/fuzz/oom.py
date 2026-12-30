@@ -63,6 +63,16 @@ BUILTIN_OOM_SCENARIOS: tuple[OomScenario, ...] = (
         description='OOM during paal.install() / shutdown() / interpreter teardown without explicit shutdown',
         default_max_k=6,
     ),
+    OomScenario(
+        name='reclaim_and_sweep_oom',
+        description='OOM during _rt.sweep_code_cache(force=True) and reclaim_code_memory(True) under tight budget',
+        default_max_k=12,
+    ),
+    OomScenario(
+        name='gc_collect_oom',
+        description='OOM during paal.gc.collect() over cyclic containers and user objects (C11 gc.c htab/vec paths)',
+        default_max_k=12,
+    ),
 )
 
 BUILTIN_OOM_SCENARIO_MAP: ta.Mapping[str, OomScenario] = frozendict({s.name: s for s in BUILTIN_OOM_SCENARIOS})
@@ -259,6 +269,70 @@ def _run_scenario_in_process(scenario: str, k: int, watchdog_s: float) -> int:
             elif is_installed():
                 _arm_watchdog()
                 paal_shutdown()
+
+        elif scenario == 'reclaim_and_sweep_oom':
+            from ... import _rt
+
+            paal_install(engine='hir', threshold=1, compile_workers=0, debug=sync_dbg)
+            try:
+                _rt.set_code_budget(
+                    max_code_bytes=8192,
+                    high_watermark_bytes=4096,
+                    low_watermark_bytes=2048,
+                    evict_idle_ns=0,
+                )
+                ephemeral = []
+                for idx in range(8):
+                    ns_ep: dict[str, ta.Any] = {}
+                    exec(f'def _ep_{idx}(x): return x * {idx + 2} + 1\n', ns_ep)  # noqa: S102
+                    fn_ep = ns_ep[f'_ep_{idx}']
+                    fn_ep(3)
+                    fn_ep(4)
+                    ephemeral.append(fn_ep)
+
+                def _do_sweep_and_reclaim() -> tuple[list[ta.Any], dict[str, int]]:
+                    ev = _rt.sweep_code_cache(force=True)
+                    rec = _rt.reclaim_code_memory(force_poll=True)
+                    return ev, rec
+
+                st, _ = _with_oom(_do_sweep_and_reclaim)
+                faulthandler.cancel_dump_traceback_later()
+                # Post-OOM sanity: compiled functions and reclaim still work cleanly without deadlock.
+                if ephemeral[0](5) != 11:
+                    status, detail = 'mismatch', f'post-oom expected 11, got {ephemeral[0](5)!r}'
+                _rt.reclaim_code_memory(force_poll=True)
+            finally:
+                _rt.set_code_budget(
+                    max_code_bytes=0,
+                    high_watermark_bytes=0,
+                    low_watermark_bytes=0,
+                    evict_idle_ns=0,
+                )
+                paal_shutdown()
+
+        elif scenario == 'gc_collect_oom':
+            import paal.gc as pgc
+
+            class _GcBox:
+                def __init__(self, v: int) -> None:
+                    self.v = v
+                    self.peer: _GcBox | None = None
+
+            def _make_cycles() -> None:
+                for i in range(40):
+                    a = _GcBox(i)
+                    b = _GcBox(i + 1)
+                    a.peer = b
+                    b.peer = a
+
+            _make_cycles()
+            st, _ = _with_oom(pgc.collect)
+            faulthandler.cancel_dump_traceback_later()
+            # Post-OOM sanity: a normal paal.gc.collect() must still complete cleanly.
+            _make_cycles()
+            res = pgc.collect()
+            if res.collected < 0:
+                status, detail = 'mismatch', f'invalid post-oom gc collect result: {res!r}'
         else:
             status, detail = 'harness_error', f'unknown OOM scenario {scenario!r}'
 

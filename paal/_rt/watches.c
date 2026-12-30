@@ -595,10 +595,20 @@ typedef struct {
 
 HMAP_DEFINE(FuncWatchMap, PyFunctionObject *, U64PtrSet, func_watch_map, htab_hash_ptr, HTAB_EQ_DIRECT)
 
+#define FUNC_WATCH_INFLIGHT_CAP 16
+
+typedef struct {
+    PyFunctionObject *func;
+    int event;
+    PyObject *old_val;
+    PyObject *new_val;
+} FuncInflightMod;
+
 typedef struct {
     PyMutex mutex;
     FuncWatchMap funcs;
-    uintptr_t count;  // relaxed fast-path gate for MODIFY_* events when empty
+    FuncInflightMod inflight[FUNC_WATCH_INFLIGHT_CAP];
+    size_t inflight_next;
 } FuncWatch;
 
 static int type_watcher_id = -1;
@@ -672,17 +682,52 @@ type_watch_available(void)
 
 
 static int
-func_watcher(PyFunction_WatchEvent event, PyFunctionObject *func, PyObject *Py_UNUSED(new_value))
+func_watcher(PyFunction_WatchEvent event, PyFunctionObject *func, PyObject *new_value)
 {
     // CREATE (0) and DESTROY (1): watched functions are pinned by DepSet until unregistered, so only MODIFY_* matter.
     if (__builtin_expect(event < PyFunction_EVENT_MODIFY_CODE, 1)) {
         return 0;
     }
     FuncWatch *fw = (FuncWatch *)(_Py_atomic_load_ptr_acquire(&func_watch));
-    if (fw == NULL || _Py_atomic_load_uintptr_relaxed(&fw->count) == 0) {
+    if (fw == NULL) {
         return 0;
     }
     PyMutex_LockFlags(&fw->mutex, _Py_LOCK_DONT_DETACH);
+    // CPython's func_set_code/defaults/kwdefaults fires func_watcher BEFORE stop_the_world() updates the field.
+    // Record the in-flight transition so a concurrent deps_watch_func cannot observe the old field value and leave
+    // valid == 1 after the subsequent STW store completes.
+    PyObject *cur_val = NULL;
+    PyObject *want_new = NULL;
+    bool track_inflight = false;
+    if (event == PyFunction_EVENT_MODIFY_CODE) {
+        cur_val = func->func_code;
+        want_new = new_value;
+        track_inflight = (cur_val != want_new);
+    }
+    else if (event == PyFunction_EVENT_MODIFY_DEFAULTS) {
+        cur_val = func->func_defaults;
+        want_new = (new_value == Py_None) ? NULL : new_value;
+        track_inflight = (cur_val != want_new);
+    }
+    else if (event == PyFunction_EVENT_MODIFY_KWDEFAULTS) {
+        cur_val = func->func_kwdefaults;
+        want_new = (new_value == Py_None) ? NULL : new_value;
+        track_inflight = (cur_val != want_new);
+    }
+    if (track_inflight) {
+        size_t slot = FUNC_WATCH_INFLIGHT_CAP;
+        for (size_t i = 0; i < FUNC_WATCH_INFLIGHT_CAP; i++) {
+            if (fw->inflight[i].func == func && fw->inflight[i].event == (int)event) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot == FUNC_WATCH_INFLIGHT_CAP) {
+            slot = fw->inflight_next++ & (FUNC_WATCH_INFLIGHT_CAP - 1);
+        }
+        fw->inflight[slot] = (FuncInflightMod){func, (int)event, cur_val, want_new};
+    }
+
     U64PtrSet *refs = func_watch_map_find(&fw->funcs, func);
     if (refs != NULL) {
         for (size_t i = 0; i < refs->cap; i++) {
@@ -692,7 +737,6 @@ func_watcher(PyFunction_WatchEvent event, PyFunctionObject *func, PyObject *Py_U
         }
         u64ptr_set_free(refs);
         func_watch_map_erase(&fw->funcs, func);
-        _Py_atomic_store_uintptr_relaxed(&fw->count, fw->funcs.len);
     }
     PyMutex_Unlock(&fw->mutex);
     return 0;
@@ -835,7 +879,6 @@ deps_release(uintptr_t addr)
                 }
             }
         }
-        _Py_atomic_store_uintptr_relaxed(&fw->count, fw->funcs.len);
         PyMutex_Unlock(&fw->mutex);
     }
     dep_dict_key_vec_free(&b->dict_keys);
@@ -1016,13 +1059,34 @@ deps_watch_func(
     FuncWatch *fw = (FuncWatch *)(_Py_atomic_load_ptr_acquire(&func_watch));
     bool ok = false;
     PyMutex_LockFlags(&fw->mutex, _Py_LOCK_DONT_DETACH);
-    if (func_ptr_vec_reserve(&b->funcs, b->funcs.len + 1)) {
+    bool inflight_conflict = false;
+    for (size_t i = 0; i < FUNC_WATCH_INFLIGHT_CAP; i++) {
+        FuncInflightMod *im = &fw->inflight[i];
+        if (im->func != fn) {
+            continue;
+        }
+        PyObject *cur = NULL;
+        if (im->event == PyFunction_EVENT_MODIFY_CODE) {
+            cur = fn->func_code;
+        }
+        else if (im->event == PyFunction_EVENT_MODIFY_DEFAULTS) {
+            cur = fn->func_defaults;
+        }
+        else if (im->event == PyFunction_EVENT_MODIFY_KWDEFAULTS) {
+            cur = fn->func_kwdefaults;
+        }
+        if (cur == im->old_val && cur != im->new_val) {
+            inflight_conflict = true;
+            break;
+        }
+        im->func = NULL;
+    }
+    if (!inflight_conflict && func_ptr_vec_reserve(&b->funcs, b->funcs.len + 1)) {
         bool fresh = false;
         U64PtrSet *refs = func_watch_map_get_or_insert(&fw->funcs, fn, &fresh);
         if (refs != NULL) {
             bool inserted = false;
             if (u64ptr_set_insert(refs, &b->valid, &inserted)) {
-                _Py_atomic_store_uintptr_relaxed(&fw->count, fw->funcs.len);
                 if (
                     fn->func_code == expected_code &&
                     fn->func_defaults == want_defs &&
@@ -1040,14 +1104,12 @@ deps_watch_func(
                     if (refs->len == 0) {
                         u64ptr_set_free(refs);
                         func_watch_map_erase(&fw->funcs, fn);
-                        _Py_atomic_store_uintptr_relaxed(&fw->count, fw->funcs.len);
                     }
                 }
             }
             else if (fresh) {
                 u64ptr_set_free(refs);
                 func_watch_map_erase(&fw->funcs, fn);
-                _Py_atomic_store_uintptr_relaxed(&fw->count, fw->funcs.len);
             }
         }
     }

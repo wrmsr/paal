@@ -23,6 +23,7 @@ from ..cli import main as cli_main
 from ..models import CEVAL_MODE
 from ..models import HIR_MODE
 from ..models import HIR_RELAXED_MODE
+from ..models import HIR_RELOC_RELAXED_MODE
 from ..models import HIR_RELOC_WORKER_MODE
 from ..models import CanonicalOutcome
 from ..models import FuzzCase
@@ -38,6 +39,7 @@ from ..sourcegen import DEFAULT_REGISTRY
 from ..sourcegen import generate_source_case
 from ..synthgen import SYNTH_SOURCE_PROFILES
 from ..taps import EngineTap
+from ..workers import WorkerHandle
 from ..workers import run_standalone
 from ..workers import run_vault_roundtrip
 
@@ -57,6 +59,10 @@ def test_synth_profiles_registered_and_deterministic_in_ceval():
         'synth_virtualfunc_genexpr',
         'synth_super_getattr3_xclose',
         'synth_strict_relaxed_races',
+        'synth_jump_tables_and_switches',
+        'synth_post_leaf_protocols',
+        'synth_gc_unboxed_resurrection',
+        'synth_portable_immortals',
     }
     for name in names:
         assert name in DEFAULT_REGISTRY.names()
@@ -86,6 +92,10 @@ def test_new_ast_transforms_registered_and_valid_in_ceval():
         'virtual_func_builtins_swap_trap',
         'compensated_float_sum_genexpr_trap',
         'getattr3_lazy_dict_and_super_trap',
+        'dense_dispatch_table_trap',
+        'post_leaf_frame_and_del_trap',
+        'portable_immortal_const_vault_trap',
+        'c11_watch_htab_reclaim_storm',
     )
     base = generate_source_case(5, profile='arith')
     tap = EngineTap(CEVAL_MODE)
@@ -104,31 +114,56 @@ def test_new_ast_transforms_registered_and_valid_in_ceval():
         assert out.ok and out.phases is not None, (tx_name, out.failure_kind, out.failure_detail)
 
 
-def test_new_synth_profiles_polluters_and_modes_match_ceval_under_hir():
+def test_new_synth_profiles_polluters_and_modes_match_ceval_under_hir(tmp_path):
     if not native_backend():
         pytest.skip('no native backend for this arch')
 
-    for prof in (
-        'synth_protocol_lifetimes',
-        'synth_virtualfunc_genexpr',
-        'synth_super_getattr3_xclose',
-        'synth_strict_relaxed_races',
-    ):
-        case = generate_source_case(17, profile=prof)
-        ref, ref_err = run_standalone(case, CEVAL_MODE, refcount_calls=4)
-        assert ref.ok and ref.phases is not None, (prof, ref, ref_err)
-        got, got_err = run_standalone(case, HIR_MODE, expected=ref.phases, refcount_calls=4, timeout_s=90.0)
-        assert got.ok, (prof, got.failure_kind, got.failure_detail, got_err)
+    ceval_w = WorkerHandle(
+        CEVAL_MODE,
+        work_dir=str(tmp_path / 'ceval_w'),
+        worker_id='ceval',
+        startup_timeout_s=120.0,
+    )
+    hir_w = WorkerHandle(
+        HIR_MODE,
+        work_dir=str(tmp_path / 'hir_w'),
+        worker_id='hir',
+        startup_timeout_s=120.0,
+    )
+    try:
+        for prof in (
+            'synth_protocol_lifetimes',
+            'synth_virtualfunc_genexpr',
+            'synth_super_getattr3_xclose',
+            'synth_strict_relaxed_races',
+            'synth_jump_tables_and_switches',
+            'synth_post_leaf_protocols',
+            'synth_gc_unboxed_resurrection',
+            'synth_portable_immortals',
+        ):
+            case = generate_source_case(17, profile=prof)
+            ref, ref_err = ceval_w.run_case(case, timeout_s=90.0, refcount_calls=4)
+            assert ref.ok and ref.phases is not None, (prof, ref, ref_err)
+            got, got_err = hir_w.run_case(case, expected=ref.phases, timeout_s=90.0, refcount_calls=4)
+            assert got.ok, (prof, got.failure_kind, got.failure_detail, got_err)
 
-    for polluter_kind in ('protocol_getattr_polluter', 'xclose_coro_func_churn'):
-        assert polluter_kind in POLLUTER_NAMES
-        pcase = generate_polluter_case(9, kind=polluter_kind)
-        ref, ref_err = run_standalone(pcase, CEVAL_MODE, refcount_calls=2)
-        assert ref.ok and ref.phases is not None, (polluter_kind, ref, ref_err)
-        got, got_err = run_standalone(pcase, HIR_MODE, expected=ref.phases, refcount_calls=2, timeout_s=90.0)
-        assert got.ok, (polluter_kind, got.failure_kind, got.failure_detail, got_err)
+        for polluter_kind in (
+            'protocol_getattr_polluter',
+            'xclose_coro_func_churn',
+            'fork_quiesce_polluter',
+            'gc_unboxed_packed_churn',
+        ):
+            assert polluter_kind in POLLUTER_NAMES
+            pcase = generate_polluter_case(9, kind=polluter_kind)
+            ref, ref_err = ceval_w.run_case(pcase, timeout_s=90.0, refcount_calls=2)
+            assert ref.ok and ref.phases is not None, (polluter_kind, ref, ref_err)
+            got, got_err = hir_w.run_case(pcase, expected=ref.phases, timeout_s=90.0, refcount_calls=2)
+            assert got.ok, (polluter_kind, got.failure_kind, got.failure_detail, got_err)
+    finally:
+        ceval_w.close()
+        hir_w.close()
 
-    # Verify hir-relaxed (MemoryModel='relaxed') and hir-reloc-worker (2-proc Vault + reloc worker) modes.
+    # Verify hir-relaxed, hir-reloc-worker, and hir-reloc-relaxed (2-proc Vault + reloc worker + relaxed).
     mm_case = generate_source_case(13, profile='synth_strict_relaxed_races')
     mm_ref, mm_ref_err = run_standalone(mm_case, CEVAL_MODE, refcount_calls=4)
     assert mm_ref.ok and mm_ref.phases is not None, (mm_ref, mm_ref_err)
@@ -150,6 +185,18 @@ def test_new_synth_profiles_polluters_and_modes_match_ceval_under_hir():
         timeout_s=90.0,
     )
     assert got_rw.ok, (got_rw.failure_kind, got_rw.failure_detail, err_rw)
+
+    pi_case = generate_source_case(19, profile='synth_portable_immortals')
+    pi_ref, pi_ref_err = run_standalone(pi_case, CEVAL_MODE, refcount_calls=4)
+    assert pi_ref.ok and pi_ref.phases is not None, (pi_ref, pi_ref_err)
+    got_rr, err_rr = run_vault_roundtrip(
+        pi_case,
+        HIR_RELOC_RELAXED_MODE,
+        expected=pi_ref.phases,
+        refcount_calls=4,
+        timeout_s=90.0,
+    )
+    assert got_rr.ok, (got_rr.failure_kind, got_rr.failure_detail, err_rr)
 
 
 def test_whole_module_refcount_oracle_detects_function_and_default_leaks():
@@ -250,10 +297,14 @@ def test_pass_bisect_oracle_runs_cleanly_on_hir():
 
 def test_oom_cli_list_and_graceful_execution(capsys):
     assert 'first_sight_entry' in BUILTIN_OOM_SCENARIO_MAP
+    assert 'reclaim_and_sweep_oom' in BUILTIN_OOM_SCENARIO_MAP
+    assert 'gc_collect_oom' in BUILTIN_OOM_SCENARIO_MAP
     assert cli_main(['list']) == 0
     out = capsys.readouterr().out
     assert 'synth_alias_loops' in out
+    assert 'synth_jump_tables_and_switches' in out
     assert 'first_sight_entry' in out
+    assert 'reclaim_and_sweep_oom' in out
 
     if not has_testcapi_oom():
         pytest.skip('_testcapi.set_nomemory unavailable')

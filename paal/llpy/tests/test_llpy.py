@@ -12,6 +12,7 @@ import pytest
 
 from ... import _rt
 from ...mir.backend import assemble
+from ...mir.nodes import Store
 from ...symbols import SymbolTable
 from ...utils import check
 from ..compiler import compile_ast
@@ -22,6 +23,7 @@ from ..layouts import PyList
 from ..layouts import PyObj
 from ..layouts import PyTuple
 from ..layouts import PyType
+from ..lib.attrs import ll_resolve_method
 from ..lib.ints import i64_bit_count
 from ..lib.ints import i64_bit_length
 from ..stubs import ensure_loaded
@@ -1707,3 +1709,14 @@ def test_exp4b_container_fastpaths_edge_cases() -> None:
         drive(iter_split_mutate, [({},)])
         with pytest.raises(RuntimeError, match='changed size'):
             iter_split_mutate(SplitBox(1, 2, 3).__dict__)
+
+
+def test_resolve_method_seqlock_uses_atomic_stores() -> None:
+    syms = SymbolTable(_rt.get_helper_addrs())
+    for arch in ('amd64', 'arm64'):
+        fn = compile_ast(ll_resolve_method, syms, arch=arch)
+        stores = [op for blk in fn.blocks for op in blk.insts if isinstance(op, Store)]
+        assert stores
+        non_atomic = [op for op in stores if op.atomic is None and op.op not in ('stlrl', 'stlrb')]
+        assert not non_atomic, (arch, non_atomic)
+        assert assemble(fn, arch=arch, via_text=False) == assemble(fn, arch=arch, via_text=True)

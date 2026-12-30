@@ -293,7 +293,7 @@ get_or_create_code_state(RtState *state, PyCodeObject *code)
                 // would have made, nor its failure this engine's. Counted again, and compiled again by the engine
                 // there is now. Retire any superseded code via Design A deferred reclamation and unlink it from the
                 // Stage 3 live-code budget so stale bytes cannot remain pinned in `g_active_code_bytes`.
-                RetiredCompile retired;
+                RetiredCompile retired = {0};
                 bool has_retired = false;
                 if (code_state->code_mem != NULL) {
                     CodeMemory *old_cm = (CodeMemory *)(code_state->code_mem);

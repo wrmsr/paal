@@ -229,8 +229,8 @@ typedef struct {
 
 static PyMutex code_arena_mutex;
 static CodeArenaState *code_arena = NULL;   // never freed: code outlives everything
-static int code_forced = -1;                // -1 unprobed; 1 /proc/self/mem forced writes work; 0 no
-static int code_map_jit = -1;               // -1 unprobed; 1 macOS MAP_JIT works; 0 no
+static _Atomic int code_forced = -1;        // -1 unprobed; 1 /proc/self/mem forced writes work; 0 no
+static _Atomic int code_map_jit = -1;       // -1 unprobed; 1 macOS MAP_JIT works; 0 no
 static _Atomic int code_arena_off = 0;      // forced write failed after probe: fall back to standalone mappings
 
 #if defined(_Py_ADDRESS_SANITIZER)
@@ -710,7 +710,7 @@ code_chunk_map(bool *is_map_jit_out)
     *is_map_jit_out = false;
 
 #if RT_CODE_MAP_JIT
-    if (code_map_jit != 0) {
+    if (atomic_load_explicit(&code_map_jit, memory_order_relaxed) != 0) {
         void *raw = mmap(
             NULL,
             CODE_CHUNK,
@@ -721,28 +721,28 @@ code_chunk_map(bool *is_map_jit_out)
         );
         if (raw != MAP_FAILED) {
             char *base = (char *)raw;
-            if (code_map_jit < 0) {
+            if (atomic_load_explicit(&code_map_jit, memory_order_relaxed) < 0) {
                 if (code_map_jit_probe_chunk(base)) {
-                    code_map_jit = 1;
-                    code_forced = 0;
+                    atomic_store_explicit(&code_map_jit, 1, memory_order_release);
+                    atomic_store_explicit(&code_forced, 0, memory_order_release);
                     *is_map_jit_out = true;
                     return base;
                 }
                 munmap(base, CODE_CHUNK);
-                code_map_jit = 0;
+                atomic_store_explicit(&code_map_jit, 0, memory_order_release);
             }
             else {
                 *is_map_jit_out = true;
                 return base;
             }
         }
-        else if (code_map_jit < 0) {
-            code_map_jit = 0;
+        else if (atomic_load_explicit(&code_map_jit, memory_order_relaxed) < 0) {
+            atomic_store_explicit(&code_map_jit, 0, memory_order_release);
         }
     }
 #else
-    if (code_map_jit < 0) {
-        code_map_jit = 0;
+    if (atomic_load_explicit(&code_map_jit, memory_order_relaxed) < 0) {
+        atomic_store_explicit(&code_map_jit, 0, memory_order_release);
     }
 #endif
 
@@ -765,7 +765,7 @@ code_chunk_map(bool *is_map_jit_out)
 #endif
     base[0] = 0;
     unsigned char nonce[32];
-    if (code_forced < 0) {
+    if (atomic_load_explicit(&code_forced, memory_order_relaxed) < 0) {
         struct timespec now = {0, 0};
         (void)clock_gettime(CLOCK_MONOTONIC, &now);
         uint64_t words[4] = {
@@ -781,8 +781,10 @@ code_chunk_map(bool *is_map_jit_out)
         munmap(base, CODE_CHUNK);
         return NULL;
     }
-    if (code_forced < 0) {
-        code_forced = code_forced_probe(base, nonce, sizeof nonce) ? 1 : 0;
+    if (atomic_load_explicit(&code_forced, memory_order_relaxed) < 0) {
+        atomic_store_explicit(
+            &code_forced, code_forced_probe(base, nonce, sizeof nonce) ? 1 : 0, memory_order_release
+        );
     }
     return base;
 }
@@ -794,7 +796,10 @@ code_chunk_map(bool *is_map_jit_out)
 static inline size_t
 active_arena_unit(size_t page_size)
 {
-    return (code_forced == 1 || code_map_jit == 1) ? CODE_UNIT : page_size;
+    return (
+        atomic_load_explicit(&code_forced, memory_order_acquire) == 1 ||
+        atomic_load_explicit(&code_map_jit, memory_order_acquire) == 1
+    ) ? CODE_UNIT : page_size;
 }
 
 
@@ -877,7 +882,7 @@ code_arena_alloc(
     *is_map_jit_out = 0;
     *chunk_base_out = 0;
 
-    if (atomic_load_explicit(&code_arena_off, memory_order_relaxed)) {
+    if (size == 0 || size > CODE_CHUNK || atomic_load_explicit(&code_arena_off, memory_order_relaxed)) {
         return NULL;
     }
     if (pool < 0 || pool >= CODE_POOL_COUNT) {
@@ -892,7 +897,10 @@ code_arena_alloc(
     CodePoolState *ps = &code_arena->pools[pool];
 
     // Probe platform install mode on the very first chunk in this process.
-    if (code_forced < 0 && code_map_jit < 0) {
+    if (
+        atomic_load_explicit(&code_forced, memory_order_relaxed) < 0 &&
+        atomic_load_explicit(&code_map_jit, memory_order_relaxed) < 0
+    ) {
         if (pool_add_chunk_locked(ps, pool, page_size) == NULL) {
             PyMutex_Unlock(&code_arena_mutex);
             return NULL;
@@ -1112,8 +1120,8 @@ py_code_arena_stats(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     PoolSnap snaps[CODE_POOL_COUNT] = {0};
 
     PyMutex_LockFlags(&code_arena_mutex, _Py_LOCK_DONT_DETACH);
-    forced = code_forced;
-    map_jit = code_map_jit;
+    forced = atomic_load_explicit(&code_forced, memory_order_acquire);
+    map_jit = atomic_load_explicit(&code_map_jit, memory_order_acquire);
     if (forced == 1 || map_jit == 1) {
         unit_bytes = CODE_UNIT;
     }
@@ -1249,6 +1257,10 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
     }
 
     size_t page_size = (size_t)(os_page_size());
+    if (requested_size > (unsigned long long)(PY_SSIZE_T_MAX) - page_size) {
+        PyErr_SetString(PyExc_OverflowError, "CodeMemory size is too large");
+        return NULL;
+    }
     size_t size = (size_t)requested_size;
     size_t map_size = (size + page_size - 1) & ~(page_size - 1);
 
@@ -1263,7 +1275,8 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
         if (addr != NULL) {
             in_arena = 1;
             map_size = rounded;
-            if (!code_forced && !is_map_jit && mprotect(addr, map_size, PROT_READ | PROT_WRITE) != 0) {
+            int forced_now = atomic_load_explicit(&code_forced, memory_order_acquire);
+            if (!forced_now && !is_map_jit && mprotect(addr, map_size, PROT_READ | PROT_WRITE) != 0) {
                 code_arena_free(addr, map_size, pool);
                 return PyErr_SetFromErrno(PyExc_OSError);
             }
@@ -1271,7 +1284,7 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
     }
     if (addr == NULL) {
 #if RT_CODE_MAP_JIT
-        if (code_map_jit == 1) {
+        if (atomic_load_explicit(&code_map_jit, memory_order_acquire) == 1) {
             addr = mmap(
                 NULL,
                 map_size,
@@ -1312,7 +1325,8 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
     CodeMemory *self = (CodeMemory *)(type->tp_alloc(type, 0));
     if (self == NULL) {
         if (in_arena) {
-            if (!code_forced && !is_map_jit) {
+            int forced_now = atomic_load_explicit(&code_forced, memory_order_acquire);
+            if (!forced_now && !is_map_jit) {
                 (void)mprotect(addr, map_size, PROT_READ | PROT_EXEC);
             }
             code_arena_free(addr, map_size, pool);
@@ -1348,10 +1362,11 @@ code_memory_dealloc(PyObject *obj)
     CodeMemory *self = (CodeMemory *)obj;
     if (self->addr != NULL) {
         if (self->in_arena) {
+            int forced_now = atomic_load_explicit(&code_forced, memory_order_acquire);
             if (self->executable && atomic_load_explicit(&poison_freed_code, memory_order_relaxed)) {
-                poison_code_range(self->addr, self->map_size, self->is_map_jit != 0, code_forced == 1);
+                poison_code_range(self->addr, self->map_size, self->is_map_jit != 0, forced_now == 1);
             }
-            else if (!code_forced && !self->is_map_jit) {
+            else if (!forced_now && !self->is_map_jit) {
                 (void)mprotect(self->addr, self->map_size, PROT_READ | PROT_EXEC);
             }
             code_arena_free(self->addr, self->map_size, self->pool);
@@ -1368,7 +1383,9 @@ code_memory_dealloc(PyObject *obj)
         self->addr = NULL;
     }
 
-    Py_TYPE(obj)->tp_free(obj);
+    PyTypeObject *tp = Py_TYPE(obj);
+    tp->tp_free(obj);
+    Py_DECREF(tp);
 }
 
 
@@ -1410,7 +1427,7 @@ code_memory_write(PyObject *obj, PyObject *args)
         Py_RETURN_NONE;
     }
 
-    if (self->in_arena && code_forced == 1) {
+    if (self->in_arena && atomic_load_explicit(&code_forced, memory_order_acquire) == 1) {
         char *dest = (char *)(self->addr) + offset;
         if (code_forced_write(dest, data.buf, (size_t)(data.len))) {
             PyBuffer_Release(&data);
@@ -1449,8 +1466,11 @@ code_memory_make_executable(PyObject *obj, PyObject *Py_UNUSED(args))
 {
     CodeMemory *self = (CodeMemory *)obj;
     if (!self->executable) {
-        if (!(self->in_arena && code_forced == 1) && !self->is_map_jit &&
-                mprotect(self->addr, self->map_size, PROT_READ | PROT_EXEC) != 0) {
+        if (
+            !(self->in_arena && atomic_load_explicit(&code_forced, memory_order_acquire) == 1) &&
+            !self->is_map_jit &&
+            mprotect(self->addr, self->map_size, PROT_READ | PROT_EXEC) != 0
+        ) {
             return PyErr_SetFromErrno(PyExc_OSError);
         }
         if (flush_icache(self->addr, self->size) < 0) {

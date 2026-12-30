@@ -19,7 +19,7 @@
 #include "internal/pycore_call.h"        // _Py_CheckFunctionResult
 #include "internal/pycore_ceval.h"       // _PyEval_FrameClearAndPop, _PyEval_EvalFrameDefault
 #include "internal/pycore_gc.h"          // _PyObject_GC_MAY_BE_TRACKED, _PyObject_GC_UNTRACK
-#include "internal/pycore_list.h"        // _PyList_ITEMS, _PyList_AppendTakeRef, _PyList_GetItemRef
+#include "internal/pycore_list.h"        // _PyList_ITEMS, _PyList_GetItemRef
 #include "internal/pycore_tuple.h"       // _PyTuple_ITEMS
 #include "internal/pycore_typeobject.h"  // _PyType_LookupRef
 
@@ -2680,11 +2680,34 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
 
                 PyObject *result = NULL;
                 bool can_fl = (total_args <= 7 && plan.missing == 0);
+                // Buffer mapped values outside any GC-tracked container while user callbacks run. Pre-allocating a
+                // GC-tracked list/tuple before running `fn_obj` exposes NULL slots or an unlocked list to
+                // `gc.get_objects()` (and violates CPython 3.15t's `ensure_shared_on_resize` invariant on resize).
+                PyObject *stack_buf[32];
+                PyObject **vals = stack_buf;
+                Py_ssize_t count = 0;
+                Py_ssize_t cap = (Py_ssize_t)(sizeof(stack_buf) / sizeof(stack_buf[0]));
+                bool ok = true;
+
                 if (is_seq_tuple) {
                     Py_ssize_t n = PyTuple_GET_SIZE(seq_obj);
-                    PYREF out = is_list_ctor ? PyList_New(n) : PyTuple_New(n);
-                    if (out) {
-                        bool ok = true;
+                    if (n > cap) {
+                        if ((size_t)n > (size_t)PY_SSIZE_T_MAX / sizeof(PyObject *)) {
+                            PyErr_NoMemory();
+                            ok = false;
+                        }
+                        else {
+                            vals = (PyObject **)PyMem_Malloc((size_t)n * sizeof(PyObject *));
+                            if (vals == NULL) {
+                                PyErr_NoMemory();
+                                ok = false;
+                            }
+                            else {
+                                cap = n;
+                            }
+                        }
+                    }
+                    if (ok) {
                         for (Py_ssize_t i = 0; i < n; i++) {
                             PyObject *item = PyTuple_GET_ITEM(seq_obj, i);
                             PyObject *val = NULL;
@@ -2740,93 +2763,121 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                                 ok = false;
                                 break;
                             }
-                            if (is_list_ctor) {
-                                PyList_SET_ITEM(out, i, val);
-                            }
-                            else {
-                                PyTuple_SET_ITEM(out, i, val);
-                            }
-                        }
-                        if (ok) {
-                            result = pyref_take(&out);
+                            vals[count++] = val;
                         }
                     }
                 }
                 else {
-                    PYREF out_list = PyList_New(0);
-                    if (out_list) {
-                        bool ok = true;
-                        for (Py_ssize_t i = 0; ; i++) {
-                            PyObject *item = _PyList_GetItemRef(
-                                (PyListObject *)seq_obj, i);
-                            if (item == NULL) {
-                                break;
-                            }
-                            PyObject *val = NULL;
-                            if (i == 0 || map_ctor_direct_still_ok(&dctx)) {
-                                bool ran_fl = false;
-                                if (can_fl) {
-                                    PyObject *a[7];
-                                    int k = 0;
-                                    if (has_self) {
-                                        a[k++] = self_obj;
-                                    }
-                                    for (int j = 0; j < n_prefix; j++) {
-                                        a[k++] = prefix_items[j];
-                                    }
-                                    a[k++] = item;
-                                    ran_fl = invoke_frameless_raw(
-                                        tstate, caller, target, plan.code_state, a, k, &val);
-                                    if (ran_fl) {
-                                        Py_DECREF(item);
-                                    }
+                    for (Py_ssize_t i = 0; ; i++) {
+                        PyObject *item = _PyList_GetItemRef(
+                            (PyListObject *)seq_obj, i);
+                        if (item == NULL) {
+                            break;
+                        }
+                        PyObject *val = NULL;
+                        if (i == 0 || map_ctor_direct_still_ok(&dctx)) {
+                            bool ran_fl = false;
+                            if (can_fl) {
+                                PyObject *a[7];
+                                int k = 0;
+                                if (has_self) {
+                                    a[k++] = self_obj;
                                 }
-                                if (!ran_fl) {
-                                    _PyInterpreterFrame *frame = frame_push(
-                                        tstate,
-                                        PyStackRef_FromPyObjectNew(target),
-                                        code,
-                                        plan.code_state->framesize,
-                                        plan.code_state->nlocalsplus,
-                                        init_locals,
-                                        caller
-                                    );
-                                    int slot = 0;
-                                    if (has_self) {
-                                        frame->localsplus[slot++] = PyStackRef_FromPyObjectNew(self_obj);
-                                    }
-                                    for (int j = 0; j < n_prefix; j++) {
-                                        frame->localsplus[slot++] = PyStackRef_FromPyObjectNew(prefix_items[j]);
-                                    }
-                                    frame->localsplus[slot] = PyStackRef_FromPyObjectSteal(item);
-                                    if (plan.missing > 0) {
-                                        fill_defaults(frame, plan.defaults, total_args, plan.missing);
-                                    }
-                                    val = exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
+                                for (int j = 0; j < n_prefix; j++) {
+                                    a[k++] = prefix_items[j];
+                                }
+                                a[k++] = item;
+                                ran_fl = invoke_frameless_raw(
+                                    tstate, caller, target, plan.code_state, a, k, &val);
+                                if (ran_fl) {
+                                    Py_DECREF(item);
                                 }
                             }
-                            else {
-                                val = PyObject_Vectorcall(fn_obj, &item, 1, NULL);
-                                Py_DECREF(item);
+                            if (!ran_fl) {
+                                _PyInterpreterFrame *frame = frame_push(
+                                    tstate,
+                                    PyStackRef_FromPyObjectNew(target),
+                                    code,
+                                    plan.code_state->framesize,
+                                    plan.code_state->nlocalsplus,
+                                    init_locals,
+                                    caller
+                                );
+                                int slot = 0;
+                                if (has_self) {
+                                    frame->localsplus[slot++] = PyStackRef_FromPyObjectNew(self_obj);
+                                }
+                                for (int j = 0; j < n_prefix; j++) {
+                                    frame->localsplus[slot++] = PyStackRef_FromPyObjectNew(prefix_items[j]);
+                                }
+                                frame->localsplus[slot] = PyStackRef_FromPyObjectSteal(item);
+                                if (plan.missing > 0) {
+                                    fill_defaults(frame, plan.defaults, total_args, plan.missing);
+                                }
+                                val = exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
                             }
-                            if (val == NULL) {
+                        }
+                        else {
+                            val = PyObject_Vectorcall(fn_obj, &item, 1, NULL);
+                            Py_DECREF(item);
+                        }
+                        if (val == NULL) {
+                            ok = false;
+                            break;
+                        }
+                        if (count == cap) {
+                            Py_ssize_t grow = cap < 128 ? cap : (cap >> 1);
+                            if (cap > PY_SSIZE_T_MAX - grow ||
+                                (size_t)(cap + grow) > (size_t)PY_SSIZE_T_MAX / sizeof(PyObject *)) {
+                                Py_DECREF(val);
+                                PyErr_NoMemory();
                                 ok = false;
                                 break;
                             }
-                            if (_PyList_AppendTakeRef((PyListObject *)out_list, val) < 0) {
+                            Py_ssize_t new_cap = cap + grow;
+                            PyObject **new_vals;
+                            if (vals == stack_buf) {
+                                new_vals = (PyObject **)PyMem_Malloc((size_t)new_cap * sizeof(PyObject *));
+                                if (new_vals != NULL) {
+                                    memcpy(new_vals, stack_buf, (size_t)count * sizeof(PyObject *));
+                                }
+                            }
+                            else {
+                                new_vals = (PyObject **)PyMem_Realloc(vals, (size_t)new_cap * sizeof(PyObject *));
+                            }
+                            if (new_vals == NULL) {
+                                Py_DECREF(val);
+                                PyErr_NoMemory();
                                 ok = false;
                                 break;
                             }
+                            vals = new_vals;
+                            cap = new_cap;
                         }
-                        if (ok) {
-                            if (is_tuple_ctor) {
-                                result = PyList_AsTuple(out_list);
-                            }
-                            else {
-                                result = pyref_take(&out_list);
-                            }
-                        }
+                        vals[count++] = val;
                     }
+                }
+                if (ok) {
+                    result = is_list_ctor ? PyList_New(count) : PyTuple_New(count);
+                    if (result != NULL) {
+                        if (is_list_ctor) {
+                            for (Py_ssize_t j = 0; j < count; j++) {
+                                PyList_SET_ITEM(result, j, vals[j]);
+                            }
+                        }
+                        else {
+                            for (Py_ssize_t j = 0; j < count; j++) {
+                                PyTuple_SET_ITEM(result, j, vals[j]);
+                            }
+                        }
+                        count = 0;
+                    }
+                }
+                for (Py_ssize_t j = 0; j < count; j++) {
+                    Py_DECREF(vals[j]);
+                }
+                if (vals != stack_buf) {
+                    PyMem_Free(vals);
                 }
                 if (is_tuple_ctor) {
                     maybe_untrack_fresh_tuple(result);

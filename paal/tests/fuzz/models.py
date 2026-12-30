@@ -139,6 +139,16 @@ HIR_RELAXED_MODE = EngineMode(
     memory_model='relaxed',
     threshold=2,
 )
+HIR_RELOC_RELAXED_MODE = EngineMode(
+    name='hir-reloc-relaxed',
+    engine='hir',
+    direct_entries=True,
+    vault=True,
+    use_reloc_worker=True,
+    compile_workers=2,
+    memory_model='relaxed',
+    threshold=2,
+)
 # rote relies on CPython's adaptive specialization warming inline caches before compilation; threshold=25 gives each
 # fresh code object ~24 interpreted runs before rote compiles it.
 ROTE_MODE = EngineMode(name='rote', engine='rote', direct_entries=False, threshold=25)
@@ -169,6 +179,7 @@ BUILTIN_MODES: ta.Mapping[str, EngineMode] = frozendict({
         HIR_FULL_COMBO_MODE,
         HIR_RELOC_WORKER_MODE,
         HIR_RELAXED_MODE,
+        HIR_RELOC_RELAXED_MODE,
         ROTE_MODE,
         MALFORMED_MODE,
     )

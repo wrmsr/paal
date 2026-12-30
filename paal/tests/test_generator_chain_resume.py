@@ -36,9 +36,12 @@ _SCRIPT = textwrap.dedent("""
     from test.test_json import pyjson
 
     import paal
+    from paal import _rt
     from paal.testing import wait_compiled
 
-    depth = 5000
+    # Under ASan, instrumented C frames are ~3x larger, so 5000 levels overflows CPython's C stack while building the
+    # chain in the interpreter before native code is even attached; 1500 still exceeds the default recursion limit.
+    depth = 1500 if _rt.get_build_info().get('asan') else 5000
     sys.setrecursionlimit(1_000_000)
     nested = {}
     for _ in range(depth):

@@ -10,7 +10,10 @@ compiler IR allocations stay isolated on ephemeral mimalloc segments that return
 """
 import _signal  # type: ignore[import-not-found]
 import _thread
+import os
+import sys
 import threading
+import time
 import typing as ta
 
 from .. import _rt
@@ -74,6 +77,27 @@ def start_joinable_thread(
         return _thread.start_joinable_thread(fn, daemon=daemon)
     finally:
         restore_signal_mask(old_mask)
+
+
+def wait_os_thread_reaped(native_tid: int | None, *, timeout: float = 0.25) -> None:
+    """
+    On Linux, wait until an already-`pthread_join`ed task disappears from `/proc/self/task/<tid>`.
+
+    Linux wakes `pthread_join()` from `CLONE_CHILD_CLEARTID` (`exit_mm`) slightly before `release_task()` decrements
+    `sig->nr_threads` and unhashes `/proc/self/task/<tid>`. Calling `os.fork()` in that microsecond window (widened
+    under heavy CPU contention) triggers CPython's `get_number_of_os_threads() > 1` multi-threaded fork warning even
+    though the thread was cleanly joined. Checking only the specific joined PAAL TID avoids ever waiting on unrelated
+    application threads and is a no-op on non-Linux platforms.
+    """
+
+    if sys.platform != 'linux' or not native_tid:
+        return
+    task_path = f'/proc/self/task/{native_tid}'
+    if not os.path.exists(task_path):
+        return
+    deadline = time.monotonic() + timeout
+    while os.path.exists(task_path) and time.monotonic() < deadline:
+        time.sleep(0.0005)
 
 
 ##
@@ -202,6 +226,7 @@ class ThreadRpcWorker:
         '_closed',
         '_aborted',
         '_tid',
+        '_native_tid',
         '_handle',
         '_call_lock',
         '_req_lock',
@@ -232,6 +257,7 @@ class ThreadRpcWorker:
         self._closed = False
         self._aborted = False
         self._tid: int = 0
+        self._native_tid: int = 0
         self._handle: ta.Any = None
         self._call_lock = _thread.allocate_lock()
         self._req_lock = _thread.allocate_lock()
@@ -252,9 +278,11 @@ class ThreadRpcWorker:
     def _loop(self) -> None:
         _rt.set_thread_disabled(True)
         block_async_signals()
+        self._native_tid = _thread.get_native_id() if hasattr(_thread, 'get_native_id') else 0
         if self._drain_on_start:
             _rt.drain_thread_freelists(True, 0)
         self._tid = _thread.get_ident()
+        self._native_tid = _thread.get_native_id() if hasattr(_thread, 'get_native_id') else 0
         try:
             while True:
                 self._req_lock.acquire()
@@ -381,19 +409,23 @@ class ThreadRpcWorker:
             except RuntimeError:
                 pass
 
-    def stop(self, *, timeout: float = 5.0) -> bool:
+    def stop(self, *, timeout: float = 5.0, raise_on_timeout: bool = False) -> bool:
         with self._call_lock:
             handle = self._handle
             if handle is None:
                 return False
+            native_tid = self._native_tid
             if self._alive:
                 self._stop = True
                 self._req_lock.release()
             handle.join(timeout)
             joined = handle.is_done()
+            if joined:
+                wait_os_thread_reaped(native_tid)
             self._handle = None
             self._alive = False
             self._tid = 0
+            self._native_tid = 0
             self._stop = False
             self._aborted = False
             self._fn = None
@@ -411,6 +443,8 @@ class ThreadRpcWorker:
                 self._req_lock.acquire()
                 self._done_lock = _thread.allocate_lock()
                 self._done_lock.acquire()
+                if raise_on_timeout:
+                    raise RuntimeError(f'{self._name} thread did not stop within {timeout:.1f}s')
             return True
 
     def close(self) -> None:
@@ -419,6 +453,7 @@ class ThreadRpcWorker:
 
     def after_fork_child(self) -> None:
         self._handle = None
+        self._native_tid = 0
         self._alive = False
         self._tid = 0
         self._stop = False
@@ -486,6 +521,7 @@ class ScratchRunner:
         '_req_lock',
         '_done_lock',
         '_handle',
+        '_native_tid',
         '_stop',
         '_fn',
         '_res',
@@ -510,6 +546,7 @@ class ScratchRunner:
         self._done_lock = _thread.allocate_lock()
         self._done_lock.acquire()
         self._handle: ta.Any = None
+        self._native_tid: int = 0
         self._stop = False
         self._fn: ta.Callable[[], ta.Any] | None = None
         self._res: ta.Any = None
@@ -525,6 +562,7 @@ class ScratchRunner:
     def _loop(self) -> None:
         _rt.set_thread_disabled(True)
         block_async_signals()
+        self._native_tid = _thread.get_native_id() if hasattr(_thread, 'get_native_id') else 0
         hold: ta.Any = None
         try:
             while True:
@@ -668,18 +706,22 @@ class ScratchRunner:
                 self._req_lock.release()
                 self._wait_done()
 
-    def retire(self, *, timeout: float = 5.0) -> bool:
+    def retire(self, *, timeout: float = 5.0, raise_on_timeout: bool = False) -> bool:
         """Stop and join the scratch OS thread (returning True if one was running) to release all scratch segments."""
 
         handle = self._handle
         if handle is None:
             return False
+        native_tid = self._native_tid
         if self._alive:
             self._stop = True
             self._req_lock.release()
         handle.join(timeout)
         joined = handle.is_done()
+        if joined:
+            wait_os_thread_reaped(native_tid)
         self._handle = None
+        self._native_tid = 0
         self._alive = False
         self._stop = False
         self._fn = None
@@ -699,6 +741,8 @@ class ScratchRunner:
             self._req_lock.acquire()
             self._done_lock = _thread.allocate_lock()
             self._done_lock.acquire()
+            if raise_on_timeout:
+                raise RuntimeError(f'{self._name} thread did not retire within {timeout:.1f}s')
         return True
 
     def close(self) -> None:
@@ -706,6 +750,7 @@ class ScratchRunner:
 
     def after_fork_child(self) -> None:
         self._handle = None
+        self._native_tid = 0
         self._alive = False
         self._stop = False
         self._fn = None

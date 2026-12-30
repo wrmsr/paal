@@ -107,6 +107,10 @@ def test_all_ast_transforms_parse_compile_and_match_ceval(tmp_path):
             'virtual_func_builtins_swap_trap',
             'compensated_float_sum_genexpr_trap',
             'getattr3_lazy_dict_and_super_trap',
+            'dense_dispatch_table_trap',
+            'post_leaf_frame_and_del_trap',
+            'portable_immortal_const_vault_trap',
+            'c11_watch_htab_reclaim_storm',
         ):
             res = apply_ast_transform(base.source, tx_name, random.Random(42))
             assert res is not None

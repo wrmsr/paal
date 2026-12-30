@@ -587,9 +587,16 @@ def test_stage3_hard_cap_pauses_and_resumes_compilation() -> None:
     first_fn = ns['first_fn']
     late_fn = ns['late_fn']
 
-    # Opt-in tight max_code_bytes via public paal.install() API (relative to any already-live test code).
+    # Flush any stale prior-engine (e.g. rote) Pass-0 entries from earlier tests in this worker before
+    # measuring `base_b`, so background sweeping during the test cannot unexpectedly drop `active` below `cap_b`.
+    with jit_session(
+        threshold=100,
+        engine='hir',
+        reclaim=CodeReclaimConfig(max_code_bytes=1, high_watermark_bytes=1, low_watermark_bytes=1, evict_idle_s=3600.0),
+    ):
+        _rt.sweep_code_cache(force=True)
     gc.collect()
-    api.reclaim_code_memory()
+    api.reclaim_code_memory(force_poll=True)
     base_b = (
         api.code_arena_stats()['budget']['active_code_bytes'] +
         api.code_arena_stats()['budget']['active_deopt_bytes']
@@ -787,3 +794,50 @@ def test_cli_max_code_bytes_config() -> None:
     assert custom_parsed.config.reclaim == CodeReclaimConfig(max_code_bytes=67108864)
     with pytest.raises(SystemExit):
         cli.parse_args(['--no-reclaim-code', '--max-code-bytes', '67108864', '-c', 'pass'])
+
+
+def test_set_unboxed_entry_replace_reclaims_cleanly() -> None:
+    """
+    Regression (docs/145): replacing an unboxed entry via `set_unboxed_entry` must zero-initialize its
+    `RetiredCompile` record so `reclaim_code_memory()` does not decref garbage `code_mem`/`metadata` pointers
+    or corrupt `retired_code_bytes`/`retired_deopt_bytes`.
+    """
+
+    def f(x: int) -> int:
+        return x + 1
+
+    api.reclaim_code_memory(force_poll=True)
+    with jit_session(threshold=100, engine='hir', compile_workers=0):
+        cm = _rt.CodeMemory(64)
+        cm.write(0, b'\xc3')
+        cm.make_executable()
+        _rt.attach_code(f.__code__, cm, 0, None, 0, False)
+        assert _rt.set_unboxed_entry(f.__code__, cm.addr, 0x11) is True
+        assert _rt.set_unboxed_entry(f.__code__, cm.addr, 0x22) is True
+        st = api.code_arena_stats()['reclamation']
+        assert st['retired_pending'] >= 1
+        assert st['retired_code_bytes'] == 0
+        assert st['retired_deopt_bytes'] == 0
+        rec = _drain_reclaim()
+        assert rec['pending'] == 0
+
+
+def test_code_memory_heap_type_refcount_and_size_overflow() -> None:
+    """
+    Regression (docs/145):
+    - `CodeMemory` dealloc must release its heap-type reference (`Py_DECREF(tp)`).
+    - `CodeMemory(size)` must reject near-SIZE_MAX sizes that would wrap `map_size` to 0.
+    """
+
+    gc.collect()
+    r0 = sys.getrefcount(_rt.CodeMemory)
+    for _ in range(500):
+        cm = _rt.CodeMemory(64)
+        del cm
+    gc.collect()
+    r1 = sys.getrefcount(_rt.CodeMemory)
+    assert r1 == r0, f'CodeMemory heap type refcount leaked: {r0} -> {r1}'
+
+    for bad_sz in ((1 << 64) - 1, (1 << 64) - 4096, (1 << 63) - 1, (1 << 63) - 4095):
+        with pytest.raises(OverflowError):
+            _rt.CodeMemory(bad_sz)

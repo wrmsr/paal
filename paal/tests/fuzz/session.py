@@ -47,6 +47,8 @@ POLLUTER_NAMES: tuple[str, ...] = (
     'polymorphic_pic_polluter',
     'protocol_getattr_polluter',
     'xclose_coro_func_churn',
+    'fork_quiesce_polluter',
+    'gc_unboxed_packed_churn',
 )
 
 
@@ -345,6 +347,125 @@ def run_typical(step):
 
 def run_adversarial(step):
     return xclose_step(step + 4)
+"""
+    elif chosen == 'fork_quiesce_polluter':
+        src = f"""
+import os
+import sys
+import threading
+
+def _fk_work(n):
+    acc = 0
+    for i in range(n):
+        acc += (i * 3 + 1) ^ (i >> 1)
+    return acc
+
+def _can_safe_fork():
+    if not hasattr(os, 'fork') or sys.platform == 'win32':
+        return False
+    if threading.current_thread() is not threading.main_thread() or len(threading.enumerate()) != 1:
+        return False
+    try:
+        import paal._rt as _rt
+        bi = _rt.get_build_info()
+        if bi.get('asan') or bi.get('tsan'):
+            return False
+        if not _rt.is_installed() and len(sys._current_frames()) > 1:
+            return False
+    except Exception:
+        if len(sys._current_frames()) > 1:
+            return False
+    return True
+
+def fork_quiesce_step(step):
+    parent_v = _fk_work(12 + step)
+    if step == 1 and _can_safe_fork():
+        r_fd, w_fd = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            os.close(r_fd)
+            try:
+                child_v = _fk_work(12 + step)
+                os.write(w_fd, str(child_v).encode('ascii'))
+            finally:
+                os.close(w_fd)
+                os._exit(0)
+        os.close(w_fd)
+        chunks = []
+        while True:
+            b = os.read(r_fd, 64)
+            if not b:
+                break
+            chunks.append(b)
+        os.close(r_fd)
+        _, status = os.waitpid(pid, 0)
+        if not (os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0):
+            raise RuntimeError(f'fork_quiesce_child_failed:{{status}}')
+        child_v = int(b''.join(chunks).decode('ascii'))
+    else:
+        child_v = _fk_work(12 + step)
+    return (parent_v, child_v)
+
+TARGETS = ('_fk_work', 'fork_quiesce_step')
+TYPICAL_STEPS = 3
+ADVERSARIAL_STEPS = 1
+MUTATE_PHASES = 0
+
+def run_typical(step):
+    return fork_quiesce_step(step)
+
+def run_adversarial(step):
+    return fork_quiesce_step(step + 3)
+"""
+    elif chosen == 'gc_unboxed_packed_churn':
+        src = f"""
+import gc
+from paal.utils import dataclasses as pdc
+
+try:
+    import paal.gc as _pgc
+except Exception:
+    _pgc = None
+
+@pdc.dataclass(slots=True)
+@pdc.class_options(unboxed=True)
+class _GpNode_{tag}:
+    x: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
+    nxt: object = None
+
+@pdc.dataclass(slots=True)
+@pdc.class_options(unboxed=True, packed=True)
+class _GpRow_{tag}:
+    a: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
+    b: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
+    ref: object = None
+
+def gc_unboxed_step(step):
+    nodes = [_GpNode_{tag}(i + step, None) for i in range(8)]
+    for i in range(len(nodes)):
+        nodes[i].nxt = nodes[(i + 1) % len(nodes)]
+    pk = pdc.Packed(_GpRow_{tag})
+    for i in range(10):
+        pk.append(_GpRow_{tag}(i, i + step, nodes[i % len(nodes)]))
+    tot = sum(pk[i].a + pk[i].b + pk[i].ref.x for i in range(len(pk)))
+    del pk, nodes
+    if step == 1:
+        if _pgc is not None:
+            _pgc.collect()
+        else:
+            gc.collect()
+    return tot
+
+TARGETS = ('gc_unboxed_step',)
+TYPICAL_STEPS = 3
+ADVERSARIAL_STEPS = 1
+MUTATE_PHASES = 0
+
+def run_typical(step):
+    return gc_unboxed_step(step)
+
+def run_adversarial(step):
+    return gc_unboxed_step(step + 5)
 """
     else:
         # polymorphic_pic_polluter

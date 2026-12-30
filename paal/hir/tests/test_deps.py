@@ -364,3 +364,64 @@ def test_deps_watch_global_rolls_back_globals_on_builtins_failure() -> None:
     finally:
         _rt.deps_release(d2)
     g_dict2[name] = 9
+
+
+def test_concurrent_deps_watch_func_during_code_and_defaults_mutation() -> None:
+    """
+    Regression (docs/145): concurrent `deps_watch_func` racing with `fn.__code__`/`fn.__defaults__` assignment
+    must never leave a stale `valid == 1` DepBlock after CPython's pre-STW `func_watcher` notification completes.
+    """
+
+    import time  # noqa: PLC0415
+    import types  # noqa: PLC0415
+    import typing as ta  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+
+    def target(x: int, k: int = 1) -> int:
+        return x + k
+
+    def alt1(x: int, k: int = 1) -> int:
+        return x + k + 1
+
+    def alt2(x: int, k: int = 1) -> int:
+        return x + k + 2
+
+    target_fn = ta.cast('types.FunctionType', target)
+    codes = (alt1.__code__, alt2.__code__)
+    stop = threading.Event()
+    errors: list[BaseException] = []
+
+    def mutator() -> None:
+        try:
+            i = 0
+            while not stop.is_set():
+                i += 1
+                target_fn.__code__ = codes[i & 1]
+                target_fn.__defaults__ = (i % 5,)
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    t = threading.Thread(target=mutator)
+    t.start()
+    stale = 0
+    try:
+        for _ in range(400):
+            c_snap = target_fn.__code__
+            d_snap = target_fn.__defaults__
+            dep = _rt.deps_alloc()
+            try:
+                if _rt.deps_watch_func(dep, target_fn, c_snap, d_snap, None, 0):
+                    if _rt.deps_is_valid(dep) and (
+                        target_fn.__code__ is not c_snap or target_fn.__defaults__ != d_snap
+                    ):
+                        time.sleep(0.002)
+                        if _rt.deps_is_valid(dep):
+                            stale += 1
+            finally:
+                _rt.deps_release(dep)
+    finally:
+        stop.set()
+        t.join(timeout=10.0)
+    assert not errors, errors
+    assert stale == 0, f'detected {stale} stale valid func watches'

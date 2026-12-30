@@ -18,8 +18,11 @@ from ..types import ScalarInt
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_acquire
+from ..types import atomic_load_u64_relaxed
+from ..types import atomic_store_ptr_relaxed
 from ..types import atomic_store_ptr_release
 from ..types import atomic_store_u8_release
+from ..types import atomic_store_u64_relaxed
 from ..types import atomic_store_u64_release
 from ..types import bool_
 from ..types import casb
@@ -46,7 +49,6 @@ from ..types import stack_alloc
 from ..types import store_ptr
 from ..types import store_sr
 from ..types import store_u8
-from ..types import store_u64
 from ..types import stub_call
 from ..types import u8
 from ..types import u32
@@ -843,15 +845,15 @@ def _resolve_method_impl(obj: ptr, name: ptr, tid: u64, allow_descr: bool_) -> p
         kv_ok: bool_ = split_keys == tp or PyDictKeys(split_keys).dk_version == keys_ver
         if tv_now != u32(0) and tv_now == tp_ver and kv_ok:
             if casb(ae + 8, 0, 1):
-                s: u64 = load_u64(ae, 0)
+                s: u64 = atomic_load_u64_relaxed(ae, 0)
                 atomic_store_u64_release(ae, s + u64(1))
                 # STLR -> LDAR pair orders subsequent payload writes strictly after the odd-seq publication on arm64.
                 atomic_load_u64_acquire(ae)
-                store_ptr(ae, 16, split_keys)
-                store_ptr(ae, 24, name)
-                store_u64(ae, 32, (u64(keys_ver) << u64(32)) | u64(tv_now))
-                store_ptr(ae, 40, tp)
-                store_ptr(ae, 48, cache_val)
+                atomic_store_ptr_relaxed(ae, 16, split_keys)
+                atomic_store_ptr_relaxed(ae, 24, name)
+                atomic_store_u64_relaxed(ae, 32, (u64(keys_ver) << u64(32)) | u64(tv_now))
+                atomic_store_ptr_relaxed(ae, 40, tp)
+                atomic_store_ptr_relaxed(ae, 48, cache_val)
                 next_s: u64 = u64(2) if s + u64(2) == u64(0) else s + u64(2)
                 atomic_store_u64_release(ae, next_s)
                 casb(ae + 8, 1, 0)

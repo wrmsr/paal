@@ -890,6 +890,7 @@ sweep_code_cache_impl(RtState *state, bool force)
     //    full live list so a tight budget clears stale entries from earlier sessions promptly instead of starving
     //    across many 1-second sweep intervals.
     AUTO_VEC(CodePtrVec, code_ptr_vec) candidates = {0};
+    PyCodeObject *oom_drop = NULL;
     {
         PY_MUTEX_NO_DETACH_GUARD(&g_live_list_mutex);
         size_t total_live = atomic_load_explicit(&g_live_count, memory_order_relaxed);
@@ -899,7 +900,9 @@ sweep_code_cache_impl(RtState *state, bool force)
             PyCodeObject *co = cur->code;
             if (co != NULL && _Py_TryIncref((PyObject *)co)) {
                 if (!code_ptr_vec_push(&candidates, co)) {
-                    Py_DECREF(co);
+                    // Defer Py_DECREF until after releasing non-detaching g_live_list_mutex so
+                    // free_code_state() -> live_list_unlink() cannot self-deadlock.
+                    oom_drop = co;
                     break;
                 }
             }
@@ -910,6 +913,7 @@ sweep_code_cache_impl(RtState *state, bool force)
         }
         g_clock_hand = cur;
     }
+    Py_XDECREF(oom_drop);
 
     // 3. Process candidates in three passes:
     //    - Pass 0: dead or superseded-engine entries (`status != CODE_READY` or `generation < state->reuse_from`).

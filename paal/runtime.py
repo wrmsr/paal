@@ -31,6 +31,7 @@ from .workers.base import is_compile_cancelled
 from .workers.fork import PaalForkHook
 from .workers.fork import abort_all_active_subprocs
 from .workers.fork import register_fork_target
+from .workers.threads import wait_os_thread_reaped
 lazy from .compiler import CompileFailure
 lazy from .compiler import format_instructions
 lazy from .config import DebugConfig
@@ -875,7 +876,7 @@ class JitRuntime:
             _WORKER_TLS.scratch = None
             _WORKER_TLS.stage = None
             try:
-                runner.retire()
+                runner.retire(timeout=_SHUTDOWN_JOIN_TIMEOUT_S)
             except MemoryError:
                 pass
             if stage is not None:
@@ -1264,15 +1265,17 @@ class JitRuntime:
             if not threads:
                 break
             for thread in threads:
+                native_tid = getattr(thread, 'native_id', None)
                 thread.join(timeout=_SHUTDOWN_JOIN_TIMEOUT_S)
                 if thread.is_alive():
                     raise RuntimeError('JIT worker thread did not stop before fork')
+                wait_os_thread_reaped(native_tid)
 
         with self._lock:
             clean_runner = self._clean_runner
             self._clean_runner = None
         if clean_runner is not None:
-            clean_runner.stop()
+            clean_runner.stop(timeout=_SHUTDOWN_JOIN_TIMEOUT_S, raise_on_timeout=True)
 
     def resume_after_fork_parent(self) -> None:
         with self._lock:
@@ -1364,7 +1367,7 @@ class JitRuntime:
                 self._reclaim_code = False
                 self._debug = None
             if clean_runner is not None:
-                clean_runner.stop()
+                clean_runner.stop(timeout=_SHUTDOWN_JOIN_TIMEOUT_S)
             if reclaim_on_shutdown:
                 try:
                     _rt.reclaim_code_memory(force_poll=True, release_reserve=False)

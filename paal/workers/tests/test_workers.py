@@ -815,3 +815,68 @@ def test_fork_repeated_loop_and_worker_stage_warm_parent_preservation() -> None:
         assert cr['cv'] == i + sum(range(20))
         assert cr['ok'] is True
         assert cr['st'] == 'READY'
+
+
+def test_subproc_worker_concurrent_close_while_in_flight() -> None:
+    """
+    Regression (docs/145): calling `SubprocWorkerClient.close()` while another thread is mid-RPC must defer
+    closing `proc.stdin`/`proc.stdout` until `call()` finishes waking on the abort pipe, preventing EBADF /
+    FD-reuse races and leaving zero zombie processes.
+    """
+
+    from ..base import WorkerClosedError  # noqa: PLC0415
+
+    for _ in range(5):
+        cli = _make_echo_client(timeout=10.0)
+        tag, _, wpid = cli.call(('echo', b'warm'))
+        assert tag == 'ok' and wpid is not None
+        err_box: list[BaseException] = []
+
+        def _do_call(c: SubprocWorkerClient = cli, box: list[BaseException] = err_box) -> None:
+            try:
+                c.call(('sleep', 10.0), timeout=10.0)
+            except BaseException as e:  # noqa: BLE001
+                box.append(e)
+
+        th = threading.Thread(target=_do_call)
+        th.start()
+        deadline = time.monotonic() + 2.0
+        while not cli.in_flight and time.monotonic() < deadline:
+            time.sleep(0.002)
+        cli.close()
+        th.join(timeout=5.0)
+        assert not th.is_alive()
+        assert len(err_box) == 1
+        assert isinstance(err_box[0], (WorkerAbortedError, WorkerClosedError)), err_box
+        assert not cli.alive
+        assert not _pid_is_zombie(wpid)
+
+
+def test_thread_stop_and_retire_reap_before_fork() -> None:
+    """
+    Regression (docs/145 BUG-8): `CleanRunner.stop()` and `ScratchRunner.retire()` wait for Linux kernel task
+    reaping after `pthread_join()` and honor `raise_on_timeout=True`, preventing `os.fork()` from seeing a stale
+    `/proc/self/stat` thread count under `-W error::DeprecationWarning`.
+    """
+
+    script = textwrap.dedent("""
+        import os
+        from paal.workers.threads import CleanRunner, ScratchRunner
+
+        for _ in range(15):
+            cr = CleanRunner(name='test-clean')
+            assert cr.run(lambda: 41 + 1) == 42
+            sr = ScratchRunner(name='test-scratch')
+            assert sr.run(lambda: 99) == 99
+            assert sr.retire(timeout=10.0, raise_on_timeout=True) is True
+            assert cr.stop(timeout=10.0, raise_on_timeout=True) is True
+            pid = os.fork()
+            if pid == 0:
+                os._exit(0)
+            _, st = os.waitpid(pid, 0)
+            assert os.WIFEXITED(st) and os.WEXITSTATUS(st) == 0, st
+        print('OK')
+    """)
+    res = _run_py(script, warn_error_deprecation=True)
+    assert res.returncode == 0, (res.stdout, res.stderr)
+    assert 'OK' in res.stdout

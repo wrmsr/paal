@@ -639,17 +639,24 @@ class SubprocWorkerClient:
             raise WorkerCrashedError(str(e)) from e
         finally:
             close_abort: tuple[int | None, int | None] = (None, None)
+            close_proc: subprocess.Popen[bytes] | None = None
+            close_owner_pid = 0
             with self._lock:
                 self._in_flight = False
                 self._aborted = False
                 if self._is_closed():
+                    close_proc = self._state[0]
+                    close_owner_pid = self._state[1]
                     close_abort = (self._state[2], self._state[3])
+                    self._state[0] = None
                     self._state[2] = None
                     self._state[3] = None
                 else:
                     _drain_fd_nonblocking(self._state[2])
             _close_fd_quiet(close_abort[0])
             _close_fd_quiet(close_abort[1])
+            if close_proc is not None:
+                _terminate_popen(close_proc, owner_pid=close_owner_pid, wait_timeout=0.5)
 
     def abort(self) -> None:
         """Immediately wake any thread blocked in `call()` so it kills the wedged RPC and unblocks."""
@@ -699,12 +706,13 @@ class SubprocWorkerClient:
             self._closed = True
             self._aborted = True
             in_flight = self._in_flight
-            proc: subprocess.Popen[bytes] | None = self._state[0]
+            proc: subprocess.Popen[bytes] | None = None
             owner_pid: int = self._state[1]
             abort_r: int | None = None
             abort_w: int | None = self._state[3]
-            self._state[0] = None
             if not in_flight:
+                proc = self._state[0]
+                self._state[0] = None
                 abort_r = self._state[2]
                 self._state[2] = None
                 self._state[3] = None
@@ -716,8 +724,8 @@ class SubprocWorkerClient:
         if not in_flight:
             _close_fd_quiet(abort_r)
             _close_fd_quiet(abort_w)
-        if proc is not None:
-            _terminate_popen(proc, owner_pid=owner_pid, wait_timeout=wait_timeout)
+            if proc is not None:
+                _terminate_popen(proc, owner_pid=owner_pid, wait_timeout=wait_timeout)
 
     def after_fork_child(self) -> None:
         """

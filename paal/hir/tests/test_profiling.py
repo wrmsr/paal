@@ -472,3 +472,68 @@ def test_impure_tuple_operand_and_callee_arg0_profiling() -> None:
         for _ in range(50):
             assert lookup_loop(d_impure, set(), [(1, _CustomKey(7)), (1, _CustomKey(7))]) == 81
         assert _rt.get_code_state(lookup_loop.__code__)['deopts'] - before == 0
+
+
+def test_receivers_only_reprofile_multi_operand_sites() -> None:
+    """
+    Regression (docs/145 BUG-10): Vault reprofiling records only `Receivers` (not `OperandTypes`) on multi-operand
+    sites (`CONTAINS_OP`, `BINARY_OP` SUBSCR, `LOAD_SUPER_ATTR`), causing `Profile.operand_types()` to return a
+    1-tuple. Lifting those sites must not raise `IndexError` and must map the receiver type to the right operand.
+    """
+
+    from ..profiling.profile import Profile  # noqa: PLC0415
+    from ..runtime.compiling import Inputs  # noqa: PLC0415
+    from ..runtime.compiling import build_graph  # noqa: PLC0415
+    from ..runtime.tiers import OPTIMIZING  # noqa: PLC0415
+
+    class _ReceiversOnlyProfile(Profile):
+        def __init__(self, table: dict[int, Receiver]) -> None:
+            super().__init__()
+            self._table = table
+
+        def read(self, probe, offset: int):
+            if probe is Receivers:
+                return self._table.get(offset)
+            return None
+
+    class _Box:
+        def __contains__(self, k):
+            return k == 'a'
+
+        def __getitem__(self, i):
+            return i + 1
+
+    class _SuperBase:
+        def f(self, x):
+            return x + 10
+
+    class _SuperChild(_SuperBase):
+        def f(self, x):
+            return super().f(x) + 1
+
+    def check_contains(k, h):
+        return k in h
+
+    def check_subscr(c, i):
+        return c[i]
+
+    in_off, = _offsets(check_contains, 'CONTAINS_OP')
+    sub_off, = _offsets(check_subscr, 'BINARY_OP')
+    sup_off, = _offsets(_SuperChild.f, 'LOAD_SUPER_ATTR')
+
+    for target_cls in (dict, set, _Box):
+        prof = _ReceiversOnlyProfile({in_off: Receiver(1, target_cls)})
+        assert prof.operand_types(in_off) == (target_cls,)
+        g = build_graph(check_contains.__code__, Inputs(tier=OPTIMIZING, profile=prof))
+        assert g is not None
+
+    for sub_cls in (dict, list, bytes, bytearray, _Box):
+        prof = _ReceiversOnlyProfile({sub_off: Receiver(1, sub_cls)})
+        assert prof.operand_types(sub_off) == (sub_cls,)
+        g = build_graph(check_subscr.__code__, Inputs(tier=OPTIMIZING, profile=prof))
+        assert g is not None
+
+    prof_sup = _ReceiversOnlyProfile({sup_off: Receiver(1, _SuperChild)})
+    assert prof_sup.operand_types(sup_off) == (_SuperChild,)
+    g_sup = build_graph(_SuperChild.f.__code__, Inputs(tier=OPTIMIZING, profile=prof_sup))
+    assert g_sup is not None

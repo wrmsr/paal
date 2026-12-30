@@ -42,6 +42,7 @@ from .threads import is_scratch_thread
 from .threads import restore_signal_mask
 from .threads import start_joinable_thread
 from .threads import take_scratch_deferred
+from .threads import wait_os_thread_reaped
 
 
 __all__ = (
@@ -87,5 +88,6 @@ __all__ = (
     'start_parent_watchdog',
     'take_scratch_deferred',
     'unregister_fork_target',
+    'wait_os_thread_reaped',
     'write_framed_message',
 )

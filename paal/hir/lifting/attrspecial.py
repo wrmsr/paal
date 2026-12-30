@@ -199,7 +199,8 @@ class SpecialAttrRules:
 
         fact = st.types.get(me.value)
         seen = scopes.profile.operand_types(instr.offset)
-        of = fact.cls if fact is not None else seen[2] if seen and len(seen) == 3 else None
+        prof_of = seen[2] if seen and len(seen) == 3 else seen[0] if seen and len(seen) == 1 else None
+        of = fact.cls if fact is not None else prof_of
         if of is None:
             poly = scopes.profile.receiver_types(instr.offset)
             if poly is not None:

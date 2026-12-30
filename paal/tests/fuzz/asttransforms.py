@@ -56,6 +56,10 @@ AST_TRANSFORM_NAMES: tuple[str, ...] = (
     'virtual_func_builtins_swap_trap',
     'compensated_float_sum_genexpr_trap',
     'getattr3_lazy_dict_and_super_trap',
+    'dense_dispatch_table_trap',
+    'post_leaf_frame_and_del_trap',
+    'portable_immortal_const_vault_trap',
+    'c11_watch_htab_reclaim_storm',
 )
 
 
@@ -1005,6 +1009,136 @@ def _at_ga3_step_{tag}():
     return True
 
 
+def _tx_dense_dispatch_table_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """Inject a 16-arm dense integer dispatch loop (stresses QBE jump tables and ARM64 `adr` lowering)."""
+
+    tag = _unique_tag(rng)
+    base = rng.randint(0, 5)
+    arms = '\n'.join(
+        f'        {"if" if i == 0 else "elif"} k == {base + i}:\n            acc = (acc + {i * 3 + 1}) ^ {i + 7}'
+        for i in range(16)
+    )
+    helper_src = f"""
+def _at_jt_run_{tag}(seq):
+    acc = 0
+    for k in seq:
+{arms}
+        else:
+            acc = acc - 13
+    return acc
+
+def _at_jt_step_{tag}():
+    return _at_jt_run_{tag}(tuple(range({base - 1}, {base + 18})))
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_jtv_{tag} = _at_jt_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_post_leaf_frame_and_del_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject temporary protocol calls whose return objects invoke `sys._getframe(0)` and check weakref liveness
+    during `__bool__`/`__index__`/`__del__` (stresses `HIR_FINISH_POST_LEAF`).
+    """
+
+    _ensure_import(tree, 'sys')
+    _ensure_import(tree, 'weakref')
+    tag = _unique_tag(rng)
+    helper_src = f"""
+class _AtPlfRes_{tag}:
+    def __init__(self, owner, log):
+        self.ref = weakref.ref(owner)
+        self.log = log
+    def __bool__(self):
+        _ = sys._getframe(0).f_code.co_name
+        return self.ref() is not None
+    def __index__(self):
+        _ = sys._getframe(0).f_code.co_name
+        return 5 if self.ref() is not None else 0
+    def __del__(self):
+        if hasattr(self, 'log'):
+            self.log.append(self.ref() is not None)
+
+class _AtPlfBox_{tag}:
+    def __init__(self, log):
+        self.log = log
+    def __contains__(self, k):
+        _ = sys._getframe(1).f_code.co_name
+        return _AtPlfRes_{tag}(self, self.log)
+    def __len__(self):
+        _ = sys._getframe(1).f_code.co_name
+        return _AtPlfRes_{tag}(self, self.log)
+
+def _at_plf_make_{tag}(log):
+    return _AtPlfBox_{tag}(log)
+
+def _at_plf_step_{tag}():
+    log = []
+    ok1 = ('x' in _at_plf_make_{tag}(log))
+    ok2 = (len(_at_plf_make_{tag}(log)) == 5)
+    if not (ok1 and ok2) or any(not v for v in log):
+        raise RuntimeError(f'post_leaf_trap_failed:{{ok1}},{{ok2}},{{log}}')
+    return len(log)
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_plfv_{tag} = _at_plf_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_portable_immortal_const_vault_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject non-small ints, runtime-materialized tuples/frozensets/frozendicts, and closure defaults to stress
+    `is_portably_immortal` and `graph.relocating` Vault relocatability.
+    """
+
+    tag = _unique_tag(rng)
+    big = rng.randint(20_000_000, 90_000_000)
+    helper_src = f"""
+_AT_PI_INT_{tag} = {big}
+_AT_PI_TUP_{tag} = tuple(range({big}, {big + 4}))
+_AT_PI_FS_{tag} = frozenset((_AT_PI_INT_{tag}, 'pi_{tag}'))
+_AT_PI_FD_{tag} = frozendict({{'a': _AT_PI_INT_{tag}, 'b': 'pi_{tag}'}})
+
+def _at_pi_step_{tag}(d=_AT_PI_TUP_{tag}):
+    hit = (_AT_PI_INT_{tag} in _AT_PI_FS_{tag})
+    return (d[0] + _AT_PI_FD_{tag}['a']) if hit else -1
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_piv_{tag} = _at_pi_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_c11_watch_htab_reclaim_storm(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject dynamic class/default/weakref churn that stresses C11 `htab.h` tombstones/rehashes and `watches.c`
+    without relying on non-deterministic addresses or global mutation races across threads.
+    """
+
+    _ensure_import(tree, 'gc')
+    tag = _unique_tag(rng)
+    helper_src = f"""
+def _at_ht_read_{tag}(o):
+    return o.v + 1
+
+def _at_ht_step_{tag}():
+    acc = 0
+    for i in range(6):
+        cls = type(f'_AtHt_{tag}_{{i}}', (), {{'v': i + 2}})
+        acc += _at_ht_read_{tag}(cls())
+        cls.v = i + 5
+        acc += _at_ht_read_{tag}(cls())
+        del cls
+    return acc
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_htv_{tag} = _at_ht_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
 _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, random.Random], bool]] = frozendict({
     'type_spec_polymorph': _tx_type_spec_polymorph,
     'big_int_mask_cliff': _tx_big_int_mask_cliff,
@@ -1030,6 +1164,10 @@ _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, rand
     'virtual_func_builtins_swap_trap': _tx_virtual_func_builtins_swap_trap,
     'compensated_float_sum_genexpr_trap': _tx_compensated_float_sum_genexpr_trap,
     'getattr3_lazy_dict_and_super_trap': _tx_getattr3_lazy_dict_and_super_trap,
+    'dense_dispatch_table_trap': _tx_dense_dispatch_table_trap,
+    'post_leaf_frame_and_del_trap': _tx_post_leaf_frame_and_del_trap,
+    'portable_immortal_const_vault_trap': _tx_portable_immortal_const_vault_trap,
+    'c11_watch_htab_reclaim_storm': _tx_c11_watch_htab_reclaim_storm,
 })
 
 
