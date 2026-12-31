@@ -29,6 +29,90 @@ class ByteOrder(Enum):
     BIG = 'big'
 
 
+# Compiler-predefined IEEE-754 floating-point and LP64 integer limit macros shared across supported targets.
+# Long double arithmetic lowers to IEEE binary64 (exact on arm64-darwin and honest everywhere else).
+_COMMON_LIMIT_DEFINES: ta.Mapping[str, str] = frozendict({
+    '__FLT_RADIX__': '2',
+    '__FLT_EVAL_METHOD__': '0',
+    '__FINITE_MATH_ONLY__': '0',
+    '__DECIMAL_DIG__': '17',
+    '__FLT_MANT_DIG__': '24',
+    '__FLT_DIG__': '6',
+    '__FLT_DECIMAL_DIG__': '9',
+    '__FLT_MIN_EXP__': '(-125)',
+    '__FLT_MIN_10_EXP__': '(-37)',
+    '__FLT_MAX_EXP__': '128',
+    '__FLT_MAX_10_EXP__': '38',
+    '__FLT_MIN__': '1.17549435e-38F',
+    '__FLT_MAX__': '3.40282347e+38F',
+    '__FLT_NORM_MAX__': '3.40282347e+38F',
+    '__FLT_EPSILON__': '1.19209290e-7F',
+    '__FLT_DENORM_MIN__': '1.40129846e-45F',
+    '__FLT_HAS_DENORM__': '1',
+    '__FLT_HAS_INFINITY__': '1',
+    '__FLT_HAS_QUIET_NAN__': '1',
+    '__DBL_MANT_DIG__': '53',
+    '__DBL_DIG__': '15',
+    '__DBL_DECIMAL_DIG__': '17',
+    '__DBL_MIN_EXP__': '(-1021)',
+    '__DBL_MIN_10_EXP__': '(-307)',
+    '__DBL_MAX_EXP__': '1024',
+    '__DBL_MAX_10_EXP__': '308',
+    '__DBL_MIN__': '2.2250738585072014e-308',
+    '__DBL_MAX__': '1.7976931348623157e+308',
+    '__DBL_NORM_MAX__': '1.7976931348623157e+308',
+    '__DBL_EPSILON__': '2.2204460492503131e-16',
+    '__DBL_DENORM_MIN__': '4.9406564584124654e-324',
+    '__DBL_HAS_DENORM__': '1',
+    '__DBL_HAS_INFINITY__': '1',
+    '__DBL_HAS_QUIET_NAN__': '1',
+    '__LDBL_MANT_DIG__': '53',
+    '__LDBL_DIG__': '15',
+    '__LDBL_DECIMAL_DIG__': '17',
+    '__LDBL_MIN_EXP__': '(-1021)',
+    '__LDBL_MIN_10_EXP__': '(-307)',
+    '__LDBL_MAX_EXP__': '1024',
+    '__LDBL_MAX_10_EXP__': '308',
+    '__LDBL_MIN__': '2.2250738585072014e-308L',
+    '__LDBL_MAX__': '1.7976931348623157e+308L',
+    '__LDBL_NORM_MAX__': '1.7976931348623157e+308L',
+    '__LDBL_EPSILON__': '2.2204460492503131e-16L',
+    '__LDBL_DENORM_MIN__': '4.9406564584124654e-324L',
+    '__LDBL_HAS_DENORM__': '1',
+    '__LDBL_HAS_INFINITY__': '1',
+    '__LDBL_HAS_QUIET_NAN__': '1',
+    '__SCHAR_MAX__': '127',
+    '__SCHAR_WIDTH__': '8',
+    '__SHRT_MAX__': '32767',
+    '__SHRT_WIDTH__': '16',
+    '__INT_MAX__': '2147483647',
+    '__INT_WIDTH__': '32',
+    '__LONG_MAX__': '9223372036854775807L',
+    '__LONG_WIDTH__': '64',
+    '__LONG_LONG_MAX__': '9223372036854775807LL',
+    '__LONG_LONG_WIDTH__': '64',
+    '__SIZE_MAX__': '18446744073709551615UL',
+    '__SIZE_WIDTH__': '64',
+    '__PTRDIFF_MAX__': '9223372036854775807L',
+    '__PTRDIFF_WIDTH__': '64',
+    '__INTPTR_MAX__': '9223372036854775807L',
+    '__INTPTR_WIDTH__': '64',
+    '__UINTPTR_MAX__': '18446744073709551615UL',
+    '__INTMAX_MAX__': '9223372036854775807L',
+    '__INTMAX_WIDTH__': '64',
+    '__UINTMAX_MAX__': '18446744073709551615UL',
+    '__INT8_MAX__': '127',
+    '__INT16_MAX__': '32767',
+    '__INT32_MAX__': '2147483647',
+    '__INT64_MAX__': '9223372036854775807L',
+    '__UINT8_MAX__': '255',
+    '__UINT16_MAX__': '65535',
+    '__UINT32_MAX__': '4294967295U',
+    '__UINT64_MAX__': '18446744073709551615UL',
+    '__POINTER_WIDTH__': '64',
+})
+
+
 @msh.set_marshal_via(msh.FuncMarshaler(lambda _ctx, o: check.isinstance(o, TargetSpec).name))
 @msh.set_unmarshal_via(msh.FuncUnmarshaler(lambda _ctx, v: parse_target(check.isinstance(v, str))))
 @dc.dataclass(frozen=True, slots=True)
@@ -72,6 +156,10 @@ class TargetSpec:
         return name
 
     def builtin_defines(self) -> ta.Mapping[str, str]:
+        wchar_unsigned = self.arch is Arch.ARM64 and self.os is TargetOs.LINUX
+        wint_signed = self.os is TargetOs.DARWIN
+        byte_order = '1234' if self.byte_order is ByteOrder.LITTLE else '4321'
+
         defs: dict[str, str] = {
             '__STDC__': '1',
             '__STDC_HOSTED__': '1',
@@ -85,9 +173,11 @@ class TargetSpec:
             '__GNUC_PATCHLEVEL__': '1',
             '__LP64__': '1',
             '_LP64': '1',
-            '__BYTE_ORDER__': '1234',
+            '__BYTE_ORDER__': byte_order,
+            '__FLOAT_WORD_ORDER__': byte_order,
             '__ORDER_LITTLE_ENDIAN__': '1234',
             '__ORDER_BIG_ENDIAN__': '4321',
+            '__ORDER_PDP_ENDIAN__': '3412',
             '__CHAR_BIT__': '8',
             '__SIZEOF_SHORT__': str(self.short_size),
             '__SIZEOF_INT__': str(self.int_size),
@@ -101,10 +191,14 @@ class TargetSpec:
             '__SIZEOF_LONG_DOUBLE__': str(self.long_double_size),
             '__SIZE_TYPE__': 'unsigned long',
             '__PTRDIFF_TYPE__': 'long',
-            '__WCHAR_TYPE__': (
-                'unsigned int' if (self.arch is Arch.ARM64 and self.os is TargetOs.LINUX) else 'int'
-            ),
-            '__WINT_TYPE__': 'unsigned int',
+            '__WCHAR_TYPE__': 'unsigned int' if wchar_unsigned else 'int',
+            '__WCHAR_WIDTH__': '32',
+            '__WCHAR_MAX__': '4294967295U' if wchar_unsigned else '2147483647',
+            '__WCHAR_MIN__': '0U' if wchar_unsigned else '(-2147483647 - 1)',
+            '__WINT_TYPE__': 'int' if wint_signed else 'unsigned int',
+            '__WINT_WIDTH__': '32',
+            '__WINT_MAX__': '2147483647' if wint_signed else '4294967295U',
+            '__WINT_MIN__': '(-2147483647 - 1)' if wint_signed else '0U',
             '__INT8_TYPE__': 'signed char',
             '__INT16_TYPE__': 'short',
             '__INT32_TYPE__': 'int',
@@ -124,9 +218,19 @@ class TargetSpec:
             '__ATOMIC_RELEASE': '3',
             '__ATOMIC_ACQ_REL': '4',
             '__ATOMIC_SEQ_CST': '5',
+            **_COMMON_LIMIT_DEFINES,
         }
+
+        if self.byte_order is ByteOrder.LITTLE:
+            defs['__LITTLE_ENDIAN__'] = '1'
+        else:
+            defs['__BIG_ENDIAN__'] = '1'
+
         if not self.char_signed:
             defs['__CHAR_UNSIGNED__'] = '1'
+
+        if wchar_unsigned:
+            defs['__WCHAR_UNSIGNED__'] = '1'
 
         if self.arch is Arch.AMD64:
             defs['__x86_64__'] = '1'
@@ -136,7 +240,11 @@ class TargetSpec:
         elif self.arch is Arch.ARM64:
             defs['__aarch64__'] = '1'
             defs['__arm64__'] = '1'
+            defs['__arm64'] = '1'
             defs['__AARCH64EL__'] = '1'
+            defs['__ARM_ARCH'] = '8'
+            defs['__ARM_64BIT_STATE'] = '1'
+            defs['__ARM_ARCH_ISA_A64'] = '1'
 
         if self.os is TargetOs.LINUX:
             defs['__linux__'] = '1'
@@ -147,6 +255,10 @@ class TargetSpec:
         elif self.os is TargetOs.DARWIN:
             defs['__APPLE__'] = '1'
             defs['__MACH__'] = '1'
+            defs['__APPLE_CC__'] = '6000'
+            defs['__DYNAMIC__'] = '1'
+            defs['__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__'] = '120000'
+            defs['__ENVIRONMENT_OS_VERSION_MIN_REQUIRED__'] = '120000'
 
         return defs
 

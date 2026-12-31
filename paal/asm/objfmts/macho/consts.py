@@ -66,6 +66,10 @@ N_ABS = 0x2
 N_SECT = 0xe
 N_WEAK_DEF = 0x0080
 
+# n_desc common alignment field (SET_COMM_ALIGN / GET_COMM_ALIGN): log2(align) in bits 8..11
+COMM_ALIGN_SHIFT = 8
+COMM_ALIGN_MASK = 0x0f00
+
 # x86_64 relocation types
 X86_64_RELOC_UNSIGNED = 0
 X86_64_RELOC_SIGNED = 1

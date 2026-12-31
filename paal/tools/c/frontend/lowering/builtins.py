@@ -174,17 +174,41 @@ class BuiltinLowerer:
         ):
             return C_VOID_PTR
 
-        if name in ('__builtin_inff', '__builtin_huge_valf', '__builtin_nanf'):
+        if name in (
+            '__builtin_inff',
+            '__builtin_huge_valf',
+            '__builtin_nanf',
+            '__builtin_fabsf',
+            '__builtin_copysignf',
+        ):
             return C_FLOAT
 
         if name in (
-            '__builtin_inf', '__builtin_infl', '__builtin_huge_val',
-            '__builtin_huge_vall', '__builtin_nan', '__builtin_nanl',
+            '__builtin_inf',
+            '__builtin_infl',
+            '__builtin_huge_val',
+            '__builtin_huge_vall',
+            '__builtin_nan',
+            '__builtin_nanl',
+            '__builtin_fabs',
+            '__builtin_fabsl',
+            '__builtin_copysign',
+            '__builtin_copysignl',
         ):
             return C_DOUBLE
 
-        if name in ('__builtin_signbit', '__builtin_signbitf', '__builtin_signbitl'):
+        if name in (
+            '__builtin_signbit',
+            '__builtin_signbitf',
+            '__builtin_signbitl',
+            '__builtin_isnan',
+            '__builtin_isinf',
+            '__builtin_isfinite',
+        ):
             return C_INT
+
+        if name == '__builtin_object_size':
+            return C_ULONG
 
         if name in ('__builtin_expect', '__builtin_expect_with_probability'):
             return C_LONG
@@ -269,6 +293,21 @@ class BuiltinLowerer:
 
         if name in ('__builtin_signbit', '__builtin_signbitf', '__builtin_signbitl'):
             return self._lower_signbit(name, args[0])
+
+        if name in ('__builtin_fabsf', '__builtin_fabs', '__builtin_fabsl'):
+            return self._lower_fabs(name, args[0])
+
+        if name in ('__builtin_copysignf', '__builtin_copysign', '__builtin_copysignl'):
+            return self._lower_copysign(name, args[0], args[1])
+
+        if name in ('__builtin_isnan', '__builtin_isinf', '__builtin_isfinite'):
+            return self._lower_fp_classify(name, args[0])
+
+        if name == '__builtin_object_size':
+            kind = self._s.const_eval.eval_int(args[1]) if len(args) >= 2 else 0
+            # Conservative unknown-size result per GCC/Clang spec: (size_t)-1 for upper-bound (0/1), 0 for lower (2/3).
+            val = 0 if (kind & 2) else 0xFFFFFFFFFFFFFFFF
+            return TypedVal(IntConst(val, IR_U64), C_ULONG)
 
         if name == '__builtin_alloca':
             sz_tv = self._s.convert(self._lower_expr(args[0]), C_LONG)
@@ -361,6 +400,131 @@ class BuiltinLowerer:
         fb.emit(BinOp(sign, BinOpKind.SHR, bits, IntConst(63, IR_U64)))
         res = fb.fresh_reg(IR_I32, prefix='sb_i_')
         fb.emit(Cast(res, sign, IR_I32))
+        return TypedVal(res, C_INT)
+
+    def _lower_fabs(self, name: str, arg_node: ExprNode) -> TypedVal:
+        fb = self._s.cur_fb()
+        val = self._lower_expr(arg_node)
+
+        if name == '__builtin_fabsf':
+            fv = self._s.convert(val, C_FLOAT).val
+            slot = fb.alloca(4, 4, prefix='fabs_')
+            fb.emit(Store(slot, fv, IR_F32))
+            bits = fb.fresh_reg(IR_U32, prefix='fabs_u_')
+            fb.emit(Load(bits, slot, IR_U32))
+            cleared = fb.fresh_reg(IR_U32, prefix='fabs_m_')
+            fb.emit(BinOp(cleared, BinOpKind.AND, bits, IntConst(0x7FFFFFFF, IR_U32)))
+            fb.emit(Store(slot, cleared, IR_U32))
+            res = fb.fresh_reg(IR_F32, prefix='fabs_r_')
+            fb.emit(Load(res, slot, IR_F32))
+            return TypedVal(res, C_FLOAT)
+
+        dv = self._s.convert(val, C_DOUBLE).val
+        slot = fb.alloca(8, 8, prefix='fabs_')
+        fb.emit(Store(slot, dv, IR_F64))
+        bits = fb.fresh_reg(IR_U64, prefix='fabs_u_')
+        fb.emit(Load(bits, slot, IR_U64))
+        cleared = fb.fresh_reg(IR_U64, prefix='fabs_m_')
+        fb.emit(BinOp(cleared, BinOpKind.AND, bits, IntConst(0x7FFFFFFFFFFFFFFF, IR_U64)))
+        fb.emit(Store(slot, cleared, IR_U64))
+        res = fb.fresh_reg(IR_F64, prefix='fabs_r_')
+        fb.emit(Load(res, slot, IR_F64))
+        return TypedVal(res, C_DOUBLE)
+
+    def _lower_copysign(self, name: str, mag_node: ExprNode, sgn_node: ExprNode) -> TypedVal:
+        fb = self._s.cur_fb()
+        mag_v = self._lower_expr(mag_node)
+        sgn_v = self._lower_expr(sgn_node)
+
+        if name == '__builtin_copysignf':
+            mf = self._s.convert(mag_v, C_FLOAT).val
+            sf = self._s.convert(sgn_v, C_FLOAT).val
+            mslot = fb.alloca(4, 4, prefix='cs_m_')
+            sslot = fb.alloca(4, 4, prefix='cs_s_')
+            fb.emit(Store(mslot, mf, IR_F32))
+            fb.emit(Store(sslot, sf, IR_F32))
+            mb = fb.fresh_reg(IR_U32, prefix='cs_mb_')
+            sb = fb.fresh_reg(IR_U32, prefix='cs_sb_')
+            fb.emit(Load(mb, mslot, IR_U32))
+            fb.emit(Load(sb, sslot, IR_U32))
+            m_clr = fb.fresh_reg(IR_U32, prefix='cs_mc_')
+            s_bit = fb.fresh_reg(IR_U32, prefix='cs_sm_')
+            comb = fb.fresh_reg(IR_U32, prefix='cs_c_')
+            fb.emit(BinOp(m_clr, BinOpKind.AND, mb, IntConst(0x7FFFFFFF, IR_U32)))
+            fb.emit(BinOp(s_bit, BinOpKind.AND, sb, IntConst(0x80000000, IR_U32)))
+            fb.emit(BinOp(comb, BinOpKind.OR, m_clr, s_bit))
+            fb.emit(Store(mslot, comb, IR_U32))
+            res = fb.fresh_reg(IR_F32, prefix='cs_r_')
+            fb.emit(Load(res, mslot, IR_F32))
+            return TypedVal(res, C_FLOAT)
+
+        md = self._s.convert(mag_v, C_DOUBLE).val
+        sd = self._s.convert(sgn_v, C_DOUBLE).val
+        mslot = fb.alloca(8, 8, prefix='cs_m_')
+        sslot = fb.alloca(8, 8, prefix='cs_s_')
+        fb.emit(Store(mslot, md, IR_F64))
+        fb.emit(Store(sslot, sd, IR_F64))
+        mb = fb.fresh_reg(IR_U64, prefix='cs_mb_')
+        sb = fb.fresh_reg(IR_U64, prefix='cs_sb_')
+        fb.emit(Load(mb, mslot, IR_U64))
+        fb.emit(Load(sb, sslot, IR_U64))
+        m_clr = fb.fresh_reg(IR_U64, prefix='cs_mc_')
+        s_bit = fb.fresh_reg(IR_U64, prefix='cs_sm_')
+        comb = fb.fresh_reg(IR_U64, prefix='cs_c_')
+        fb.emit(BinOp(m_clr, BinOpKind.AND, mb, IntConst(0x7FFFFFFFFFFFFFFF, IR_U64)))
+        fb.emit(BinOp(s_bit, BinOpKind.AND, sb, IntConst(0x8000000000000000, IR_U64)))
+        fb.emit(BinOp(comb, BinOpKind.OR, m_clr, s_bit))
+        fb.emit(Store(mslot, comb, IR_U64))
+        res = fb.fresh_reg(IR_F64, prefix='cs_r_')
+        fb.emit(Load(res, mslot, IR_F64))
+        return TypedVal(res, C_DOUBLE)
+
+    def _lower_fp_classify(self, name: str, arg_node: ExprNode) -> TypedVal:
+        fb = self._s.cur_fb()
+        val = self._lower_expr(arg_node)
+        is_f32 = val.ty == C_FLOAT
+
+        if name == '__builtin_isnan':
+            fv = self._s.convert(val, C_FLOAT if is_f32 else C_DOUBLE).val
+            res = fb.fresh_reg(IR_I32, prefix='isnan_')
+            fb.emit(CmpOp(res, CmpPred.NE, fv, fv))
+            return TypedVal(res, C_INT)
+
+        if is_f32:
+            fv = self._s.convert(val, C_FLOAT).val
+            slot = fb.alloca(4, 4, prefix='fpc_')
+            fb.emit(Store(slot, fv, IR_F32))
+            bits = fb.fresh_reg(IR_U32, prefix='fpc_u_')
+            fb.emit(Load(bits, slot, IR_U32))
+            if name == '__builtin_isfinite':
+                exp = fb.fresh_reg(IR_U32, prefix='fpc_e_')
+                fb.emit(BinOp(exp, BinOpKind.AND, bits, IntConst(0x7F800000, IR_U32)))
+                res = fb.fresh_reg(IR_I32, prefix='isfin_')
+                fb.emit(CmpOp(res, CmpPred.NE, exp, IntConst(0x7F800000, IR_U32)))
+                return TypedVal(res, C_INT)
+
+            mag = fb.fresh_reg(IR_U32, prefix='fpc_m_')
+            fb.emit(BinOp(mag, BinOpKind.AND, bits, IntConst(0x7FFFFFFF, IR_U32)))
+            res = fb.fresh_reg(IR_I32, prefix='isinf_')
+            fb.emit(CmpOp(res, CmpPred.EQ, mag, IntConst(0x7F800000, IR_U32)))
+            return TypedVal(res, C_INT)
+
+        dv = self._s.convert(val, C_DOUBLE).val
+        slot = fb.alloca(8, 8, prefix='fpc_')
+        fb.emit(Store(slot, dv, IR_F64))
+        bits = fb.fresh_reg(IR_U64, prefix='fpc_u_')
+        fb.emit(Load(bits, slot, IR_U64))
+        if name == '__builtin_isfinite':
+            exp = fb.fresh_reg(IR_U64, prefix='fpc_e_')
+            fb.emit(BinOp(exp, BinOpKind.AND, bits, IntConst(0x7FF0000000000000, IR_U64)))
+            res = fb.fresh_reg(IR_I32, prefix='isfin_')
+            fb.emit(CmpOp(res, CmpPred.NE, exp, IntConst(0x7FF0000000000000, IR_U64)))
+            return TypedVal(res, C_INT)
+
+        mag = fb.fresh_reg(IR_U64, prefix='fpc_m_')
+        fb.emit(BinOp(mag, BinOpKind.AND, bits, IntConst(0x7FFFFFFFFFFFFFFF, IR_U64)))
+        res = fb.fresh_reg(IR_I32, prefix='isinf_')
+        fb.emit(CmpOp(res, CmpPred.EQ, mag, IntConst(0x7FF0000000000000, IR_U64)))
         return TypedVal(res, C_INT)
 
     def _va_list_ptr(self, node: ExprNode) -> IrValue:

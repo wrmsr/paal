@@ -753,3 +753,97 @@ def test_arm64_and_macho_dwarf_and_eh_frame(tmp_path):
             meh = subprocess.run(['llvm-dwarfdump', '--eh-frame', obj_p], capture_output=True, text=True, timeout=10, check=False)  # noqa: E501
             assert meh.returncode == 0, f'{dt.name}: {meh.stderr}'
             assert 'FDE' in meh.stdout
+
+
+@pytest.mark.parametrize('target_fn', [target_darwin_arm64, target_darwin_amd64])
+def test_darwin_sdk_predefines_and_common_symbols_link(target_fn) -> None:
+    """
+    Verify Darwin builtin macros expected by macOS SDK headers (`<libkern/OSByteOrder.h>`, `<TargetConditionals.h>`,
+    `<math.h>`) and Mach-O emission + linking of tentative/common globals (`Python/pyfpe.c` pattern).
+    """
+
+    tu1 = SourceInput(
+        'pyfpe_like.c',
+        """
+        #if !defined(__LITTLE_ENDIAN__)
+        #error Unknown endianess.
+        #endif
+
+        #if !(defined(__GNUC__) && defined(__APPLE_CC__) && defined(__APPLE__) && defined(__MACH__))
+        #error TargetConditionals.h: unknown compiler
+        #endif
+
+        #if !defined(__DYNAMIC__) || __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 120000
+        #error Missing Darwin deployment macros
+        #endif
+
+        int PyFPE_counter;
+        long PyFPE_jbuf[16];
+
+        static __inline__ int __inline_isnormalf(float x) {
+            return __builtin_isfinite(x) && __builtin_fabsf(x) >= __FLT_MIN__;
+        }
+
+        static __inline__ int __inline_isnormald(double x) {
+            return __builtin_isfinite(x) && __builtin_fabs(x) >= __DBL_MIN__;
+        }
+
+        #if __SIZEOF_LONG_DOUBLE__ == 8
+        static __inline__ int __inline_isnormall(long double x) {
+            return __builtin_isfinite(x) && __builtin_fabsl(x) >= __LDBL_MIN__;
+        }
+        #endif
+
+        int check_math_and_common(float f, double d) {
+            PyFPE_counter += 1;
+            int ld_ok = (double)__LDBL_MIN__ > 0.0;
+        #if __SIZEOF_LONG_DOUBLE__ == 8
+            ld_ok += __inline_isnormall((long double)d);
+        #endif
+            return __inline_isnormalf(f) + __inline_isnormald(d) + ld_ok;
+        }
+        """,
+    )
+    tu2 = SourceInput(
+        'main_common.c',
+        """
+        int PyFPE_counter;
+        extern int check_math_and_common(float f, double d);
+
+        int main(void) {
+            return check_math_and_common(1.5f, -2.5) + PyFPE_counter;
+        }
+        """,
+    )
+
+    target = target_fn()
+    drv = CompilerDriver(verify_ir=True)
+    ccfg = CompileConfig(target=target)
+    r1 = drv.compile_unit(tu1, config=ccfg)
+    r2 = drv.compile_unit(tu2, config=ccfg)
+
+    # Verify Mach-O `.o` emitted common symbols cleanly with expected size & alignment.
+    m1 = MachoReader().read(r1.object_bytes)
+    syms1 = {s.name: s for s in m1.symbols}
+    assert '_PyFPE_counter' in syms1
+    assert not syms1['_PyFPE_counter'].defined
+    assert syms1['_PyFPE_counter'].value == 4
+    assert syms1['_PyFPE_counter'].common_align == 4
+    assert '_PyFPE_jbuf' in syms1
+    assert syms1['_PyFPE_jbuf'].value == 128
+    assert syms1['_PyFPE_jbuf'].common_align == 8
+
+    # Link both raw Mach-O `.o` objects through MachoLinker (merges duplicate common `_PyFPE_counter`).
+    exe = drv.link_units(
+        [
+            LinkInput('pyfpe_like.o', raw_bytes=r1.object_bytes),
+            LinkInput('main_common.o', raw_bytes=r2.object_bytes),
+        ],
+        config=LinkConfig(target=target, crt_mode=CrtMode.NONE, libraries=()),
+    )
+    m_exe = MachoReader().read(exe.data)
+    assert m_exe.filetype == mc.MH_EXECUTE
+    exe_syms = {s.name for s in m_exe.symbols}
+    assert '_PyFPE_counter' in exe_syms
+    assert '_PyFPE_jbuf' in exe_syms
+    assert '_main' in exe_syms

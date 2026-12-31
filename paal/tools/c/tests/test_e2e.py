@@ -1505,3 +1505,70 @@ def test_e2e_slice4a_computed_goto_vm_and_known_bits(tmp_path) -> None:
     proc = _run_linked_exe(tmp_path, 'slice4a_e2e', linked.data)
     assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
     assert proc.stdout == 'slice4a_ok\n'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_e2e_float_limit_macros_and_fp_builtins(tmp_path) -> None:
+    """Verify predefined float/int limit macros and `__builtin_{fabs,copysign,isnan,isinf,isfinite,object_size}`."""
+
+    src = """
+    #include <stdio.h>
+
+    #if !defined(__LITTLE_ENDIAN__)
+    #error missing __LITTLE_ENDIAN__
+    #endif
+    #if __INT_MAX__ != 2147483647 || __SCHAR_MAX__ != 127 || __SHRT_MAX__ != 32767
+    #error bad int limit predefines
+    #endif
+    #if __FLT_RADIX__ != 2 || __FLT_MANT_DIG__ != 24 || __DBL_MANT_DIG__ != 53
+    #error bad float radix/mant predefines
+    #endif
+
+    int main(void) {
+        float fn = -3.5f;
+        double dn = -7.25;
+        if (__builtin_fabsf(fn) != 3.5f) return 1;
+        if (__builtin_fabs(dn) != 7.25) return 2;
+        if (__builtin_fabsl(-9.5) != 9.5) return 3;
+        if (__builtin_signbitf(__builtin_fabsf(-0.0f)) != 0) return 4;
+        if (__builtin_signbit(__builtin_fabs(-0.0)) != 0) return 5;
+
+        if (__builtin_copysignf(2.5f, -1.0f) != -2.5f) return 6;
+        if (__builtin_copysign(4.5, -1.0) != -4.5) return 7;
+        if (__builtin_signbit(__builtin_copysign(0.0, -1.0)) == 0) return 8;
+
+        double inf = __builtin_inf();
+        double nan = __builtin_nan("");
+        float finf = __builtin_inff();
+        float fnan = __builtin_nanf("");
+        if (!__builtin_isnan(nan) || !__builtin_isnan(fnan) || __builtin_isnan(1.0)) return 9;
+        if (!__builtin_isinf(inf) || !__builtin_isinf(-inf) || !__builtin_isinf(finf)) return 10;
+        if (__builtin_isinf(nan) || __builtin_isinf(1.0)) return 11;
+        if (!__builtin_isfinite(1.0) || !__builtin_isfinite(-0.0f)) return 12;
+        if (__builtin_isfinite(inf) || __builtin_isfinite(nan)) return 13;
+        if (__builtin_isfinite(finf) || __builtin_isfinite(fnan)) return 21;
+
+        if (!(__FLT_MIN__ > 0.0f && __FLT_MIN__ < 1e-37f && __FLT_MAX__ > 1e38f)) return 14;
+        if (!(__DBL_MIN__ > 0.0 && __DBL_MIN__ < 1e-307 && __DBL_MAX__ > 1e308)) return 15;
+        if (!(__FLT_DENORM_MIN__ > 0.0f && __FLT_DENORM_MIN__ < __FLT_MIN__)) return 16;
+        if (!(__DBL_DENORM_MIN__ > 0.0 && __DBL_DENORM_MIN__ < __DBL_MIN__)) return 17;
+        if (!((double)__LDBL_MIN__ > 0.0 && (double)__LDBL_MAX__ > 1e308)) return 20;
+
+        char buf[16];
+        if (__builtin_object_size(buf, 0) != (unsigned long)-1) return 18;
+        if (__builtin_object_size(buf, 2) != 0UL) return 19;
+
+        printf("fp_builtins_ok\\n");
+        return 0;
+    }
+    """
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver(verify_ir=True)
+    _, linked = drv.build_with_bundle(
+        [SourceInput('fp_builtins.c', src)],
+        bundle=bundle,
+        optimize=OptimizeConfig(level=2),
+    )
+    proc = _run_linked_exe(tmp_path, 'fp_builtins', linked.data)
+    assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
+    assert proc.stdout == 'fp_builtins_ok\n'

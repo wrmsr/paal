@@ -3333,7 +3333,7 @@ def _process_dataclass__c0239f7c14e75fcac3f67eca7bef99bdd9bc8fd2():
 
 
 @_register(
-    installer_sha1='ba2ee76170443bd8a99430fa08fa53bb7fa3ade0',
+    installer_sha1='ca2de90e25adbc6d3a34cc9a5b019662c97c91f3',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -3342,21 +3342,23 @@ def _process_dataclass__c0239f7c14e75fcac3f67eca7bef99bdd9bc8fd2():
             ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('section_index', Tru"
             "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('value', True, True, None"
             ", True, False, None, False, None), 'instance', 'missing', False), (('defined', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ("
-            "(), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "se, None, False, None), 'instance', 'missing', False), (('common_align', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), "
+            "False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.objfmts.macho.reading', 'ReadMachoSymbol'),
     ),
 )
-def _process_dataclass__ba2ee76170443bd8a99430fa08fa53bb7fa3ade0():
+def _process_dataclass__ca2de90e25adbc6d3a34cc9a5b019662c97c91f3():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__common_align__ = __dc_gen__spec__.fields[6].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -3375,13 +3377,14 @@ def _process_dataclass__ba2ee76170443bd8a99430fa08fa53bb7fa3ade0():
                     self.kind == other.kind and
                     self.section_index == other.section_index and
                     self.value == other.value and
-                    self.defined == other.defined
+                    self.defined == other.defined and
+                    self.common_align == other.common_align
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('name', 'binding', 'kind', 'section_index', 'value', 'defined'))
+        __dc_gen__frozen_field_names__ = frozenset(('name', 'binding', 'kind', 'section_index', 'value', 'defined', 'common_align'))
 
         def __setattr__(
             self,
@@ -3412,6 +3415,7 @@ def _process_dataclass__ba2ee76170443bd8a99430fa08fa53bb7fa3ade0():
                 self.section_index,
                 self.value,
                 self.defined,
+                self.common_align,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -3424,6 +3428,7 @@ def _process_dataclass__ba2ee76170443bd8a99430fa08fa53bb7fa3ade0():
             section_index,
             value,
             defined,
+            common_align=__dc_gen__init__default__common_align__,
         ):
             __dc_gen__object_setattr__(self, 'name', name)
             __dc_gen__object_setattr__(self, 'binding', binding)
@@ -3431,6 +3436,7 @@ def _process_dataclass__ba2ee76170443bd8a99430fa08fa53bb7fa3ade0():
             __dc_gen__object_setattr__(self, 'section_index', section_index)
             __dc_gen__object_setattr__(self, 'value', value)
             __dc_gen__object_setattr__(self, 'defined', defined)
+            __dc_gen__object_setattr__(self, 'common_align', common_align)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -3445,6 +3451,7 @@ def _process_dataclass__ba2ee76170443bd8a99430fa08fa53bb7fa3ade0():
                 'section_index',
                 'value',
                 'defined',
+                'common_align',
             ),
             return_type=None,
         )
@@ -3458,7 +3465,8 @@ def _process_dataclass__ba2ee76170443bd8a99430fa08fa53bb7fa3ade0():
                 f"kind={self.kind!r}, "
                 f"section_index={self.section_index!r}, "
                 f"value={self.value!r}, "
-                f"defined={self.defined!r}"
+                f"defined={self.defined!r}, "
+                f"common_align={self.common_align!r}"
                 ")"
             )
 

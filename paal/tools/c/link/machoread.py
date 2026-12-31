@@ -222,7 +222,7 @@ def read_macho_relocatable(name: str, data: bytes) -> LinkObject:
                     section=None,
                     offset=0,
                     size=sym.value,
-                    alignment=8,
+                    alignment=sym.common_align if sym.common_align > 0 else 8,
                     is_global=True,
                     is_common=True,
                 ))

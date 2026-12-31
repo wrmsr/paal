@@ -18,16 +18,28 @@ from ....relocations import Relocation
 from ....relocations import SymbolRef
 from ....relocations import SymbolRefModifier
 from ....sections import SectionKind
+from ....symbols import CommonSymbolDef
+from ....symbols import Symbol
 from ....symbols import SymbolBinding
 from ....symbols import SymbolKind
+from ....symbols import SymbolVisibility
 from ....tests.tools.llvmmc import assemble_object
 from ..consts import ARM64_RELOC_ADDEND
 from ..consts import ARM64_RELOC_BRANCH26
 from ..consts import ARM64_RELOC_PAGE21
 from ..consts import ARM64_RELOC_UNSIGNED
+from ..consts import LC_DYSYMTAB
+from ..consts import LC_SYMTAB
+from ..consts import N_EXT
+from ..consts import N_PEXT
+from ..consts import N_UNDF
 from ..consts import X86_64_RELOC_BRANCH
 from ..consts import X86_64_RELOC_SIGNED
 from ..reading import MachoReader
+from ..structs import HEADER_SIZE
+from ..structs import NLIST_SIZE
+from ..structs import MachHeader
+from ..structs import Nlist64
 from ..writing import MachoWriter
 
 
@@ -162,3 +174,89 @@ def test_pointer_field_must_fit_in_section(arch, kind):
     m.section(SectionKind.DATA).put(bytes(4), [Relocation(0, kind, '_ext', 42)])
     with pytest.raises(RelocationError, match='outside'):
         MachoWriter(arch).write(m)
+
+
+def _raw_nlist_and_dysym(data: bytes) -> tuple[dict[str, Nlist64], list[int]]:
+    hdr = MachHeader.unpack(data)
+    off = HEADER_SIZE
+    nlists: dict[str, Nlist64] = {}
+    dysym: list[int] = []
+    for _ in range(hdr.ncmds):
+        cmd = int.from_bytes(data[off:off + 4], 'little')
+        sz = int.from_bytes(data[off + 4:off + 8], 'little')
+        if cmd == LC_SYMTAB:
+            symoff = int.from_bytes(data[off + 8:off + 12], 'little')
+            nsyms = int.from_bytes(data[off + 12:off + 16], 'little')
+            stroff = int.from_bytes(data[off + 16:off + 20], 'little')
+            strsize = int.from_bytes(data[off + 20:off + 24], 'little')
+            strtab = data[stroff:stroff + strsize]
+            for i in range(nsyms):
+                nl = Nlist64.unpack_from(data, symoff + i * NLIST_SIZE)
+                end = strtab.index(b'\x00', nl.n_strx)
+                nlists[strtab[nl.n_strx:end].decode('utf-8')] = nl
+        elif cmd == LC_DYSYMTAB:
+            dysym = [int.from_bytes(data[off + 8 + 4 * k:off + 12 + 4 * k], 'little') for k in range(6)]
+        off += sz
+    return nlists, dysym
+
+
+@pytest.mark.parametrize(('arch', 'triple'), [
+    (Arch.ARM64, 'arm64-apple-macosx11.0.0'),
+    (Arch.AMD64, 'x86_64-apple-macosx11.0.0'),
+])
+def test_common_symbols_match_llvm(arch, triple):
+    m = Module()
+    if arch is Arch.ARM64:
+        a64 = Arm64Assembler()
+        a64.emit('adrp', a64.X0, SymbolRef('_a', 0, SymbolRefModifier.PAGE))
+        a64.emit('add', a64.X0, a64.X0, SymbolRef('_a', 0, SymbolRefModifier.PAGEOFF))
+        a64.ret()
+        frag = a64.finish()
+        ref_text = 'adrp x0, _a@PAGE\n add x0, x0, _a@PAGEOFF\n ret\n'
+    else:
+        x64 = Amd64Assembler()
+        x64.emit('leaq', rip(SymbolRef('_a')), x64.RAX)
+        x64.ret()
+        frag = x64.finish()
+        ref_text = 'leaq _a(%rip), %rax\n retq\n'
+
+    m.place_fragment('_f', frag, binding=SymbolBinding.GLOBAL)
+    m.define_common_symbol('_a', 4, alignment=4)
+    m.define_common_symbol('_b', 64, alignment=16)
+    m.add_symbol(Symbol(
+        name='_h',
+        binding=SymbolBinding.GLOBAL,
+        kind=SymbolKind.OBJECT,
+        defn=CommonSymbolDef(8, 8),
+        size=8,
+        visibility=SymbolVisibility.HIDDEN,
+    ))
+
+    ours_bytes = MachoWriter(arch).write(m)
+    ref_src = (
+        f'.text\n.globl _f\n_f:\n {ref_text}'
+        '.comm _a, 4, 2\n'
+        '.comm _b, 64, 4\n'
+        '.private_extern _h\n.comm _h, 8, 3\n'
+    )
+    ref_bytes = assemble_object(triple, ref_src)
+
+    ours_nl, ours_dysym = _raw_nlist_and_dysym(ours_bytes)
+    ref_nl, _ = _raw_nlist_and_dysym(ref_bytes)
+
+    for sym_name in ('_a', '_b', '_h'):
+        onl = ours_nl[sym_name]
+        rnl = ref_nl[sym_name]
+        assert (onl.n_type, onl.n_sect, onl.n_desc, onl.n_value) == (rnl.n_type, rnl.n_sect, rnl.n_desc, rnl.n_value)
+
+    assert ours_nl['_a'].n_type == (N_UNDF | N_EXT)
+    assert ours_nl['_h'].n_type == (N_UNDF | N_EXT | N_PEXT)
+    # All 3 common symbols must reside in LC_DYSYMTAB's undefined range [iundefsym, iundefsym + nundefsym).
+    assert ours_dysym[5] == 3
+
+    obj = MachoReader().read(ours_bytes)
+    syms = {s.name: s for s in obj.symbols}
+    assert not syms['_a'].defined and syms['_a'].value == 4 and syms['_a'].common_align == 4
+    assert not syms['_b'].defined and syms['_b'].value == 64 and syms['_b'].common_align == 16
+    assert not syms['_h'].defined and syms['_h'].value == 8 and syms['_h'].common_align == 8
+    assert any(r.symbol == '_a' for r in obj.relocations('__text'))

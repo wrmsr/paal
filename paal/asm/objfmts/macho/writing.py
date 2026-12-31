@@ -14,7 +14,6 @@ from ....utils import dataclasses as dc
 from ...arches import Arch
 from ...bits import align_up
 from ...bits import fits_sint
-from ...errors import UnsupportedFeatureError
 from ...lite.errors import RelocationError
 from ...modules import Module
 from ...sections import SectionKind
@@ -172,10 +171,15 @@ class MachoWriter:
     ) -> tuple[list[Nlist64], dict[str, int], DysymtabCommand, bytes]:
         addr_of_section = {s.kind: s.addr for s in secs}
 
-        defined = [s for s in module.symbols.values() if not isinstance(s.defn, UndefinedSymbolDef)]
-        locals_ = [s for s in defined if s.binding is SymbolBinding.LOCAL]
-        globals_ = [s for s in defined if s.binding in (SymbolBinding.GLOBAL, SymbolBinding.WEAK)]
-        undef_names = [n for n in module.undefined_symbol_names() if n not in module.symbols]
+        section_defined = [s for s in module.symbols.values() if isinstance(s.defn, SectionSymbolDef)]
+        commons = [s for s in module.symbols.values() if isinstance(s.defn, CommonSymbolDef)]
+        explicit_undefs = [s.name for s in module.symbols.values() if isinstance(s.defn, UndefinedSymbolDef)]
+        locals_ = [s for s in section_defined if s.binding is SymbolBinding.LOCAL]
+        globals_ = [s for s in section_defined if s.binding in (SymbolBinding.GLOBAL, SymbolBinding.WEAK)]
+        undef_names = [
+            *explicit_undefs,
+            *(n for n in module.undefined_symbol_names() if n not in module.symbols),
+        ]
 
         strtab = bytearray(b'\x00')
         str_off: dict[str, int] = {}
@@ -191,26 +195,36 @@ class MachoWriter:
         nlists: list[Nlist64] = []
         sym_index: dict[str, int] = {}
 
-        def emit(sym: Symbol, ext: bool) -> None:
+        def emit_section_sym(sym: Symbol, ext: bool) -> None:
             sym_index[sym.name] = len(nlists)
-            if isinstance(sym.defn, SectionSymbolDef):
-                pext = consts.N_PEXT if (ext and sym.visibility is SymbolVisibility.HIDDEN) else 0
-                n_type = consts.N_SECT | (consts.N_EXT if ext else 0) | pext
-                n_sect = sec_index[sym.defn.section.kind]
-                n_value = addr_of_section[sym.defn.section.kind] + sym.defn.offset
-            elif isinstance(sym.defn, CommonSymbolDef):
-                raise UnsupportedFeatureError('common symbols are not supported in Mach-O output')
-            else:
-                raise TypeError(sym.defn)
+            defn = check.isinstance(sym.defn, SectionSymbolDef)
+            pext = consts.N_PEXT if (ext and sym.visibility is SymbolVisibility.HIDDEN) else 0
+            n_type = consts.N_SECT | (consts.N_EXT if ext else 0) | pext
+            n_sect = sec_index[defn.section.kind]
+            n_value = addr_of_section[defn.section.kind] + defn.offset
             n_desc = consts.N_WEAK_DEF if sym.binding is SymbolBinding.WEAK else 0
             nlists.append(Nlist64(add_str(sym.name), n_type, n_sect, n_desc, n_value))
 
         for s in locals_:
-            emit(s, ext=False)
+            emit_section_sym(s, ext=False)
+
         iextdef = len(nlists)
         for s in globals_:
-            emit(s, ext=True)
+            emit_section_sym(s, ext=True)
+
+        # Mach-O encodes common symbols as external N_UNDF with nonzero n_value (size) and log2(align) in n_desc;
+        # LC_DYSYMTAB requires all N_UNDF entries (both common and undefined) in the trailing undefined range.
         iundef = len(nlists)
+        for s in commons:
+            defn = check.isinstance(s.defn, CommonSymbolDef)
+            sym_index[s.name] = len(nlists)
+            pext = consts.N_PEXT if s.visibility is SymbolVisibility.HIDDEN else 0
+            n_type = consts.N_UNDF | consts.N_EXT | pext
+            align_log2 = min(_log2_align(defn.alignment), 0x0f)
+            n_desc = align_log2 << consts.COMM_ALIGN_SHIFT
+            n_value = max(1, defn.size)
+            nlists.append(Nlist64(add_str(s.name), n_type, 0, n_desc, n_value))
+
         for n in undef_names:
             sym_index[n] = len(nlists)
             nlists.append(Nlist64(add_str(n), consts.N_UNDF | consts.N_EXT, 0, 0, 0))

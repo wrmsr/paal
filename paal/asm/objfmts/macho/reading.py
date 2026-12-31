@@ -43,6 +43,7 @@ class ReadMachoSymbol:
     section_index: int  # 1-based, 0 if undefined
     value: int
     defined: bool
+    common_align: int = 0
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -188,11 +189,19 @@ class MachoReader:
             nl = Nlist64.unpack_from(data, symoff + i * NLIST_SIZE)
             name = _cstr(strtab, nl.n_strx)
             names.append(name)
-            defined = (nl.n_type & consts.N_TYPE) == consts.N_SECT
-            if nl.n_type & consts.N_EXT:
+            n_type_kind = nl.n_type & consts.N_TYPE
+            defined = n_type_kind == consts.N_SECT
+            is_ext = bool(nl.n_type & consts.N_EXT)
+            if is_ext:
                 binding = SymbolBinding.WEAK if (nl.n_desc & consts.N_WEAK_DEF) else SymbolBinding.GLOBAL
             else:
                 binding = SymbolBinding.LOCAL
+
+            common_align = 0
+            if n_type_kind == consts.N_UNDF and is_ext and nl.n_value > 0:
+                align_log2 = (nl.n_desc & consts.COMM_ALIGN_MASK) >> consts.COMM_ALIGN_SHIFT
+                common_align = 1 << align_log2
+
             out.append(ReadMachoSymbol(
                 name=name,
                 binding=binding,
@@ -200,6 +209,7 @@ class MachoReader:
                 section_index=nl.n_sect,
                 value=nl.n_value,
                 defined=defined,
+                common_align=common_align,
             ))
         return out, names
 
