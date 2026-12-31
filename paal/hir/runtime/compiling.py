@@ -43,8 +43,10 @@ from ..ir.ops import UnboxedRetShape
 from ..ir.printing import format_graph
 from ..ir.verifying import verify
 from ..lifting.calls import BUILTIN_KINDS
+from ..lifting.capabilities.inliningstate import DEFAULT_INLINING_CONFIG
 from ..lifting.capabilities.inliningstate import InliningConfig
 from ..lifting.errors import HirUnsupportedError
+from ..lifting.inlining.planner import choose_retracted_splices
 from ..lifting.lifter import LiftCallbacks
 from ..lifting.lifter import LiftEnvironment
 from ..lifting.lifter import LiftFeedback
@@ -70,6 +72,7 @@ from ..lowering.framelessplan import UNBOXED_MAX_MACHINE_BYTES
 from ..lowering.framelessplan import can_frameless
 from ..lowering.framelessplan import can_frameless_coro
 from ..lowering.framelessplan import compute_unboxed_plan
+from ..lowering.framelessplan import frameless_block_overflow
 from ..lowering.framelessplan import frameless_waiting_states
 from ..lowering.framelessplan import unboxed_waiting_states
 from ..lowering.inputs import NO_LOWER_HOOKS
@@ -102,6 +105,8 @@ from .packaging import collect_leave_sites
 from .packaging import collect_pins
 from .packaging import collect_reprofilable_sites
 from .packaging import pack_code_memory
+from .profitability import evaluate_graph_profitability
+from .profitconfig import ProfitabilityConfig
 from .tiers import BY_KIND
 from .tiers import OPTIMIZING
 from .tiers import Tier
@@ -333,6 +338,7 @@ class Inputs:
     unboxed_shapes: UnboxedShapeRegistry | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     allow_instrumented: bool = False
     inlining_config: InliningConfig | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    profitability: ProfitabilityConfig | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 def made_from(
@@ -445,52 +451,81 @@ def build_graph(
         raise HirUnsupportedError(e.reason, e.detail) from None
 
     dicts, site_plans = made.dicts, made.site_plans
-    graph = lift(
-        LiftTarget(
-            code=code,
-            decoded=decoded,
-            nlocalsplus=ci.nlocalsplus,
-        ),
-        LiftFeedback(
-            profile=made.profile,
-            profiles=made.profiles,
-            calls=site_plans.calls if site_plans is not None else NO_CALL_PLANS,
-            spliced=made.spliced,
-            despecialized=made.despecialize,
-            big_ints=made.big_ints,
-            managed_dict=made.managed_dict,
-            recording=made.recording,
-        ),
-        LiftEnvironment(
-            observed=made.observed,
-            dicts=dicts,
-            # (the planner compiled for these very dicts: the lowering then checks them at entry)
-            watched=(
-                site_plans is not None and
-                dicts is not None and
-                site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
-            ),
-            speculates=made.tier.speculates,
-            direct_entries=direct_entries,
-            allow_instrumented=made.allow_instrumented,
-            inlining=made.inlining_config,
-        ),
-        LiftCallbacks(
-            plan_callee=plan_calls if made.tier.speculates else None,
-            # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
-            # debugger is asked after)
-            runnable=generic.supported,
-            calls_python=generic.runs_a_call,
-            check_abort=check_abort,
-            frameless_cache=made.frameless_cache,
-            unboxed_sig_cache=made.unboxed_sig_cache,
-            unboxed_shapes=made.unboxed_shapes,
-        ),
+    inlining_cfg = made.inlining_config if made.inlining_config is not None else DEFAULT_INLINING_CONFIG
+    watched = (
+        site_plans is not None and
+        dicts is not None and
+        site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
     )
+    lift_target = LiftTarget(
+        code=code,
+        decoded=decoded,
+        nlocalsplus=ci.nlocalsplus,
+    )
+    lift_feedback = LiftFeedback(
+        profile=made.profile,
+        profiles=made.profiles,
+        calls=site_plans.calls if site_plans is not None else NO_CALL_PLANS,
+        spliced=made.spliced,
+        despecialized=made.despecialize,
+        big_ints=made.big_ints,
+        managed_dict=made.managed_dict,
+        recording=made.recording,
+    )
+    lift_callbacks = LiftCallbacks(
+        plan_callee=plan_calls if made.tier.speculates else None,
+        # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
+        # debugger is asked after)
+        runnable=generic.supported,
+        calls_python=generic.runs_a_call,
+        check_abort=check_abort,
+        frameless_cache=made.frameless_cache,
+        unboxed_sig_cache=made.unboxed_sig_cache,
+        unboxed_shapes=made.unboxed_shapes,
+    )
+
+    def _lift_once(no_splice: frozenset[int] = frozenset()) -> Graph:
+        return lift(
+            lift_target,
+            lift_feedback,
+            LiftEnvironment(
+                observed=made.observed,
+                dicts=dicts,
+                # (the planner compiled for these very dicts: the lowering then checks them at entry)
+                watched=watched,
+                speculates=made.tier.speculates,
+                direct_entries=direct_entries,
+                allow_instrumented=made.allow_instrumented,
+                inlining=made.inlining_config,
+                no_splice=no_splice,
+            ),
+            lift_callbacks,
+        )
+
+    graph = _lift_once()
 
     try:
         graph.relocating = relocating
         verify(graph)
+
+        if (
+            made.tier.speculates and
+            inlining_cfg.enable_value_ranking and
+            len(graph.spliced_records) >= 2 and
+            not graph.observed
+        ):
+            fl_overflow = frameless_block_overflow(graph, code)
+            retract = choose_retracted_splices(
+                graph,
+                inlining_cfg,
+                frameless_overflow_blocks=fl_overflow,
+            )
+            if retract:
+                _dispose_graph(graph)
+                graph = _lift_once(no_splice=retract)
+                graph.relocating = relocating
+                graph.retracted_spliced = retract
+                verify(graph)
 
         run_passes = (
             passes if passes is not None else
@@ -665,6 +700,24 @@ def generate(
     owns_ins_memos = ins_memos is None
     eff_ins_memos: InsMemos = InsMemoCache() if ins_memos is None else ins_memos
     try:
+        if (
+            tier.speculates and
+            target is None and
+            force is None and
+            made.profitability is not None and
+            made.profitability.enabled and
+            made.profitability.post_pass and
+            (made.recording is None or not made.recording.only)
+        ):
+            verdict = evaluate_graph_profitability(
+                graph,
+                code,
+                made.profitability,
+                direct_entries=direct_entries,
+            )
+            if not verdict.profitable:
+                raise HirUnsupportedError('unprofitable', verdict.detail or verdict.reason)
+
         if abort_cb is not None:
             abort_cb()
         helpers = SymbolTable(_rt.get_helper_addrs()) if helpers is None else helpers

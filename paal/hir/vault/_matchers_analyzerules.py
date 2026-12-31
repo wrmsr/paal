@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'vault_analyze_op' (fingerprint=775d08a35f8e02bb)."""
+"""Prebuilt compiled matcher for 'vault_analyze_op' (fingerprint=7b07a6670500f5ca)."""
 import typing as ta
 
 from ..ir.ops import AbcToken as _T_AbcToken
@@ -37,6 +37,8 @@ from ..ir.ops import GuardType as _T_GuardType
 from ..ir.ops import GuardUnshadowed as _T_GuardUnshadowed
 from ..ir.ops import GuardVersionSet as _T_GuardVersionSet
 from ..ir.ops import IntCompareObj as _T_IntCompareObj
+from ..ir.ops import IntMask as _T_IntMask
+from ..ir.ops import IntWideChain as _T_IntWideChain
 from ..ir.ops import IsInstance as _T_IsInstance
 from ..ir.ops import IsInstanceKnown as _T_IsInstanceKnown
 from ..ir.ops import IsTypeVersion as _T_IsTypeVersion
@@ -83,6 +85,8 @@ from .analyzerules import _an_guard_type as _h__an_guard_type
 from .analyzerules import _an_guard_unshadowed as _h__an_guard_unshadowed
 from .analyzerules import _an_guard_version_set as _h__an_guard_version_set
 from .analyzerules import _an_int_compare_obj as _h__an_int_compare_obj
+from .analyzerules import _an_int_mask as _h__an_int_mask
+from .analyzerules import _an_int_wide_chain as _h__an_int_wide_chain
 from .analyzerules import _an_is_type_version as _h__an_is_type_version
 from .analyzerules import _an_isinstance as _h__an_isinstance
 from .analyzerules import _an_leaf as _h__an_leaf
@@ -105,10 +109,12 @@ from .analyzerules import _an_virtual_record as _h__an_virtual_record
 
 MATCHER_NAME: str = 'vault_analyze_op'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '775d08a35f8e02bbd482d9fa6553e29b6a6fb53a519a167e246418e644dcf30d'
+FINGERPRINT: str = '7b07a6670500f5caa3b7ef8d5b8cc63ab9b5666266ef629643913452146d45a9'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_an_const_int',
+    '_an_int_mask',
+    '_an_int_wide_chain',
     '_an_const',
     '_an_const_float',
     '_an_guard_is',
@@ -157,6 +163,8 @@ RULE_NAMES: tuple[str, ...] = (
 
 DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_ConstInt: _h__an_const_int,
+    _T_IntMask: _h__an_int_mask,
+    _T_IntWideChain: _h__an_int_wide_chain,
     _T_Const: _h__an_const,
     _T_ConstFloat: _h__an_const_float,
     _T_GuardIs: _h__an_guard_is,

@@ -59,6 +59,7 @@ from ..profiling.probes import the
 from ..runtime.compiling import Inputs
 from ..runtime.compiling import build_graph
 from ..runtime.compiling import inline_refcounts_for
+from ..runtime.profitability import evaluate_graph_profitability
 from .analyzeseed import analyze_graph as _analyze_graph
 from .artifact import CachedArtifact
 from .artifact import FramelessPart
@@ -478,6 +479,23 @@ def compile_relocatable(
         check_abort=check_compile_cancelled,
     )
     try:
+        if (
+            made.tier.speculates and
+            made.profitability is not None and
+            made.profitability.enabled and
+            made.profitability.post_pass
+        ):
+            verdict = evaluate_graph_profitability(
+                graph,
+                code,
+                made.profitability,
+                direct_entries=direct_entries,
+            )
+            if not verdict.profitable:
+                from ..lifting.errors import HirUnsupportedError  # noqa: PLC0415
+
+                raise HirUnsupportedError('unprofitable', verdict.detail or verdict.reason)
+
         helpers = _setup_helpers(
             tgt,
             target=target,

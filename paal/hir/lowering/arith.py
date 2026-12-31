@@ -8,6 +8,7 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.ops import ConstInt
 from ..ir.ops import IntBinary
+from ..ir.ops import IntWideChain
 from ..ir.values import Value
 from .assets import RuntimeAssets
 from .guardsink import GuardDeoptSink
@@ -248,6 +249,472 @@ class ArithLowering:
         # Both operands are in [-2**59, 2**59 - 1], so add/sub cannot overflow i64; check result stays in range.
         emit_check_s59(mir, result, miss)
         return result
+
+    def emit_int_wide_chain(self, op: IntWideChain) -> MirValue:
+        """
+        Lower `IntWideChain`:
+        - `mode == 'wrap_u64'`: exact inline 64-bit wrapping ops ending in non-negative `& mask`.
+        - `mode == 'wide_i128'`: hot single-word `s59` path with out-of-line 2-word `i128` cold path (or direct
+          2-word `i128` when `always_wide=True` or a constant operand exceeds `s59`).
+        """
+
+        mir = self._mir
+        b = mir.b
+        steps = op.steps
+        miss = self._guards.leave(check.not_none(op.state)) if op.can_leave else ''
+
+        def step_val(idx: int, cval: int | None) -> MirValue:
+            if idx >= 0:
+                return mir.val(op.args[idx])
+            return ScalarConst(check.not_none(cval))
+
+        if op.mode == 'wrap_u64':
+            if op.can_leave:
+                for s_op, s_idx, _rev, _cval in steps:
+                    if s_op == 'lshift' and s_idx >= 0:
+                        ok_s = mir.cont()
+                        b.jnz(b.cmp('cultl', mir.val(op.args[s_idx]), 64, ty=Ty.W), ok_s, miss)
+                        b.block(ok_s)
+                last_idx = steps[-1][1]
+                if last_idx >= 0:
+                    ok_m = mir.cont()
+                    b.jnz(b.cmp('csgel', mir.val(op.args[last_idx]), 0, ty=Ty.W), ok_m, miss)
+                    b.block(ok_m)
+
+            cur = mir.val(op.args[0])
+            for s_op, s_idx, rev, cval in steps:
+                rhs = step_val(s_idx, cval)
+                if s_op == 'add':
+                    cur = b.add(cur, rhs, ty=Ty.L)
+                elif s_op == 'sub':
+                    cur = b.sub(rhs, cur, ty=Ty.L) if rev else b.sub(cur, rhs, ty=Ty.L)
+                elif s_op == 'mul':
+                    cur = b.mul(cur, rhs, ty=Ty.L)
+                elif s_op == 'lshift':
+                    cur = b.shl(cur, rhs, ty=Ty.L)
+                elif s_op == 'and':
+                    cur = b.and_(cur, rhs, ty=Ty.L)
+                elif s_op == 'or':
+                    cur = b.or_(cur, rhs, ty=Ty.L)
+                elif s_op == 'xor':
+                    cur = b.xor(cur, rhs, ty=Ty.L)
+                else:
+                    raise ValueError(f'unexpected wrap_u64 step op {s_op!r}')
+            return cur
+
+        # `mode == 'wide_i128'`: validate all preconditions before entering fast/wide paths.
+        if op.can_leave:
+            for s_op, s_idx, _rev, _cval in steps:
+                if s_op in ('lshift', 'rshift') and s_idx >= 0:
+                    ok_s = mir.cont()
+                    b.jnz(b.cmp('cultl', mir.val(op.args[s_idx]), 64, ty=Ty.W), ok_s, miss)
+                    b.block(ok_s)
+            last_op, last_idx, _, _ = steps[-1]
+            if last_op == 'mod' and last_idx >= 0:
+                ok_d = mir.cont()
+                b.jnz(b.cmp('cnel', mir.val(op.args[last_idx]), 0, ty=Ty.W), ok_d, miss)
+                b.block(ok_d)
+            elif last_op == 'and' and last_idx >= 0:
+                ok_m = mir.cont()
+                b.jnz(b.cmp('csgel', mir.val(op.args[last_idx]), 0, ty=Ty.W), ok_m, miss)
+                b.block(ok_m)
+
+        # Constants outside `[-2**59, 2**59 - 1]` (or mul constants with `|c| >= 2**29`) skip the doomed fast check.
+        eff_always_wide = op.always_wide or any(
+            s_idx < 0 and s_c is not None and not (-(1 << 59) <= s_c < (1 << 59))
+            for _s_op, s_idx, _rev, s_c in steps
+        )
+        if not eff_always_wide and steps[0][0] == 'mul' and steps[0][1] < 0:
+            c0 = check.not_none(steps[0][3])
+            if abs(c0) >= (1 << 29):
+                eff_always_wide = True
+
+        # Fast specialized 2-step / 3-step shapes (zero stack scratch allocs!).
+        a0 = mir.val(op.args[0])
+        if (
+            len(steps) == 2 and
+            steps[0][0] == 'mul' and
+            steps[1][0] == 'mod' and
+            not steps[1][2]
+        ):
+            b_val = step_val(steps[0][1], steps[0][3])
+            b_const = steps[0][3] if steps[0][1] < 0 else None
+            m_val = step_val(steps[1][1], steps[1][3])
+            m_const = steps[1][3] if steps[1][1] < 0 else None
+            return self._emit_wide_mul_mod(a0, b_val, b_const, m_val, m_const, eff_always_wide)
+
+        if (
+            len(steps) == 3 and
+            steps[0][0] == 'mul' and
+            steps[1][0] in ('add', 'sub') and
+            not steps[1][2] and
+            steps[2][0] == 'mod' and
+            not steps[2][2]
+        ):
+            b_val = step_val(steps[0][1], steps[0][3])
+            c_idx, c_raw = steps[1][1], steps[1][3]
+            if steps[1][0] == 'add':
+                c_val = step_val(c_idx, c_raw)
+                sub_ok = True
+            elif c_idx >= 0:
+                c_val = b.sub(0, mir.val(op.args[c_idx]), ty=Ty.L)
+                sub_ok = True
+            elif c_raw is not None and c_raw != -(1 << 63):
+                c_val = ScalarConst(-c_raw)
+                sub_ok = True
+            else:
+                c_val = ScalarConst(0)
+                sub_ok = False
+            if sub_ok:
+                m_val = step_val(steps[2][1], steps[2][3])
+                m_const = steps[2][3] if steps[2][1] < 0 else None
+                return self._emit_wide_mul_add_mod(
+                    a0,
+                    b_val,
+                    steps[0][3] if steps[0][1] < 0 else None,
+                    c_val,
+                    m_val,
+                    m_const,
+                    eff_always_wide,
+                )
+
+        if (
+            len(steps) == 2 and
+            steps[0][0] == 'mul' and
+            steps[1][0] == 'rshift' and
+            not steps[1][2]
+        ):
+            b_val = step_val(steps[0][1], steps[0][3])
+            k_val = step_val(steps[1][1], steps[1][3])
+            return self._emit_wide_mul_rshift(
+                a0,
+                b_val,
+                steps[0][3] if steps[0][1] < 0 else None,
+                k_val,
+                eff_always_wide,
+                miss,
+            )
+
+        return self._emit_wide_i128_general(op, eff_always_wide, miss)
+
+    def _emit_s59_mod_pos(self, val: MirValue, m_val: MirValue, m_const: int | None) -> tuple[str, MirValue]:
+        """Emit exact Python `val % m` assuming `val` in `s59` and `m > 0`; returns `(end_block_label, res)`."""
+
+        mir = self._mir
+        b = mir.b
+        if m_const is not None and m_const > 0 and (m_const & (m_const - 1)) == 0:
+            return check.not_none(mir.b.cur_block).label, b.and_(val, ScalarConst(m_const - 1), ty=Ty.L)
+
+        nonneg, neg, done = mir.cont(), mir.cont(cold=True), mir.cont()
+        b.jnz(b.cmp('csgel', val, 0, ty=Ty.W), nonneg, neg)
+        b.block(nonneg)
+        res_p = b.rem(val, m_val, ty=Ty.L)
+        b.jmp(done)
+        b.block(neg, cold=True)
+        r0 = b.rem(val, m_val, ty=Ty.L)
+        res_n = b.add(r0, b.mul(b.cmp('cnel', r0, 0, ty=Ty.L), m_val, ty=Ty.L), ty=Ty.L)
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((nonneg, res_p), (neg, res_n))))
+        return done, out
+
+    def _emit_mul_small_test(self, a: MirValue, b_val: MirValue, b_const: int | None) -> MirValue:
+        b = self._mir.b
+        al = b.xor(a, b.sar(a, 63, ty=Ty.L), ty=Ty.L)
+        if b_const is not None:
+            ar_v = b_const ^ (-1 if b_const < 0 else 0)
+            mag: MirValue = al if ar_v == 0 else b.or_(al, ScalarConst(ar_v), ty=Ty.L)
+        else:
+            ar = b.xor(b_val, b.sar(b_val, 63, ty=Ty.L), ty=Ty.L)
+            mag = b.or_(al, ar, ty=Ty.L)
+        return b.cmp('cultl', mag, ScalarConst(1 << 29), ty=Ty.W)
+
+    def _emit_wide_mul_mod(
+            self,
+            a: MirValue,
+            b_val: MirValue,
+            b_const: int | None,
+            m_val: MirValue,
+            m_const: int | None,
+            always_wide: bool,
+    ) -> MirValue:
+        mir = self._mir
+        b = mir.b
+        helper = self._assets.helper('ll_wide_mul_mod')
+        if always_wide or (m_const is not None and m_const < 0):
+            return check.not_none(b.call(helper, [(Ty.L, a), (Ty.L, b_val), (Ty.L, m_val)], ty=Ty.L))
+
+        fast_chk, fast, wide, done = mir.cont(), mir.cont(), mir.cont(cold=True), mir.cont()
+        b.jnz(self._emit_mul_small_test(a, b_val, b_const), fast_chk, wide)
+        b.block(fast_chk)
+        if m_const is not None and m_const > 0:
+            b.jmp(fast)
+        else:
+            b.jnz(b.cmp('csgtl', m_val, 0, ty=Ty.W), fast, wide)
+        b.block(fast)
+        prod = b.mul(a, b_val, ty=Ty.L)
+        fast_end, res_f = self._emit_s59_mod_pos(prod, m_val, m_const)
+        b.jmp(done)
+        b.block(wide, cold=True)
+        res_w = check.not_none(b.call(helper, [(Ty.L, a), (Ty.L, b_val), (Ty.L, m_val)], ty=Ty.L))
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast_end, res_f), (wide, res_w))))
+        return out
+
+    def _emit_wide_mul_add_mod(
+            self,
+            a: MirValue,
+            b_val: MirValue,
+            b_const: int | None,
+            c_val: MirValue,
+            m_val: MirValue,
+            m_const: int | None,
+            always_wide: bool,
+    ) -> MirValue:
+        mir = self._mir
+        b = mir.b
+        helper = self._assets.helper('ll_wide_mul_add_mod')
+        if always_wide or (m_const is not None and m_const < 0):
+            return check.not_none(b.call(helper, [(Ty.L, a), (Ty.L, b_val), (Ty.L, c_val), (Ty.L, m_val)], ty=Ty.L))
+
+        fast_chk, fast_add, fast_mod, wide, done = (
+            mir.cont(),
+            mir.cont(),
+            mir.cont(),
+            mir.cont(cold=True),
+            mir.cont(),
+        )
+        b.jnz(self._emit_mul_small_test(a, b_val, b_const), fast_chk, wide)
+        b.block(fast_chk)
+        if m_const is not None and m_const > 0:
+            b.jmp(fast_add)
+        else:
+            b.jnz(b.cmp('csgtl', m_val, 0, ty=Ty.W), fast_add, wide)
+        b.block(fast_add)
+        sum_v = b.add(b.mul(a, b_val, ty=Ty.L), c_val, ty=Ty.L)
+        b.jnz(b.cmp('ceql', b.sar(b.shl(sum_v, 4, ty=Ty.L), 4, ty=Ty.L), sum_v, ty=Ty.W), fast_mod, wide)
+        b.block(fast_mod)
+        fast_end, res_f = self._emit_s59_mod_pos(sum_v, m_val, m_const)
+        b.jmp(done)
+        b.block(wide, cold=True)
+        res_w = check.not_none(b.call(helper, [(Ty.L, a), (Ty.L, b_val), (Ty.L, c_val), (Ty.L, m_val)], ty=Ty.L))
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast_end, res_f), (wide, res_w))))
+        return out
+
+    def _emit_wide_mul_rshift(
+            self,
+            a: MirValue,
+            b_val: MirValue,
+            b_const: int | None,
+            k_val: MirValue,
+            always_wide: bool,
+            miss: str,
+    ) -> MirValue:
+        mir = self._mir
+        b = mir.b
+        helper = self._assets.helper('ll_wide_mul_rshift_s59')
+        int64_min = ScalarConst(-(1 << 63))
+        if always_wide:
+            res_w = check.not_none(b.call(helper, [(Ty.L, a), (Ty.L, b_val), (Ty.L, k_val)], ty=Ty.L))
+            ok = mir.cont()
+            b.jnz(b.cmp('cnel', res_w, int64_min, ty=Ty.W), ok, miss)
+            b.block(ok)
+            return res_w
+
+        fast, wide, done = mir.cont(), mir.cont(cold=True), mir.cont()
+        b.jnz(self._emit_mul_small_test(a, b_val, b_const), fast, wide)
+        b.block(fast)
+        res_f = b.sar(b.mul(a, b_val, ty=Ty.L), k_val, ty=Ty.L)
+        b.jmp(done)
+        b.block(wide, cold=True)
+        res_w = check.not_none(b.call(helper, [(Ty.L, a), (Ty.L, b_val), (Ty.L, k_val)], ty=Ty.L))
+        b.jnz(b.cmp('cnel', res_w, int64_min, ty=Ty.W), done, miss)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast, res_f), (wide, res_w))))
+        return out
+
+    def _emit_wide_i128_body(self, op: IntWideChain, miss: str) -> MirValue:
+        """Emit 2-word signed `(lo: u64, hi: i64)` execution for all steps of `op`."""
+
+        mir = self._mir
+        b = mir.b
+        steps = op.steps
+
+        def step_val(idx: int, cval: int | None) -> MirValue:
+            if idx >= 0:
+                return mir.val(op.args[idx])
+            return ScalarConst(check.not_none(cval))
+
+        a0 = mir.val(op.args[0])
+        s0_op, s0_idx, s0_rev, s0_c = steps[0]
+        r0 = step_val(s0_idx, s0_c)
+
+        # Initialize 128-bit accumulator `(lo, hi)`.
+        if s0_op == 'mul':
+            buf = mir.scratch
+            b.call(self._assets.helper('ll_wide_mul_into'), [(Ty.L, buf), (Ty.L, a0), (Ty.L, r0)], ty=Ty.W)
+            lo: MirValue = b.load(buf, ty=Ty.L)
+            hi: MirValue = b.load(b.add(buf, 8), ty=Ty.L)
+        elif s0_op == 'add':
+            lo = b.add(a0, r0, ty=Ty.L)
+            carry = b.cmp('cultl', lo, a0, ty=Ty.L)
+            hi = b.add(b.add(b.sar(a0, 63, ty=Ty.L), b.sar(r0, 63, ty=Ty.L), ty=Ty.L), carry, ty=Ty.L)
+        elif s0_op == 'sub':
+            lhs_s, rhs_s = (r0, a0) if s0_rev else (a0, r0)
+            lo = b.sub(lhs_s, rhs_s, ty=Ty.L)
+            borrow = b.cmp('cultl', lhs_s, rhs_s, ty=Ty.L)
+            hi = b.sub(b.sub(b.sar(lhs_s, 63, ty=Ty.L), b.sar(rhs_s, 63, ty=Ty.L), ty=Ty.L), borrow, ty=Ty.L)
+        elif s0_op == 'lshift':
+            hi0 = b.sar(a0, 63, ty=Ty.L)
+            lo = b.shl(a0, r0, ty=Ty.L)
+            inv_k = b.sub(ScalarConst(63), r0, ty=Ty.L)
+            hi = b.or_(b.shl(hi0, r0, ty=Ty.L), b.shr(b.shr(a0, 1, ty=Ty.L), inv_k, ty=Ty.L), ty=Ty.L)
+        else:
+            raise ValueError(f'unexpected wide_i128 start op {s0_op!r}')
+
+        for s_op, s_idx, rev, cval in steps[1:-1]:
+            rhs = step_val(s_idx, cval)
+            if s_op == 'add':
+                lo2 = b.add(lo, rhs, ty=Ty.L)
+                c_bit = b.cmp('cultl', lo2, lo, ty=Ty.L)
+                hi = b.add(b.add(hi, b.sar(rhs, 63, ty=Ty.L), ty=Ty.L), c_bit, ty=Ty.L)
+                lo = lo2
+            elif s_op == 'sub':
+                if rev:
+                    lo2 = b.sub(rhs, lo, ty=Ty.L)
+                    bw = b.cmp('cultl', rhs, lo, ty=Ty.L)
+                    hi = b.sub(b.sub(b.sar(rhs, 63, ty=Ty.L), hi, ty=Ty.L), bw, ty=Ty.L)
+                else:
+                    lo2 = b.sub(lo, rhs, ty=Ty.L)
+                    bw = b.cmp('cultl', lo, rhs, ty=Ty.L)
+                    hi = b.sub(b.sub(hi, b.sar(rhs, 63, ty=Ty.L), ty=Ty.L), bw, ty=Ty.L)
+                lo = lo2
+            elif s_op == 'or':
+                lo = b.or_(lo, rhs, ty=Ty.L)
+                hi = b.or_(hi, b.sar(rhs, 63, ty=Ty.L), ty=Ty.L)
+            elif s_op == 'xor':
+                lo = b.xor(lo, rhs, ty=Ty.L)
+                hi = b.xor(hi, b.sar(rhs, 63, ty=Ty.L), ty=Ty.L)
+            elif s_op == 'rshift':
+                inv_k = b.sub(ScalarConst(63), rhs, ty=Ty.L)
+                lo = b.or_(b.shr(lo, rhs, ty=Ty.L), b.shl(b.shl(hi, 1, ty=Ty.L), inv_k, ty=Ty.L), ty=Ty.L)
+                hi = b.sar(hi, rhs, ty=Ty.L)
+            else:
+                raise ValueError(f'unexpected wide_i128 mid op {s_op!r}')
+
+        last_op, last_idx, _last_rev, last_c = steps[-1]
+        last_rhs = step_val(last_idx, last_c)
+        if last_op == 'and':
+            return b.and_(lo, last_rhs, ty=Ty.L)
+        if last_op == 'mod':
+            buf = mir.scratch
+            b.store(lo, buf, ty=Ty.L)
+            b.store(hi, b.add(buf, 8), ty=Ty.L)
+            return check.not_none(
+                b.call(self._assets.helper('ll_wide_mod_from'), [(Ty.L, buf), (Ty.L, last_rhs)], ty=Ty.L),
+            )
+        if last_op == 'rshift':
+            inv_k = b.sub(ScalarConst(63), last_rhs, ty=Ty.L)
+            lo_r = b.or_(b.shr(lo, last_rhs, ty=Ty.L), b.shl(b.shl(hi, 1, ty=Ty.L), inv_k, ty=Ty.L), ty=Ty.L)
+            hi_r = b.sar(hi, last_rhs, ty=Ty.L)
+            ok_i64 = mir.cont()
+            b.jnz(b.cmp('ceql', hi_r, b.sar(lo_r, 63, ty=Ty.L), ty=Ty.W), ok_i64, miss)
+            b.block(ok_i64)
+            emit_check_s59(mir, lo_r, miss)
+            return lo_r
+        raise ValueError(f'unexpected wide_i128 end op {last_op!r}')
+
+    def _emit_wide_i128_general(self, op: IntWideChain, always_wide: bool, miss: str) -> MirValue:
+        mir = self._mir
+        b = mir.b
+        if always_wide:
+            return self._emit_wide_i128_body(op, miss)
+
+        steps = op.steps
+
+        def step_val(idx: int, cval: int | None) -> MirValue:
+            if idx >= 0:
+                return mir.val(op.args[idx])
+            return ScalarConst(check.not_none(cval))
+
+        wide = mir.cont(cold=True)
+        done = mir.cont()
+
+        # Hot single-word `s59` path: on any overflow (or `m <= 0` for `mod`), branch directly to `wide`.
+        cur = mir.val(op.args[0])
+        for i, (s_op, s_idx, rev, cval) in enumerate(steps):
+            rhs = step_val(s_idx, cval)
+            is_last = i == len(steps) - 1
+            if s_op == 'mul':
+                ok_mul = mir.cont()
+                b.jnz(self._emit_mul_small_test(cur, rhs, cval if s_idx < 0 else None), ok_mul, wide)
+                b.block(ok_mul)
+                cur = b.mul(cur, rhs, ty=Ty.L)
+            elif s_op == 'lshift':
+                nxt_val = b.shl(cur, rhs, ty=Ty.L)
+                ok_sh1, ok_sh2 = mir.cont(), mir.cont()
+                b.jnz(b.cmp('ceql', b.sar(nxt_val, rhs, ty=Ty.L), cur, ty=Ty.W), ok_sh1, wide)
+                b.block(ok_sh1)
+                b.jnz(b.cmp('ceql', b.sar(b.shl(nxt_val, 4, ty=Ty.L), 4, ty=Ty.L), nxt_val, ty=Ty.W), ok_sh2, wide)
+                b.block(ok_sh2)
+                cur = nxt_val
+            elif s_op in ('add', 'sub'):
+                nxt_val = (
+                    b.add(cur, rhs, ty=Ty.L)
+                    if s_op == 'add' else
+                    (b.sub(rhs, cur, ty=Ty.L) if rev else b.sub(cur, rhs, ty=Ty.L))
+                )
+                ok_a = mir.cont()
+                b.jnz(b.cmp('ceql', b.sar(b.shl(nxt_val, 4, ty=Ty.L), 4, ty=Ty.L), nxt_val, ty=Ty.W), ok_a, wide)
+                b.block(ok_a)
+                cur = nxt_val
+            elif s_op == 'or':
+                cur = b.or_(cur, rhs, ty=Ty.L)
+            elif s_op == 'xor':
+                cur = b.xor(cur, rhs, ty=Ty.L)
+            elif s_op == 'and':
+                cur = b.and_(cur, rhs, ty=Ty.L)
+            elif s_op == 'rshift':
+                cur = b.sar(cur, rhs, ty=Ty.L)
+            elif s_op == 'mod' and is_last:
+                m_const = cval if s_idx < 0 else None
+                if m_const is not None and m_const < 0:
+                    b.jmp(wide)
+                    fast_end = ''
+                    res_f: MirValue = cur
+                    break
+                if m_const is None:
+                    ok_mp = mir.cont()
+                    b.jnz(b.cmp('csgtl', rhs, 0, ty=Ty.W), ok_mp, wide)
+                    b.block(ok_mp)
+                fast_end, res_f = self._emit_s59_mod_pos(cur, rhs, m_const)
+                b.jmp(done)
+                break
+            else:
+                raise ValueError(f'unexpected wide_i128 hot step {s_op!r}')
+        else:
+            fast_end = check.not_none(b.cur_block).label
+            res_f = cur
+            b.jmp(done)
+
+        b.block(wide, cold=True)
+        res_w = self._emit_wide_i128_body(op, miss)
+        wide_end = check.not_none(b.cur_block).label
+        b.jmp(done)
+
+        b.block(done)
+        if not fast_end:
+            return res_w
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast_end, res_f), (wide_end, res_w))))
+        return out
 
     def emit_float_binary(
             self,

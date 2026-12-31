@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=2897ebd930e0389c)."""
+"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=9ec3f59adbbba89c)."""
 import typing as ta
 
 from ..ir.ops import ArrayAppendInt as _T_ArrayAppendInt
@@ -22,6 +22,7 @@ from ..ir.ops import IntBitCount as _T_IntBitCount
 from ..ir.ops import IntBitLength as _T_IntBitLength
 from ..ir.ops import IntCompare as _T_IntCompare
 from ..ir.ops import IntMask as _T_IntMask
+from ..ir.ops import IntWideChain as _T_IntWideChain
 from ..ir.ops import Length as _T_Length
 from ..ir.ops import LoadMember as _T_LoadMember
 from ..ir.ops import MaterializeLocal as _T_MaterializeLocal
@@ -48,6 +49,7 @@ from .rangerules import _range_int_abs as _h__range_int_abs
 from .rangerules import _range_int_binary as _h__range_int_binary
 from .rangerules import _range_int_compare as _h__range_int_compare
 from .rangerules import _range_int_mask as _h__range_int_mask
+from .rangerules import _range_int_wide_chain as _h__range_int_wide_chain
 from .rangerules import _range_length as _h__range_length
 from .rangerules import _range_load_member as _h__range_load_member
 from .rangerules import _range_nonneg_s59 as _h__range_nonneg_s59
@@ -72,7 +74,7 @@ _E_Rep_INT = _Q_Rep.INT
 
 MATCHER_NAME: str = 'analyze_int_ranges'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '2897ebd930e0389c91bf2bae8de54c7455a8350dba2aec0d1cc47f0816366cfa'
+FINGERPRINT: str = '9ec3f59adbbba89c524fd7c8563a578c29c888cf976bb79461228528eb712fdb'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_range_const_int',
@@ -82,6 +84,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_range_bit_count',
     '_range_bit_length',
     '_range_int_mask',
+    '_range_int_wide_chain',
     '_range_ord',
     '_range_str_ord_item',
     '_range_byte_item',
@@ -161,6 +164,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IntBitCount: _h__range_bit_count,
     _T_IntBitLength: _h__range_bit_length,
     _T_IntMask: _h__range_int_mask,
+    _T_IntWideChain: _h__range_int_wide_chain,
     _T_Ord: _h__range_ord,
     _T_StrOrdItem: _h__range_str_ord_item,
     _T_BytesItem: _h__range_byte_item,

@@ -38,6 +38,7 @@ from .ops import IntAbs
 from .ops import IntBinary
 from .ops import IntToFloat
 from .ops import IntToStr
+from .ops import IntWideChain
 from .ops import Item
 from .ops import LoadMember
 from .ops import MakeContainer
@@ -185,6 +186,24 @@ def _v_materialize_local(op: MaterializeLocal) -> None:
 @_rb.on()
 def _v_int_binary(op: IntBinary) -> None:
     if op.checked and op.op not in ('min', 'max', 'and', 'or', 'xor') and op.state is None:
+        raise VerifyError(f'{_what(op)} can leave and has no frame state')
+
+
+@_rb.on()
+def _v_int_wide_chain(op: IntWideChain) -> None:
+    if op.mode not in ('wrap_u64', 'wide_i128'):
+        raise VerifyError(f'{_what(op)} has invalid mode {op.mode!r}')
+    if not op.steps or not op.args:
+        raise VerifyError(f'{_what(op)} requires non-empty steps and args')
+    if any(a.rep is not Rep.INT for a in op.args):
+        raise VerifyError(f'{_what(op)} requires Rep.INT args')
+    for _name, idx, _rev, cval in op.steps:
+        if idx >= 0:
+            if idx >= len(op.args):
+                raise VerifyError(f'{_what(op)} step arg_index {idx} out of bounds')
+        elif cval is None or not (-(1 << 63) <= cval < (1 << 63)):
+            raise VerifyError(f'{_what(op)} step const_i64 {cval!r} out of i64 range')
+    if op.can_leave and op.state is None:
         raise VerifyError(f'{_what(op)} can leave and has no frame state')
 
 

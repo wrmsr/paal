@@ -54,12 +54,19 @@ class ScratchCalleeState:
             caller_code: types.CodeType,
             *,
             skip_unexecuted_first_tier: bool = True,
+            retired_profiles: CodeMap[ProfileStore] | None = None,
     ) -> ta.Callable[[types.CodeType], Profile | None]:
         def spliced_profile(callee: types.CodeType) -> Profile | None:
             # The profile of a function whose body the compile splices in (kept with it: what it was made from).
             cmd = runtime.get_compiled_metadata(callee)
             theirs = cmd.get('profile') if cmd is not None else None
             if not isinstance(theirs, ProfileStore):
+                retained = retired_profiles.get(callee) if retired_profiles is not None else None
+                if isinstance(retained, ProfileStore):
+                    self.callees[callee] = retained
+                    from ..profiling.reading import RecordedProfile  # noqa: PLC0415
+
+                    return RecordedProfile(retained, resolve_code=runtime.resolve_code)
                 if callee is not caller_code:
                     self.waited.add(callee)
                 return None

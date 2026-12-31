@@ -72,6 +72,7 @@ from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardType
 from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
+from ..ir.ops import IntWideChain
 from ..ir.ops import Item
 from ..ir.ops import Leaf
 from ..ir.ops import ListAppend
@@ -398,7 +399,8 @@ def op_never_leaves(op: Op) -> bool:
         isinstance(op, (ArrayUnlock, ArrayCacheLoad, ArrayCacheSuspend)) or
         (isinstance(op, StoreField) and op.fresh) or
         (isinstance(op, (LoadMember, StoreMember, StructUnpackBytes)) and op.state is None) or
-        (isinstance(op, (IntBinary, IntAbs)) and not op.checked)
+        (isinstance(op, (IntBinary, IntAbs)) and not op.checked) or
+        (isinstance(op, IntWideChain) and not op.can_leave)
     )
 
 
@@ -589,6 +591,45 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
     """Whether `graph`/`code` can safely emit a frameless register-passing entry alongside its normal entry."""
 
     return _check_frameless(graph, code)[0]
+
+
+def frameless_block_overflow(
+        graph: Graph,
+        code: types.CodeType,
+        *,
+        config: FramelessConfig = DEFAULT_FRAMELESS_CONFIG,
+) -> int:
+    """
+    Return `len(frameless_reachable(graph)) - config.max_blocks` when `code` satisfies all static frameless
+    preconditions and exceeds `config.max_blocks`, else `0`. Used by post-lift splice retraction to rescue `[FL]`.
+    """
+
+    if graph.observed:
+        return 0
+
+    flags = code.co_flags
+    if flags & (_CO_GEN_FLAGS | _CO_VARARGS | _CO_VARKEYWORDS):
+        return 0
+
+    if (flags & (_CO_OPTIMIZED | _CO_NEWLOCALS)) != (_CO_OPTIMIZED | _CO_NEWLOCALS):
+        return 0
+
+    if has_cellvars(code):
+        return 0
+
+    nparams = code.co_argcount + code.co_kwonlyargcount
+    if not (0 <= nparams <= config.max_args):
+        return 0
+
+    if code.co_nlocals > config.max_locals:
+        return 0
+
+    root_term = graph.entry.term
+    if isinstance(root_term, Dispatch) and (root_term.resumes or graph.entry.ops):
+        return 0
+
+    raw_len = len(frameless_reachable(graph))
+    return raw_len - config.max_blocks if raw_len > config.max_blocks else 0
 
 
 def frameless_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...]:

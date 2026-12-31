@@ -4,6 +4,7 @@ import typing as ta
 
 from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import DecodedInstr
+from ...utils import check
 from ..profiling.kinds.operand_types import OperandTypes
 from ..profiling.kinds.operand_types import Seen
 from ..profiling.probes import the
@@ -133,10 +134,192 @@ def _step_prod_stack(
             stk.extend((None,) * pushes)
 
 
+_S59_MIN = -(1 << 59)
+_S59_MAX = (1 << 59) - 1
+
+_WIDE_BINOP_NAMES: dict[int, str] = {
+    0: 'add',
+    1: 'and',
+    3: 'lshift',
+    5: 'mul',
+    6: 'mod',
+    7: 'or',
+    9: 'rshift',
+    10: 'sub',
+    12: 'xor',
+    13: 'add',
+    14: 'and',
+    16: 'lshift',
+    18: 'mul',
+    19: 'mod',
+    20: 'or',
+    22: 'rshift',
+    23: 'sub',
+    25: 'xor',
+}
+
+_WIDE_WRAP_OPS: frozenset[str] = frozenset(('add', 'sub', 'mul', 'lshift', 'and', 'or', 'xor'))
+_WIDE_START_OPS: frozenset[str] = frozenset(('mul', 'add', 'sub', 'lshift'))
+_WIDE_MID_OPS: frozenset[str] = frozenset(('add', 'sub', 'or', 'xor', 'rshift'))
+_WIDE_OVERFLOW_OPS: frozenset[str] = frozenset(('mul', 'add', 'sub', 'lshift'))
+_WIDE_PURE_LOADS: frozenset[str] = _LOAD_ONE | _LOAD_PAIR | frozenset(('LOAD_CONST', 'LOAD_SMALL_INT'))
+
+
+def _is_valid_wide_ops(ops: tuple[str, ...]) -> bool:
+    if len(ops) < 2:
+        return False
+    if ops[-1] == 'and' and all(o in _WIDE_WRAP_OPS for o in ops) and any(o in _WIDE_OVERFLOW_OPS for o in ops):
+        return True
+    if (
+        ops[0] in _WIDE_START_OPS and
+        all(o in _WIDE_MID_OPS for o in ops[1:-1]) and (
+            ops[-1] in ('mod', 'rshift') or
+            (ops[-1] == 'and' and 'rshift' in ops[1:-1])
+        )
+    ):
+        return True
+    return False
+
+
+def find_wide_chain_sites(
+        code: types.CodeType,
+        decoded: DecodedCode,
+        profile: Profile,
+) -> frozenset[int]:
+    """
+    Identify same-block, stack-only round-trip wide-int chains (`FuseWideInts` targets) whose leaf inputs are
+    compact `s59` ints (`not big_int`) and whose intermediate overflow is reduced back into `s59` by `%`, `&`, or `>>`.
+
+    Keeping these sites unboxed (instead of promoting them to `IntArithObj` via `infer_profile_big_ints`) lets loop
+    variables (such as `res` and `b` in 50-bit modular exponentiation) stay unboxed `Rep.INT` phis and fuse cleanly
+    into `IntWideChain` with zero `PyLong` allocations.
+    """
+
+    if isinstance(profile, EmptyProfile):
+        return frozenset()
+
+    wide_sites: set[int] = set()
+    # Stack items:
+    # - ('other',)                 : non-chain compact value
+    # - ('const', int_val)         : integer constant (for mask/shift/mod checks)
+    # - ('chain', offs, ops, big)  : stack-only chain of BINARY_OPs with non-big leaf inputs
+    # - None                       : unknown / invalidated
+    for blk in decoded.blocks:
+        stk: list[tuple[ta.Any, ...] | None] = []
+        for ins in blk.instrs:
+            nm = ins.opinfo.name
+            arg = ins.oparg
+            if nm in _LOAD_ONE:
+                stk.append(('other',))
+                continue
+            if nm in _LOAD_PAIR:
+                stk.append(('other',))
+                stk.append(('other',))
+                continue
+            if nm == 'LOAD_SMALL_INT':
+                stk.append(('const', arg))
+                continue
+            if nm == 'LOAD_CONST':
+                cv = code.co_consts[arg]
+                if type(cv) is int and _S59_MIN <= cv <= _S59_MAX:
+                    stk.append(('const', cv))
+                else:
+                    stk.append(None)
+                continue
+
+            if nm == 'BINARY_OP' and len(stk) >= 2:
+                rhs = stk.pop()
+                lhs = stk.pop()
+                op_name = _WIDE_BINOP_NAMES.get(arg)
+                ot = profile.read(OperandTypes, ins.offset)
+                if (
+                    op_name is not None and
+                    ot is not None and
+                    len(ot) == 2 and
+                    ot[0].cls is int and
+                    ot[1].cls is int
+                ):
+                    l_is_ch = lhs is not None and lhs[0] == 'chain'
+                    r_is_ch = rhs is not None and rhs[0] == 'chain'
+
+                    # Validate constant constraints for shifts, masks, and mod.
+                    def _const_ok(other: tuple[ta.Any, ...] | None, is_rhs: bool) -> bool:
+                        if other is None or other[0] != 'const':
+                            return True
+                        cv = other[1]
+                        if op_name in ('lshift', 'rshift') and is_rhs:
+                            return 0 <= cv < 59
+                        if op_name == 'and':
+                            return 0 <= cv <= _S59_MAX
+                        if op_name == 'mod' and is_rhs:
+                            return cv != 0 and _S59_MIN <= cv <= _S59_MAX
+                        return True
+
+                    if not l_is_ch and not r_is_ch:
+                        if (
+                            op_name in _WIDE_START_OPS and
+                            lhs is not None and
+                            rhs is not None and
+                            not ot[0].big_int and
+                            not ot[1].big_int and
+                            _const_ok(rhs, True)
+                        ):
+                            stk.append(('chain', (ins.offset,), (op_name,), False))
+                            continue
+                    elif l_is_ch != r_is_ch:
+                        ch = check.not_none(lhs if l_is_ch else rhs)
+                        other = rhs if l_is_ch else lhs
+                        other_big = ot[1].big_int if l_is_ch else ot[0].big_int
+                        ch_big = ot[0].big_int if l_is_ch else ot[1].big_int
+                        ok_dir = l_is_ch or op_name in ('add', 'mul', 'and', 'or', 'xor', 'sub')
+                        if (
+                            ok_dir and
+                            other is not None and
+                            not other_big and
+                            _const_ok(other, l_is_ch) and
+                            len(ch[1]) < 12
+                        ):
+                            new_offs: tuple[int, ...] = (*ch[1], ins.offset)
+                            new_ops: tuple[str, ...] = (*ch[2], op_name)
+                            saw_big = bool(ch[3] or ch_big)
+                            if op_name in ('mod', 'and', 'rshift') and _is_valid_wide_ops(new_ops):
+                                if saw_big:
+                                    wide_sites.update(new_offs)
+                                stk.append(('other',))
+                                continue
+                            if (
+                                op_name in _WIDE_WRAP_OPS or
+                                (op_name == 'rshift' and ch[2][0] in _WIDE_START_OPS)
+                            ):
+                                stk.append(('chain', new_offs, new_ops, saw_big))
+                                continue
+
+                # Any unhandled BINARY_OP invalidates active chains on the stack.
+                stk = [None if (it is not None and it[0] == 'chain') else it for it in stk]
+                stk.append(None)
+                continue
+
+            # Any other instruction (calls, stores, attrs, etc.) invalidates live chains on the stack.
+            stk = [None if (it is not None and it[0] == 'chain') else it for it in stk]
+            pops = ins.opinfo.pops(arg)
+            pushes = ins.opinfo.pushes(arg)
+            if pops > 0:
+                if pops >= len(stk):
+                    stk.clear()
+                else:
+                    del stk[len(stk) - pops:]
+            if pushes > 0:
+                stk.extend((None,) * pushes)
+
+    return frozenset(wide_sites)
+
+
 def infer_profile_big_ints(
         code: types.CodeType,
         decoded: DecodedCode,
         profile: Profile,
+        *,
+        wide_sites: frozenset[int] | None = None,
 ) -> frozenset[int]:
     """
     Back-propagate `OperandTypes` `Seen.big_int` feedback to unambiguous overflowable producers.
@@ -216,4 +399,7 @@ def infer_profile_big_ints(
                                 inferred.add(prod)
             _step_prod_stack(ins, stk, loc_prod)
 
-    return frozenset(inferred)
+    if wide_sites is None:
+        wide_sites = find_wide_chain_sites(code, decoded, profile)
+
+    return frozenset(inferred - wide_sites)

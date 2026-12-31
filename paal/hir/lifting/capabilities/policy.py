@@ -117,6 +117,11 @@ class CompilePolicy(Abstract):
 
     @property
     @abc.abstractmethod
+    def no_splice(self) -> ta.AbstractSet[int]:
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
     def is_recording(self) -> bool:
         raise NotImplementedError
 
@@ -176,6 +181,7 @@ class StandardCompilePolicy(CompilePolicy):
         self._watched = env.watched and env.dicts is not None
         self._allow_instrumented = env.allow_instrumented
         self._inlining = inlining_config
+        self._no_splice: frozenset[int] = frozenset(env.no_splice) if env.no_splice else frozenset()
 
         self._spliced = feedback.spliced
         self._profiles = feedback.profiles
@@ -258,6 +264,10 @@ class StandardCompilePolicy(CompilePolicy):
     @property
     def inlining(self) -> InliningConfig:
         return self._inlining
+
+    @property
+    def no_splice(self) -> ta.AbstractSet[int]:
+        return self._no_splice
 
     @property
     def is_recording(self) -> bool:

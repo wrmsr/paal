@@ -44,6 +44,8 @@ from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import GuardVersionSet
 from ..ir.ops import IntCompareObj
+from ..ir.ops import IntMask
+from ..ir.ops import IntWideChain
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsTypeVersion
@@ -131,6 +133,23 @@ def _an_const_int(ctx: AnalyzeCtx, op: ConstInt) -> None:
     imms.add(op.value - 1)
     imms.add(op.value + 1)
     imms.add(-op.value)
+
+
+def _an_int_mask(ctx: AnalyzeCtx, op: IntMask) -> None:
+    imms = ctx.op_extra_imms
+    imms.add(op.mask)
+    imms.add(wrap64(op.mask))
+
+
+def _an_int_wide_chain(ctx: AnalyzeCtx, op: IntWideChain) -> None:
+    imms = ctx.op_extra_imms
+    for _name, idx, _rev, cval in op.steps:
+        if idx < 0 and cval is not None:
+            imms.add(cval)
+            imms.add(wrap64(cval))
+            imms.add(cval - 1)
+            imms.add(cval + 1)
+            imms.add(-cval)
 
 
 def _an_const(ctx: AnalyzeCtx, op: Const) -> None:
@@ -904,6 +923,8 @@ def _an_leaf(ctx: AnalyzeCtx, op: Leaf) -> None:
 def build_analyze_op_ruleset() -> RuleSet[AnalyzeCtx, None]:
     rb: RuleBuilder[AnalyzeCtx, None] = RuleBuilder(name='vault_analyze_op', infallible=True)
     rb.dispatch(ConstInt, _an_const_int)
+    rb.dispatch(IntMask, _an_int_mask)
+    rb.dispatch(IntWideChain, _an_int_wide_chain)
     rb.dispatch(Const, _an_const)
     rb.dispatch(ConstFloat, _an_const_float)
     rb.dispatch(GuardIs, _an_guard_is)

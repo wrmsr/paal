@@ -658,7 +658,10 @@ class ArithLifter:
             self._finish_binary_num(left, right, res_set, owned=True)
             return
 
-        force_big = instr.offset in scopes.big_ints or scopes.profile.operand_big_int(instr.offset)
+        force_big = (
+            instr.offset in scopes.big_ints or
+            (instr.offset not in scopes.wide_chain_sites and scopes.profile.operand_big_int(instr.offset))
+        )
         if int_only is not None:
             self._binary_int_only(instr, int_only, left, right, lt, rt, force_big, state)
             return

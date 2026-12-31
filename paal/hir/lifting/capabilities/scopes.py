@@ -17,6 +17,7 @@ from ....utils import dataclasses as dc
 from ....utils.abstract import Abstract
 from ...profiling.profile import EmptyProfile
 from ...profiling.profile import Profile
+from ..bigints import find_wide_chain_sites
 from ..bigints import infer_profile_big_ints
 from ..errors import HirUnsupportedError
 from ..plans import CallPlans
@@ -37,6 +38,7 @@ class LiftScope:
     big_ints: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
     despecialized: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
     managed_dict: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
+    wide_chain_sites: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
     inline: Inline | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     ordered: list[DecodedInstr] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     at: dict[int, int] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
@@ -51,6 +53,7 @@ class LiftScope:
             profile: Profile,
             call_plans: CallPlans,
             big_ints: frozenset[int],
+            wide_chain_sites: frozenset[int] = frozenset(),
             despecialized: frozenset[int],
             managed_dict: frozenset[int],
             inline: Inline | None = None,
@@ -62,6 +65,7 @@ class LiftScope:
             profile=profile,
             call_plans=call_plans,
             big_ints=big_ints,
+            wide_chain_sites=wide_chain_sites - big_ints,
             despecialized=despecialized,
             managed_dict=managed_dict,
             inline=inline,
@@ -80,8 +84,9 @@ class LiftScope:
             call_plans: CallPlans,
     ) -> LiftScope:
         eff_profile = profile if profile is not None else EmptyProfile()
+        wide_sites = find_wide_chain_sites(code, decoded, profile) if profile is not None else frozenset()
         big_ints = (
-            profile.big_int_sites() | infer_profile_big_ints(code, decoded, profile)
+            profile.big_int_sites() | infer_profile_big_ints(code, decoded, profile, wide_sites=wide_sites)
             if profile is not None else
             frozenset()
         )
@@ -93,6 +98,7 @@ class LiftScope:
             profile=eff_profile,
             call_plans=call_plans,
             big_ints=big_ints,
+            wide_chain_sites=wide_sites,
             despecialized=despecialized,
             managed_dict=managed_dict,
             inline=inline,
@@ -137,6 +143,11 @@ class LiftScopeStack(Abstract):
     @property
     @abc.abstractmethod
     def big_ints(self) -> frozenset[int]:
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def wide_chain_sites(self) -> frozenset[int]:
         raise NotImplementedError
 
     @property
@@ -270,6 +281,10 @@ class StandardLiftScopeStack(LiftScopeStack):
     @property
     def big_ints(self) -> frozenset[int]:
         return self._cur.big_ints
+
+    @property
+    def wide_chain_sites(self) -> frozenset[int]:
+        return self._cur.wide_chain_sites
 
     @property
     def despecialized(self) -> frozenset[int]:

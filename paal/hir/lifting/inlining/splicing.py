@@ -13,6 +13,7 @@ from ....utils import dataclasses as dc
 from ...ir.graphs import Block
 from ...ir.graphs import Branch
 from ...ir.graphs import Jump
+from ...ir.graphs import SplicedSiteRecord
 from ...ir.ops import BoolNot
 from ...ir.ops import BoolOf
 from ...ir.ops import BuildDict
@@ -121,6 +122,8 @@ class _SplicePlan:
     code: types.CodeType
     depth: int
     version: int
+    loop_depth: int
+    cond_depth: int
     await_end: DecodedInstr | None = dc.field() | dc.field_options(repr_fn='short')
     is_await_coro: bool
     virtual_arg_roots: set[Value] = dc.field() | dc.field_options(repr_fn='short')
@@ -167,16 +170,25 @@ def _decode_and_trim_coro(
         is_await_coro: bool,
         *,
         refuse_instrumented: bool = True,
+        cache: dict[tuple[types.CodeType, bool], DecodedCode | None] | None = None,
 ) -> DecodedCode | None:
-    try:
-        decoded = decode(code, refuse_instrumented=refuse_instrumented)
-    except UnsupportedError:
-        return None
+    cache_key = (code, is_await_coro)
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
 
-    if not is_await_coro:
+    try:
+        decoded: DecodedCode | None = decode(code, refuse_instrumented=refuse_instrumented)
+    except UnsupportedError:
+        decoded = None
+
+    if decoded is None or not is_await_coro:
+        if cache is not None:
+            cache[cache_key] = decoded
         return decoded
 
     if any(i.opinfo.name == 'YIELD_VALUE' for i in decoded.instrs):
+        if cache is not None:
+            cache[cache_key] = None
         return None
 
     by_lbl_c = {b.label: b for b in decoded.blocks}
@@ -186,20 +198,27 @@ def _decode_and_trim_coro(
         entry_c.instrs[0].opinfo.name != 'RETURN_GENERATOR' or
         len(entry_c.successors) != 1
     ):
+        if cache is not None:
+            cache[cache_key] = None
         return None
 
     body_lbl = entry_c.successors[0]
     body_blk = by_lbl_c[body_lbl]
     if not body_blk.instrs or body_blk.instrs[0].opinfo.name != 'POP_TOP' or len(body_blk.instrs) < 2:
+        if cache is not None:
+            cache[cache_key] = None
         return None
 
     # Skip `RETURN_GENERATOR` and the initial `POP_TOP` (which only pops `send(None)`'s None).
     trimmed = dc.replace(body_blk, instrs=body_blk.instrs[1:], entry_depth=0)
-    return dc.replace(
+    out = dc.replace(
         decoded,
         entry_label=body_lbl,
         blocks=tuple(trimmed if b.label == body_lbl else b for b in decoded.blocks if b.label != entry_c.label),
     )
+    if cache is not None:
+        cache[cache_key] = out
+    return out
 
 
 def _prepare_splice_plan(
@@ -208,12 +227,16 @@ def _prepare_splice_plan(
         policy: CompilePolicy,
         frames: FrameStateModel,
         cfg_state: CfgState,
+        inlining_state: InliningState,
         req: SpliceRequest,
 ) -> _SplicePlan | None:
     st = frames.state
     code = req.func.__code__
     depth = scopes.inline.depth + 1 if scopes.inline is not None else 1
     version = _rt.code_version(code)
+    if scopes.inline is None and req.instr.offset in policy.no_splice:
+        return None
+
     await_end: DecodedInstr | None = (
         cfg_state.await_end
         if scopes.inline is None and req.instr.opinfo.name in ('CALL', 'CALL_KW') else
@@ -268,16 +291,29 @@ def _prepare_splice_plan(
         code,
         is_await_coro,
         refuse_instrumented=not policy.allow_instrumented,
+        cache=inlining_state.decoded_callees,
     )
     if decoded is None:
         return None
     if req.ctor_inst is not None and not returns_only_none(decoded, code):
         return None
 
+    loop_depth = (
+        inlining_state.loop_depth_at(req.instr.offset, in_loop_fallback=graph.cur.loop)
+        if scopes.inline is None else
+        0
+    )
+    cond_depth = inlining_state.cond_depth_at(req.instr.offset) if scopes.inline is None else 0
+    compact_caller = inlining_state.caller_instrs <= cfg.nested_loop_caller_max_instrs
+
     if bound.kwonly or has_varargs or has_varkw:
         max_instrs = cfg.max_inline_instrs_wrapper
     elif has_virtual_arg:
         max_instrs = cfg.max_inline_instrs_virtual
+    elif scopes.inline is None and cfg.enable_value_ranking and loop_depth >= 2 and compact_caller:
+        max_instrs = cfg.max_inline_instrs_nested_loop
+    elif scopes.inline is None and cfg.enable_value_ranking and loop_depth >= 1:
+        max_instrs = cfg.max_inline_instrs_loop
     else:
         max_instrs = cfg.max_inline_instrs
 
@@ -306,6 +342,8 @@ def _prepare_splice_plan(
         code=code,
         depth=depth,
         version=version,
+        loop_depth=loop_depth,
+        cond_depth=cond_depth,
         await_end=await_end,
         is_await_coro=is_await_coro,
         virtual_arg_roots=virtual_arg_roots,
@@ -885,8 +923,10 @@ def splice_function(
         require_nonneg_int=require_nonneg_int,
         varargs_tuple=varargs_tuple,
     )
-    plan = _prepare_splice_plan(graph, scopes, policy, frames, cfg_state, req)
+    plan = _prepare_splice_plan(graph, scopes, policy, frames, cfg_state, inlining_state, req)
     if plan is None:
+        if scopes.inline is None:
+            inlining_state.mark_site_visited(req.instr.offset)
         return False
 
     code = plan.code
@@ -995,13 +1035,16 @@ def splice_function(
                 if unprofiled_callee:
                     check_unprofiled_callee(graph, body_cur, body_ops_mark, body_blocks_mark)
 
-                lifted_ops, eff_ops = check_splice_budget(
+                lifted_ops, eff_ops, pea_eff_ops = check_splice_budget(
                     graph,
                     policy,
-                    inlining_state.budget,
+                    inlining_state,
                     outer_inline,
                     exits,
                     mark.blocks_mark,
+                    instr_offset=req.instr.offset,
+                    loop_depth=plan.loop_depth,
+                    cond_depth=plan.cond_depth,
                     live_instrs=plan.live_instrs,
                     virtual_arg_roots=plan.virtual_arg_roots,
                     has_varargs=plan.has_varargs,
@@ -1017,6 +1060,8 @@ def splice_function(
             scopes.null_done = None
             scopes.taken = saved_taken
             frames.state = saved_state
+            if outer_inline is None:
+                inlining_state.mark_site_visited(req.instr.offset)
             return False
 
         resumed_at: Block | None = ctx.resumed if outer_inline is None else None
@@ -1048,7 +1093,18 @@ def splice_function(
         break
 
     if outer_inline is None:
+        inlining_state.mark_site_visited(req.instr.offset)
         inlining_state.budget.ops += lifted_ops
+        lifted_blocks = max(1, len(graph.graph.blocks) - mark.blocks_mark)
+        inlining_state.spliced_records.append(SplicedSiteRecord(
+            offset=req.instr.offset,
+            loop_depth=plan.loop_depth,
+            cond_depth=plan.cond_depth,
+            has_virtual_arg=bool(plan.virtual_arg_roots),
+            pea_saved_ops=max(0, eff_ops - pea_eff_ops),
+            lifted_ops=lifted_ops,
+            lifted_blocks=lifted_blocks,
+        ))
     graph.graph.pins += [func, code, *callee_kept]
 
     if resumed_at is not None:

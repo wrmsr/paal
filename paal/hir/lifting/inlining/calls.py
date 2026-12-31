@@ -11,6 +11,7 @@ from ....utils import check
 from ....utils import dataclasses as dc
 from ...ir import ops as _ops
 from ...ir.graphs import Block
+from ...ir.graphs import SplicedSiteRecord
 from ...ir.ops import AllocInstance
 from ...ir.ops import BoxBool
 from ...ir.ops import BuildDict
@@ -342,6 +343,8 @@ def _splice_local_code(
 
     if not graph.is_local_func_unescaped(callee, observed=policy.observed):
         return False
+    if scopes.inline is None and instr.offset in policy.no_splice:
+        return False
     cfg = policy.inlining
     depth = scopes.inline.depth + 1 if scopes.inline is not None else 1
     if depth > cfg.max_inline_depth or not is_plain_code(code):
@@ -436,7 +439,17 @@ def _splice_local_code(
         return False
 
     if outer_inline is None:
+        inlining_state.mark_site_visited(instr.offset)
         inlining_state.budget.ops += lifted_ops
+        inlining_state.spliced_records.append(SplicedSiteRecord(
+            offset=instr.offset,
+            loop_depth=inlining_state.loop_depth_at(instr.offset, in_loop_fallback=start.loop),
+            cond_depth=inlining_state.cond_depth_at(instr.offset),
+            has_virtual_arg=False,
+            pea_saved_ops=0,
+            lifted_ops=lifted_ops,
+            lifted_blocks=max(1, len(graph.graph.blocks) - mark.blocks_mark),
+        ))
 
     graph.pin(code)
     ends, added_deferred = _emit_local_exits(graph, frames, effects, instr, caller, exits, window, outer_inline)

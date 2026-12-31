@@ -165,12 +165,34 @@ def jit_session(**install_kwargs: ta.Any) -> ta.Iterator[None]:
 
     from . import install  # noqa: PLC0415
     from . import shutdown  # noqa: PLC0415
+    from .engines import get_engine  # noqa: PLC0415
+
+    profitability = install_kwargs.pop('profitability', False)
+    eng_name = install_kwargs.get('engine') or 'hir'
+    saved_profit: tuple[ta.Any, ta.Any] | None = None
+    if profitability is not None and eng_name == 'hir':
+        from .hir.runtime.profitconfig import DEFAULT_PROFITABILITY_CONFIG  # noqa: PLC0415
+        from .hir.runtime.profitconfig import DISABLED_PROFITABILITY_CONFIG  # noqa: PLC0415
+
+        eng = get_engine('hir')
+        saved_profit = (eng, getattr(eng, 'profitability_config', None))
+        setattr(
+            eng,
+            'profitability_config',
+            DEFAULT_PROFITABILITY_CONFIG if profitability else DISABLED_PROFITABILITY_CONFIG,
+        )
 
     install(**install_kwargs)
     try:
         yield
     finally:
-        shutdown()
+        try:
+            shutdown()
+        finally:
+            if saved_profit is not None:
+                eng_s, prev_p = saved_profit
+                if prev_p is not None:
+                    setattr(eng_s, 'profitability_config', prev_p)
 
 
 def drive_to_optimized(

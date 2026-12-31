@@ -849,6 +849,7 @@ class CachingHirEngine(HirEngine):
             memory_model=self.memory_model,
             self_enqueue=self.self_enqueue,
             inlining_config=self.inlining_config,
+            profitability=self.profitability_config,
         )
 
     def _finish_reloc_on_clean(

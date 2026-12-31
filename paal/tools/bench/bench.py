@@ -25,6 +25,7 @@ import time
 import typing as ta
 
 from ... import get_code_state
+from ... import get_compile_failure
 from ... import get_compiled_metadata
 from ... import install
 from ... import shutdown
@@ -524,6 +525,9 @@ def _wait(
             print(f'  {progress}: {said - start:4.0f} s, {_RUNTIME.compiles} compiles', file=sys.stderr, flush=True)
         state = get_code_state(fn)['state']
         if state == 'FAILED':
+            fail = get_compile_failure(fn)
+            if fail is not None and fail.reason == 'unprofitable':
+                return
             raise RuntimeError(f'{fn} failed to compile')
         md = get_compiled_metadata(fn)
         if state == 'READY' and (kind is None or (md is not None and md.get('kind') == kind)):

@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=0b817f139c24a5d8)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=5a80a0e4e197bd48)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -29,6 +29,7 @@ from .ops import IntAbs as _T_IntAbs
 from .ops import IntBinary as _T_IntBinary
 from .ops import IntToFloat as _T_IntToFloat
 from .ops import IntToStr as _T_IntToStr
+from .ops import IntWideChain as _T_IntWideChain
 from .ops import Item as _T_Item
 from .ops import LoadMember as _T_LoadMember
 from .ops import MakeContainer as _T_MakeContainer
@@ -76,6 +77,7 @@ from .verifyrules import _v_int_abs as _h__v_int_abs
 from .verifyrules import _v_int_binary as _h__v_int_binary
 from .verifyrules import _v_int_to_float as _h__v_int_to_float
 from .verifyrules import _v_int_to_str as _h__v_int_to_str
+from .verifyrules import _v_int_wide_chain as _h__v_int_wide_chain
 from .verifyrules import _v_item as _h__v_item
 from .verifyrules import _v_load_member as _h__v_load_member
 from .verifyrules import _v_make_container as _h__v_make_container
@@ -107,7 +109,7 @@ from .verifyrules import _v_virtual_tuple_iter as _h__v_virtual_tuple_iter
 
 MATCHER_NAME: str = 'verify_ops'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '0b817f139c24a5d837bf2eb29f1f7ec7ca5ec2ee45f013870fa610682f0060cc'
+FINGERPRINT: str = '5a80a0e4e197bd48329321dbaed61efb4f47e30efccd3e37f12018fde40cdb84'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',
@@ -117,6 +119,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_alloc_instance',
     '_v_materialize_local',
     '_v_int_binary',
+    '_v_int_wide_chain',
     '_v_int_abs',
     '_v_virtual_seq_iter',
     '_v_virtual_func',
@@ -165,6 +168,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_AllocInstance: _h__v_alloc_instance,
     _T_MaterializeLocal: _h__v_materialize_local,
     _T_IntBinary: _h__v_int_binary,
+    _T_IntWideChain: _h__v_int_wide_chain,
     _T_IntAbs: _h__v_int_abs,
     _T_VirtualSeqIter: _h__v_virtual_seq_iter,
     _T_VirtualFunc: _h__v_virtual_func,

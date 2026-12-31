@@ -6993,7 +6993,7 @@ def _process_dataclass__128f45ea7458d39b631d608c27ac74776e7e07dd():
 
 
 @_register(
-    installer_sha1='d80625529a42eee1ae30003695fdb45e242c8c68',
+    installer_sha1='4088d90830fb39075f08a5a165d7570daa7620b3',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -7001,15 +7001,16 @@ def _process_dataclass__128f45ea7458d39b631d608c27ac74776e7e07dd():
             "hort'), (('direct_entries', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
             "e), (('memory_model', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
             "'self_enqueue', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('inlin"
-            "ing_config', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')), False), (("
-            "False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "ing_config', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('profitab"
+            "ility', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')), False), ((False"
+            ",), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.persisting', 'RelocCompileOptions'),
     ),
 )
-def _process_dataclass__d80625529a42eee1ae30003695fdb45e242c8c68():
+def _process_dataclass__4088d90830fb39075f08a5a165d7570daa7620b3():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7017,6 +7018,7 @@ def _process_dataclass__d80625529a42eee1ae30003695fdb45e242c8c68():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__inlining_config__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__profitability__ = __dc_gen__spec__.fields[5].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -7035,13 +7037,14 @@ def _process_dataclass__d80625529a42eee1ae30003695fdb45e242c8c68():
                     self.direct_entries == other.direct_entries and
                     self.memory_model == other.memory_model and
                     self.self_enqueue == other.self_enqueue and
-                    self.inlining_config == other.inlining_config
+                    self.inlining_config == other.inlining_config and
+                    self.profitability == other.profitability
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('target', 'direct_entries', 'memory_model', 'self_enqueue', 'inlining_config'))
+        __dc_gen__frozen_field_names__ = frozenset(('target', 'direct_entries', 'memory_model', 'self_enqueue', 'inlining_config', 'profitability'))
 
         def __setattr__(
             self,
@@ -7071,6 +7074,7 @@ def _process_dataclass__d80625529a42eee1ae30003695fdb45e242c8c68():
                 self.memory_model,
                 self.self_enqueue,
                 self.inlining_config,
+                self.profitability,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -7082,12 +7086,14 @@ def _process_dataclass__d80625529a42eee1ae30003695fdb45e242c8c68():
             memory_model,
             self_enqueue,
             inlining_config=__dc_gen__init__default__inlining_config__,
+            profitability=__dc_gen__init__default__profitability__,
         ):
             __dc_gen__object_setattr__(self, 'target', target)
             __dc_gen__object_setattr__(self, 'direct_entries', direct_entries)
             __dc_gen__object_setattr__(self, 'memory_model', memory_model)
             __dc_gen__object_setattr__(self, 'self_enqueue', self_enqueue)
             __dc_gen__object_setattr__(self, 'inlining_config', inlining_config)
+            __dc_gen__object_setattr__(self, 'profitability', profitability)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -7101,6 +7107,7 @@ def _process_dataclass__d80625529a42eee1ae30003695fdb45e242c8c68():
                 'memory_model',
                 'self_enqueue',
                 'inlining_config',
+                'profitability',
             ),
             return_type=None,
         )
@@ -7115,6 +7122,8 @@ def _process_dataclass__d80625529a42eee1ae30003695fdb45e242c8c68():
             parts.append(f"self_enqueue={self.self_enqueue!r}")
             if (s := __dc_gen__short_repr__(self.inlining_config)) is not None:
                 parts.append(f"inlining_config={s}")
+            if (s := __dc_gen__short_repr__(self.profitability)) is not None:
+                parts.append(f"profitability={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

@@ -151,9 +151,12 @@ class Phases:
             self._count += 1
             label = label or f'process {self._count}'
 
+        eff_env = dict(os.environ) if env is None else dict(env)
+        eff_env.setdefault('PAAL_HIR_PROFITABILITY', '0')
+
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'epoch.json')
-            proc = run_python(*argv, path, env=env)
+            proc = run_python(*argv, path, env=eff_env)
             try:
                 with open(path, encoding='utf-8') as f:
                     raw = json.load(f)
@@ -163,7 +166,13 @@ class Phases:
         self.hold(label, EpochReport(raw['epoch'], raw['inputs']))
         return proc
 
-    def run(self, script: str, *args: str, label: str = '') -> subprocess.CompletedProcess[str]:
+    def run(
+            self,
+            script: str,
+            *args: str,
+            label: str = '',
+            env: ta.Mapping[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         """`script` (as `python -c`) with `args`, held to the epoch of this test's first process."""
 
-        return self.run_argv('-c', instrumented(script), *args, label=label)
+        return self.run_argv('-c', instrumented(script), *args, label=label, env=env)

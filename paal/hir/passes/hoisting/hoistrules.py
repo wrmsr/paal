@@ -37,6 +37,7 @@ from ...ir.ops import GuardVersionSet
 from ...ir.ops import IntBinary
 from ...ir.ops import IntCompare
 from ...ir.ops import IntToFloat
+from ...ir.ops import IntWideChain
 from ...ir.ops import Length
 from ...ir.ops import LoadField
 from ...ir.ops import LoadLocal
@@ -883,6 +884,16 @@ def _h_int_binary(ctx: HoistLoopCtx, op: IntBinary) -> bool:
     return False
 
 
+def _h_int_wide_chain(ctx: HoistLoopCtx, op: IntWideChain) -> bool:
+    if ctx.acc.doms_all_be and all(ctx.geom.is_invariant(a) for a in op.args):
+        return ctx.hoist_single(
+            op,
+            (IntWideChain, op.mode, op.steps, *op.args),
+            needs_state=op.can_leave,
+        )
+    return False
+
+
 def _h_array_buf(ctx: HoistLoopCtx, op: ArrayBuf) -> bool:
     geom, muts, facts, acc = ctx.geom, ctx.muts, ctx.facts, ctx.acc
     if not (muts.frame_safe_ok and acc.doms_all_be):
@@ -1076,6 +1087,7 @@ def _hoist_op_rules() -> RuleSet[HoistLoopCtx, bool]:
     rb.dispatch((IntCompare, FloatCompare), _h_compare)
     rb.dispatch(FloatBinary, _h_float_binary)
     rb.dispatch(IntBinary, _h_int_binary)
+    rb.dispatch(IntWideChain, _h_int_wide_chain)
     rb.dispatch(ArrayBuf, _h_array_buf)
     rb.dispatch(ArrayLen, _h_array_len)
     rb.dispatch(GuardFunction, _h_guard_function)

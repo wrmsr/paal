@@ -63,6 +63,7 @@ class LiftEnvironment:
     direct_entries: bool = True
     allow_instrumented: bool = False
     inlining: InliningConfig | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    no_splice: ta.AbstractSet[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
 
 
 DEFAULT_LIFT_ENVIRONMENT = LiftEnvironment()

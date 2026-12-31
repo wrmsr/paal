@@ -37,6 +37,7 @@ from .stubs_cache import ensure_cached_entry_stubs
 
 if ta.TYPE_CHECKING:
     from ..lifting.capabilities.inliningstate import InliningConfig
+    from ..runtime.profitconfig import ProfitabilityConfig
 
 
 ##
@@ -51,6 +52,7 @@ class RelocCompileOptions:
     memory_model: ta.Literal['strict', 'relaxed']
     self_enqueue: bool
     inlining_config: InliningConfig | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    profitability: ProfitabilityConfig | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -178,6 +180,7 @@ class RelocPersister:
                     use_deps=plan.use_deps,
                     unboxed_shapes=self._unboxed_shapes,
                     inlining_config=options.inlining_config,
+                    profitability=options.profitability,
                 )
                 artifact = compile_relocatable(
                     code,

@@ -332,7 +332,10 @@ class JoinAndLoopLifter:
     def _binary_op_rep(self, instr: DecodedInstr) -> Rep | None:
         scopes = self._scopes
         prof = scopes.profile
-        if instr.offset in scopes.big_ints or prof.operand_big_int(instr.offset):
+        if (
+            instr.offset in scopes.big_ints or
+            (instr.offset not in scopes.wide_chain_sites and prof.operand_big_int(instr.offset))
+        ):
             return None
 
         if instr.oparg == SUBSCR:
@@ -585,7 +588,7 @@ class JoinAndLoopLifter:
                 lhs = pop1()
                 is_big = (
                     instr.offset in scopes.big_ints or
-                    prof.operand_big_int(instr.offset) or
+                    (instr.offset not in scopes.wide_chain_sites and prof.operand_big_int(instr.offset)) or
                     lhs == _TAG_BIG or
                     rhs == _TAG_BIG
                 )

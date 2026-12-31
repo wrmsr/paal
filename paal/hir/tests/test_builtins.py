@@ -1910,7 +1910,8 @@ def test_int_mask_narrow_big_ints_and_classmethod_descriptors() -> None:
 
         # Negative big ints, bool, IntEnum, and custom __and__ deopt cleanly
         drive(mask_sym_and_neg, [(1 << 30,), (-(1 << 30),)])
-        assert 'IntMask' in graph_of(mask_sym_and_neg)
+        g_msn = graph_of(mask_sym_and_neg)
+        assert 'IntMask' in g_msn or 'IntWideChain wrap_u64' in g_msn, g_msn
         assert mask_sym_and_neg(-1) == (0xFFFF & (-1 << 40)) + (((-1 << 40) - 5) & 0xFFFFFFFF)
         assert mask_sym_and_neg(0) == ((-5) & 0xFFFFFFFF)
         assert mask_sym_and_neg(MyFlag.X) == (0xFFFF & (7 << 40)) + (((7 << 40) - 5) & 0xFFFFFFFF)

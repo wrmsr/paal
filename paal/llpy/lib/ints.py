@@ -743,6 +743,168 @@ def ll_mul_s59_checked(a: i64, b: i64) -> i64:
 
 
 ##
+# 2-word (128-bit) signed integer arithmetic helpers for round-trip `IntWideChain` cold paths
+
+
+# cpy: none (PAAL 64x64->128 signed multiply for IntWideChain)
+@mir_inline
+def i64_mul128_into(a: i64, b: i64, out: ptr) -> i32:
+    """Compute exact 128-bit signed `a * b` into `(lo: u64 at out+0, hi: i64 at out+8)`."""
+
+    ua: u64 = u64(a)
+    ub: u64 = u64(b)
+    a0: u64 = ua & u64(0xFFFFFFFF)
+    a1: u64 = ua >> u64(32)
+    b0: u64 = ub & u64(0xFFFFFFFF)
+    b1: u64 = ub >> u64(32)
+    p00: u64 = a0 * b0
+    p01: u64 = a0 * b1
+    p10: u64 = a1 * b0
+    p11: u64 = a1 * b1
+    mid: u64 = (p00 >> u64(32)) + (p01 & u64(0xFFFFFFFF)) + (p10 & u64(0xFFFFFFFF))
+    lo: u64 = (p00 & u64(0xFFFFFFFF)) | (mid << u64(32))
+    hi_u: u64 = p11 + (p01 >> u64(32)) + (p10 >> u64(32)) + (mid >> u64(32))
+    hi_s: i64 = i64(hi_u) - ((a >> 63) & b) - ((b >> 63) & a)
+    store_u64(out, 0, lo)
+    store_i64(out, 8, hi_s)
+    return 0
+
+
+# cpy: none (PAAL O(1) unsigned 128-by-64 remainder via Knuth 2-limb division)
+@mir_inline
+def u128_rem_u64(hi: u64, lo: u64, d: u64) -> u64:
+    """Return exact `(hi * 2**64 + lo) % d` for any `d >= 1`."""
+
+    r_hi: u64 = hi % d
+    if r_hi == u64(0):
+        return lo % d
+
+    if d < u64(0x100000000):
+        r1: u64 = ((r_hi << u64(32)) | (lo >> u64(32))) % d
+        return ((r1 << u64(32)) | (lo & u64(0xFFFFFFFF))) % d
+
+    s: u64 = u64(64 - u64_bit_length(d))
+    dn: u64 = d << s
+    un1: u64 = r_hi
+    if s != u64(0):
+        un1 = (r_hi << s) | (lo >> (u64(64) - s))
+    un0: u64 = lo << s
+
+    dn1: u64 = dn >> u64(32)
+    dn0: u64 = dn & u64(0xFFFFFFFF)
+    un32: u64 = un0 >> u64(32)
+    un10: u64 = un0 & u64(0xFFFFFFFF)
+
+    q1: u64 = un1 // dn1
+    rhat: u64 = un1 - q1 * dn1
+    if q1 >= u64(0x100000000):
+        q1 = u64(0xFFFFFFFF)
+        rhat = un1 - q1 * dn1
+    if rhat < u64(0x100000000) and q1 * dn0 > (rhat << u64(32)) + un32:
+        q1 -= u64(1)
+        rhat += dn1
+        if rhat < u64(0x100000000) and q1 * dn0 > (rhat << u64(32)) + un32:
+            q1 -= u64(1)
+    un21: u64 = (un1 << u64(32)) + un32 - q1 * dn
+
+    q0: u64 = un21 // dn1
+    rhat = un21 - q0 * dn1
+    if q0 >= u64(0x100000000):
+        q0 = u64(0xFFFFFFFF)
+        rhat = un21 - q0 * dn1
+    if rhat < u64(0x100000000) and q0 * dn0 > (rhat << u64(32)) + un10:
+        q0 -= u64(1)
+        rhat += dn1
+        if rhat < u64(0x100000000) and q0 * dn0 > (rhat << u64(32)) + un10:
+            q0 -= u64(1)
+    rem_norm: u64 = (un21 << u64(32)) + un10 - q0 * dn
+    return rem_norm >> s
+
+
+# cpy: none (PAAL Python floor-modulo on signed 128-bit integer by non-zero i64)
+@mir_inline
+def i128_mod_i64(hi: i64, lo: u64, m: i64) -> i64:
+    """Return exact Python `(hi * 2**64 + lo) % m` for `m != 0` and `m != INT64_MIN`."""
+
+    d: u64 = u64(-m) if m < 0 else u64(m)
+    neg: bool_ = hi < 0
+    uhi: u64 = u64(hi)
+    ulo: u64 = lo
+    if neg:
+        ulo = u64(0) - lo
+        borrow: u64 = u64(1) if lo != u64(0) else u64(0)
+        uhi = u64(0) - uhi - borrow
+    r: u64 = u128_rem_u64(uhi, ulo, d)
+    if r != u64(0) and neg != (m < 0):
+        r = d - r
+    if m < 0:
+        return -i64(r)
+    return i64(r)
+
+
+# cpy: none (PAAL 2-word signed `(a * b) % m` cold stub for IntWideChain)
+@mir_fn
+def ll_wide_mul_mod(a: i64, b: i64, m: i64) -> i64:
+    """Exact Python `(a * b) % m` via 128-bit intermediate (`m != 0`, `m != INT64_MIN`)."""
+
+    buf: ptr = stack_alloc(16)
+    i64_mul128_into(a, b, buf)
+    return i128_mod_i64(load_i64(buf, 8), load_u64(buf, 0), m)
+
+
+# cpy: none (PAAL 2-word signed `(a * b + c) % m` cold stub for IntWideChain)
+@mir_fn
+def ll_wide_mul_add_mod(a: i64, b: i64, c: i64, m: i64) -> i64:
+    """Exact Python `(a * b + c) % m` via 128-bit intermediate (`m != 0`, `m != INT64_MIN`)."""
+
+    buf: ptr = stack_alloc(16)
+    i64_mul128_into(a, b, buf)
+    lo: u64 = load_u64(buf, 0)
+    hi: i64 = load_i64(buf, 8)
+    lo2: u64 = lo + u64(c)
+    carry: i64 = 1 if lo2 < lo else 0
+    hi2: i64 = hi + (c >> 63) + carry
+    return i128_mod_i64(hi2, lo2, m)
+
+
+# cpy: none (PAAL 2-word signed `(a * b) >> k` returning s59 or INT64_MIN on out-of-range)
+@mir_fn
+def ll_wide_mul_rshift_s59(a: i64, b: i64, k: i64) -> i64:
+    """Exact `(a * b) >> k` for `0 <= k < 64`; returns `INT64_MIN` if `k` invalid or result outside `s59`."""
+
+    if unlikely(u64(k) >= u64(64)):
+        return INT64_MIN
+    buf: ptr = stack_alloc(16)
+    i64_mul128_into(a, b, buf)
+    lo: u64 = load_u64(buf, 0)
+    hi: i64 = load_i64(buf, 8)
+    res: i64 = i64(lo)
+    hi_out: i64 = hi
+    if k != 0:
+        res = i64((lo >> u64(k)) | (u64(hi) << u64(64 - k)))
+        hi_out = hi >> k
+    if hi_out != (res >> 63) or ((res << 4) >> 4) != res:
+        return INT64_MIN
+    return res
+
+
+# cpy: none (PAAL general 2-word signed `a * b` into 16-byte buffer for IntWideChain)
+@mir_fn
+def ll_wide_mul_into(out: ptr, a: i64, b: i64) -> i32:
+    """Store exact 128-bit signed `a * b` into `(lo: u64 at out+0, hi: i64 at out+8)`."""
+
+    return i64_mul128_into(a, b, out)
+
+
+# cpy: none (PAAL general 2-word signed floor-modulo from 16-byte buffer for IntWideChain)
+@mir_fn
+def ll_wide_mod_from(w: ptr, m: i64) -> i64:
+    """Return exact Python `w % m` from 16-byte `(lo: u64, hi: i64)` buffer (`m != 0`, `m != INT64_MIN`)."""
+
+    return i128_mod_i64(load_i64(w, 8), load_u64(w, 0), m)
+
+
+##
 # Registration
 
 
@@ -750,6 +912,11 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_unbox_int_wide', ll_unbox_int_wide)
     reg.register('ll_unbox_number_wide', ll_unbox_number_wide)
     reg.register('ll_mul_s59_checked', ll_mul_s59_checked)
+    reg.register('ll_wide_mul_mod', ll_wide_mul_mod)
+    reg.register('ll_wide_mul_add_mod', ll_wide_mul_add_mod)
+    reg.register('ll_wide_mul_rshift_s59', ll_wide_mul_rshift_s59)
+    reg.register('ll_wide_mul_into', ll_wide_mul_into)
+    reg.register('ll_wide_mod_from', ll_wide_mod_from)
     reg.register('ll_is_plain_int_index', ll_is_plain_int_index)
     reg.register('ll_int_bit_length', ll_int_bit_length)
     reg.register('ll_int_bit_count', ll_int_bit_count)

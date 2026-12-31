@@ -32,6 +32,7 @@ from ..ir.ops import IntBitCount
 from ..ir.ops import IntBitLength
 from ..ir.ops import IntCompare
 from ..ir.ops import IntMask
+from ..ir.ops import IntWideChain
 from ..ir.ops import Length
 from ..ir.ops import LoadMember
 from ..ir.ops import MaterializeLocal
@@ -345,6 +346,26 @@ def _range_bit_length(ctx: RangeCtx, op: IntBitLength) -> RangeResult:
 @_consts.on(group='consts')
 def _range_int_mask(ctx: RangeCtx, op: IntMask) -> RangeResult:
     return (0, op.mask)
+
+
+@_consts.on(group='consts')
+def _range_int_wide_chain(ctx: RangeCtx, op: IntWideChain) -> RangeResult:
+    last_op, last_idx, _rev, last_c = op.steps[-1]
+    if last_op == 'and':
+        if last_idx < 0 and last_c is not None and 0 <= last_c <= S59_MAX:
+            return (0, last_c)
+        if last_idx >= 0:
+            r = ctx.range_of(op.args[last_idx])
+            if r[0] >= 0:
+                return (0, min(S59_MAX, r[1]))
+    elif last_op == 'mod':
+        if last_idx < 0 and last_c is not None and 1 <= last_c <= S59_MAX:
+            return (0, last_c - 1)
+        if last_idx >= 0:
+            r = ctx.range_of(op.args[last_idx])
+            if r[0] >= 1:
+                return (0, min(S59_MAX, r[1] - 1))
+    return TOP_RANGE
 
 
 @_consts.on(group='consts')

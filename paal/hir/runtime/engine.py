@@ -29,6 +29,7 @@ from ...compiler import CompileFailure
 from ...compiler import format_instructions
 from ...engines import CompileJob
 from ...engines import CompileWorker
+from ...runtime import CodeMap
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
 from ...targets import Target
@@ -47,6 +48,9 @@ from ..profiling.tags import PROBE_CALLEES
 from ..profiling.tags import PROBE_EXECUTIONS
 from ..profiling.tags import PROBE_OPERAND_TYPES
 from ..profiling.tags import PROBE_RECEIVERS
+from .profitconfig import ProfitabilityConfig
+from .profitconfig import check_pre_tier1_profitability
+from .profitconfig import default_profitability_config
 from .storms import _REPROF_BITS
 from .storms import DEFAULT_STORM_POLICY
 from .storms import Plan
@@ -270,6 +274,7 @@ class HirEngine:
             *,
             policy: StormPolicy = DEFAULT_STORM_POLICY,
             max_bytecode_bytes: int | None = None,
+            profitability: ProfitabilityConfig | None = None,
     ) -> None:
         super().__init__()
 
@@ -277,6 +282,9 @@ class HirEngine:
         self._reviewer = StormReviewer(policy)
         self.max_bytecode_bytes: int = (
             max_bytecode_bytes if max_bytecode_bytes is not None else _default_max_bytecode_bytes()
+        )
+        self.profitability_config: ProfitabilityConfig = (
+            profitability if profitability is not None else default_profitability_config()
         )
 
         # Direct entries and generator resume stubs (docs/80, lowering.entries): on by default for hir.
@@ -301,6 +309,9 @@ class HirEngine:
 
         self._wait_queues: WaitQueueIndex = WaitQueueIndex()
         self._unboxed_shapes: UnboxedShapeRegistry = UnboxedShapeRegistry()
+        # Weakly retains Tier-1 `ProfileStore`s of small functions refused at Tier-2 as unprofitable so callers
+        # can still splice them even though direct calls run in CPython's interpreter.
+        self._retired_profiles: CodeMap[ProfileStore] = CodeMap()
 
     @property
     def name(self) -> str:
@@ -342,6 +353,29 @@ class HirEngine:
                         lambda: self.refused.__setitem__('too_large', self.refused.get('too_large', 0) + 1),
                     )
                     self._cannot(runtime, worker, job, None, Plan(ENTRY), False, 'too_large', detail)
+                    return
+
+            prof_cfg = self.profitability_config
+            if prof_cfg.enabled and prof_cfg.pre_tier1:
+                verdict = check_pre_tier1_profitability(
+                    code,
+                    prof_cfg,
+                    allow_instrumented=worker.run_clean(lambda: runtime.compiles_under_monitoring(code)),
+                )
+                if not verdict.profitable:
+                    worker.run_clean(
+                        lambda: self.refused.__setitem__('unprofitable', self.refused.get('unprofitable', 0) + 1),
+                    )
+                    self._cannot(
+                        runtime,
+                        worker,
+                        job,
+                        None,
+                        Plan(ENTRY),
+                        False,
+                        'unprofitable',
+                        verdict.detail or verdict.reason,
+                    )
                     return
             plan = Plan(ENTRY)  # (nothing of this engine's is attached: the function begins)
 
@@ -485,6 +519,7 @@ class HirEngine:
             unboxed_shapes=self._unboxed_shapes,
             allow_instrumented=runtime.compiles_under_monitoring(code),
             inlining_config=self.inlining_config,
+            profitability=self.profitability_config if tier.speculates else None,
         )
         began = time.perf_counter()
 
@@ -530,7 +565,7 @@ class HirEngine:
             cur_made = dc.replace(
                 prep.base_made,
                 profile=s_profile,
-                profiles=callee_state.make_lookup(runtime, code),
+                profiles=callee_state.make_lookup(runtime, code, retired_profiles=self._retired_profiles),
                 callee_stores=callee_state.callee_miss,
             )
 
@@ -900,6 +935,31 @@ class HirEngine:
             # an edge than its parallel move takes - docs/84.)
             self.hints['failed'] = self.hints.get('failed', 0) + 1
             self._compile(runtime, worker, job, prev, dc.replace(plan, hinted=False))
+            return
+
+        if reason == 'unprofitable':
+            # Detach `hir_first` (or any prior code) so unprofitable functions run directly in CPython 3.15's
+            # adaptive interpreter instead of staying stuck on profiling Tier-1 code; retain small ProfileStores
+            # weakly so hot callers can still splice them.
+            code_u = job.code
+            prof_store = prev.get('profile') if prev is not None else None
+            retain_max = self.profitability_config.retain_profile_max_bytecode
+
+            def _commit_unprofitable() -> None:
+                if (
+                    isinstance(prof_store, ProfileStore) and
+                    retain_max > 0 and
+                    len(code_bytes(code_u)) <= retain_max
+                ):
+                    self._retired_profiles[code_u] = prof_store
+                failure = CompileFailure(
+                    reason='unprofitable',
+                    detail=str(detail),
+                    instructions=format_instructions(code_u),
+                )
+                runtime.engine_failed(code_u, failure, keep_code=False, is_self=job.is_self)
+
+            worker.run_clean(_commit_unprofitable)
             return
 
         was = BY_KIND.get(str(prev.get('kind'))) if prev is not None else None

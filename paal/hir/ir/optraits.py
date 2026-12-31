@@ -114,6 +114,7 @@ _HEAP_FREE_SET: frozenset[type[Op]] = frozenset((
     _ops.IntCompare,
     _ops.IntCompareObj,
     _ops.IntMask,
+    _ops.IntWideChain,
     _ops.IntToFloat,
     _ops.IntToStr,
     _ops.IntUnary,

@@ -9,6 +9,7 @@ from .hoisting import HoistInvariants
 from .loads import ForwardLoads
 from .ranges import AnalyzeIntRanges
 from .refcounts import OptimizeRefcounts
+from .wideints import FuseWideInts
 
 
 ##
@@ -40,6 +41,7 @@ def default_passes(*, strict_heap: bool = True) -> ta.Sequence[Pass]:
         ForwardLoads(strict_heap=strict_heap),
         OptimizeRefcounts(borrow_tuples=True),
         EliminateGuards(strict_heap=strict_heap),
+        FuseWideInts(),
         HoistInvariants(strict_heap=strict_heap),
         AnalyzeIntRanges(),
         FoldConstants(),

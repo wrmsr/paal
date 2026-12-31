@@ -1015,6 +1015,8 @@ def _scan_dead_mat_op(
         vr_ref_locals: set[int],
         state_ops: list[Op],
         back_edges: list[BackEdge],
+        *,
+        allow_already_pending: bool = False,
 ) -> int:
     # 0 = continue, 1 = path stopped cleanly (overwrite), -1 = reject
     if vr_refs:
@@ -1054,13 +1056,11 @@ def _scan_dead_mat_op(
 
     if isinstance(op, BackEdge):
         st = op.state
-        if (
-                st is None or
-                st.callee is not None or
-                (need_dom and not dominates(idom, b_m, blk)) or
-                any(pi == idx for pi, _ in st.pending) or
-                any(li == idx for li, _ in st.live)
-        ):
+        if st is None or st.callee is not None or any(li == idx for li, _ in st.live):
+            return -1
+        if any(pi == idx for pi, _ in st.pending):
+            return 0 if allow_already_pending else -1
+        if need_dom and not dominates(idom, b_m, blk):
             return -1
         state_ops.append(op)
         back_edges.append(op)
@@ -1071,12 +1071,11 @@ def _scan_dead_mat_op(
 
     st = op.state
     if st is not None:
-        if (
-                st.callee is not None or
-                (need_dom and not dominates(idom, b_m, blk)) or
-                any(pi == idx for pi, _ in st.pending) or
-                any(li == idx for li, _ in st.live)
-        ):
+        if st.callee is not None or any(li == idx for li, _ in st.live):
+            return -1
+        if any(pi == idx for pi, _ in st.pending):
+            return 0 if allow_already_pending else -1
+        if need_dom and not dominates(idom, b_m, blk):
             return -1
         state_ops.append(op)
 
@@ -1090,17 +1089,18 @@ def _scan_dead_mat_term(
         idx: int,
         idom: dict[Block, Block | None],
         state_terms: list[Block],
+        *,
+        allow_already_pending: bool = False,
 ) -> ta.Sequence[Block] | None:
     term = blk.term
     if isinstance(term, (Return, Leave)):
         tst = getattr(term, 'state', None)
         if tst is not None:
-            if (
-                    tst.callee is not None or
-                    (need_dom and not dominates(idom, b_m, blk)) or
-                    any(pi == idx for pi, _ in tst.pending) or
-                    any(li == idx for li, _ in tst.live)
-            ):
+            if tst.callee is not None or any(li == idx for li, _ in tst.live):
+                return None
+            if any(pi == idx for pi, _ in tst.pending):
+                return () if allow_already_pending else None
+            if need_dom and not dominates(idom, b_m, blk):
                 return None
             state_terms.append(blk)
         return ()
@@ -1118,10 +1118,12 @@ def _scan_dead_mat_term(
                         it.kind in (range, list, tuple, str, bytes)
                     )
                 ) or
-                (need_dom and not dominates(idom, b_m, blk)) or
-                any(pi == idx for pi, _ in tst.pending) or
                 any(li == idx for li, _ in tst.live)
         ):
+            return None
+        if any(pi == idx for pi, _ in tst.pending):
+            return term.successors() if allow_already_pending else None
+        if need_dom and not dominates(idom, b_m, blk):
             return None
         state_terms.append(blk)
         return term.successors()
@@ -1186,6 +1188,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
             back_edges_to_mark: list[BackEdge] = []
             ok = True
 
+            allow_pend = not vr_refs and live is None
             stopped = False
             for j in range(i_m + 1, len(b_m.ops)):
                 rc = _scan_dead_mat_op(
@@ -1199,6 +1202,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                     vr_ref_locals,
                     state_ops,
                     back_edges_to_mark,
+                    allow_already_pending=allow_pend,
                 )
                 if rc < 0:
                     ok = False
@@ -1209,18 +1213,52 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
 
             work: list[Block] = []
             if ok and not stopped:
-                succs0 = _scan_dead_mat_term(b_m, False, b_m, idx, idom, state_terms)
+                succs0 = _scan_dead_mat_term(
+                    b_m,
+                    False,
+                    b_m,
+                    idx,
+                    idom,
+                    state_terms,
+                    allow_already_pending=allow_pend,
+                )
                 if succs0 is None:
                     ok = False
                 else:
                     work.extend(succs0)
 
             visited: set[Block] = set()
+            checked_bm_prefix = False
             while ok and work:
                 nb = work.pop()
                 if nb is b_m:
-                    ok = False
-                    break
+                    if not allow_pend:
+                        ok = False
+                        break
+                    if not checked_bm_prefix:
+                        checked_bm_prefix = True
+                        prefix_ops: list[Op] = []
+                        prefix_be: list[BackEdge] = []
+                        for pre_op in b_m.ops[:i_m]:
+                            rc = _scan_dead_mat_op(
+                                pre_op,
+                                b_m,
+                                True,
+                                b_m,
+                                idx,
+                                idom,
+                                vr_refs,
+                                vr_ref_locals,
+                                prefix_ops,
+                                prefix_be,
+                                allow_already_pending=True,
+                            )
+                            if rc < 0 or prefix_ops or prefix_be:
+                                ok = False
+                                break
+                            if rc > 0:
+                                break
+                    continue
                 if nb in visited:
                     continue
                 visited.add(nb)
@@ -1237,6 +1275,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                         vr_ref_locals,
                         state_ops,
                         back_edges_to_mark,
+                        allow_already_pending=allow_pend,
                     )
                     if rc < 0:
                         ok = False
@@ -1246,7 +1285,15 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                         break
                 if not ok or nb_stopped:
                     continue
-                succs = _scan_dead_mat_term(nb, True, b_m, idx, idom, state_terms)
+                succs = _scan_dead_mat_term(
+                    nb,
+                    True,
+                    b_m,
+                    idx,
+                    idom,
+                    state_terms,
+                    allow_already_pending=allow_pend,
+                )
                 if succs is None:
                     ok = False
                     break

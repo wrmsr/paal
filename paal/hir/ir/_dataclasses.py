@@ -388,7 +388,7 @@ def _process_dataclass__46a7d365a7642de6c0b514ebfb5fc00f1978bf4d():
 
 
 @_register(
-    installer_sha1='15a2d02493f1623cca2cf924da89fc906e6748e8',
+    installer_sha1='636de073cb937cb42902a65b39319dded6c3a147',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, False, None, False, False, False, Fals"
@@ -404,19 +404,21 @@ def _process_dataclass__46a7d365a7642de6c0b514ebfb5fc00f1978bf4d():
             "e', 'value', 'short'), (('never_called', True, True, None, True, True, None, False, None), 'instance', 'va"
             "lue', 'short'), (('never_profiled', True, True, None, True, True, None, False, None), 'instance', 'value',"
             " 'short'), (('held_back', True, True, None, True, True, None, False, None), 'instance', 'value', False), ("
-            "('spliced', True, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('_all_blo"
-            "cks', True, False, None, False, True, None, False, None), 'instance', 'factory', False), (('_all_phis', Tr"
-            "ue, False, None, False, True, None, False, None), 'instance', 'factory', False), (('class_assumptions', Tr"
-            "ue, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('relocating', True, Tru"
-            "e, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), ("
-            "False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "('spliced', True, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('spliced_"
+            "records', True, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('retracted_"
+            "spliced', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('_all_blocks'"
+            ", True, False, None, False, True, None, False, None), 'instance', 'factory', False), (('_all_phis', True, "
+            "False, None, False, True, None, False, None), 'instance', 'factory', False), (('class_assumptions', True, "
+            "True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('relocating', True, True, N"
+            "one, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (Fals"
+            "e, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Graph'),
     ),
 )
-def _process_dataclass__15a2d02493f1623cca2cf924da89fc906e6748e8():
+def _process_dataclass__636de073cb937cb42902a65b39319dded6c3a147():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -430,13 +432,15 @@ def _process_dataclass__15a2d02493f1623cca2cf924da89fc906e6748e8():
         __dc_gen__init__default__never_profiled__ = __dc_gen__spec__.fields[11].default
         __dc_gen__init__default__next_value__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[8].default
-        __dc_gen__init__default__relocating__ = __dc_gen__spec__.fields[17].default
-        __dc_gen__init__factory___all_blocks__ = __dc_gen__spec__.fields[14].default_factory
-        __dc_gen__init__factory___all_phis__ = __dc_gen__spec__.fields[15].default_factory
+        __dc_gen__init__default__relocating__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__retracted_spliced__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__factory___all_blocks__ = __dc_gen__spec__.fields[16].default_factory
+        __dc_gen__init__factory___all_phis__ = __dc_gen__spec__.fields[17].default_factory
         __dc_gen__init__factory__blocks__ = __dc_gen__spec__.fields[4].default_factory
-        __dc_gen__init__factory__class_assumptions__ = __dc_gen__spec__.fields[16].default_factory
+        __dc_gen__init__factory__class_assumptions__ = __dc_gen__spec__.fields[18].default_factory
         __dc_gen__init__factory__pins__ = __dc_gen__spec__.fields[6].default_factory
         __dc_gen__init__factory__spliced__ = __dc_gen__spec__.fields[13].default_factory
+        __dc_gen__init__factory__spliced_records__ = __dc_gen__spec__.fields[14].default_factory
         __dc_gen__init__factory__synth_tuples__ = __dc_gen__spec__.fields[7].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -460,6 +464,8 @@ def _process_dataclass__15a2d02493f1623cca2cf924da89fc906e6748e8():
             never_profiled=__dc_gen__init__default__never_profiled__,
             held_back=__dc_gen__init__default__held_back__,
             spliced=__dc_gen__HAS_DEFAULT_FACTORY__,
+            spliced_records=__dc_gen__HAS_DEFAULT_FACTORY__,
+            retracted_spliced=__dc_gen__init__default__retracted_spliced__,
             _all_blocks=__dc_gen__HAS_DEFAULT_FACTORY__,
             _all_phis=__dc_gen__HAS_DEFAULT_FACTORY__,
             class_assumptions=__dc_gen__HAS_DEFAULT_FACTORY__,
@@ -479,6 +485,8 @@ def _process_dataclass__15a2d02493f1623cca2cf924da89fc906e6748e8():
             self.never_profiled = never_profiled
             self.held_back = held_back
             self.spliced = __dc_gen__init__factory__spliced__() if spliced is __dc_gen__HAS_DEFAULT_FACTORY__ else spliced
+            self.spliced_records = __dc_gen__init__factory__spliced_records__() if spliced_records is __dc_gen__HAS_DEFAULT_FACTORY__ else spliced_records
+            self.retracted_spliced = retracted_spliced
             self._all_blocks = __dc_gen__init__factory___all_blocks__() if _all_blocks is __dc_gen__HAS_DEFAULT_FACTORY__ else _all_blocks
             self._all_phis = __dc_gen__init__factory___all_phis__() if _all_phis is __dc_gen__HAS_DEFAULT_FACTORY__ else _all_phis
             self.class_assumptions = __dc_gen__init__factory__class_assumptions__() if class_assumptions is __dc_gen__HAS_DEFAULT_FACTORY__ else class_assumptions
@@ -506,6 +514,8 @@ def _process_dataclass__15a2d02493f1623cca2cf924da89fc906e6748e8():
                 'never_profiled',
                 'held_back',
                 'spliced',
+                'spliced_records',
+                'retracted_spliced',
                 '_all_blocks',
                 '_all_phis',
                 'class_assumptions',
@@ -540,6 +550,10 @@ def _process_dataclass__15a2d02493f1623cca2cf924da89fc906e6748e8():
             parts.append(f"held_back={self.held_back!r}")
             if (s := __dc_gen__short_repr__(self.spliced)) is not None:
                 parts.append(f"spliced={s}")
+            if (s := __dc_gen__short_repr__(self.spliced_records)) is not None:
+                parts.append(f"spliced_records={s}")
+            if (s := __dc_gen__short_repr__(self.retracted_spliced)) is not None:
+                parts.append(f"retracted_spliced={s}")
             if (s := __dc_gen__short_repr__(self.class_assumptions)) is not None:
                 parts.append(f"class_assumptions={s}")
             parts.append(f"relocating={self.relocating!r}")
@@ -987,6 +1001,148 @@ def _process_dataclass__1fa3f698d8bdec11b463e3e10bca3bfeb6f7f6c0():
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='33ef1f5e2dccc01f942eec92ef4b24fcbb0934f7',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False, False), ((('offset', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('loop_depth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "cond_depth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('has_virt"
+            "ual_arg', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pea_saved_o"
+            "ps', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('lifted_ops', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('lifted_blocks', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',)"
+            ", (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.ir.graphs', 'SplicedSiteRecord'),
+    ),
+)
+def _process_dataclass__33ef1f5e2dccc01f942eec92ef4b24fcbb0934f7():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.offset == other.offset and
+                    self.loop_depth == other.loop_depth and
+                    self.cond_depth == other.cond_depth and
+                    self.has_virtual_arg == other.has_virtual_arg and
+                    self.pea_saved_ops == other.pea_saved_ops and
+                    self.lifted_ops == other.lifted_ops and
+                    self.lifted_blocks == other.lifted_blocks
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('offset', 'loop_depth', 'cond_depth', 'has_virtual_arg', 'pea_saved_ops', 'lifted_ops', 'lifted_blocks'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.offset,
+                self.loop_depth,
+                self.cond_depth,
+                self.has_virtual_arg,
+                self.pea_saved_ops,
+                self.lifted_ops,
+                self.lifted_blocks,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            offset,
+            loop_depth,
+            cond_depth,
+            has_virtual_arg,
+            pea_saved_ops,
+            lifted_ops,
+            lifted_blocks,
+        ):
+            __dc_gen__object_setattr__(self, 'offset', offset)
+            __dc_gen__object_setattr__(self, 'loop_depth', loop_depth)
+            __dc_gen__object_setattr__(self, 'cond_depth', cond_depth)
+            __dc_gen__object_setattr__(self, 'has_virtual_arg', has_virtual_arg)
+            __dc_gen__object_setattr__(self, 'pea_saved_ops', pea_saved_ops)
+            __dc_gen__object_setattr__(self, 'lifted_ops', lifted_ops)
+            __dc_gen__object_setattr__(self, 'lifted_blocks', lifted_blocks)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'offset',
+                'loop_depth',
+                'cond_depth',
+                'has_virtual_arg',
+                'pea_saved_ops',
+                'lifted_ops',
+                'lifted_blocks',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"offset={self.offset!r}, "
+                f"loop_depth={self.loop_depth!r}, "
+                f"cond_depth={self.cond_depth!r}, "
+                f"has_virtual_arg={self.has_virtual_arg!r}, "
+                f"pea_saved_ops={self.pea_saved_ops!r}, "
+                f"lifted_ops={self.lifted_ops!r}, "
+                f"lifted_blocks={self.lifted_blocks!r}"
                 ")"
             )
 
@@ -8265,6 +8421,120 @@ def _process_dataclass__5f5ea46ff2e6b890c120d7ca99d1e2ce70006d62():
             if (s := __dc_gen__short_repr__(self.state)) is not None:
                 parts.append(f"state={s}")
             parts.append(f"exact={self.exact!r}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='a03e02a6372498cf3c062eb867bd316db517a567',
+    spec_keys=(
+        (
+            "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
+            ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
+            " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('mode', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False), (('steps', True, True, None, True, True, None, False, No"
+            "ne), 'instance', 'missing', False), (('always_wide', True, True, None, True, True, None, False, None), 'in"
+            "stance', 'value', False), (('can_leave', True, True, None, True, True, None, False, None), 'instance', 'va"
+            "lue', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (Fa"
+            "lse,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.ir.ops', 'IntWideChain'),
+    ),
+)
+def _process_dataclass__a03e02a6372498cf3c062eb867bd316db517a567():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__always_wide__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__can_leave__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __init__(
+            self,
+            *,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            mode,
+            steps,
+            always_wide=__dc_gen__init__default__always_wide__,
+            can_leave=__dc_gen__init__default__can_leave__,
+        ):
+            self.rep = rep
+            self.type = type
+            self.number = number
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
+            self.state = state
+            self.mode = mode
+            self.steps = steps
+            self.always_wide = always_wide
+            self.can_leave = can_leave
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'mode',
+                'steps',
+                'always_wide',
+                'can_leave',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"mode={self.mode!r}")
+            parts.append(f"steps={self.steps!r}")
+            parts.append(f"always_wide={self.always_wide!r}")
+            parts.append(f"can_leave={self.can_leave!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'hoist_ops' (fingerprint=72f91d156a2cffd7)."""
+"""Prebuilt compiled matcher for 'hoist_ops' (fingerprint=3cdbb11022ce4f33)."""
 import typing as ta
 
 from ...ir.ops import ArrayBuf as _T_ArrayBuf
@@ -34,6 +34,7 @@ from ...ir.ops import GuardVersionSet as _T_GuardVersionSet
 from ...ir.ops import IntBinary as _T_IntBinary
 from ...ir.ops import IntCompare as _T_IntCompare
 from ...ir.ops import IntToFloat as _T_IntToFloat
+from ...ir.ops import IntWideChain as _T_IntWideChain
 from ...ir.ops import Length as _T_Length
 from ...ir.ops import LoadField as _T_LoadField
 from ...ir.ops import LoadMember as _T_LoadMember
@@ -68,6 +69,7 @@ from .hoistrules import _h_guard_unshadowed as _h__h_guard_unshadowed
 from .hoistrules import _h_guard_version_set as _h__h_guard_version_set
 from .hoistrules import _h_int_binary as _h__h_int_binary
 from .hoistrules import _h_int_to_float as _h__h_int_to_float
+from .hoistrules import _h_int_wide_chain as _h__h_int_wide_chain
 from .hoistrules import _h_length as _h__h_length
 from .hoistrules import _h_load_field as _h__h_load_field
 from .hoistrules import _h_load_member as _h__h_load_member
@@ -81,7 +83,7 @@ from .hoistrules import _h_unbox as _h__h_unbox
 
 MATCHER_NAME: str = 'hoist_ops'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '72f91d156a2cffd79cd2bb408ad8c9ec4ecbe6d5814b79814d8f99ef59429415'
+FINGERPRINT: str = '3cdbb11022ce4f33d7eedd6b39a1f94f0fb5060588be978651126aa98c8ac204'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_h_tuple_item',
@@ -106,6 +108,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_h_compare',
     '_h_float_binary',
     '_h_int_binary',
+    '_h_int_wide_chain',
     '_h_array_buf',
     '_h_array_len',
     '_h_guard_function',
@@ -148,6 +151,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_FloatCompare: _h__h_compare,
     _T_FloatBinary: _h__h_float_binary,
     _T_IntBinary: _h__h_int_binary,
+    _T_IntWideChain: _h__h_int_wide_chain,
     _T_ArrayBuf: _h__h_array_buf,
     _T_ArrayLen: _h__h_array_len,
     _T_GuardFunction: _h__h_guard_function,

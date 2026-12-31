@@ -1313,6 +1313,38 @@ class IntMask(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
+class IntWideChain(Op):
+    """
+    Fused integer arithmetic chain that may temporarily exceed signed 59-bit `Rep.INT` and reduces back into
+    `Rep.INT` without allocating `PyLong` or deopting:
+    - `mode == 'wrap_u64'`: chain of `{add, sub, mul, lshift, and, or, xor}` ending in non-negative `and` mask
+      (exact wrapping 64-bit arithmetic, zero overflow checks, zero cold path).
+    - `mode == 'wide_i128'`: chain starting with `{mul, add, sub, lshift}` followed by `{add, sub, or, xor, rshift}`
+      ending in `mod`, `and` (after `rshift`), or `rshift` (hot `s59` fast path + cold 2-word `i128` path, or
+      direct 2-word `i128` when `always_wide=True`).
+
+    `steps`: tuple of `(op_name, arg_index_or_neg1, reversed_flag, const_i64_or_none)`; `args[0]` is the initial
+    `Rep.INT` accumulator and any `arg_index >= 0` selects a `Rep.INT` operand from `args`.
+    """
+
+    mode: str
+    steps: tuple[tuple[str, int, bool, int | None], ...]
+    always_wide: bool = False
+    can_leave: bool = True
+    rep: Rep | None = Rep.INT
+
+    SCRATCH = 2
+
+    def attrs(self) -> str:
+        ops_s = ','.join(s[0] for s in self.steps)
+        extra = ' wide' if self.always_wide else ''
+        if not self.can_leave:
+            extra += ' unchecked'
+        return f'{self.mode} [{ops_s}]{extra}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
 class SetAdd(Op):
     """Pure C `set.add(key)` on an exact `set` and pure key (`REF` or s59 `INT`); leaves on non-pure or contention."""
 

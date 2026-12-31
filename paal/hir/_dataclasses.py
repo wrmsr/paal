@@ -613,7 +613,7 @@ def _process_dataclass__e614af824724a72b39be4444e313ed6b81110ac9():
 
 
 @_register(
-    installer_sha1='411c97f5df08c0199bd9f35c1096158a5feb14c2',
+    installer_sha1='dcb571e3ce71f717db1a35168c41b105c8487849',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
@@ -622,63 +622,80 @@ def _process_dataclass__e614af824724a72b39be4444e313ed6b81110ac9():
             "alse), (('max_inline_depth_virtual', True, True, None, True, True, None, False, None), 'instance', 'value'"
             ", False), (('virtual_arg_extra_depth_instrs', True, True, None, True, True, None, False, None), 'instance'"
             ", 'value', False), (('max_inline_instrs', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('max_inline_instrs_virtual', True, True, None, True, True, None, False, None), 'instance'"
-            ", 'value', False), (('max_inline_instrs_wrapper', True, True, None, True, True, None, False, None), 'insta"
-            "nce', 'value', False), (('max_inline_soft_instrs', True, True, None, True, True, None, False, None), 'inst"
-            "ance', 'value', False), (('max_inline_lifted_ops', True, True, None, True, True, None, False, None), 'inst"
-            "ance', 'value', False), (('max_inline_lifted_ops_virtual', True, True, None, True, True, None, False, None"
-            "), 'instance', 'value', False), (('tiny_inline_instrs', True, True, None, True, True, None, False, None), "
-            "'instance', 'value', False), (('tiny_inline_lifted_ops', True, True, None, True, True, None, False, None),"
-            " 'instance', 'value', False), (('tiny_inline_eff_ops', True, True, None, True, True, None, False, None), '"
-            "instance', 'value', False), (('max_total_spliced_ops_straight', True, True, None, True, True, None, False,"
-            " None), 'instance', 'value', False), (('max_total_spliced_ops_loop', True, True, None, True, True, None, F"
-            "alse, None), 'instance', 'value', False), (('virtual_arg_budget_max_eff_ops', True, True, None, True, True"
-            ", None, False, None), 'instance', 'value', False), (('virtual_arg_budget_bonus_straight', True, True, None"
-            ", True, True, None, False, None), 'instance', 'value', False), (('virtual_arg_budget_bonus_loop', True, Tr"
-            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('virtual_arg_callout_max_eff_ops'"
-            ", True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_unconditional_call"
-            "outs', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_mono_callouts"
-            "', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_conditional_callo"
-            "uts', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_loop_callouts'"
-            ", True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_varargs_wrapper_op"
-            "s', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (),"
-            " ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "alue', False), (('max_inline_instrs_loop', True, True, None, True, True, None, False, None), 'instance', '"
+            "value', False), (('max_inline_instrs_nested_loop', True, True, None, True, True, None, False, None), 'inst"
+            "ance', 'value', False), (('nested_loop_caller_max_instrs', True, True, None, True, True, None, False, None"
+            "), 'instance', 'value', False), (('max_inline_instrs_virtual', True, True, None, True, True, None, False, "
+            "None), 'instance', 'value', False), (('max_inline_instrs_wrapper', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('max_inline_soft_instrs', True, True, None, True, True, None, Fa"
+            "lse, None), 'instance', 'value', False), (('max_inline_lifted_ops', True, True, None, True, True, None, Fa"
+            "lse, None), 'instance', 'value', False), (('max_inline_lifted_ops_loop', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', False), (('max_inline_lifted_ops_nested_loop', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'value', False), (('max_inline_lifted_ops_virtual', True, True, N"
+            "one, True, True, None, False, None), 'instance', 'value', False), (('tiny_inline_instrs', True, True, None"
+            ", True, True, None, False, None), 'instance', 'value', False), (('tiny_inline_lifted_ops', True, True, Non"
+            "e, True, True, None, False, None), 'instance', 'value', False), (('tiny_inline_eff_ops', True, True, None,"
+            " True, True, None, False, None), 'instance', 'value', False), (('max_total_spliced_ops_straight', True, Tr"
+            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('max_total_spliced_ops_loop', Tru"
+            "e, True, None, True, True, None, False, None), 'instance', 'value', False), (('virtual_arg_budget_max_eff_"
+            "ops', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('virtual_arg_budget"
+            "_bonus_straight', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('virtua"
+            "l_arg_budget_bonus_loop', True, True, None, True, True, None, False, None), 'instance', 'value', False), ("
+            "('virtual_arg_callout_max_eff_ops', True, True, None, True, True, None, False, None), 'instance', 'value',"
+            " False), (('max_unconditional_callouts', True, True, None, True, True, None, False, None), 'instance', 'va"
+            "lue', False), (('max_mono_callouts', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False), (('max_conditional_callouts', True, True, None, True, True, None, False, None), 'instance', 'val"
+            "ue', False), (('max_loop_callouts', True, True, None, True, True, None, False, None), 'instance', 'value',"
+            " False), (('max_varargs_wrapper_ops', True, True, None, True, True, None, False, None), 'instance', 'value"
+            "', False), (('enable_value_ranking', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False), (('retract_overshoot_factor_num', True, True, None, True, True, None, False, None), 'instance', "
+            "'value', False), (('retract_overshoot_factor_den', True, True, None, True, True, None, False, None), 'inst"
+            "ance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (Fal"
+            "se,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.capabilities.inliningstate', 'InliningConfig'),
     ),
 )
-def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
+def _process_dataclass__dcb571e3ce71f717db1a35168c41b105c8487849():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__enable_value_ranking__ = __dc_gen__spec__.fields[29].default
         __dc_gen__init__default__max_bound_params__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__max_conditional_callouts__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__max_conditional_callouts__ = __dc_gen__spec__.fields[26].default
         __dc_gen__init__default__max_inline_depth__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__max_inline_depth_virtual__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__max_inline_instrs__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__max_inline_instrs_virtual__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__default__max_inline_instrs_wrapper__ = __dc_gen__spec__.fields[6].default
-        __dc_gen__init__default__max_inline_lifted_ops__ = __dc_gen__spec__.fields[8].default
-        __dc_gen__init__default__max_inline_lifted_ops_virtual__ = __dc_gen__spec__.fields[9].default
-        __dc_gen__init__default__max_inline_soft_instrs__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__max_loop_callouts__ = __dc_gen__spec__.fields[22].default
-        __dc_gen__init__default__max_mono_callouts__ = __dc_gen__spec__.fields[20].default
-        __dc_gen__init__default__max_total_spliced_ops_loop__ = __dc_gen__spec__.fields[14].default
-        __dc_gen__init__default__max_total_spliced_ops_straight__ = __dc_gen__spec__.fields[13].default
-        __dc_gen__init__default__max_unconditional_callouts__ = __dc_gen__spec__.fields[19].default
-        __dc_gen__init__default__max_varargs_wrapper_ops__ = __dc_gen__spec__.fields[23].default
-        __dc_gen__init__default__tiny_inline_eff_ops__ = __dc_gen__spec__.fields[12].default
-        __dc_gen__init__default__tiny_inline_instrs__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__tiny_inline_lifted_ops__ = __dc_gen__spec__.fields[11].default
-        __dc_gen__init__default__virtual_arg_budget_bonus_loop__ = __dc_gen__spec__.fields[17].default
-        __dc_gen__init__default__virtual_arg_budget_bonus_straight__ = __dc_gen__spec__.fields[16].default
-        __dc_gen__init__default__virtual_arg_budget_max_eff_ops__ = __dc_gen__spec__.fields[15].default
-        __dc_gen__init__default__virtual_arg_callout_max_eff_ops__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__max_inline_instrs_loop__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__max_inline_instrs_nested_loop__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__max_inline_instrs_virtual__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__max_inline_instrs_wrapper__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__max_inline_lifted_ops__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__max_inline_lifted_ops_loop__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__max_inline_lifted_ops_nested_loop__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__max_inline_lifted_ops_virtual__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__max_inline_soft_instrs__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__max_loop_callouts__ = __dc_gen__spec__.fields[27].default
+        __dc_gen__init__default__max_mono_callouts__ = __dc_gen__spec__.fields[25].default
+        __dc_gen__init__default__max_total_spliced_ops_loop__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__max_total_spliced_ops_straight__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__max_unconditional_callouts__ = __dc_gen__spec__.fields[24].default
+        __dc_gen__init__default__max_varargs_wrapper_ops__ = __dc_gen__spec__.fields[28].default
+        __dc_gen__init__default__nested_loop_caller_max_instrs__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__retract_overshoot_factor_den__ = __dc_gen__spec__.fields[31].default
+        __dc_gen__init__default__retract_overshoot_factor_num__ = __dc_gen__spec__.fields[30].default
+        __dc_gen__init__default__tiny_inline_eff_ops__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__tiny_inline_instrs__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__tiny_inline_lifted_ops__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__virtual_arg_budget_bonus_loop__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__virtual_arg_budget_bonus_straight__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__virtual_arg_budget_max_eff_ops__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__virtual_arg_callout_max_eff_ops__ = __dc_gen__spec__.fields[23].default
         __dc_gen__init__default__virtual_arg_extra_depth_instrs__ = __dc_gen__spec__.fields[3].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
@@ -698,10 +715,15 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
                     self.max_inline_depth_virtual == other.max_inline_depth_virtual and
                     self.virtual_arg_extra_depth_instrs == other.virtual_arg_extra_depth_instrs and
                     self.max_inline_instrs == other.max_inline_instrs and
+                    self.max_inline_instrs_loop == other.max_inline_instrs_loop and
+                    self.max_inline_instrs_nested_loop == other.max_inline_instrs_nested_loop and
+                    self.nested_loop_caller_max_instrs == other.nested_loop_caller_max_instrs and
                     self.max_inline_instrs_virtual == other.max_inline_instrs_virtual and
                     self.max_inline_instrs_wrapper == other.max_inline_instrs_wrapper and
                     self.max_inline_soft_instrs == other.max_inline_soft_instrs and
                     self.max_inline_lifted_ops == other.max_inline_lifted_ops and
+                    self.max_inline_lifted_ops_loop == other.max_inline_lifted_ops_loop and
+                    self.max_inline_lifted_ops_nested_loop == other.max_inline_lifted_ops_nested_loop and
                     self.max_inline_lifted_ops_virtual == other.max_inline_lifted_ops_virtual and
                     self.tiny_inline_instrs == other.tiny_inline_instrs and
                     self.tiny_inline_lifted_ops == other.tiny_inline_lifted_ops and
@@ -716,13 +738,16 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
                     self.max_mono_callouts == other.max_mono_callouts and
                     self.max_conditional_callouts == other.max_conditional_callouts and
                     self.max_loop_callouts == other.max_loop_callouts and
-                    self.max_varargs_wrapper_ops == other.max_varargs_wrapper_ops
+                    self.max_varargs_wrapper_ops == other.max_varargs_wrapper_ops and
+                    self.enable_value_ranking == other.enable_value_ranking and
+                    self.retract_overshoot_factor_num == other.retract_overshoot_factor_num and
+                    self.retract_overshoot_factor_den == other.retract_overshoot_factor_den
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('max_bound_params', 'max_inline_depth', 'max_inline_depth_virtual', 'virtual_arg_extra_depth_instrs', 'max_inline_instrs', 'max_inline_instrs_virtual', 'max_inline_instrs_wrapper', 'max_inline_soft_instrs', 'max_inline_lifted_ops', 'max_inline_lifted_ops_virtual', 'tiny_inline_instrs', 'tiny_inline_lifted_ops', 'tiny_inline_eff_ops', 'max_total_spliced_ops_straight', 'max_total_spliced_ops_loop', 'virtual_arg_budget_max_eff_ops', 'virtual_arg_budget_bonus_straight', 'virtual_arg_budget_bonus_loop', 'virtual_arg_callout_max_eff_ops', 'max_unconditional_callouts', 'max_mono_callouts', 'max_conditional_callouts', 'max_loop_callouts', 'max_varargs_wrapper_ops'))
+        __dc_gen__frozen_field_names__ = frozenset(('max_bound_params', 'max_inline_depth', 'max_inline_depth_virtual', 'virtual_arg_extra_depth_instrs', 'max_inline_instrs', 'max_inline_instrs_loop', 'max_inline_instrs_nested_loop', 'nested_loop_caller_max_instrs', 'max_inline_instrs_virtual', 'max_inline_instrs_wrapper', 'max_inline_soft_instrs', 'max_inline_lifted_ops', 'max_inline_lifted_ops_loop', 'max_inline_lifted_ops_nested_loop', 'max_inline_lifted_ops_virtual', 'tiny_inline_instrs', 'tiny_inline_lifted_ops', 'tiny_inline_eff_ops', 'max_total_spliced_ops_straight', 'max_total_spliced_ops_loop', 'virtual_arg_budget_max_eff_ops', 'virtual_arg_budget_bonus_straight', 'virtual_arg_budget_bonus_loop', 'virtual_arg_callout_max_eff_ops', 'max_unconditional_callouts', 'max_mono_callouts', 'max_conditional_callouts', 'max_loop_callouts', 'max_varargs_wrapper_ops', 'enable_value_ranking', 'retract_overshoot_factor_num', 'retract_overshoot_factor_den'))
 
         def __setattr__(
             self,
@@ -752,10 +777,15 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
                 self.max_inline_depth_virtual,
                 self.virtual_arg_extra_depth_instrs,
                 self.max_inline_instrs,
+                self.max_inline_instrs_loop,
+                self.max_inline_instrs_nested_loop,
+                self.nested_loop_caller_max_instrs,
                 self.max_inline_instrs_virtual,
                 self.max_inline_instrs_wrapper,
                 self.max_inline_soft_instrs,
                 self.max_inline_lifted_ops,
+                self.max_inline_lifted_ops_loop,
+                self.max_inline_lifted_ops_nested_loop,
                 self.max_inline_lifted_ops_virtual,
                 self.tiny_inline_instrs,
                 self.tiny_inline_lifted_ops,
@@ -771,6 +801,9 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
                 self.max_conditional_callouts,
                 self.max_loop_callouts,
                 self.max_varargs_wrapper_ops,
+                self.enable_value_ranking,
+                self.retract_overshoot_factor_num,
+                self.retract_overshoot_factor_den,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -783,10 +816,15 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
             max_inline_depth_virtual=__dc_gen__init__default__max_inline_depth_virtual__,
             virtual_arg_extra_depth_instrs=__dc_gen__init__default__virtual_arg_extra_depth_instrs__,
             max_inline_instrs=__dc_gen__init__default__max_inline_instrs__,
+            max_inline_instrs_loop=__dc_gen__init__default__max_inline_instrs_loop__,
+            max_inline_instrs_nested_loop=__dc_gen__init__default__max_inline_instrs_nested_loop__,
+            nested_loop_caller_max_instrs=__dc_gen__init__default__nested_loop_caller_max_instrs__,
             max_inline_instrs_virtual=__dc_gen__init__default__max_inline_instrs_virtual__,
             max_inline_instrs_wrapper=__dc_gen__init__default__max_inline_instrs_wrapper__,
             max_inline_soft_instrs=__dc_gen__init__default__max_inline_soft_instrs__,
             max_inline_lifted_ops=__dc_gen__init__default__max_inline_lifted_ops__,
+            max_inline_lifted_ops_loop=__dc_gen__init__default__max_inline_lifted_ops_loop__,
+            max_inline_lifted_ops_nested_loop=__dc_gen__init__default__max_inline_lifted_ops_nested_loop__,
             max_inline_lifted_ops_virtual=__dc_gen__init__default__max_inline_lifted_ops_virtual__,
             tiny_inline_instrs=__dc_gen__init__default__tiny_inline_instrs__,
             tiny_inline_lifted_ops=__dc_gen__init__default__tiny_inline_lifted_ops__,
@@ -802,16 +840,24 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
             max_conditional_callouts=__dc_gen__init__default__max_conditional_callouts__,
             max_loop_callouts=__dc_gen__init__default__max_loop_callouts__,
             max_varargs_wrapper_ops=__dc_gen__init__default__max_varargs_wrapper_ops__,
+            enable_value_ranking=__dc_gen__init__default__enable_value_ranking__,
+            retract_overshoot_factor_num=__dc_gen__init__default__retract_overshoot_factor_num__,
+            retract_overshoot_factor_den=__dc_gen__init__default__retract_overshoot_factor_den__,
         ):
             __dc_gen__object_setattr__(self, 'max_bound_params', max_bound_params)
             __dc_gen__object_setattr__(self, 'max_inline_depth', max_inline_depth)
             __dc_gen__object_setattr__(self, 'max_inline_depth_virtual', max_inline_depth_virtual)
             __dc_gen__object_setattr__(self, 'virtual_arg_extra_depth_instrs', virtual_arg_extra_depth_instrs)
             __dc_gen__object_setattr__(self, 'max_inline_instrs', max_inline_instrs)
+            __dc_gen__object_setattr__(self, 'max_inline_instrs_loop', max_inline_instrs_loop)
+            __dc_gen__object_setattr__(self, 'max_inline_instrs_nested_loop', max_inline_instrs_nested_loop)
+            __dc_gen__object_setattr__(self, 'nested_loop_caller_max_instrs', nested_loop_caller_max_instrs)
             __dc_gen__object_setattr__(self, 'max_inline_instrs_virtual', max_inline_instrs_virtual)
             __dc_gen__object_setattr__(self, 'max_inline_instrs_wrapper', max_inline_instrs_wrapper)
             __dc_gen__object_setattr__(self, 'max_inline_soft_instrs', max_inline_soft_instrs)
             __dc_gen__object_setattr__(self, 'max_inline_lifted_ops', max_inline_lifted_ops)
+            __dc_gen__object_setattr__(self, 'max_inline_lifted_ops_loop', max_inline_lifted_ops_loop)
+            __dc_gen__object_setattr__(self, 'max_inline_lifted_ops_nested_loop', max_inline_lifted_ops_nested_loop)
             __dc_gen__object_setattr__(self, 'max_inline_lifted_ops_virtual', max_inline_lifted_ops_virtual)
             __dc_gen__object_setattr__(self, 'tiny_inline_instrs', tiny_inline_instrs)
             __dc_gen__object_setattr__(self, 'tiny_inline_lifted_ops', tiny_inline_lifted_ops)
@@ -827,6 +873,9 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
             __dc_gen__object_setattr__(self, 'max_conditional_callouts', max_conditional_callouts)
             __dc_gen__object_setattr__(self, 'max_loop_callouts', max_loop_callouts)
             __dc_gen__object_setattr__(self, 'max_varargs_wrapper_ops', max_varargs_wrapper_ops)
+            __dc_gen__object_setattr__(self, 'enable_value_ranking', enable_value_ranking)
+            __dc_gen__object_setattr__(self, 'retract_overshoot_factor_num', retract_overshoot_factor_num)
+            __dc_gen__object_setattr__(self, 'retract_overshoot_factor_den', retract_overshoot_factor_den)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -840,10 +889,15 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
                 'max_inline_depth_virtual',
                 'virtual_arg_extra_depth_instrs',
                 'max_inline_instrs',
+                'max_inline_instrs_loop',
+                'max_inline_instrs_nested_loop',
+                'nested_loop_caller_max_instrs',
                 'max_inline_instrs_virtual',
                 'max_inline_instrs_wrapper',
                 'max_inline_soft_instrs',
                 'max_inline_lifted_ops',
+                'max_inline_lifted_ops_loop',
+                'max_inline_lifted_ops_nested_loop',
                 'max_inline_lifted_ops_virtual',
                 'tiny_inline_instrs',
                 'tiny_inline_lifted_ops',
@@ -859,6 +913,9 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
                 'max_conditional_callouts',
                 'max_loop_callouts',
                 'max_varargs_wrapper_ops',
+                'enable_value_ranking',
+                'retract_overshoot_factor_num',
+                'retract_overshoot_factor_den',
             ),
             return_type=None,
         )
@@ -872,10 +929,15 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
                 f"max_inline_depth_virtual={self.max_inline_depth_virtual!r}, "
                 f"virtual_arg_extra_depth_instrs={self.virtual_arg_extra_depth_instrs!r}, "
                 f"max_inline_instrs={self.max_inline_instrs!r}, "
+                f"max_inline_instrs_loop={self.max_inline_instrs_loop!r}, "
+                f"max_inline_instrs_nested_loop={self.max_inline_instrs_nested_loop!r}, "
+                f"nested_loop_caller_max_instrs={self.nested_loop_caller_max_instrs!r}, "
                 f"max_inline_instrs_virtual={self.max_inline_instrs_virtual!r}, "
                 f"max_inline_instrs_wrapper={self.max_inline_instrs_wrapper!r}, "
                 f"max_inline_soft_instrs={self.max_inline_soft_instrs!r}, "
                 f"max_inline_lifted_ops={self.max_inline_lifted_ops!r}, "
+                f"max_inline_lifted_ops_loop={self.max_inline_lifted_ops_loop!r}, "
+                f"max_inline_lifted_ops_nested_loop={self.max_inline_lifted_ops_nested_loop!r}, "
                 f"max_inline_lifted_ops_virtual={self.max_inline_lifted_ops_virtual!r}, "
                 f"tiny_inline_instrs={self.tiny_inline_instrs!r}, "
                 f"tiny_inline_lifted_ops={self.tiny_inline_lifted_ops!r}, "
@@ -890,7 +952,10 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
                 f"max_mono_callouts={self.max_mono_callouts!r}, "
                 f"max_conditional_callouts={self.max_conditional_callouts!r}, "
                 f"max_loop_callouts={self.max_loop_callouts!r}, "
-                f"max_varargs_wrapper_ops={self.max_varargs_wrapper_ops!r}"
+                f"max_varargs_wrapper_ops={self.max_varargs_wrapper_ops!r}, "
+                f"enable_value_ranking={self.enable_value_ranking!r}, "
+                f"retract_overshoot_factor_num={self.retract_overshoot_factor_num!r}, "
+                f"retract_overshoot_factor_den={self.retract_overshoot_factor_den!r}"
                 ")"
             )
 
@@ -900,7 +965,7 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
 
 
 @_register(
-    installer_sha1='6e4755c4a7c07a0b01f55eb18002226cef9c3377',
+    installer_sha1='68f9a46334e6c7e224a066a92c2d918a671e6163',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, True, False, None, False, False, False, False"
@@ -909,28 +974,43 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
             "y', 'short'), (('local_genexprs', True, True, None, True, False, None, False, None), 'instance', 'factory'"
             ", 'short'), (('range_args', True, True, None, True, False, None, False, None), 'instance', 'factory', 'sho"
             "rt'), (('callee_plans', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short')"
-            ", (('budget', True, True, None, True, False, None, False, None), 'instance', 'factory', False)), False), ("
-            "(False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (Non"
-            "e,)))"
+            ", (('decoded_callees', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'),"
+            " (('budget', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('caller_i"
+            "nstrs', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('caller_has_loop"
+            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('site_loop_depth', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('site_cond_depth', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('site_plans', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('unvisited_reserved', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('spliced_records', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'factory', 'short')), False), ((False,), (), ('set_"
+            "none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.capabilities.inliningstate', 'InliningState'),
     ),
 )
-def _process_dataclass__6e4755c4a7c07a0b01f55eb18002226cef9c3377():
+def _process_dataclass__68f9a46334e6c7e224a066a92c2d918a671e6163():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__factory__budget__ = __dc_gen__spec__.fields[5].default_factory
+        __dc_gen__init__default__caller_has_loop__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__caller_instrs__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__factory__budget__ = __dc_gen__spec__.fields[6].default_factory
         __dc_gen__init__factory__callee_plans__ = __dc_gen__spec__.fields[4].default_factory
+        __dc_gen__init__factory__decoded_callees__ = __dc_gen__spec__.fields[5].default_factory
         __dc_gen__init__factory__fresh_varkw_dicts__ = __dc_gen__spec__.fields[0].default_factory
         __dc_gen__init__factory__local_funcs__ = __dc_gen__spec__.fields[1].default_factory
         __dc_gen__init__factory__local_genexprs__ = __dc_gen__spec__.fields[2].default_factory
         __dc_gen__init__factory__range_args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__init__factory__site_cond_depth__ = __dc_gen__spec__.fields[10].default_factory
+        __dc_gen__init__factory__site_loop_depth__ = __dc_gen__spec__.fields[9].default_factory
+        __dc_gen__init__factory__site_plans__ = __dc_gen__spec__.fields[11].default_factory
+        __dc_gen__init__factory__spliced_records__ = __dc_gen__spec__.fields[13].default_factory
+        __dc_gen__init__factory__unvisited_reserved__ = __dc_gen__spec__.fields[12].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
@@ -949,7 +1029,15 @@ def _process_dataclass__6e4755c4a7c07a0b01f55eb18002226cef9c3377():
                     self.local_genexprs == other.local_genexprs and
                     self.range_args == other.range_args and
                     self.callee_plans == other.callee_plans and
-                    self.budget == other.budget
+                    self.decoded_callees == other.decoded_callees and
+                    self.budget == other.budget and
+                    self.caller_instrs == other.caller_instrs and
+                    self.caller_has_loop == other.caller_has_loop and
+                    self.site_loop_depth == other.site_loop_depth and
+                    self.site_cond_depth == other.site_cond_depth and
+                    self.site_plans == other.site_plans and
+                    self.unvisited_reserved == other.unvisited_reserved and
+                    self.spliced_records == other.spliced_records
                 )
             return NotImplemented
 
@@ -964,14 +1052,30 @@ def _process_dataclass__6e4755c4a7c07a0b01f55eb18002226cef9c3377():
             local_genexprs=__dc_gen__HAS_DEFAULT_FACTORY__,
             range_args=__dc_gen__HAS_DEFAULT_FACTORY__,
             callee_plans=__dc_gen__HAS_DEFAULT_FACTORY__,
+            decoded_callees=__dc_gen__HAS_DEFAULT_FACTORY__,
             budget=__dc_gen__HAS_DEFAULT_FACTORY__,
+            caller_instrs=__dc_gen__init__default__caller_instrs__,
+            caller_has_loop=__dc_gen__init__default__caller_has_loop__,
+            site_loop_depth=__dc_gen__HAS_DEFAULT_FACTORY__,
+            site_cond_depth=__dc_gen__HAS_DEFAULT_FACTORY__,
+            site_plans=__dc_gen__HAS_DEFAULT_FACTORY__,
+            unvisited_reserved=__dc_gen__HAS_DEFAULT_FACTORY__,
+            spliced_records=__dc_gen__HAS_DEFAULT_FACTORY__,
         ):
             self.fresh_varkw_dicts = __dc_gen__init__factory__fresh_varkw_dicts__() if fresh_varkw_dicts is __dc_gen__HAS_DEFAULT_FACTORY__ else fresh_varkw_dicts
             self.local_funcs = __dc_gen__init__factory__local_funcs__() if local_funcs is __dc_gen__HAS_DEFAULT_FACTORY__ else local_funcs
             self.local_genexprs = __dc_gen__init__factory__local_genexprs__() if local_genexprs is __dc_gen__HAS_DEFAULT_FACTORY__ else local_genexprs
             self.range_args = __dc_gen__init__factory__range_args__() if range_args is __dc_gen__HAS_DEFAULT_FACTORY__ else range_args
             self.callee_plans = __dc_gen__init__factory__callee_plans__() if callee_plans is __dc_gen__HAS_DEFAULT_FACTORY__ else callee_plans
+            self.decoded_callees = __dc_gen__init__factory__decoded_callees__() if decoded_callees is __dc_gen__HAS_DEFAULT_FACTORY__ else decoded_callees
             self.budget = __dc_gen__init__factory__budget__() if budget is __dc_gen__HAS_DEFAULT_FACTORY__ else budget
+            self.caller_instrs = caller_instrs
+            self.caller_has_loop = caller_has_loop
+            self.site_loop_depth = __dc_gen__init__factory__site_loop_depth__() if site_loop_depth is __dc_gen__HAS_DEFAULT_FACTORY__ else site_loop_depth
+            self.site_cond_depth = __dc_gen__init__factory__site_cond_depth__() if site_cond_depth is __dc_gen__HAS_DEFAULT_FACTORY__ else site_cond_depth
+            self.site_plans = __dc_gen__init__factory__site_plans__() if site_plans is __dc_gen__HAS_DEFAULT_FACTORY__ else site_plans
+            self.unvisited_reserved = __dc_gen__init__factory__unvisited_reserved__() if unvisited_reserved is __dc_gen__HAS_DEFAULT_FACTORY__ else unvisited_reserved
+            self.spliced_records = __dc_gen__init__factory__spliced_records__() if spliced_records is __dc_gen__HAS_DEFAULT_FACTORY__ else spliced_records
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -985,7 +1089,15 @@ def _process_dataclass__6e4755c4a7c07a0b01f55eb18002226cef9c3377():
                 'local_genexprs',
                 'range_args',
                 'callee_plans',
+                'decoded_callees',
                 'budget',
+                'caller_instrs',
+                'caller_has_loop',
+                'site_loop_depth',
+                'site_cond_depth',
+                'site_plans',
+                'unvisited_reserved',
+                'spliced_records',
             ),
             return_type=None,
         )
@@ -1003,7 +1115,21 @@ def _process_dataclass__6e4755c4a7c07a0b01f55eb18002226cef9c3377():
                 parts.append(f"range_args={s}")
             if (s := __dc_gen__short_repr__(self.callee_plans)) is not None:
                 parts.append(f"callee_plans={s}")
+            if (s := __dc_gen__short_repr__(self.decoded_callees)) is not None:
+                parts.append(f"decoded_callees={s}")
             parts.append(f"budget={self.budget!r}")
+            parts.append(f"caller_instrs={self.caller_instrs!r}")
+            parts.append(f"caller_has_loop={self.caller_has_loop!r}")
+            if (s := __dc_gen__short_repr__(self.site_loop_depth)) is not None:
+                parts.append(f"site_loop_depth={s}")
+            if (s := __dc_gen__short_repr__(self.site_cond_depth)) is not None:
+                parts.append(f"site_cond_depth={s}")
+            if (s := __dc_gen__short_repr__(self.site_plans)) is not None:
+                parts.append(f"site_plans={s}")
+            if (s := __dc_gen__short_repr__(self.unvisited_reserved)) is not None:
+                parts.append(f"unvisited_reserved={s}")
+            if (s := __dc_gen__short_repr__(self.spliced_records)) is not None:
+                parts.append(f"spliced_records={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -1079,6 +1205,148 @@ def _process_dataclass__011e321de1718eb29ff240a607f82da973dd8118():
             return (
                 f"{self.__class__.__qualname__}("
                 f"ops={self.ops!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='39ccf7ddb1465ce3c9dd07d97fcadc2e1e4c1ba2',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('offset', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('loop_depth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'cond_depth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('is_virt"
+            "ual_or_ctor', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('est_ops"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('rank', True, True,"
+            " None, True, False, None, False, None), 'instance', 'missing', False), (('reserved_ops', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False,"
+            " False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.lifting.capabilities.inliningstate', 'SpliceSitePlan'),
+    ),
+)
+def _process_dataclass__39ccf7ddb1465ce3c9dd07d97fcadc2e1e4c1ba2():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.offset == other.offset and
+                    self.loop_depth == other.loop_depth and
+                    self.cond_depth == other.cond_depth and
+                    self.is_virtual_or_ctor == other.is_virtual_or_ctor and
+                    self.est_ops == other.est_ops and
+                    self.rank == other.rank and
+                    self.reserved_ops == other.reserved_ops
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('offset', 'loop_depth', 'cond_depth', 'is_virtual_or_ctor', 'est_ops', 'rank', 'reserved_ops'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.offset,
+                self.loop_depth,
+                self.cond_depth,
+                self.is_virtual_or_ctor,
+                self.est_ops,
+                self.rank,
+                self.reserved_ops,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            offset,
+            loop_depth,
+            cond_depth,
+            is_virtual_or_ctor,
+            est_ops,
+            rank,
+            reserved_ops,
+        ):
+            __dc_gen__object_setattr__(self, 'offset', offset)
+            __dc_gen__object_setattr__(self, 'loop_depth', loop_depth)
+            __dc_gen__object_setattr__(self, 'cond_depth', cond_depth)
+            __dc_gen__object_setattr__(self, 'is_virtual_or_ctor', is_virtual_or_ctor)
+            __dc_gen__object_setattr__(self, 'est_ops', est_ops)
+            __dc_gen__object_setattr__(self, 'rank', rank)
+            __dc_gen__object_setattr__(self, 'reserved_ops', reserved_ops)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'offset',
+                'loop_depth',
+                'cond_depth',
+                'is_virtual_or_ctor',
+                'est_ops',
+                'rank',
+                'reserved_ops',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"offset={self.offset!r}, "
+                f"loop_depth={self.loop_depth!r}, "
+                f"cond_depth={self.cond_depth!r}, "
+                f"is_virtual_or_ctor={self.is_virtual_or_ctor!r}, "
+                f"est_ops={self.est_ops!r}, "
+                f"rank={self.rank!r}, "
+                f"reserved_ops={self.reserved_ops!r}"
                 ")"
             )
 
@@ -1248,7 +1516,7 @@ def _process_dataclass__8d40adcd8719e5b6d2acffc43c479ae7806d3c3b():
 
 
 @_register(
-    installer_sha1='c1bc0716f6978f14bda05e72c54ee24b22993fe1',
+    installer_sha1='6e76ee67e57eb3557d98768329a2713792294e9d',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
@@ -1258,15 +1526,16 @@ def _process_dataclass__8d40adcd8719e5b6d2acffc43c479ae7806d3c3b():
             "ue, None, True, True, None, False, None), 'instance', 'value', False), (('direct_entries', True, True, Non"
             "e, True, True, None, False, None), 'instance', 'value', False), (('allow_instrumented', True, True, None, "
             "True, True, None, False, None), 'instance', 'value', False), (('inlining', True, True, None, True, True, N"
-            "one, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('add',), (False, False), ((), ("
-            "), False, False), (), (False,), (False,), (None,), (None,)))"
+            "one, False, None), 'instance', 'value', 'short'), (('no_splice', True, True, None, True, True, None, False"
+            ", None), 'instance', 'value', 'short')), False), ((False,), (), ('add',), (False, False), ((), (), False, "
+            "False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.capabilities.inputs', 'LiftEnvironment'),
     ),
 )
-def _process_dataclass__c1bc0716f6978f14bda05e72c54ee24b22993fe1():
+def _process_dataclass__6e76ee67e57eb3557d98768329a2713792294e9d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1277,6 +1546,7 @@ def _process_dataclass__c1bc0716f6978f14bda05e72c54ee24b22993fe1():
         __dc_gen__init__default__dicts__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__direct_entries__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__inlining__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__no_splice__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__speculates__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__default__watched__ = __dc_gen__spec__.fields[2].default
@@ -1300,13 +1570,14 @@ def _process_dataclass__c1bc0716f6978f14bda05e72c54ee24b22993fe1():
                     self.speculates == other.speculates and
                     self.direct_entries == other.direct_entries and
                     self.allow_instrumented == other.allow_instrumented and
-                    self.inlining == other.inlining
+                    self.inlining == other.inlining and
+                    self.no_splice == other.no_splice
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('observed', 'dicts', 'watched', 'speculates', 'direct_entries', 'allow_instrumented', 'inlining'))
+        __dc_gen__frozen_field_names__ = frozenset(('observed', 'dicts', 'watched', 'speculates', 'direct_entries', 'allow_instrumented', 'inlining', 'no_splice'))
 
         def __setattr__(
             self,
@@ -1338,6 +1609,7 @@ def _process_dataclass__c1bc0716f6978f14bda05e72c54ee24b22993fe1():
                 self.direct_entries,
                 self.allow_instrumented,
                 self.inlining,
+                self.no_splice,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -1352,6 +1624,7 @@ def _process_dataclass__c1bc0716f6978f14bda05e72c54ee24b22993fe1():
             direct_entries=__dc_gen__init__default__direct_entries__,
             allow_instrumented=__dc_gen__init__default__allow_instrumented__,
             inlining=__dc_gen__init__default__inlining__,
+            no_splice=__dc_gen__init__default__no_splice__,
         ):
             __dc_gen__object_setattr__(self, 'observed', observed)
             __dc_gen__object_setattr__(self, 'dicts', dicts)
@@ -1360,6 +1633,7 @@ def _process_dataclass__c1bc0716f6978f14bda05e72c54ee24b22993fe1():
             __dc_gen__object_setattr__(self, 'direct_entries', direct_entries)
             __dc_gen__object_setattr__(self, 'allow_instrumented', allow_instrumented)
             __dc_gen__object_setattr__(self, 'inlining', inlining)
+            __dc_gen__object_setattr__(self, 'no_splice', no_splice)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -1375,6 +1649,7 @@ def _process_dataclass__c1bc0716f6978f14bda05e72c54ee24b22993fe1():
                 'direct_entries',
                 'allow_instrumented',
                 'inlining',
+                'no_splice',
             ),
             return_type=None,
         )
@@ -1391,6 +1666,8 @@ def _process_dataclass__c1bc0716f6978f14bda05e72c54ee24b22993fe1():
             parts.append(f"allow_instrumented={self.allow_instrumented!r}")
             if (s := __dc_gen__short_repr__(self.inlining)) is not None:
                 parts.append(f"inlining={s}")
+            if (s := __dc_gen__short_repr__(self.no_splice)) is not None:
+                parts.append(f"no_splice={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -1690,7 +1967,7 @@ def _process_dataclass__46ad3b9cb65f0672d6471a3a886b81f11fb0ff5d():
 
 
 @_register(
-    installer_sha1='dd40d849fa651da59b68acc19b6f46cbb9ef1172',
+    installer_sha1='23fa04e848bf6635fe87b00d058470fad8acd4ff',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -1700,29 +1977,31 @@ def _process_dataclass__46ad3b9cb65f0672d6471a3a886b81f11fb0ff5d():
             "', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('big_ints', True,"
             " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('despecialized', True, Tr"
             "ue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('managed_dict', True, True, "
-            "None, True, False, None, False, None), 'instance', 'missing', 'short'), (('inline', True, True, None, True"
-            ", False, None, False, None), 'instance', 'value', 'short'), (('ordered', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'factory', 'short'), (('at', True, True, None, True, False, None, False, Non"
-            "e), 'instance', 'factory', 'short'), (('sites', True, True, None, True, False, None, False, None), 'instan"
-            "ce', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (),"
-            " (False,), (False,), (None,), (None,)))"
+            "None, True, False, None, False, None), 'instance', 'missing', 'short'), (('wide_chain_sites', True, True, "
+            "None, True, False, None, False, None), 'instance', 'value', 'short'), (('inline', True, True, None, True, "
+            "False, None, False, None), 'instance', 'value', 'short'), (('ordered', True, True, None, True, False, None"
+            ", False, None), 'instance', 'factory', 'short'), (('at', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'factory', 'short'), (('sites', True, True, None, True, False, None, False, None), 'instance"
+            "', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), ("
+            "False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.capabilities.scopes', 'LiftScope'),
     ),
 )
-def _process_dataclass__dd40d849fa651da59b68acc19b6f46cbb9ef1172():
+def _process_dataclass__23fa04e848bf6635fe87b00d058470fad8acd4ff():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__inline__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__sites__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__factory__at__ = __dc_gen__spec__.fields[9].default_factory
-        __dc_gen__init__factory__ordered__ = __dc_gen__spec__.fields[8].default_factory
+        __dc_gen__init__default__inline__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__sites__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__wide_chain_sites__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__factory__at__ = __dc_gen__spec__.fields[10].default_factory
+        __dc_gen__init__factory__ordered__ = __dc_gen__spec__.fields[9].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
@@ -1743,6 +2022,7 @@ def _process_dataclass__dd40d849fa651da59b68acc19b6f46cbb9ef1172():
                     self.big_ints == other.big_ints and
                     self.despecialized == other.despecialized and
                     self.managed_dict == other.managed_dict and
+                    self.wide_chain_sites == other.wide_chain_sites and
                     self.inline == other.inline and
                     self.ordered == other.ordered and
                     self.at == other.at and
@@ -1763,6 +2043,7 @@ def _process_dataclass__dd40d849fa651da59b68acc19b6f46cbb9ef1172():
             big_ints,
             despecialized,
             managed_dict,
+            wide_chain_sites=__dc_gen__init__default__wide_chain_sites__,
             inline=__dc_gen__init__default__inline__,
             ordered=__dc_gen__HAS_DEFAULT_FACTORY__,
             at=__dc_gen__HAS_DEFAULT_FACTORY__,
@@ -1775,6 +2056,7 @@ def _process_dataclass__dd40d849fa651da59b68acc19b6f46cbb9ef1172():
             self.big_ints = big_ints
             self.despecialized = despecialized
             self.managed_dict = managed_dict
+            self.wide_chain_sites = wide_chain_sites
             self.inline = inline
             self.ordered = __dc_gen__init__factory__ordered__() if ordered is __dc_gen__HAS_DEFAULT_FACTORY__ else ordered
             self.at = __dc_gen__init__factory__at__() if at is __dc_gen__HAS_DEFAULT_FACTORY__ else at
@@ -1794,6 +2076,7 @@ def _process_dataclass__dd40d849fa651da59b68acc19b6f46cbb9ef1172():
                 'big_ints',
                 'despecialized',
                 'managed_dict',
+                'wide_chain_sites',
                 'inline',
                 'ordered',
                 'at',
@@ -1818,6 +2101,8 @@ def _process_dataclass__dd40d849fa651da59b68acc19b6f46cbb9ef1172():
                 parts.append(f"despecialized={s}")
             if (s := __dc_gen__short_repr__(self.managed_dict)) is not None:
                 parts.append(f"managed_dict={s}")
+            if (s := __dc_gen__short_repr__(self.wide_chain_sites)) is not None:
+                parts.append(f"wide_chain_sites={s}")
             if (s := __dc_gen__short_repr__(self.inline)) is not None:
                 parts.append(f"inline={s}")
             if (s := __dc_gen__short_repr__(self.ordered)) is not None:
@@ -3020,30 +3305,32 @@ def _process_dataclass__fa26aab88dabfbaa67ffe214b1578dbf9c1c442d():
 
 
 @_register(
-    installer_sha1='4ad3506804ebb6f197da7c4850a71faa6e6f00a7',
+    installer_sha1='939359aede66750cb55af39b98449c73a02cd37d',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
             "e, False, False), ((('code', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
             "se), (('depth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('versi"
-            "on', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('await_end', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('is_await_coro', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('virtual_arg_roots', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('has_varargs', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', False), (('has_varkw', True, True, None, True"
-            ", False, None, False, None), 'instance', 'missing', False), (('bound', True, True, None, True, False, None"
-            ", False, None), 'instance', 'missing', 'short'), (('decoded', True, True, None, True, False, None, False, "
-            "None), 'instance', 'missing', 'short'), (('order', True, True, None, True, False, None, False, None), 'ins"
-            "tance', 'missing', 'short'), (('live_instrs', True, True, None, True, False, None, False, None), 'instance"
-            "', 'missing', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), ("
-            "False,), (False,), (None,), (None,)))"
+            "on', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('loop_depth', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('cond_depth', True, True,"
+            " None, True, False, None, False, None), 'instance', 'missing', False), (('await_end', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', 'short'), (('is_await_coro', True, True, None, True,"
+            " False, None, False, None), 'instance', 'missing', False), (('virtual_arg_roots', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', 'short'), (('has_varargs', True, True, None, True, False"
+            ", None, False, None), 'instance', 'missing', False), (('has_varkw', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'missing', False), (('bound', True, True, None, True, False, None, False, None), "
+            "'instance', 'missing', 'short'), (('decoded', True, True, None, True, False, None, False, None), 'instance"
+            "', 'missing', 'short'), (('order', True, True, None, True, False, None, False, None), 'instance', 'missing"
+            "', 'short'), (('live_instrs', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,"
+            "), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.inlining.splicing', '_SplicePlan'),
     ),
 )
-def _process_dataclass__4ad3506804ebb6f197da7c4850a71faa6e6f00a7():
+def _process_dataclass__939359aede66750cb55af39b98449c73a02cd37d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3065,6 +3352,8 @@ def _process_dataclass__4ad3506804ebb6f197da7c4850a71faa6e6f00a7():
                     self.code == other.code and
                     self.depth == other.depth and
                     self.version == other.version and
+                    self.loop_depth == other.loop_depth and
+                    self.cond_depth == other.cond_depth and
                     self.await_end == other.await_end and
                     self.is_await_coro == other.is_await_coro and
                     self.virtual_arg_roots == other.virtual_arg_roots and
@@ -3086,6 +3375,8 @@ def _process_dataclass__4ad3506804ebb6f197da7c4850a71faa6e6f00a7():
             code,
             depth,
             version,
+            loop_depth,
+            cond_depth,
             await_end,
             is_await_coro,
             virtual_arg_roots,
@@ -3099,6 +3390,8 @@ def _process_dataclass__4ad3506804ebb6f197da7c4850a71faa6e6f00a7():
             self.code = code
             self.depth = depth
             self.version = version
+            self.loop_depth = loop_depth
+            self.cond_depth = cond_depth
             self.await_end = await_end
             self.is_await_coro = is_await_coro
             self.virtual_arg_roots = virtual_arg_roots
@@ -3119,6 +3412,8 @@ def _process_dataclass__4ad3506804ebb6f197da7c4850a71faa6e6f00a7():
                 'code',
                 'depth',
                 'version',
+                'loop_depth',
+                'cond_depth',
                 'await_end',
                 'is_await_coro',
                 'virtual_arg_roots',
@@ -3138,6 +3433,8 @@ def _process_dataclass__4ad3506804ebb6f197da7c4850a71faa6e6f00a7():
             parts.append(f"code={self.code!r}")
             parts.append(f"depth={self.depth!r}")
             parts.append(f"version={self.version!r}")
+            parts.append(f"loop_depth={self.loop_depth!r}")
+            parts.append(f"cond_depth={self.cond_depth!r}")
             if (s := __dc_gen__short_repr__(self.await_end)) is not None:
                 parts.append(f"await_end={s}")
             parts.append(f"is_await_coro={self.is_await_coro!r}")
@@ -12462,7 +12759,7 @@ def _process_dataclass__5141628126c6c94b1ce31bd34bd2fc892805d69a():
 
 
 @_register(
-    installer_sha1='eaf279762d100d3959d6859f17d681637e77a4ab',
+    installer_sha1='2ece8e83af0df73b063d78f647a7a89c772cadca',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
@@ -12483,15 +12780,16 @@ def _process_dataclass__5141628126c6c94b1ce31bd34bd2fc892805d69a():
             "e, None, True, True, None, False, None), 'instance', 'value', 'short'), (('unboxed_shapes', True, True, No"
             "ne, True, True, None, False, None), 'instance', 'value', 'short'), (('allow_instrumented', True, True, Non"
             "e, True, True, None, False, None), 'instance', 'value', False), (('inlining_config', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('add',), (False, Fals"
-            "e), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "e, True, None, False, None), 'instance', 'value', 'short'), (('profitability', True, True, None, True, Tru"
+            "e, None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('add',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.runtime.compiling', 'Inputs'),
     ),
 )
-def _process_dataclass__eaf279762d100d3959d6859f17d681637e77a4ab():
+def _process_dataclass__2ece8e83af0df73b063d78f647a7a89c772cadca():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -12510,6 +12808,7 @@ def _process_dataclass__eaf279762d100d3959d6859f17d681637e77a4ab():
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__profile__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__profiles__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__profitability__ = __dc_gen__spec__.fields[19].default
         __dc_gen__init__default__recording__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__default__site_plans__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__spliced__ = __dc_gen__spec__.fields[10].default
@@ -12549,13 +12848,14 @@ def _process_dataclass__eaf279762d100d3959d6859f17d681637e77a4ab():
                     self.unboxed_sig_cache == other.unboxed_sig_cache and
                     self.unboxed_shapes == other.unboxed_shapes and
                     self.allow_instrumented == other.allow_instrumented and
-                    self.inlining_config == other.inlining_config
+                    self.inlining_config == other.inlining_config and
+                    self.profitability == other.profitability
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('tier', 'profile', 'profiles', 'recording', 'dicts', 'site_plans', 'observed', 'despecialize', 'big_ints', 'managed_dict', 'spliced', 'use_deps', 'miss_store', 'callee_stores', 'frameless_cache', 'unboxed_sig_cache', 'unboxed_shapes', 'allow_instrumented', 'inlining_config'))
+        __dc_gen__frozen_field_names__ = frozenset(('tier', 'profile', 'profiles', 'recording', 'dicts', 'site_plans', 'observed', 'despecialize', 'big_ints', 'managed_dict', 'spliced', 'use_deps', 'miss_store', 'callee_stores', 'frameless_cache', 'unboxed_sig_cache', 'unboxed_shapes', 'allow_instrumented', 'inlining_config', 'profitability'))
 
         def __setattr__(
             self,
@@ -12599,6 +12899,7 @@ def _process_dataclass__eaf279762d100d3959d6859f17d681637e77a4ab():
                 self.unboxed_shapes,
                 self.allow_instrumented,
                 self.inlining_config,
+                self.profitability,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -12625,6 +12926,7 @@ def _process_dataclass__eaf279762d100d3959d6859f17d681637e77a4ab():
             unboxed_shapes=__dc_gen__init__default__unboxed_shapes__,
             allow_instrumented=__dc_gen__init__default__allow_instrumented__,
             inlining_config=__dc_gen__init__default__inlining_config__,
+            profitability=__dc_gen__init__default__profitability__,
         ):
             __dc_gen__object_setattr__(self, 'tier', tier)
             __dc_gen__object_setattr__(self, 'profile', profile)
@@ -12645,6 +12947,7 @@ def _process_dataclass__eaf279762d100d3959d6859f17d681637e77a4ab():
             __dc_gen__object_setattr__(self, 'unboxed_shapes', unboxed_shapes)
             __dc_gen__object_setattr__(self, 'allow_instrumented', allow_instrumented)
             __dc_gen__object_setattr__(self, 'inlining_config', inlining_config)
+            __dc_gen__object_setattr__(self, 'profitability', profitability)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -12672,6 +12975,7 @@ def _process_dataclass__eaf279762d100d3959d6859f17d681637e77a4ab():
                 'unboxed_shapes',
                 'allow_instrumented',
                 'inlining_config',
+                'profitability',
             ),
             return_type=None,
         )
@@ -12712,6 +13016,8 @@ def _process_dataclass__eaf279762d100d3959d6859f17d681637e77a4ab():
             parts.append(f"allow_instrumented={self.allow_instrumented!r}")
             if (s := __dc_gen__short_repr__(self.inlining_config)) is not None:
                 parts.append(f"inlining_config={s}")
+            if (s := __dc_gen__short_repr__(self.profitability)) is not None:
+                parts.append(f"profitability={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -13467,6 +13773,390 @@ def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
                 f"op_counts={self.op_counts!r}, "
                 f"unchecked_int_ops={self.unchecked_int_ops!r}, "
                 f"graph_text={self.graph_text!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='be686787276cce8f865e9293150f746b9894d85c',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
+            " False, False), ((('enabled', True, True, None, True, True, None, False, None), 'instance', 'value', False"
+            "), (('pre_tier1', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('post_p"
+            "ass', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('min_gain', True, T"
+            "rue, None, True, True, None, False, None), 'instance', 'value', False), (('entry_cost_framed', True, True,"
+            " None, True, True, None, False, None), 'instance', 'value', False), (('entry_cost_observed', True, True, N"
+            "one, True, True, None, False, None), 'instance', 'value', False), (('entry_cost_generator', True, True, No"
+            "ne, True, True, None, False, None), 'instance', 'value', False), (('entry_cost_frameless', True, True, Non"
+            "e, True, True, None, False, None), 'instance', 'value', False), (('entry_cost_unboxed', True, True, None, "
+            "True, True, None, False, None), 'instance', 'value', False), (('loop_weight_base', True, True, None, True,"
+            " True, None, False, None), 'instance', 'value', False), (('min_frameless_typed_score', True, True, None, T"
+            "rue, True, None, False, None), 'instance', 'value', False), (('retain_profile_max_bytecode', True, True, N"
+            "one, True, True, None, False, None), 'instance', 'value', False), (('pre_tier1_min_instrs', True, True, No"
+            "ne, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False,"
+            " False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.runtime.profitconfig', 'ProfitabilityConfig'),
+    ),
+)
+def _process_dataclass__be686787276cce8f865e9293150f746b9894d85c():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__enabled__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__entry_cost_framed__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__entry_cost_frameless__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__entry_cost_generator__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__entry_cost_observed__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__entry_cost_unboxed__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__loop_weight_base__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__min_frameless_typed_score__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__min_gain__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__post_pass__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__pre_tier1__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__pre_tier1_min_instrs__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__retain_profile_max_bytecode__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.enabled == other.enabled and
+                    self.pre_tier1 == other.pre_tier1 and
+                    self.post_pass == other.post_pass and
+                    self.min_gain == other.min_gain and
+                    self.entry_cost_framed == other.entry_cost_framed and
+                    self.entry_cost_observed == other.entry_cost_observed and
+                    self.entry_cost_generator == other.entry_cost_generator and
+                    self.entry_cost_frameless == other.entry_cost_frameless and
+                    self.entry_cost_unboxed == other.entry_cost_unboxed and
+                    self.loop_weight_base == other.loop_weight_base and
+                    self.min_frameless_typed_score == other.min_frameless_typed_score and
+                    self.retain_profile_max_bytecode == other.retain_profile_max_bytecode and
+                    self.pre_tier1_min_instrs == other.pre_tier1_min_instrs
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('enabled', 'pre_tier1', 'post_pass', 'min_gain', 'entry_cost_framed', 'entry_cost_observed', 'entry_cost_generator', 'entry_cost_frameless', 'entry_cost_unboxed', 'loop_weight_base', 'min_frameless_typed_score', 'retain_profile_max_bytecode', 'pre_tier1_min_instrs'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.enabled,
+                self.pre_tier1,
+                self.post_pass,
+                self.min_gain,
+                self.entry_cost_framed,
+                self.entry_cost_observed,
+                self.entry_cost_generator,
+                self.entry_cost_frameless,
+                self.entry_cost_unboxed,
+                self.loop_weight_base,
+                self.min_frameless_typed_score,
+                self.retain_profile_max_bytecode,
+                self.pre_tier1_min_instrs,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            *,
+            enabled=__dc_gen__init__default__enabled__,
+            pre_tier1=__dc_gen__init__default__pre_tier1__,
+            post_pass=__dc_gen__init__default__post_pass__,
+            min_gain=__dc_gen__init__default__min_gain__,
+            entry_cost_framed=__dc_gen__init__default__entry_cost_framed__,
+            entry_cost_observed=__dc_gen__init__default__entry_cost_observed__,
+            entry_cost_generator=__dc_gen__init__default__entry_cost_generator__,
+            entry_cost_frameless=__dc_gen__init__default__entry_cost_frameless__,
+            entry_cost_unboxed=__dc_gen__init__default__entry_cost_unboxed__,
+            loop_weight_base=__dc_gen__init__default__loop_weight_base__,
+            min_frameless_typed_score=__dc_gen__init__default__min_frameless_typed_score__,
+            retain_profile_max_bytecode=__dc_gen__init__default__retain_profile_max_bytecode__,
+            pre_tier1_min_instrs=__dc_gen__init__default__pre_tier1_min_instrs__,
+        ):
+            __dc_gen__object_setattr__(self, 'enabled', enabled)
+            __dc_gen__object_setattr__(self, 'pre_tier1', pre_tier1)
+            __dc_gen__object_setattr__(self, 'post_pass', post_pass)
+            __dc_gen__object_setattr__(self, 'min_gain', min_gain)
+            __dc_gen__object_setattr__(self, 'entry_cost_framed', entry_cost_framed)
+            __dc_gen__object_setattr__(self, 'entry_cost_observed', entry_cost_observed)
+            __dc_gen__object_setattr__(self, 'entry_cost_generator', entry_cost_generator)
+            __dc_gen__object_setattr__(self, 'entry_cost_frameless', entry_cost_frameless)
+            __dc_gen__object_setattr__(self, 'entry_cost_unboxed', entry_cost_unboxed)
+            __dc_gen__object_setattr__(self, 'loop_weight_base', loop_weight_base)
+            __dc_gen__object_setattr__(self, 'min_frameless_typed_score', min_frameless_typed_score)
+            __dc_gen__object_setattr__(self, 'retain_profile_max_bytecode', retain_profile_max_bytecode)
+            __dc_gen__object_setattr__(self, 'pre_tier1_min_instrs', pre_tier1_min_instrs)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'enabled',
+                'pre_tier1',
+                'post_pass',
+                'min_gain',
+                'entry_cost_framed',
+                'entry_cost_observed',
+                'entry_cost_generator',
+                'entry_cost_frameless',
+                'entry_cost_unboxed',
+                'loop_weight_base',
+                'min_frameless_typed_score',
+                'retain_profile_max_bytecode',
+                'pre_tier1_min_instrs',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"enabled={self.enabled!r}, "
+                f"pre_tier1={self.pre_tier1!r}, "
+                f"post_pass={self.post_pass!r}, "
+                f"min_gain={self.min_gain!r}, "
+                f"entry_cost_framed={self.entry_cost_framed!r}, "
+                f"entry_cost_observed={self.entry_cost_observed!r}, "
+                f"entry_cost_generator={self.entry_cost_generator!r}, "
+                f"entry_cost_frameless={self.entry_cost_frameless!r}, "
+                f"entry_cost_unboxed={self.entry_cost_unboxed!r}, "
+                f"loop_weight_base={self.loop_weight_base!r}, "
+                f"min_frameless_typed_score={self.min_frameless_typed_score!r}, "
+                f"retain_profile_max_bytecode={self.retain_profile_max_bytecode!r}, "
+                f"pre_tier1_min_instrs={self.pre_tier1_min_instrs!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='36d1f1e859b022aa0a0b2f3ae3aaf9979e4fbb37',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('profitable', True, True, None, True, False, None, False, None), 'instance', 'missing'"
+            ", False), (('stage', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "reason', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('score', True"
+            ", True, None, True, False, None, False, None), 'instance', 'value', False), (('entry_cost', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'value', False), (('typed_gain', True, True, None, True, "
+            "False, None, False, None), 'instance', 'value', False), (('penalty_cost', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'value', False), (('has_loop', True, True, None, True, False, None, False, "
+            "None), 'instance', 'value', False), (('best_loop_score', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'value', False), (('frameless', True, True, None, True, False, None, False, None), 'instance"
+            "', 'value', False), (('unboxed', True, True, None, True, False, None, False, None), 'instance', 'value', F"
+            "alse), (('detail', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False)"
+            ", ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,"
+            ")))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.runtime.profitconfig', 'ProfitabilityVerdict'),
+    ),
+)
+def _process_dataclass__36d1f1e859b022aa0a0b2f3ae3aaf9979e4fbb37():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__best_loop_score__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__detail__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__entry_cost__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__frameless__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__has_loop__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__penalty_cost__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__score__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__typed_gain__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__unboxed__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.profitable == other.profitable and
+                    self.stage == other.stage and
+                    self.reason == other.reason and
+                    self.score == other.score and
+                    self.entry_cost == other.entry_cost and
+                    self.typed_gain == other.typed_gain and
+                    self.penalty_cost == other.penalty_cost and
+                    self.has_loop == other.has_loop and
+                    self.best_loop_score == other.best_loop_score and
+                    self.frameless == other.frameless and
+                    self.unboxed == other.unboxed and
+                    self.detail == other.detail
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('profitable', 'stage', 'reason', 'score', 'entry_cost', 'typed_gain', 'penalty_cost', 'has_loop', 'best_loop_score', 'frameless', 'unboxed', 'detail'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.profitable,
+                self.stage,
+                self.reason,
+                self.score,
+                self.entry_cost,
+                self.typed_gain,
+                self.penalty_cost,
+                self.has_loop,
+                self.best_loop_score,
+                self.frameless,
+                self.unboxed,
+                self.detail,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            profitable,
+            stage,
+            reason,
+            score=__dc_gen__init__default__score__,
+            entry_cost=__dc_gen__init__default__entry_cost__,
+            typed_gain=__dc_gen__init__default__typed_gain__,
+            penalty_cost=__dc_gen__init__default__penalty_cost__,
+            has_loop=__dc_gen__init__default__has_loop__,
+            best_loop_score=__dc_gen__init__default__best_loop_score__,
+            frameless=__dc_gen__init__default__frameless__,
+            unboxed=__dc_gen__init__default__unboxed__,
+            detail=__dc_gen__init__default__detail__,
+        ):
+            __dc_gen__object_setattr__(self, 'profitable', profitable)
+            __dc_gen__object_setattr__(self, 'stage', stage)
+            __dc_gen__object_setattr__(self, 'reason', reason)
+            __dc_gen__object_setattr__(self, 'score', score)
+            __dc_gen__object_setattr__(self, 'entry_cost', entry_cost)
+            __dc_gen__object_setattr__(self, 'typed_gain', typed_gain)
+            __dc_gen__object_setattr__(self, 'penalty_cost', penalty_cost)
+            __dc_gen__object_setattr__(self, 'has_loop', has_loop)
+            __dc_gen__object_setattr__(self, 'best_loop_score', best_loop_score)
+            __dc_gen__object_setattr__(self, 'frameless', frameless)
+            __dc_gen__object_setattr__(self, 'unboxed', unboxed)
+            __dc_gen__object_setattr__(self, 'detail', detail)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'profitable',
+                'stage',
+                'reason',
+                'score',
+                'entry_cost',
+                'typed_gain',
+                'penalty_cost',
+                'has_loop',
+                'best_loop_score',
+                'frameless',
+                'unboxed',
+                'detail',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"profitable={self.profitable!r}, "
+                f"stage={self.stage!r}, "
+                f"reason={self.reason!r}, "
+                f"score={self.score!r}, "
+                f"entry_cost={self.entry_cost!r}, "
+                f"typed_gain={self.typed_gain!r}, "
+                f"penalty_cost={self.penalty_cost!r}, "
+                f"has_loop={self.has_loop!r}, "
+                f"best_loop_score={self.best_loop_score!r}, "
+                f"frameless={self.frameless!r}, "
+                f"unboxed={self.unboxed!r}, "
+                f"detail={self.detail!r}"
                 ")"
             )
 

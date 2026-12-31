@@ -33,6 +33,7 @@ from ...profiling.kinds.operand_types import OperandTypes
 from ...profiling.kinds.receivers import Receivers
 from ...profiling.recording import Recorder
 from ..attributes import AttributeRules
+from ..bigints import find_wide_chain_sites
 from ..bigints import infer_profile_big_ints
 from ..builtins import BuiltinRules
 from ..calls import CallRules
@@ -67,6 +68,7 @@ from ..capabilities.scopes import StandardLiftScopeStack
 from ..errors import HirUnsupportedError
 from ..inlining import Inliner
 from ..inlining import Splicer
+from ..inlining.planner import plan_caller_splices
 from ..leaves import LeafRules
 from ..tracking import UNBOUND
 from ..tracking import Local
@@ -101,8 +103,13 @@ class Lifter:
         super().__init__()
 
         inlining_cfg = env.inlining if env.inlining is not None else DEFAULT_INLINING_CONFIG
+        wide_sites = (
+            find_wide_chain_sites(target.code, target.decoded, feedback.profile)
+            if env.speculates and not env.observed else
+            frozenset()
+        )
         inferred_big = (
-            infer_profile_big_ints(target.code, target.decoded, feedback.profile)
+            infer_profile_big_ints(target.code, target.decoded, feedback.profile, wide_sites=wide_sites)
             if env.speculates else
             frozenset()
         )
@@ -112,6 +119,7 @@ class Lifter:
             profile=feedback.profile,
             call_plans=feedback.calls,
             big_ints=frozenset(feedback.big_ints) | inferred_big,
+            wide_chain_sites=wide_sites,
             despecialized=frozenset(feedback.despecialized),
             managed_dict=frozenset(feedback.managed_dict),
         )
@@ -449,6 +457,19 @@ class Lifter:
             graph.entry = cfg.dispatch_at
 
         self._joins.scan_loops(order)
+        if policy.speculates and policy.inlining.enable_value_ranking:
+            plan_caller_splices(
+                code,
+                decoded,
+                order,
+                scopes.profile,
+                scopes.call_plans,
+                policy.inlining,
+                self._inlining_state,
+                despecialized=scopes.despecialized,
+                no_splice=policy.no_splice,
+                allow_instrumented=policy.allow_instrumented,
+            )
         for label in sorted(cfg.handlers):
             check.not_none(cfg.dispatch).handlers.append(
                 ResumePoint(
@@ -546,6 +567,9 @@ class Lifter:
         for phi, want_cls in cfg.typed_loop_phis.items():
             if not phi.incoming or not all(_phi_preserves_type(inc, phi, want_cls) for inc in phi.incoming):
                 raise HirUnsupportedError('join', f'loop stack phi {phi.name} changed type')
+
+        if self._inlining_state.spliced_records:
+            graph.spliced_records = list(self._inlining_state.spliced_records)
 
         return graph
 

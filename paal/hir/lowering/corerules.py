@@ -48,6 +48,7 @@ from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
+from ..ir.ops import IntWideChain
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
@@ -438,6 +439,11 @@ _arith = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_arith')
 @_arith.on(group='arith')
 def _lower_int_binary(lo: LowerRuleCtx, op: IntBinary) -> LowerResult:
     return lo.arith.emit_int_binary(op)
+
+
+@_arith.on(group='arith')
+def _lower_int_wide_chain(lo: LowerRuleCtx, op: IntWideChain) -> LowerResult:
+    return lo.arith.emit_int_wide_chain(op)
 
 
 @_arith.on(group='arith')

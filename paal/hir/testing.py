@@ -35,6 +35,9 @@ from .runtime.compiling import build_graph
 from .runtime.compiling import compile_code
 from .runtime.compiling import made_from
 from .runtime.packaging import CompileReport
+from .runtime.profitconfig import DEFAULT_PROFITABILITY_CONFIG
+from .runtime.profitconfig import DISABLED_PROFITABILITY_CONFIG
+from .runtime.profitconfig import ProfitabilityConfig
 from .runtime.tiers import BY_KIND
 from .runtime.tiers import FIRST
 
@@ -76,6 +79,7 @@ def hir_session(
         on_compile: ta.Callable[[ta.Any, CompileReport], None] | None = None,
         lower_hooks: LowerHooks | None = None,
         inlining_config: InliningConfig | None = None,
+        profitability: ProfitabilityConfig | bool | None = False,
         fresh: bool = False,
         **kwargs: ta.Any,
 ) -> ta.Iterator[None]:
@@ -92,14 +96,21 @@ def hir_session(
     prev = getattr(eng, 'on_compile', None)
     prev_hooks = getattr(eng, 'lower_hooks', None)
     prev_inlining = getattr(eng, 'inlining_config', None)
+    prev_profit = getattr(eng, 'profitability_config', None)
     if on_compile is not None:
         setattr(eng, 'on_compile', on_compile)
     if lower_hooks is not None:
         setattr(eng, 'lower_hooks', lower_hooks)
     if inlining_config is not None:
         setattr(eng, 'inlining_config', inlining_config)
+    if profitability is False:
+        setattr(eng, 'profitability_config', DISABLED_PROFITABILITY_CONFIG)
+    elif profitability is True:
+        setattr(eng, 'profitability_config', DEFAULT_PROFITABILITY_CONFIG)
+    elif isinstance(profitability, ProfitabilityConfig):
+        setattr(eng, 'profitability_config', profitability)
     try:
-        with jit_session(threshold=threshold, engine=KIND, **kwargs):
+        with jit_session(threshold=threshold, engine=KIND, profitability=None, **kwargs):
             yield
     finally:
         if on_compile is not None:
@@ -108,6 +119,8 @@ def hir_session(
             setattr(eng, 'lower_hooks', prev_hooks)
         if inlining_config is not None:
             setattr(eng, 'inlining_config', prev_inlining)
+        if profitability is not None and prev_profit is not None:
+            setattr(eng, 'profitability_config', prev_profit)
 
 
 def drive(

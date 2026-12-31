@@ -30,6 +30,7 @@ from ...ir.reps import Rep
 from ...ir.states import FrameState
 from ...ir.values import Value
 from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.inliningstate import InliningState
 from ..capabilities.inliningstate import SpliceBudget
 from ..capabilities.policy import CompilePolicy
 from ..tracking import Entry
@@ -427,11 +428,14 @@ def check_unprofiled_callee(
 def check_splice_budget(
         graph: GraphEmitter,
         policy: CompilePolicy,
-        budget: SpliceBudget,
+        inlining_state: InliningState,
         outer_inline: Inline | None,
         exits: list[Exit],
         blocks_mark: int,
         *,
+        instr_offset: int,
+        loop_depth: int,
+        cond_depth: int,
         live_instrs: int,
         virtual_arg_roots: set[Value],
         has_varargs: bool,
@@ -439,7 +443,8 @@ def check_splice_budget(
         is_await_coro: bool,
         cfg_loop_callouts: int,
         cfg_mono: bool,
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
+    budget: SpliceBudget = inlining_state.budget
     spliced_all_ops = [op for b in graph.graph.blocks[blocks_mark:] for op in b.ops]
     lifted_ops = len(spliced_all_ops)
     eff_ops = sum(1 for op in spliced_all_ops if not isinstance(op, BOOKKEEPING_INLINE_OPS))
@@ -469,7 +474,16 @@ def check_splice_budget(
         )
 
     cfg = policy.inlining
-    soft_lifted_cap = cfg.max_inline_lifted_ops_virtual if has_virtual_arg else cfg.max_inline_lifted_ops
+    compact_caller = inlining_state.caller_instrs <= cfg.nested_loop_caller_max_instrs
+    if has_virtual_arg:
+        soft_lifted_cap = cfg.max_inline_lifted_ops_virtual
+    elif outer_inline is None and cfg.enable_value_ranking and loop_depth >= 2 and compact_caller:
+        soft_lifted_cap = cfg.max_inline_lifted_ops_nested_loop
+    elif outer_inline is None and cfg.enable_value_ranking and loop_depth >= 1:
+        soft_lifted_cap = cfg.max_inline_lifted_ops_loop
+    else:
+        soft_lifted_cap = cfg.max_inline_lifted_ops
+
     soft_ops_val = pea_eff_ops if has_virtual_arg else lifted_ops
     if live_instrs > cfg.max_inline_soft_instrs and soft_ops_val > soft_lifted_cap:
         raise NotInlinedError('body too large after folding')
@@ -479,7 +493,21 @@ def check_splice_budget(
             raise NotInlinedError('nested loop call-outs')
         if max(w.held.callouts for w in exits) > cfg.max_conditional_callouts:
             raise NotInlinedError('nested too many call-outs')
-        return lifted_ops, eff_ops
+        return lifted_ops, eff_ops, pea_eff_ops
+
+    max_co = max(w.held.callouts for w in exits)
+    callee_has_loop = any(isinstance(op, BackEdge) for op in spliced_all_ops)
+    callee_mutates_fields = any(
+        isinstance(op, (_ops.StoreField, _ops.StoreMember, _ops.DeleteField))
+        for op in spliced_all_ops
+    )
+    if (
+        live_instrs > cfg.max_inline_instrs and
+        not has_virtual_arg and
+        not (has_varargs or has_varkw) and
+        (callee_has_loop or max_co > 0 or callee_mutates_fields)
+    ):
+        raise NotInlinedError('widened loop splice has loops, call-outs, or field mutations')
 
     op_budget = cfg.max_total_spliced_ops_loop if graph.cur.loop else cfg.max_total_spliced_ops_straight
     if has_virtual_arg and pea_eff_ops <= cfg.virtual_arg_budget_max_eff_ops:
@@ -489,13 +517,27 @@ def check_splice_budget(
             cfg.virtual_arg_budget_bonus_straight
         )
 
-    if (
-        budget.ops >= op_budget and
-        live_instrs > cfg.tiny_inline_instrs and
-        lifted_ops > cfg.tiny_inline_lifted_ops and
-        eff_ops > cfg.tiny_inline_eff_ops
-    ):
-        raise NotInlinedError('caller splice budget exceeded')
+    is_tiny = (
+        live_instrs <= cfg.tiny_inline_instrs or
+        lifted_ops <= cfg.tiny_inline_lifted_ops or
+        eff_ops <= cfg.tiny_inline_eff_ops
+    )
+    if not is_tiny:
+        reserved_higher = (
+            inlining_state.reserved_for_higher(instr_offset, loop_depth, cond_depth, has_virtual_arg, lifted_ops)
+            if cfg.enable_value_ranking else
+            0
+        )
+        if reserved_higher > 0:
+            if loop_depth > 0:
+                eff_limit = max(0, op_budget - reserved_higher)
+            else:
+                pool = cfg.max_total_spliced_ops_loop if inlining_state.caller_has_loop else op_budget
+                eff_limit = min(op_budget, max(0, pool - reserved_higher))
+            if budget.ops + lifted_ops > eff_limit:
+                raise NotInlinedError('caller splice budget reserved for higher-value site')
+        elif budget.ops >= op_budget:
+            raise NotInlinedError('caller splice budget exceeded')
 
     max_uncond, max_mono, max_cond, max_loop, max_varargs = policy.inlining_limits()
     if is_await_coro and any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
@@ -512,7 +554,6 @@ def check_splice_budget(
     ):
         raise NotInlinedError('unspecialized call inside spliced loop')
 
-    max_co = max(w.held.callouts for w in exits)
     if max_co > 0:
         any_mono = cfg_mono or any(w.held.monomorphized for w in exits)
         varargs_wrapper = (has_varargs or has_varkw) and lifted_ops <= max_varargs
@@ -527,7 +568,6 @@ def check_splice_budget(
                 bool(fl_calls) and
                 all(policy.is_state_frameless(op.state_addr) for op in fl_calls)
             )
-            callee_has_loop = any(isinstance(op, BackEdge) for op in spliced_all_ops)
             pea_non_escaping_wrapper = (
                 has_virtual_arg and
                 not callee_has_loop and
@@ -550,4 +590,4 @@ def check_splice_budget(
         elif max_co > max_cond:
             raise NotInlinedError('too many call-outs')
 
-    return lifted_ops, eff_ops
+    return lifted_ops, eff_ops, pea_eff_ops

@@ -213,6 +213,20 @@ class ResumePoint:
     block: Block = dc.field() | dc.field_options(repr_fn='short')
 
 
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
+class SplicedSiteRecord:
+    """Measured size and loop/PEA context of one committed outer spliced call site."""
+
+    offset: int
+    loop_depth: int
+    cond_depth: int
+    has_virtual_arg: bool
+    pea_saved_ops: int
+    lifted_ops: int
+    lifted_blocks: int
+
+
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True, unboxed=True)
 class Dispatch(Term):
@@ -311,6 +325,10 @@ class Graph:
     # a leave counted there is - a way out of the body, which the engine holds against the site's executions
     # before it gives the splice up (docs/81)
     spliced: set[int] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    # Committed outer splice site measurements (used by post-lift retraction and structured diagnostics).
+    spliced_records: list[SplicedSiteRecord] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    # Outer call offsets retracted on a bounded re-lift (e.g. frameless block rescue or overshoot).
+    retracted_spliced: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
     # Append-only lists tracking every Block and Phi ever created on this graph (including pruned dead-loop blocks and
     # detached/dead phis) so `dispose()` breaks 100% of non-GC IR cycles immediately by refcounting.
     _all_blocks: list[Block] = dc.field(default_factory=list, repr=False, compare=False)

@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_core' (fingerprint=e66acd8a4472f419)."""
+"""Prebuilt compiled matcher for 'lower_core' (fingerprint=1c2148a8018eccc3)."""
 import typing as ta
 
 from ..ir.ops import BoolNot as _T_BoolNot
@@ -36,6 +36,7 @@ from ..ir.ops import GuardUnshadowed as _T_GuardUnshadowed
 from ..ir.ops import IntBinary as _T_IntBinary
 from ..ir.ops import IntCompare as _T_IntCompare
 from ..ir.ops import IntToFloat as _T_IntToFloat
+from ..ir.ops import IntWideChain as _T_IntWideChain
 from ..ir.ops import IsNone as _T_IsNone
 from ..ir.ops import IsSame as _T_IsSame
 from ..ir.ops import IsTrue as _T_IsTrue
@@ -100,6 +101,7 @@ from .corerules import _lower_guard_unshadowed as _h__lower_guard_unshadowed
 from .corerules import _lower_int_binary as _h__lower_int_binary
 from .corerules import _lower_int_compare as _h__lower_int_compare
 from .corerules import _lower_int_to_float as _h__lower_int_to_float
+from .corerules import _lower_int_wide_chain as _h__lower_int_wide_chain
 from .corerules import _lower_is_none as _h__lower_is_none
 from .corerules import _lower_is_same as _h__lower_is_same
 from .corerules import _lower_is_true as _h__lower_is_true
@@ -134,7 +136,7 @@ from .corerules import _lower_virtual_tuple_iter as _h__lower_virtual_tuple_iter
 
 MATCHER_NAME: str = 'lower_core'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = 'e66acd8a4472f419169ad45a8fa4758a9b46e09f4ed2c88ec8a927cbd7528ff5'
+FINGERPRINT: str = '1c2148a8018eccc3506b950249ba031408652e498c7027219b57a3c96a259f8c'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_lower_load_local',
@@ -161,6 +163,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_lower_box_float',
     '_lower_box_bool',
     '_lower_int_binary',
+    '_lower_int_wide_chain',
     '_lower_float_binary',
     '_lower_float_sqrt',
     '_lower_float_trig',
@@ -223,6 +226,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_BoxFloat: _h__lower_box_float,
     _T_BoxBool: _h__lower_box_bool,
     _T_IntBinary: _h__lower_int_binary,
+    _T_IntWideChain: _h__lower_int_wide_chain,
     _T_FloatBinary: _h__lower_float_binary,
     _T_FloatSqrt: _h__lower_float_sqrt,
     _T_FloatTrig: _h__lower_float_trig,
