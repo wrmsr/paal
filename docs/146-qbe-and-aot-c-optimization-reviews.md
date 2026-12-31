@@ -851,3 +851,181 @@ Implemented Slice 4 items 2 and 5 across `paal/qbe` and `paal/tools/c`:
   `test_diff.py`, and `test_jitcases.py`), `paal/tools/c/tests/`, `x/llpy2/tests/`, and 6 HIR suites
   (`test_generators`, `test_direct_entries`, `test_inlined_loops`, `test_pure_calls_and_wrappers`,
   `test_containers_and_guards`, `test_portable_bundle`).
+
+### 5.5 Remaining Slice 4 Backlog (Detailed Design Notes)
+
+The remaining Slice 4 items were deferred to keep Slice 4A focused and cleanly isolated. Below is the detailed
+engineering design, key invariants, trade-offs, and verification plan for each remaining cluster so any piece can be
+picked up directly in priority order.
+
+#### 5.5.1 Slice 4B - Memory, Index-Aware Aliasing, Loop Load Hoisting, DSE, and AOT 2nd Round
+
+**Motivation:** Today `alias.py` only tracks `base + const_offset`, `load_opt` runs before `fill_loop` (so
+`Blk.loop == 0` disables loop-invariant load hoisting) and before `gvn` (so `a[i]` computed twice or `o->n->key`
+loaded across blocks never alias-match), and QBE performs no non-stack dead-store elimination.
+
+1. **Index-aware aliasing (`paal/qbe/types.py`, `paal/qbe/alias.py`):**
+   - Extend `Tmp` alias fields (and `_dataclasses.py` via `paal.utils.dataclasses.cli gen paal/qbe`) with an optional
+     scaled index term: `alias_idx: int = 0` (temp id, `0` = none) and `alias_scale: int = 0` (signed byte stride,
+     typically `1, 2, 4, 8, ...`).
+   - In `fill_alias`:
+     - Recognize `shl idx, k` (`scale = 1 << k`), `mul idx, c` (`scale = c`), and `add`/`sub` combining a base
+       (`ALOC`/`AESC`/`ASYM`/`AUNK` with `alias_idx == 0`) with a scaled index (or combining an indexed pointer with a
+       constant offset `ACON`, preserving `(base, idx, scale)` while updating `offset = wrap64(offset + c)`).
+     - Also handle `add (base + (idx + c_i) * scale)` if `idx` is defined as `add idx0, c_i`: normalize into
+       `base + idx0 * scale + (offset + c_i * scale)` so `a[i]` and `a[i + 1]` get the SAME `(base, idx0, scale)` with
+       distinct offsets `0` and `scale`.
+     - Preserve escape tracking conservatively: adding a non-constant index to an `ALOC` still marks the slot `AESC` if
+       the derived pointer escapes, and `_store` on an indexed stack pointer must mark the whole slot mask dirty
+       (`0xFFFFFFFFFFFFFFFF`) since the byte offset is dynamic.
+   - In `alias(p, op, sp, q, sq, fn)`:
+     - When `p` and `q` have the same provenance (`tp == tq`, `bp == bq`, and matching `sym` for `ASYM`):
+       - If `(idx_p, scale_p) == (idx_q, scale_q)`: the dynamic term cancels identically; resolve `MUST_ALIAS` /
+         `NO_ALIAS` purely from `delta = wrap64(offp + op - offq)` and `ovlap = -sp < delta < sq`. This immediately
+         deduplicates `a[i]` loads and proves `a[i]` vs `a[i + 1]` non-aliasing.
+       - If `(idx_p, scale_p) != (idx_q, scale_q)`: return `MAY_ALIAS` (do not assume no wraparound across distinct
+         index terms).
+     - In `load.py::_killbase` / `_rebase`: ensure `load_opt` treats an indexed pointer's `alias_idx` as a second base
+       dependency when walking backward across phis (if `cur_b.phi` defines `alias_idx`, bail just as when `cur_b.phi`
+       defines `alias_base`!).
+
+2. **Enable `fill_loop` before `load_opt` (`paal/qbe/driver.py`, `paal/qbe/load.py`):**
+   - Slice 1 already fixed the latent `_load` `+ sl.off` bug in `load.py:222`, and `load.py:591,719` already guards
+     preheader load insertion on `bp.loop < cur_l.blk.loop`.
+   - Calling `cfg.fill_loop(fn)` right before `load.load_opt(ctx, fn)` in `driver.py` activates loop-invariant load
+     hoisting (recording `analyses.invalidate_cfg_order()` when `fill_loop` changes loop weights).
+   - **Critical safety gate (JIT relaxed atomics):** Review A's MIR census found 3,707 `atomic='relaxed'` memory
+     accesses in JIT-lowered code. Before enabling `fill_loop` ahead of `load_opt` globally for JIT, audit whether any
+     relaxed MIR load relies on NOT being hoisted out of a spin/poll loop (e.g., flag polling without a fence or
+     `ldar*`). Options: (a) enable globally and verify full HIR/concurrency/soak suites, or (b) gate behind
+     `ctx.options['hoist_loop_loads']` (on for AOT, opt-in for JIT after audit).
+
+3. **Bounded block-local backward DSE (`paal/qbe/load.py` or `paal/qbe/dse.py`):**
+   - Run a single reverse scan per block right after `load_opt` (while `alias` info is already populated):
+     - Maintain a small list/ring of active dominating-in-reverse stores `(addr_ref, sz)` (capped at e.g. 32 entries).
+     - On a non-volatile `is_store(op)` at `addr` of size `sz`: if an active later store in the block `MUST_ALIAS`es
+       with `delta == 0` and `later_sz >= sz` (or covers `[0, sz)` completely), `nopify(i)`. Otherwise append
+       `(addr, sz)` (evicting oldest if over cap).
+     - On any `is_load(op)` or `blit0`: drop active stores that `MAY_ALIAS` or `MUST_ALIAS` the read address.
+     - On `O.call`, `O.fence`, `O.coldmap`, or any atomic/volatile op (`ldar*`, `stlr*`, `xchg*`, `xadd*`, `cmpxchg*`,
+       `casb`): clear all active non-`ALOC` stores (and clear `ALOC` stores on `O.coldmap` or if escaped).
+   - Strictly `O(B)` per block, safe for both JIT and AOT, and eliminates redundant sequential field/slot writes left
+     behind after C-IR inlining and macro expansion.
+
+4. **AOT-only optional 2nd `alias + load_opt + gvn + gcm` round (`paal/qbe/driver.py`,
+   `paal/tools/c/backend/qbeimpl.py`):**
+   - Because `load_opt` runs *before* `gvn`, loads whose addresses only become equivalent after `gvn` (e.g., `o->n->key`
+     reloaded after common subexpression elimination, or loop-rotated `a[i]` addresses unified by `gvn`) are missed in
+     round 1.
+   - Gate behind `ctx.options['aot_second_mem_round']` (set in `QbeCodeGenerator.generate` when `optimize.level >= 2`
+     and `not optimize.qbe_fast`; **off for JIT** so JIT compile times pay zero cost).
+   - Trigger round 2 only when round 1's `gvn` or `gcm` actually modified the function (avoiding wasted passes on
+     trivial functions): run `fill_alias` -> `load_opt` (and if `load_opt` changed anything: `dse`, `gvn_ex`,
+     `simpl_cfg`, `gcm_ex`, respecting `analyses` invalidation and `ssacheck`).
+
+#### 5.5.2 Slice 4C - Call-Effects Metadata (`const`/`pure`/`malloc`) & C Distinct-Symbol Aliasing
+
+**Motivation:** Every call currently acts as a full memory barrier in `load_opt`, forcing reloads of loop-invariant
+struct fields across read-only helpers (`strlen`, `memcmp`, `Py_TYPE`-like accessors) and preventing `alias.py` from
+knowing that freshly allocated `malloc`/`calloc` pointers cannot alias pre-existing globals or arguments. Separately,
+`alias.py:165` conservatively returns `MAY_ALIAS` for two distinct global symbols (`ASYM` vs `ASYM`), clobbering loads
+across writes to unrelated C globals.
+
+1. **C distinct-symbol aliasing (`paal/qbe/alias.py`, `paal/tools/c/backend/qbeimpl.py`):**
+   - Add `ctx.options['distinct_syms']` (default `False` for raw QBE / JIT; set `True` by `QbeCodeGenerator` unless
+     linker symbol aliasing is present).
+   - In `alias.py:165`, when `tp == ASYM and tq == ASYM and not symeq(symp, symq)`: return `NO_ALIAS` instead of
+     `MAY_ALIAS` when `distinct_syms` is enabled.
+   - Note: `paal/tools/c` does not currently emit `__attribute__((alias(...)))` linker aliases; if alias attributes are
+     ever added later, any aliased symbol pair must be excluded or `distinct_syms` disabled for that module.
+
+2. **Call effects (`const` / `pure` / `malloc`):**
+   - **Frontend extraction (`paal/tools/c/frontend/scopes.py`, `decls.py`, `ir/module.py`):**
+     - Parse GNU attributes `const`/`__const__`, `pure`/`__pure__`, and `malloc`/`__malloc__` on function declarations
+       and definitions into a compact `CallEffect` bitmask on `SymbolEntry` and `IrFunction` (plus known libc effects
+       when `allows_libc_builtin(name)` is true: `strlen`/`memcmp`/`strcmp`/`strchr` as `PURE`; `malloc`/`calloc`/
+       `aligned_alloc` as `MALLOC`; `abs`/`labs`/`llabs` as `CONST`).
+   - **QBE representation (open decision to settle before implementing):**
+     - *Option 1 (round-trippable QBE text syntax, matching the strict-superset rule):* Allow optional call-effect
+       qualifiers in `paal/qbe/parse.py` / `il.py` / `dump.py` (e.g., `pure call $strlen(...)`, `const call $f(...)`,
+       `malloc call $malloc(...)`), stored in `Ins` (or a side flag / `Fn.call_effects` map keyed by call ins). Fully
+       round-trippable in `.ssa` dumps and testable in standalone `.ssa` unit tests.
+     - *Option 2 (`ctx.options['call_effects']` side table, mirroring `coldmap` metadata):* Map symbol name -> effect
+       bitmask via `Context.options`. Zero parser/IL changes, but `.ssa` dumps do not carry effects on standalone
+       re-parse.
+     - *Recommendation:* Option 1 (optional keyword prefix on `call`, parsed only when present) keeps QBE's text
+       round-trip invariant 100% intact with ~25 lines in `parse.py`/`il.py`/`dump.py`.
+   - **Backend consumers:**
+     - `paal/qbe/load.py`: `CONST` and `PURE` calls do not kill memory slices in `_def`; `MALLOC` calls do not alias
+       any pre-existing `ALOC`/`ASYM`/argument pointer (only memory derived from the `MALLOC` return itself).
+     - `paal/qbe/alias.py`: Give a `MALLOC` call's result temp a fresh `ALOC`-like provenance (`AMAL` or `ALOC` with
+       `alias_loc_sz = -1` and `alias_slot = tv`, tracked for escape via `_esc` just like stack allocations, but NOT
+       eligible for `mem.promote`/`mem.coalesce`!). While unescaped, it proves `NO_ALIAS` against all globals, stack
+       slots, and function parameters.
+     - `paal/qbe/gvn.py`: `CONST` calls (with identical callee + argument refs, no varargs/aggregate args) can be
+       inserted into `_gvntbl` and CSE'd (taking care not to CSE calls that could trap or diverge if hoisted above a
+       guard - only deduplicate when dominated by the earlier call).
+
+#### 5.5.3 Slice 4D - Small Aggregate Scalarization (`<= 8B` Frontend + Optional Post-`abi1` 16B Rerun)
+
+**Motivation:** In `paal/tools/c`, every `struct`/`union` value - even 8-byte single-word structs like CPython's
+`_PyStackRef` (`union { uintptr_t bits; }`) or `{ int a, b; }` - is lowered as a stack `Alloca` with `Blit` copies and
+QBE aggregate types (`:T_...`). QBE's `abi1` runs *after* `mem.promote`/`load_opt`/`gvn`, so passing or returning
+`{ int a, b; }` by value writes two 32-bit halves to a stack slot and reloads a 64-bit word (causing an x86-64
+store-forwarding stall), and 16-byte register-passed structs (`{ ptr, len }`) round-trip stack slots across calls.
+
+1. **Option A - Frontend/C-IR scalarization of `<= 8B` aggregates (`paal/tools/c/frontend/`):**
+   - Identify "scalarizable" `RecordRefType`s (non-volatile, `size in (1, 2, 4, 8)`, natural alignment `<= size`,
+     register-passable as a single integer or float register on the target SysV/AAPCS64 ABI - e.g. single-field float/
+     double structs lower to `IR_F32`/`IR_F64`, integer/pointer/union structs `<= 8B` lower to `IR_U8`/`IR_U16`/
+     `IR_U32`/`IR_U64`).
+   - Careful ABI parity check: on `amd64_sysv`, `struct { float a, b; }` passes in `XMM0` (SSE class, NOT GPR!), while
+     `struct { int a; float b; }` passes in `RAX` (INTEGER class) - and on `arm64`, `struct { float a, b; }` is an
+     HFA passing in `s0, s1` (TWO float regs!). So **only** scalarize integer/pointer-only `<= 8B` records (and
+     single-scalar `float`/`double` wrapper structs) into a single scalar ABI type, leaving mixed-float/HFA structs on
+     the aggregate ABI path where QBE's `abi0`/`abi1` already matches SysV & AAPCS64!
+   - For scalarized local variables whose address is never taken (or promoted in a small C-IR SROA pass before
+     `qbelower.py`): keep the value in an SSA `Reg` (`IR_U64`/`IR_U32`) and lower field reads/writes (`s.a`, `s.b`) to
+     shifts/masks (`(v >> off) & mask`, `(v & ~mask) | ((x & mask) << off)`). Eliminates both the stack slot AND the
+     store-forwarding stall on `{ int a, b; }` with zero QBE backend changes and zero JIT compile-time cost.
+
+2. **Option B - Optional AOT-only post-`abi1` memory cleanup (`paal/qbe/driver.py`, `alias.py`, `load.py`):**
+   - Covers 16-byte two-register structs (`{ void *p; size_t n; }`) and non-scalarized aggregates across call
+     boundaries without changing C-IR ABI types.
+   - After `t_.abi1(ctx, fn)` in `driver.py` (gated on `ctx.options['aot_post_abi_mem']`, off for JIT), run a fast
+     `mem.promote` + `ssa` + `alias.fill_alias` + `load.load_opt` + `mem.coalesce` pass.
+   - Requires teaching `alias.py` (and `load.py`) to handle physical registers (`is_reg(r)`, `ref_val(r) < TMP0`)
+     introduced by `abi1` for register-passed parameters/returns without tripping `check(ref_val(r) >= TMP0)` or
+     incorrectly aliasing physical regs across calls.
+
+#### 5.5.4 Slice 4E - Optional Codegen & ABI Extensions
+
+1. **64-bit high-multiply ops (`umulh` / `smulh`):**
+   - Add round-trippable `O.umulh` / `O.smulh` (`PAAL_OPS`) in `paal/qbe/ops.py` + `fold.py`, lowered to `mulq`/`imulq`
+     (1-operand form reading `%rax`, producing high 64 bits in `%rdx`) on `amd64` and `umulh`/`smulh` on `arm64`.
+   - Unlocks 64-bit constant division/remainder via magic multiply in `paal/qbe/simpl.py` (eliminating `idivq`/`divq`
+     for arbitrary 64-bit constants in AOT C; JIT currently has 0 integer divides) and provides the backend primitive
+     needed if real 2-limb `__int128` multiplication is ever implemented in `paal/tools/c`.
+
+2. **Guaranteed tail-call terminator (`tailcall`):**
+   - Add a round-trippable `tailcall` / `J.tailcall` terminator in `paal/qbe` (and `musttail` / sibling-call lowering in
+     `paal/tools/c` for `__attribute__((musttail))` and CPython's `--with-tail-call-interp`).
+   - Requires matching stack-argument area (no outgoing stack args larger than incoming frame, or frame-reuse copying),
+     restoring callee-saved regs + tearing down the frame before `jmp sym` / `b sym` (or `jmpq *%reg` / `br x16`), and
+     text-vs-`AsmOut` parity on amd64 + arm64.
+
+3. **Post-RA copy forwarding & dead-copy cleanup (`paal/qbe/rega.py`):**
+   - After `rega.py` lowers parallel phi moves (`pmgen`), a quick per-block forward copy-propagation + backward dead
+     register-move sweep cleans up redundant `mov %r1, %r2; op %r2, %r3` chains and dead exit moves without changing
+     the register allocator's core algorithm. Must preserve live-out regs at block terminators (`J.ret0`, `O.coldmap`,
+     call argument regs).
+
+4. **ARM64 NEON hardware `cnt` for `O.popcnt` & optional MIR `popcnt`:**
+   - `O.popcnt` already exists in QBE (`1a38864d`) with hardware `popcntl`/`popcntq` on amd64 (when
+     `CPU_CAP_AMD64_POPCNT` is set) and a 12-op multiply-SWAR fallback on portable amd64 and ARM64.
+   - On ARM64 (where Advanced SIMD `cnt` is mandatory in ARMv8-A, no feature flag needed!), `O.popcnt` can be lowered
+     to a 4-instruction sequence (`fmov d31, x0` -> `cnt v31.8b, v31.8b` -> `addv b31, v31.8b` -> `umov w0, v31.b[0]`,
+     masking to 32 bits for `KW`), requiring only those 4 SIMD encodings in `paal/asm/arm64/specs.py` + `llvm-mc` sweep
+     entries.
+   - Exposing `popcnt` (alongside `ctz`/`clz`/`bswap`) in `paal/mir` is a small additive change if JIT codegen ever
+     needs `int.bit_count()` intrinsics.
