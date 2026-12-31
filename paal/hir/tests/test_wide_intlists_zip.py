@@ -7,7 +7,9 @@ Tests for general scalar/container optimizations:
 - `VirtualZipIter` + `ZipVal` (2-arg `zip(list|tuple, list|tuple)`, comprehensions, unequal lengths, mutation, deopt)
 - Dead multi-node phi cycle DCE & locked list item borrowing
 """
+import ctypes as ct
 import gc
+import importlib
 import inspect
 import subprocess
 import sys
@@ -21,6 +23,8 @@ from ... import _rt
 from ... import api
 from ...targets import Target
 from ...utils import dataclasses as dc
+from ..ir.ops import BackEdge
+from ..runtime.compiling import build_graph
 from ..runtime.compiling import generate
 from ..runtime.compiling import made_from
 from ..runtime.compiling import plan_sites
@@ -539,3 +543,79 @@ def test_vault_roundtrip_tuple_table_intlist_and_zip() -> None:
                 check=False,
             )
             assert res.returncode == 0, (phase, res.returncode, res.stdout[-1000:], res.stderr[-2000:])
+
+
+def test_raw_int_list_backedge_deopt_on_pending_and_mat_oom() -> None:
+    """
+    `RawIntList` marks enclosing `BackEdge`s `deopt_on_pending=True` (avoiding wasteful O(N) list materialization
+    every 1024 loop iterations), and `ll_raw_int_list_mat` cleanly decrefs partial `PyList` on mid-loop OOM.
+    """
+
+    def while_spill_over_1024(n: int) -> int:
+        w = [0, 1]
+        i = 2
+        while i < n:
+            w.append((w[i - 1] + w[i - 2] + i) & 0xFFFFFFFF)
+            i += 1
+        return w[n - 1] + len(w)
+
+    want = while_spill_over_1024(1400)
+    with hir_session(direct_entries=True):
+        drive(while_spill_over_1024, [(100,), (1400,)])
+        g_txt = graph_of(while_spill_over_1024)
+        assert 'BuildIntList' in g_txt, g_txt
+        md = api.get_compiled_metadata(while_spill_over_1024.__code__)
+        assert md is not None
+        g = build_graph(while_spill_over_1024.__code__, made_from(md))
+        try:
+            back_edges = [op for b in g.reachable() for op in b.ops if isinstance(op, BackEdge)]
+            assert back_edges and all(be.deopt_on_pending for be in back_edges), back_edges
+        finally:
+            g.dispose()
+        assert while_spill_over_1024(1400) == want
+        assert _rt.get_code_state(while_spill_over_1024.__code__)['deopts'] == 0
+
+    try:
+        testcapi = importlib.import_module('_testcapi')
+    except ImportError:
+        return
+    if not (hasattr(testcapi, 'set_nomemory') and hasattr(testcapi, 'remove_mem_hooks')):
+        return
+
+    from ...llpy.stubs import resolve_stub
+
+    addr = resolve_stub('ll_raw_int_list_mat', _rt.get_helper_addrs())
+    assert addr is not None
+    fn = ct.PYFUNCTYPE(ct.c_uint64, ct.c_void_p)(addr)
+
+    # RawIntList header layout: [data_ptr (0), len (8), cap (16), inline_elems[64] (24..536)].
+    # Use large ints outside CPython's small-int cache so `PyLong_FromSsize_t` performs real allocations.
+    buf = (ct.c_int64 * 67)()
+    data_ptr = ct.addressof(buf) + 24
+    buf[0] = data_ptr
+    buf[1] = 4
+    buf[2] = 64
+    for i in range(4):
+        buf[3 + i] = (1 << 40) + i
+    hdr_addr = ct.addressof(buf)
+    py_decref = ct.pythonapi.Py_DecRef
+    py_decref.argtypes = [ct.c_void_p]
+    py_decref.restype = None
+
+    saw_oom = False
+    saw_ok = False
+    for k in range(10):
+        testcapi.set_nomemory(k, 1)
+        try:
+            res = fn(hdr_addr)
+        except (MemoryError, ct.ArgumentError):
+            res = 0
+        finally:
+            testcapi.remove_mem_hooks()
+        if res == 0:
+            ct.pythonapi.PyErr_Clear()
+            saw_oom = True
+        else:
+            py_decref(ct.c_void_p(res & ~0x3))
+            saw_ok = True
+    assert saw_oom and saw_ok

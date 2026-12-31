@@ -2171,6 +2171,189 @@ class SynthRankedInliningAndProfitProfile(SourceProfile):
         return '\n'.join(lines) + '\n'
 
 
+##
+# Compositional Profile 17: RawIntList, VirtualZipIter, TupleIntItem, exact_i64 & same-block box elision
+
+
+class SynthRawIntListZipBoxElisionProfile(SourceProfile):
+    """
+    Synthesizes programs hammering:
+    - Stack-resident `RawIntList` (`BuildIntList`, `IntListAppend`, `IntListItem`, `IntListStore`, `IntListLen`)
+      across inline (`<= 64`), heap-spilled (`> 64`), 2-slot ping-pong outer-loop reassignment, negative/OOB
+      indexing, `try/except` materialization, and `sys._getframe()` deopt inspection.
+    - 2-arg `VirtualZipIter` + `ZipVal` over `list`/`tuple`/polymorphic pairs, unequal lengths, empty iterables,
+      PEP 709 comprehensions, mid-loop mutation, and mid-loop exception materialization (`ll_make_zip2_iter_steal`).
+    - Module-level immutable int-tuple tables (`TupleIntItem` + global rebinding invalidation).
+    - `exact_i64` chains feeding `wrap_u64`/`wrap_u32` hardware rotates, locked-list borrowed reads (including
+      aliased mutation), and same-block overwritten scalar `BoxInt`/`BoxFloat` stores with intervening `try/except`.
+    """
+
+    @property
+    def name(self) -> str:
+        return 'synth_raw_intlist_zip_boxelision'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        rot1 = rng.randint(1, 31)
+        rot2 = rng.randint(1, 31)
+        spill_n = rng.randint(70, 96)
+        inline_n = rng.randint(18, 42)
+        c_mul = (rng.randint(1, 0xFFFF) << 16) | (rng.randint(1, 0xFFFF) | 1)
+        c_xor = rng.randint(1, 0x7FFFFFFF)
+        bias = rng.randint(3, 29)
+
+        lines = [
+            f'# seed={seed} rot1={rot1} rot2={rot2} spill_n={spill_n} inline_n={inline_n}',
+            'import sys',
+            '',
+            f'_INT_TBL = tuple(((i * {c_mul}) ^ {c_xor}) & 0xFFFFFFFF for i in range(64))',
+            '',
+            'def raw_intlist_inline_and_spill(n, oob_at):',
+            '    w = [0, 1, 2, 3]',
+            '    acc = 0',
+            '    for i in range(4, n):',
+            '        prev1 = w[i - 1]',
+            '        prev2 = w[i - 2]',
+            '        v = (prev1 + prev2 + _INT_TBL[i & 63]) & 0xFFFFFFFF',
+            '        w.append(v)',
+            '        if (i & 3) == 0:',
+            '            w[i - 3] = (w[i - 3] ^ v) & 0xFFFFFFFF',
+            '        acc = (acc + w[-1] + len(w)) & 0xFFFFFFFF',
+            '    if oob_at >= 0:',
+            '        try:',
+            '            acc = (acc + w[oob_at]) & 0xFFFFFFFF',
+            '        except IndexError:',
+            '            acc = (acc + len(w) + w[-2]) & 0xFFFFFFFF',
+            '    return (acc, len(w), w[0], w[-1])',
+            '',
+            'def raw_intlist_pingpong_outer(outer_n, inner_n, do_inspect):',
+            '    total = 0',
+            '    for k in range(outer_n):',
+            '        buf = [k, k + 1]',
+            '        for j in range(2, inner_n):',
+            '            buf.append((buf[j - 1] + buf[j - 2] + _INT_TBL[(j + k) & 63]) & 0xFFFFFFFF)',
+            '        if do_inspect and k == outer_n - 1:',
+            '            f_loc = sys._getframe(0).f_locals',
+            '            total = (total + len(f_loc["buf"]) + f_loc["buf"][-1]) & 0xFFFFFFFF',
+            '        else:',
+            '            total = (total + buf[-1] + buf[0] + len(buf)) & 0xFFFFFFFF',
+            '    return total',
+            '',
+            'def zip2_virtual_and_poly(seq0, seq1, mutate_mid, div_zero_at):',
+            '    s = 0',
+            '    idx = 0',
+            '    for a, b in zip(seq0, seq1):',
+            '        try:',
+            '            if div_zero_at == idx:',
+            '                _ = 1 // 0',
+            '            s = (s + a * 3 + b * 5 + idx) & 0xFFFFFFFF',
+            '        except ZeroDivisionError:',
+            f'            s = (s + a + b + {bias}) & 0xFFFFFFFF',
+            '        if mutate_mid and idx == 1 and isinstance(seq0, list):',
+            '            seq0.append((a + b) & 0xFFFF)',
+            '        idx += 1',
+            '    comp = [(x ^ y) & 0xFFFFFFFF for x, y in zip(seq0, seq1)]',
+            '    return (s, len(comp), comp[-1] if comp else -1)',
+            '',
+            'def exact_i64_rot32_and_boxelision(a, b, n, fail_div):',
+            '    mask = 0xFFFFFFFF',
+            '    wide = 0',
+            '    fval = 1.25',
+            '    x = 11',
+            '    for i in range(n):',
+            f'        r1 = ((a << {rot1}) | (a >> {32 - rot1})) & mask',
+            f'        r2 = ((b << {rot2}) | (b >> {32 - rot2})) & mask',
+            '        wide = ((a << 30) | (a >> 2)) ^ ((b << 19) | (b >> 13))',
+            '        a = (wide + r1 + _INT_TBL[i & 63]) & mask',
+            '        b = (b + r2 + 1) & mask',
+            '        try:',
+            '            x = (a + b) & 0xFFFF',
+            '            fval = float(x) + 0.5',
+            '            q = 100 // (0 if (fail_div and i == n - 1) else (i + 1))',
+            '            x = (x + q) & 0xFFFF',
+            '            fval = fval + 1.5',
+            '        except ZeroDivisionError:',
+            '            a = (a ^ x) & mask',
+            '    return (a, b, wide, x, int(fval * 4))',
+            '',
+            'def locked_list_borrow_and_alias(xs, ys, n):',
+            '    acc = 0',
+            '    for i in range(n):',
+            '        v0 = xs[i % len(xs)]',
+            '        v1 = ys[i % len(ys)]',
+            '        acc = (acc + v0 + v1) & 0xFFFFFFFF',
+            '    # Separate loop mutating an aliased list verifies borrow elision stays sound.',
+            '    for i in range(min(4, len(xs))):',
+            '        ys[i % len(ys)] = (xs[i] + i + 1) & 0xFFFF',
+            '        acc = (acc + xs[i]) & 0xFFFFFFFF',
+            '    return acc',
+            '',
+            'def target_intlist_zip_box(step, adversarial):',
+            f'    n_in = {inline_n} + (step % 5)',
+            f'    n_sp = {spill_n} + (step % 7)',
+            '    r_in = raw_intlist_inline_and_spill(n_in, n_in + 5 if adversarial else -1)',
+            '    r_sp = raw_intlist_inline_and_spill(n_sp, n_sp + 5 if adversarial else -1)',
+            '    r_pp = raw_intlist_pingpong_outer(4, n_sp if adversarial else n_in, adversarial)',
+            '    l0 = [step + i for i in range(8)]',
+            '    l1 = [step * 2 + i for i in range(6 if adversarial else 8)]',
+            '    t0 = tuple(step + i for i in range(7))',
+            '    t1 = tuple(step * 3 + i for i in range(9))',
+            '    r_z1 = zip2_virtual_and_poly(l0, l1, adversarial, 2 if adversarial else -1)',
+            '    r_z2 = zip2_virtual_and_poly(t0, t1, False, 1 if adversarial else -1)',
+            '    r_z3 = zip2_virtual_and_poly(list(t0), t1, False, -1)',
+            '    r_z4 = zip2_virtual_and_poly([], t1, False, -1)',
+            '    r_w = exact_i64_rot32_and_boxelision(',
+            '        (step * 17 + 0x1234567) & 0xFFFFFFFF,',
+            '        (step * 29 + 0x89ABCDE) & 0xFFFFFFFF,',
+            '        10 + (step % 5),',
+            '        adversarial,',
+            '    )',
+            '    b_xs = [step + i for i in range(10)]',
+            '    b_ys = [step + 2 * i for i in range(10)]',
+            '    r_lb1 = locked_list_borrow_and_alias(b_xs, b_ys, 12)',
+            '    r_lb2 = locked_list_borrow_and_alias(b_xs, b_xs, 12)',
+            '    if adversarial:',
+            '        try:',
+            '            _ = _INT_TBL[999]',
+            '            r_tbl = -1',
+            '        except IndexError:',
+            '            r_tbl = _INT_TBL[-1]',
+            '    else:',
+            '        r_tbl = _INT_TBL[step & 63]',
+            '    return (r_in, r_sp, r_pp, r_z1, r_z2, r_z3, r_z4, r_w, r_lb1, r_lb2, r_tbl)',
+            '',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 3',
+            'MUTATE_PHASES = 1',
+            'TARGETS = (',
+            '    "raw_intlist_inline_and_spill",',
+            '    "raw_intlist_pingpong_outer",',
+            '    "zip2_virtual_and_poly",',
+            '    "exact_i64_rot32_and_boxelision",',
+            '    "locked_list_borrow_and_alias",',
+            '    "target_intlist_zip_box",',
+            ')',
+            'REFCOUNT_WATCH = ("_INT_TBL", "raw_intlist_inline_and_spill", "zip2_virtual_and_poly")',
+            '',
+            'def run_typical(step):',
+            '    return target_intlist_zip_box(step, False)',
+            '',
+            'def run_adversarial(step):',
+            '    return target_intlist_zip_box(step + 4, True)',
+            '',
+            'def mutate_state(phase):',
+            '    global _INT_TBL',
+            f'    _INT_TBL = tuple(((i * {c_mul}) ^ ({c_xor} + phase + 1)) & 0xFFFFFFFF for i in range(64))',
+            '',
+            'def refcount_probe(sentinels):',
+            '    r1 = raw_intlist_inline_and_spill(72, -1)',
+            '    r2 = raw_intlist_pingpong_outer(3, 70, False)',
+            '    r3 = zip2_virtual_and_poly([1, 2, 3], (4, 5, 6), False, -1)',
+            '    r4 = exact_i64_rot32_and_boxelision(123, 456, 6, False)',
+            '    return (r1[0], r2, r3[0], r4[0], sentinels[0] is sentinels[0])',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
 SYNTH_SOURCE_PROFILES: tuple[tuple[SourceProfile, float], ...] = (
     (SynthAliasLoopsProfile(), 1.8),
     (SynthVarargsGuardsProfile(), 1.8),
@@ -2188,4 +2371,5 @@ SYNTH_SOURCE_PROFILES: tuple[tuple[SourceProfile, float], ...] = (
     (SynthDivmodStrIterZipGenexprProfile(), 2.0),
     (SynthObjectLockScalarFieldsProfile(), 2.0),
     (SynthRankedInliningAndProfitProfile(), 2.0),
+    (SynthRawIntListZipBoxElisionProfile(), 2.2),
 )

@@ -1308,6 +1308,7 @@ def ll_raw_int_list_mat(hdr: ptr) -> sr:
     while i < n:
         obj: ptr = cpy.PyLong_FromSsize_t(load_i64(data, i * 8))
         if unlikely(obj == NULL):
+            cpy.Py_DecRef(lst)
             return sr(0)
         store_ptr(dst, i * 8, obj)
         i += 1

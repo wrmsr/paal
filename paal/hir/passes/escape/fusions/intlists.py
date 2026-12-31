@@ -25,6 +25,7 @@ from ....ir.graphs import Send
 from ....ir.graphs import Yield
 from ....ir.graphs import dominates
 from ....ir.graphs import dominators
+from ....ir.ops import BackEdge
 from ....ir.ops import BoxInt
 from ....ir.ops import BuildIntList
 from ....ir.ops import BuildList
@@ -630,6 +631,8 @@ def _unbox_one_build_list(
                         kv = in_kv if op in before_sw_ops else v_il
                         if kv is not null_v:
                             op.state = _add_pending_ref(op.state, k_idx, kv)
+                            if isinstance(op, BackEdge):
+                                op.deopt_on_pending = True
                 if b.term is not None:
                     tst = getattr(b.term, 'state', None)
                     if tst is not None:
@@ -638,6 +641,8 @@ def _unbox_one_build_list(
                 for op in b.ops:
                     if op.state is not None:
                         op.state = _add_pending_ref(op.state, k_idx, in_kv)
+                        if isinstance(op, BackEdge):
+                            op.deopt_on_pending = True
                 if b.term is not None:
                     tst = getattr(b.term, 'state', None)
                     if tst is not None:

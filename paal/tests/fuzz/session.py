@@ -51,6 +51,7 @@ POLLUTER_NAMES: tuple[str, ...] = (
     'gc_unboxed_packed_churn',
     'profitability_retire_splice_polluter',
     'object_lock_and_wide_int_churn',
+    'raw_intlist_zip_boxelision_churn',
 )
 
 
@@ -545,6 +546,53 @@ def run_typical(step):
 
 def run_adversarial(step):
     return ol_wide_churn_step(step + 3)
+"""
+    elif chosen == 'raw_intlist_zip_boxelision_churn':
+        src = f"""
+import gc
+
+_ILZ_TBL_{tag} = tuple(((i * 0x9E3779B1) ^ {tag + 17}) & 0xFFFFFFFF for i in range(64))
+
+def _ilz_kernel_{tag}(n, trigger_exc):
+    total = 0
+    for outer in range(3):
+        w = [outer, outer + 1]
+        for i in range(2, n):
+            w.append((w[i - 1] + w[i - 2] + _ILZ_TBL_{tag}[i & 63]) & 0xFFFFFFFF)
+        w[0] = (w[-1] ^ len(w)) & 0xFFFFFFFF
+        total = (total + w[0] + w[-1]) & 0xFFFFFFFF
+    xs = [1, 2, 3, 4, 5, 6]
+    ys = (10, 20, 30, 40)
+    zacc = 0
+    for idx, (a, b) in enumerate(zip(xs, ys)):
+        try:
+            if trigger_exc and idx == 2:
+                _ = 1 // 0
+            zacc = (zacc + a * 3 + b) & 0xFFFFFFFF
+        except ZeroDivisionError:
+            zacc = (zacc + a + b) & 0xFFFFFFFF
+    return (total, zacc)
+
+def ilz_churn_step(step):
+    r1 = _ilz_kernel_{tag}(72 + (step % 5), step >= 3)
+    if step == 1:
+        gc.collect(0)
+    return r1
+
+TARGETS = ('_ilz_kernel_{tag}', 'ilz_churn_step')
+TYPICAL_STEPS = 4
+ADVERSARIAL_STEPS = 2
+MUTATE_PHASES = 1
+
+def run_typical(step):
+    return ilz_churn_step(step)
+
+def run_adversarial(step):
+    return ilz_churn_step(step + 3)
+
+def mutate_state(phase):
+    global _ILZ_TBL_{tag}
+    _ILZ_TBL_{tag} = tuple(((i * 0x9E3779B1) ^ ({tag + 31} + phase)) & 0xFFFFFFFF for i in range(64))
 """
     else:
         # polymorphic_pic_polluter

@@ -197,6 +197,7 @@ def test_production_fold_and_range_matchers_self_accelerate() -> None:
     c0 = ConstInt(value=0)
     c1 = ConstInt(value=1)
     c7 = ConstInt(value=7)
+    c32 = ConstInt(value=32)
     box = BoxInt(args=[c7])
     c_str = Const(obj='hello', type=str)
     u_box = UnboxInt(args=[box])
@@ -204,6 +205,7 @@ def test_production_fold_and_range_matchers_self_accelerate() -> None:
     ib_add0 = IntBinary(op='add', args=[u_box, c0])
     ib_mul1 = IntBinary(op='mul', args=[u_box, c1])
     ib_miss = IntBinary(op='add', args=[u_box, u_const])
+    ib_rsh = IntBinary(op='rshift', args=[c7, c32], checked=False)
     same_hit = IsSame(args=[c_str, c_str])
     same_miss = IsSame(args=[u_box, c_str])
     truth_c = Truth(args=[c_str])
@@ -224,7 +226,7 @@ def test_production_fold_and_range_matchers_self_accelerate() -> None:
         ('fold.GuardType', fm.table[GuardType], [(fctx, gt_hit)], False, True),
         ('range.ConstInt', rm.table[ConstInt], [(rctx, c0), (rctx, c7)], True, True),
         ('range.UnboxInt', rm.table[UnboxInt], [(rctx, u_box), (rctx, u_const)], True, True),
-        ('range.IntBinary', rm.table[IntBinary], [(rctx, ib_add0), (rctx, ib_miss)], True, False),
+        ('range.IntBinary', rm.table[IntBinary], [(rctx, ib_add0), (rctx, ib_miss), (rctx, ib_rsh)], True, False),
         ('pea.IsNone', pm.table[IsNone], [(pctx, is_none_c)], False, True),
         ('pea.LoadField', pm.table[LoadField], [(pctx, lf_miss)], False, True),
         ('pea.GuardType', pm.table[GuardType], [(pctx, gt_hit)], False, True),

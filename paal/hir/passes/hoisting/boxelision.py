@@ -1168,37 +1168,104 @@ def _scan_dead_mat_term(
     return None
 
 
+def _src_local_killed_before_obs(
+        blk: Block,
+        op_pos: int,
+        src_idx: int,
+        dst_idx: int,
+        raw: Value,
+) -> bool:
+    """
+    True iff `src_idx` and `dst_idx` can never both be observed holding `raw` after `blk.ops[op_pos]`, preserving
+    Python object identity (`is`) across normal paths, deopts, and exception handlers.
+    """
+
+    if src_idx == dst_idx:
+        return True
+
+    for op_k in blk.ops[op_pos + 1:]:
+        if isinstance(op_k, (StoreLocal, SwapLocal)) and op_k.index == src_idx:
+            return True
+
+        if (
+                isinstance(op_k, MaterializeLocal) and
+                op_k.index == src_idx and
+                len(op_k.args) == 1 and
+                op_k.args[0] is not raw
+        ):
+            return True
+
+        if isinstance(op_k, Generic):
+            return False
+
+        if isinstance(op_k, (LoadLocal, MaterializeLocal)) and op_k.index == src_idx:
+            return False
+
+        if op_k.state is not None:
+            st = op_k.state
+            if (
+                    any(pi == src_idx and pv is not raw for pi, pv in st.pending) and
+                    not any(li == src_idx for li, _ in st.live)
+            ):
+                return True
+            return False
+
+    term = blk.term
+    if isinstance(term, Return):
+        return True
+
+    if term is not None and (tst := getattr(term, 'state', None)) is not None:
+        if (
+                any(pi == src_idx and pv is not raw for pi, pv in tst.pending) and
+                not any(li == src_idx for li, _ in tst.live)
+        ):
+            return True
+
+    return False
+
+
 def _rewrite_dup_mat_store_locals(graph: Graph, order: list[Block]) -> bool:
     """
-    Rewrite `d = Dup(m); StoreLocal idx d` (where `m` is a 1-arg scalar `MaterializeLocal` and `d` has no other
-    uses) into `MaterializeLocal idx raw`, allowing `elide_dead_materialize_locals` to eliminate both `m` and the
-    store into `pending` (e.g. `b = a` after `a` was temporarily materialized for a now-fused op).
+    Rewrite `d = Dup(m); StoreLocal idx d` (where `m` is a 1-arg scalar `MaterializeLocal` and `d` is the sole
+    non-state use of `m`, and `m.index` is overwritten/rebound before any observation) into `MaterializeLocal idx raw`,
+    allowing `elide_dead_materialize_locals` to eliminate both `m` and the store into `pending` while preserving
+    Python object identity (`is`) whenever both locals remain live.
     """
 
     use_counts: dict[Value, int] = {}
+    non_state_uses: dict[Value, int] = {}
     for b in order:
         for phi in b.phis:
             for v in phi.incoming:
                 use_counts[v] = use_counts.get(v, 0) + 1
+                non_state_uses[v] = non_state_uses.get(v, 0) + 1
         for op in b.ops:
+            for v in op.args:
+                non_state_uses[v] = non_state_uses.get(v, 0) + 1
             for v in op.operands():
                 use_counts[v] = use_counts.get(v, 0) + 1
         if b.term is not None:
+            tst = getattr(b.term, 'state', None)
+            st_vals = set(tst.values()) if tst is not None else set()
             for v in b.term.operands():
                 use_counts[v] = use_counts.get(v, 0) + 1
+                if v not in st_vals:
+                    non_state_uses[v] = non_state_uses.get(v, 0) + 1
 
     changed = False
     for b in order:
         new_ops: list[Op] = []
         dead_dups: set[Op] = set()
-        for op in b.ops:
+        for op_pos, op in enumerate(b.ops):
             if (
                     isinstance(op, StoreLocal) and
                     isinstance(d := op.args[0], Dup) and
                     use_counts.get(d, 0) == 1 and
                     isinstance(m := d.args[0], MaterializeLocal) and
+                    non_state_uses.get(m, 0) == 1 and
                     len(m.args) == 1 and
-                    m.args[0].rep in (Rep.INT, Rep.FLOAT)
+                    m.args[0].rep in (Rep.INT, Rep.FLOAT) and
+                    _src_local_killed_before_obs(b, op_pos, m.index, op.index, m.args[0])
             ):
                 mat = ta.cast(Op, graph.add(MaterializeLocal(
                     index=op.index,

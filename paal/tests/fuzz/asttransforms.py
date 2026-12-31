@@ -64,6 +64,7 @@ AST_TRANSFORM_NAMES: tuple[str, ...] = (
     'divmod_and_unicode_viter_trap',
     'object_lock_alias_and_vars_trap',
     'zip_genexpr_pure_splice_trap',
+    'raw_intlist_zip_boxelision_trap',
 )
 
 
@@ -1272,6 +1273,37 @@ def _at_zg_step_{tag}():
     return True
 
 
+def _tx_raw_intlist_zip_boxelision_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject a compact spilled `RawIntList` + 2-arg `VirtualZipIter` + 32-bit rotate + same-block overwritten
+    box-store helper into `fn` to torture `intlists.py`, `zips.py`, `wideints.py`, and `boxlocals.py`.
+    """
+
+    tag = _unique_tag(rng)
+    rot = rng.randint(1, 31)
+    n_sp = rng.randint(68, 78)
+    helper_src = f"""
+_AT_TBL_{tag} = tuple(((i * 0x9E3779B1) ^ 0xA5A5A5A5) & 0xFFFFFFFF for i in range(64))
+
+def _at_ilz_step_{tag}():
+    w = [0, 1]
+    for i in range(2, {n_sp}):
+        w.append((w[i - 1] + w[i - 2] + _AT_TBL_{tag}[i & 63]) & 0xFFFFFFFF)
+    w[1] = (w[-1] ^ len(w)) & 0xFFFFFFFF
+    a = w[-1]
+    x = 1
+    for u, v in zip(w[:6], (1, 2, 3, 4)):
+        x = (u + v) & 0xFFFF
+        a = (((a << {rot}) | (a >> {32 - rot})) + x) & 0xFFFFFFFF
+        x = (a ^ v) & 0xFFFF
+    return (a, x, w[1], len(w))
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_ilzv_{tag} = _at_ilz_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
 _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, random.Random], bool]] = frozendict({
     'type_spec_polymorph': _tx_type_spec_polymorph,
     'big_int_mask_cliff': _tx_big_int_mask_cliff,
@@ -1305,6 +1337,7 @@ _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, rand
     'divmod_and_unicode_viter_trap': _tx_divmod_and_unicode_viter_trap,
     'object_lock_alias_and_vars_trap': _tx_object_lock_alias_and_vars_trap,
     'zip_genexpr_pure_splice_trap': _tx_zip_genexpr_pure_splice_trap,
+    'raw_intlist_zip_boxelision_trap': _tx_raw_intlist_zip_boxelision_trap,
 })
 
 

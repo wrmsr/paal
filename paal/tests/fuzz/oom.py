@@ -81,6 +81,14 @@ BUILTIN_OOM_SCENARIOS: tuple[OomScenario, ...] = (
         ),
         default_max_k=14,
     ),
+    OomScenario(
+        name='raw_intlist_and_zip_oom',
+        description=(
+            'OOM during compilation, global int-tuple invalidation, and direct ll_raw_int_list_mat / '
+            'll_make_zip2_iter_steal recovery for RawIntList + VirtualZipIter + TupleIntItem kernels'
+        ),
+        default_max_k=16,
+    ),
 )
 
 BUILTIN_OOM_SCENARIO_MAP: ta.Mapping[str, OomScenario] = frozendict({s.name: s for s in BUILTIN_OOM_SCENARIOS})
@@ -384,6 +392,46 @@ def _run_scenario_in_process(scenario: str, k: int, watchdog_s: float) -> int:
                 exp_h = sum((2 + i) * 7 + 1 for i in range(4))
                 if (got_g, got_h) != (exp_g, exp_h):
                     status, detail = 'mismatch', f'post-oom mismatch: got={(got_g, got_h)!r} exp={(exp_g, exp_h)!r}'
+            finally:
+                paal_shutdown()
+
+        elif scenario == 'raw_intlist_and_zip_oom':
+            tbl_box: dict[str, tuple[int, ...]] = {
+                'tbl': tuple(((i * 0x9E3779B1) ^ 0x55AA55AA) & 0xFFFFFFFF for i in range(64)),
+            }
+
+            def _ilz_oom_kernel(xs: list[int], ys: tuple[int, ...], n: int) -> int:
+                tbl = tbl_box['tbl']
+                w = [0, 1]
+                for i in range(2, n):
+                    w.append((w[i - 1] + w[i - 2] + tbl[i & 63]) & 0xFFFFFFFF)
+                acc = w[n - 1]
+                for a, b in zip(xs, ys):
+                    acc = (acc + a * 3 + b) & 0xFFFFFFFF
+                return acc
+
+            def _warm_compiler(x: int) -> int:
+                return x + 1
+
+            want_70 = _ilz_oom_kernel([1, 2, 3, 4], (5, 6, 7, 8), 70)
+            paal_install(engine='hir', threshold=2, compile_workers=0, debug=sync_dbg)
+            try:
+                # Pre-load compiler/llpy modules so the 8s OOM watchdog measures `_ilz_oom_kernel` itself.
+                _warm_compiler(1)
+                _warm_compiler(2)
+                wait_jit_idle(timeout=10.0)
+                # Warm up once (below threshold=2), then inject OOM on threshold-crossing compile + execution.
+                _ilz_oom_kernel([1, 2, 3, 4], (5, 6, 7, 8), 70)
+                st, val = _with_oom(_ilz_oom_kernel, [1, 2, 3, 4], (5, 6, 7, 8), 70)
+                faulthandler.cancel_dump_traceback_later()
+                if st == 'ok' and val != want_70:
+                    status, detail = 'mismatch', f'expected {want_70!r}, got {val!r}'
+                else:
+                    # Verify post-OOM compilation + execution still completes cleanly with exact output.
+                    got1 = _ilz_oom_kernel([1, 2, 3, 4], (5, 6, 7, 8), 70)
+                    got2 = _ilz_oom_kernel([1, 2, 3, 4], (5, 6, 7, 8), 70)
+                    if got1 != want_70 or got2 != want_70:
+                        status, detail = 'mismatch', f'post-oom mismatch: got={(got1, got2)!r} exp={want_70!r}'
             finally:
                 paal_shutdown()
         else:

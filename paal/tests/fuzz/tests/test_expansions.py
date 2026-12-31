@@ -68,6 +68,7 @@ def test_synth_profiles_registered_and_deterministic_in_ceval():
         'synth_divmod_str_iter_zip_genexpr',
         'synth_object_lock_scalar_fields',
         'synth_ranked_inlining_and_profit',
+        'synth_raw_intlist_zip_boxelision',
     }
     for name in names:
         assert name in DEFAULT_REGISTRY.names()
@@ -105,6 +106,7 @@ def test_new_ast_transforms_registered_and_valid_in_ceval():
         'divmod_and_unicode_viter_trap',
         'object_lock_alias_and_vars_trap',
         'zip_genexpr_pure_splice_trap',
+        'raw_intlist_zip_boxelision_trap',
     )
     base = generate_source_case(5, profile='arith')
     tap = EngineTap(CEVAL_MODE)
@@ -153,6 +155,7 @@ def test_new_synth_profiles_polluters_and_modes_match_ceval_under_hir(tmp_path):
             'synth_divmod_str_iter_zip_genexpr',
             'synth_object_lock_scalar_fields',
             'synth_ranked_inlining_and_profit',
+            'synth_raw_intlist_zip_boxelision',
         ):
             case = generate_source_case(17, profile=prof)
             ref, ref_err = ceval_w.run_case(case, timeout_s=90.0, refcount_calls=4)
@@ -167,6 +170,7 @@ def test_new_synth_profiles_polluters_and_modes_match_ceval_under_hir(tmp_path):
             'gc_unboxed_packed_churn',
             'profitability_retire_splice_polluter',
             'object_lock_and_wide_int_churn',
+            'raw_intlist_zip_boxelision_churn',
         ):
             assert polluter_kind in POLLUTER_NAMES
             pcase = generate_polluter_case(9, kind=polluter_kind)
@@ -342,12 +346,15 @@ def test_oom_cli_list_and_graceful_execution(capsys):
     assert 'reclaim_and_sweep_oom' in BUILTIN_OOM_SCENARIO_MAP
     assert 'gc_collect_oom' in BUILTIN_OOM_SCENARIO_MAP
     assert 'profitability_and_watch_oom' in BUILTIN_OOM_SCENARIO_MAP
+    assert 'raw_intlist_and_zip_oom' in BUILTIN_OOM_SCENARIO_MAP
     assert cli_main(['list']) == 0
     out = capsys.readouterr().out
     assert 'synth_alias_loops' in out
     assert 'synth_wide_int_chains' in out
+    assert 'synth_raw_intlist_zip_boxelision' in out
     assert 'hir-noprofit' in out
     assert 'profitability_and_watch_oom' in out
+    assert 'raw_intlist_and_zip_oom' in out
     assert 'synth_jump_tables_and_switches' in out
     assert 'first_sight_entry' in out
     assert 'reclaim_and_sweep_oom' in out
