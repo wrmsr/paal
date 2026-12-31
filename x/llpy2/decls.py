@@ -1,4 +1,4 @@
-"""Function, global, and low-level intrinsic declarations for core `x.llpy2` (strictly CPython-agnostic)."""
+"""Function, global, ownership, and low-level intrinsic declarations for core `x.llpy2` (CPython-agnostic)."""
 import types
 import typing as ta
 
@@ -22,10 +22,12 @@ seq_cst: ta.Final[MemoryOrder] = MemoryOrder.SEQ_CST
 
 
 ##
-# Function & export metadata decorators.
+# Function, method, and ownership/borrow metadata decorators.
 
 
 _FN_META_ATTR = '__llpy2_fn__'
+_CONSUME_ATTR = '__llpy2_consume__'
+_BORROWS_ATTR = '__llpy2_borrows__'
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -38,6 +40,8 @@ class FnMeta:
     destructor: bool = False
     destructor_priority: int | None = None
     symbol_name: str | None = None
+    borrows_from: tuple[str, ...] | None = None
+    consumes_self: bool = False
 
 
 def fn(
@@ -50,12 +54,17 @@ def fn(
         destructor: bool = False,
         destructor_priority: int | None = None,
         name: str | None = None,
+        borrows_from: ta.Sequence[str] | None = None,
 ) -> ta.Any:
-    """Mark a typed Python function for direct AST -> `paal.tools.c.ir` compilation."""
+    """Mark a typed Python function for direct AST -> semantic IR -> backend compilation."""
 
     def _wrap(f: F) -> F:
         if not isinstance(f, types.FunctionType):
             raise TypeError(f'@ll.fn requires a Python function, got {type(f).__name__}')
+
+        existing_borrows = getattr(f, _BORROWS_ATTR, None)
+        eff_borrows = tuple(borrows_from) if borrows_from is not None else existing_borrows
+
         meta = FnMeta(
             fn=f,
             export=export,
@@ -65,6 +74,8 @@ def fn(
             destructor=destructor or (destructor_priority is not None),
             destructor_priority=destructor_priority,
             symbol_name=name,
+            borrows_from=eff_borrows,
+            consumes_self=bool(getattr(f, _CONSUME_ATTR, False)),
         )
         setattr(f, _FN_META_ATTR, meta)
         return f
@@ -78,8 +89,47 @@ def method(func: F) -> F:
     return func
 
 
+def consume(func: F) -> F:
+    """Mark a struct method as consuming ownership of its receiver (e.g. `PyRef.steal`)."""
+
+    setattr(func, _CONSUME_ATTR, True)
+    existing = getattr(func, _FN_META_ATTR, None)
+    if isinstance(existing, FnMeta):
+        setattr(func, _FN_META_ATTR, dc.replace(existing, consumes_self=True))
+    return func
+
+
+def borrows(*param_names: str) -> ta.Callable[[F], F]:
+    """Declare which parameter(s) a borrow-returning function/method derives its region provenance from."""
+
+    def _wrap(f: F) -> F:
+        names = tuple(param_names)
+        setattr(f, _BORROWS_ATTR, names)
+        existing = getattr(f, _FN_META_ATTR, None)
+        if isinstance(existing, FnMeta):
+            setattr(f, _FN_META_ATTR, dc.replace(existing, borrows_from=names))
+        return f
+
+    return _wrap
+
+
 def get_fn_meta(obj: ta.Any) -> FnMeta | None:
     return getattr(obj, _FN_META_ATTR, None)
+
+
+def is_consume_method(obj: ta.Any) -> bool:
+    if getattr(obj, _CONSUME_ATTR, False):
+        return True
+    meta = get_fn_meta(obj)
+    return meta.consumes_self if meta is not None else False
+
+
+def get_borrows_from(obj: ta.Any) -> tuple[str, ...] | None:
+    attr = getattr(obj, _BORROWS_ATTR, None)
+    if attr is not None:
+        return tuple(attr)
+    meta = get_fn_meta(obj)
+    return meta.borrows_from if meta is not None else None
 
 
 ##
@@ -160,7 +210,19 @@ def extern_fn(
 
 
 ##
-# Intrinsic compile-time stubs (never executed at Python runtime; recognized directly by AST lowerer).
+# Intrinsic compile-time stubs (recognized directly by the semantic frontend).
+
+
+def move(x: T) -> T:  # pragma: no cover
+    """Explicitly transfer ownership of an affine value, invalidating the source binding."""
+
+    raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
+
+
+def drop(x: ta.Any) -> None:  # pragma: no cover
+    """Explicitly destroy an affine value early (running `__exit__` if defined) and mark it moved."""
+
+    raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def addr_of(x: T) -> ta.Any:  # pragma: no cover
@@ -260,13 +322,13 @@ def atomic_fence(order: MemoryOrder = seq_cst) -> None:  # pragma: no cover
 
 
 def likely(cond: ta.Any) -> bool:  # pragma: no cover
-    """Branch prediction hint (marks else arm cold in JIT MIR)."""
+    """Branch prediction hint (marks else arm cold/unlikely)."""
 
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 
 def unlikely(cond: ta.Any) -> bool:  # pragma: no cover
-    """Branch prediction hint (marks then arm cold in JIT MIR)."""
+    """Branch prediction hint (marks then arm cold/unlikely)."""
 
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 

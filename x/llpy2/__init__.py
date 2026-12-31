@@ -1,7 +1,14 @@
 """
 `x.llpy2` — Unified low-level typed Python compiler (strictly CPython-agnostic core).
-CPython extension glue lives strictly as a separate layer in `x.llpy2.cpy`.
+CPython extension glue and JIT MIR intrinsics live strictly as a separate layer in `x.llpy2.cpy`.
 """
+from .backends import CirEmitter
+from .backends import IrToMirEmitter
+from .backends import Llpy2Simulator
+from .backends import MirEmitter
+from .backends import MirIntrinsicHook
+from .backends import SimMemoryError
+from .backends import SimPtr
 from .cimport import CHeaderImporter
 from .cimport import CHeaderModule
 from .decls import ExternFn
@@ -18,15 +25,19 @@ from .decls import atomic_fetch_add
 from .decls import atomic_fetch_sub
 from .decls import atomic_load
 from .decls import atomic_store
+from .decls import borrows
 from .decls import cast
+from .decls import consume
 from .decls import cstr
 from .decls import deref
+from .decls import drop
 from .decls import extern_fn
 from .decls import extern_var
 from .decls import fn
 from .decls import global_var
 from .decls import likely
 from .decls import method
+from .decls import move
 from .decls import offsetof
 from .decls import relaxed
 from .decls import release
@@ -38,22 +49,25 @@ from .decls import unlikely
 from .decls import zero_init
 from .driver import Llpy2Compiler
 from .driver import Llpy2CompileResult
+from .errors import BorrowError
 from .errors import CImportError
 from .errors import GlueError
 from .errors import Llpy2Error
 from .errors import LowerError
+from .errors import OwnershipError
+from .errors import RegionError
+from .errors import SemaError
 from .errors import TypeAnnotationError
-from .lowering import Llpy2Lowerer
-from .mir_backend import IrToMirEmitter
-from .mir_fast import Llpy2MirFastLowerer
-from .sim import Llpy2Simulator
-from .sim import SimMemoryError
-from .sim import SimPtr
+from .sema import OwnershipChecker
+from .sema import SemaBuilder
+from .sema import SIntrinsicSpec
+from .sema import SModule
 from .types import NULL
 from .types import Array
 from .types import Atomic
 from .types import ConstPtr
 from .types import FnPtr
+from .types import MutRef
 from .types import Ptr
 from .types import Ref
 from .types import StructFieldSpec

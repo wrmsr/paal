@@ -1,15 +1,19 @@
 """
 DI-ready core compiler driver for `x.llpy2` (strictly CPython-agnostic!) wiring:
-  Python AST -> `paal.tools.c.ir.IrModule` -> `paal.tools.c.ir.passes` ->
-    (A) `paal.tools.c.backend.QbeCodeGenerator` -> `paal.tools.c.link.{ElfLinker, MachoLinker}` (.o/.so/.dylib/exe)
-    (B) `x.llpy2.mir_backend.IrToMirEmitter` -> `paal.mir.Function` / `CodeMemory`
+  Python AST -> `x.llpy2.sema` (`SemaBuilder` + `OwnershipChecker`) ->
+    (A) `backends.CirEmitter` -> `paal.tools.c.ir` -> `QbeCodeGenerator` -> `ElfLinker` / `MachoLinker`
+    (B) `backends.MirEmitter` -> `paal.mir.Function` / `emit_inline` -> `CodeMemory`
+    (C) `backends.IrToMirEmitter` -> `paal.tools.c.ir` -> `paal.mir.Function`
 """
 import typing as ta
 
 from paal.asm.objfmts.elf.writing import ElfWriter
 from paal.asm.objfmts.macho.writing import MachoWriter
 from paal.mir.backend import assemble as mir_assemble
+from paal.mir.builder import FunctionBuilder
 from paal.mir.nodes import Function as MirFunction
+from paal.mir.nodes import Temp
+from paal.mir.nodes import Value
 from paal.tools.c.backend import CodeGenerator
 from paal.tools.c.backend import CompiledUnit
 from paal.tools.c.backend import QbeCodeGenerator
@@ -37,13 +41,19 @@ from paal.tools.c.vfs import HostFs
 from paal.tools.c.vfs import VirtualFs
 from paal.utils import dataclasses as dc
 
+from .backends.cir import CirEmitter
+from .backends.ir2mir import IrToMirEmitter
+from .backends.mir import MirEmitter
+from .backends.mir import MirIntrinsicHook
 from .cimport import CHeaderModule
 from .decls import ExternFn
 from .decls import GlobalVar
 from .decls import get_fn_meta
-from .lowering import Llpy2Lowerer
-from .mir_backend import IrToMirEmitter
-from .mir_fast import Llpy2MirFastLowerer
+from .sema.builder import SemaBuilder
+from .sema.builder import SIntrinsicSpec
+from .sema.checker import OwnershipChecker
+from .sema.nodes import SModule
+from .sema.types import SemaTypeSystem
 
 
 ##
@@ -57,7 +67,7 @@ class Llpy2CompileResult:
 
 
 class Llpy2Compiler:
-    """Unified DI-ready driver compiling `x.llpy2` modules to `paal.tools.c.ir`, native binaries, or `paal.mir`."""
+    """Unified DI-ready driver compiling `x.llpy2` modules via `sema` to native binaries or `paal.mir`."""
 
     def __init__(
             self,
@@ -67,6 +77,8 @@ class Llpy2Compiler:
             mir_emitter: IrToMirEmitter | None = None,
             elf_linker: ObjectLinker | None = None,
             macho_linker: ObjectLinker | None = None,
+            check_ownership: bool = True,
+            strict_raw_ptrs: bool = False,
     ) -> None:
         super().__init__()
 
@@ -75,12 +87,53 @@ class Llpy2Compiler:
         self._mir = mir_emitter if mir_emitter is not None else IrToMirEmitter()
         self._elf_linker = elf_linker if elf_linker is not None else ElfLinker()
         self._macho_linker = macho_linker if macho_linker is not None else MachoLinker()
+        self._check_ownership = check_ownership
+        self._strict_raw_ptrs = strict_raw_ptrs
+
+    def build_sema(
+            self,
+            *,
+            module_name: str,
+            target: TargetSpec | None = None,
+            structs: ta.Sequence[type] = (),
+            globals_: ta.Sequence[GlobalVar] = (),
+            externs: ta.Sequence[ExternFn] = (),
+            functions: ta.Sequence[ta.Callable[..., ta.Any]] = (),
+            cheaders: ta.Sequence[CHeaderModule] = (),
+            specs: ta.Mapping[str, ta.Mapping[str, int | float | bool]] | None = None,
+            hooks: ta.Sequence[MirIntrinsicHook] = (),
+            check_ownership: bool | None = None,
+            strict_raw_ptrs: bool | None = None,
+    ) -> tuple[SModule, SemaTypeSystem]:
+        """Build and statically verify a typed, monomorphized `SModule`."""
+
+        intr_specs: dict[str, SIntrinsicSpec] = {}
+        for h in hooks:
+            intr_specs.update(h.specs())
+
+        builder = SemaBuilder(target=target, cheaders=cheaders, intrinsics=intr_specs)
+        smod = builder.build_module(
+            module_name=module_name,
+            structs=structs,
+            globals_=globals_,
+            externs=externs,
+            functions=functions,
+            specs=specs,
+        )
+
+        do_check = self._check_ownership if check_ownership is None else check_ownership
+        if do_check:
+            strict_raw = self._strict_raw_ptrs if strict_raw_ptrs is None else strict_raw_ptrs
+            OwnershipChecker(strict_raw_ptrs=strict_raw).check_module(smod)
+
+        return smod, builder.types
 
     def optimize_ir(self, ir_module: IrModule, *, optimize: OptimizeConfig | None = None) -> IrModule:
         opt = optimize if optimize is not None else OptimizeConfig()
         self._verifier.verify_module(ir_module)
         if opt.level <= 0:
             return ir_module
+
         passes: list[IrPass] = []
         if opt.inline:
             passes.append(InlinePass())
@@ -92,6 +145,7 @@ class Llpy2Compiler:
             passes.append(DeadCodeElimPass())
         if opt.strip_dead_globals:
             passes.append(DeadGlobalStripPass())
+
         out = PassManager(passes).run(ir_module)
         self._verifier.verify_module(out)
         return out
@@ -107,18 +161,22 @@ class Llpy2Compiler:
             functions: ta.Sequence[ta.Callable[..., ta.Any]] = (),
             cheaders: ta.Sequence[CHeaderModule] = (),
             specs: ta.Mapping[str, ta.Mapping[str, int | float | bool]] | None = None,
+            check_ownership: bool | None = None,
     ) -> IrModule:
-        """Lower to unoptimized `IrModule` (useful for layering plugins like `x.llpy2.cpy` before optimization!)."""
+        """Build `SModule`, check ownership/regions, and emit unoptimized `paal.tools.c.ir.IrModule`."""
 
-        lowerer = Llpy2Lowerer(target=target, cheaders=cheaders)
-        return lowerer.lower_module(
+        smod, type_sys = self.build_sema(
             module_name=module_name,
+            target=target,
             structs=structs,
             globals_=globals_,
             externs=externs,
             functions=functions,
+            cheaders=cheaders,
             specs=specs,
+            check_ownership=check_ownership,
         )
+        return CirEmitter(type_sys).emit_module(smod)
 
     def compile_to_ir(
             self,
@@ -132,6 +190,7 @@ class Llpy2Compiler:
             cheaders: ta.Sequence[CHeaderModule] = (),
             specs: ta.Mapping[str, ta.Mapping[str, int | float | bool]] | None = None,
             optimize: OptimizeConfig | None = None,
+            check_ownership: bool | None = None,
     ) -> IrModule:
         ir_mod = self.lower_to_ir(
             module_name=module_name,
@@ -142,6 +201,7 @@ class Llpy2Compiler:
             functions=functions,
             cheaders=cheaders,
             specs=specs,
+            check_ownership=check_ownership,
         )
         return self.optimize_ir(ir_mod, optimize=optimize)
 
@@ -150,9 +210,10 @@ class Llpy2Compiler:
             ir_module: IrModule,
             *,
             optimize: OptimizeConfig | None = None,
+            pic: bool = False,
     ) -> Llpy2CompileResult:
         opt = optimize if optimize is not None else OptimizeConfig()
-        unit = self._codegen.generate(ir_module, optimize=opt)
+        unit = self._codegen.generate(ir_module, optimize=opt, pic=pic)
         if ir_module.target.obj_format is ObjFormat.ELF:
             obj_bytes = ElfWriter(ir_module.target.arch).write(unit.asm_module)
         else:
@@ -182,6 +243,7 @@ class Llpy2Compiler:
             specs: ta.Mapping[str, ta.Mapping[str, int | float | bool]] | None = None,
             optimize: OptimizeConfig | None = None,
             libraries: ta.Sequence[str] = ('c',),
+            check_ownership: bool | None = None,
     ) -> tuple[Llpy2CompileResult, LinkOutput]:
         ir_mod = self.compile_to_ir(
             module_name=module_name,
@@ -193,6 +255,7 @@ class Llpy2Compiler:
             cheaders=cheaders,
             specs=specs,
             optimize=optimize,
+            check_ownership=check_ownership,
         )
         comp = self.compile_object(ir_mod, optimize=optimize)
         link_cfg = dc.replace(bundle.effective_link, libraries=tuple(libraries))
@@ -212,18 +275,72 @@ class Llpy2Compiler:
             externs: ta.Sequence[ExternFn] = (),
             spec: ta.Mapping[str, int | float | bool] | None = None,
             syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
+            exact: ta.Mapping[str, int] | None = None,
+            hooks: ta.Sequence[MirIntrinsicHook] = (),
             target: TargetSpec | None = None,
+            check_ownership: bool | None = None,
     ) -> MirFunction:
-        """Direct AST -> `paal.mir.Function` fast-path (skips `paal.tools.c.ir` construction + passes)."""
+        """Direct `sema` -> `paal.mir.Function` fast-path (skips `paal.tools.c.ir` construction + passes)."""
 
-        lowerer = Llpy2MirFastLowerer(
+        meta = get_fn_meta(fn_obj)
+        fname = (meta.symbol_name or meta.fn.__name__) if meta is not None else fn_obj.__name__
+        specs = {fname: spec} if spec else None
+
+        smod, type_sys = self.build_sema(
+            module_name=fname,
             target=target,
             structs=structs,
-            cheaders=cheaders,
             externs=externs,
-            syms=syms,
+            functions=(fn_obj,),
+            cheaders=cheaders,
+            specs=specs,
+            hooks=hooks,
+            check_ownership=check_ownership,
         )
-        return lowerer.compile_function(fn_obj, spec=spec)
+        return MirEmitter(type_sys, syms=syms, hooks=hooks).emit_function(smod, fname, exact=exact)
+
+    def emit_mir_inline(
+            self,
+            fn_obj: ta.Callable[..., ta.Any],
+            b: FunctionBuilder,
+            args: ta.Sequence[Value],
+            *,
+            structs: ta.Sequence[type] = (),
+            cheaders: ta.Sequence[CHeaderModule] = (),
+            externs: ta.Sequence[ExternFn] = (),
+            spec: ta.Mapping[str, int | float | bool] | None = None,
+            syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
+            exact: ta.Mapping[str, int] | None = None,
+            hooks: ta.Sequence[MirIntrinsicHook] = (),
+            label_prefix: str = 'll2_',
+            target: TargetSpec | None = None,
+            check_ownership: bool | None = None,
+    ) -> Temp | None:
+        """Emit `fn_obj` inline directly into an active `paal.mir.FunctionBuilder` via `sema` -> `MirEmitter`."""
+
+        meta = get_fn_meta(fn_obj)
+        fname = (meta.symbol_name or meta.fn.__name__) if meta is not None else fn_obj.__name__
+        specs = {fname: spec} if spec else None
+
+        smod, type_sys = self.build_sema(
+            module_name=fname,
+            target=target,
+            structs=structs,
+            externs=externs,
+            functions=(fn_obj,),
+            cheaders=cheaders,
+            specs=specs,
+            hooks=hooks,
+            check_ownership=check_ownership,
+        )
+        return MirEmitter(type_sys, syms=syms, hooks=hooks).emit_inline(
+            smod,
+            fname,
+            b,
+            args,
+            label_prefix=label_prefix,
+            exact=exact,
+        )
 
     def assemble_mir_fast_bytes(
             self,
@@ -234,6 +351,8 @@ class Llpy2Compiler:
             externs: ta.Sequence[ExternFn] = (),
             spec: ta.Mapping[str, int | float | bool] | None = None,
             syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
+            exact: ta.Mapping[str, int] | None = None,
+            hooks: ta.Sequence[MirIntrinsicHook] = (),
             arch: str | None = None,
     ) -> bytes:
         mir_fn = self.compile_to_mir_fast(
@@ -243,6 +362,8 @@ class Llpy2Compiler:
             externs=externs,
             spec=spec,
             syms=syms,
+            exact=exact,
+            hooks=hooks,
         )
         eff_arch = arch if arch is not None else host_target().arch.value
         return mir_assemble(mir_fn, arch=eff_arch)
@@ -252,6 +373,7 @@ class Llpy2Compiler:
             fn_obj: ta.Callable[..., ta.Any],
             *,
             structs: ta.Sequence[type] = (),
+            cheaders: ta.Sequence[CHeaderModule] = (),
             externs: ta.Sequence[ExternFn] = (),
             spec: ta.Mapping[str, int | float | bool] | None = None,
             syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
@@ -267,6 +389,7 @@ class Llpy2Compiler:
             module_name=fname,
             target=eff_target,
             structs=structs,
+            cheaders=cheaders,
             externs=externs,
             functions=(fn_obj,),
             specs=specs,
@@ -279,11 +402,19 @@ class Llpy2Compiler:
             fn_obj: ta.Callable[..., ta.Any],
             *,
             structs: ta.Sequence[type] = (),
+            cheaders: ta.Sequence[CHeaderModule] = (),
             externs: ta.Sequence[ExternFn] = (),
             spec: ta.Mapping[str, int | float | bool] | None = None,
             syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
             arch: str | None = None,
     ) -> bytes:
-        mir_fn = self.compile_to_mir(fn_obj, structs=structs, externs=externs, spec=spec, syms=syms)
+        mir_fn = self.compile_to_mir(
+            fn_obj,
+            structs=structs,
+            cheaders=cheaders,
+            externs=externs,
+            spec=spec,
+            syms=syms,
+        )
         eff_arch = arch if arch is not None else host_target().arch.value
         return mir_assemble(mir_fn, arch=eff_arch)

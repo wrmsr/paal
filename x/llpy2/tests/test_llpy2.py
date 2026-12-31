@@ -30,6 +30,9 @@ from paal.tools.c.ir import format_module
 from paal.tools.c.probe import HostToolchainProber
 from paal.tools.c.targets import host_target
 
+from ..backends import IrToMirEmitter
+from ..backends import Llpy2Simulator
+from ..backends import SimMemoryError
 from ..cimport import CHeaderImporter
 from ..cimport import CHeaderModule
 from ..cpy import CPYTHON_GLUE_FUNCTIONS
@@ -69,10 +72,6 @@ from ..decls import thread_local
 from ..decls import unlikely
 from ..decls import zero_init
 from ..driver import Llpy2Compiler
-from ..mir_backend import IrToMirEmitter
-from ..mir_fast import Llpy2MirFastLowerer
-from ..sim import Llpy2Simulator
-from ..sim import SimMemoryError
 from ..types import Array
 from ..types import Atomic
 from ..types import Ptr
@@ -386,9 +385,8 @@ def test_llpy2_mir_fast_path_parity_cold_and_speed() -> None:
     # 4. Direct `emit_inline` into an active caller `FunctionBuilder` (BOTH MIR fast-path and `IrToMirEmitter`!).
     b_fast = FunctionBuilder('caller_fast_sum_fib', ret=Ty.L, params=[(Ty.L, 'a'), (Ty.L, 'b')])
     b_fast.block('entry')
-    fast_lo = Llpy2MirFastLowerer()
-    r1 = fast_lo.emit_inline(mir_fib, b_fast, [b_fast.param('a')], label_prefix='f1_')
-    r2 = fast_lo.emit_inline(mir_fib, b_fast, [b_fast.param('b')], label_prefix='f2_')
+    r1 = compiler.emit_mir_inline(mir_fib, b_fast, [b_fast.param('a')], label_prefix='f1_')
+    r2 = compiler.emit_mir_inline(mir_fib, b_fast, [b_fast.param('b')], label_prefix='f2_')
     assert r1 is not None and r2 is not None
     b_fast.ret(b_fast.add(r1, r2, ty=Ty.L))
     bf_bytes = mir_assemble(b_fast.fn, arch=arch)

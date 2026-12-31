@@ -9,6 +9,7 @@ from paal.tools.c.types import C_VOID_PTR
 from paal.utils import dataclasses as dc
 
 from ..decls import cast
+from ..decls import consume
 from ..decls import extern_fn
 from ..decls import extern_var
 from ..decls import fn
@@ -49,15 +50,15 @@ Py_IncRef: ta.Any = extern_fn('Py_IncRef', (PyObj,), void)
 Py_DecRef: ta.Any = extern_fn('Py_DecRef', (PyObj,), void)
 
 
-@struct
+@struct(affine=True)
 class PyRef:
     """
-    Owned RAII `PyObject *` scope guard written purely in `llpy2`!
+    Owned affine RAII `PyObject *` scope guard written purely in `llpy2`!
     Usage:
         with PyRef(PyLong_FromLongLong(x)) as ref:
             if bad:
                 return cast(PyObj, 0)  # auto-calls Py_DecRef(ref.ptr)!
-            return ref.steal()         # zeroes ptr so __exit__ is a no-op!
+            return ref.steal()         # consumes `ref` (compile-time OwnershipError on any subsequent use!)
     """
 
     ptr: PyObj
@@ -65,6 +66,7 @@ class PyRef:
     def __enter__(self: Ref[PyRef]) -> Ref[PyRef]:
         return self
 
+    @consume
     def steal(self: Ref[PyRef]) -> PyObj:
         out = self.ptr
         self.ptr = cast(PyObj, 0)

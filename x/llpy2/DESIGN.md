@@ -27,24 +27,28 @@ Today `paal` maintains two separate low-level worlds — plus hand-written glue 
 three** roles cleanly?
 
 ```
-                     Typed Python AST (`@ll.fn`, `@ll.struct`, `@ll.pyfunc`, ...)
+                     Typed Python AST (`@ll.fn`, `@ll.struct`, `@cpy.pyfunc`, ...)
                                               │
   C Headers (<Python.h>, pycore_*.h, ...)     │
          │                                    ▼
-         ▼  paal.tools.c.{preprocess,parsing,types}   x.llpy2.lowering
-  x.llpy2.cimport (exact ABI layouts,  ───►  (with optional spec=/exact= partial eval)
-   #defines, enums, extern prototypes)        │
-                                              ▼
-                                      paal.tools.c.ir.IrModule   (+ x.llpy2.pyglue for @pyfunc/@pyclass)
+         ▼  paal.tools.c.{preprocess,parsing,types}   x.llpy2.sema.SemaBuilder
+  x.llpy2.cimport (exact ABI layouts,  ───►  (monomorphization, type inference,
+   #defines, enums, extern prototypes)        spec= pruning, RAII, type[T] args)
                                               │
-                                    paal.tools.c.ir.passes (inline, fold, cfg, dce, strip)
-                                       ┌──────┴─────────────────────────┐
-                                       ▼                                ▼
-                          AOT / _rt / C-Ext Backend               JIT-Inline Backend
-                        paal.tools.c.backend.QbeCodeGenerator          x.llpy2.mir_backend.IrToMirEmitter
-                          -> paal.qbe -> paal.asm               -> paal.mir.FunctionBuilder
-                          -> ElfLinker / MachoLinker            -> HIR/MIR opt + legalize
-                          -> .o / .a / .so / .dylib / exe       -> CodeMemory (replaces paal/llpy)
+                                              ▼
+                                      x.llpy2.sema.OwnershipChecker
+                                      (affine moves, lexical regions, NLL borrows)
+                                              │
+                                              ▼
+                                      x.llpy2.sema.SModule (typed semantic IR)
+                             ┌────────────────┼────────────────┐
+                             ▼                ▼                ▼
+                  AOT / _rt / Standalone    JIT Fast-Path    Pure-Python Mini-Miri
+                  backends.cir.CirEmitter   backends.mir     backends.sim.Llpy2Simulator
+                    -> paal.tools.c.ir      .MirEmitter      (byte-exact ABI + UAF/
+                    -> paal.qbe/asm         (+ MirIntrinsic   double-free/OOB/scope
+                    -> Elf/MachoLinker        Hook & exact=)  memory safety checks)
+                    -> exe / .so / .o       -> paal.mir
 ```
 
 ---
@@ -224,4 +228,23 @@ Worth brainstorming carefully:
    - **Honest boundary:** pure-Python simulation stops at external native C calls unless mocked/bridged via `externs={...}`, and executes via an AST evaluator (ideal for unit testing, debugging, and 4-way differential testing `sim == mir_fast == ir_to_mir == aot_elf`, not for production speed).
 5. **`paal/_rt` conversion experiment (`RawWords` + `MiniThreadCodeState` + `MiniActiveCodeGuard` + `PyRef`):**
    - Ported `RawWords` (`paal/_rt/words.cc`: `calloc`/`free`, `ValueError`/`IndexError`, `addr`/`nwords` properties, relaxed-atomic `read_u64`/`write_u64`), `atomic_read_u64`/`atomic_write_u64`, `MiniThreadCodeState` + `MiniActiveCodeGuard` (`paal/_rt/reclaim.hh`), and `PyRef` RAII into a live free-threaded CPython 3.15.3t `.so` built from the JSON ABI snapshot (zero C codegen!).
-   - **Real gap uncovered by the experiment:** `thread_local` currently emits ELF Local-Exec TLS (`%fs:tpoff`), which works in AOT executables and `Llpy2Simulator`, but `dlopen()`-ed `.so` shared libraries on multi-threaded Linux require **Initial-Exec (`GOTTPOFF` + `DF_STATIC_TLS`)** or **General-Dynamic (`__tls_get_addr`)** TLS in `paal/tools/c` + `ElfLinker(SHARED_LIB)`! Using a cache-line-aligned `g_tcs_table` (matching `_rt`'s `g_tcs_fast[]`) passes 4-thread free-threaded stress cleanly today, and adding `GOTTPOFF`/`DF_STATIC_TLS` to `paal/tools/c` will unlock true `thread_local` in `dlopen()` `.so`s too.
+   - **Shared-library TLS resolved in Round 3:** passing `pic=True` to `QbeCodeGenerator.generate` in `PyExtensionCompiler.build_extension` immediately activates `paal.tools.c`'s Initial-Exec TLS (`R_X86_64_GOTTPOFF` + `DF_STATIC_TLS`), giving real per-thread `thread_local` inside `dlopen()`-ed free-threaded CPython 3.15.3t `.so` extensions across concurrent threads!
+
+---
+
+## 5. Round-3 (Path A) Unified Frontend, Generics, Ownership/Regions & Three Proving Grounds
+
+1. **Unified typed semantic IR (`x/llpy2/sema/`):**
+   - Replaced the three duplicated raw-AST walkers (`lowering.py`, `mir_fast.py`, `sim.py`) with a single `SemaBuilder` -> monomorphized `SModule` -> `OwnershipChecker` pipeline feeding four thin backends in `x/llpy2/backends/` (`CirEmitter`, `MirEmitter`, `IrToMirEmitter`, `Llpy2Simulator`).
+   - Added compile-time generics & monomorphization supporting both Python 3.15 PEP 695 (`class Vec[T]:`, `def swap[T](...):`) and classic `ta.TypeVar`/`ta.Generic`, callsite type-argument inference, explicit specialization (`clamp_val[i64](...)`), generic static methods (`Vec[T].new()`, `HashMap[K, V].new(...)`), and compile-time `ty: type[T]` parameters (`arena.alloc(Point)` -> zero runtime `type` argument!).
+2. **Zero-annotation Ownership, Regions & NLL Borrow Checking (`x/llpy2/sema/checker.py`):**
+   - **Affine ownership (`@struct(affine=True)`, `@consume`, `move()`, `drop()`):** catches double-consume (`PyRef.steal()`), use-after-move, conditional move, unconsumed resource leaks, overwriting live affine vars, and moving outer affine vars across loop iterations.
+   - **Lexical regions (`@struct(region=True)`, `@struct(borrow=True)`, `@borrows('self')`):** tracks scope depth and pointer/borrow provenance through `addr_of`, `cast`, struct fields, and method returns — statically rejecting returning or escaping `Ref`/`MutRef`/`Slice`/`Arena` pointers past their owner's scope, while allowing multiple coexisting allocations inside a monotonic `Arena`.
+   - **NLL borrow exclusivity:** backward liveness analysis ends borrows at their last use, rejecting container mutation (`Vec.push`) or `drop()` while a derived `Slice` is still live (including loop-carried uses), while allowing mutation immediately after the slice's last use.
+3. **Zero-GC generic standard library (`x/llpy2/std/`):**
+   - `Slice[T]` (`@struct(borrow=True)`), `Vec[T]` (`@struct(affine=True)`), `HashMap[K, V]` (`@struct(affine=True)`, explicit `u8` state tags supporting sentinel-edge keys `0` and `-1`), and `Arena` (`@struct(affine=True, region=True)` with typed `alloc(T)` and `alloc_slice(T, n)`).
+   - Pure-Python `Llpy2Simulator` extended with Mini-Miri heap tracking (`malloc`/`calloc`/`realloc`/`free`/`memcpy`/`memset`) catching UAF, double-free, invalid-free, OOB, NULL, and use-after-scope dynamically.
+4. **Measured across all three Path A proving grounds (`x/llpy2/tests/`):**
+   - **Standalone Go-like native ELF64 binary (zero CPython):** `Arena` + `Vec[i64]` + `HashMap[u64, i64]` + `Slice[i64]` + generics + `match` + atomics links to **5,936 bytes (5.8 KB)** and matches `Llpy2Simulator` bit-for-bit.
+   - **`paal/llpy` JIT parity:** `CpyMirIntrinsicHook` in `x/llpy2/cpy/mir_intrinsics.py` emits `paal.cpy.ops.*` MIR macros (`Incref`, `Decref`, `SrNew`, `SrClose`, `SrBorrow`, `SrAsObjBorrow`, `SrDup`, `SrTryNewCompare`) + `exact=` `ob_type` constant folding -> `paal.cpy.pipeline.legalize` -> `CodeMemory` with exact refcounts, while keeping core `x/llpy2` 100% CPython-free. Warm `mir_fib` compile latency: **~326 us/fn** (`build_sema`) + **~184 us/fn** (cached `SModule` -> `MirEmitter`), **~600 us/fn** uncached vs **~847 us/fn** via `CirEmitter -> passes -> IrToMirEmitter` (~1.41x uncached, ~4.6x with cached `SModule`).
+   - **Free-threaded CPython 3.15.3t `.so` extension:** combines generic `Vec`/`HashMap`/`Arena`, affine `PyRef`, AND real per-thread Initial-Exec `thread_local` (`GOTTPOFF` + `DF_STATIC_TLS` via `pic=True`) across 4 concurrent threads with GIL disabled.

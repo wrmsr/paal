@@ -56,6 +56,7 @@ from paal.tools.c.probe import HostToolchainProber
 from paal.utils import check
 from paal.utils import dataclasses as dc
 
+from ..backends.cir import CirEmitter
 from ..cimport import CHeaderImporter
 from ..cimport import CHeaderModule
 from ..decls import ExternFn
@@ -64,7 +65,6 @@ from ..decls import get_fn_meta
 from ..driver import Llpy2Compiler
 from ..driver import Llpy2CompileResult
 from ..errors import GlueError
-from ..lowering import Llpy2Lowerer
 from ..types import bool_
 from .types import PyClassMeta
 from .types import PyFuncMeta
@@ -1085,21 +1085,23 @@ class PyExtensionCompiler:
             if cls not in all_structs:
                 all_structs.append(cls)
 
-        # Lower through core `Llpy2Lowerer` (which knows NOTHING about CPython!).
-        lowerer = Llpy2Lowerer(target=eff_bundle.target, cheaders=(eff_hdr,))
-        raw_ir = lowerer.lower_module(
+        # Lower through core `sema` + `OwnershipChecker` + `CirEmitter` (core knows NOTHING about CPython!).
+        smod, type_sys = self._compiler.build_sema(
             module_name=py_module_name,
+            target=eff_bundle.target,
             structs=all_structs,
             globals_=globals_,
             externs=externs,
             functions=functions,
+            cheaders=(eff_hdr,),
         )
+        raw_ir = CirEmitter(type_sys).emit_module(smod)
 
-        # Query exact target ABI `basicsize` for each `@cpy.pyclass` directly from core `LayoutCalculator`!
+        # Query exact target ABI `basicsize` for each `@cpy.pyclass` directly from core `SemaTypeSystem`!
         cls_with_sizes: list[tuple[PyClassMeta, int]] = []
         for cm in cls_metas:
-            rref = check.not_none(lowerer.bridge.lookup_c_record(cm.cls.__name__))
-            basicsize = lowerer.layout.size_of(rref)
+            st = check.not_none(type_sys.lookup_struct(cm.cls.__name__))
+            basicsize = type_sys.size_of(st)
             cls_with_sizes.append((cm, basicsize))
 
         py_metas: list[PyFuncMeta] = []
@@ -1116,7 +1118,8 @@ class PyExtensionCompiler:
             module_doc=module_doc,
         )
         opt_ir = self._compiler.optimize_ir(glued_ir, optimize=optimize)
-        comp = self._compiler.compile_object(opt_ir, optimize=optimize)
+        # Emit PIC + Initial-Exec TLS (`GOTTPOFF` + `DF_STATIC_TLS`) so `thread_local` works in `dlopen()`-ed `.so`s!
+        comp = self._compiler.compile_object(opt_ir, optimize=optimize, pic=True)
 
         ext_suffix = sysconfig.get_config_var('EXT_SUFFIX') or '.so'
         so_name = f'{py_module_name}{ext_suffix}'

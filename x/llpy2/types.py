@@ -1,17 +1,19 @@
 """
-Mypy/PyCharm-friendly low-level type system for `x.llpy2` with direct zero-cost mapping to `paal.tools.c.types.CType`.
+Mypy/PyCharm-friendly low-level type system for `x.llpy2`.
 
 Design highlights:
 - Scalar types (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool_`, `void`, `usize`, `isize`, `c_char`) alias Python
   built-in types under `TYPE_CHECKING` so mypy/PyCharm typecheck arithmetic naturally.
-- `Ptr[T]` is a generic pointer type (nullable, indexable `p[i]`, pointer arithmetic `p + i`, dereference `p.deref` or
-  direct field access `p.field`).
-- `Ref[T]` is a non-null single-object pointer that aliases `T` under `TYPE_CHECKING` so `self: Ref[MyStruct]` gets
-  zero-noise IDE autocomplete and full field type-checking on `self.field`!
-- `Array[T, N]` represents a fixed-size inline array (usable as a struct field or stack local).
+- `Ptr[T]` / `ConstPtr[T]` are explicit raw C-interop pointers (nullable, indexable `p[i]`, pointer arithmetic).
+- `Ref[T]` and `MutRef[T]` are non-null, region-checked safe borrows that alias `T` under `TYPE_CHECKING` so
+  `self: Ref[MyStruct]` / `self: MutRef[Vec[T]]` get zero-noise IDE autocomplete and full field checking.
+- `Array[T, N]` represents a fixed-size inline array (`T[N]`).
 - `Atomic[T]` wraps any 1/2/4/8-byte scalar or pointer with C11 `_Atomic` semantics.
-- `@struct(align=..., packed=..., union=...)` defines native C-ABI structs/unions from standard class annotations.
+- `@struct(affine=..., borrow=..., region=..., align=..., packed=..., union=...)` defines native C-ABI structs/unions,
+  including PEP 695 generic structs (`class Vec[T]:`) and classic `ta.Generic[T]` structs.
 """
+import annotationlib
+import inspect
 import typing as ta
 
 from paal.tools.c.types import C_BOOL
@@ -45,7 +47,7 @@ N = ta.TypeVar('N')
 
 
 ##
-# Runtime type descriptor objects (mapped 1-to-1 to `paal.tools.c.types.CType`).
+# Runtime type descriptor objects.
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -62,6 +64,7 @@ class LlPtrType:
     elem: ta.Any
     is_const: bool = False
     is_ref: bool = False
+    is_mut: bool = False
 
     def __call__(self, value: ta.Any) -> ta.Any:  # pragma: no cover - static cast marker
         return value
@@ -86,6 +89,17 @@ class LlFnPtrType:
 
 
 @dc.dataclass(frozen=True, slots=True)
+class LlGenericAlias:
+    """Runtime generic specialization marker (`Vec[u64]`, `HashMap[u64, i64]`) accepting `LlScalarType` args."""
+
+    origin: type
+    args: tuple[ta.Any, ...]
+
+    def __call__(self, *args: ta.Any, **kwargs: ta.Any) -> ta.Any:  # pragma: no cover - AST constructor marker
+        raise RuntimeError(f'generic struct {self.origin.__name__} cannot be instantiated from interpreted Python')
+
+
+@dc.dataclass(frozen=True, slots=True)
 class StructFieldSpec:
     name: str
     type_expr: ta.Any
@@ -97,10 +111,15 @@ class StructSpec:
     cls: type
     fields: tuple[StructFieldSpec, ...]
     prefix_fields: tuple[StructFieldSpec, ...] = ()
+    type_params: tuple[str, ...] = ()
     align: int | None = None
     packed: bool = False
     is_union: bool = False
+    affine: bool = False
+    borrow: bool = False
+    region: bool = False
     methods: ta.Mapping[str, ta.Callable[..., ta.Any]] = dc.field(default_factory=dict)
+    static_methods: ta.Mapping[str, ta.Callable[..., ta.Any]] = dc.field(default_factory=dict)
 
 
 ##
@@ -144,6 +163,7 @@ if ta.TYPE_CHECKING:
         """Typed pointer to constant data (`const T *`)."""
 
     type Ref[T] = T
+    type MutRef[T] = T
 
     class Array(ta.Generic[T, N]):
         """Fixed-size inline C array (`T[N]`)."""
@@ -181,12 +201,24 @@ else:
     void = LlScalarType('void', C_VOID)
 
     class _PtrFactory:
-        def __init__(self, *, is_const: bool = False, is_ref: bool = False) -> None:
+        def __init__(
+                self,
+                *,
+                is_const: bool = False,
+                is_ref: bool = False,
+                is_mut: bool = False,
+        ) -> None:
             self._is_const = is_const
             self._is_ref = is_ref
+            self._is_mut = is_mut
 
         def __getitem__(self, elem: ta.Any) -> LlPtrType:
-            return LlPtrType(elem=elem, is_const=self._is_const, is_ref=self._is_ref)
+            return LlPtrType(
+                elem=elem,
+                is_const=self._is_const,
+                is_ref=self._is_ref,
+                is_mut=self._is_mut,
+            )
 
         def __call__(self, value: ta.Any = 0) -> ta.Any:
             return value
@@ -194,18 +226,22 @@ else:
     Ptr = _PtrFactory()
     ConstPtr = _PtrFactory(is_const=True)
     Ref = _PtrFactory(is_ref=True)
+    MutRef = _PtrFactory(is_ref=True, is_mut=True)
 
     class _ArrayFactory:
         def __getitem__(self, params: tuple[ta.Any, ta.Any]) -> LlArrayType:
             if not isinstance(params, tuple) or len(params) != 2:
                 raise TypeAnnotationError(f'Array expects Array[T, N], got {params!r}')
+
             elem, length = params
             if ta.get_origin(length) is ta.Literal:
                 largs = ta.get_args(length)
                 if len(largs) == 1 and isinstance(largs[0], int):
                     length = largs[0]
+
             if not isinstance(length, int) or length < 0:
                 raise TypeAnnotationError(f'Array length must be a non-negative int, got {length!r}')
+
             return LlArrayType(elem=elem, length=length)
 
     Array = _ArrayFactory()
@@ -220,6 +256,7 @@ else:
         def __getitem__(self, spec: tuple[ta.Any, ta.Any]) -> LlFnPtrType:
             if not isinstance(spec, tuple) or len(spec) != 2:
                 raise TypeAnnotationError(f'FnPtr expects FnPtr[[P1, ...], Ret], got {spec!r}')
+
             params, ret = spec
             ptup = tuple(params) if isinstance(params, (list, tuple)) else (params,)
             return LlFnPtrType(params=ptup, ret=ret)
@@ -251,10 +288,31 @@ NULL: ta.Final[int] = 0
 
 
 ##
-# `@struct` class decorator (zero-cost C-ABI aggregate definition).
+# `@struct` class decorator (zero-cost C-ABI aggregate definition, with optional generics & ownership markers).
 
 
 _STRUCT_ATTR = '__llpy2_struct__'
+
+
+def _extract_type_param_names(target_cls: type) -> tuple[str, ...]:
+    tparams = getattr(target_cls, '__type_params__', ())
+    if not tparams:
+        tparams = getattr(target_cls, '__parameters__', ())
+    out: list[str] = []
+    for tp in tparams:
+        name = getattr(tp, '__name__', None)
+        if isinstance(name, str) and name not in out:
+            out.append(name)
+    return tuple(out)
+
+
+def _extract_class_annotations(target_cls: type) -> dict[str, ta.Any]:
+    # Prefer evaluated VALUE annotations so locally-defined structs inside test functions resolve cleanly;
+    # fall back to STRING (PEP 649) when forward/self references are not yet bound at class-creation time.
+    try:
+        return dict(inspect.get_annotations(target_cls, format=annotationlib.Format.VALUE))
+    except NameError:
+        return dict(inspect.get_annotations(target_cls, format=annotationlib.Format.STRING))
 
 
 @ta.overload
@@ -270,6 +328,9 @@ def struct(
         align: int | None = None,
         packed: bool = False,
         union: bool = False,
+        affine: bool = False,
+        borrow: bool = False,
+        region: bool = False,
         prefix_fields: ta.Sequence[StructFieldSpec] = (),
 ) -> ta.Callable[[type[T]], type[T]]:
     ...
@@ -282,16 +343,24 @@ def struct(
         align: int | None = None,
         packed: bool = False,
         union: bool = False,
+        affine: bool = False,
+        borrow: bool = False,
+        region: bool = False,
         prefix_fields: ta.Sequence[StructFieldSpec] = (),
 ) -> ta.Any:
-    """Decorate a Python class to define a native C-ABI `struct` (or `union`) with optional methods."""
+    """Decorate a Python class to define a native C-ABI `struct` (or `union`) with optional generics & ownership."""
 
     def _wrap(target_cls: type[T]) -> type[T]:
-        ann = getattr(target_cls, '__annotations__', {})
+        ann = _extract_class_annotations(target_cls)
         fields = tuple(StructFieldSpec(name=k, type_expr=v) for k, v in ann.items())
+        type_params = _extract_type_param_names(target_cls)
+
         methods: dict[str, ta.Callable[..., ta.Any]] = {}
+        static_methods: dict[str, ta.Callable[..., ta.Any]] = {}
         for attr_name, attr_val in target_cls.__dict__.items():
-            if callable(attr_val) and not attr_name.startswith('__'):
+            if isinstance(attr_val, staticmethod):
+                static_methods[attr_name] = attr_val.__func__
+            elif callable(attr_val) and not attr_name.startswith('__'):
                 methods[attr_name] = attr_val
             elif attr_name in ('__enter__', '__exit__', '__init__', '__del__') and callable(attr_val):
                 methods[attr_name] = attr_val
@@ -301,13 +370,27 @@ def struct(
             cls=target_cls,
             fields=fields,
             prefix_fields=tuple(prefix_fields),
+            type_params=type_params,
             align=align,
             packed=packed,
             is_union=union,
+            affine=affine or region,
+            borrow=borrow,
+            region=region,
             methods=methods,
+            static_methods=static_methods,
         )
 
         setattr(target_cls, _STRUCT_ATTR, spec)
+
+        # Allow `Vec[u64]` / `HashMap[u64, i64]` at runtime with `LlScalarType` arguments.
+        if type_params:
+            def _ll_class_getitem(cls_: type, item: ta.Any) -> LlGenericAlias:
+                targs = item if isinstance(item, tuple) else (item,)
+                return LlGenericAlias(origin=cls_, args=targs)
+
+            setattr(target_cls, '__class_getitem__', classmethod(_ll_class_getitem))
+
         return target_cls
 
     return _wrap(cls) if cls is not None else _wrap
@@ -346,21 +429,26 @@ class LlTypeBridge:
     def lookup_c_record(self, name: str) -> RecordRefType | None:
         return self._c_record_aliases.get(name) or self._struct_refs.get(name)
 
+    def register_struct_ref(self, name: str, ref: RecordRefType, spec: StructSpec) -> None:
+        self._struct_refs[name] = ref
+        self._struct_specs[name] = spec
+
     def resolve_struct(self, spec: StructSpec, ns: ta.Mapping[str, ta.Any]) -> RecordRefType:
         existing = self._struct_refs.get(spec.name)
         if existing is not None:
             return existing
+
         ref = self._records.declare(spec.name, is_union=spec.is_union)
         self._struct_refs[spec.name] = ref
         self._struct_specs[spec.name] = spec
 
-        # Resolve field types with self-referential class name visible in `ns`.
         local_ns = dict(ns)
         local_ns[spec.name] = spec.cls
         c_fields: list[FieldDecl] = []
         for f in (*spec.prefix_fields, *spec.fields):
             fty = self.to_ctype(f.type_expr, local_ns)
             c_fields.append(FieldDecl(name=f.name, ty=fty))
+
         self._records.define(ref.record_id, c_fields, align_override=spec.align, is_packed=spec.packed)
         return ref
 
@@ -407,7 +495,6 @@ class LlTypeBridge:
             if desc in ns:
                 return self.to_ctype(ns[desc], ns)
 
-            # Support stringified annotations (PEP 563 / `from __future__ import annotations`).
             try:
                 val = eval(desc, {}, dict(ns))  # noqa: S307
             except Exception as exc:

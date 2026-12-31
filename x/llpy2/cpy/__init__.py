@@ -2,8 +2,8 @@
 CPython C-API layer (`x.llpy2.cpy`) built strictly ON TOP of core `x.llpy2`.
 
 Zero CPython knowledge leaks into core `x.llpy2`: this subpackage composes `Llpy2Compiler`, `CHeaderImporter` /
-`CHeaderModule` snapshots, and `paal.tools.c.ir` to emit native free-threaded CPython 3.15t `.so` extensions directly
-in IR.
+`CHeaderModule` snapshots, `MirIntrinsicHook`, and `paal.tools.c.ir` to emit native free-threaded CPython 3.15t `.so`
+extensions and JIT-inlined CPython MIR helpers.
 """
 from .glue import CPYTHON_GLUE_FUNCTIONS
 from .glue import CPYTHON_GLUE_MACROS
@@ -11,6 +11,15 @@ from .glue import CPYTHON_GLUE_STRUCTS
 from .glue import PyExtensionCompiler
 from .glue import PyExtensionGlueBuilder
 from .glue import probe_cpython_header
+from .mir_intrinsics import CpyMirIntrinsicHook
+from .mir_intrinsics import cpy_decref
+from .mir_intrinsics import cpy_incref
+from .mir_intrinsics import cpy_sr_as_obj_borrow
+from .mir_intrinsics import cpy_sr_borrow
+from .mir_intrinsics import cpy_sr_close
+from .mir_intrinsics import cpy_sr_dup
+from .mir_intrinsics import cpy_sr_new
+from .mir_intrinsics import cpy_sr_try_new_compare
 from .types import Py_DecRef
 from .types import Py_IncRef
 from .types import PyClassMeta
