@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Benchmarks · paal</title>
+  <meta name="description" content="Paired warm runs, cold application caches and restarts against free-threaded CPython 3.15.3 with PGO and LTO. Includes raw measurements.">
+  <meta property="og:title" content="Benchmarks · paal">
+  <meta property="og:description" content="Paired warm runs, cold application caches and restarts against free-threaded CPython 3.15.3 with PGO and LTO. Includes raw measurements.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/python.webp">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="assets/paal.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/site.css">
+  <script defer src="assets/site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap nav">
+    <a class="brand" href="index.html" aria-label="paal home"><img src="assets/paal.svg" width="38" height="34" alt="">paal</a>
+    <button class="hamburger" aria-label="Menu" aria-expanded="false" aria-controls="menu"><span></span><span></span><span></span></button>
+    <nav id="menu" aria-label="Main"><a href="index.html">Overview</a><a href="tour.html">Compiler tour</a><a href="benchmarks.html" aria-current="page">Benchmarks</a><a href="start.html">Get started</a></nav>
+    <a class="github" href="https://github.com/wrmsr/paal"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.2 11.39.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.39 1.24-3.23-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.92 1.23 3.23 0 4.61-2.81 5.62-5.48 5.92.43.37.82 1.11.82 2.24v3.29c0 .32.22.7.83.58C20.57 21.79 24 17.29 24 12 24 5.37 18.63 0 12 0Z"/></svg>GitHub</a>
+  </div>
+</header>
+<main id="main">
+<section class="wrap comparison bench-intro">
+  <div>
+    <div class="kicker"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke-width="3.5" stroke-linecap="square" d="M4 20v-5m8 5V9m8 11V3"/></svg> Benchmarks</div>
+    <h1>What gets <em>faster?</em></h1>
+    <p>One interpreter, five workloads. Compare a warm process with the first 30 seconds on an empty or previously populated application cache.</p>
+    <p class="small">Free-threaded CPython 3.15.3t · PGO + LTO<br>Linux x86-64 · 31 December 2026</p>
+    <a href="data/measurements.zip" class="textlink" download><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download the measurements</a>
+  </div>
+  <div class="chart" aria-label="Throughput relative to free-threaded CPython 3.15.3 with PGO and LTO" role="group">
+      <div class="chart-head">
+        <div class="switch" role="group" aria-label="Measurement phase">
+          <button aria-pressed="true">Warm</button>
+          <button aria-pressed="false">Cold start</button>
+          <button aria-pressed="false">Restart</button>
+        </div>
+        <span class="key">CPython = 1×</span>
+      </div>
+      <ul aria-live="polite" aria-atomic="true">
+        <li data-values="1.9135,1.572,1.727"><span>Django template</span><div class="track"><i style="width:95.675%"></i></div><strong>1.91×</strong></li>
+        <li data-values="1.8618,0.877,1.439"><span>Mixed Python</span><div class="track"><i style="width:93.090%"></i></div><strong>1.86×</strong></li>
+        <li data-values="1.2427,0.676,1.028"><span>FastAPI ASGI</span><div class="track"><i style="width:62.135%"></i></div><strong>1.24×</strong></li>
+        <li data-values="1.1541,0.829,0.711"><span>FastAPI HTTP</span><div class="track"><i style="width:57.705%"></i></div><strong>1.15×</strong></li>
+        <li data-values="1.0192,0.842,0.766"><span>Django portal</span><div class="track"><i style="width:50.960%"></i></div><strong>1.02×</strong></li>
+      </ul>
+      <p class="chart-note">Median of 12 warm pairs per workload. Higher is faster.</p>
+    </div>
+</section>
+<div class="tint"><nav class="wrap shortcuts" aria-label="Measurements">
+  <a href="#warm">Warm runs</a><a href="#startup">Startup</a><a href="#programs">Library workloads</a><a href="#repeat">Reproduce</a>
+</nav></div>
+<div class="wrap report">
+  <section id="warm">
+    <h2>After warmup</h2>
+    <p>One Django template runs a nested loop over a hundred rows and a hundred columns. The portal handles a batch of 24 different requests through middleware, routing, templates, forms and error handling. Same framework, very different results. The portal’s middle half of trials straddles 1×.</p>
+    <div class="scroll" role="region" aria-label="Warm throughput results" tabindex="0">
+      <table>
+        <caption>Wall time per complete workload cycle in milliseconds · 12 pairs each</caption>
+        <thead><tr><th>Workload</th><th>CPython ms</th><th>paal ms</th><th>Median</th><th>Q1–Q3</th><th>Wins</th><th>Stable</th><th>Stable median</th></tr></thead>
+        <tbody>
+<tr><th scope="row">Django template</th><td>37.447</td><td>19.550</td><td><b>1.913×</b></td><td>1.911–1.921</td><td>12/12</td><td>12/12</td><td>1.913×</td></tr>
+<tr><th scope="row">Mixed Python</th><td>38.552</td><td>20.824</td><td><b>1.862×</b></td><td>1.809–1.878</td><td>12/12</td><td>6/12</td><td>1.796×</td></tr>
+<tr><th scope="row">FastAPI ASGI</th><td>3.081</td><td>2.481</td><td><b>1.243×</b></td><td>1.241–1.246</td><td>12/12</td><td>12/12</td><td>1.243×</td></tr>
+<tr><th scope="row">FastAPI HTTP</th><td>622.212</td><td>531.859</td><td><b>1.154×</b></td><td>1.111–1.176</td><td>12/12</td><td>11/12</td><td>1.158×</td></tr>
+<tr><th scope="row">Django portal</th><td>8.741</td><td>8.688</td><td><b>1.019×</b></td><td>0.999–1.050</td><td>9/12</td><td>12/12</td><td>1.019×</td></tr>
+
+        </tbody>
+      </table>
+    </div>
+    <div class="columns">
+      <div>
+        <h3>How to read a pair</h3>
+        <p>Two separate processes warm up on the same foreground CPU. Each runs for at least one second per pair, alternating which goes first. Divide CPython wall time per cycle by paal wall time per cycle. Higher is faster.</p>
+        <p>The headline is the median of those 12 ratios. Each time column has its own median, so dividing the two columns can give a different answer. Q1–Q3 is the middle half of ratios using inclusive quartiles.</p>
+      </div>
+      <div>
+        <h3>Did compilation stop?</h3>
+        <p>The harness waits for four consecutive quiet windows before timing. A stable pair needs idle checks on both sides of the JIT window and no increase in compile attempts. All pairs count toward the headline.</p>
+        <p>The HTTP test saw four extra attempts. In the mixed test the count stayed fixed, but three windows ended busy, leaving six stable pairs. The last column shows how the result changes under that filter.</p>
+      </div>
+    </div>
+    <details>
+      <summary>What runs in each workload?</summary>
+      <dl>
+        <dt>Django template</dt><dd>One 100 × 100 template render in Django 6.1.4.</dd>
+        <dt>Mixed Python</dt><dd>One pass over six <code>omcore</code> workloads in a single process. HTTP ping, SQL rendering, marshaling, dataclasses, JSON streaming and CBOR all share the JIT.</dd>
+        <dt>FastAPI ASGI</dt><dd>24 requests on a reused event loop, including async dependencies, Pydantic validation, response filtering and 401, 404 and 422 responses. FastAPI 0.170.1, no network socket.</dd>
+        <dt>FastAPI HTTP</dt><dd>Two rounds of 150 concurrent HTTPX GETs against Uvicorn on loopback. Client and server have separate CPUs. The time above is for the whole cycle of 300 requests.</dd>
+        <dt>Django portal</dt><dd>24 requests against an order portal, including tenant middleware, URL resolution, template inheritance, JSON, form validation and 400, 403 and 404 responses.</dd>
+      </dl>
+      <a class="textlink" href="https://github.com/wrmsr/paal/tree/master/x/bench/apps">Workload sources and pinned dependencies</a>
+    </details>
+  </section>
+  <section id="startup">
+    <h2>The first 40 seconds</h2>
+    <p>Warm throughput leaves out the cost of getting there. The mixed workload did 88% of CPython’s work in the first 30 seconds from cold. On restart it did 144%. The HTTP workload went the other way, despite a shorter time to compiler idle.</p>
+    <figure class="plot">
+      <div class="pick" role="group" aria-label="Warmup workload"><button aria-pressed="true">Django template</button>
+<button aria-pressed="false">Mixed Python</button>
+<button aria-pressed="false">FastAPI ASGI</button>
+<button aria-pressed="false">FastAPI HTTP</button>
+<button aria-pressed="false">Django portal</button>
+</div>
+      <div class="lines" aria-live="polite">
+        <div class="y-labels" aria-hidden="true"><span>2×</span><span>1.5×</span><span>1×</span><span>0.5×</span><span>0×</span></div>
+        <div class="series">
+          <svg aria-hidden="true" viewBox="0 0 1000 200" preserveAspectRatio="none" fill="none">
+            <path d="M0 0H1000M0 50H1000M0 150H1000M0 200H1000M250 0V200M500 0V200M750 0V200" stroke="#dce0ec"/>
+            <path d="M0 100H1000" stroke="#676e86" stroke-dasharray="6 5"/>
+            <polyline class="cold" points="32.0,144.2 57.6,133.0 83.4,129.0 109.4,126.9 135.3,124.9 160.6,122.1 186.6,120.8 212.0,117.9 237.2,111.9 262.5,107.1 287.6,99.2 312.7,92.5 338.0,86.1 363.4,80.6 388.6,75.8 413.8,71.5 439.1,67.7 464.3,64.4 489.5,61.4 514.8,58.7 540.1,56.3 565.5,54.0 590.9,52.0 616.1,50.2 641.4,48.4 666.5,46.8 691.8,45.3 717.2,44.0 742.2,42.8 767.4,41.6 792.7,40.4 817.9,39.4 843.1,38.4 868.3,37.4 893.6,36.5 918.9,35.9 944.2,35.1 969.5,34.4 994.7,33.7"/>
+<polyline class="restart" points="31.9,125.8 56.9,113.5 82.1,108.8 107.4,106.5 132.7,103.6 158.2,95.8 183.6,83.9 209.0,74.8 234.2,68.1 259.5,62.4 284.8,57.6 309.8,53.8 335.0,50.7 360.1,47.7 385.2,45.0 410.4,42.8 435.9,40.7 461.0,38.9 486.1,37.2 511.3,35.8 536.5,34.5 561.7,33.3 587.2,32.2 612.3,31.2 637.4,30.2 662.8,29.5 687.9,28.7 713.2,27.9 738.3,27.3 763.7,26.7 788.9,26.1 814.2,25.7 839.7,25.2 864.9,24.7 890.1,24.2 915.3,23.8 940.7,23.3 965.8,22.9 990.8,22.5"/>
+
+          </svg>
+          <p>First 30 seconds · Django template <strong>Cold 1.572×</strong> <b>Restart 1.727×</b></p>
+        </div><div class="series" hidden>
+          <svg aria-hidden="true" viewBox="0 0 1000 200" preserveAspectRatio="none" fill="none">
+            <path d="M0 0H1000M0 50H1000M0 150H1000M0 200H1000M250 0V200M500 0V200M750 0V200" stroke="#dce0ec"/>
+            <path d="M0 100H1000" stroke="#676e86" stroke-dasharray="6 5"/>
+            <polyline class="cold" points="34.7,140.9 60.6,124.4 85.7,118.3 111.1,114.2 137.1,111.9 162.1,111.4 188.2,115.4 214.4,118.4 239.4,119.3 265.7,119.1 291.2,118.8 316.2,116.4 341.4,114.1 367.5,113.3 392.7,113.6 419.0,114.2 444.6,114.8 469.8,114.7 495.0,114.4 520.4,114.2 546.4,114.1 572.5,113.8 597.6,113.4 623.3,113.3 648.5,113.1 673.8,112.8 699.4,112.7 725.5,112.3 751.3,112.0 776.4,111.5 801.6,110.3 826.8,109.9 852.1,109.6 877.6,109.4 902.7,109.1 928.6,108.8 953.8,108.3 979.0,107.9"/>
+<polyline class="restart" points="32.1,135.0 57.7,124.4 83.4,119.3 108.5,117.0 133.8,114.3 159.4,112.6 185.2,110.9 210.8,108.2 236.2,104.9 262.0,102.7 287.4,99.7 312.8,96.7 338.1,93.5 363.4,91.0 388.8,87.9 414.1,84.2 439.1,80.4 464.2,77.1 489.7,74.0 514.7,71.3 539.8,69.3 565.0,67.1 590.1,65.1 615.2,63.2 640.4,61.4 665.4,60.2 690.6,58.7 715.7,57.4 741.1,56.1 766.3,54.9 791.3,54.1 816.4,53.0 841.5,52.0 866.7,51.0 891.7,50.1 916.8,49.2 941.8,48.7 966.9,47.9 992.1,47.2"/>
+
+          </svg>
+          <p>First 30 seconds · Mixed Python <strong>Cold 0.877×</strong> <b>Restart 1.439×</b></p>
+        </div><div class="series" hidden>
+          <svg aria-hidden="true" viewBox="0 0 1000 200" preserveAspectRatio="none" fill="none">
+            <path d="M0 0H1000M0 50H1000M0 150H1000M0 200H1000M250 0V200M500 0V200M750 0V200" stroke="#dce0ec"/>
+            <path d="M0 100H1000" stroke="#676e86" stroke-dasharray="6 5"/>
+            <polyline class="cold" points="33.5,142.5 58.6,130.7 83.7,126.5 108.8,131.0 133.8,133.5 158.8,135.2 183.9,136.2 208.9,136.6 234.1,137.4 259.1,137.3 284.1,137.0 309.3,137.2 334.4,137.1 359.4,136.9 384.5,136.9 409.5,136.7 434.6,136.5 459.6,136.3 484.6,136.0 509.7,135.6 534.8,135.3 559.9,134.9 584.9,134.6 609.9,134.4 635.0,134.4 660.0,133.6 685.0,133.2 710.0,132.8 735.0,132.4 760.1,132.1 785.2,131.7 810.2,130.9 835.3,130.7 860.4,130.6 885.5,130.2 910.5,129.8 935.6,129.5 960.7,129.2 985.7,128.7"/>
+<polyline class="restart" points="33.2,141.7 58.2,128.6 83.3,128.9 108.4,129.7 133.5,130.3 158.6,129.7 183.6,127.7 208.6,126.1 233.7,124.6 258.7,123.0 283.7,120.4 308.7,116.6 333.8,113.6 358.8,112.0 383.8,110.5 408.9,109.5 433.9,107.4 459.0,105.5 484.0,104.7 509.1,105.1 534.1,105.5 559.1,104.7 584.1,103.4 609.2,102.2 634.2,101.0 659.2,99.9 684.3,98.9 709.3,98.0 734.4,97.2 759.4,96.4 784.4,95.7 809.5,95.3 834.5,95.2 859.6,95.4 884.7,95.3 909.7,94.9 934.7,95.6 959.7,96.0 984.8,96.2"/>
+
+          </svg>
+          <p>First 30 seconds · FastAPI ASGI <strong>Cold 0.676×</strong> <b>Restart 1.028×</b></p>
+        </div><div class="series" hidden>
+          <svg aria-hidden="true" viewBox="0 0 1000 200" preserveAspectRatio="none" fill="none">
+            <path d="M0 0H1000M0 50H1000M0 150H1000M0 200H1000M250 0V200M500 0V200M750 0V200" stroke="#dce0ec"/>
+            <path d="M0 100H1000" stroke="#676e86" stroke-dasharray="6 5"/>
+            <polyline class="cold" points="50.7,136.0 94.0,130.9 135.1,127.9 184.9,129.7 222.2,126.9 262.4,125.7 304.4,125.3 343.3,124.3 380.7,123.2 417.0,122.1 455.8,121.6 491.3,120.7 528.8,120.2 564.7,119.5 602.0,119.1 638.0,118.6 672.1,117.9 709.0,117.6 744.6,117.1 783.4,117.1 818.0,116.6 854.6,116.4 889.5,116.0 935.3,116.7 980.4,117.2"/>
+<polyline class="restart" points="38.2,156.6 64.1,148.3 113.7,141.7 139.6,140.6 166.2,140.1 194.4,140.3 222.8,140.5 250.9,140.5 276.6,140.0 329.2,139.6 357.9,139.8 402.8,138.2 428.1,138.0 467.9,136.2 513.6,135.4 554.3,134.2 594.5,133.1 637.2,132.3 674.8,131.2 710.9,130.0 746.3,128.9 785.9,128.3 822.5,127.4 859.9,126.7 897.2,126.1 933.1,125.4 969.4,124.7"/>
+
+          </svg>
+          <p>First 30 seconds · FastAPI HTTP <strong>Cold 0.829×</strong> <b>Restart 0.711×</b></p>
+        </div><div class="series" hidden>
+          <svg aria-hidden="true" viewBox="0 0 1000 200" preserveAspectRatio="none" fill="none">
+            <path d="M0 0H1000M0 50H1000M0 150H1000M0 200H1000M250 0V200M500 0V200M750 0V200" stroke="#dce0ec"/>
+            <path d="M0 100H1000" stroke="#676e86" stroke-dasharray="6 5"/>
+            <polyline class="cold" points="32.2,135.2 57.3,128.0 82.5,122.9 107.7,120.3 132.9,120.1 158.5,121.6 183.5,121.4 208.7,120.2 235.3,119.6 260.4,118.9 285.5,118.0 310.7,117.7 336.0,118.7 361.2,119.5 386.3,119.8 411.3,119.2 439.5,119.9 464.7,119.0 489.8,118.6 514.9,117.8 540.0,117.4 565.1,116.8 590.1,116.8 615.2,116.3 640.3,116.0 665.4,115.8 690.5,115.4 717.9,115.4 743.1,115.8 768.2,116.4 793.4,117.0 818.6,117.5 843.6,118.0 868.8,118.5 895.8,119.0 921.0,119.2 946.1,119.6 971.3,120.0 996.4,120.3"/>
+<polyline class="restart" points="33.8,145.6 58.9,140.9 83.9,140.4 109.0,138.5 134.3,138.2 159.5,137.8 184.7,136.9 210.0,136.8 235.4,136.3 260.7,132.6 286.0,133.2 311.2,132.1 336.4,131.6 361.4,130.9 386.6,130.2 411.7,129.7 436.7,129.3 462.0,128.8 488.5,128.3 515.0,127.8 541.2,127.3 568.1,126.9 593.2,125.7 620.1,124.3 645.4,124.0 670.5,123.8 695.6,123.7 720.9,123.5 746.0,123.4 771.2,122.9 796.3,122.5 821.8,121.9 846.8,121.5 871.9,120.9 897.0,120.3 922.0,119.8 947.1,118.9 972.2,118.2 997.2,117.4"/>
+
+          </svg>
+          <p>First 30 seconds · Django portal <strong>Cold 0.842×</strong> <b>Restart 0.766×</b></p>
+        </div>
+        <div class="x-labels" aria-hidden="true"><span>0 s</span><span>10 s</span><span>20 s</span><span>30 s</span><span>40 s</span></div>
+      </div>
+      <figcaption>Cumulative work relative to that run’s CPython baseline, from the start of installation. Each line joins measured windows. The dashed line marks equal throughput.</figcaption>
+    </figure>
+    <p>Each workload has <strong>one cold run and one restart</strong>. The harness primes imports and fixtures, checks answers, then times an unhooked baseline for at least seven seconds. It starts the test clock at <code>paal.install()</code>. Process launch and application imports happen earlier.</p>
+    <p>Both runs have the compiler bundle. Cold starts with an empty, writable <em>application</em> Vault. A new process reopens that cache read-only for restart. We count complete windows ending by 30 seconds. Multiply completed cycles by the baseline median seconds per cycle, then divide by elapsed wall time, including installation. The first baseline window is discarded.</p>
+    <div class="scroll" role="region" aria-label="Startup and cache results" tabindex="0">
+      <table class="pairs">
+        <caption>Elapsed wall seconds from install · one observation per condition</caption>
+        <thead><tr><th>Workload</th><th>Cache</th><th>Install s</th><th>Cutoff s</th><th>Work by cutoff</th><th>Idle s</th><th>Hits / lookups</th></tr></thead>
+        <tbody>
+<tr><th scope="row">Django template</th><td>cold</td><td>0.27</td><td>29.69</td><td><b>1.572×</b></td><td>12.51</td><td>0/37</td></tr>
+<tr><th scope="row">Django template</th><td>restart</td><td>0.27</td><td>29.53</td><td><b>1.727×</b></td><td>8.36</td><td>30/36</td></tr>
+<tr><th scope="row">Mixed Python</th><td>cold</td><td>0.34</td><td>29.02</td><td><b>0.877×</b></td><td>117.48</td><td>5/613</td></tr>
+<tr><th scope="row">Mixed Python</th><td>restart</td><td>0.26</td><td>29.64</td><td><b>1.439×</b></td><td>15.55</td><td>497/610</td></tr>
+<tr><th scope="row">FastAPI ASGI</th><td>cold</td><td>0.34</td><td>29.40</td><td><b>0.676×</b></td><td>39.43</td><td>0/211</td></tr>
+<tr><th scope="row">FastAPI ASGI</th><td>restart</td><td>0.33</td><td>29.38</td><td><b>1.028×</b></td><td>12.35</td><td>178/211</td></tr>
+<tr><th scope="row">FastAPI HTTP</th><td>cold</td><td>0.35</td><td>29.79</td><td><b>0.829×</b></td><td>148.67</td><td>0/787</td></tr>
+<tr><th scope="row">FastAPI HTTP</th><td>restart</td><td>0.32</td><td>29.85</td><td><b>0.711×</b></td><td>49.21</td><td>634/782</td></tr>
+<tr><th scope="row">Django portal</th><td>cold</td><td>0.29</td><td>29.72</td><td><b>0.842×</b></td><td>44.96</td><td>0/352</td></tr>
+<tr><th scope="row">Django portal</th><td>restart</td><td>0.34</td><td>29.84</td><td><b>0.766×</b></td><td>15.46</td><td>273/351</td></tr>
+
+        </tbody>
+      </table>
+    </div>
+    <p>“Idle” marks the start of a streak of 35 idle windows with no new compile attempts. That tells us when the queue settled. It says little about whether the process has earned back its startup cost. Even an empty application cache can record hits within the same run.</p>
+    <p class="small">The host was shared. Each trajectory has its own baseline. Scheduling, profile choices and application mix all vary. These observations can help you design a test for your service, but cannot predict its latency or total CPU bill.</p>
+  </section>
+  <section id="programs">
+    <h2>Inside the library suite</h2>
+    <p>A second experiment uses the repository’s <a href="https://github.com/wrmsr/paal/blob/master/x/hirbench.py">hirbench</a> driver. These are 18 individual programs with the development configuration, in-process compilation, a threshold of one, direct entries, and self-acceleration and Vault off.</p>
+    <p>Each engine gets its own process for the entire suite. Programs run in order, so later programs can inherit warm code. After settling, the driver takes the best time per call across seven rounds and checks deterministic results against CPython. A best time is more optimistic than a typical request.</p>
+    <details>
+      <summary>All 18 workloads and their settling times</summary>
+      <div class="scroll" role="region" aria-label="Library workload results" tabindex="0">
+        <table>
+          <caption>Per-call nanoseconds · CPython 3.15.3t with PGO + LTO · Linux x86-64</caption>
+          <thead><tr><th>Program</th><th>CPython ns</th><th>paal ns</th><th>CPython / paal</th><th>Settle s</th></tr></thead>
+          <tbody>
+<tr><th scope="row">http_ping</th><td>9,501,734</td><td>6,630,449</td><td><b>1.43×</b></td><td>130</td></tr>
+<tr><th scope="row">marshal</th><td>4,709,050</td><td>2,004,080</td><td><b>2.35×</b></td><td>39</td></tr>
+<tr><th scope="row">json_stream</th><td>5,778,341</td><td>3,355,074</td><td><b>1.72×</b></td><td>28</td></tr>
+<tr><th scope="row">sql_render</th><td>4,924,218</td><td>2,143,876</td><td><b>2.30×</b></td><td>31</td></tr>
+<tr><th scope="row">http_sha1</th><td>121,381,748</td><td>112,389,147</td><td><b>1.08×</b></td><td>117</td></tr>
+<tr><th scope="row">dataclasses</th><td>7,131,324</td><td>3,161,454</td><td><b>2.26×</b></td><td>5</td></tr>
+<tr><th scope="row">docwrap</th><td>6,415,458</td><td>3,954,195</td><td><b>1.62×</b></td><td>28</td></tr>
+<tr><th scope="row">abnf</th><td>1,795,203</td><td>1,186,280</td><td><b>1.51×</b></td><td>17</td></tr>
+<tr><th scope="row">jmespath</th><td>26,149,133</td><td>18,988,699</td><td><b>1.38×</b></td><td>13</td></tr>
+<tr><th scope="row">jq</th><td>11,698,475</td><td>7,103,181</td><td><b>1.65×</b></td><td>25</td></tr>
+<tr><th scope="row">btreeseq</th><td>10,347,773</td><td>5,221,514</td><td><b>1.98×</b></td><td>16</td></tr>
+<tr><th scope="row">btreemap</th><td>7,615,911</td><td>2,017,924</td><td><b>3.77×</b></td><td>19</td></tr>
+<tr><th scope="row">cbor</th><td>5,308,205</td><td>2,724,467</td><td><b>1.95×</b></td><td>14</td></tr>
+<tr><th scope="row">goyaml</th><td>30,378,377</td><td>10,210,009</td><td><b>2.98×</b></td><td>140</td></tr>
+<tr><th scope="row">reflect</th><td>1,286,107</td><td>608,192</td><td><b>2.11×</b></td><td>67</td></tr>
+<tr><th scope="row">minitui_pdcmark</th><td>79,945,180</td><td>32,341,403</td><td><b>2.47×</b></td><td>145</td></tr>
+<tr><th scope="row">minitui</th><td>22,023,776</td><td>6,326,414</td><td><b>3.48×</b></td><td>66</td></tr>
+<tr><th scope="row">qr</th><td>11,771,757</td><td>5,280,901</td><td><b>2.23×</b></td><td>23</td></tr>
+
+          </tbody>
+        </table>
+      </div>
+      <p>Settle time is measured separately for each workload in the shared suite process. The driver reported 186 profitability refusals. Its <a href="https://github.com/wrmsr/paal/blob/master/paal/tools/bench/bench_real/registry.py">default suite</a> excludes <code>astvm</code> because of its compilation time. The raw log prints ratios in the opposite direction, paal time divided by interpreter time.</p>
+    </details>
+  </section>
+  <section id="repeat">
+    <h2>Reproduce the measurements</h2>
+    <p>The tested source was <code>master</code> at <code>cef24bcd</code> during 0.0.2 development. The warmup logger needed <a href="https://github.com/wrmsr/paal/blob/master/x/bench/apps/warmup.py">one counter fix</a> to read <code>_pool._busy</code>. It has no role in computing the timing ratios. No compiler code was changed for these tests.</p>
+    <p>Linux x86-64, AMD Ryzen Threadripper 3960X, GCC 13.3.0. Both arms used the same locally built free-threaded CPython 3.15.3t, configured with <code>--enable-shared --disable-gil --enable-optimizations --with-lto</code>. The profile-guided training run completed before the optimized rebuild.</p>
+    <p>Follow the <a href="start.html#build">source setup</a> using an optimized interpreter. The app runs used four logical CPUs. CPU 12 ran foreground work, with 13 reserved for the HTTP server in that test. Three compiler workers shared the remaining CPUs. Adjust the mask for your host.</p>
+    <div class="code"><div class="codehead">Set up the harness<button type="button" class="copy" aria-label="Copy Set up the harness"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>.venv/bin/python -m pip install -r requirements-dev.txt
+./python -m x.bench.apps setup
+./python -m x.bench.apps check
+./python -m paal.hir.vault bundle --workers 6 --cpu-caps baseline</code></pre></div>
+    <p>These application runs explicitly select the harness’s self-acceleration mode with required preload and relocatable workers. The hook, direct entries, strict memory model and threshold of ten are active. Adaptive self-compilation is off. The warm trials use read-only Vault without a supplied application cache directory.</p>
+    <div class="code"><div class="codehead">Run all five applications · Bash<button type="button" class="copy" aria-label="Copy Run all five applications · Bash"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>set -e
+out=$(mktemp -d)
+apps=(django:template django:portal fastapi:asgi fastapi:http mixed)
+opts=(--cpu-mask 12-15 --workers 3 --reloc-worker --require-preload)
+for app in "${apps[@]}"; do
+  ./python -m x.bench.apps paired "$app" "${opts[@]}" \
+    --reps 12 --window 1 --no-sampler -o "$out/$app-pair.ndjson"
+done
+for app in "${apps[@]}"; do
+  for mode in cold restart; do
+    ./python -m x.bench.apps warmup "$app" "$mode" "${opts[@]}" \
+      --idle 35 --cache-dir "$out/cache-$app" -o "$out/$app-$mode.jsonl"
+  done
+done
+./python -m x.bench.apps summarize --idle-streak 35 "$out"</code></pre></div>
+    <div class="code"><div class="codehead">Run the separate library suite · Linux<button type="button" class="copy" aria-label="Copy Run the separate library suite · Linux"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>taskset -c 12-15 ./python x/hirbench.py real --columns 'ceval,hir direct'</code></pre></div>
+    <p>To audit the recorded results directly, unpack the archive and pass its directory to <code>summarize --idle-streak 35</code>. It includes the original paired and warmup rows, a summary and the library suite log.</p>
+    <div class="buttons"><a class="btn" href="data/measurements.zip" download><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Measurements ZIP</a><a class="btn secondary" href="https://github.com/wrmsr/paal/blob/master/x/bench/apps/reporting.py">Statistics code</a></div>
+  </section>
+</div>
+</main>
+<footer>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="paal home"><img src="assets/paal.svg" width="38" height="34" alt="">paal</a>
+    <p>Python Adaptive Assembly Layer</p>
+    <nav aria-label="Project"><a href="https://github.com/wrmsr/paal">GitHub</a><a href="https://github.com/wrmsr/paal/issues">Issues</a><a href="https://github.com/wrmsr/paal/tree/master/docs">Dev logs</a><a href="LICENSE.txt">License</a></nav>
+  </div>
+</footer>
+</body>
+</html>

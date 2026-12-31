@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Get started · paal</title>
+  <meta name="description" content="Build the development version of paal for CPython 3.15.3t. Inspect native code, try the compiler prepack and report a reproducible case.">
+  <meta property="og:title" content="Get started · paal">
+  <meta property="og:description" content="Build the development version of paal for CPython 3.15.3t. Inspect native code, try the compiler prepack and report a reproducible case.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/python.webp">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="assets/paal.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/site.css">
+  <script defer src="assets/site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap nav">
+    <a class="brand" href="index.html" aria-label="paal home"><img src="assets/paal.svg" width="38" height="34" alt="">paal</a>
+    <button class="hamburger" aria-label="Menu" aria-expanded="false" aria-controls="menu"><span></span><span></span><span></span></button>
+    <nav id="menu" aria-label="Main"><a href="index.html">Overview</a><a href="tour.html">Compiler tour</a><a href="benchmarks.html">Benchmarks</a><a href="start.html" aria-current="page">Get started</a></nav>
+    <a class="github" href="https://github.com/wrmsr/paal"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.2 11.39.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.39 1.24-3.23-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.92 1.23 3.23 0 4.61-2.81 5.62-5.48 5.92.43.37.82 1.11.82 2.24v3.29c0 .32.22.7.83.58C20.57 21.79 24 17.29 24 12 24 5.37 18.63 0 12 0Z"/></svg>GitHub</a>
+  </div>
+</header>
+<main id="main">
+<div class="wrap intro">
+  <div class="kicker"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 5 7 7-7 7m9-1h7"/></svg> Get started</div>
+  <h1>Run paal <em>from source.</em></h1>
+  <p>Start with a throwaway environment. You’ll build the runtime from <code>master</code>, inspect four compiled functions, then try a program of your own.</p>
+</div>
+<div class="wrap reader">
+  <nav class="toc" aria-label="On this page">
+    <strong>Get started</strong>
+    <a href="#build">Build from master</a>
+    <a href="#inspect">Inspect a function</a>
+    <a href="#run">Run your code</a>
+    <a href="#prepack">Try the prepack</a>
+    <a href="#contribute">Contribute</a>
+  </nav>
+  <article>
+    <section id="build">
+      <h2>Build from master</h2>
+      <p>Development is heading toward 0.0.2. paal is experimental and can crash the process. Use a local workload you can restart. Keep it out of production.</p>
+      <p>Use <strong>free-threaded CPython 3.15.3t</strong> on Linux or macOS, x86-64 or ARM64. You’ll need Git, a C compiler such as GCC or Clang, and Python’s development headers including the private headers. The <a href="https://github.com/wrmsr/paal/blob/master/paal/_rt/py.h">runtime</a> reads interpreter structures directly, so even the patch version matters.</p>
+      <div class="code"><div class="codehead">Check your interpreter<button type="button" class="copy" aria-label="Copy Check your interpreter"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>python3.15t -VV
+python3.15t -c 'import sys; assert sys.version_info[:3] == (3, 15, 3) and not sys._is_gil_enabled()'</code></pre></div>
+      <p>If the command is missing or the assertion fails, check your <a href="https://docs.python.org/3.15/howto/free-threading-python.html">free-threaded installation</a>. Building Python yourself? Use <code>--disable-gil</code> and add <code>--enable-optimizations --with-lto</code> for performance comparisons.</p>
+      <div class="code"><div class="codehead">Install the development checkout<button type="button" class="copy" aria-label="Copy Install the development checkout"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>git clone --depth 1 --branch master https://github.com/wrmsr/paal.git
+cd paal
+python3.15t -m venv .venv
+PAAL_BUILD_JOBS=6 .venv/bin/python -m pip install -e .
+./python -m paal.viz --demo -o report.html</code></pre></div>
+      <p>Open <code>report.html</code> in a browser. The demo writes a self-contained inspector with four examples. Look for the bytecode, the typed graph, and the machine instructions for the same function. The repository’s <code>./python</code> launcher uses the environment you just created.</p>
+    </section>
+    <section id="inspect">
+      <h2>Inspect a function</h2>
+      <p>Save <a href="data/cart.py" download="cart.py">cart.py</a> in the checkout root. The script warms a two-item subtotal, waits for compilation and changes the last item. You can also <a href="data/inspector.html">browse the recorded report</a> without installing anything.</p>
+      <div class="code"><div class="codehead">Trigger two different exits<button type="button" class="copy" aria-label="Copy Trigger two different exits"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>./python cart.py
+./python cart.py shadow</code></pre></div>
+      <p>Both runs start at 29. A float makes it 29.5. An item with its own method makes it 123. Open <code>cart.html</code> and <code>shadow.html</code> to compare. In our run, <code>subtotal</code> exited at offsets 42 and 22 respectively. Counts and generated code depend on the profile and build.</p>
+      <p>The script turns on call counters and sets a low threshold. It’s an experiment in <a href="tour.html#guards">what the compiler assumed</a>. For timing, leave the counters off so compiled calls can use direct entries.</p>
+    </section>
+    <section id="run">
+      <h2>Run your code</h2>
+      <p>Pick a program with a repeatable answer and enough iterations to warm up. Install its dependencies in the same environment. Replace the example path with your script and compare the results.</p>
+      <div class="code"><div class="codehead">From the checkout<button type="button" class="copy" aria-label="Copy From the checkout"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>./python path/to/app.py
+./python -m paal path/to/app.py</code></pre></div>
+      <p>The launcher also accepts <code>-m package.module</code> and <code>-c "code"</code>. For a service with a clear lifetime, you can install the JIT after loading your application and shut it down when the process stops.</p>
+      <div class="code"><div class="codehead">Inside a service<button type="button" class="copy" aria-label="Copy Inside a service"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>import paal
+
+paal.install()
+try:
+    serve_forever()
+finally:
+    paal.shutdown()</code></pre></div>
+      <p>Run the same requests in both processes. Compare output and exceptions before timing them. Measure the opening seconds and sustained throughput separately. If the process ends quickly, it may pay for compilation without using much native code.</p>
+    </section>
+    <section id="prepack">
+      <h2>Try the compiler prepack</h2>
+      <p>A plain development checkout starts with self-acceleration off and no Vault. The upcoming wheel configuration takes another path. It can reuse native code for parts of paal itself. To exercise that path locally, build the compiler bundle once and select it explicitly.</p>
+      <div class="code"><div class="codehead">Build and use a local bundle<button type="button" class="copy" aria-label="Copy Build and use a local bundle"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>./python -m paal.hir.vault bundle --workers 6 --cpu-caps baseline
+./python -m paal --self-accel prepack path/to/app.py</code></pre></div>
+      <p>Allow several minutes for the first command. It writes under <code>paal/hir/vault/bundled/</code>. The second command enables a read-only prepack and lazy compiler workers. Rebuild after changing the compiler. A writable application cache is a separate choice, demonstrated in the <a href="benchmarks.html#repeat">restart experiment</a>.</p>
+      <div class="note" role="note"><strong>Before trying a threaded service</strong>
+        <p>Budget for background compilation, child processes and extra memory. Frame inspection, finalizer timing and deep recursion can differ from the interpreter. Review the <a href="https://github.com/wrmsr/paal/blob/master/CAVEATS.md">caveats</a>, especially if you fork workers or use a debugger.</p>
+      </div>
+    </section>
+    <section id="contribute">
+      <h2>Help break a JIT</h2>
+      <p>A small example with the wrong answer is particularly valuable. Include the input that warmed the function and the first input that changed its behavior. List the expected result, the actual result, your launch command and these build details. Strip private data from traces and examples.</p>
+      <div class="code"><div class="codehead">Capture the build<button type="button" class="copy" aria-label="Copy Capture the build"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>git rev-parse HEAD
+./python -VV
+./python -c "import sysconfig; print(sysconfig.get_config_var('CONFIG_ARGS'))"
+uname -sm</code></pre></div>
+      <p>For a performance report, add the baseline time, cache state, warmup interval and available CPUs. Paired trials that show little effect are useful too.</p>
+      <p>For a first compiler change, pick one small case in the <a href="https://github.com/wrmsr/paal/tree/master/paal/hir/tests/garden">optimization garden</a>. Vary an input, force a guard failure and check that CPython and paal still agree. The <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/testing.py">HIR test helpers</a> can exercise individual exits and side paths.</p>
+      <div class="code"><div class="codehead">Run a focused test<button type="button" class="copy" aria-label="Copy Run a focused test"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>.venv/bin/python -m pip install -r requirements-dev.txt
+./python -m pytest paal/hir/tests/garden/test_escape_garden.py --hir-refs 8</code></pre></div>
+      <div class="buttons"><a class="btn" href="https://github.com/wrmsr/paal/issues"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.2 11.39.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.39 1.24-3.23-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.92 1.23 3.23 0 4.61-2.81 5.62-5.48 5.92.43.37.82 1.11.82 2.24v3.29c0 .32.22.7.83.58C20.57 21.79 24 17.29 24 12 24 5.37 18.63 0 12 0Z"/></svg>GitHub issues</a><a class="btn secondary" href="https://github.com/wrmsr/paal/blob/master/DEVELOPING.md">Developer guide</a></div>
+    </section>
+  </article>
+</div>
+</main>
+<footer>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="paal home"><img src="assets/paal.svg" width="38" height="34" alt="">paal</a>
+    <p>Python Adaptive Assembly Layer</p>
+    <nav aria-label="Project"><a href="https://github.com/wrmsr/paal">GitHub</a><a href="https://github.com/wrmsr/paal/issues">Issues</a><a href="https://github.com/wrmsr/paal/tree/master/docs">Dev logs</a><a href="LICENSE.txt">License</a></nav>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inside the compiler · paal</title>
+  <meta name="description" content="Trace Python bytecode through profiling, inlining, escape analysis, llpy, QBE and native code. See exactly how paal returns control to CPython.">
+  <meta property="og:title" content="Inside the compiler · paal">
+  <meta property="og:description" content="Trace Python bytecode through profiling, inlining, escape analysis, llpy, QBE and native code. See exactly how paal returns control to CPython.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/python.webp">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="assets/paal.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/site.css">
+  <script defer src="assets/site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap nav">
+    <a class="brand" href="index.html" aria-label="paal home"><img src="assets/paal.svg" width="38" height="34" alt="">paal</a>
+    <button class="hamburger" aria-label="Menu" aria-expanded="false" aria-controls="menu"><span></span><span></span><span></span></button>
+    <nav id="menu" aria-label="Main"><a href="index.html">Overview</a><a href="tour.html" aria-current="page">Compiler tour</a><a href="benchmarks.html">Benchmarks</a><a href="start.html">Get started</a></nav>
+    <a class="github" href="https://github.com/wrmsr/paal"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.2 11.39.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.39 1.24-3.23-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.92 1.23 3.23 0 4.61-2.81 5.62-5.48 5.92.43.37.82 1.11.82 2.24v3.29c0 .32.22.7.83.58C20.57 21.79 24 17.29 24 12 24 5.37 18.63 0 12 0Z"/></svg>GitHub</a>
+  </div>
+</header>
+<main id="main">
+<div class="wrap intro">
+  <div class="kicker"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-3-2-6-2-10-2v15c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2v15"/></svg> Compiler tour</div>
+  <h1>Inside a <em>hot function.</em></h1>
+  <p>One line of Python calls a method, reads two attributes, multiplies two integers and updates a running total. How much of that machinery can a CPython JIT remove? And what must it remember to put it back?</p>
+  <nav class="flow" aria-label="Follow the compiler">
+    <a href="#cart">Python</a>
+    <a href="#profile">Bytecode</a>
+    <a href="#hir">HIR</a>
+    <a href="#lowering">MIR + llpy</a>
+    <a href="#native">QBE + assembly</a>
+    <a href="#guards">Back to CPython</a>
+  </nav>
+</div>
+<div class="wrap reader">
+  <nav class="toc" aria-label="Chapters">
+    <strong>Compiler tour</strong>
+    <a href="#cart">The workload</a>
+    <a href="#profile">Finding hot code</a>
+    <a href="#hir">A typed graph</a>
+    <a href="#optimize">What disappears</a>
+    <a href="#lowering">MIR and llpy</a>
+    <a href="#native">Machine code</a>
+    <a href="#guards">Leaving native code</a>
+    <a href="#threads">Free threading</a>
+    <a href="#vault">Compiling the compiler</a>
+    <a href="#history">How we got here</a>
+    <a href="#next">What’s in progress</a>
+  </nav>
+  <article>
+    <section id="cart">
+      <h2>The cost of a small method</h2>
+      <p>An early <a href="https://github.com/wrmsr/paal/blob/master/docs/54-the-call-is-the-cost.md">request profile</a> counted 953 Python calls for a single HTTP request. Even after 673 of those calls reached native code, the request was still slower than the interpreter. A fast method body does little good if passing arguments, setting up a frame and dispatching the call cost more than the work inside.</p>
+      <p>That’s the problem paal is built for. A service might run for days, processing slightly different data through the same layers of Python objects. A just-in-time compiler can observe which methods actually run, spend time optimizing that path and use it again on later requests.</p>
+      <div class="code"><div class="codehead">cart.py · excerpt<button type="button" class="copy" aria-label="Copy cart.py · excerpt"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>@dataclass
+class Item:
+    qty: int
+    price: int | float
+
+    def total(self):
+        return self.qty * self.price
+
+
+def subtotal(cart):
+    amount = 0
+    for item in cart:
+        amount += item.total()
+    return amount</code></pre></div>
+      <p>Use <code>[Item(2, 12), Item(1, 5)]</code>. The two totals are 24 and 5. We’ll track the second iteration, where <code>amount</code> already holds 24. The type annotation allows a float, but every price the compiler has seen so far is an integer.</p>
+      <div class="buttons"><a class="btn" href="data/inspector.html"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg>Open the inspector</a><a class="btn secondary" href="start.html#inspect"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 5 7 7-7 7m9-1h7"/></svg>Run the example</a></div>
+      <p class="small">Recorded on Linux x86-64 with free-threaded CPython 3.15.3t during development of 0.0.2. The inspector rebuilds the graph and assembly from the recorded integer profile. Entry counts, results and exit offsets come from execution.</p>
+    </section>
+    <section id="profile">
+      <h2>Which function deserves a compiler?</h2>
+      <p>CPython starts by running its own bytecode. With paal installed, the default <a href="https://peps.python.org/pep-0523/">frame evaluation hook</a> sees frames as execution enters them. The C11 runtime associates state with each code object using CPython’s extra storage. It counts calls and can route a later entry to attached native code.</p>
+      <p>At the call threshold, normally ten, the runtime queues work. The application can keep running Python while a worker builds code. The first native version, <code>hir_first</code>, uses observations available from CPython’s adaptive interpreter and records more evidence. Which class did a lookup see? Which function did a call reach? Which paths ran?</p>
+      <p>The optimizing tier, <code>hir</code>, uses that evidence to specialize. The decision is per site. Two attribute reads on the same line can have different histories. A site that keeps seeing one receiver class offers a particularly cheap way to check an assumption.</p>
+      <div class="scroll" role="region" aria-label="Warmup observations" tabindex="0">
+        <table>
+          <caption>Subtotal in the recorded run · threshold 2 · waited for idle after every 100 calls</caption>
+          <thead><tr><th>Calls made</th><th>Tier attached after batch</th><th>Native entries</th><th>Exits</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">100</th><td>hir_first</td><td>0</td><td>0</td></tr>
+            <tr><th scope="row">200</th><td>hir</td><td>100</td><td>0</td></tr>
+            <tr><th scope="row">1,200</th><td>hir</td><td>1,100</td><td>0</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Compiling a function and entering its compiled version are separate events. The first row captures the gap. The last row counts both native tiers. We used <code>call_stats=True</code> for this experiment, which disables direct compiled-to-compiled entries so calls can be counted.</p>
+      <details><summary>What if the hook itself costs too much?</summary>
+        <p>Installing an evaluator changes how CPython enters ordinary Python frames. Calls that stay interpreted can lose its fast inline frame push. An optional <a href="https://github.com/wrmsr/paal/blob/master/paal/hookless.py">hookless mode</a> counts activity through <code>sys.monitoring</code> and uses the function’s vectorcall entry to reach compiled code. That is a choice of entry mechanism. Both modes can feed HIR.</p>
+        <p>With direct entries enabled, a compiled caller can pass its argument window straight to an eligible compiled callee. Some callees also qualify for a frameless path, delaying creation of an interpreter frame until something needs one.</p>
+      </details>
+      <p class="source">Source · <a href="https://github.com/wrmsr/paal/blob/master/paal/_rt/eval.c">eval.c</a> · <a href="https://github.com/wrmsr/paal/blob/master/paal/runtime/workers.py">worker pool</a> · <a href="https://github.com/wrmsr/paal/tree/master/paal/hir/profiling">profiles</a></p>
+    </section>
+    <section id="hir">
+      <h2>Turn the stack into a graph</h2>
+      <p>Read the bytecode around the call. CPython uses an operand stack. The offset at the left is also a place execution might have to resume.</p>
+      <div class="code"><div class="codehead">CPython bytecode · selected instructions<button type="button" class="copy" aria-label="Copy CPython bytecode · selected instructions"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>14  FOR_ITER                           25
+18  STORE_FAST                          2 (item)
+20  LOAD_FAST_BORROW_LOAD_FAST_BORROW  18 (amount, item)
+22  LOAD_ATTR                           1 (total + NULL|self)
+42  CALL                                0
+50  BINARY_OP                          13 (+=)
+62  STORE_FAST                          1 (amount)
+64  JUMP_BACKWARD                      27</code></pre></div>
+      <p>The lifter splits bytecode into basic blocks and follows the stack through control flow. It produces HIR, the high-level intermediate representation. Each computed value has a single definition. An instruction names the values it consumes, even if they came from another block. This is static single assignment, or SSA.</p>
+      <p>A representation says how a value travels through the machine. A <code>ref</code> carries a Python stack reference. An <code>int</code> can carry the number itself. There are also representations for floating-point values and booleans. A generic operation is available when the compiler needs the full Python behavior.</p>
+      <div class="code"><div class="codehead">Optimizing HIR · selected rows, exit states elided<button type="button" class="copy" aria-label="Copy Optimizing HIR · selected rows, exit states elided"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>v11:int = ConstInt 0
+…
+v10:int = phi v11 v27
+…
+GuardType Item@136063 v12
+GuardUnshadowed Item keys@347 v12
+v20:ref = LoadField +40 v12
+v21:ref = LoadField +48 v12
+v22:int = UnboxInt v20
+v23:int = UnboxInt v21
+v24:int = IntBinary mul v22 v23
+…
+v27:int = IntBinary add v10 v24</code></pre></div>
+      <p>Read the <code>phi</code> as a choice at the loop header. The first iteration takes zero from <code>v11</code>. A trip around the loop brings back <code>v27</code>, the new subtotal. That makes the second iteration’s <code>v10</code> equal to 24.</p>
+      <p>Where did <code>CALL</code> go? paal put the body of <code>Item.total</code> in the caller’s graph. A function check before the loop guards the implementation. In the loop, checks establish the expected class and that an instance attribute hasn’t shadowed the method. Now the compiler can load the two fields at the observed offsets, unbox them, multiply and add. Those offsets and version tags belong to this run.</p>
+      <p class="source">Source · <a href="https://github.com/wrmsr/paal/tree/master/paal/hir/lifting">lifting</a> · <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/ir/graphs.py">graphs</a> · <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/ir/ops.py">instructions</a> · <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/ir/verifying.py">verification</a></p>
+    </section>
+    <section id="optimize">
+      <h2>What can disappear?</h2>
+      <p>Inlining matters because it lets later passes see across a call. The multiplication produces a machine integer, and the caller consumes a machine integer. There’s no need to build a Python integer just to return it across a boundary that no longer exists.</p>
+      <p>The same principle applies to iteration. In this graph <code>VirtualSeqIter</code> records enough to walk a list. The running total stays unboxed around the loop. On the normal exit, <code>MaterializeLocal</code> makes the Python result available. The list and its items still exist.</p>
+      <h3>Objects that escape only sometimes</h3>
+      <p>Consider a helper that makes a point. Most callers immediately read its two coordinates. A rare branch stores the point in an audit list. If the compiler can account for all uses, it can track the fields separately and build the object on the path that exposes it.</p>
+      <p>This is <a href="https://github.com/wrmsr/paal/tree/master/paal/hir/passes/escape">partial escape analysis</a>. It follows values across branches, merges and loops. A plan has to account for object identity, aliases and the possibility that a guard fails while the object is still virtual. The <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/tests/garden/test_escape_garden.py">escape tests</a> exercise both successful eliminations and cases where the original allocation must stay.</p>
+      <details><summary>Inside the current pass pipeline</summary>
+        <p>The profiling tier has four passes. The optimizing pipeline currently runs sixteen pass invocations. It folds constants, simplifies control flow, trims redundant reference operations and guards, forwards loads, then attempts escape analysis. Repeating several early passes cleans up opportunities exposed by object removal.</p>
+        <p>Later passes fuse eligible wide-integer chains, move invariant work out of loops and infer integer ranges. For example, a product can outgrow a machine representation before a later operation brings it back into range. Selected sequences use two-word intermediates in a cold helper. Python integers still have arbitrary precision. A failed range assumption needs a safe way out.</p>
+        <p class="source"><a href="https://github.com/wrmsr/paal/blob/master/paal/hir/passes/pipelines.py">Pass order</a> · <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/passes/wideints.py">Wide integer fusion</a></p>
+      </details>
+      <h3>When inlining costs more than it saves</h3>
+      <p>A larger caller can spill more registers or lose its frameless entry. The current <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/lifting/inlining/planner.py">planner</a> reserves space for promising calls before lifting. Loop nesting, conditional depth, opportunities to eliminate an object and estimated size influence the ranking. A cold call near the top of a function can no longer spend the whole budget before the loop.</p>
+      <p>Once the actual graph exists, the compiler can retry once without lower-value inlines to regain frameless eligibility. There are also two decisions about whether to compile at all. A cheap bytecode check rejects some one-off setup code. A <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/runtime/profitability.py">post-pass estimate</a> can decline machine code generation when too much generic work remains. A small helper’s profile can still be useful inside its caller.</p>
+    </section>
+<section id="lowering">
+      <h2>How to compile a Python integer</h2>
+      <p>HIR can say <code>UnboxInt</code> in one word. The processor needs instructions to check an object’s type, inspect its representation, read digits and handle a value outside the supported range. This is where the compiler needs to know the exact CPython build.</p>
+      <p>Lowering translates HIR into MIR, a lower-level representation with explicit loads, stores, branches, calls and machine-width operations. The <a href="https://github.com/wrmsr/paal/tree/master/paal/cpy">CPython-specific layer</a> supplies operations such as moving frame slots and manipulating stack references. During legalization, those operations expand into instructions the backend can handle.</p>
+      <p>There’s a middle ground between writing this logic by hand for every machine and calling an opaque C helper on every iteration. <strong>llpy</strong> lets paal’s authors write low-level helpers in a typed subset of Python. Its compiler reads their syntax trees and emits MIR. A helper can expand at a call site, where facts about an operand are available, or live in a shared native stub to save space.</p>
+      <p>For an example, open <a href="https://github.com/wrmsr/paal/blob/master/paal/llpy/lib/ints.py">the integer helpers</a>. You’ll find explicit widths, offsets and pointer operations alongside Python control flow. The annotations there are part of the compiler’s implementation. Your <code>subtotal</code> function needs none of them.</p>
+      <p class="source">Source · <a href="https://github.com/wrmsr/paal/tree/master/paal/hir/lowering">HIR lowering</a> · <a href="https://github.com/wrmsr/paal/blob/master/paal/llpy/compiler.py">llpy compiler</a> · <a href="https://github.com/wrmsr/paal/tree/master/paal/mir">MIR</a></p>
+    </section>
+    <section id="native">
+      <h2>From values to registers</h2>
+      <p>paal’s backend is a Python port of QBE. It selects instructions and allocates registers. The assembler encodes the result for x86-64 or ARM64. This path runs inside the project, without shelling out to a system compiler for each hot function.</p>
+      <p>Find <code>IntBinary mul</code> in the inspector. In the QBE rendering the fast multiply is <code>%t172 =l mul %t139, %t165</code>. The result joins a checked path for larger operands. In the x86-64 rendering you can see the branch, the multiply and, several blocks later, the addition.</p>
+      <div class="code"><div class="codehead">x86-64 · selected instructions<button type="button" class="copy" aria-label="Copy x86-64 · selected instructions"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>cmpq  $536870912, %r10
+jae   .Lbb78
+imulq %rdx, %r9
+…
+addq  %r9, %r15</code></pre></div>
+      <p>The number in the comparison is part of a range check. Bigger inputs can take a checked multiply helper. The fast path alone would be a poor implementation of Python’s integers. The emitted code also contains the guards, reference handling and exits left out of this excerpt.</p>
+      <p>The runtime manages executable memory and attaches a finished entry to the code object. Subsequent calls can reach it. The <a href="data/inspector.html">inspector</a> also shows a frameless variant where eligible. Its assembly is a diagnostic rendering, so register choices can differ from those in a live process.</p>
+      <p class="source">Source · <a href="https://github.com/wrmsr/paal/tree/master/paal/qbe">QBE</a> · <a href="https://github.com/wrmsr/paal/tree/master/paal/asm">assembler</a> · <a href="https://github.com/wrmsr/paal/blob/master/paal/viz/capture.py">inspector capture</a></p>
+    </section>
+    <section id="guards">
+      <h2>What happens when a price is 5.5?</h2>
+      <p>The method dispatch is still right. The two fields still live where the code expects. It’s the second integer conversion that no longer makes sense. Look at the complete state on that instruction in the captured graph.</p>
+      <div class="code"><div class="codehead">HIR · one instruction, wrapped<button type="button" class="copy" aria-label="Copy HIR · one instruction, wrapped"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>Copy</span></button></div>
+<pre tabindex="0"><code>v23:int = UnboxInt v21
+    @42[v32 v6 &amp;v10/1 &amp;v17 &amp;v12]
+    pending 1=v10 drops v20 v21</code></pre></div>
+      <p><code>@42</code> identifies the caller’s <code>CALL</code>. The bracketed operands describe the stack to restore, including the iteration state, the subtotal, the target function and its receiver. <code>pending 1=v10</code> says that local slot 1, <code>amount</code>, has a newer value in the graph. It must appear as the Python integer 24. The temporary field references listed in <code>drops</code> need to be released.</p>
+      <figure class="snapshot">
+        <figcaption>Second iteration · before the call resumes</figcaption>
+        <dl>
+          <dt>Local 1</dt><dd><code>amount</code><strong>24</strong></dd>
+          <dt>Local 2</dt><dd><code>item</code><strong>Item(1, 5.5)</strong></dd>
+          <dt>Resume</dt><dd><code>42 CALL</code><strong>5.5</strong></dd>
+          <dt>Continue</dt><dd><code>50 BINARY_OP +=</code><strong>29.5</strong></dd>
+        </dl>
+      </figure>
+      <p>This transition out of specialized code is <strong>deoptimization</strong>. In our run the exit counter for <code>subtotal</code> recorded exactly one exit at 42. The first iteration never runs again. In a fresh run, setting <code>cart[-1].total = lambda: 99</code> instead changes the method itself. This time the exit was at 22, the attribute lookup, and the result was 123.</p>
+      <h3>What if the inlined method already wrote something?</h3>
+      <p>Before an observable effect, an inlined call can sometimes start over. After a store, doing that could repeat a charge or append an item twice. A <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/ir/states.py">CalleeFrame</a> describes the missing frame’s locals, operand stack, instruction and enclosing inlined calls. The runtime can create the frame at the correct instruction, finish it in the interpreter and continue the caller with the result.</p>
+      <p>Every exit needs a recipe, but the hot instruction stream needn’t carry a copy of all the repair code. QBE’s <code>coldmap</code> machinery records where values ended up after register allocation. Shared trampolines pass those locations to a small C interpreter for the recovery instructions. It restores references, materializes values and resumes execution.</p>
+      <details><summary>How does the JIT handle a repeatedly wrong guess?</summary>
+        <p>Per-site exit counts let paal distinguish a rare surprise from a specialization that keeps failing. A later compile can generalize the troublesome site. Separately, type, function and dictionary watchers can invalidate code that depended on a particular binding. A local guard tests an input at execution time. A watched dependency lets the runtime react when the world changes between calls.</p>
+        <p class="source"><a href="https://github.com/wrmsr/paal/blob/master/paal/hir/runtime/storms.py">Repeated exits</a> · <a href="https://github.com/wrmsr/paal/blob/master/paal/_rt/watches.c">Watchers</a></p>
+      </details>
+      <p class="source">Source · <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/lowering/deoptformat.py">exit format</a> · <a href="https://github.com/wrmsr/paal/blob/master/paal/_rt/hir_deopt_vm.c">recovery VM</a> · <a href="https://github.com/wrmsr/paal/blob/master/docs/114-cold-code-reduction-and-deopt-mini-vm.md">design log</a></p>
+    </section>
+    <section id="threads">
+      <h2>Another thread can change the answer</h2>
+      <p>paal targets free-threaded CPython exclusively. A compiler worker can make progress while application threads keep serving requests. The price is that a compiler pass must consider another thread changing an object even in the middle of a loop that makes no calls.</p>
+      <p>Suppose the compiler wants to load <code>settings.scale</code> once before a loop. A type check proves something about the layout, but another thread could still write a new value. Under the default strict memory model, selected scalar-field optimizations can use <code>ObjectLock</code>, a nonblocking attempt to acquire the owner’s mutex. If that fails, the code leaves. It also has to unlock on exceptional and deoptimization paths.</p>
+      <p>There’s a subtle extra check for inline instance fields. Once a real instance dictionary exists, a writer may use the dictionary’s lock. Holding only the owner lock would prove too little. The optimization can check for that dictionary under the lock and decline the fast path.</p>
+      <p>Reference ownership matters just as much. A borrowed stack value needs a live owner. A deferred duplicate may need to become a real owned reference on an exit. These obligations are part of the graph and its verification, even where the common path no longer touches a reference count.</p>
+      <div class="note" role="note"><strong>Where you can observe the difference</strong>
+        <p>Inlining can hide frames, unboxed values can change what a profiler sees, and a temporary can be released later than in CPython. Deep recursion consumes machine stack. Worker threads and subprocesses also change process behavior. Read the <a href="https://github.com/wrmsr/paal/blob/master/CAVEATS.md">full caveats</a> before experimenting with a service.</p>
+      </div>
+      <p class="source">Source · <a href="https://github.com/wrmsr/paal/tree/master/paal/hir/passes/hoisting">loop hoisting</a> · <a href="https://github.com/wrmsr/paal/blob/master/docs/147-divmod-genexpr-str-iter-and-locked-scalarfields.md">locked scalar fields</a></p>
+    </section>
+    <section id="vault">
+      <h2>The JIT has a workload of its own</h2>
+      <p>Building a graph, running the passes, allocating registers and assembling code all take Python calls. That makes paal one of its own most important applications. A compiler that needs a long warmup can leave the program waiting for the very code intended to speed it up.</p>
+      <p>One approach is to compile the compiler’s own hot functions in advance. <strong>Vault</strong> stores relocatable native artifacts. A wheel can carry a frozen selection for the compiler. A separate writable cache can keep eligible application code between processes.</p>
+      <h3>Why a native address won’t survive a restart</h3>
+      <p>An artifact can refer to a class, a Python function, a global or a runtime helper. The next process can put them at different addresses, or import a different definition entirely. Vault needs a symbolic way to find each target again and a way to check the assumptions behind the old code.</p>
+      <p>The lookup considers compatibility, including the compiler epoch, target architecture, CPU capabilities and entry mode. The loader resolves references, checks facts such as field layouts and expected global values, and patches relocations before attaching the code. An incompatible entry should turn into a miss. This validation assumes a trusted cache containing executable code.</p>
+      <p>In one local baseline build from this checkout, the bundler selected 449 candidates. It packed 442 native artifacts and 269 low-level stubs. Three candidates contained objects it couldn’t name symbolically. Four depended on constant globals it couldn’t validate. The compressed pack was 5.86 MiB.</p>
+      <h3>What 0.0.2 is preparing</h3>
+      <ul>
+        <li><strong>Source checkout.</strong> Ordinary <code>paal.install()</code> keeps self-acceleration off. The compiler runs in process without Vault.</li>
+        <li><strong>Stamped wheel.</strong> The planned default is <code>prepack</code>. Bootstrap with bundled code, defer the rest of the compiler until a miss and use lazy backend worker processes. The bundled cache is read-only.</li>
+        <li><strong>Further experiments.</strong> Dynamic self-compilation and a writable cache for application functions are independent choices. Cache hits still require loading and validation.</li>
+      </ul>
+      <p>We built a wheel from <code>master</code> and installed it in a clean environment. The default session selected <code>prepack</code> and deferred compiler loading. The cart reached the optimizing tier, returned 29.5 on the float input and wrote zero application entries. The <a href="benchmarks.html#startup">restart measurements</a> explicitly enable application writes in the cold run.</p>
+      <p class="source">Source · <a href="https://github.com/wrmsr/paal/blob/master/paal/api.py">install policy</a> · <a href="https://github.com/wrmsr/paal/blob/master/paal/hir/vault/validation.py">validation records</a> · <a href="https://github.com/wrmsr/paal/tree/master/paal/hir/vault/bundle">bundler</a> · <a href="https://github.com/wrmsr/paal/blob/master/docs/136-self-accel-prepack-settling-and-vault-preload.md">prepack design</a></p>
+    </section>
+    <section id="history">
+      <h2>From returning 42 to running itself</h2>
+      <p>The <a href="https://github.com/wrmsr/paal/blob/master/docs/00-free-threaded-jit-design.md">original design</a> put the compiler in Python and the frame hook, executable memory and interpreter access in a native extension. The way paal decides what code to emit has changed considerably since then.</p>
+      <dl class="history">
+        <dt>May 2026 · A page of executable memory</dt>
+        <dd>The <a href="https://github.com/wrmsr/paal/blob/master/docs/02-dev-log.md">first Linux ARM64 tests</a> wrote two instructions to a page, made it executable and called it. The result was 42. Counters and a queue connected CPython frames to a background compiler. Addition was an early target.</dd>
+        <dt>Autumn · Application code changes the design</dt>
+        <dd>Early success on tight loops gave way to a <a href="https://github.com/wrmsr/paal/blob/master/docs/37-assessment-glue-code.md">harder measurement</a>. Small Python calls, reference operations and allocations dominated ordinary programs. Optimizing one bytecode operation at a time left too much work between operations.</dd>
+        <dt>November · One graph across calls</dt>
+        <dd>The <a href="https://github.com/wrmsr/paal/blob/master/docs/73-hir-assessment-and-design.md">HIR design</a> gave values and frame states a common representation. The <a href="https://github.com/wrmsr/paal/blob/master/docs/74-hir-ground-broken.md">first implementation</a> landed November 18. A week later the <a href="https://github.com/wrmsr/paal/blob/master/docs/91-baseline-removal-rt-cleanup-qbe-detextification-and-selfcompile.md">old baseline was removed</a>. The independent template engine, <code>rote</code>, remains a useful comparison.</dd>
+        <dt>Since then · Paying for the compiler</dt>
+        <dd><a href="https://github.com/wrmsr/paal/blob/master/docs/96-paal-ll-helper-migration-and-inline-lowering.md">Typed helpers</a>, <a href="https://github.com/wrmsr/paal/blob/master/docs/110-partial-escape-analysis-and-optimization-garden.md">partial escape analysis</a>, smaller exits and <a href="https://github.com/wrmsr/paal/blob/master/docs/135-portable-wheel-vault-cpu-caps-and-hotset-bundling.md">portable Vault packs</a> have all changed the cost of getting a useful native version into a running process.</dd>
+      </dl>
+    </section>
+    <section id="next">
+      <h2>Where the experiments fit</h2>
+      <p>At the 0.0.2 development snapshot, the immediate questions are correctness under concurrency, the time to useful native code and which functions are worth compiling. The <a href="https://github.com/wrmsr/paal/blob/master/docs/149-value-ranked-inlining-profitability-gating-and-wide-int-chains.md">latest optimization log</a> covers the inlining budget, profitability checks and wide-integer work described above.</p>
+      <p>Several other directories make more sense when you follow the JIT’s needs.</p>
+      <dl>
+        <dt><a href="https://github.com/wrmsr/paal/tree/master/paal/tools/c">A C compiler</a></dt>
+        <dd>CPython already spells out much of its behavior in C. The goal is to bring more of those internals directly into the compiler’s intermediate representations, where paal can specialize them and see across helper boundaries.</dd>
+        <dt><a href="https://github.com/wrmsr/paal/blob/master/x/llpy2/NEXT.md">llpy2</a></dt>
+        <dd>This prototype explores a shared typed representation for low-level Python helpers, C layouts and ownership checks. One direction is to reuse the same definitions for ahead-of-time code and JIT inlining. The current JIT uses llpy.</dd>
+        <dt><a href="https://github.com/wrmsr/paal/tree/master/paal/utils/dataclasses">Dataclasses for compiler objects</a></dt>
+        <dd>A compile creates a lot of small records. Specialized layouts and generated operations reduce the overhead of manipulating the compiler’s own graphs and states.</dd>
+        <dt><a href="https://github.com/wrmsr/paal/tree/master/paal/gc">Concurrent collection</a></dt>
+        <dd>A separate, experimental collector investigates pauses in large, long-lived heaps. It is outside the normal installation path. The <a href="https://github.com/wrmsr/paal/blob/master/docs/148-qbe-auto-vectorization.md">vectorization work</a> is also staged. Assembler support for vector instructions is one step toward an automatic vectorizer.</dd>
+      </dl>
+      <p>One way to move the project forward is to find a simple method that looks cheap and turns out to be expensive. Follow it through the inspector, change one assumption and compare the result with CPython.</p>
+      <div class="buttons"><a class="btn" href="start.html#contribute"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="17" cy="6" r="3"/><path d="M6 3v12m11-6c0 6-3 9-8 9"/></svg>Get involved</a><a class="btn secondary" href="https://github.com/wrmsr/paal/tree/master/docs"><svg class="icon " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-3-2-6-2-10-2v15c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2v15"/></svg>Read the dev logs</a></div>
+    </section>
+  </article>
+</div>
+</main>
+<footer>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="paal home"><img src="assets/paal.svg" width="38" height="34" alt="">paal</a>
+    <p>Python Adaptive Assembly Layer</p>
+    <nav aria-label="Project"><a href="https://github.com/wrmsr/paal">GitHub</a><a href="https://github.com/wrmsr/paal/issues">Issues</a><a href="https://github.com/wrmsr/paal/tree/master/docs">Dev logs</a><a href="LICENSE.txt">License</a></nav>
+  </div>
+</footer>
+</body>
+</html>

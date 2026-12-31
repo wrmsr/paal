@@ -253,7 +253,7 @@ def run_warmup(cfg: WarmupConfig) -> None:
                     opt=_PAAL_RT._optimized,  # noqa: SLF001
                     idle=idle,
                     q=_rt.get_compile_queue_length(),
-                    busy=_PAAL_RT._busy,  # noqa: SLF001
+                    busy=_PAAL_RT._pool._busy,  # noqa: SLF001
                     streak=streak,
                     rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                 )

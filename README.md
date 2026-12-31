@@ -1,14 +1,22 @@
 # paal
 
-(**p**ython **a**daptive **a**ssembly **l**ayer) 
+**paal** (**P**ython **A**daptive **A**ssembly **L**ayer) is an experimental JIT for **free-threaded CPython**.
+It targets long-running applications where the same small Python methods get called thousands of times. You can
+keep your classes and functions as they are. No decorators or type annotations required.
 
-`paal` is a near-pure-Python JIT compiler for **unmodified CPython functions**, aimed at ordinary, well-factored,
-object-oriented "glue" / application code (runtime profiling, speculative specialization, deep inlining, escape
-analysis, and deoptimization back to the interpreter) rather than numeric/vector kernels. It is zero-dependency: the
-compiler, SSA optimizer, low-level intrinsic compiler, QBE backend, assembler, and introspection tools are all in-house
-pure Python, backed by a compact C11 runtime extension (`paal/_rt`).
+Take `amount += item.total()`. After watching that loop run, paal can inline the method, load the fields it
+needs and keep the running total in a register. If the next item changes what `total` means, paal can hand
+execution back to CPython partway through the loop. [Try it with a shopping cart](website/data/cart.py).
 
-To try it out, check out [this gist](https://gist.github.com/wrmsr/2436c88dfbf0f6de611e642912864d48)!
+The compiler, SSA optimizer, QBE backend, assembler and inspector are written in Python, backed by one C11
+extension (`paal/_rt`). This makes the compiler itself a Python workload that paal can speed up.
+
+**[Quick start](#quick-start)** · [Example gist](https://gist.github.com/wrmsr/2436c88dfbf0f6de611e642912864d48) ·
+[Development guide](DEVELOPING.md) · [Caveats](CAVEATS.md)
+
+The [static site](website/) includes an interactive compiler tour, an inspector recording and reproducible
+Django and FastAPI benchmarks. Open `website/index.html` directly or run
+`python3 -m http.server --bind 127.0.0.1 --directory website` and visit <http://127.0.0.1:8000/>.
 
 ## Target Platform & CPython Pin
 
@@ -35,7 +43,7 @@ which to then stack ever crazier performance work.
 
 Performance-wise, the last pyperformance run on my Zen2 performed 1.45x as fast as PGO+LTO ceval.
 
-However, that geomean excludes startup-time-dependent and GC-heavy workloads. Installed wheel releases now ship a
+However, that geomean excludes startup-time-dependent and GC-heavy workloads. The upcoming 0.0.2 wheel targets a
 frozen, read-only bundled Vault prepack (`self_accel='prepack'`) with lazy relocatable QBE+ASM worker subprocesses
 (`use_reloc_worker=True`, `lazy_compiler=True`) by default to speed up compiler startup and keep backend codegen out of
 the host process's GC heap. Unstamped dev checkouts still default to in-process compilation (`self_accel='off'`,
@@ -100,7 +108,20 @@ If it's not obvious, this project developed with **extensive** use of AI 🤖.
 
 ### Installation
 
-`paal` may be installed via [pypi](https://pypi.org/project/paal/).
+For 0.0.2 development, build from `master` with GCC or Clang and the headers for free-threaded CPython 3.15.3t.
+
+```bash
+git clone --depth 1 --branch master https://github.com/wrmsr/paal.git
+cd paal
+python3.15t -m venv .venv
+source .venv/bin/activate
+PAAL_BUILD_JOBS=6 python -m pip install -e .
+./python website/data/cart.py
+```
+
+Open `cart.html` in your browser. Run `./python website/data/cart.py shadow` for a different guard failure.
+To try the upcoming compiler prepack locally, run `./python -m paal.hir.vault bundle --workers 6 --cpu-caps baseline`
+once, then pass `--self-accel prepack` to the launcher. Published packages are on [PyPI](https://pypi.org/project/paal/).
 
 ### Running Python Under `paal` (`python -m paal`)
 
@@ -127,7 +148,7 @@ python -m paal --self-accel prepack --vault-dir /tmp/paal-vault path/to/script.p
 ```python
 import paal
 
-paal.install()                      # default engine ('hir'; installed releases enable read-only bundled prepack + lazy reloc workers)
+paal.install()                      # HIR by default. Stamped 0.0.2 wheels select the read-only prepack.
 # paal.install(engine='hir', hookless=True)
 # paal.install(engine='hir', self_accel='off', vault=False)
 # paal.install(engine='rote')
