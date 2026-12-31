@@ -32,6 +32,7 @@ from ..rtconsts import ERR_LEN_NEG_ADDR
 from ..rtconsts import ERR_NOT_ITER_ADDR
 from ..rtconsts import ERR_QUOTE_ADDR
 from ..rtconsts import OVERFLOW_ERROR_ADDR
+from ..rtconsts import STR_CLASS_ADDR
 from ..rtconsts import STR_SEND_ADDR
 from ..rtconsts import VALUE_ERROR_ADDR
 from ..types import NULL
@@ -93,7 +94,6 @@ from .runtime import ll_code_local_monitors_active
 from .runtime import ll_tcs_get
 from .runtime import ll_tcs_pop_code
 from .runtime import ll_tcs_push_code
-from .typechecks import STR_CLASS_ADDR
 from .typechecks import ll_load_class
 
 

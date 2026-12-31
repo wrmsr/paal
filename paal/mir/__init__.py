@@ -16,17 +16,28 @@ _dc.init_package(
 
 
 if ta.TYPE_CHECKING:
-    from .backend import InsMemoCache
-    from .backend import assemble
-    from .backend import qbe_to_asm
-    from .backend import qbe_to_code
-    from .backend import records_to_asm
-    from .backend import records_to_code
-    from .builder import FunctionBuilder
-    from .nodes import Function
-    from .nodes import Ty
-    from .render import render_function
-    from .render import render_records
+    from .backend import (
+        InsMemoCache,
+        assemble,
+        qbe_to_asm,
+        qbe_to_code,
+        records_to_asm,
+        records_to_code,
+    )
+
+    from .builder import (
+        FunctionBuilder,
+    )
+
+    from .nodes import (
+        Function,
+        Ty,
+    )
+
+    from .render import (
+        render_function,
+        render_records,
+    )
 
 
 _LAZY_EXPORTS: ta.Mapping[str, str] = frozendict({

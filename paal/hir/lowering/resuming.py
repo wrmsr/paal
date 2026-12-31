@@ -31,7 +31,7 @@ from ..ir.values import Value
 from .arraylocks import ArrayLocks
 from .assets import RuntimeAssets
 from .depstracker import DepsTracker
-from .entries import FOR_ITER_STUB
+from .entrymeta import FOR_ITER_STUB
 from .excpads import ExceptionPads
 from .frameaddr import FrameAddressing
 from .framesync import FrameSync

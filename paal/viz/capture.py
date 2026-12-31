@@ -18,14 +18,14 @@ from ..cpy.pipeline import legalize
 from ..hir.ir.graphs import Graph
 from ..hir.ir.ops import Generic
 from ..hir.ir.printing import format_graph
-from ..hir.lowering.entries import CALL_BOUND
-from ..hir.lowering.entries import CALL_FOUND
-from ..hir.lowering.entries import CALL_KNOWN
-from ..hir.lowering.entries import CALL_VEC
-from ..hir.lowering.entries import FOR_ITER_STUB
-from ..hir.lowering.entries import SEND_STUB
-from ..hir.lowering.entries import layout as entry_layout
 from ..hir.lowering.entries import stubs
+from ..hir.lowering.entrymeta import CALL_BOUND
+from ..hir.lowering.entrymeta import CALL_FOUND
+from ..hir.lowering.entrymeta import CALL_KNOWN
+from ..hir.lowering.entrymeta import CALL_VEC
+from ..hir.lowering.entrymeta import FOR_ITER_STUB
+from ..hir.lowering.entrymeta import SEND_STUB
+from ..hir.lowering.entrymeta import layout as entry_layout
 from ..hir.lowering.framelessplan import can_frameless
 from ..hir.lowering.inputs import LowerOptions
 from ..hir.lowering.inputs import LowerTarget

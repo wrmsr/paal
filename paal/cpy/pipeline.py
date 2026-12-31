@@ -7,9 +7,9 @@ import typing as ta
 from ..mir.nodes import Function
 from ..mir.peephole import sink_compares
 from .expand import expand
+from .framesink import sink_frame_stores
 from .passes import expand_frame_stores
 from .passes import run_passes
-from .passes import sink_frame_stores
 
 
 ##

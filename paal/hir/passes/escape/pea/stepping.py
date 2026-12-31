@@ -61,9 +61,9 @@ from .model import TupleDesc
 from .model import VId
 from .model import VirtualState
 from .model import make_field_slot
-from .steprules import HANDLED
-from .steprules import PeaStepCtx
-from .steprules import PeaStepResult
+from .stepcommon import HANDLED
+from .stepcommon import PeaStepCtx
+from .stepcommon import PeaStepResult
 from .steprules import default_pea_step_matcher
 from .tracker import PeaEscapeTracker
 from .vtable import VirtualObjectTable

@@ -5,6 +5,7 @@ from ....llpy.lib.structs import bytearray_read_scalar_inline as _ll_bytearray_r
 from ....llpy.lib.structs import bytearray_write_buf_inline as _ll_bytearray_write_buf_inline
 from ....llpy.lib.structs import unbox_i64_exact_inline as _ll_unbox_i64_exact_inline
 from ....llpy.lib.structs import unbox_u64_exact_inline as _ll_unbox_u64_exact_inline
+from ....llpy.types import MTYPES as LL_MTYPES
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import ScalarConst
@@ -26,7 +27,6 @@ from ..guardsink import GuardDeoptSink
 from ..mirstate import MirEmitter
 from ..rules import lowers
 from .common import LL
-from .common import LL_MTYPES
 from .common import OBJ
 from .common import emit_array_slow_guard
 from .common import exact

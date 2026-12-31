@@ -69,7 +69,7 @@ from .arraylocks import ArrayLocks
 from .assets import RuntimeAssets
 from .depstracker import DepsTracker
 from .entries import emit_code_local_monitors_check
-from .entries import layout as entry_layout
+from .entrymeta import layout as entry_layout
 from .framelessplan import FRAMELESS_DEOPT
 from .framelessplan import FRAMELESS_RESUME
 from .framelessplan import UNBOXED_INT_DEOPT

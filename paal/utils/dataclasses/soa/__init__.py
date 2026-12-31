@@ -1,11 +1,13 @@
-from .base import (  # noqa: F401
+from .base import (
     ARRAY_TYPECODES,
     Soa,
 )
-from .generator import (  # noqa: F401
+
+from .generator import (
     SoaGenerator,
 )
-from .planning import (  # noqa: F401
+
+from .planning import (
     SoaCol,
     SoaPlan,
     plan_soa,

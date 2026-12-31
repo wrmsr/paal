@@ -44,9 +44,9 @@ from ...workers.threads import is_scratch_thread
 from ...workers.threads import take_scratch_deferred
 from ..lowering.entrymeta import has_direct_entry
 from ..runtime.engine import HirEngine
-from ..runtime.engine import Plan
 from ..runtime.engine import _CleanCompileData
 from ..runtime.engine import _native_keepalive
+from ..runtime.storms import Plan
 from ..runtime.tiers import BY_KIND
 from ..runtime.tiers import TIERS
 from ..runtime.warmup import ensure_compiling_imported

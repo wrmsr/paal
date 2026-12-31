@@ -1,1 +1,3 @@
-from .plugin import SwitchesPlugin  # noqa
+from .plugin import (  # noqa
+    SwitchesPlugin,
+)

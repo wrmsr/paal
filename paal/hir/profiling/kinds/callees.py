@@ -21,14 +21,14 @@ from ...ir.ops import Const
 from ...ir.values import Value
 from ...lowering.assets import RuntimeAssets
 from ...lowering.mirstate import MirEmitter
-from ..emitting import IMPURE_TUPLE
-from ..emitting import SEVERAL
 from ..emitting import is_pure_key_const_tuple
 from ..emitting import record_now
 from ..emitting import static_type
 from ..probes import Lookup
 from ..probes import Probe
 from ..probes import kind
+from ..tags import IMPURE_TUPLE
+from ..tags import SEVERAL
 
 
 ##

@@ -12,6 +12,7 @@ from ... import get_code_state
 from ... import get_compiled_metadata
 from ...testing import wait_jit_idle
 from ..runtime import engine as engine_module
+from ..runtime.storms import STORM
 from ..testing import drive
 from ..testing import graph_of
 from ..testing import hir_session
@@ -138,7 +139,7 @@ def test_storm_detaches_entry_while_recompile_is_in_flight(monkeypatch) -> None:
             prev = runtime.get_compiled_metadata(code)
             if prev is not None and prev.get('kind') == 'hir':
                 st = get_code_state(code)
-                if st['deopts'] - prev.get('deopts_at_compile', 0) >= engine_module.STORM // 2:
+                if st['deopts'] - prev.get('deopts_at_compile', 0) >= STORM // 2:
                     storm_entered.set()
                     release_storm.wait(timeout=10.0)
         return orig_compile_one(self, runtime, worker, job)
@@ -157,7 +158,7 @@ def test_storm_detaches_entry_while_recompile_is_in_flight(monkeypatch) -> None:
             # climbing immediately after tripping STORM // 2 instead of spinning all 1,000 calls.
             assert st_mid['state'] == 'READY', st_mid
             assert st_mid['entry'] == 0, st_mid
-            assert st_mid['deopts'] - before <= engine_module.STORM, st_mid
+            assert st_mid['deopts'] - before <= STORM, st_mid
         finally:
             release_storm.set()
 
@@ -185,7 +186,7 @@ def test_noop_storm_review_restores_detached_entry(monkeypatch) -> None:
     def review_once_noop(self, code, prev, *, runtime=None):  # noqa: ANN001, ANN202
         if code is m.read.__code__ and swallow_armed.is_set() and not swallowed.is_set():
             st = get_code_state(code)
-            if st['deopts'] - prev.get('deopts_at_compile', 0) >= engine_module.STORM // 2:
+            if st['deopts'] - prev.get('deopts_at_compile', 0) >= STORM // 2:
                 swallowed.set()
                 return None
         return orig_review(self, code, prev, runtime=runtime)
@@ -197,7 +198,7 @@ def test_noop_storm_review_restores_detached_entry(monkeypatch) -> None:
         assert orig_entry != 0
         swallow_armed.set()
         # Drive exactly enough guard misses to detach at STORM // 2, then let the worker run the noop review.
-        for _ in range(engine_module.STORM // 2 + 4):
+        for _ in range(STORM // 2 + 4):
             assert m.read(combined, 1) == 1
         assert wait_jit_idle()
         assert swallowed.is_set()

@@ -135,8 +135,8 @@ class RelocPersister:
         from ..profiling.reading import RecordedProfile  # noqa: PLC0415
         from ..runtime.compiling import Inputs  # noqa: PLC0415
         from ..runtime.compiling import plan_sites  # noqa: PLC0415
-        from .reloc import UncacheableError  # noqa: PLC0415
         from .reloc import compile_relocatable  # noqa: PLC0415
+        from .reloccommon import UncacheableError  # noqa: PLC0415
 
         code = job.code
         dicts = job.dicts
@@ -442,8 +442,8 @@ class RelocPersister:
 
         def _persist_on_scratch(burst: ScopedStore) -> tuple[str, ta.Any]:
             from ..runtime.compiling import made_from  # noqa: PLC0415
-            from .reloc import UncacheableError  # noqa: PLC0415
             from .reloc import compile_relocatable  # noqa: PLC0415
+            from .reloccommon import UncacheableError  # noqa: PLC0415
 
             if self._worker_pool is None:
                 from ...mir.backend import InsMemoCache  # noqa: PLC0415

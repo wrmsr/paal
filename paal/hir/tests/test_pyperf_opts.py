@@ -34,12 +34,12 @@ from ...utils import dataclasses as dc
 from ..lowering.mirlowering import COMPACT_MAX_BLOCKS
 from ..lowering.mirlowering import COMPACT_MAX_OPS
 from ..profiling.profile import EmptyProfile
-from ..runtime.compiling import OPTIMIZING
 from ..runtime.compiling import Inputs
 from ..runtime.compiling import generate
 from ..runtime.compiling import inline_refcounts_for
 from ..runtime.compiling import made_from
 from ..runtime.compiling import plan_sites
+from ..runtime.tiers import OPTIMIZING
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of

@@ -91,7 +91,7 @@ from ..matching import RuleSet
 from ..matching import define_matcher
 from .context import LowerRuleCtx
 from .entries import emit_code_local_monitors_check
-from .entries import layout as entry_layout
+from .entrymeta import layout as entry_layout
 from .lowerrecords import WATCHED_WORD
 from .lowerrecords import ZERO_FLOAT
 from .lowerrecords import RefillSpec

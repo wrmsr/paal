@@ -12,7 +12,7 @@ from ..relocations import SymbolRefModifier
 from .instructions import Amd64Instruction
 from .operands import Amd64Memory
 from .operands import Amd64Operand
-from .operands import Amd64Register
+from .registers import Amd64Register
 
 
 ##

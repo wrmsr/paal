@@ -11,13 +11,13 @@ from ..analyzer import StackItem
 from ..analyzer import analysis_error
 from ..cwriter import CWriter
 from ..lexer import Token
-from ..parser import BlockStmt
-from ..parser import ForStmt
-from ..parser import IfStmt
-from ..parser import MacroIfStmt
-from ..parser import SimpleStmt
-from ..parser import Stmt
-from ..parser import WhileStmt
+from ..parsing import BlockStmt
+from ..parsing import ForStmt
+from ..parsing import IfStmt
+from ..parsing import MacroIfStmt
+from ..parsing import SimpleStmt
+from ..parsing import Stmt
+from ..parsing import WhileStmt
 from ..stack import StackError
 from ..stack import Storage
 

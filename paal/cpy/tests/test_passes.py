@@ -17,6 +17,7 @@ from ...mir.nodes import Ty
 from ...testing import native_backend
 from ...testing import wait_compiled
 from ..builder import FrameFunctionBuilder
+from ..framesink import sink_frame_stores
 from ..layout import object_layout
 from ..ops import SetInstrPtr
 from ..ops import SetStackTop
@@ -24,7 +25,6 @@ from ..ops import SrClose
 from ..passes import expand_frame_stores
 from ..passes import forward_frame_slots
 from ..passes import resolve_known_tags
-from ..passes import sink_frame_stores
 
 
 ##

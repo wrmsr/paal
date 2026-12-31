@@ -9,11 +9,11 @@ import typing as ta
 
 from ... import _rt
 from ...llpy.lib.typechecks import _CACHE_HASH_MUL as _PLAIN_CLASS_HASH_MUL
-from ...llpy.lib.typechecks import INST_NO_ADDR as _INST_NO_ADDR
 from ...llpy.lib.typechecks import INST_SHIFT as _INST_SHIFT
-from ...llpy.lib.typechecks import INST_YES_ADDR as _INST_YES_ADDR
-from ...llpy.lib.typechecks import PLAIN_CLASS_CACHE_ADDR as _PLAIN_CLASS_CACHE_ADDR
 from ...llpy.lib.typechecks import PLAIN_CLASS_SHIFT as _PLAIN_CLASS_SHIFT
+from ...llpy.rtconsts import INST_NO_ADDR as _INST_NO_ADDR
+from ...llpy.rtconsts import INST_YES_ADDR as _INST_YES_ADDR
+from ...llpy.rtconsts import PLAIN_CLASS_CACHE_ADDR as _PLAIN_CLASS_CACHE_ADDR
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import ScalarConst
 from ...mir.nodes import Ty

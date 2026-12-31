@@ -12,6 +12,7 @@ import typing as ta
 
 from ... import _rt
 from ...bytecode.decoding import UnsupportedError
+from ...bytecode.naming import sym_name
 from ...cpy.pipeline import legalize
 from ...llpy.astcache import AstCache
 from ...mir.backend import InsMemoCache
@@ -35,14 +36,14 @@ from ..ir.ops import IntUnary
 from ..ir.ops import LoadField
 from ..ir.ops import Release
 from ..ir.ops import UnboxInt
-from ..lowering.entries import CALL_BOUND
-from ..lowering.entries import CALL_FOUND
-from ..lowering.entries import CALL_KNOWN
-from ..lowering.entries import CALL_VEC
-from ..lowering.entries import FOR_ITER_STUB
-from ..lowering.entries import SEND_STUB
-from ..lowering.entries import has_direct_entry
 from ..lowering.entries import stubs as entry_stubs
+from ..lowering.entrymeta import CALL_BOUND
+from ..lowering.entrymeta import CALL_FOUND
+from ..lowering.entrymeta import CALL_KNOWN
+from ..lowering.entrymeta import CALL_VEC
+from ..lowering.entrymeta import FOR_ITER_STUB
+from ..lowering.entrymeta import SEND_STUB
+from ..lowering.entrymeta import has_direct_entry
 from ..lowering.framelessplan import FRAMELESS_MAX_MACHINE_BYTES
 from ..lowering.framelessplan import UNBOXED_MAX_MACHINE_BYTES
 from ..lowering.framelessplan import can_frameless
@@ -58,7 +59,6 @@ from ..profiling.probes import the
 from ..runtime.compiling import Inputs
 from ..runtime.compiling import build_graph
 from ..runtime.compiling import inline_refcounts_for
-from ..runtime.compiling import sym_name
 from .analyzeseed import analyze_graph as _analyze_graph
 from .artifact import CachedArtifact
 from .artifact import FramelessPart

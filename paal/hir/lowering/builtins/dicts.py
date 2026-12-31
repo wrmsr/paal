@@ -5,6 +5,7 @@ from ....llpy.lib.dicts import dict_lookup_tuple2_inline as _ll_dict_lookup_tupl
 from ....llpy.lib.dicts import dict_probe0_gen_inline as _ll_dict_probe0_gen_inline
 from ....llpy.lib.dicts import dict_probe0_i64_inline as _ll_dict_probe0_i64_inline
 from ....llpy.lib.dicts import dict_probe0_str_inline as _ll_dict_probe0_str_inline
+from ....llpy.types import MTYPES as LL_MTYPES
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import Ty
@@ -25,7 +26,6 @@ from ..callouts import CallOutCoordinator
 from ..guardsink import GuardDeoptSink
 from ..mirstate import MirEmitter
 from ..rules import lowers
-from .common import LL_MTYPES
 from .common import call_keyed_helper
 from .common import const_key_hash
 from .common import exact

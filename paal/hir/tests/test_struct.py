@@ -13,10 +13,10 @@ import pytest
 
 from ... import _rt
 from ... import get_compiled_metadata
+from ...asm.amd64.addressing import decode_rm_fast
+from ...asm.amd64.addressing import memory_rm_bytes
 from ...asm.amd64.decoding import decode_amd64_instruction
-from ...asm.amd64.decoding import decode_rm_fast
 from ...asm.amd64.encoding import encode_amd64
-from ...asm.amd64.encoding import memory_rm_bytes
 from ...asm.amd64.operands import Amd64Memory
 from ...asm.amd64.registers import Amd64Registers
 from ...asm.amd64.relocationkinds import Amd64RelocationKind

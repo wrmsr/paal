@@ -23,8 +23,8 @@ from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Phi
 from ..ir.values import Value
+from ..lifting.errors import HirUnsupportedError
 from ..profiling.profile import EmptyProfile
-from ..runtime.compiling import HirUnsupportedError
 from ..runtime.compiling import Inputs
 from ..runtime.compiling import build_graph
 from ..runtime.compiling import compile_code

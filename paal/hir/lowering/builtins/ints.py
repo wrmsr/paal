@@ -3,6 +3,7 @@ import typing as ta
 
 from ....llpy.lib.ints import i64_bit_count as _ll_i64_bit_count
 from ....llpy.lib.ints import i64_bit_length as _ll_i64_bit_length
+from ....llpy.types import MTYPES as LL_MTYPES
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import ScalarConst
@@ -38,7 +39,6 @@ from ..mirstate import MirEmitter
 from ..rules import lowers
 from .common import COMPACT_INT_LIMIT
 from .common import LL
-from .common import LL_MTYPES
 from .common import LONG
 from .common import OBJ
 from .common import steal_ref

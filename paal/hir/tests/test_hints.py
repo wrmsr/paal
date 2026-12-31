@@ -24,7 +24,7 @@ from ..profiling.reading import RecordedProfile
 from ..runtime import engine as engine_module
 from ..runtime.compiling import Inputs
 from ..runtime.compiling import build_graph
-from ..runtime.engine import Plan
+from ..runtime.storms import Plan
 from ..runtime.tiers import FIRST
 from ..testing import hir_session
 

@@ -12,11 +12,11 @@ from ..arm64.operands import Arm64MemOffset
 from ..arm64.operands import Arm64MemPostIndex
 from ..arm64.operands import Arm64MemPreIndex
 from ..arm64.operands import Arm64MemReg
-from ..arm64.operands import Arm64Register
 from ..arm64.operands import Arm64RegShift
 from ..arm64.operands import Arm64ShiftedImmediate
 from ..arm64.operands import Arm64ShiftKind
 from ..arm64.operands import Arm64SysReg
+from ..arm64.registers import Arm64Register
 from ..arm64.registers import Arm64Registers
 from ..errors import AsmParseError
 from ..errors import UnsupportedFeatureError

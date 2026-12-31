@@ -12,7 +12,7 @@ from ..amd64.assembler import _BranchRelax  # noqa: PLC2701
 from ..amd64.encoding import encode_amd64
 from ..amd64.operands import RIP
 from ..amd64.operands import Amd64Memory
-from ..amd64.operands import Amd64Register
+from ..amd64.registers import Amd64Register
 from ..amd64.registers import Amd64RegisterClass
 from ..arches import Arch
 from ..arm64.assembler import make_arm64_branch_patch

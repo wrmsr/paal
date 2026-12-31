@@ -38,8 +38,8 @@ from .forms import RmRole
 from .instructions import Amd64Instruction
 from .operands import Amd64Memory
 from .operands import Amd64Operand
-from .operands import Amd64Register
 from .operands import Amd64Segment
+from .registers import Amd64Register
 from .registers import Amd64RegisterClass
 from .relocationkinds import Amd64RelocationKind
 from .specs import AMD64_SPECS_BY_MNEMONIC

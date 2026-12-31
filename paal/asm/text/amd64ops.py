@@ -8,8 +8,8 @@ import typing as ta
 from ...utils import dataclasses as dc
 from ..amd64.operands import RIP
 from ..amd64.operands import Amd64Memory
-from ..amd64.operands import Amd64Register
 from ..amd64.operands import Amd64Segment
+from ..amd64.registers import Amd64Register
 from ..amd64.registers import Amd64Registers
 from ..errors import AsmParseError
 from ..errors import UnsupportedFeatureError

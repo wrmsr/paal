@@ -9,11 +9,11 @@ frame it is given has the function's cells in it.
 """
 import pytest
 
+from ...testing import wait_jit_idle
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
 from ..testing import hir_session
-from ..testing import wait_jit_idle
 
 
 ##

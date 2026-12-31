@@ -6,9 +6,9 @@ from ..abstract import Abstract
 from ..check import check
 from .base import AnyLogger
 from .base import AsyncLogger
-from .base import CaptureLoggingContext
 from .base import Logger
 from .base import LoggingMsgFn
+from .contexts import CaptureLoggingContext
 from .contexts import CaptureLoggingContextImpl
 from .infos import LoggingContextInfo
 from .infos import LoggingContextInfos

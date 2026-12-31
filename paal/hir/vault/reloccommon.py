@@ -12,12 +12,12 @@ from ...mir.asan import asan_addrs
 from ...qbe.lite.bits import wrap64
 from ...utils import dataclasses as dc
 from ..lowering import resuming as _resuming
-from ..lowering.entries import layout as entry_layout
+from ..lowering.entrymeta import OOM_MESSAGE
+from ..lowering.entrymeta import layout as entry_layout
 from ..lowering.framelessplan import UNBOXED_INT_DEOPT
 from ..lowering.framelessplan import UNBOXED_INT_OK_MIN
 from ..lowering.framelessplan import UNBOXED_INT_RESUME
 from ..lowering.lowerrecords import ONE_FLOAT
-from ..lowering.lowerrecords import OOM_MESSAGE
 from ..lowering.lowerrecords import ZERO_FLOAT
 from .artifact import CStrSlot
 from .artifact import FloatBitsSlot

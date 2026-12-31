@@ -19,6 +19,7 @@ from ...utils import check
 from ..ir.ops import UNBOXED_RET_FLOAT
 from ..ir.ops import UNBOXED_RET_INT
 from ..ir.ops import UNBOXED_RET_MULTI
+from ..ir.ops import UNBOXED_RET_OBJ
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import Call
@@ -30,6 +31,7 @@ from ..ir.ops import LoadLocal
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualRecord
+from ..ir.ops import is_s59_int
 from ..ir.ops import unpack_unboxed_sig_full
 from ..ir.optraits import NO_RELEASE_STATIC_OPS
 from ..ir.optraits import is_virtual_static_value
@@ -39,7 +41,7 @@ from ..ir.values import Value
 from .assets import RuntimeAssets
 from .callouts import CallOutCoordinator
 from .depstracker import DepsTracker
-from .entries import layout as entry_layout
+from .entrymeta import layout as entry_layout
 from .excpads import ExceptionPads
 from .frameaddr import FrameAddressing
 from .framelessplan import FRAMELESS_BOOL_NOT_RESULT
@@ -55,8 +57,6 @@ from .framelessplan import FRAMELESS_RESUME
 from .framelessplan import FRAMELESS_THROW_LEAF
 from .framelessplan import UNBOXED_INT_DEOPT
 from .framelessplan import UNBOXED_INT_OK_MIN
-from .framelessplan import UNBOXED_RET_OBJ
-from .framelessplan import is_s59_int
 from .framesync import FrameSync
 from .guardsink import GuardDeoptSink
 from .materializer import ValueMaterializer

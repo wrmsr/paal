@@ -10,6 +10,7 @@ from .. import dump
 from ..abi import load_aggregate
 from ..cfg import iter_blks
 from ..check import check
+from ..check import die
 from ..check import err
 from ..check import nn
 from ..ops import J
@@ -48,7 +49,6 @@ from ..types import kwide
 from ..types import ref_val
 from ..types import rtype
 from ..util import Context
-from ..util import die
 from ..util import emit
 from ..util import emiti
 from ..util import get_con

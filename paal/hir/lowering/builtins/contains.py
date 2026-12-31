@@ -5,6 +5,7 @@ from ....llpy.lib.dicts import dict_probe0_i64_contains_inline as _ll_dict_probe
 from ....llpy.lib.sets import set_probe0_i64_inline as _ll_set_probe0_i64_inline
 from ....llpy.lib.sets import set_probe0_int_inline as _ll_set_probe0_int_inline
 from ....llpy.lib.sets import set_probe0_str_inline as _ll_set_probe0_str_inline
+from ....llpy.types import MTYPES as LL_MTYPES
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import Ty
@@ -23,7 +24,6 @@ from ..assets import RuntimeAssets
 from ..guardsink import GuardDeoptSink
 from ..mirstate import MirEmitter
 from ..rules import lowers
-from .common import LL_MTYPES
 from .common import OBJ
 from .common import SCALAR_PURE_KEYS
 from .common import call_keyed_helper

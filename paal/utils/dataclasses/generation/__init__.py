@@ -3,10 +3,12 @@ from .base import (
     GenerationStage,
     Generator,
 )
+
 from .compiler import (
     CompiledInstaller,
     OpCompiler,
 )
+
 from .globals import (
     BOOL_GLOBAL,
     FROZEN_INSTANCE_ERROR_GLOBAL,
@@ -28,12 +30,14 @@ from .globals import (
     fn_global_values,
     register_fn_global,
 )
+
 from .keys import (
     FORMAT_VERSION,
     implementation_key,
     processing_key,
     spec_key,
 )
+
 from .ops import (
     AddClassOp,
     AddMethodOp,
@@ -45,6 +49,7 @@ from .ops import (
     add_ref,
     get_op_refs,
 )
+
 from .processor import (
     Codegen,
     CodegenMissingWarning,
@@ -55,10 +60,12 @@ from .processor import (
     PreparedGeneration,
     Verbosity,
 )
+
 from .registry import (
     all_generator_types,
     register_generator_type,
 )
+
 from .values import (
     Bindings,
     ContextVal,

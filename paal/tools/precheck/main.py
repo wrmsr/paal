@@ -74,7 +74,7 @@ def _check_cmd(args) -> None:
         ManifestsPrecheck.Config(),
         RootRelativeImportPrecheck.Config(),
         ScriptPrecheck.Config(),
-        *([TransitiveImportPrecheck.Config()] if False else []),
+        TransitiveImportPrecheck.Config(),
         UnicodePrecheck.Config(),
     ]
 

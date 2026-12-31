@@ -66,7 +66,7 @@ from ..lifting.plans import plan_delete_via_object
 from ..lifting.plans import plan_method_behind_dict
 from ..lifting.subtypes import relocatable_version_mask
 from ..lifting.tracking import IMMUTABLE_TYPES
-from ..lowering.entries import layout as entry_layout
+from ..lowering.entrymeta import layout as entry_layout
 from ..matching import CompiledMatcher
 from ..matching import RuleBuilder
 from ..matching import RuleSet

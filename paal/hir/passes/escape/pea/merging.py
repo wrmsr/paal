@@ -38,8 +38,8 @@ from .model import ObjectDesc
 from .model import ObjState
 from .model import VId
 from .model import VirtualState
+from .stepcommon import is_const_none
 from .stepping import _Stepper
-from .steprules import is_const_none
 from .tracker import PeaEscapeTracker
 from .vtable import VirtualObjectTable
 

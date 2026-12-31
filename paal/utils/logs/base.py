@@ -5,7 +5,7 @@ import typing as ta
 from ..abstract import Abstract
 from .contexts import CaptureLoggingContext
 from .contexts import CaptureLoggingContextImpl
-from .contexts import LoggingExcInfoArg
+from .infos import LoggingExcInfoArg
 from .levels import LogLevel
 from .levels import NamedLogLevel
 from .metrics.base import AnyLoggerMetricCollector

@@ -2,6 +2,7 @@
 import typing as ta
 
 from ....llpy.lib.sets import set_probe0_i64_inline as _ll_set_probe0_i64_inline
+from ....llpy.types import MTYPES as LL_MTYPES
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Ty
 from ....mir.nodes import Value as MirValue
@@ -19,7 +20,6 @@ from ..assets import RuntimeAssets
 from ..guardsink import GuardDeoptSink
 from ..mirstate import MirEmitter
 from ..rules import lowers
-from .common import LL_MTYPES
 from .common import call_keyed_helper
 from .common import const_key_hash
 

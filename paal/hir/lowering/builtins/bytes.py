@@ -7,6 +7,7 @@ from ....llpy.lib.bytes_ import bytearray_store_inline as _ll_bytearray_store_in
 from ....llpy.lib.bytes_ import bytes_item_inline as _ll_bytes_item_inline
 from ....llpy.lib.bytes_ import bytes_slice_to_int_inline as _ll_bytes_slice_to_int_inline
 from ....llpy.lib.bytes_ import bytes_to_int_inline as _ll_bytes_to_int_inline
+from ....llpy.types import MTYPES as LL_MTYPES
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import Ty
@@ -30,7 +31,6 @@ from ..callouts import CallOutCoordinator
 from ..guardsink import GuardDeoptSink
 from ..mirstate import MirEmitter
 from ..rules import lowers
-from .common import LL_MTYPES
 
 
 if ta.TYPE_CHECKING:

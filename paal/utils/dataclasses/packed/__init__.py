@@ -1,1 +1,3 @@
-from .base import Packed  # noqa: F401
+from .base import (
+    Packed,
+)

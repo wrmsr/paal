@@ -75,8 +75,8 @@ from ..pack import EntryKind
 from ..pack import PackReader
 from ..pack import PackWriteItem
 from ..pack import write_pack
-from ..reloc import UncacheableError
 from ..reloc import compile_relocatable
+from ..reloccommon import UncacheableError
 from ..routing import PAAL_CACHE_DIRNAME
 from ..routing import VaultRouter
 from ..routing import VaultRouterConfig

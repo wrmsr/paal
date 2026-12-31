@@ -76,6 +76,7 @@ from .deoptvm import DeoptTableBuilder
 from .deps import DepSet
 from .depstracker import StandardDepsTracker
 from .ends import EndsLowering
+from .entrymeta import OOM_MESSAGE
 from .excpads import StandardExceptionPads
 from .fields import FieldLowering
 from .frameaddr import StandardFrameAddressing
@@ -98,7 +99,6 @@ from .inputs import LowerTarget
 from .inputs import LowerVariant
 from .leaves import LeafLowering
 from .loops import LoopLowering
-from .lowerrecords import OOM_MESSAGE
 from .lowerrecords import FramelessState
 from .lowerrecords import LeavingRecord
 from .materializer import StandardValueMaterializer

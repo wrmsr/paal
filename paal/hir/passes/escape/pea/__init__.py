@@ -1,6 +1,14 @@
-from ....ir.graphs import Graph
-from .analysis import analyze_graph
-from .commit import commit_plan
+from ....ir.graphs import (
+    Graph,
+)
+
+from .analysis import (
+    analyze_graph,
+)
+
+from .commit import (
+    commit_plan,
+)
 
 
 ##

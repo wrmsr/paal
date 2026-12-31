@@ -4,6 +4,7 @@ import typing as ta
 
 from ...pygen import Item
 from ...pygen import PyWriter
+from ...pygen import Val
 from ..generation.base import Generation
 from ..generation.base import Generator
 from ..generation.globals import OBJECT_SETATTR_GLOBAL
@@ -17,7 +18,6 @@ from ..generation.ops import Ref
 from ..generation.ops import add_ref
 from ..generation.registry import register_generator_type
 from ..generation.values import ContextVal
-from ..generation.values import Val
 from ..processing.base import ProcessingContext
 from .planning import InlineFieldPlan
 from .planning import InlinePlans

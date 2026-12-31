@@ -27,7 +27,7 @@ from ...ir.ops import UnboxInt
 from ...ir.values import Value
 from ...passes.escape.pea.analysis import _Analyzer
 from ...passes.escape.pea.model import VirtualState
-from ...passes.escape.pea.steprules import PeaStepCtx
+from ...passes.escape.pea.stepcommon import PeaStepCtx
 from ...passes.escape.pea.steprules import default_pea_step_matcher
 from ...passes.foldrules import FoldCtx
 from ...passes.foldrules import default_fold_matcher

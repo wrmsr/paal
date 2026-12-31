@@ -186,8 +186,8 @@ def build_relocatable_stubs(
     """Build all 6 process-wide entry & generator stubs in relocatable `$__pt` form via `entries.build_stub_mirs`."""
 
     from ..lowering import entries as _entries  # noqa: PLC0415
-    from .reloc import _assemble_relocatable  # noqa: PLC0415
-    from .reloc import _rewrite_mir_with_patch_table  # noqa: PLC0415
+    from .mirrewrite import _assemble_relocatable  # noqa: PLC0415
+    from .mirrewrite import _rewrite_mir_with_patch_table  # noqa: PLC0415
     from .reloccommon import _build_runtime_addr_map  # noqa: PLC0415
 
     lay = entry_layout()
@@ -563,8 +563,8 @@ def _build_ll_stub_part(
         worker: ta.Any = None,
 ) -> CachedStubPart:
     from ...llpy.compiler import compile_ast  # noqa: PLC0415
-    from .reloc import _assemble_relocatable  # noqa: PLC0415
-    from .reloc import _rewrite_mir_with_patch_table  # noqa: PLC0415
+    from .mirrewrite import _assemble_relocatable  # noqa: PLC0415
+    from .mirrewrite import _rewrite_mir_with_patch_table  # noqa: PLC0415
     from .reloccommon import _KNOWN_SAFE_IMMS  # noqa: PLC0415
     from .reloccommon import _build_runtime_addr_map  # noqa: PLC0415
 
@@ -703,7 +703,7 @@ def ensure_cached_ll_stub(
                 return addr_hit
 
     # Slow path (stub cache miss, no store, or `llpy.stubs` already loaded): coordinate via `StubRegistry`.
-    from .reloc import UncacheableError  # noqa: PLC0415
+    from .reloccommon import UncacheableError  # noqa: PLC0415
 
     reg = ensure_ll_loaded()
     if ps is None:

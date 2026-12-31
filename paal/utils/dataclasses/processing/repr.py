@@ -3,6 +3,7 @@ import dataclasses as dc
 import typing as ta
 
 from ...pygen import PyWriter
+from ...pygen import Val
 from ..generation.base import Generation
 from ..generation.base import Generator
 from ..generation.globals import RECURSIVE_REPR_GLOBAL
@@ -13,7 +14,6 @@ from ..generation.ops import Ref
 from ..generation.ops import add_ref
 from ..generation.registry import register_generator_type
 from ..generation.values import SpecVal
-from ..generation.values import Val
 from ..specs import FieldSpec
 from ..specs import FieldType
 from ..specs import ReprFn

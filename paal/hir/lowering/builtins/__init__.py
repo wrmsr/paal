@@ -2,23 +2,73 @@
 Instructions on objects of the builtin types: strs compared, a dict known to be empty, a truth read off the object,
 an item of a sequence by a machine int, a cell that holds what it held.
 """
-from ..arraylocks import ArrayLocks
-from ..assets import RuntimeAssets
-from ..callouts import CallOutCoordinator
-from ..excpads import ExceptionPads
-from ..frameaddr import FrameAddressing
-from ..guardsink import GuardDeoptSink
-from ..mirstate import MirEmitter
-from .arrays import ArrayLowering
-from .bytes import BytesLowering
-from .contains import ContainsLowering
-from .dicts import DictLowering
-from .guards import GuardLowering
-from .ints import IntLowering
-from .seqs import SeqLowering
-from .sets import SetLowering
-from .strings import StringLowering
-from .structops import StructLowering
+from ..arraylocks import (
+    ArrayLocks,
+)
+
+from ..assets import (
+    RuntimeAssets,
+)
+
+from ..callouts import (
+    CallOutCoordinator,
+)
+
+from ..excpads import (
+    ExceptionPads,
+)
+
+from ..frameaddr import (
+    FrameAddressing,
+)
+
+from ..guardsink import (
+    GuardDeoptSink,
+)
+
+from ..mirstate import (
+    MirEmitter,
+)
+
+from .arrays import (
+    ArrayLowering,
+)
+
+from .bytes import (
+    BytesLowering,
+)
+
+from .contains import (
+    ContainsLowering,
+)
+
+from .dicts import (
+    DictLowering,
+)
+
+from .guards import (
+    GuardLowering,
+)
+
+from .ints import (
+    IntLowering,
+)
+
+from .seqs import (
+    SeqLowering,
+)
+
+from .sets import (
+    SetLowering,
+)
+
+from .strings import (
+    StringLowering,
+)
+
+from .structops import (
+    StructLowering,
+)
 
 
 ##

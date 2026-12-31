@@ -8,29 +8,22 @@ Pipeline:
    capabilities, pre-settling deopted sites and emitting one compacted `L1` `.pvpack` + JSON manifest.
 3. Wheel injection (`inject_bundle_into_wheel`): inserts bundled packs into an existing `.whl` atomically.
 """
-from .config import BUNDLE_MANIFEST_FILENAME
-from .config import DEFAULT_BUNDLE_PACKAGES
-from .config import DEFAULT_CORPUS_MODULES
-from .config import BundleConfig
-from .config import BundleResult
-from .config import DiscoveryResult
-from .config import HotFuncEntry
-from .config import ProgressCallback
-from .discovery import discover_hot_set
-from .packing import build_bundle
-from .packing import inject_bundle_into_wheel
+from .config import (
+    BUNDLE_MANIFEST_FILENAME,
+    DEFAULT_BUNDLE_PACKAGES,
+    DEFAULT_CORPUS_MODULES,
+    BundleConfig,
+    BundleResult,
+    DiscoveryResult,
+    HotFuncEntry,
+    ProgressCallback,
+)
 
+from .discovery import (
+    discover_hot_set,
+)
 
-__all__ = (
-    'BUNDLE_MANIFEST_FILENAME',
-    'DEFAULT_BUNDLE_PACKAGES',
-    'DEFAULT_CORPUS_MODULES',
-    'BundleConfig',
-    'BundleResult',
-    'DiscoveryResult',
-    'HotFuncEntry',
-    'ProgressCallback',
-    'build_bundle',
-    'discover_hot_set',
-    'inject_bundle_into_wheel',
+from .packing import (
+    build_bundle,
+    inject_bundle_into_wheel,
 )

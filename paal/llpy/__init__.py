@@ -23,35 +23,43 @@ _dc.init_package(
 
 
 if ta.TYPE_CHECKING:
-    from .astcache import AstCache
-    from .compiler import CompiledStub
-    from .compiler import LlpyCompiler
-    from .compiler import StubRegistry
-    from .compiler import compile_ast
-    from .compiler import compile_stub
-    from .compiler import emit_inline
-    from .types import ArrayField
-    from .types import CStruct
-    from .types import Field
-    from .types import MType
-    from .types import Ptr
-    from .types import bool_
-    from .types import cpy
-    from .types import f64
-    from .types import i8
-    from .types import i16
-    from .types import i32
-    from .types import i64
-    from .types import mir_fn
-    from .types import mir_inline
-    from .types import ptr
-    from .types import rt
-    from .types import sr
-    from .types import u8
-    from .types import u16
-    from .types import u32
-    from .types import u64
-    from .types import void
+    from .astcache import (
+        AstCache,
+    )
+
+    from .compiler import (
+        CompiledStub,
+        LlpyCompiler,
+        StubRegistry,
+        compile_ast,
+        compile_stub,
+        emit_inline,
+    )
+
+    from .types import (
+        ArrayField,
+        CStruct,
+        Field,
+        MType,
+        Ptr,
+        bool_,
+        cpy,
+        f64,
+        i8,
+        i16,
+        i32,
+        i64,
+        mir_fn,
+        mir_inline,
+        ptr,
+        rt,
+        sr,
+        u8,
+        u16,
+        u32,
+        u64,
+        void,
+    )
 
 
 _LAZY_EXPORTS: ta.Mapping[str, str] = frozendict({

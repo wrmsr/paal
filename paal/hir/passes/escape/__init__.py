@@ -1,1 +1,3 @@
-from .pass_ import EscapeAnalysis
+from .pass_ import (
+    EscapeAnalysis,
+)

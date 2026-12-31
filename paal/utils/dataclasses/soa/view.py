@@ -6,11 +6,11 @@ Delegates all storage-agnostic view emission to `..views` via `_SoaViewAdapter`.
 import typing as ta
 
 from ...pygen import GlobalRef
+from ...pygen import Val
 from ..generation.globals import register_fn_global
 from ..generation.ops import AddClassOp
 from ..generation.ops import OpRef
 from ..generation.ops import Ref
-from ..generation.values import Val
 from ..names import SOA_CLS_ATTR
 from ..names import SOA_VIEW_ATTR
 from ..processing.base import ProcessingContext

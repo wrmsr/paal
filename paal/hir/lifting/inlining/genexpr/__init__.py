@@ -6,30 +6,79 @@ over `range`, `list`, `tuple`, `VirtualTuple`, small `BuildTuple`, `VirtualEmpty
 import types
 import typing as ta
 
-from .....bytecode.codeattrs import code_freevars
-from .....bytecode.decoding import DecodedInstr
-from ....ir.ops import Const
-from ....ir.ops import Null
-from ....ir.reps import Rep
-from ....ir.values import Value
-from ...capabilities.cfgstate import CfgState
-from ...capabilities.coercer import ValueCoercer
-from ...capabilities.effects import FrameEffects
-from ...capabilities.framemodel import FrameStateModel
-from ...capabilities.graphemit import GraphEmitter
-from ...capabilities.inliningstate import InliningState
-from ...capabilities.policy import CompilePolicy
-from ...capabilities.scopes import LiftScopeStack
-from ..common import LiftInstrFn
-from .fuser import GenexprFuser
-from .planning import FUSED_REDUCERS
-from .planning import RetryFloatError
-from .planning import extract_prefix_sources
-from .planning import validate_genexpr_shape
+from .....bytecode.codeattrs import (
+    code_freevars,
+)
+
+from .....bytecode.decoding import (
+    DecodedInstr,
+)
+
+from ....ir.ops import (
+    Const,
+    Null,
+)
+
+from ....ir.reps import (
+    Rep,
+)
+
+from ....ir.values import (
+    Value,
+)
+
+from ...capabilities.cfgstate import (
+    CfgState,
+)
+
+from ...capabilities.coercer import (
+    ValueCoercer,
+)
+
+from ...capabilities.effects import (
+    FrameEffects,
+)
+
+from ...capabilities.framemodel import (
+    FrameStateModel,
+)
+
+from ...capabilities.graphemit import (
+    GraphEmitter,
+)
+
+from ...capabilities.inliningstate import (
+    InliningState,
+)
+
+from ...capabilities.policy import (
+    CompilePolicy,
+)
+
+from ...capabilities.scopes import (
+    LiftScopeStack,
+)
+
+from ..common import (
+    LiftInstrFn,
+)
+
+from .fuser import (
+    GenexprFuser,
+)
+
+from .planning import (
+    FUSED_REDUCERS,
+    RetryFloatError,
+    extract_prefix_sources,
+    validate_genexpr_shape,
+)
 
 
 if ta.TYPE_CHECKING:
-    from ...lifter.joins import JoinAndLoopLifter
+    from ...lifter.joins import (
+        JoinAndLoopLifter,
+    )
 
 
 ##

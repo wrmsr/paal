@@ -22,9 +22,9 @@ from ..profiling.store import ProfileStore
 from ..runtime import compiling
 from ..runtime import engine as engine_module
 from ..runtime import tiers
-from ..runtime.engine import MAX_STORMS
-from ..runtime.engine import STORM
 from ..runtime.engine import HirEngine
+from ..runtime.storms import MAX_STORMS
+from ..runtime.storms import STORM
 from ..runtime.tiers import FIRST
 from ..runtime.tiers import OPTIMIZING
 from ..runtime.tiers import Tier

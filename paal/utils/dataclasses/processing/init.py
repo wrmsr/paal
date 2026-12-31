@@ -5,6 +5,7 @@ import typing as ta
 
 from ...pygen import Item
 from ...pygen import PyWriter
+from ...pygen import Val
 from .. import internals as dci
 from ..generation.base import Generation
 from ..generation.base import Generator
@@ -19,7 +20,6 @@ from ..generation.ops import add_ref
 from ..generation.registry import register_generator_type
 from ..generation.values import ContextVal
 from ..generation.values import SpecVal
-from ..generation.values import Val
 from ..inline.generator import inline_cls_op_ref
 from ..inline.planning import InlinePlans
 from ..names import IDENT_PREFIX

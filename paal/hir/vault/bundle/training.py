@@ -28,8 +28,8 @@ from ...runtime.tiers import OPTIMIZING as _DEFAULT_OPT_TIER
 from ..artifact import CachedArtifact
 from ..engine import CachingHirEngine
 from ..loader import materialize_artifact
-from ..reloc import UncacheableError
 from ..reloc import compile_relocatable
+from ..reloccommon import UncacheableError
 from ..stubs_cache import build_relocatable_stubs
 from ..stubs_cache import encode_stub_bundle
 from ..stubs_cache import ensure_cached_entry_stubs

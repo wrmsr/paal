@@ -24,90 +24,136 @@ _dc.init_package(
 ##
 
 
-from ...config import VaultConfig
+from ...config import (
+    VaultConfig,
+)
 
 
 if ta.TYPE_CHECKING:
-    from .artifact import CachedArtifact
-    from .artifact import decode_artifact
-    from .artifact import encode_artifact
-    from .artifact import variant_subkey
-    from .bundle import BUNDLE_MANIFEST_FILENAME
-    from .bundle import DEFAULT_BUNDLE_PACKAGES
-    from .bundle import DEFAULT_CORPUS_MODULES
-    from .bundle import BundleConfig
-    from .bundle import BundleResult
-    from .bundle import DiscoveryResult
-    from .bundle import HotFuncEntry
-    from .bundle import build_bundle
-    from .bundle import discover_hot_set
-    from .bundle import inject_bundle_into_wheel
-    from .compact import CompactResult
-    from .compact import compact_pack_dir
-    from .compact import live_code_digests_for_source
-    from .config import CacheConfig
-    from .config import CacheStats
-    from .engine import CachingHirEngine
-    from .engine import register_engine
-    from .preloading import collect_module_codes
-    from .preloading import preload_modules
-    from .epoch import CACHE_FORMAT_VERSION
-    from .epoch import EpochMode
-    from .epoch import compute_epoch
-    from .epoch import current_epoch
-    from .epoch import current_epoch_inputs
-    from .epoch import epoch_inputs
-    from .epoch import epoch_manifest
-    from .epoch import format_epoch_manifest
-    from .keys import VariantSpec
-    from .keys import code_digest
-    from .keys import code_key_hex
-    from .loader import LoadedCode
-    from .loader import LoadError
-    from .loader import materialize_artifact
-    from .loader import patch_arm64_text
-    from .pack import PACK_EXT
-    from .pack import PACK_FLAG_BUNDLED
-    from .pack import PACK_FLAG_COMPACTED
-    from .pack import PACK_MAGIC
-    from .pack import Codec
-    from .pack import EntryKind
-    from .pack import PackEntryMeta
-    from .pack import PackFormatError
-    from .pack import PackHeader
-    from .pack import PackReader
-    from .pack import PackWriteItem
-    from .pack import ParsedPackName
-    from .pack import pack_filename
-    from .pack import parse_pack_filename
-    from .pack import write_pack
-    from .reloc import UncacheableError
-    from .reloc import compile_relocatable
-    from .routing import BUNDLED_VAULT_DIRNAME
-    from .routing import DEFAULT_VAULT_ROUTER_CONFIG
-    from .routing import PAAL_CACHE_DIRNAME
-    from .routing import SourceProvenance
-    from .routing import VaultRouter
-    from .routing import VaultRouterConfig
-    from .routing import bundled_vault_dir
-    from .routing import compute_source_provenance
-    from .routing import default_shared_cache_dir
-    from .routing import discover_vault_dirs
-    from .routing import pycache_vault_dir
-    from .routing import resolve_root_package_dir
-    from .store import DEFAULT_PACK_BATCH_CONFIG
-    from .store import DEFAULT_PACK_COMPACTION_CONFIG
-    from .store import DEFAULT_PACK_STORE_CONFIG
-    from .store import DEFAULT_PACK_STORE_IDENTITY
-    from .store import DiskCacheStore
-    from .store import PackBatchConfig
-    from .store import PackCompactionConfig
-    from .store import PackStore
-    from .store import PackStoreConfig
-    from .store import PackStoreIdentity
-    from .stubs_cache import CachingSymbolTable
-    from .stubs_cache import ensure_cached_entry_stubs
-    from .stubs_cache import ensure_cached_ll_stub
+    from .artifact import (
+        CachedArtifact,
+        decode_artifact,
+        encode_artifact,
+        variant_subkey,
+    )
+
+    from .bundle import (
+        BUNDLE_MANIFEST_FILENAME,
+        DEFAULT_BUNDLE_PACKAGES,
+        DEFAULT_CORPUS_MODULES,
+        BundleConfig,
+        BundleResult,
+        DiscoveryResult,
+        HotFuncEntry,
+        build_bundle,
+        discover_hot_set,
+        inject_bundle_into_wheel,
+    )
+
+    from .compact import (
+        CompactResult,
+        compact_pack_dir,
+        live_code_digests_for_source,
+    )
+
+    from .config import (
+        CacheConfig,
+        CacheStats,
+    )
+
+    from .engine import (
+        CachingHirEngine,
+        register_engine,
+    )
+
+    from .epoch import (
+        CACHE_FORMAT_VERSION,
+        EpochMode,
+        compute_epoch,
+        current_epoch,
+        current_epoch_inputs,
+        epoch_inputs,
+        epoch_manifest,
+        format_epoch_manifest,
+    )
+
+    from .keys import (
+        VariantSpec,
+        code_digest,
+        code_key_hex,
+    )
+
+    from .loader import (
+        LoadedCode,
+        LoadError,
+        materialize_artifact,
+        patch_arm64_text,
+    )
+
+    from .pack import (
+        PACK_EXT,
+        PACK_FLAG_BUNDLED,
+        PACK_FLAG_COMPACTED,
+        PACK_MAGIC,
+        Codec,
+        EntryKind,
+        PackEntryMeta,
+        PackFormatError,
+        PackHeader,
+        PackReader,
+        PackWriteItem,
+        ParsedPackName,
+        pack_filename,
+        parse_pack_filename,
+        write_pack,
+    )
+
+    from .preloading import (
+        collect_module_codes,
+        preload_modules,
+    )
+
+    from .reloc import (
+        compile_relocatable,
+    )
+
+    from .reloccommon import (
+        UncacheableError,
+    )
+
+    from .routing import (
+        BUNDLED_VAULT_DIRNAME,
+        DEFAULT_VAULT_ROUTER_CONFIG,
+        PAAL_CACHE_DIRNAME,
+        SourceProvenance,
+        VaultRouter,
+        VaultRouterConfig,
+        bundled_vault_dir,
+        compute_source_provenance,
+        default_shared_cache_dir,
+        discover_vault_dirs,
+        pycache_vault_dir,
+        resolve_root_package_dir,
+    )
+
+    from .store import (
+        DEFAULT_PACK_BATCH_CONFIG,
+        DEFAULT_PACK_COMPACTION_CONFIG,
+        DEFAULT_PACK_STORE_CONFIG,
+        DEFAULT_PACK_STORE_IDENTITY,
+        DiskCacheStore,
+        PackBatchConfig,
+        PackCompactionConfig,
+        PackStore,
+        PackStoreConfig,
+        PackStoreIdentity,
+    )
+
+    from .stubs_cache import (
+        CachingSymbolTable,
+        ensure_cached_entry_stubs,
+        ensure_cached_ll_stub,
+    )
 
 
 _LAZY_EXPORTS: ta.Mapping[str, str] = frozendict({
@@ -175,8 +221,9 @@ _LAZY_EXPORTS: ta.Mapping[str, str] = frozendict({
     'parse_pack_filename': '.pack',
     'write_pack': '.pack',
     # reloc
-    'UncacheableError': '.reloc',
     'compile_relocatable': '.reloc',
+    # reloccommon
+    'UncacheableError': '.reloccommon',
     # routing
     'BUNDLED_VAULT_DIRNAME': '.routing',
     'DEFAULT_VAULT_ROUTER_CONFIG': '.routing',

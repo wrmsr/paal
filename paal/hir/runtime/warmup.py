@@ -207,7 +207,7 @@ class _CompilerWarmer:
                         _warm_preserve(arch)
                         self._warmed_backend = True
                     if installed and not self._warmed_layout:
-                        from ..lowering.entries import layout as _entry_layout  # noqa: PLC0415
+                        from ..lowering.entrymeta import layout as _entry_layout  # noqa: PLC0415
 
                         _entry_layout()
                         self._warmed_layout = True

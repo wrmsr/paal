@@ -18,7 +18,7 @@ from ...utils import check
 from ..ir.states import FrameState
 from ..lifting.errors import HirUnsupportedError
 from .assets import RuntimeAssets
-from .entries import SEND_STUB
+from .entrymeta import SEND_STUB
 from .excpads import ExceptionPads
 from .frameaddr import FrameAddressing
 from .mirstate import MirEmitter

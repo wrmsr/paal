@@ -10,15 +10,15 @@ import pytest
 
 from .... import _rt
 from ....utils import dataclasses as dc
-from ...profiling.emitting import IMPURE_TUPLE
-from ...profiling.emitting import NUMBER
-from ...profiling.emitting import SEVERAL
 from ...profiling.kinds.callees import Callees
 from ...profiling.kinds.executions import Executions
 from ...profiling.kinds.operand_types import OperandTypes
 from ...profiling.kinds.receivers import _ITSELF
 from ...profiling.kinds.receivers import Receivers
 from ...profiling.store import ProfileStore
+from ...profiling.tags import IMPURE_TUPLE
+from ...profiling.tags import NUMBER
+from ...profiling.tags import SEVERAL
 from ..artifact import ArtifactFormatError
 from ..artifact import CachedArtifact
 from ..artifact import DeoptTableSlot

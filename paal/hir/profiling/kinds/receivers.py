@@ -15,12 +15,12 @@ from ....utils import dataclasses as dc
 from ...ir.values import Value
 from ...lowering.assets import RuntimeAssets
 from ...lowering.mirstate import MirEmitter
-from ..emitting import SEVERAL
 from ..emitting import known_type
 from ..emitting import type_of
 from ..probes import Lookup
 from ..probes import Probe
 from ..probes import kind
+from ..tags import SEVERAL
 
 
 ##

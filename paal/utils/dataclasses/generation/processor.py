@@ -12,6 +12,7 @@ import typing as ta
 import warnings
 
 from ...check import check
+from ...pygen import Val
 from ...pygen import call_with_cloned_code
 from ..processing.base import ProcessingContext
 from ..processing.base import ProcessingOption
@@ -28,7 +29,6 @@ from .ops import Op
 from .ops import OpRef
 from .registry import all_generators
 from .values import Bindings
-from .values import Val
 
 
 ##

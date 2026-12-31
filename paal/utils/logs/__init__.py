@@ -1,4 +1,4 @@
-# rufF: noqa: I001
+# ruff: noqa: I001
 
 lazy from .metrics.base import (  # noqa
     LoggerMetricUnit,
@@ -112,7 +112,7 @@ lazy from .levels import (  # noqa
 lazy from .lists import (  # noqa
     AnyListLogger,
     ListLogger,
-    AsyncLogger,
+    ListAsyncLogger,
 )
 
 lazy from .modules import (  # noqa

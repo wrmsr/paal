@@ -15,11 +15,11 @@ import typing as ta
 
 import pytest
 
-from ...llpy.lib.builtins import ord_fast_inline
 from ...llpy.lib.dicts import dict_probe0_contains_gen_inline
 from ...llpy.lib.dicts import dict_probe0_contains_str_inline
 from ...llpy.lib.dicts import dict_probe0_gen_inline
 from ...llpy.lib.dicts import dict_probe0_str_inline
+from ...llpy.lib.strbuiltins import ord_fast_inline
 from ..lowering.inputs import LowerHooks
 from ..testing import check
 from ..testing import drive

@@ -687,8 +687,8 @@ def test_loop_parallel_unpack_copies_and_tier1_str_join() -> None:
     """
 
     from ... import _rt  # noqa: PLC0415
+    from ...testing import wait_jit_idle  # noqa: PLC0415
     from ..testing import graph_of  # noqa: PLC0415
-    from ..testing import wait_jit_idle  # noqa: PLC0415
 
     def rotate4(a, b, c, d, n):
         mask = 0xFFFFFFFF

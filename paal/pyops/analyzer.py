@@ -6,13 +6,13 @@ from ..utils import dataclasses as dc
 from . import check
 from . import lexer
 from . import parser
-from .parser import BlockStmt
-from .parser import ForStmt
-from .parser import IfStmt
-from .parser import MacroIfStmt
-from .parser import SimpleStmt
-from .parser import Stmt
-from .parser import WhileStmt
+from .parsing import BlockStmt
+from .parsing import ForStmt
+from .parsing import IfStmt
+from .parsing import MacroIfStmt
+from .parsing import SimpleStmt
+from .parsing import Stmt
+from .parsing import WhileStmt
 
 
 ##

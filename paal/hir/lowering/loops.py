@@ -42,8 +42,8 @@ from ..ir.states import FrameState
 from .arraylocks import ArrayLocks
 from .assets import RuntimeAssets
 from .depstracker import DepsTracker
-from .entries import FOR_ITER_STUB
 from .entries import emit_code_local_monitors_check
+from .entrymeta import FOR_ITER_STUB
 from .excpads import ExceptionPads
 from .frameaddr import FrameAddressing
 from .guardsink import GuardDeoptSink

@@ -5,6 +5,7 @@ from ....llpy.lib.bytes_ import str_item_fast_inline as _ll_str_item_fast_inline
 from ....llpy.lib.lists import list_item_fast_inline as _ll_list_item_fast_inline
 from ....llpy.lib.lists import list_store_local_inline as _ll_list_store_local_inline
 from ....llpy.lib.tuples import tuple_item_inline as _ll_tuple_item_inline
+from ....llpy.types import MTYPES as LL_MTYPES
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import Ty
@@ -39,7 +40,6 @@ from ..guardsink import GuardDeoptSink
 from ..mirstate import MirEmitter
 from ..rules import lowers
 from .common import LL
-from .common import LL_MTYPES
 from .common import OBJ
 from .common import steal_ref
 

@@ -13,6 +13,7 @@ import typing as ta
 from ..pygen import GlobalRef
 from ..pygen import Item
 from ..pygen import PyWriter
+from ..pygen import Val
 from . import internals as dci
 from .generation.globals import BOOL_GLOBAL
 from .generation.globals import FROZEN_INSTANCE_ERROR_GLOBAL
@@ -25,7 +26,6 @@ from .generation.ops import OpRef
 from .generation.ops import Ref
 from .generation.ops import add_ref
 from .generation.values import ContextVal
-from .generation.values import Val
 from .inline.generator import inline_cls_op_ref
 from .inline.planning import InlineFieldPlan
 from .inline.planning import InlinePlans
