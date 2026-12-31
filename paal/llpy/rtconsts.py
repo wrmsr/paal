@@ -67,17 +67,27 @@ def _pin_cstr(s: bytes) -> int:
 _ABSENT_KEY_CACHE = (ct.c_uint64 * (1024 * 8))()
 ABSENT_KEY_CACHE_ADDR: int = ct.addressof(_ABSENT_KEY_CACHE)
 
-# Direct-mapped caches for `paal.llpy.lib.typechecks` (pinned for process lifetime, 8-byte aligned):
+
+def _alloc_aligned_u64_buf(count: int, align: int = 64) -> tuple[ct.Array[ct.c_uint64], int]:
+    extra = (align + 7) // 8
+    raw = (ct.c_uint64 * (count + extra))()
+    base = ct.addressof(raw)
+    aligned = (base + align - 1) & ~(align - 1)
+    return raw, aligned
+
+
+# Direct-mapped / set-associative caches for `paal.llpy.lib.typechecks` (pinned for process lifetime):
 _PLAIN_CLASS_BITS = 10
 _ABC_SUBMETA_BITS = 8
 _ABC_BITS = 10
+_ABC_WAYS = 4
 _INST_BITS = 10
 _ABC_NO_GENERATION = 0xFFFF_FFFF_FFFF_FFFF
 
 _PLAIN_CLASS_BUF = (ct.c_uint64 * (2 * (1 << _PLAIN_CLASS_BITS)))()
 _ABC_SUBMETA_BUF = (ct.c_uint64 * (2 * (1 << _ABC_SUBMETA_BITS)))()
-_ABC_YES_BUF = (ct.c_uint64 * (1 << _ABC_BITS))()
-_ABC_NO_BUF = (ct.c_uint64 * (1 << _ABC_BITS))()
+_ABC_YES_BUF, ABC_YES_ADDR = _alloc_aligned_u64_buf(_ABC_WAYS * (1 << _ABC_BITS))
+_ABC_NO_BUF, ABC_NO_ADDR = _alloc_aligned_u64_buf(_ABC_WAYS * (1 << _ABC_BITS))
 _INST_YES_BUF = (ct.c_uint64 * (1 << _INST_BITS))()
 _INST_NO_BUF = (ct.c_uint64 * (1 << _INST_BITS))()
 _ABC_GEN_BUF = ct.c_uint64(_ABC_NO_GENERATION)
@@ -85,8 +95,6 @@ _ABC_MUTEX_BUF = ct.c_uint64(0)
 
 PLAIN_CLASS_CACHE_ADDR: int = ct.addressof(_PLAIN_CLASS_BUF)
 ABC_SUBMETA_CACHE_ADDR: int = ct.addressof(_ABC_SUBMETA_BUF)
-ABC_YES_ADDR: int = ct.addressof(_ABC_YES_BUF)
-ABC_NO_ADDR: int = ct.addressof(_ABC_NO_BUF)
 INST_YES_ADDR: int = ct.addressof(_INST_YES_BUF)
 INST_NO_ADDR: int = ct.addressof(_INST_NO_BUF)
 ABC_GEN_ADDR: int = ct.addressof(_ABC_GEN_BUF)

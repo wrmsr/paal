@@ -18,6 +18,7 @@ from ..layouts import PyType
 from ..rtconsts import _ABC_BITS
 from ..rtconsts import _ABC_NO_GENERATION
 from ..rtconsts import _ABC_SUBMETA_BITS
+from ..rtconsts import _ABC_WAYS
 from ..rtconsts import _INST_BITS
 from ..rtconsts import _PLAIN_CLASS_BITS
 from ..rtconsts import ABC_GEN_ADDR
@@ -77,7 +78,8 @@ PLAIN_CLASS_SHIFT: int = 64 - _PLAIN_CLASS_BITS
 ABC_SUBMETA_SHIFT: int = 64 - _ABC_SUBMETA_BITS
 ABC_SHIFT: int = 64 - _ABC_BITS
 INST_SHIFT: int = 64 - _INST_BITS
-ABC_LEN: int = 1 << _ABC_BITS
+ABC_SLOTS: int = _ABC_WAYS * (1 << _ABC_BITS)
+ABC_BUCKET_BYTES: int = _ABC_WAYS * 8
 
 TRUE_ADDR: int = LL['true_addr']
 FALSE_ADDR: int = LL['false_addr']
@@ -162,7 +164,7 @@ def _abc_index(key: u64) -> i64:
     return i64((key * u64(_CACHE_HASH_MUL)) >> u64(ABC_SHIFT))
 
 
-# cpy: none (PAAL ABC open-addressed cache probe)
+# cpy: none (PAAL ABC 4-way set-associative cache probe)
 @mir_inline
 def _abc_lookup(tp: ptr, cls: ptr, counter: ptr) -> i32:
     gen: u64 = atomic_load_u64_acquire(ptr(ABC_GEN_ADDR))
@@ -171,10 +173,24 @@ def _abc_lookup(tp: ptr, cls: ptr, counter: ptr) -> i32:
     key: u64 = _abc_key(tp, cls)
     if key == u64(0):
         return -1
-    off: i64 = _abc_index(key) * 8
-    if atomic_load_u64_relaxed(ptr(ABC_YES_ADDR), off) == key:
+    off: i64 = _abc_index(key) * ABC_BUCKET_BYTES
+    yes_b: ptr = ptr(ABC_YES_ADDR) + off
+    if atomic_load_u64_relaxed(yes_b, 0) == key:
         return 1
-    if atomic_load_u64_relaxed(ptr(ABC_NO_ADDR), off) == key:
+    no_b: ptr = ptr(ABC_NO_ADDR) + off
+    if atomic_load_u64_relaxed(no_b, 0) == key:
+        return 0
+    if (
+            atomic_load_u64_relaxed(yes_b, 8) == key or
+            atomic_load_u64_relaxed(yes_b, 16) == key or
+            atomic_load_u64_relaxed(yes_b, 24) == key
+    ):
+        return 1
+    if (
+            atomic_load_u64_relaxed(no_b, 8) == key or
+            atomic_load_u64_relaxed(no_b, 16) == key or
+            atomic_load_u64_relaxed(no_b, 24) == key
+    ):
         return 0
     return -1
 
@@ -339,7 +355,7 @@ def _ll_abc_remember(key: u64, counter: ptr, asked_at: u64, r: i32) -> None:
         if atomic_load_u64_relaxed(ptr(ABC_GEN_ADDR), 0) != asked_at:
             atomic_store_u64_release(ptr(ABC_GEN_ADDR), u64(_ABC_NO_GENERATION))
             i: i64 = 0
-            while i < ABC_LEN:
+            while i < ABC_SLOTS:
                 off: i64 = i * 8
                 atomic_store_u64_relaxed(ptr(ABC_YES_ADDR), off, u64(0))
                 atomic_store_u64_relaxed(ptr(ABC_NO_ADDR), off, u64(0))
@@ -347,15 +363,34 @@ def _ll_abc_remember(key: u64, counter: ptr, asked_at: u64, r: i32) -> None:
 
             atomic_store_u64_release(ptr(ABC_GEN_ADDR), asked_at)
 
-        slot_off: i64 = _abc_index(key) * 8
-        if r != 0:
-            if atomic_load_u64_relaxed(ptr(ABC_NO_ADDR), slot_off) == key:
-                atomic_store_u64_relaxed(ptr(ABC_NO_ADDR), slot_off, u64(0))
-            atomic_store_u64_relaxed(ptr(ABC_YES_ADDR), slot_off, key)
-        else:
-            if atomic_load_u64_relaxed(ptr(ABC_YES_ADDR), slot_off) == key:
-                atomic_store_u64_relaxed(ptr(ABC_YES_ADDR), slot_off, u64(0))
-            atomic_store_u64_relaxed(ptr(ABC_NO_ADDR), slot_off, key)
+        bucket_off: i64 = _abc_index(key) * ABC_BUCKET_BYTES
+        tgt_base: ptr = ptr(ABC_YES_ADDR) if r != 0 else ptr(ABC_NO_ADDR)
+        opp_base: ptr = ptr(ABC_NO_ADDR) if r != 0 else ptr(ABC_YES_ADDR)
+        tgt: ptr = tgt_base + bucket_off
+        opp: ptr = opp_base + bucket_off
+
+        w: i64 = 0
+        while w < ABC_BUCKET_BYTES:
+            if atomic_load_u64_relaxed(opp, w) == key:
+                atomic_store_u64_relaxed(opp, w, u64(0))
+            w += 8
+
+        v0: u64 = atomic_load_u64_relaxed(tgt, 0)
+        if v0 != key:
+            v1: u64 = atomic_load_u64_relaxed(tgt, 8)
+            v2: u64 = atomic_load_u64_relaxed(tgt, 16)
+            if v1 == key:
+                atomic_store_u64_relaxed(tgt, 8, v0)
+                atomic_store_u64_relaxed(tgt, 0, key)
+            elif v2 == key:
+                atomic_store_u64_relaxed(tgt, 16, v1)
+                atomic_store_u64_relaxed(tgt, 8, v0)
+                atomic_store_u64_relaxed(tgt, 0, key)
+            else:
+                atomic_store_u64_relaxed(tgt, 24, v2)
+                atomic_store_u64_relaxed(tgt, 16, v1)
+                atomic_store_u64_relaxed(tgt, 8, v0)
+                atomic_store_u64_relaxed(tgt, 0, key)
 
     cpy.PyMutex_Unlock(ptr(ABC_MUTEX_ADDR))
 

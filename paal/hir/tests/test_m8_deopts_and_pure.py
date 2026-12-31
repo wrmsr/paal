@@ -658,6 +658,7 @@ def call_check_abc(c):
         assert ns['check_seq'](list) is True
         assert ns['check_sga'](plain_cls) is False
         assert ns['call_check_abc'](reg_target) is False
+        assert ns['call_check_abc'](int) is True
 
         before_seq = (api.get_code_state(ns['check_seq']) or {}).get('deopts', 0)
         before_abc = (api.get_code_state(ns['call_check_abc']) or {}).get('deopts', 0)
@@ -681,3 +682,122 @@ def call_check_abc(c):
     check(ns['check_seq'], [(int,), (list,), (plain_cls,)], [(str,), (dict,), (42,)])
     check(ns['check_sga'], [(int,), (list,), (plain_cls,)], [(str,), (42,)])
     check(ns['call_check_abc'], [(reg_target,), (int,)], [(plain_cls,), (42,)])
+
+
+def test_abc_cache_four_way_collision_does_not_deopt():
+    """
+    4-way set-associative `ABC_YES`/`ABC_NO` buckets hold up to 4 colliding `(type, ABC)` pairs without ping-pong
+    evictions or deopt storms on spliced `IsSubclassKnown` calls, and still invalidate cleanly on `ABC.register()`.
+    """
+
+    import abc  # noqa: PLC0415
+    import collections.abc  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+    from ...llpy.lib.typechecks import _CACHE_HASH_MUL  # noqa: PLC0415
+    from ...llpy.lib.typechecks import ABC_SHIFT  # noqa: PLC0415
+    from ...llpy.rtconsts import ABC_NO_ADDR  # noqa: PLC0415
+    from ...llpy.rtconsts import ABC_YES_ADDR  # noqa: PLC0415
+
+    assert ABC_YES_ADDR % 64 == 0
+    assert ABC_NO_ADDR % 64 == 0
+
+    hash_mul = int(_CACHE_HASH_MUL)
+    mask64 = (1 << 64) - 1
+
+    def abc_bucket(tp: type, cls: type) -> int:
+        tv = _rt.type_version(tp)
+        cv = _rt.type_version(cls)
+        assert tv and cv
+        key = (tv << 32) | cv
+        return ((key * hash_mul) & mask64) >> ABC_SHIFT
+
+    class MyAbc(abc.ABC):
+        @abc.abstractmethod
+        def marker(self):
+            raise NotImplementedError
+
+    # Force 4 distinct negative `(type, ABC)` pairs into the exact same bucket as `(int, Sequence)`.
+    assert issubclass(int, collections.abc.Sequence) is False
+    assert issubclass(int, MyAbc) is False
+    target_bucket = abc_bucket(int, collections.abc.Sequence)
+
+    colliding_seq_classes: list[type] = []
+    colliding_abc_classes: list[type] = []
+    for i in range(20000):
+        c = type(f'_AbcCol{i}', (), {})
+        assert issubclass(c, collections.abc.Sequence) is False
+        if len(colliding_seq_classes) < 1 and abc_bucket(c, collections.abc.Sequence) == target_bucket:
+            colliding_seq_classes.append(c)
+        if len(colliding_abc_classes) < 2 and abc_bucket(c, MyAbc) == target_bucket:
+            colliding_abc_classes.append(c)
+        if len(colliding_seq_classes) == 1 and len(colliding_abc_classes) == 2:
+            break
+
+    assert len(colliding_seq_classes) == 1 and len(colliding_abc_classes) == 2
+    plain_col = colliding_seq_classes[0]
+    reg_col_a, reg_col_b = colliding_abc_classes
+    assert (
+        abc_bucket(int, collections.abc.Sequence) ==
+        abc_bucket(plain_col, collections.abc.Sequence) ==
+        abc_bucket(reg_col_a, MyAbc) ==
+        abc_bucket(reg_col_b, MyAbc) ==
+        target_bucket
+    )
+
+    src = """
+def check_seq(c):
+    return issubclass(c, SEQ_TUP)
+
+def check_abc_helper(c):
+    return issubclass(c, ABC_TUP)
+
+def call_check_abc(c):
+    return check_abc_helper(c)
+"""
+    ns: dict[str, ta.Any] = {
+        'SEQ_TUP': (collections.abc.Sequence, list, tuple),
+        'ABC_TUP': (MyAbc, int),
+    }
+    exec(compile(src, '<test_abc_cache_four_way_collision>', 'exec'), ns)
+
+    with hir_session():
+        drive(ns['check_seq'], [(int,), (plain_col,)])
+        drive(ns['check_abc_helper'], [(reg_col_a,), (reg_col_b,)])
+        drive(ns['call_check_abc'], [(reg_col_a,), (reg_col_b,)])
+
+        assert 'IsSubclassKnown' in graph_of(ns['call_check_abc'])
+        assert ns['check_seq'](int) is False
+        assert ns['check_seq'](plain_col) is False
+        assert ns['call_check_abc'](reg_col_a) is False
+        assert ns['call_check_abc'](reg_col_b) is False
+
+        before_seq = (api.get_code_state(ns['check_seq']) or {}).get('deopts', 0)
+        before_abc = (api.get_code_state(ns['call_check_abc']) or {}).get('deopts', 0)
+        for _ in range(30):
+            assert ns['check_seq'](int) is False
+            assert ns['check_seq'](plain_col) is False
+            assert ns['call_check_abc'](reg_col_a) is False
+            assert ns['call_check_abc'](reg_col_b) is False
+        after_seq = (api.get_code_state(ns['check_seq']) or {}).get('deopts', 0)
+        after_abc = (api.get_code_state(ns['call_check_abc']) or {}).get('deopts', 0)
+        assert after_seq == before_seq, f'unexpected deopts on check_seq: {after_seq - before_seq}'
+        assert after_abc == before_abc, f'unexpected deopts on call_check_abc: {after_abc - before_abc}'
+
+        # `register()` invalidates the bucket cleanly and flips `reg_col_a` from False to True; registering `reg_col_b`
+        # too verifies colliding `ABC_YES` entries coexist in the same bucket with zero deopts.
+        MyAbc.register(reg_col_a)
+        assert ns['call_check_abc'](reg_col_a) is True
+        assert ns['call_check_abc'](reg_col_b) is False
+        assert ns['check_seq'](plain_col) is False
+
+        MyAbc.register(reg_col_b)
+        assert ns['call_check_abc'](reg_col_a) is True
+        assert ns['call_check_abc'](reg_col_b) is True
+        before_yes = (api.get_code_state(ns['call_check_abc']) or {}).get('deopts', 0)
+        for _ in range(30):
+            assert ns['call_check_abc'](reg_col_a) is True
+            assert ns['call_check_abc'](reg_col_b) is True
+            assert ns['check_seq'](plain_col) is False
+        after_yes = (api.get_code_state(ns['call_check_abc']) or {}).get('deopts', 0)
+        assert after_yes == before_yes, f'unexpected deopts on colliding ABC_YES: {after_yes - before_yes}'
