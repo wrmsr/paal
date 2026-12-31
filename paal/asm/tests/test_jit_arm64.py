@@ -5,7 +5,7 @@ binding, and branch patching on a real (emulated) CPU.
 """
 import pytest
 
-from ..arm64.assembler import Arm64Assembler
+from ..arch.arm64.assembler import Arm64Assembler
 from .tools.qemu import have_arm64_runner
 from .tools.qemu import run_arm64_blob
 

@@ -17,7 +17,7 @@ from .. import is_compiled
 from .. import is_installed
 from .. import shutdown
 from .. import take_compile_request
-from ..asm.arm64.assembler import Arm64Assembler
+from ..asm.arch.arm64.assembler import Arm64Assembler
 from ..testing import wait_compiled
 
 

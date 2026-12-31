@@ -8,9 +8,9 @@ import subprocess
 
 import pytest
 
-from ...amd64.encoding import encode_amd64_instruction
+from ...arch.amd64.encoding import encode_amd64_instruction
+from ...arch.arm64.encoding import encode_arm64_instruction
 from ...arches import Arch
-from ...arm64.encoding import encode_arm64_instruction
 from ...objfmts.elf.writing import ElfWriter
 from ...sections import SectionKind
 from ...tests.tools.corpus import corpus_files
@@ -57,7 +57,7 @@ def test_corpus_decode_round_trips(arch, target):
 
 
 def test_amd64_listing_smoke():
-    from ...amd64.assembler import Amd64Assembler  # noqa: PLC0415
+    from ...arch.amd64.assembler import Amd64Assembler  # noqa: PLC0415
     a = Amd64Assembler()
     a.emit('movl', a.EDI, a.EAX)
     a.emit('addl', a.ESI, a.EAX)

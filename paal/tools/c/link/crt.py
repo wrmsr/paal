@@ -1,10 +1,10 @@
 """Minimal pure-Python `_start` CRT assembly stubs emitted via `paal.asm` assemblers."""
-from ....asm.amd64.assembler import Amd64Assembler
-from ....asm.amd64.operands import RIP
-from ....asm.amd64.operands import Amd64Memory
+from ....asm.arch.amd64.assembler import Amd64Assembler
+from ....asm.arch.amd64.operands import RIP
+from ....asm.arch.amd64.operands import Amd64Memory
+from ....asm.arch.arm64.assembler import Arm64Assembler
+from ....asm.arch.arm64.operands import Arm64MemOffset
 from ....asm.arches import Arch
-from ....asm.arm64.assembler import Arm64Assembler
-from ....asm.arm64.operands import Arm64MemOffset
 from ....asm.modules import Module
 from ....asm.relocations import SymbolRef
 from ....asm.relocations import SymbolRefModifier

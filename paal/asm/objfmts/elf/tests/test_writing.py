@@ -6,9 +6,9 @@ import platform
 
 import pytest
 
-from ....amd64.assembler import Amd64Assembler
-from ....amd64.operands import mem
-from ....amd64.operands import rip
+from ....arch.amd64.assembler import Amd64Assembler
+from ....arch.amd64.operands import mem
+from ....arch.amd64.operands import rip
 from ....arches import Arch
 from ....modules import Module
 from ....relocations import SymbolRef

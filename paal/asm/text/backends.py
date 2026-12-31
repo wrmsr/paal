@@ -8,16 +8,16 @@ import struct
 import typing as ta
 
 from ...utils.abstract import Abstract
-from ..amd64.assembler import BranchRelax
-from ..amd64.encoding import encode_amd64
-from ..amd64.operands import RIP
-from ..amd64.operands import Amd64Memory
-from ..amd64.registers import Amd64Register
-from ..amd64.registers import Amd64RegisterClass
+from ..arch.amd64.assembler import BranchRelax
+from ..arch.amd64.encoding import encode_amd64
+from ..arch.amd64.operands import RIP
+from ..arch.amd64.operands import Amd64Memory
+from ..arch.amd64.registers import Amd64Register
+from ..arch.amd64.registers import Amd64RegisterClass
+from ..arch.arm64.assembler import make_arm64_branch_patch
+from ..arch.arm64.encoding import encode_arm64
+from ..arch.arm64.operands import Arm64Condition
 from ..arches import Arch
-from ..arm64.assembler import make_arm64_branch_patch
-from ..arm64.encoding import encode_arm64
-from ..arm64.operands import Arm64Condition
 from ..buffers import CodeBuffer
 from ..buffers import LabelResolver
 from ..labels import Label

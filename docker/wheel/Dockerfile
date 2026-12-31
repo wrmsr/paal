@@ -201,8 +201,13 @@ def _run_default():
             _wait_idle()
         assert paal.is_compiled(hot_default) and not eng.errors, eng.errors
         assert eng.self_enqueue is False, eng.self_enqueue
-        allowed_exact = {'paal.qbe', 'paal.asm', 'paal.asm.amd64', 'paal.asm.arm64'}
-        allowed_prefixes = ('paal.qbe.lite', 'paal.asm.lite', 'paal.asm.amd64.lite', 'paal.asm.arm64.lite')
+        allowed_exact = {'paal.qbe', 'paal.asm', 'paal.asm.arch', 'paal.asm.arch.amd64', 'paal.asm.arch.arm64'}
+        allowed_prefixes = (
+            'paal.qbe.lite',
+            'paal.asm.lite',
+            'paal.asm.arch.amd64.lite',
+            'paal.asm.arch.arm64.lite',
+        )
         leaked = sorted(
             m for m in sys.modules
             if (
@@ -274,8 +279,13 @@ def _run_thin_worker():
                 assert hot_worker(60) == exp
             _wait_idle()
         assert paal.is_compiled(hot_worker) and not eng.errors, eng.errors
-        allowed_exact = {'paal.qbe', 'paal.asm', 'paal.asm.amd64', 'paal.asm.arm64'}
-        allowed_prefixes = ('paal.qbe.lite', 'paal.asm.lite', 'paal.asm.amd64.lite', 'paal.asm.arm64.lite')
+        allowed_exact = {'paal.qbe', 'paal.asm', 'paal.asm.arch', 'paal.asm.arch.amd64', 'paal.asm.arch.arm64'}
+        allowed_prefixes = (
+            'paal.qbe.lite',
+            'paal.asm.lite',
+            'paal.asm.arch.amd64.lite',
+            'paal.asm.arch.arm64.lite',
+        )
         leaked = sorted(
             m for m in sys.modules
             if (

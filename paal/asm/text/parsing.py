@@ -11,7 +11,7 @@ import typing as ta
 
 from ...utils import check
 from ...utils import dataclasses as dc
-from ..amd64.assembler import nop_fill
+from ..arch.amd64.assembler import nop_fill
 from ..arches import Arch
 from ..buffers import CodeBuffer
 from ..dialects import AsmDialect

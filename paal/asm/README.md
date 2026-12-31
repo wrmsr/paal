@@ -27,7 +27,7 @@ recognize - an unencodable operand, an unknown opcode, an unsupported relocation
 Fluent assembly, in-memory, and run:
 
 ```python
-from paal.asm.amd64.assembler import Amd64Assembler
+from paal.asm.arch.amd64.assembler import Amd64Assembler
 
 asm = Amd64Assembler()
 top = asm.label()
@@ -71,8 +71,9 @@ python -m paal.asm disasm amd64 code.bin        # disassemble a flat code blob
 asm/
   errors bits labels relocations fragments buffers     # arch-neutral core
   sections symbols modules linking dialects arches
-  amd64/   registers operands addressing forms specs encoding decoding printing assembler
-  arm64/   registers operands immediates fields specs encoding decoding printing assembler
+  arch/
+    amd64/ registers operands addressing forms specs encoding decoding printing assembler
+    arm64/ registers operands immediates fields specs encoding decoding printing assembler
   objfmts/ elf/ macho/   (consts structs targets writing reading)
   text/    lexing amd64ops arm64ops backends datakinds parsing    # the gas-dialect frontend
   disasm/  sweeps listings objects                                # the disassembler + listings

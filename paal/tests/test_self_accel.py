@@ -1318,8 +1318,13 @@ try:
             assert user_fn(50) == exp
         assert wait_jit_idle(timeout=60.0)
     assert paal.is_compiled(user_fn)
-    allowed_exact = {'paal.qbe', 'paal.asm', 'paal.asm.amd64', 'paal.asm.arm64'}
-    allowed_prefixes = ('paal.qbe.lite', 'paal.asm.lite', 'paal.asm.amd64.lite', 'paal.asm.arm64.lite')
+    allowed_exact = {'paal.qbe', 'paal.asm', 'paal.asm.arch', 'paal.asm.arch.amd64', 'paal.asm.arch.arm64'}
+    allowed_prefixes = (
+        'paal.qbe.lite',
+        'paal.asm.lite',
+        'paal.asm.arch.amd64.lite',
+        'paal.asm.arch.arm64.lite',
+    )
     leaked = sorted(
         m for m in sys.modules
         if (

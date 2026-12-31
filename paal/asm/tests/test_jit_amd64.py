@@ -7,7 +7,7 @@ import platform
 
 import pytest
 
-from ..amd64.assembler import Amd64Assembler
+from ..arch.amd64.assembler import Amd64Assembler
 from ..linking import Amd64Linker
 from ..linking import link_module
 from ..linking import resolve_fragment
@@ -96,7 +96,7 @@ def test_intramodule_call_relocation():
 
 
 def test_resolve_fragment_patches_abs64():
-    from ..amd64.relocationkinds import Amd64RelocationKind  # noqa: PLC0415
+    from ..arch.amd64.relocationkinds import Amd64RelocationKind  # noqa: PLC0415
     from ..fragments import Fragment  # noqa: PLC0415
     from ..relocations import Relocation  # noqa: PLC0415
 

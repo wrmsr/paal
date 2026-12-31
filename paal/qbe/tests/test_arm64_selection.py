@@ -16,8 +16,8 @@ import shutil
 import subprocess
 import typing as ta
 
+from ...asm.arch.arm64.immediates import encode_logical_immediate
 from ...asm.arches import Arch
-from ...asm.arm64.immediates import encode_logical_immediate
 from ...asm.dialects import AsmDialect
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text

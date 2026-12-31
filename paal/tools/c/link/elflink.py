@@ -10,9 +10,9 @@ Pure-Python ELF64 linker for Linux `amd64` & `arm64`:
 import struct
 import typing as ta
 
-from ....asm.amd64.relocationkinds import Amd64RelocationKind
+from ....asm.arch.amd64.relocationkinds import Amd64RelocationKind
+from ....asm.arch.arm64.lite.fields import Arm64RelocationKind
 from ....asm.arches import Arch
-from ....asm.arm64.lite.fields import Arm64RelocationKind
 from ....asm.bits import align_up
 from ....asm.linking import Amd64Linker
 from ....asm.linking import Arm64Linker

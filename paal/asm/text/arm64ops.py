@@ -6,18 +6,18 @@ relocation operators are recognized and rejected.
 """
 import typing as ta
 
-from ..arm64.operands import Arm64Barrier
-from ..arm64.operands import Arm64Condition
-from ..arm64.operands import Arm64MemOffset
-from ..arm64.operands import Arm64MemPostIndex
-from ..arm64.operands import Arm64MemPreIndex
-from ..arm64.operands import Arm64MemReg
-from ..arm64.operands import Arm64RegShift
-from ..arm64.operands import Arm64ShiftedImmediate
-from ..arm64.operands import Arm64ShiftKind
-from ..arm64.operands import Arm64SysReg
-from ..arm64.registers import Arm64Register
-from ..arm64.registers import Arm64Registers
+from ..arch.arm64.operands import Arm64Barrier
+from ..arch.arm64.operands import Arm64Condition
+from ..arch.arm64.operands import Arm64MemOffset
+from ..arch.arm64.operands import Arm64MemPostIndex
+from ..arch.arm64.operands import Arm64MemPreIndex
+from ..arch.arm64.operands import Arm64MemReg
+from ..arch.arm64.operands import Arm64RegShift
+from ..arch.arm64.operands import Arm64ShiftedImmediate
+from ..arch.arm64.operands import Arm64ShiftKind
+from ..arch.arm64.operands import Arm64SysReg
+from ..arch.arm64.registers import Arm64Register
+from ..arch.arm64.registers import Arm64Registers
 from ..errors import AsmParseError
 from ..errors import UnsupportedFeatureError
 from ..relocations import SymbolRef

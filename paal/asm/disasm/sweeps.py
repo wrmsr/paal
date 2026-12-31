@@ -7,11 +7,11 @@ import typing as ta
 
 from ...utils import check
 from ...utils import dataclasses as dc
-from ..amd64.decoding import decode_amd64_instruction
-from ..amd64.printing import format_amd64_instruction
+from ..arch.amd64.decoding import decode_amd64_instruction
+from ..arch.amd64.printing import format_amd64_instruction
+from ..arch.arm64.decoding import decode_arm64_instruction
+from ..arch.arm64.printing import format_arm64_instruction
 from ..arches import Arch
-from ..arm64.decoding import decode_arm64_instruction
-from ..arm64.printing import format_arm64_instruction
 from ..dialects import AsmDialect
 from ..errors import DecodingError
 

@@ -1,9 +1,9 @@
 """Mach-O 64-bit relocatable object (`MH_OBJECT`) and `.a` archive loader for `paal.tools.c.link.macholink`."""
 import os
 
-from ....asm.amd64.relocationkinds import Amd64RelocationKind
+from ....asm.arch.amd64.relocationkinds import Amd64RelocationKind
+from ....asm.arch.arm64.lite.fields import Arm64RelocationKind
 from ....asm.arches import Arch
-from ....asm.arm64.lite.fields import Arm64RelocationKind
 from ....asm.lite.relocations import RelocationKind
 from ....asm.objfmts.ar import AR_MAGIC
 from ....asm.objfmts.ar import read_ar_archive

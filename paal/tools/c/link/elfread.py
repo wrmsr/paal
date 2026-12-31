@@ -8,9 +8,9 @@ import re
 import struct
 import typing as ta
 
-from ....asm.amd64.relocationkinds import Amd64RelocationKind
+from ....asm.arch.amd64.relocationkinds import Amd64RelocationKind
+from ....asm.arch.arm64.lite.fields import Arm64RelocationKind
 from ....asm.arches import Arch
-from ....asm.arm64.lite.fields import Arm64RelocationKind
 from ....asm.lite.relocations import RelocationKind
 from ....asm.modules import Module
 from ....asm.objfmts.elf import consts as ec

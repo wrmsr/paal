@@ -4,8 +4,8 @@ import weakref
 
 import pytest
 
-from ..amd64.assembler import Amd64Assembler
-from ..arm64.assembler import Arm64Assembler
+from ..arch.amd64.assembler import Amd64Assembler
+from ..arch.arm64.assembler import Arm64Assembler
 
 
 @pytest.mark.parametrize('factory', [Amd64Assembler, Arm64Assembler])

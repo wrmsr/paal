@@ -1,11 +1,11 @@
 """QBE + `paal.asm` code generator implementation compiling `IrModule` -> `paal.asm.modules.Module`."""
 import io
 
-from ....asm.amd64.assembler import Amd64Assembler
-from ....asm.amd64.operands import Amd64Memory
-from ....asm.amd64.operands import Amd64Segment
-from ....asm.arm64.assembler import Arm64Assembler
-from ....asm.arm64.operands import Arm64SysReg
+from ....asm.arch.amd64.assembler import Amd64Assembler
+from ....asm.arch.amd64.operands import Amd64Memory
+from ....asm.arch.amd64.operands import Amd64Segment
+from ....asm.arch.arm64.assembler import Arm64Assembler
+from ....asm.arch.arm64.operands import Arm64SysReg
 from ....asm.fragments import Fragment
 from ....asm.modules import Module as AsmModule
 from ....asm.sections import SectionKind

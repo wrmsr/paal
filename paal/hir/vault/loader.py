@@ -262,8 +262,8 @@ def patch_arm64_raw(
 ) -> bytes:
     """Apply `Arm64Linker` relocations targeting `'__pt'` at `base_addr + pt_offset`."""
 
-    from ...asm.arm64.lite.fields import Arm64RelocationKind  # noqa: PLC0415
-    from ...asm.arm64.lite.linking import apply_arm64_relocation  # noqa: PLC0415
+    from ...asm.arch.arm64.lite.fields import Arm64RelocationKind  # noqa: PLC0415
+    from ...asm.arch.arm64.lite.linking import apply_arm64_relocation  # noqa: PLC0415
 
     buf = bytearray(text_bytes)
     pt_sym_addr = base_addr + pt_offset

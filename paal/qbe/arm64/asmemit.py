@@ -16,20 +16,20 @@ bytes from there when the same Ins comes again.
 import struct
 import typing as ta
 
-from ...asm.arm64.assembler import Arm64Assembler
-from ...asm.arm64.encoding import encode_arm64
-from ...asm.arm64.operands import Arm64Barrier
-from ...asm.arm64.operands import Arm64Condition
-from ...asm.arm64.operands import Arm64MemOffset
-from ...asm.arm64.operands import Arm64MemPostIndex
-from ...asm.arm64.operands import Arm64MemPreIndex
-from ...asm.arm64.operands import Arm64MemReg
-from ...asm.arm64.operands import Arm64RegShift
-from ...asm.arm64.operands import Arm64ShiftedImmediate
-from ...asm.arm64.operands import Arm64ShiftKind
-from ...asm.arm64.operands import Arm64SysReg
-from ...asm.arm64.registers import Arm64Register
-from ...asm.arm64.registers import Arm64Registers
+from ...asm.arch.arm64.assembler import Arm64Assembler
+from ...asm.arch.arm64.encoding import encode_arm64
+from ...asm.arch.arm64.operands import Arm64Barrier
+from ...asm.arch.arm64.operands import Arm64Condition
+from ...asm.arch.arm64.operands import Arm64MemOffset
+from ...asm.arch.arm64.operands import Arm64MemPostIndex
+from ...asm.arch.arm64.operands import Arm64MemPreIndex
+from ...asm.arch.arm64.operands import Arm64MemReg
+from ...asm.arch.arm64.operands import Arm64RegShift
+from ...asm.arch.arm64.operands import Arm64ShiftedImmediate
+from ...asm.arch.arm64.operands import Arm64ShiftKind
+from ...asm.arch.arm64.operands import Arm64SysReg
+from ...asm.arch.arm64.registers import Arm64Register
+from ...asm.arch.arm64.registers import Arm64Registers
 from ...asm.labels import Label
 from ...asm.objfmts.dwarf import CfiDefCfa
 from ...asm.objfmts.dwarf import CfiDefCfaOffset

@@ -5,24 +5,24 @@ amd64 lock prefix round-tripping through decode.
 """
 import pytest
 
-from ..amd64.assembler import Amd64Assembler
-from ..amd64.decoding import decode_amd64_word
-from ..amd64.encoding import encode_amd64_instruction
-from ..amd64.instructions import Amd64Instruction
-from ..amd64.operands import Amd64Segment
-from ..amd64.operands import mem
-from ..amd64.operands import rip
-from ..amd64.printing import format_amd64_instruction
-from ..amd64.registers import Amd64Registers as AR  # noqa: N814,N817
+from ..arch.amd64.assembler import Amd64Assembler
+from ..arch.amd64.decoding import decode_amd64_word
+from ..arch.amd64.encoding import encode_amd64_instruction
+from ..arch.amd64.instructions import Amd64Instruction
+from ..arch.amd64.operands import Amd64Segment
+from ..arch.amd64.operands import mem
+from ..arch.amd64.operands import rip
+from ..arch.amd64.printing import format_amd64_instruction
+from ..arch.amd64.registers import Amd64Registers as AR  # noqa: N814,N817
+from ..arch.arm64.decoding import decode_arm64_instruction
+from ..arch.arm64.encoding import encode_arm64_instruction
+from ..arch.arm64.instructions import Arm64Instruction
+from ..arch.arm64.operands import Arm64Barrier
+from ..arch.arm64.operands import Arm64MemOffset
+from ..arch.arm64.operands import Arm64SysReg
+from ..arch.arm64.printing import format_arm64_instruction
+from ..arch.arm64.registers import Arm64Registers as XR  # noqa: N814,N817
 from ..arches import Arch
-from ..arm64.decoding import decode_arm64_instruction
-from ..arm64.encoding import encode_arm64_instruction
-from ..arm64.instructions import Arm64Instruction
-from ..arm64.operands import Arm64Barrier
-from ..arm64.operands import Arm64MemOffset
-from ..arm64.operands import Arm64SysReg
-from ..arm64.printing import format_arm64_instruction
-from ..arm64.registers import Arm64Registers as XR  # noqa: N814,N817
 from ..dialects import AsmDialect
 from ..objfmts.elf.reading import ElfReader
 from ..objfmts.elf.writing import ElfWriter

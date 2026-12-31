@@ -5,13 +5,13 @@ Linux, so byte-level execution is left to the user's machine; here llvm-mc is th
 """
 import pytest
 
-from ....amd64.assembler import Amd64Assembler
-from ....amd64.operands import rip
-from ....amd64.relocationkinds import Amd64RelocationKind
+from ....arch.amd64.assembler import Amd64Assembler
+from ....arch.amd64.operands import rip
+from ....arch.amd64.relocationkinds import Amd64RelocationKind
+from ....arch.arm64.assembler import Arm64Assembler
+from ....arch.arm64.lite.fields import Arm64RelocationKind
+from ....arch.arm64.operands import Arm64MemOffset
 from ....arches import Arch
-from ....arm64.assembler import Arm64Assembler
-from ....arm64.lite.fields import Arm64RelocationKind
-from ....arm64.operands import Arm64MemOffset
 from ....lite.errors import RelocationError
 from ....modules import Module
 from ....relocations import Relocation

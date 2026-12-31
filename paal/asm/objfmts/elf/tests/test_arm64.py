@@ -5,9 +5,9 @@ qemu. The program's exit status is the assertion. Skips without the cross toolch
 """
 import pytest
 
+from ....arch.arm64.assembler import Arm64Assembler
+from ....arch.arm64.operands import Arm64MemOffset
 from ....arches import Arch
-from ....arm64.assembler import Arm64Assembler
-from ....arm64.operands import Arm64MemOffset
 from ....modules import Module
 from ....relocations import SymbolRef
 from ....relocations import SymbolRefModifier

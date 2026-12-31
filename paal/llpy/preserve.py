@@ -23,8 +23,8 @@ from ..utils import check
 
 
 if ta.TYPE_CHECKING:
-    from ..asm.amd64.registers import Amd64Register
-    from ..asm.arm64.registers import Arm64Register
+    from ..asm.arch.amd64.registers import Amd64Register
+    from ..asm.arch.arm64.registers import Arm64Register
 
 
 ##
@@ -71,7 +71,7 @@ def _amd64_regs() -> tuple[tuple[Amd64Register, ...], tuple[Amd64Register, ...]]
     cached = _AMD64_REGS
     if cached is not None:
         return cached
-    from ..asm.amd64.registers import Amd64Registers  # noqa: PLC0415
+    from ..asm.arch.amd64.registers import Amd64Registers  # noqa: PLC0415
 
     # SysV AMD64 non-RAX caller-saved GPRs, ordered with the 6 integer argument registers first (`n_gargs` prefix).
     gprs = (
@@ -116,7 +116,7 @@ def _arm64_regs() -> tuple[
     cached = _ARM64_REGS
     if cached is not None:
         return cached
-    from ..asm.arm64.registers import Arm64Registers  # noqa: PLC0415
+    from ..asm.arch.arm64.registers import Arm64Registers  # noqa: PLC0415
 
     xs = (
         Arm64Registers.X0,
@@ -177,13 +177,13 @@ def warm_preserve(arch: str | None = None) -> None:
     ensure_asm_cache_warmer()
     a = arch or get_native_target().arch
     if a == 'amd64':
-        from ..asm.amd64 import assembler as _amd64_asm  # noqa: F401, PLC0415
-        from ..asm.amd64 import operands as _amd64_ops  # noqa: F401, PLC0415
+        from ..asm.arch.amd64 import assembler as _amd64_asm  # noqa: F401, PLC0415
+        from ..asm.arch.amd64 import operands as _amd64_ops  # noqa: F401, PLC0415
 
         _amd64_regs()
     elif a == 'arm64':
-        from ..asm.arm64 import assembler as _arm64_asm  # noqa: F401, PLC0415
-        from ..asm.arm64 import operands as _arm64_ops  # noqa: F401, PLC0415
+        from ..asm.arch.arm64 import assembler as _arm64_asm  # noqa: F401, PLC0415
+        from ..asm.arch.arm64 import operands as _arm64_ops  # noqa: F401, PLC0415
 
         _arm64_regs()
 
@@ -196,9 +196,9 @@ def _assemble_amd64(
         n_fargs: int,
         has_fp_ret: bool,
 ) -> tuple[bytes, int]:
-    from ..asm.amd64.assembler import Amd64Assembler  # noqa: PLC0415
-    from ..asm.amd64.operands import Amd64Memory  # noqa: PLC0415
-    from ..asm.amd64.operands import rip  # noqa: PLC0415
+    from ..asm.arch.amd64.assembler import Amd64Assembler  # noqa: PLC0415
+    from ..asm.arch.amd64.operands import Amd64Memory  # noqa: PLC0415
+    from ..asm.arch.amd64.operands import rip  # noqa: PLC0415
 
     check.arg(0 <= n_gargs <= 6, f'unsupported amd64 n_gargs: {n_gargs}')
     check.arg(0 <= n_fargs <= 8, f'unsupported amd64 n_fargs: {n_fargs}')
@@ -261,8 +261,8 @@ def _assemble_arm64(
         n_fargs: int,
         has_fp_ret: bool,
 ) -> tuple[bytes, int]:
-    from ..asm.arm64.assembler import Arm64Assembler  # noqa: PLC0415
-    from ..asm.arm64.operands import Arm64MemOffset  # noqa: PLC0415
+    from ..asm.arch.arm64.assembler import Arm64Assembler  # noqa: PLC0415
+    from ..asm.arch.arm64.operands import Arm64MemOffset  # noqa: PLC0415
 
     check.arg(0 <= n_gargs <= 8, f'unsupported arm64 n_gargs: {n_gargs}')
     check.arg(0 <= n_fargs <= 8, f'unsupported arm64 n_fargs: {n_fargs}')

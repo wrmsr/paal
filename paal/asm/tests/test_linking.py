@@ -1,8 +1,8 @@
 """Addresses and bytes in a placed image, checked independently of both code emitters."""
 import pytest
 
-from ..amd64.relocationkinds import Amd64RelocationKind as K  # noqa: N817
-from ..arm64.lite.fields import Arm64RelocationKind
+from ..arch.amd64.relocationkinds import Amd64RelocationKind as K  # noqa: N817
+from ..arch.arm64.lite.fields import Arm64RelocationKind
 from ..fragments import Fragment
 from ..linking import Amd64Linker
 from ..linking import Arm64Linker

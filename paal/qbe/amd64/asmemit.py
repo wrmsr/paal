@@ -17,14 +17,14 @@ bytes from there when the same Ins comes again.
 import struct
 import typing as ta
 
-from ...asm.amd64.assembler import Amd64Assembler
-from ...asm.amd64.encoding import encode_amd64
-from ...asm.amd64.operands import RIP
-from ...asm.amd64.operands import Amd64Memory
-from ...asm.amd64.operands import Amd64Segment
-from ...asm.amd64.registers import Amd64Register
-from ...asm.amd64.registers import Amd64RegisterClass
-from ...asm.amd64.registers import Amd64Registers
+from ...asm.arch.amd64.assembler import Amd64Assembler
+from ...asm.arch.amd64.encoding import encode_amd64
+from ...asm.arch.amd64.operands import RIP
+from ...asm.arch.amd64.operands import Amd64Memory
+from ...asm.arch.amd64.operands import Amd64Segment
+from ...asm.arch.amd64.registers import Amd64Register
+from ...asm.arch.amd64.registers import Amd64RegisterClass
+from ...asm.arch.amd64.registers import Amd64Registers
 from ...asm.labels import Label
 from ...asm.objfmts.dwarf import CfiDefCfa
 from ...asm.objfmts.dwarf import CfiDefCfaOffset

@@ -15,20 +15,20 @@ import typing as ta
 
 sys.setrecursionlimit(100000)
 
-from paal.asm.amd64.assembler import Amd64Assembler
-from paal.asm.amd64.decoding import decode_amd64_instruction
-from paal.asm.amd64.encoding import encode_amd64
-from paal.asm.amd64.operands import Amd64Memory
-from paal.asm.amd64.registers import Amd64Registers as R64
-from paal.asm.amd64.relocationkinds import Amd64RelocationKind
+from paal.asm.arch.amd64.assembler import Amd64Assembler
+from paal.asm.arch.amd64.decoding import decode_amd64_instruction
+from paal.asm.arch.amd64.encoding import encode_amd64
+from paal.asm.arch.amd64.operands import Amd64Memory
+from paal.asm.arch.amd64.registers import Amd64Registers as R64
+from paal.asm.arch.amd64.relocationkinds import Amd64RelocationKind
 from paal.asm.arches import Arch
-from paal.asm.arm64.assembler import Arm64Assembler
-from paal.asm.arm64.decoding import decode_arm64_word
-from paal.asm.arm64.encoding import encode_arm64
-from paal.asm.arm64.fields import Arm64RelocationKind
-from paal.asm.arm64.immediates import encode_logical_immediate
-from paal.asm.arm64.operands import Arm64MemOffset
-from paal.asm.arm64.registers import Arm64Registers as A64
+from paal.asm.arch.arm64.assembler import Arm64Assembler
+from paal.asm.arch.arm64.decoding import decode_arm64_word
+from paal.asm.arch.arm64.encoding import encode_arm64
+from paal.asm.arch.arm64.immediates import encode_logical_immediate
+from paal.asm.arch.arm64.lite.fields import Arm64RelocationKind
+from paal.asm.arch.arm64.operands import Arm64MemOffset
+from paal.asm.arch.arm64.registers import Arm64Registers as A64
 from paal.asm.buffers import CodeBuffer
 from paal.asm.fragments import Fragment
 from paal.asm.linking import Amd64Linker

@@ -3,8 +3,8 @@ Structural differential: assemble the same program text through llvm-mc (-filety
 ... is stage G; here we build the module directly and compare relocation *types* and symbol shapes our writer emits
 against what llvm-mc produces for an equivalent source), reading both with our ElfReader.
 """
-from ....amd64.assembler import Amd64Assembler
-from ....amd64.operands import rip
+from ....arch.amd64.assembler import Amd64Assembler
+from ....arch.amd64.operands import rip
 from ....arches import Arch
 from ....modules import Module
 from ....relocations import SymbolRef
@@ -49,7 +49,7 @@ def test_amd64_reloc_types_match_llvm():
 
 def test_data_abs64_reloc_type():
     # a pointer-sized data slot holding the address of a function -> R_X86_64_64
-    from ....amd64.relocationkinds import Amd64RelocationKind  # noqa: PLC0415
+    from ....arch.amd64.relocationkinds import Amd64RelocationKind  # noqa: PLC0415
     from ....relocations import Relocation  # noqa: PLC0415
 
     m = Module()

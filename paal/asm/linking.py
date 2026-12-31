@@ -13,9 +13,9 @@ import typing as ta
 
 from ..utils import dataclasses as dc
 from ..utils.abstract import Abstract
-from .amd64.relocationkinds import Amd64RelocationKind
-from .arm64.lite.fields import Arm64RelocationKind
-from .arm64.lite.linking import apply_arm64_relocation
+from .arch.amd64.relocationkinds import Amd64RelocationKind
+from .arch.arm64.lite.fields import Arm64RelocationKind
+from .arch.arm64.lite.linking import apply_arm64_relocation
 from .bits import align_up
 from .bits import fits_sint
 from .bits import fits_uint

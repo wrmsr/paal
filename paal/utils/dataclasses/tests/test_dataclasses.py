@@ -325,7 +325,7 @@ def test_no_gc_inheritance_copy_pickle_weakref_cycles_and_compiler_nodes() -> No
     import pickle  # noqa: PLC0415
     import weakref  # noqa: PLC0415
 
-    from ....asm.amd64.registers import Amd64Registers  # noqa: PLC0415
+    from ....asm.arch.amd64.registers import Amd64Registers  # noqa: PLC0415
     from ....bytecode.decoding import HandlerInfo  # noqa: PLC0415
     from ....mir import nodes as mir  # noqa: PLC0415
     from ....qbe.frontend import il  # noqa: PLC0415

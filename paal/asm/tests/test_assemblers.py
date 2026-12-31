@@ -1,6 +1,6 @@
-from ..amd64.assembler import Amd64Assembler
-from ..arm64.assembler import Arm64Assembler
-from ..arm64.decoding import decode_arm64_instruction
+from ..arch.amd64.assembler import Amd64Assembler
+from ..arch.arm64.assembler import Arm64Assembler
+from ..arch.arm64.decoding import decode_arm64_instruction
 
 
 def test_amd64_branch_relaxation_grows():

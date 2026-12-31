@@ -3,8 +3,8 @@
 paal/.manifests.json linguist-generated
 paal/_rt/_registry.c linguist-generated
 paal/asm/_dataclasses.py linguist-generated
-paal/asm/amd64/_dataclasses.py linguist-generated
-paal/asm/arm64/_dataclasses.py linguist-generated
+paal/asm/arch/amd64/_dataclasses.py linguist-generated
+paal/asm/arch/arm64/_dataclasses.py linguist-generated
 paal/cpy/_dataclasses.py linguist-generated
 paal/hir/_dataclasses.py linguist-generated
 paal/hir/ir/_dataclasses.py linguist-generated

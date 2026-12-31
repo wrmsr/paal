@@ -8,9 +8,9 @@ import typing as ta
 
 from ....utils import check
 from ....utils import dataclasses as dc
-from ...amd64.relocationkinds import Amd64RelocationKind
+from ...arch.amd64.relocationkinds import Amd64RelocationKind
+from ...arch.arm64.lite.fields import Arm64RelocationKind
 from ...arches import Arch
-from ...arm64.lite.fields import Arm64RelocationKind
 from ...modules import Module
 from ...sections import SectionKind
 from ...symbols import CommonSymbolDef

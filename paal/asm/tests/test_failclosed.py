@@ -5,18 +5,18 @@ object readers/writers.
 """
 import pytest
 
-from ..amd64.encoding import encode_amd64_instruction
-from ..amd64.instructions import Amd64Instruction
-from ..amd64.operands import mem
-from ..amd64.registers import Amd64Registers as AR  # noqa: N814,N817
+from ..arch.amd64.encoding import encode_amd64_instruction
+from ..arch.amd64.instructions import Amd64Instruction
+from ..arch.amd64.operands import mem
+from ..arch.amd64.registers import Amd64Registers as AR  # noqa: N814,N817
+from ..arch.arm64.decoding import decode_arm64_word
+from ..arch.arm64.encoding import encode_arm64_instruction
+from ..arch.arm64.instructions import Arm64Instruction
+from ..arch.arm64.operands import Arm64MemOffset
+from ..arch.arm64.operands import Arm64RegShift
+from ..arch.arm64.operands import Arm64ShiftKind
+from ..arch.arm64.registers import Arm64Registers as XR  # noqa: N814,N817
 from ..arches import Arch
-from ..arm64.decoding import decode_arm64_word
-from ..arm64.encoding import encode_arm64_instruction
-from ..arm64.instructions import Arm64Instruction
-from ..arm64.operands import Arm64MemOffset
-from ..arm64.operands import Arm64RegShift
-from ..arm64.operands import Arm64ShiftKind
-from ..arm64.registers import Arm64Registers as XR  # noqa: N814,N817
 from ..errors import AsmParseError
 from ..errors import DecodingError
 from ..errors import EncodingError
@@ -69,7 +69,7 @@ def test_arm64_register_shift_limits():
 
 
 def test_decode_garbage():
-    from ..amd64.decoding import decode_amd64_word  # noqa: PLC0415
+    from ..arch.amd64.decoding import decode_amd64_word  # noqa: PLC0415
 
     with pytest.raises(DecodingError):
         decode_amd64_word(b'\x06')  # 0x06 is an unallocated opcode on x86-64
@@ -123,7 +123,7 @@ def test_amd64_memory_rejects_rsp_index():
 
 def test_amd64_memory_refuses_a_displacement_wider_than_32_bits():
     # docs/50: a 64-bit absolute address folded into an addressing mode was silently truncated to its low 32 bits
-    from ..amd64.addressing import encode_memory_rm
+    from ..arch.amd64.addressing import encode_memory_rm
 
     encode_memory_rm(mem(base=AR.R8, disp=0x7FFFFFFF), trailing=0)
     with pytest.raises(ValueError, match='does not fit'):

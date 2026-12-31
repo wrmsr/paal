@@ -21,8 +21,8 @@ import unittest.mock
 import pytest
 
 from ... import _rt
-from ...asm.amd64.assembler import Amd64Assembler
-from ...asm.amd64.operands import Amd64Memory
+from ...asm.arch.amd64.assembler import Amd64Assembler
+from ...asm.arch.amd64.operands import Amd64Memory
 from ...llpy.preserve import PRESERVE_WRAPPERS
 from ...llpy.preserve import assemble_preserve_wrapper
 from ...qbe.amd64 import targ as amd64_targ

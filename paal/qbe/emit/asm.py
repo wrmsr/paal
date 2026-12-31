@@ -130,14 +130,14 @@ _DAT_SIZES: ta.Mapping[int, int] = frozendict({
 
 def _abs_kind(arch: Arch, size: int) -> RelocationKind:
     if arch is Arch.AMD64:
-        from ...asm.amd64.relocationkinds import Amd64RelocationKind  # noqa: PLC0415
+        from ...asm.arch.amd64.relocationkinds import Amd64RelocationKind  # noqa: PLC0415
         if size == 8:
             return Amd64RelocationKind.ABS64
         if size == 4:
             return Amd64RelocationKind.ABS32
 
     elif arch is Arch.ARM64:
-        from ...asm.arm64.lite.fields import Arm64RelocationKind  # noqa: PLC0415
+        from ...asm.arch.arm64.lite.fields import Arm64RelocationKind  # noqa: PLC0415
         if size == 8:
             return Arm64RelocationKind.ABS64
         if size == 4:
@@ -148,10 +148,10 @@ def _abs_kind(arch: Arch, size: int) -> RelocationKind:
 
 def _pcrel32_kind(arch: Arch) -> RelocationKind:
     if arch is Arch.AMD64:
-        from ...asm.amd64.relocationkinds import Amd64RelocationKind  # noqa: PLC0415
+        from ...asm.arch.amd64.relocationkinds import Amd64RelocationKind  # noqa: PLC0415
         return Amd64RelocationKind.PC32
     if arch is Arch.ARM64:
-        from ...asm.arm64.lite.fields import Arm64RelocationKind  # noqa: PLC0415
+        from ...asm.arch.arm64.lite.fields import Arm64RelocationKind  # noqa: PLC0415
         return Arm64RelocationKind.PREL32
     raise UnsupportedFeatureError(f'no 32-bit PC-relative relocation on {arch.value}')
 
@@ -269,11 +269,11 @@ class TemplateCache(ta.Generic[T]):
 
 def _make_assembler(arch: Arch) -> AssemblerBase:
     if arch is Arch.AMD64:
-        from ...asm.amd64.assembler import Amd64Assembler  # noqa: PLC0415
+        from ...asm.arch.amd64.assembler import Amd64Assembler  # noqa: PLC0415
         return Amd64Assembler()
 
     if arch is Arch.ARM64:
-        from ...asm.arm64.assembler import Arm64Assembler  # noqa: PLC0415
+        from ...asm.arch.arm64.assembler import Arm64Assembler  # noqa: PLC0415
         return Arm64Assembler()
 
     raise UnsupportedFeatureError(f'unsupported arch: {arch!r}')
