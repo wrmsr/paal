@@ -27,6 +27,9 @@ These points are the most frequently forgotten / violated pieces of advice, kept
     - **Especially** given our particular runtime environment - in which accidentally allocating long-lived objects on
       the wrong threads can cause unbounded, ever-growing, process-permanent memory fragmentation, which is why we have
       a whole 'clean' thread system.
+  - Seek to aggressively reduce the number of places involved with making a code change (like adding a pass). Additional
+    abstraction or machinery that allows for this is frequently a good call, and can even be worth it even with a single
+    callsite / implementation. That's **not** to say prematurely abstract, just.. practively separate concerns.
 - Past tuples of 3 elements, **strongly** and **eagerly** consider a `ta.NamedTuple`, or even just a named type alias,
   for things like collection items and return values. Performance-wise these are generally heavily optimized by our jit
   anyway.
