@@ -115,6 +115,7 @@ class RecordDef:
     fields: tuple[FieldDecl, ...] | None = None  # None while incomplete / forward-declared
     align_override: int | None = None
     is_packed: bool = False
+    pack_align: int | None = None
 
     @property
     def is_complete(self) -> bool:
@@ -176,6 +177,7 @@ class RecordRegistry:
             *,
             align_override: int | None = None,
             is_packed: bool = False,
+            pack_align: int | None = None,
     ) -> RecordDef:
         prev = self._defs[record_id]
         updated = RecordDef(
@@ -185,6 +187,7 @@ class RecordRegistry:
             fields=tuple(fields),
             align_override=align_override,
             is_packed=is_packed,
+            pack_align=pack_align,
         )
         self._defs[record_id] = updated
         return updated

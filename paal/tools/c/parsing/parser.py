@@ -22,8 +22,8 @@ class NativeCParser(CParser):
         self._lexer = lexer if lexer is not None else CLexer()
 
     def parse(self, source: str, *, filename: str = '<input>') -> TranslationUnit:
-        tokens = self._lexer.tokenize(source, filename=filename)
-        state = ParseState(tokens)
+        tokens, pack_aligns = self._lexer.tokenize_with_pragmas(source, filename=filename)
+        state = ParseState(tokens, pack_aligns=pack_aligns)
 
         # Wire mutually recursive sub-parsers via late-bound lambdas (zero circular import or state leaks).
         expr_parser: ExprParser

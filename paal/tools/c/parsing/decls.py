@@ -475,7 +475,9 @@ class DeclParser:
         return TypeofSpec(target, unqual=unqual, span=kw.span.merge(end.span))
 
     def _parse_record_spec(self) -> RecordSpec:
+        tok_idx = self._s.pos
         kw = self._s.advance()
+        pack_align = self._s.pack_align_at(tok_idx)
         is_union = kw.kind is TokenKind.KW_UNION
         attrs: list[GnuAttr] = list(self.parse_gnu_attrs())
         tag: str | None = None
@@ -518,6 +520,7 @@ class DeclParser:
             tag=tag,
             members=tuple(members) if members is not None else None,
             attrs=tuple(attrs),
+            pack_align=pack_align if members is not None else None,
             span=kw.span.merge(end_span),
         )
 

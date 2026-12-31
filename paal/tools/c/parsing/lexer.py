@@ -78,11 +78,136 @@ def _is_ident_cont(ch: str) -> bool:
     return ch.isalnum() or ch == '_' or ch == '$'
 
 
+def _strip_pragma_comments(text: str) -> str:
+    while '/*' in text:
+        s = text.find('/*')
+        e = text.find('*/', s + 2)
+        if e < 0:
+            text = text[:s]
+            break
+        text = text[:s] + ' ' + text[e + 2:]
+    sl = text.find('//')
+    if sl >= 0:
+        text = text[:sl]
+    return text.strip()
+
+
+def _parse_pack_int(raw: str) -> int | None:
+    try:
+        v = int(raw, 0)
+    except ValueError:
+        return None
+    if v == 0 or (v > 0 and (v & (v - 1)) == 0):
+        return v
+    return None
+
+
+def _apply_pragma_pack(
+        directive_line: str,
+        cur_pack: int | None,
+        pack_stack: list[tuple[str | None, int | None]],
+) -> int | None:
+    cleaned = _strip_pragma_comments(directive_line)
+    rest = cleaned[len('pragma'):].lstrip()
+    if not rest.startswith('pack'):
+        return cur_pack
+
+    after_pack = rest[len('pack'):].lstrip()
+    if not after_pack.startswith('('):
+        return cur_pack
+
+    close = after_pack.rfind(')')
+    if close < 0:
+        return cur_pack
+
+    inner = after_pack[1:close].strip()
+    if not inner:
+        return None
+
+    args = [p.strip() for p in inner.split(',') if p.strip()]
+    if not args:
+        return None
+
+    if len(args) == 1:
+        a = args[0]
+        if a == 'push':
+            pack_stack.append((None, cur_pack))
+            return cur_pack
+
+        if a == 'pop':
+            return pack_stack.pop()[1] if pack_stack else None
+
+        if a == 'show':
+            return cur_pack
+
+        n = _parse_pack_int(a)
+        if n is not None:
+            return None if n == 0 else n
+        return cur_pack
+
+    cmd = args[0]
+    if cmd == 'push':
+        if len(args) == 2:
+            n = _parse_pack_int(args[1])
+            if n is not None:
+                pack_stack.append((None, cur_pack))
+                return None if n == 0 else n
+            pack_stack.append((args[1], cur_pack))
+            return cur_pack
+
+        ident = args[1]
+        n = _parse_pack_int(args[2])
+        pack_stack.append((ident, cur_pack))
+        if n is not None:
+            return None if n == 0 else n
+        return cur_pack
+
+    if cmd == 'pop':
+        if len(args) == 2:
+            n = _parse_pack_int(args[1])
+            if n is not None:
+                if pack_stack:
+                    pack_stack.pop()
+                return None if n == 0 else n
+
+            ident = args[1]
+            for i in range(len(pack_stack) - 1, -1, -1):
+                if pack_stack[i][0] == ident:
+                    restored = pack_stack[i][1]
+                    del pack_stack[i:]
+                    return restored
+            return cur_pack
+
+        ident = args[1]
+        n = _parse_pack_int(args[2])
+        for i in range(len(pack_stack) - 1, -1, -1):
+            if pack_stack[i][0] == ident:
+                del pack_stack[i:]
+                break
+        if n is not None:
+            return None if n == 0 else n
+        return cur_pack
+
+    return cur_pack
+
+
 class CLexer:
     """Scans preprocessed C11 + GNU C source into `Token`s with accurate `SourceSpan`s."""
 
     def tokenize(self, source: str, *, filename: str = '<input>') -> list[Token]:
+        tokens, _ = self.tokenize_with_pragmas(source, filename=filename)
+        return tokens
+
+    def tokenize_with_pragmas(
+            self,
+            source: str,
+            *,
+            filename: str = '<input>',
+    ) -> tuple[list[Token], dict[int, int]]:
         tokens: list[Token] = []
+        pack_aligns: dict[int, int] = {}
+        cur_pack: int | None = None
+        pack_stack: list[tuple[str | None, int | None]] = []
         src = source
         n = len(src)
         pos = 0
@@ -129,6 +254,11 @@ class CLexer:
                     col = 1
                     at_line_start = True
                     continue
+
+                if directive_line.startswith('pragma') and (
+                    len(directive_line) == 6 or directive_line[6].isspace()
+                ):
+                    cur_pack = _apply_pragma_pack(directive_line, cur_pack, pack_stack)
 
                 # Skip `#pragma`, `#ident`, etc.
                 pos = end + 1 if end < n else n
@@ -186,6 +316,8 @@ class CLexer:
                 text = src[start:pos]
                 col += pos - start
                 kind = KEYWORDS.get(text, TokenKind.IDENT)
+                if cur_pack is not None and kind in (TokenKind.KW_STRUCT, TokenKind.KW_UNION):
+                    pack_aligns[len(tokens)] = cur_pack
                 tokens.append(Token(kind, text, SourceSpan(cur_file, start_line, start_col, line, col)))
                 continue
 
@@ -224,7 +356,7 @@ class CLexer:
             raise ParseError(f'unexpected character {ch!r}', location=SourceLocation(cur_file, line, col))
 
         tokens.append(Token(TokenKind.EOF, '', SourceSpan(cur_file, line, col, line, col)))
-        return tokens
+        return tokens, pack_aligns
 
     def _parse_line_directive(self, body: str) -> tuple[int | None, str | None]:
         parts = body.split()

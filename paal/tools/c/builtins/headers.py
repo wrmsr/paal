@@ -362,6 +362,48 @@ def _stdatomic_header() -> str:
     )
 
 
+def _darwin_os_log_header() -> str:
+    """
+    Darwin fallback `<os/log.h>` shim.
+
+    Apple's SDK `<os/log.h>` unconditionally `#error`s without Clang's proprietary `__builtin_os_log_format` binary log
+    encoder (even upstream GCC on macOS cannot parse it). Providing this minimal API-compatible shim lets Darwin
+    programs like CPython (`Python/pylifecycle.c`) compile cleanly without requiring Apple Clang internals.
+    """
+
+    return (
+        '#ifndef _PAAL_C_DARWIN_OS_LOG_H\n'
+        '#define _PAAL_C_DARWIN_OS_LOG_H\n'
+        '#include <stdbool.h>\n'
+        '#include <stdint.h>\n'
+        'typedef struct os_log_s *os_log_t;\n'
+        'typedef uint8_t os_log_type_t;\n'
+        'enum {\n'
+        '    OS_LOG_TYPE_DEFAULT = 0x00,\n'
+        '    OS_LOG_TYPE_INFO = 0x01,\n'
+        '    OS_LOG_TYPE_DEBUG = 0x02,\n'
+        '    OS_LOG_TYPE_ERROR = 0x10,\n'
+        '    OS_LOG_TYPE_FAULT = 0x11\n'
+        '};\n'
+        '#define OS_LOG_DEFAULT ((os_log_t)0)\n'
+        '#define OS_LOG_DISABLED ((os_log_t)0)\n'
+        'extern os_log_t os_log_create(const char *subsystem, const char *category);\n'
+        'extern bool os_log_type_enabled(os_log_t oslog, os_log_type_t type);\n'
+        'static __inline__ void _paal_os_log_noop(os_log_t log, os_log_type_t type, const char *fmt, ...) {\n'
+        '    (void)log;\n'
+        '    (void)type;\n'
+        '    (void)fmt;\n'
+        '}\n'
+        '#define os_log_with_type(log, type, format, ...) _paal_os_log_noop((log), (type), (format), ##__VA_ARGS__)\n'
+        '#define os_log(log, format, ...) os_log_with_type((log), OS_LOG_TYPE_DEFAULT, (format), ##__VA_ARGS__)\n'
+        '#define os_log_info(log, format, ...) os_log_with_type((log), OS_LOG_TYPE_INFO, (format), ##__VA_ARGS__)\n'
+        '#define os_log_debug(log, format, ...) os_log_with_type((log), OS_LOG_TYPE_DEBUG, (format), ##__VA_ARGS__)\n'
+        '#define os_log_error(log, format, ...) os_log_with_type((log), OS_LOG_TYPE_ERROR, (format), ##__VA_ARGS__)\n'
+        '#define os_log_fault(log, format, ...) os_log_with_type((log), OS_LOG_TYPE_FAULT, (format), ##__VA_ARGS__)\n'
+        '#endif\n'
+    )
+
+
 def build_builtin_headers_fs(target: TargetSpec) -> DictFs:
     """Build an in-memory DictFs containing compiler-owned freestanding C11 headers."""
 
@@ -376,6 +418,8 @@ def build_builtin_headers_fs(target: TargetSpec) -> DictFs:
         'inttypes.h': _inttypes_header(),
         'stdatomic.h': _stdatomic_header(),
     }
+    if target.os is TargetOs.DARWIN:
+        headers['os/log.h'] = _darwin_os_log_header()
     return DictFs({
         posixpath.join(BUILTIN_INCLUDE_DIR, name): text
         for name, text in headers.items()

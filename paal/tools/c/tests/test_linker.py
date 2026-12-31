@@ -847,3 +847,42 @@ def test_darwin_sdk_predefines_and_common_symbols_link(target_fn) -> None:
     assert '_PyFPE_counter' in exe_syms
     assert '_PyFPE_jbuf' in exe_syms
     assert '_main' in exe_syms
+
+
+@pytest.mark.parametrize('target_fn', [target_darwin_arm64, target_darwin_amd64])
+def test_darwin_mach_pragma_pack_and_os_log_shim(target_fn) -> None:
+    """Verify Darwin `#pragma pack(push, 4)` Mach structs and builtin `<os/log.h>` fallback (`Python/pylifecycle.c`)."""
+
+    src = """
+    #include <stdint.h>
+    #include <os/log.h>
+
+    #pragma pack(push, 4)
+    typedef struct {
+        uint32_t msgh_trailer_type;
+        uint32_t msgh_trailer_size;
+        uint32_t msgh_seqno;
+        uint32_t msgh_sender[2];
+        uint32_t msgh_audit[8];
+        uint64_t msgh_context;
+    } mach_msg_context_trailer_t;
+    #pragma pack(pop)
+
+    _Static_assert(sizeof(mach_msg_context_trailer_t) == 60, "struct changed size unexpectedly");
+
+    int main(void) {
+        os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_ERROR, "%{public}s", "hello");
+        os_log(OS_LOG_DEFAULT, "plain");
+        return (int)sizeof(mach_msg_context_trailer_t) - 60 + (OS_LOG_TYPE_DEFAULT == 0 ? 0 : 1);
+    }
+    """
+    target = target_fn()
+    drv = CompilerDriver(verify_ir=True)
+    res = drv.compile_unit(SourceInput('pylifecycle_like.c', src), config=CompileConfig(target=target))
+    exe = drv.link_units(
+        [LinkInput('pylifecycle_like.o', raw_bytes=res.object_bytes)],
+        config=LinkConfig(target=target, crt_mode=CrtMode.NONE, libraries=()),
+    )
+    m_exe = MachoReader().read(exe.data)
+    assert m_exe.filetype == mc.MH_EXECUTE
+    assert '_main' in {s.name for s in m_exe.symbols}

@@ -372,7 +372,13 @@ class TypeResolver:
                         is_packed=f_packed,
                     ))
 
-            self._records.define(ref.record_id, fields, align_override=align_ov, is_packed=is_packed)
+            self._records.define(
+                ref.record_id,
+                fields,
+                align_override=align_ov,
+                is_packed=is_packed,
+                pack_align=node.pack_align,
+            )
 
         return ref
 

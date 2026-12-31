@@ -304,7 +304,12 @@ class _PpSession:
                 elif dname == 'pragma':
                     if rest and rest[0].text == 'once':
                         self._pragma_once.add(filename)
-                    self._out.append('\n')
+                        self._out.append('\n')
+                    elif rest and rest[0].text == 'pack':
+                        exp = self._expander.expand(rest[1:])
+                        self._out.append(f'#pragma pack {render_pp_tokens(exp)}\n')
+                    else:
+                        self._out.append('\n')
                     emitted_line += 1
                 elif dname == 'error':
                     msg = render_pp_tokens(rest)
@@ -348,7 +353,9 @@ class _PpSession:
 
             expanded = self._expander.expand(ln, refill=refill)
             if expanded:
-                self._out.append(render_pp_tokens(expanded))
+                rendered = render_pp_tokens(expanded)
+                self._out.append(rendered)
+                emitted_line += rendered.count('\n')
             self._out.append('\n')
             emitted_line += 1
 

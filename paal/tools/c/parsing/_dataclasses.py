@@ -5291,23 +5291,24 @@ def _process_dataclass__8bc62f508e56b1d2f3d1d3fcf7cdbfc50993de1d():
 
 
 @_register(
-    installer_sha1='d155b0e9a1a20cabca918fc60927d089950342c6',
+    installer_sha1='71151a50e4d9a63125686416a304e23a5441e9fa',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
             ", False, False), ((('is_union', True, True, None, True, False, None, False, None), 'instance', 'missing', "
             "False), (('tag', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('member"
             "s', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('attrs', True, True,"
-            " None, True, False, None, False, None), 'instance', 'value', False), (('span', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), (()"
-            ", (), False, False), (), (False,), (False,), (None,), (None,)))"
+            " None, True, False, None, False, None), 'instance', 'value', False), (('pack_align', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'value', False), (('span', True, True, None, True, False, None, "
+            "False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), Fals"
+            "e, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.tools.c.parsing.ast', 'RecordSpec'),
     ),
 )
-def _process_dataclass__d155b0e9a1a20cabca918fc60927d089950342c6():
+def _process_dataclass__71151a50e4d9a63125686416a304e23a5441e9fa():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5316,7 +5317,8 @@ def _process_dataclass__d155b0e9a1a20cabca918fc60927d089950342c6():
     ):
         __dc_gen__init__default__attrs__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__default__members__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__span__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__pack_align__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__span__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__tag__ = __dc_gen__spec__.fields[1].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
@@ -5335,13 +5337,14 @@ def _process_dataclass__d155b0e9a1a20cabca918fc60927d089950342c6():
                     self.tag == other.tag and
                     self.members == other.members and
                     self.attrs == other.attrs and
+                    self.pack_align == other.pack_align and
                     self.span == other.span
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('is_union', 'tag', 'members', 'attrs', 'span'))
+        __dc_gen__frozen_field_names__ = frozenset(('is_union', 'tag', 'members', 'attrs', 'pack_align', 'span'))
 
         def __setattr__(
             self,
@@ -5370,6 +5373,7 @@ def _process_dataclass__d155b0e9a1a20cabca918fc60927d089950342c6():
                 self.tag,
                 self.members,
                 self.attrs,
+                self.pack_align,
                 self.span,
             ))
 
@@ -5381,12 +5385,14 @@ def _process_dataclass__d155b0e9a1a20cabca918fc60927d089950342c6():
             tag=__dc_gen__init__default__tag__,
             members=__dc_gen__init__default__members__,
             attrs=__dc_gen__init__default__attrs__,
+            pack_align=__dc_gen__init__default__pack_align__,
             span=__dc_gen__init__default__span__,
         ):
             __dc_gen__object_setattr__(self, 'is_union', is_union)
             __dc_gen__object_setattr__(self, 'tag', tag)
             __dc_gen__object_setattr__(self, 'members', members)
             __dc_gen__object_setattr__(self, 'attrs', attrs)
+            __dc_gen__object_setattr__(self, 'pack_align', pack_align)
             __dc_gen__object_setattr__(self, 'span', span)
 
         __dc_gen__set_cls_attr__(
@@ -5400,6 +5406,7 @@ def _process_dataclass__d155b0e9a1a20cabca918fc60927d089950342c6():
                 'tag',
                 'members',
                 'attrs',
+                'pack_align',
                 'span',
             ),
             return_type=None,
@@ -5413,6 +5420,7 @@ def _process_dataclass__d155b0e9a1a20cabca918fc60927d089950342c6():
                 f"tag={self.tag!r}, "
                 f"members={self.members!r}, "
                 f"attrs={self.attrs!r}, "
+                f"pack_align={self.pack_align!r}, "
                 f"span={self.span!r}"
                 ")"
             )

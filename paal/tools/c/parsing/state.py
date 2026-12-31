@@ -29,14 +29,19 @@ class ParseState:
             tokens: ta.Sequence[Token],
             *,
             builtin_typedefs: ta.AbstractSet[str] = _DEFAULT_BUILTIN_TYPEDEFS,
+            pack_aligns: ta.Mapping[int, int] | None = None,
     ) -> None:
         super().__init__()
 
         self._tokens = tokens
         self._pos = 0
         self._n = len(tokens)
+        self._pack_aligns: ta.Mapping[int, int] = pack_aligns if pack_aligns is not None else {}
         # Each scope maps ident -> True (typedef name) or False (shadowed by non-typedef symbol).
         self._scopes: list[dict[str, bool]] = [{name: True for name in builtin_typedefs}]
+
+    def pack_align_at(self, idx: int) -> int | None:
+        return self._pack_aligns.get(idx)
 
     @property
     def pos(self) -> int:

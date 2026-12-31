@@ -121,6 +121,7 @@ class RecordSpec(TypeSpecNode):
     tag: str | None = None
     members: tuple[FieldDeclNode | StaticAssertNode, ...] | None = None
     attrs: tuple[GnuAttr, ...] = ()
+    pack_align: int | None = None
     span: SourceSpan = EMPTY_SPAN
 
 

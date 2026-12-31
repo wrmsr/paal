@@ -1567,3 +1567,161 @@ def test_elflink_dso_handle_atexit_and_rt_builtins(tmp_path) -> None:
 
     out = subprocess.check_output([exe_path, so_path], text=True, timeout=10)
     assert out == 'init=77\nso_atexit=77\nexe_atexit\n'
+
+
+_PRAGMA_PACK_TEST_C = r"""
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#pragma pack(push, 4)
+typedef struct {
+    void *address;
+    uint32_t deallocate : 8;
+    uint32_t copy : 8;
+    uint32_t pad1 : 8;
+    uint32_t type : 8;
+    uint32_t size;
+} MachOolDesc;
+
+typedef struct {
+    uint64_t context;
+    uint32_t name;
+    uint16_t flags : 16;
+    uint32_t disposition : 8;
+    uint32_t type : 8;
+} MachGuardedPortDesc;
+
+typedef struct {
+    uint32_t t_type;
+    uint32_t t_size;
+    uint32_t seqno;
+    uint32_t sender[2];
+    uint32_t audit[8];
+    uint64_t context;
+} MachContextTrailer;
+
+typedef struct {
+    uint32_t a;
+    uint64_t b;
+} Pack4U32U64;
+
+typedef struct {
+    uint32_t a;
+    _Alignas(16) uint64_t b;
+} Pack4FieldAlign;
+
+typedef struct __attribute__((aligned(16))) {
+    uint32_t a;
+    uint64_t b;
+} Pack4StructAlign;
+
+typedef struct {
+    uint8_t a;
+    uint64_t b : 40;
+    uint64_t c : 40;
+} Pack4Bf64;
+
+typedef struct {
+    uint8_t a;
+    uint32_t b : 28;
+} Pack4Bf32;
+
+typedef struct {
+    uint32_t a : 1;
+    uint64_t : 0;
+    uint8_t b;
+} Pack4ZeroBf;
+
+typedef union {
+    uint64_t a;
+    uint32_t b[3];
+} Pack4Union;
+#pragma pack(pop)
+
+_Static_assert(sizeof(MachOolDesc) == 16, "MachOolDesc");
+_Static_assert(sizeof(MachGuardedPortDesc) == 16, "MachGuardedPortDesc");
+_Static_assert(sizeof(MachContextTrailer) == 60, "MachContextTrailer");
+_Static_assert(sizeof(Pack4U32U64) == 12, "Pack4U32U64");
+
+typedef struct {
+    uint32_t a;
+    uint64_t b;
+} DefaultU32U64;
+
+#pragma pack(push, outer_tag, 1)
+typedef struct { uint8_t a; uint32_t b; uint64_t c; } Pack1;
+#pragma pack(push, inner_tag, 2)
+typedef struct { uint8_t a; uint32_t b; } Pack2;
+#pragma pack(pop, outer_tag)
+typedef struct { uint8_t a; uint32_t b; } RestoredDefault;
+
+_Pragma("pack(push, 2)")
+typedef struct { uint8_t a; uint64_t b; } MacroPack2;
+_Pragma("pack(pop)")
+
+static uint64_t sum_pack4_by_ptr(const Pack4U32U64 *p) {
+    return (uint64_t)p->a + p->b;
+}
+
+static uint64_t sum_pack4_by_val(Pack4U32U64 v) {
+    return (uint64_t)v.a + v.b;
+}
+
+int main(void) {
+    printf("ool=%zu/%zu/%zu\n", sizeof(MachOolDesc), _Alignof(MachOolDesc), offsetof(MachOolDesc, size));
+    printf("gp=%zu/%zu/%zu\n",
+        sizeof(MachGuardedPortDesc), _Alignof(MachGuardedPortDesc), offsetof(MachGuardedPortDesc, name));
+    printf("tr=%zu/%zu/%zu\n",
+        sizeof(MachContextTrailer), _Alignof(MachContextTrailer), offsetof(MachContextTrailer, context));
+    printf("p4=%zu/%zu/%zu\n", sizeof(Pack4U32U64), _Alignof(Pack4U32U64), offsetof(Pack4U32U64, b));
+    printf("p4fa=%zu/%zu/%zu\n", sizeof(Pack4FieldAlign), _Alignof(Pack4FieldAlign), offsetof(Pack4FieldAlign, b));
+    printf("p4sa=%zu/%zu/%zu\n", sizeof(Pack4StructAlign), _Alignof(Pack4StructAlign), offsetof(Pack4StructAlign, b));
+    printf("p4bf64=%zu/%zu\n", sizeof(Pack4Bf64), _Alignof(Pack4Bf64));
+    printf("p4bf32=%zu/%zu\n", sizeof(Pack4Bf32), _Alignof(Pack4Bf32));
+    printf("p4z=%zu/%zu/%zu\n", sizeof(Pack4ZeroBf), _Alignof(Pack4ZeroBf), offsetof(Pack4ZeroBf, b));
+    printf("p4u=%zu/%zu\n", sizeof(Pack4Union), _Alignof(Pack4Union));
+    printf("def=%zu/%zu/%zu\n", sizeof(DefaultU32U64), _Alignof(DefaultU32U64), offsetof(DefaultU32U64, b));
+    printf("p1=%zu/%zu/%zu/%zu\n", sizeof(Pack1), _Alignof(Pack1), offsetof(Pack1, b), offsetof(Pack1, c));
+    printf("p2=%zu/%zu/%zu\n", sizeof(Pack2), _Alignof(Pack2), offsetof(Pack2, b));
+    printf("rst=%zu/%zu/%zu\n", sizeof(RestoredDefault), _Alignof(RestoredDefault), offsetof(RestoredDefault, b));
+    printf("mp2=%zu/%zu/%zu\n", sizeof(MacroPack2), _Alignof(MacroPack2), offsetof(MacroPack2, b));
+
+    Pack4U32U64 v = { 100, 0x100000000ULL + 23 };
+    MachGuardedPortDesc g = { 0x1122334455667788ULL, 7, 0xBEEF, 19, 3 };
+    printf("vals=%llu/%llu/%u/%u/%u\n",
+        (unsigned long long)sum_pack4_by_ptr(&v),
+        (unsigned long long)sum_pack4_by_val(v),
+        (unsigned)g.flags,
+        (unsigned)g.disposition,
+        (unsigned)g.type);
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(not (_IS_LINUX_AMD64 and _HAS_GCC), reason='requires Linux amd64 with gcc')
+def test_pragma_pack_layout_parity_with_gcc(tmp_path) -> None:
+    """Verify exact GCC layout and runtime parity for `#pragma pack(...)` and `_Pragma("pack(...)")`."""
+
+    td = str(tmp_path)
+    src_path = os.path.join(td, 'pragma_pack.c')
+    with open(src_path, 'w', encoding='utf-8') as f:
+        f.write(_PRAGMA_PACK_TEST_C)
+
+    gcc_exe = os.path.join(td, 'pragma_pack_gcc')
+    subprocess.run(['gcc', '-std=gnu11', '-O2', src_path, '-o', gcc_exe], check=True)
+    gcc_out = subprocess.check_output([gcc_exe], text=True, timeout=10)
+
+    bundle = _probe_host_bundle()
+    drv = CompilerDriver(verify_ir=True)
+    _, linked = drv.build_with_bundle(
+        [SourceInput(src_path, _PRAGMA_PACK_TEST_C)],
+        bundle=bundle,
+        optimize=OptimizeConfig(level=2),
+    )
+    paal_exe = os.path.join(td, 'pragma_pack_paal')
+    _write_exec(paal_exe, linked.data)
+    paal_out = subprocess.check_output([paal_exe], text=True, timeout=10)
+
+    assert paal_out == gcc_out

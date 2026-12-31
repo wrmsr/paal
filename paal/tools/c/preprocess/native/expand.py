@@ -110,6 +110,7 @@ class MacroExpander:
                 while q and q[0].kind is PpKind.NEWLINE:
                     q.popleft()
                 q.popleft()  # consume '('
+                inner: list[PpTok] = []
                 depth = 1
                 while depth > 0:
                     while not q:
@@ -130,6 +131,25 @@ class MacroExpander:
                         depth += 1
                     elif pt.text == ')':
                         depth -= 1
+                        if depth == 0:
+                            break
+                    inner.append(pt)
+
+                # Preserve C99 `_Pragma("pack(...)")` as a standalone `#pragma pack ...` directive line for the lexer.
+                exp_inner = self.expand(inner)
+                str_parts = [p.text for p in exp_inner if p.kind is PpKind.STRING]
+                if str_parts:
+                    unquoted = ''.join(
+                        s[s.index('"') + 1:-1] for s in str_parts if '"' in s and len(s) >= 2
+                    ).replace('\\"', '"').replace('\\\\', '\\').strip()
+                    if (
+                        unquoted.startswith('pack') and
+                        '(' in unquoted and
+                        unquoted[4:unquoted.index('(')].strip() == ''
+                    ):
+                        out.append(PpTok(PpKind.NEWLINE, '\n', tok.line, space=False))
+                        out.append(PpTok(PpKind.OTHER, f'#pragma {unquoted}', tok.line, space=False))
+                        out.append(PpTok(PpKind.NEWLINE, '\n', tok.line, space=False))
                 continue
 
             if name in tok.hide:

@@ -168,7 +168,14 @@ class TypeConverter:
                 continue
 
             fsize = self._layout.size_of(fl.ty)
-            self._append_type_fields(fields, fl.ty)
+            nat_align = self._layout.align_of(fl.ty)
+            if nat_align > rlayout.align or (fl.offset % nat_align) != 0:
+                # Packed / `#pragma pack(N)` field under-aligned relative to its natural alignment: emit raw bytes so
+                # QBE's aggregate layout never inflates field offset or overall struct alignment/size.
+                if fsize > 0:
+                    fields.append(IrTypeField(IR_U8, fsize))
+            else:
+                self._append_type_fields(fields, fl.ty)
             cursor += fsize
 
         if cursor < rlayout.size:
