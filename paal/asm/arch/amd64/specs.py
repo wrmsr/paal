@@ -75,6 +75,7 @@ class _Builder:
             priority: int = 0,
             suffix: tuple[int, ...] = (),
             forbid_rex_b: bool = False,
+            require_mod_reg: bool = False,
     ) -> None:
         self._specs.append(Amd64Encoding(
             mnemonic=mnemonic,
@@ -87,6 +88,7 @@ class _Builder:
             opsize16=opsize16,
             suffix=suffix,
             forbid_rex_b=forbid_rex_b,
+            require_mod_reg=require_mod_reg,
         ))
 
     def build(self) -> tuple[Amd64Encoding, ...]:
@@ -528,31 +530,77 @@ def _add_sse(b: _Builder) -> None:
     f3 = (0xf3,)
     f2 = (0xf2,)
     p66 = (0x66,)
-    # scalar moves
+    # scalar & 128-bit vector moves
     b.add('movss', (0x0f, 0x10), (_rm(*x), _reg(*x)), prefixes=f3)            # load form
     b.add('movss', (0x0f, 0x11), (_reg(*x), _rm(*x, reg_ok=False)), prefixes=f3)  # store form (mem dest)
     b.add('movsd', (0x0f, 0x10), (_rm(*x), _reg(*x)), prefixes=f2)
     b.add('movsd', (0x0f, 0x11), (_reg(*x), _rm(*x, reg_ok=False)), prefixes=f2)
-    b.add('movaps', (0x0f, 0x28), (_rm(*x), _reg(*x)))               # load (reg dest)
-    b.add('movaps', (0x0f, 0x29), (_reg(*x), _rm(*x, reg_ok=False)))  # store (mem dest)
+    b.add('movups', (0x0f, 0x10), (_rm(*x), _reg(*x)))               # unaligned 128-bit load (reg dest)
+    b.add('movups', (0x0f, 0x11), (_reg(*x), _rm(*x, reg_ok=False)))  # unaligned 128-bit store (mem dest)
+    b.add('movupd', (0x0f, 0x10), (_rm(*x), _reg(*x)), prefixes=p66)
+    b.add('movupd', (0x0f, 0x11), (_reg(*x), _rm(*x, reg_ok=False)), prefixes=p66)
+    b.add('movaps', (0x0f, 0x28), (_rm(*x), _reg(*x)))               # aligned 128-bit load (reg dest)
+    b.add('movaps', (0x0f, 0x29), (_reg(*x), _rm(*x, reg_ok=False)))  # aligned 128-bit store (mem dest)
     b.add('movapd', (0x0f, 0x28), (_rm(*x), _reg(*x)), prefixes=p66)
     b.add('movapd', (0x0f, 0x29), (_reg(*x), _rm(*x, reg_ok=False)), prefixes=p66)
+    b.add('movdqa', (0x0f, 0x6f), (_rm(*x), _reg(*x)), prefixes=p66)
+    b.add('movdqa', (0x0f, 0x7f), (_reg(*x), _rm(*x, reg_ok=False)), prefixes=p66)
+    b.add('movdqu', (0x0f, 0x6f), (_rm(*x), _reg(*x)), prefixes=f3)
+    b.add('movdqu', (0x0f, 0x7f), (_reg(*x), _rm(*x, reg_ok=False)), prefixes=f3)
 
-    # arithmetic
+    # scalar & packed double-precision floating-point arithmetic
     for mn, pfx, op in (
-        ('addss', f3, 0x58), ('addsd', f2, 0x58),
-        ('subss', f3, 0x5c), ('subsd', f2, 0x5c),
-        ('mulss', f3, 0x59), ('mulsd', f2, 0x59),
-        ('divss', f3, 0x5e), ('divsd', f2, 0x5e),
-        ('sqrtsd', f2, 0x51),
+        ('addss', f3, 0x58), ('addsd', f2, 0x58), ('addpd', p66, 0x58),
+        ('subss', f3, 0x5c), ('subsd', f2, 0x5c), ('subpd', p66, 0x5c),
+        ('mulss', f3, 0x59), ('mulsd', f2, 0x59), ('mulpd', p66, 0x59),
+        ('divss', f3, 0x5e), ('divsd', f2, 0x5e), ('divpd', p66, 0x5e),
+        ('sqrtsd', f2, 0x51), ('sqrtpd', p66, 0x51),
+        ('minpd', p66, 0x5d), ('maxpd', p66, 0x5f),
     ):
         b.add(mn, (0x0f, op), (_rm(*x), _reg(*x)), prefixes=pfx)
+    b.add('andpd', (0x0f, 0x54), (_rm(*x), _reg(*x)), prefixes=p66)
+    b.add('andnpd', (0x0f, 0x55), (_rm(*x), _reg(*x)), prefixes=p66)
+    b.add('orpd', (0x0f, 0x56), (_rm(*x), _reg(*x)), prefixes=p66)
     b.add('xorps', (0x0f, 0x57), (_rm(*x), _reg(*x)))
     b.add('xorpd', (0x0f, 0x57), (_rm(*x), _reg(*x)), prefixes=p66)
-    b.add('pxor', (0x0f, 0xef), (_rm(*x), _reg(*x)), prefixes=p66)
-    b.add('pcmpeqd', (0x0f, 0x76), (_rm(*x), _reg(*x)), prefixes=p66)
-    for mn, op in (('pslld', 0x72), ('psllq', 0x73)):
-        b.add(mn, (0x0f, op), (ImmRole(1, signed=False), _rm(*x, mem_ok=False)), prefixes=p66, modrm_ext=6)
+
+    # packed 64-bit integer arithmetic, 128-bit bitwise, & immediate shifts
+    for mn, op in (
+        ('paddq', 0xd4),
+        ('psubq', 0xfb),
+        ('pand', 0xdb),
+        ('pandn', 0xdf),
+        ('por', 0xeb),
+        ('pxor', 0xef),
+        ('pcmpeqd', 0x76),
+    ):
+        b.add(mn, (0x0f, op), (_rm(*x), _reg(*x)), prefixes=p66)
+    for mn, op, ext in (
+        ('pslld', 0x72, 6),
+        ('psllq', 0x73, 6),
+        ('psrlq', 0x73, 2),
+    ):
+        b.add(
+            mn,
+            (0x0f, op),
+            (ImmRole(1, signed=False), _rm(*x, mem_ok=False)),
+            prefixes=p66,
+            modrm_ext=ext,
+            require_mod_reg=True,
+        )
+
+    # 64-bit lane unpack, move, & shuffle
+    for mn, op in (
+        ('unpcklpd', 0x14),
+        ('unpckhpd', 0x15),
+        ('punpcklqdq', 0x6c),
+        ('punpckhqdq', 0x6d),
+    ):
+        b.add(mn, (0x0f, op), (_rm(*x), _reg(*x)), prefixes=p66)
+    b.add('movhlps', (0x0f, 0x12), (_rm(*x, mem_ok=False), _reg(*x)), require_mod_reg=True)
+    b.add('movlhps', (0x0f, 0x16), (_rm(*x, mem_ok=False), _reg(*x)), require_mod_reg=True)
+    b.add('pshufd', (0x0f, 0x70), (ImmRole(1, signed=False), _rm(*x), _reg(*x)), prefixes=p66)
+    b.add('shufpd', (0x0f, 0xc6), (ImmRole(1, signed=False), _rm(*x), _reg(*x)), prefixes=p66)
 
     # comparisons
     b.add('ucomiss', (0x0f, 0x2e), (_rm(*x), _reg(*x)))

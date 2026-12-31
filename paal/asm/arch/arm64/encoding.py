@@ -28,6 +28,7 @@ from .fields import BitHighField
 from .fields import BranchField
 from .fields import BtiField
 from .fields import CondField
+from .fields import DupRegField
 from .fields import EncodedOperand
 from .fields import ImmField
 from .fields import LogicalImmField
@@ -41,6 +42,7 @@ from .fields import RegField
 from .fields import RegShiftField
 from .fields import ShiftAmountField
 from .fields import SysRegField
+from .fields import VecElemField
 from .immediates import encode_logical_immediate
 from .immediates import movz_chunk
 from .instructions import Arm64Instruction
@@ -53,6 +55,8 @@ from .operands import Arm64Operand
 from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
 from .operands import Arm64SysReg
+from .operands import Arm64VecElem
+from .operands import Arm64VecElemKind
 from .registers import Arm64Register
 from .registers import Arm64RegisterKind
 from .specs import ARM64_SPECS_BY_MNEMONIC
@@ -365,6 +369,25 @@ def _make_cond_enc(shift: int, invert: bool) -> _ExtraEnc:
     return _enc
 
 
+def _make_dupreg_enc(shift1: int, shift2: int) -> _ExtraEnc:
+    def _enc(v: Arm64Register) -> int:
+        idx = v.index
+        return (idx << shift1) | (idx << shift2)
+
+    return _enc
+
+
+def _make_vecelem_enc(reg_shift: int, lane_shift: int, lane_bits: int, elem: Arm64VecElemKind) -> _ExtraEnc:
+    max_lanes = 1 << lane_bits
+
+    def _enc(v: Arm64VecElem) -> int | None:
+        if v.elem is elem and 0 <= v.lane < max_lanes:
+            return (v.index << reg_shift) | (v.lane << lane_shift)
+        return None
+
+    return _enc
+
+
 def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _ExtraEnc | None]] | None:
     ft = type(f)
 
@@ -374,6 +397,18 @@ def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _
         if rf.alt31 is not None:
             out[rf.alt31] = (rf.shift, None)
         return out
+
+    if ft is DupRegField:
+        df = ta.cast(DupRegField, f)
+        enc_dup = _make_dupreg_enc(df.shift1, df.shift2)
+        out = {df.base: (None, enc_dup)}
+        if df.alt31 is not None:
+            out[df.alt31] = (None, enc_dup)
+        return out
+
+    if ft is VecElemField:
+        vf = ta.cast(VecElemField, f)
+        return {Arm64VecElem: (None, _make_vecelem_enc(vf.reg_shift, vf.lane_shift, vf.lane_bits, vf.elem))}
 
     if ft is MemUImm12Field:
         return {Arm64MemOffset: (None, _make_mem_uimm12_enc(ta.cast(MemUImm12Field, f).scale))}

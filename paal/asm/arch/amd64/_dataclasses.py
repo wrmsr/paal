@@ -381,7 +381,7 @@ def _process_dataclass__1721ee63691b3809e5ddac426f490eaa567262c8():
 
 
 @_register(
-    installer_sha1='b5b1e0a4cf9a4ad082b1b7f7539b4b622737def9',
+    installer_sha1='86c3f1058892c902f6a9e232d93425b35dccc5f4',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
@@ -394,15 +394,16 @@ def _process_dataclass__1721ee63691b3809e5ddac426f490eaa567262c8():
             " False, None), 'instance', 'value', False), (('opsize16', True, True, None, True, False, None, False, None"
             "), 'instance', 'value', False), (('suffix', True, True, None, True, False, None, False, None), 'instance',"
             " 'value', False), (('forbid_rex_b', True, True, None, True, False, None, False, None), 'instance', 'value'"
-            ", False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,)"
-            ", (None,), (None,)))"
+            ", False), (('require_mod_reg', True, True, None, True, False, None, False, None), 'instance', 'value', Fal"
+            "se)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (No"
+            "ne,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.arch.amd64.forms', 'Amd64Encoding'),
     ),
 )
-def _process_dataclass__b5b1e0a4cf9a4ad082b1b7f7539b4b622737def9():
+def _process_dataclass__86c3f1058892c902f6a9e232d93425b35dccc5f4():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -413,6 +414,7 @@ def _process_dataclass__b5b1e0a4cf9a4ad082b1b7f7539b4b622737def9():
         __dc_gen__init__default__modrm_ext__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__opsize16__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__priority__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__require_mod_reg__ = __dc_gen__spec__.fields[10].default
         __dc_gen__init__default__suffix__ = __dc_gen__spec__.fields[8].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
@@ -436,13 +438,14 @@ def _process_dataclass__b5b1e0a4cf9a4ad082b1b7f7539b4b622737def9():
                     self.priority == other.priority and
                     self.opsize16 == other.opsize16 and
                     self.suffix == other.suffix and
-                    self.forbid_rex_b == other.forbid_rex_b
+                    self.forbid_rex_b == other.forbid_rex_b and
+                    self.require_mod_reg == other.require_mod_reg
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('mnemonic', 'prefixes', 'rex_w', 'opcode', 'roles', 'modrm_ext', 'priority', 'opsize16', 'suffix', 'forbid_rex_b'))
+        __dc_gen__frozen_field_names__ = frozenset(('mnemonic', 'prefixes', 'rex_w', 'opcode', 'roles', 'modrm_ext', 'priority', 'opsize16', 'suffix', 'forbid_rex_b', 'require_mod_reg'))
 
         def __setattr__(
             self,
@@ -477,6 +480,7 @@ def _process_dataclass__b5b1e0a4cf9a4ad082b1b7f7539b4b622737def9():
                 self.opsize16,
                 self.suffix,
                 self.forbid_rex_b,
+                self.require_mod_reg,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -493,6 +497,7 @@ def _process_dataclass__b5b1e0a4cf9a4ad082b1b7f7539b4b622737def9():
             opsize16=__dc_gen__init__default__opsize16__,
             suffix=__dc_gen__init__default__suffix__,
             forbid_rex_b=__dc_gen__init__default__forbid_rex_b__,
+            require_mod_reg=__dc_gen__init__default__require_mod_reg__,
         ):
             __dc_gen__object_setattr__(self, 'mnemonic', mnemonic)
             __dc_gen__object_setattr__(self, 'prefixes', prefixes)
@@ -504,6 +509,7 @@ def _process_dataclass__b5b1e0a4cf9a4ad082b1b7f7539b4b622737def9():
             __dc_gen__object_setattr__(self, 'opsize16', opsize16)
             __dc_gen__object_setattr__(self, 'suffix', suffix)
             __dc_gen__object_setattr__(self, 'forbid_rex_b', forbid_rex_b)
+            __dc_gen__object_setattr__(self, 'require_mod_reg', require_mod_reg)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -522,6 +528,7 @@ def _process_dataclass__b5b1e0a4cf9a4ad082b1b7f7539b4b622737def9():
                 'opsize16',
                 'suffix',
                 'forbid_rex_b',
+                'require_mod_reg',
             ),
             return_type=None,
         )
@@ -539,7 +546,8 @@ def _process_dataclass__b5b1e0a4cf9a4ad082b1b7f7539b4b622737def9():
                 f"priority={self.priority!r}, "
                 f"opsize16={self.opsize16!r}, "
                 f"suffix={self.suffix!r}, "
-                f"forbid_rex_b={self.forbid_rex_b!r}"
+                f"forbid_rex_b={self.forbid_rex_b!r}, "
+                f"require_mod_reg={self.require_mod_reg!r}"
                 ")"
             )
 

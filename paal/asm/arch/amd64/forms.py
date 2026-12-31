@@ -279,6 +279,7 @@ class Amd64Encoding:
     opsize16: bool = False         # whether 0x66 is present as an operand-size prefix (vs mandatory sse)
     suffix: tuple[int, ...] = ()   # fixed trailing bytes (endbr64's 0xfa, mfence's 0xf0, ...)
     forbid_rex_b: bool = False     # decode guard: nop (0x90) only matches without rex.b (else it is xchg rAX, r8+)
+    require_mod_reg: bool = False  # decode guard: ModRM mod==3 only (e.g. movhlps/movlhps vs movlps/movhps)
 
     @property
     def has_modrm(self) -> bool:

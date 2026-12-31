@@ -74,11 +74,12 @@ _DecodeFn: ta.TypeAlias = ta.Callable[
     _Decoded,
 ]
 
-# (state_mask, state_want, modrm_ext, forbid_rex_b, suffix, suffix_len, decode_fn)
+# (state_mask, state_want, modrm_ext, forbid_rex_b, require_mod_reg, suffix, suffix_len, decode_fn)
 _DecodeCandidate: ta.TypeAlias = tuple[
     int,
     int,
     int,
+    bool,
     bool,
     bytes,
     int,
@@ -539,7 +540,7 @@ def _build_decode_tables() -> tuple[
             state_mask = 0b1101
             state_want = rw | 0b0100 | o16
         elif mand == 0x66:
-            state_mask = 0b1001
+            state_mask = 0b1111
             state_want = rw | 0b0001
         else:
             state_mask = 0b1111
@@ -552,6 +553,7 @@ def _build_decode_tables() -> tuple[
             state_want,
             modrm_ext,
             enc.forbid_rex_b,
+            enc.require_mod_reg,
             sfx,
             len(sfx),
             _compile_decoder(enc),
@@ -632,14 +634,18 @@ def decode_amd64_instruction(data: bytes, pos: int = 0) -> _Decoded:  # noqa: C9
         raise DecodingError(f'unknown opcode at offset {start}: {bytes(data[start:pos]).hex()}')
 
     state = (pfx & 7) | (rex_w << 3)
-    modrm_reg = (data[pos] >> 3) & 0b111 if pos < n else -1
+    modrm_byte = data[pos] if pos < n else -1
+    modrm_reg = (modrm_byte >> 3) & 0b111 if modrm_byte >= 0 else -1
+    modrm_is_reg = (modrm_byte & 0xc0) == 0xc0 if modrm_byte >= 0 else False
 
-    for state_mask, state_want, modrm_ext, forbid_rex_b, suffix, suffix_len, dec_fn in candidates:
+    for state_mask, state_want, modrm_ext, forbid_rex_b, require_mod_reg, suffix, suffix_len, dec_fn in candidates:
         if (state & state_mask) != state_want:
             continue
         if modrm_ext >= 0 and modrm_reg >= 0 and modrm_ext != modrm_reg:
             continue
         if forbid_rex_b and rex_b:
+            continue
+        if require_mod_reg and not modrm_is_reg:
             continue
         if suffix_len and data[pos:pos + suffix_len] != suffix:
             continue

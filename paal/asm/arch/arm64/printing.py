@@ -20,6 +20,7 @@ from .operands import Arm64Operand
 from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
 from .operands import Arm64SysReg
+from .operands import Arm64VecElem
 from .registers import Arm64Register
 
 
@@ -77,6 +78,9 @@ def _format_symbol_ref(ref: SymbolRef, *, dialect: AsmDialect, in_memory_operand
 def format_arm64_operand(v: Arm64Operand, *, dialect: AsmDialect = AsmDialect.ELF) -> str:
     if isinstance(v, Arm64Register):
         return v.name
+
+    if isinstance(v, Arm64VecElem):
+        return f'v{v.index}.{v.elem.name.lower()}[{v.lane}]'
 
     if isinstance(v, bool):
         raise TypeError(v)

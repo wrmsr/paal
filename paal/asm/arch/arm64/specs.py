@@ -36,12 +36,14 @@ from .fields import RegField
 from .fields import RegShiftField
 from .fields import ShiftAmountField
 from .fields import SysRegField
+from .fields import VecElemField
 from .immediates import move_wide_preferred
 from .lite.fields import Arm64RelocationKind
 from .operands import Arm64Condition
 from .operands import Arm64MemOffset
 from .operands import Arm64MemPostIndex
 from .operands import Arm64MemPreIndex
+from .operands import Arm64VecElemKind
 from .registers import Arm64RegisterKind
 
 
@@ -109,6 +111,18 @@ def _vd(shift: int) -> RegField:
 
 def _vq(shift: int) -> RegField:
     return RegField(shift, Arm64RegisterKind.Q)
+
+
+def _v16b(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.V16B)
+
+
+def _v2d(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.V2D)
+
+
+def _ved(reg_shift: int) -> VecElemField:
+    return VecElemField(reg_shift, 20, 1, Arm64VecElemKind.D)
 
 
 def _field(word: int, shift: int, bits: int) -> int:
@@ -494,6 +508,8 @@ def _add_load_store(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
     put(_spec('ldr', 0xbc606800, _vs(0), MemRegField(4)))
     put(_spec('str', 0xfc206800, _vd(0), MemRegField(8)))
     put(_spec('ldr', 0xfc606800, _vd(0), MemRegField(8)))
+    put(_spec('str', 0x3ca06800, _vq(0), MemRegField(16)))
+    put(_spec('ldr', 0x3ce06800, _vq(0), MemRegField(16)))
 
     # loads and stores - single register pre/post-index
     put(_spec('str', 0xf8000c00, _x(0), MemSImm9Field(Arm64MemPreIndex)))
@@ -519,6 +535,12 @@ def _add_load_store(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
     put(_spec('ldp', 0xa8c00000, _x(0), _x(10), MemPairField(8, Arm64MemPostIndex)))
     put(_spec('stp', 0x6d000000, _vd(0), _vd(10), MemPairField(8, Arm64MemOffset)))
     put(_spec('ldp', 0x6d400000, _vd(0), _vd(10), MemPairField(8, Arm64MemOffset)))
+    put(_spec('stp', 0xad000000, _vq(0), _vq(10), MemPairField(16, Arm64MemOffset)))
+    put(_spec('ldp', 0xad400000, _vq(0), _vq(10), MemPairField(16, Arm64MemOffset)))
+    put(_spec('stp', 0xad800000, _vq(0), _vq(10), MemPairField(16, Arm64MemPreIndex)))
+    put(_spec('ldp', 0xadc00000, _vq(0), _vq(10), MemPairField(16, Arm64MemPreIndex)))
+    put(_spec('stp', 0xac800000, _vq(0), _vq(10), MemPairField(16, Arm64MemPostIndex)))
+    put(_spec('ldp', 0xacc00000, _vq(0), _vq(10), MemPairField(16, Arm64MemPostIndex)))
 
 
 def _add_atomics(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
@@ -621,6 +643,51 @@ def _add_fp_and_sys(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
     put(_spec('mrs', 0xd5300000, _x(0), SysRegField()))
 
 
+def _add_neon(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
+    # 128-bit bitwise & register move (`mov vd.16b, vn.16b` is the preferred alias of `orr vd.16b, vn.16b, vn.16b`)
+    put(_spec('and', 0x4e201c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('bic', 0x4e601c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('orr', 0x4ea01c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec(
+        'mov',
+        0x4ea01c00,
+        _v16b(0),
+        DupRegField(5, 16, Arm64RegisterKind.V16B),
+        priority=10,
+        decode_when=lambda w: (_field(w, 5, 5) == _field(w, 16, 5)),
+    ))
+    put(_spec('eor', 0x6e201c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('not', 0x6e205800, _v16b(0), _v16b(5)))
+    put(_spec('mvn', 0x6e205800, _v16b(0), _v16b(5), priority=10))
+
+    # 2x64-bit integer arithmetic & pairwise reduction
+    put(_spec('add', 0x4ee08400, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('sub', 0x6ee08400, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('neg', 0x6ee0b800, _v2d(0), _v2d(5)))
+    put(_spec('addp', 0x5ef1b800, _vd(0), _v2d(5)))
+
+    # 2x64-bit floating-point arithmetic & pairwise reduction
+    put(_spec('fadd', 0x4e60d400, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('fsub', 0x4ee0d400, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('fmul', 0x6e60dc00, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('fdiv', 0x6e60fc00, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('fneg', 0x6ee0f800, _v2d(0), _v2d(5)))
+    put(_spec('fsqrt', 0x6ee1f800, _v2d(0), _v2d(5)))
+    put(_spec('fmin', 0x4ee0f400, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('fmax', 0x4e60f400, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('fmla', 0x4e60cc00, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('fmls', 0x4ee0cc00, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('faddp', 0x7e70d800, _vd(0), _v2d(5)))
+
+    # 64-bit broadcast & lane extract/insert (`mov` is the preferred alias of `umov`/`ins` for `.d[lane]`)
+    put(_spec('dup', 0x4e080c00, _v2d(0), _x(5)))
+    put(_spec('dup', 0x4e080400, _v2d(0), _ved(5)))
+    put(_spec('umov', 0x4e083c00, _x(0), _ved(5)))
+    put(_spec('mov', 0x4e083c00, _x(0), _ved(5), priority=10))
+    put(_spec('ins', 0x4e081c00, _ved(0), _x(5)))
+    put(_spec('mov', 0x4e081c00, _ved(0), _x(5), priority=10))
+
+
 def _build_specs() -> tuple[Arm64InstructionSpec, ...]:
     specs: list[Arm64InstructionSpec] = []
     put = specs.append
@@ -630,6 +697,7 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:
     _add_load_store(put)
     _add_atomics(put)
     _add_fp_and_sys(put)
+    _add_neon(put)
     return tuple(specs)
 
 

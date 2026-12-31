@@ -32,6 +32,7 @@ from .regs import (
     DupRegField,
     RegField,
     RegShiftField,
+    VecElemField,
 )
 
 from .system import (

@@ -15,6 +15,8 @@ from ..arch.arm64.instructions import Arm64Instruction
 from ..arch.arm64.operands import Arm64MemOffset
 from ..arch.arm64.operands import Arm64RegShift
 from ..arch.arm64.operands import Arm64ShiftKind
+from ..arch.arm64.operands import Arm64VecElem
+from ..arch.arm64.operands import Arm64VecElemKind
 from ..arch.arm64.registers import Arm64Registers as XR  # noqa: N814,N817
 from ..arches import Arch
 from ..errors import AsmParseError
@@ -130,3 +132,45 @@ def test_amd64_memory_refuses_a_displacement_wider_than_32_bits():
         encode_memory_rm(mem(base=AR.R8, disp=0x7C7AFC600000), trailing=0)
     with pytest.raises(ValueError, match='does not fit'):
         encode_memory_rm(mem(disp=0x7C7AFC600000), trailing=0)
+
+
+def test_amd64_sse2_fail_closed():
+    from ..arch.amd64.decoding import decode_amd64_word  # noqa: PLC0415
+
+    # movhlps / movlhps / psrlq are reg-only; memory operands must not encode or decode
+    with pytest.raises(EncodingError):
+        encode_amd64_instruction(Amd64Instruction('movhlps', (mem(base=AR.RDI), AR.XMM0)))
+    with pytest.raises(EncodingError):
+        encode_amd64_instruction(Amd64Instruction('movlhps', (mem(base=AR.RDI), AR.XMM0)))
+    with pytest.raises(EncodingError):
+        encode_amd64_instruction(Amd64Instruction('psrlq', (1, mem(base=AR.RDI))))
+    with pytest.raises(EncodingError):
+        encode_amd64_instruction(Amd64Instruction('pshufd', (256, AR.XMM1, AR.XMM0)))
+
+    # 0f 12 07 is movlps (%rdi), %xmm0 (mod != 3), not movhlps; 0f 16 07 is movhps; 66 0f 73 17 01 is #UD
+    for bad in (b'\x0f\x12\x07', b'\x0f\x16\x07', b'\x66\x0f\x73\x17\x01'):
+        with pytest.raises(DecodingError):
+            decode_amd64_word(bad)
+
+
+def test_arm64_neon_fail_closed():
+    with pytest.raises(ValueError, match='index out of range'):
+        Arm64VecElem(32, Arm64VecElemKind.D, 0)
+    with pytest.raises(ValueError, match='index out of range'):
+        Arm64VecElem(-1, Arm64VecElemKind.D, 0)
+    with pytest.raises(ValueError, match='lane out of range'):
+        Arm64VecElem(0, Arm64VecElemKind.D, 2)
+    with pytest.raises(ValueError, match='lane out of range'):
+        Arm64VecElem(0, Arm64VecElemKind.D, -1)
+
+    # Mismatched arrangements or invalid lane spellings fail closed
+    with pytest.raises(EncodingError):
+        encode_arm64_instruction(Arm64Instruction('add', (XR.V0_2D, XR.V1_16B, XR.V2_2D)))
+    with pytest.raises(EncodingError):
+        encode_arm64_instruction(Arm64Instruction('and', (XR.V0_2D, XR.V1_2D, XR.V2_2D)))
+    with pytest.raises(AsmParseError):
+        assemble_text('.text\n dup v0.2d, v1.d[2]\n', Arch.ARM64)
+    with pytest.raises(AsmParseError):
+        assemble_text('.text\n mov x0, v32.d[0]\n', Arch.ARM64)
+    with pytest.raises(AsmParseError):
+        assemble_text('.text\n add v0.2d, v1.16b, v2.2d\n', Arch.ARM64)

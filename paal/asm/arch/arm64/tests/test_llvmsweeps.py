@@ -32,6 +32,7 @@ from ..fields import RegField
 from ..fields import RegShiftField
 from ..fields import ShiftAmountField
 from ..fields import SysRegField
+from ..fields import VecElemField
 from ..instructions import Arm64Instruction
 from ..operands import Arm64Barrier
 from ..operands import Arm64BtiKind
@@ -42,6 +43,7 @@ from ..operands import Arm64RegShift
 from ..operands import Arm64ShiftedImmediate
 from ..operands import Arm64ShiftKind
 from ..operands import Arm64SysReg
+from ..operands import Arm64VecElem
 from ..printing import format_arm64_instruction
 from ..registers import Arm64RegisterKind as K  # noqa: N817
 from ..registers import find_register
@@ -52,7 +54,7 @@ TRIPLE = 'aarch64-linux-gnu'
 
 
 def _reg_samples(f: RegField | DupRegField):
-    if f.base in (K.S, K.D, K.Q):
+    if f.base in (K.S, K.D, K.Q, K.V16B, K.V2D):
         return [find_register(f.base, i) for i in (0, 7, 31)]
     out = [find_register(f.base, i) for i in (0, 3, 15, 30)]
     if f.alt31 is not None:
@@ -63,6 +65,8 @@ def _reg_samples(f: RegField | DupRegField):
 def _field_samples(f):  # noqa: PLR0911
     if isinstance(f, (RegField, DupRegField)):
         return _reg_samples(f)
+    if isinstance(f, VecElemField):
+        return [Arm64VecElem(r, f.elem, lane) for r in (0, 7, 31) for lane in range(1 << f.lane_bits)]
     if isinstance(f, RegShiftField):
         return [Arm64RegShift(kind, n) for kind in Arm64ShiftKind for n in (0, 8, f.width - 1)]
     if isinstance(f, MovWideAliasField):

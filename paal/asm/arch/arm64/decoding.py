@@ -17,10 +17,12 @@ from .fields import MemPairField
 from .fields import MemSImm9Field
 from .fields import MemUImm12Field
 from .fields import RegField
+from .fields import VecElemField
 from .instructions import Arm64Instruction
 from .operands import Arm64MemOffset
 from .operands import Arm64Operand
 from .operands import Arm64ShiftedImmediate
+from .operands import Arm64VecElem
 from .registers import Arm64Register
 from .registers import Arm64RegisterKind
 from .registers import find_register
@@ -91,6 +93,24 @@ def _compile_field_decoder(f: Arm64OperandField) -> _FieldDecoder:  # noqa: C901
             return fp_regs[(word >> shift) & 31]
 
         return dec_fp
+
+    if type(f) is VecElemField:
+        reg_shift = f.reg_shift
+        lane_shift = f.lane_shift
+        lane_bits = f.lane_bits
+        lane_mask = (1 << lane_bits) - 1
+        elems: tuple[Arm64VecElem, ...] = tuple(
+            Arm64VecElem(r, f.elem, lane)
+            for lane in range(1 << lane_bits)
+            for r in range(32)
+        )
+
+        def dec_vecelem(word: int) -> Arm64VecElem:
+            reg = (word >> reg_shift) & 31
+            lane = (word >> lane_shift) & lane_mask
+            return elems[(lane << 5) | reg]
+
+        return dec_vecelem
 
     if type(f) is MemUImm12Field:
         scale = f.scale

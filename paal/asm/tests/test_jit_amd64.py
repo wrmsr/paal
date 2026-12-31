@@ -103,3 +103,64 @@ def test_resolve_fragment_patches_abs64():
     frag = Fragment(b'\x00' * 8, (Relocation(0, Amd64RelocationKind.ABS64, 'target', 16),))
     out = resolve_fragment(Amd64Linker(), frag, base=0x1000, symbols={'target': 0xdead0000})
     assert int.from_bytes(out, 'little') == 0xdead0000 + 16
+
+
+def test_sse2_f64_fma_and_horizontal_sum():
+    # double fma2(const double *a, const double *b, double *c, double k):
+    #   c[0..1] = a[0..1] * b[0..1] + k; return c[0] + c[1];
+    from ..arch.amd64.operands import mem  # noqa: PLC0415
+
+    a = Amd64Assembler()
+    a.emit('movups', mem(base=a.RDI), a.XMM1)
+    a.emit('movups', mem(base=a.RSI), a.XMM2)
+    a.emit('unpcklpd', a.XMM0, a.XMM0)          # splat k into both f64 lanes
+    a.emit('mulpd', a.XMM2, a.XMM1)
+    a.emit('addpd', a.XMM0, a.XMM1)
+    a.emit('movups', a.XMM1, mem(base=a.RDX))
+    a.emit('movaps', a.XMM1, a.XMM0)
+    a.emit('movhlps', a.XMM0, a.XMM15)
+    a.emit('addsd', a.XMM15, a.XMM0)
+    a.ret()
+
+    exe = map_executable(a.finish().data)
+    try:
+        dbl_p = ct.POINTER(ct.c_double)
+        fn = exe.cfunc(ct.c_double, dbl_p, dbl_p, dbl_p, ct.c_double)
+        va = (ct.c_double * 2)(2.5, -4.0)
+        vb = (ct.c_double * 2)(3.0, 1.5)
+        vc = (ct.c_double * 2)(0.0, 0.0)
+        res = fn(va, vb, vc, 1.25)
+        assert vc[0] == 2.5 * 3.0 + 1.25
+        assert vc[1] == -4.0 * 1.5 + 1.25
+        assert res == vc[0] + vc[1]
+    finally:
+        exe.close()
+
+
+def test_sse2_i64_xor_add_reduction():
+    # int64_t xorsum2(const int64_t *a, const int64_t *b, int64_t bias):
+    #   v = (a[0..1] ^ b[0..1]) + [bias, bias]; return v[0] + v[1];
+    from ..arch.amd64.operands import mem  # noqa: PLC0415
+
+    a = Amd64Assembler()
+    a.emit('movups', mem(base=a.RDI), a.XMM0)
+    a.emit('movups', mem(base=a.RSI), a.XMM1)
+    a.emit('pxor', a.XMM1, a.XMM0)
+    a.emit('movq', a.RDX, a.XMM2)
+    a.emit('punpcklqdq', a.XMM2, a.XMM2)
+    a.emit('paddq', a.XMM2, a.XMM0)
+    a.emit('pshufd', 238, a.XMM0, a.XMM15)
+    a.emit('paddq', a.XMM0, a.XMM15)
+    a.emit('movq', a.XMM15, a.RAX)
+    a.ret()
+
+    exe = map_executable(a.finish().data)
+    try:
+        fn = exe.cfunc(ct.c_int64, ct.POINTER(ct.c_int64), ct.POINTER(ct.c_int64), ct.c_int64)
+        va = (ct.c_int64 * 2)(0x123456789abcdef0, 0x0f0f0f0f0f0f0f0f)
+        vb = (ct.c_int64 * 2)(0x00ff00ff00ff00ff, 0x0f0f0f0f0f0f0f00)
+        bias = 100
+        expected = ((va[0] ^ vb[0]) + bias) + ((va[1] ^ vb[1]) + bias)
+        assert fn(va, vb, bias) == expected
+    finally:
+        exe.close()

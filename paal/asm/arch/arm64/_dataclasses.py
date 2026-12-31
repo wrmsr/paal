@@ -1153,6 +1153,127 @@ def _process_dataclass__4b2887a0f78b033da03f2ce8de17f39c373472be():
 
 
 @_register(
+    installer_sha1='1cdeeb71f4a17f1d4bd220776c062929c50cb879',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
+            "e, False, False), ((('reg_shift', True, True, None, True, False, None, False, None), 'instance', 'missing'"
+            ", False), (('lane_shift', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ", (('lane_bits', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('elem"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), ("
+            "), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.arch.arm64.fields.regs', 'VecElemField'),
+    ),
+)
+def _process_dataclass__1cdeeb71f4a17f1d4bd220776c062929c50cb879():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.reg_shift == other.reg_shift and
+                    self.lane_shift == other.lane_shift and
+                    self.lane_bits == other.lane_bits and
+                    self.elem == other.elem
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('reg_shift', 'lane_shift', 'lane_bits', 'elem'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.reg_shift,
+                self.lane_shift,
+                self.lane_bits,
+                self.elem,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            reg_shift,
+            lane_shift,
+            lane_bits,
+            elem,
+        ):
+            __dc_gen__object_setattr__(self, 'reg_shift', reg_shift)
+            __dc_gen__object_setattr__(self, 'lane_shift', lane_shift)
+            __dc_gen__object_setattr__(self, 'lane_bits', lane_bits)
+            __dc_gen__object_setattr__(self, 'elem', elem)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'reg_shift',
+                'lane_shift',
+                'lane_bits',
+                'elem',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"reg_shift={self.reg_shift!r}, "
+                f"lane_shift={self.lane_shift!r}, "
+                f"lane_bits={self.lane_bits!r}, "
+                f"elem={self.elem!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='680bac3473e7b1917e532c0483a17913c1f53d25',
     spec_keys=(
         (
@@ -2007,6 +2128,121 @@ def _process_dataclass__819e620e9e6176af2e80731112e98a6a78a7078d():
                 f"{self.__class__.__qualname__}("
                 f"value={self.value!r}, "
                 f"shift={self.shift!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='5778394f25e558491d4c8523393de86e48314bcb',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
+            "e, False, False), ((('index', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('elem', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('lane'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), ()"
+            ", ('add',), (False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.arch.arm64.operands', 'Arm64VecElem'),
+    ),
+)
+def _process_dataclass__5778394f25e558491d4c8523393de86e48314bcb():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.index == other.index and
+                    self.elem == other.elem and
+                    self.lane == other.lane
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('index', 'elem', 'lane'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.index,
+                self.elem,
+                self.lane,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            index,
+            elem,
+            lane,
+        ):
+            __dc_gen__object_setattr__(self, 'index', index)
+            __dc_gen__object_setattr__(self, 'elem', elem)
+            __dc_gen__object_setattr__(self, 'lane', lane)
+            self.__post_init__()
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'index',
+                'elem',
+                'lane',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"index={self.index!r}, "
+                f"elem={self.elem!r}, "
+                f"lane={self.lane!r}"
                 ")"
             )
 

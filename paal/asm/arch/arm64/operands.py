@@ -2,6 +2,7 @@
 The arm64 operand vocabulary: everything that may appear in an Arm64Instruction's operand tuple. Memory operands are
 distinct types per addressing mode (offset vs pre/post-index) so each load/store form can state exactly what it accepts.
 """
+import enum
 import typing as ta
 
 from ....utils import check
@@ -27,6 +28,7 @@ type Arm64Operand = ta.Union[  # noqa
     Arm64MemPreIndex,
     Arm64MemPostIndex,
     Arm64MemReg,
+    Arm64VecElem,
 ]
 
 
@@ -87,6 +89,17 @@ class Arm64ShiftKind(Enum):
     LSL = 0
     LSR = 1
     ASR = 2
+
+
+class Arm64VecElemKind(Enum):
+    """Element width for indexed NEON vector lane operands (`vN.<elem>[lane]`)."""
+
+    D = enum.auto()  # 64-bit lane (.d[0..1])
+
+
+_VEC_ELEM_LANES: ta.Mapping[Arm64VecElemKind, int] = frozendict({
+    Arm64VecElemKind.D: 2,
+})
 
 
 ##
@@ -154,3 +167,20 @@ class Arm64MemReg:
     base: Arm64Register
     index: Arm64Register
     shift: int = 0
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class Arm64VecElem:
+    """An indexed NEON vector register lane, e.g. `v0.d[0]` or `v15.d[1]`."""
+
+    index: int
+    elem: Arm64VecElemKind
+    lane: int
+
+    def __post_init__(self) -> None:
+        if not (0 <= self.index < 32):
+            raise ValueError(f'vector register index out of range: {self.index}')
+        max_lanes = _VEC_ELEM_LANES[self.elem]
+        if not (0 <= self.lane < max_lanes):
+            raise ValueError(f'vector lane out of range for .{self.elem.name.lower()}: {self.lane}')

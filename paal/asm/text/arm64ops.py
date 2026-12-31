@@ -16,6 +16,8 @@ from ..arch.arm64.operands import Arm64RegShift
 from ..arch.arm64.operands import Arm64ShiftedImmediate
 from ..arch.arm64.operands import Arm64ShiftKind
 from ..arch.arm64.operands import Arm64SysReg
+from ..arch.arm64.operands import Arm64VecElem
+from ..arch.arm64.operands import Arm64VecElemKind
 from ..arch.arm64.registers import Arm64Register
 from ..arch.arm64.registers import Arm64Registers
 from ..errors import AsmParseError
@@ -32,6 +34,17 @@ def _build_register_map() -> ta.Mapping[str, Arm64Register]:
 
 
 _REGISTERS: ta.Mapping[str, Arm64Register] = _build_register_map()
+
+
+def _build_vec_elem_map() -> ta.Mapping[str, Arm64VecElem]:
+    return frozendict({
+        f'v{idx}.d[{lane}]': Arm64VecElem(idx, Arm64VecElemKind.D, lane)
+        for idx in range(32)
+        for lane in range(2)
+    })
+
+
+_VEC_ELEMS: ta.Mapping[str, Arm64VecElem] = _build_vec_elem_map()
 
 _CONDITIONS: ta.Mapping[str, Arm64Condition] = frozendict({c.name.lower(): c for c in Arm64Condition})
 
@@ -210,6 +223,10 @@ def _assemble_operands(tokens: list[str]) -> list:
             append(reg)
             i += 1
             continue
+        if (velem := _VEC_ELEMS.get(tok)) is not None:
+            append(velem)
+            i += 1
+            continue
         c0 = tok[0]
         # a post-index memory operand spans a top-level comma: `[base] , #off`
         if c0 == '[' and tok[-1] == ']' and i + 1 < n and _looks_like_immediate(tokens[i + 1]):
@@ -241,9 +258,13 @@ def _assemble_operands(tokens: list[str]) -> list:
 def _parse_single(tok: str) -> ta.Any:
     if (reg := _REGISTERS.get(tok)) is not None:
         return reg
+    if (velem := _VEC_ELEMS.get(tok)) is not None:
+        return velem
     tok = tok.strip()
     if (reg := _REGISTERS.get(tok)) is not None:
         return reg
+    if (velem := _VEC_ELEMS.get(tok)) is not None:
+        return velem
     c0 = tok[0]
     if c0 == '[':
         if tok.endswith(']!'):
@@ -251,6 +272,8 @@ def _parse_single(tok: str) -> ta.Any:
         if tok[-1] == ']':
             return _parse_memory(tok[1:-1], pre_index=False)
         raise AsmParseError(f'malformed memory operand: {tok!r}')
+    if c0 == 'v' and '.' in tok and '[' in tok:
+        raise AsmParseError(f'invalid arm64 vector element: {tok!r}')
     if c0 == '#':
         return _parse_immediate(tok[1:])
     if c0 == ':':
@@ -292,7 +315,11 @@ def _split_operands(text: str) -> list[str]:
     if lb < 0:
         return [o for p in text.split(',') if (o := p.strip())]
     rb = text.find(']', lb + 1)
-    if rb > lb and '[' not in text[lb + 1:]:
+    if (
+            rb > lb and
+            '[' not in text[lb + 1:] and
+            (lb == 0 or text[:lb].rstrip().endswith(','))
+    ):
         mem_end = rb + 2 if rb + 1 < len(text) and text[rb + 1] == '!' else rb + 1
         out = [o for p in text[:lb].split(',') if (o := p.strip())]
         out.append(text[lb:mem_end].strip())
