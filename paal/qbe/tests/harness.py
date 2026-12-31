@@ -9,12 +9,12 @@ import re
 import shutil
 import typing as ta
 
-from ..amd64.types import NFPR
-from ..amd64.types import NGPR
-from ..amd64.types import RAX
-from ..amd64.types import RBP
-from ..amd64.types import RSP
-from ..amd64.types import XMM0
+from ..arch.amd64.types import NFPR
+from ..arch.amd64.types import NGPR
+from ..arch.amd64.types import RAX
+from ..arch.amd64.types import RBP
+from ..arch.amd64.types import RSP
+from ..arch.amd64.types import XMM0
 from ..frontend import parse
 from ..ir import dump
 from ..ir.bits import bit

@@ -24,9 +24,9 @@ from ...asm.objfmts.macho.writing import MachoWriter
 from ...asm.relocations import Relocation
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
-from ..amd64 import targ as amd64_targ
 from ..analysis import cfg
-from ..arm64 import targ as arm64_targ
+from ..arch.amd64 import targ as amd64_targ
+from ..arch.arm64 import targ as arm64_targ
 from ..driver import Driver
 from ..emit.asm import AsmOut
 from ..frontend import il

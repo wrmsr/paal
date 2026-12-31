@@ -40,13 +40,13 @@ import typing as ta
 from ...asm.arches import Arch
 from ...asm.objfmts.elf.writing import ElfWriter
 from ...utils import dataclasses as dc
-from ..amd64 import targ as amd64_targ
-from ..arm64 import targ as arm64_targ
+from ..arch.amd64 import targ as amd64_targ
+from ..arch.arm64 import targ as arm64_targ
+from ..arch.rv64 import targ as rv64_targ
 from ..driver import Driver
 from ..emit.asm import AsmOut
 from ..ir.check import nn
 from ..ir.options import CompileOptions
-from ..rv64 import targ as rv64_targ
 from . import harness
 
 

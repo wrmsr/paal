@@ -13,13 +13,13 @@ from ...asm.arches import Arch
 from ...asm.linking import Amd64Linker
 from ...asm.linking import Arm64Linker
 from ...asm.linking import link_module
-from ..amd64 import targ as amd64_targ
-from ..arm64 import targ as arm64_targ
+from ..arch.amd64 import targ as amd64_targ
+from ..arch.arm64 import targ as arm64_targ
+from ..arch.rv64 import targ as rv64_targ
 from ..driver import Driver
 from ..emit.asm import AsmOut
 from ..frontend import parse
 from ..ir.options import CompileOptions
-from ..rv64 import targ as rv64_targ
 
 
 ##

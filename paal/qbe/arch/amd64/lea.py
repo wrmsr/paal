@@ -11,28 +11,28 @@ move, straight after the addition tests the flags the addition left (isel's _sel
 emitted. So an addition is rewritten only where the next thing that looks at the flags is not looking at its own:
 some instruction that sets them comes first, or the block ends in a jump that does not read them.
 """
-from ..ir.ops import ALL_OPS
-from ..ir.ops import JJF
-from ..ir.ops import JJF1
-from ..ir.ops import OFLAG
-from ..ir.ops import OFLAG1
-from ..ir.ops import O
-from ..ir.ops import is_xsel
-from ..ir.types import CBITS
-from ..ir.types import KL
-from ..ir.types import KW
-from ..ir.types import MEM
-from ..ir.types import RCON
-from ..ir.types import RTMP
-from ..ir.types import Addr
-from ..ir.types import Con
-from ..ir.types import Fn
-from ..ir.types import R
-from ..ir.types import Ref
-from ..ir.types import is_reg
-from ..ir.types import kbase
-from ..ir.types import ref_type
-from ..ir.types import ref_val
+from ...ir.ops import ALL_OPS
+from ...ir.ops import JJF
+from ...ir.ops import JJF1
+from ...ir.ops import OFLAG
+from ...ir.ops import OFLAG1
+from ...ir.ops import O
+from ...ir.ops import is_xsel
+from ...ir.types import CBITS
+from ...ir.types import KL
+from ...ir.types import KW
+from ...ir.types import MEM
+from ...ir.types import RCON
+from ...ir.types import RTMP
+from ...ir.types import Addr
+from ...ir.types import Con
+from ...ir.types import Fn
+from ...ir.types import R
+from ...ir.types import Ref
+from ...ir.types import is_reg
+from ...ir.types import kbase
+from ...ir.types import ref_type
+from ...ir.types import ref_val
 from .types import RSP
 
 

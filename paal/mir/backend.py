@@ -78,10 +78,10 @@ def _unwrap_ins_memos(ins_memos: InsMemos | None) -> InsMemoMap | None:
 
 def _qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
     if arch == 'amd64':
-        from ..qbe.amd64 import targ as _amd64_targ  # noqa: PLC0415
+        from ..qbe.arch.amd64 import targ as _amd64_targ  # noqa: PLC0415
         return _amd64_targ.t_amd64_sysv()
     if arch == 'arm64':
-        from ..qbe.arm64 import targ as _arm64_targ  # noqa: PLC0415
+        from ..qbe.arch.arm64 import targ as _arm64_targ  # noqa: PLC0415
         if cpu_caps is not None:
             return _arm64_targ.t_arm64(lse=bool(cpu_caps & CPU_CAP_ARM64_LSE))
         return _arm64_targ.t_arm64()
@@ -290,7 +290,7 @@ def _ensure_backend_loaded(arch: str) -> None:
             _qbe_target('arm64', cpu_caps=0)
             _qbe_target('arm64', cpu_caps=CPU_CAP_ARM64_LSE)
         if arch == 'amd64':
-            from ..qbe.amd64 import targ as _amd64_targ  # noqa: PLC0415
+            from ..qbe.arch.amd64 import targ as _amd64_targ  # noqa: PLC0415
             _amd64_targ.amd64_op()
         AsmOut(Arch.ARM64 if arch == 'arm64' else Arch.AMD64)
         _LOADED_BACKEND_ARCHES.add(arch)

@@ -12,8 +12,8 @@ from ...asm.arches import Arch
 from ...asm.dialects import AsmDialect
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
-from ..amd64 import targ as amd64_targ
-from ..arm64 import targ as arm64_targ
+from ..arch.amd64 import targ as amd64_targ
+from ..arch.arm64 import targ as arm64_targ
 from ..driver import Driver
 from ..emit.asm import AsmOut
 from ..ir.options import CompileOptions

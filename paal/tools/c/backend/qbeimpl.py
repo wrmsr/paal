@@ -15,8 +15,8 @@ from ....asm.symbols import SymbolBinding
 from ....asm.symbols import SymbolKind
 from ....asm.symbols import SymbolVisibility as AsmSymbolVisibility
 from ....asm.symbols import UndefinedSymbolDef
-from ....qbe.amd64 import targ as amd64_targ
-from ....qbe.arm64 import targ as arm64_targ
+from ....qbe.arch.amd64 import targ as amd64_targ
+from ....qbe.arch.arm64 import targ as arm64_targ
 from ....qbe.driver import Driver
 from ....qbe.emit.asm import AsmOut
 from ....qbe.frontend import il

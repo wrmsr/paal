@@ -12,8 +12,8 @@ import pytest
 from ...asm.arches import Arch
 from ...asm.objfmts.elf.writing import ElfWriter
 from ...asm.objfmts.macho.writing import MachoWriter
-from ..amd64 import targ as amd64_targ
-from ..arm64 import targ as arm64_targ
+from ..arch.amd64 import targ as amd64_targ
+from ..arch.arm64 import targ as arm64_targ
 from ..driver import Driver
 from ..emit.asm import AsmOut
 from ..frontend import il

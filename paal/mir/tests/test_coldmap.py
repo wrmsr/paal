@@ -497,7 +497,7 @@ def test_arm64_cold_call_never_observes_lr() -> None:
     resuming `ColdCall` in `LR`, and direct vs text routes must stay byte- and stackmap-identical.
     """
 
-    from ...qbe.arm64.types import LR  # noqa: PLC0415
+    from ...qbe.arch.arm64.types import LR  # noqa: PLC0415
 
     for nvals in (28, 32):
         b = _make_high_pressure_coldcall_fn(0x112233445566, 0x778899AABBCC, nvals=nvals)

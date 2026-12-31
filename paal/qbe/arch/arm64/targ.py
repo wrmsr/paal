@@ -2,13 +2,13 @@
 import sys
 import threading
 
-from ...targets import CPU_CAP_ARM64_LSE
-from ...targets import host_cpu_caps
-from ..emit.text import elf_emitfin
-from ..emit.text import macho_emitfin
-from ..ir.bits import bit
-from ..ir.types import Target
-from ..opt.abi import elimsb
+from ....targets import CPU_CAP_ARM64_LSE
+from ....targets import host_cpu_caps
+from ...emit.text import elf_emitfin
+from ...emit.text import macho_emitfin
+from ...ir.bits import bit
+from ...ir.types import Target
+from ...opt.abi import elimsb
 from .types import FP
 from .types import IP0
 from .types import IP1

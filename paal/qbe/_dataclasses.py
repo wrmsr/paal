@@ -29,123 +29,6 @@ IMPLEMENTATION_KEY = '6edd1e1376cc776e4aa3debbfad8eeba96364f413a2e407e2e770a9887
 
 
 @_register(
-    installer_sha1='8830383aab5971911bd20d627e19b0399e1d3792',
-    spec_keys=(
-        (
-            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False, False), ((('nmem', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
-            ", (('zflag', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('lflag', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('ad"
-            "d',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
-        ),
-    ),
-    cls_names=(
-        ('paal.qbe.amd64.types', 'Amd64Op'),
-    ),
-)
-def _process_dataclass__8830383aab5971911bd20d627e19b0399e1d3792():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__init__default__lflag__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__nmem__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__zflag__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
-        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
-        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-
-        def __eq__(
-            self,
-            other,
-        ):
-            if self is other:
-                return True
-            if other.__class__ is self.__class__:
-                return (
-                    self.nmem == other.nmem and
-                    self.zflag == other.zflag and
-                    self.lflag == other.lflag
-                )
-            return NotImplemented
-
-        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
-
-        __dc_gen__frozen_field_names__ = frozenset(('nmem', 'zflag', 'lflag'))
-
-        def __setattr__(
-            self,
-            name,
-            value,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
-            super(__class__, self).__setattr__(name, value)
-
-        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
-
-        def __delattr__(
-            self,
-            name,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
-            super(__class__, self).__delattr__(name)
-
-        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-        def __hash__(self):
-            return hash((
-                self.nmem,
-                self.zflag,
-                self.lflag,
-            ))
-
-        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
-
-        def __init__(
-            self,
-            nmem=__dc_gen__init__default__nmem__,
-            zflag=__dc_gen__init__default__zflag__,
-            lflag=__dc_gen__init__default__lflag__,
-        ):
-            __dc_gen__object_setattr__(self, 'nmem', nmem)
-            __dc_gen__object_setattr__(self, 'zflag', zflag)
-            __dc_gen__object_setattr__(self, 'lflag', lflag)
-
-        __dc_gen__set_cls_attr__(
-            __class__,
-            '__init__',
-            __init__,
-            'skip',
-            set_qualname=True,
-            annotation_fields=(
-                'nmem',
-                'zflag',
-                'lflag',
-            ),
-            return_type=None,
-        )
-
-        @__dc_gen__recursive_repr__()
-        def __repr__(self):
-            return (
-                f"{self.__class__.__qualname__}("
-                f"nmem={self.nmem!r}, "
-                f"zflag={self.zflag!r}, "
-                f"lflag={self.lflag!r}"
-                ")"
-            )
-
-        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
     installer_sha1='36c7d40737ed8570c1789bcde90e8c6c6ccc74c0',
     spec_keys=(
         (
@@ -959,6 +842,123 @@ def _process_dataclass__cedb313497b59e088f932d8cc937f7237039298f():
 
 
 @_register(
+    installer_sha1='8830383aab5971911bd20d627e19b0399e1d3792',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('nmem', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
+            ", (('zflag', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('lflag', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('ad"
+            "d',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.qbe.arch.amd64.types', 'Amd64Op'),
+    ),
+)
+def _process_dataclass__8830383aab5971911bd20d627e19b0399e1d3792():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__lflag__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__nmem__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__zflag__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.nmem == other.nmem and
+                    self.zflag == other.zflag and
+                    self.lflag == other.lflag
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('nmem', 'zflag', 'lflag'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.nmem,
+                self.zflag,
+                self.lflag,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            nmem=__dc_gen__init__default__nmem__,
+            zflag=__dc_gen__init__default__zflag__,
+            lflag=__dc_gen__init__default__lflag__,
+        ):
+            __dc_gen__object_setattr__(self, 'nmem', nmem)
+            __dc_gen__object_setattr__(self, 'zflag', zflag)
+            __dc_gen__object_setattr__(self, 'lflag', lflag)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'nmem',
+                'zflag',
+                'lflag',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"nmem={self.nmem!r}, "
+                f"zflag={self.zflag!r}, "
+                f"lflag={self.lflag!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='de5b888ccf416d0bbf002a4a1828340e10c4c3fc',
     spec_keys=(
         (
@@ -976,7 +976,7 @@ def _process_dataclass__cedb313497b59e088f932d8cc937f7237039298f():
         ),
     ),
     cls_names=(
-        ('paal.qbe.arm64.pair', 'MemPair'),
+        ('paal.qbe.arch.arm64.pair', 'MemPair'),
     ),
 )
 def _process_dataclass__de5b888ccf416d0bbf002a4a1828340e10c4c3fc():
@@ -1139,7 +1139,7 @@ def _process_dataclass__de5b888ccf416d0bbf002a4a1828340e10c4c3fc():
         ),
     ),
     cls_names=(
-        ('paal.qbe.arm64.pair', 'MulAcc'),
+        ('paal.qbe.arch.arm64.pair', 'MulAcc'),
     ),
 )
 def _process_dataclass__5ac1e5225af4e1b16a76f647e40eb12fe457c0fe():
@@ -1251,6 +1251,108 @@ def _process_dataclass__5ac1e5225af4e1b16a76f647e40eb12fe457c0fe():
                 f"rn={self.rn!r}, "
                 f"rm={self.rm!r}, "
                 f"ra={self.ra!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='8325fba554f6ed54391bab0498cd5a9048090a3a',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('imm', True, True, None, True, False, None, False, None), 'instance', 'value', False),"
+            "), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,"
+            "), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.qbe.arch.rv64.targ', 'Rv64Op'),
+    ),
+)
+def _process_dataclass__8325fba554f6ed54391bab0498cd5a9048090a3a():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__imm__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.imm == other.imm
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('imm',))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.imm,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            imm=__dc_gen__init__default__imm__,
+        ):
+            __dc_gen__object_setattr__(self, 'imm', imm)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'imm',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"imm={self.imm!r}"
                 ")"
             )
 
@@ -10188,108 +10290,6 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
-                ")"
-            )
-
-        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
-    installer_sha1='8325fba554f6ed54391bab0498cd5a9048090a3a',
-    spec_keys=(
-        (
-            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False, False), ((('imm', True, True, None, True, False, None, False, None), 'instance', 'value', False),"
-            "), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,"
-            "), (None,)))"
-        ),
-    ),
-    cls_names=(
-        ('paal.qbe.rv64.targ', 'Rv64Op'),
-    ),
-)
-def _process_dataclass__8325fba554f6ed54391bab0498cd5a9048090a3a():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__init__default__imm__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
-        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
-        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-
-        def __eq__(
-            self,
-            other,
-        ):
-            if self is other:
-                return True
-            if other.__class__ is self.__class__:
-                return (
-                    self.imm == other.imm
-                )
-            return NotImplemented
-
-        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
-
-        __dc_gen__frozen_field_names__ = frozenset(('imm',))
-
-        def __setattr__(
-            self,
-            name,
-            value,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
-            super(__class__, self).__setattr__(name, value)
-
-        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
-
-        def __delattr__(
-            self,
-            name,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
-            super(__class__, self).__delattr__(name)
-
-        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-        def __hash__(self):
-            return hash((
-                self.imm,
-            ))
-
-        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
-
-        def __init__(
-            self,
-            imm=__dc_gen__init__default__imm__,
-        ):
-            __dc_gen__object_setattr__(self, 'imm', imm)
-
-        __dc_gen__set_cls_attr__(
-            __class__,
-            '__init__',
-            __init__,
-            'skip',
-            set_qualname=True,
-            annotation_fields=(
-                'imm',
-            ),
-            return_type=None,
-        )
-
-        @__dc_gen__recursive_repr__()
-        def __repr__(self):
-            return (
-                f"{self.__class__.__qualname__}("
-                f"imm={self.imm!r}"
                 ")"
             )
 

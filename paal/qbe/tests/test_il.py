@@ -12,8 +12,8 @@ import typing as ta
 
 import pytest
 
-from ..amd64 import targ as amd64_targ
-from ..arm64 import targ as arm64_targ
+from ..arch.amd64 import targ as amd64_targ
+from ..arch.arm64 import targ as arm64_targ
 from ..driver import Driver
 from ..frontend import build
 from ..frontend import il
@@ -277,7 +277,7 @@ def test_direct_record_build_never_imports_parser():
     code = """
 import sys
 from paal.asm.arches import Arch
-from paal.qbe.amd64.targ import t_amd64_sysv
+from paal.qbe.arch.amd64.targ import t_amd64_sysv
 from paal.qbe.driver import Driver
 from paal.qbe.emit.asm import AsmOut
 from paal.qbe.frontend import il

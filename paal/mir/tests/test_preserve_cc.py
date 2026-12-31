@@ -25,11 +25,11 @@ from ...asm.arch.amd64.assembler import Amd64Assembler
 from ...asm.arch.amd64.operands import Amd64Memory
 from ...llpy.preserve import PRESERVE_WRAPPERS
 from ...llpy.preserve import assemble_preserve_wrapper
-from ...qbe.amd64 import targ as amd64_targ
-from ...qbe.arm64 import targ as arm64_targ
+from ...qbe.arch.amd64 import targ as amd64_targ
+from ...qbe.arch.arm64 import targ as arm64_targ
+from ...qbe.arch.rv64 import targ as rv64_targ
 from ...qbe.driver import Driver
 from ...qbe.ir.options import CompileOptions
-from ...qbe.rv64 import targ as rv64_targ
 from ...targets import Target
 from ...targets import get_native_target
 from ..asan import instrument_asan

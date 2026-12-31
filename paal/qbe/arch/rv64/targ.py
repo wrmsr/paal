@@ -1,12 +1,12 @@
 """rv64 target definitions - the translation of qbe's ``rv64/targ.c``."""
 import threading
 
-from ...utils import dataclasses as dc
-from ..emit.text import elf_emitfin
-from ..ir.bits import bit
-from ..ir.ops import ALL_OPS
-from ..ir.types import Target
-from ..opt.abi import elimsb
+from ....utils import dataclasses as dc
+from ...emit.text import elf_emitfin
+from ...ir.bits import bit
+from ...ir.ops import ALL_OPS
+from ...ir.types import Target
+from ...opt.abi import elimsb
 from .types import A0
 from .types import FA0
 from .types import FP

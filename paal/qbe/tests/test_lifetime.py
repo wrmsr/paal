@@ -11,8 +11,8 @@ from ...mir.backend import qbe_to_code
 from ...mir.backend import records_to_code
 from ...utils import dataclasses as dc
 from .. import driver
-from ..amd64.targ import t_amd64_sysv
 from ..analysis import cfg
+from ..arch.amd64.targ import t_amd64_sysv
 from ..emit.asm import forget_ins_memos
 from ..emit.asm import ins_memo
 from ..frontend import il

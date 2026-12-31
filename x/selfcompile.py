@@ -55,8 +55,8 @@ from paal.mir.stage import module_code
 from paal.qbe import driver as qbe_driver
 from paal.qbe import il as qbe_il
 from paal.qbe import util as qbe_util
-from paal.qbe.amd64 import targ as amd64_targ
-from paal.qbe.arm64 import targ as arm64_targ
+from paal.qbe.arch.amd64 import targ as amd64_targ
+from paal.qbe.arch.arm64 import targ as arm64_targ
 from paal.qbe.asmemit import AsmOut
 from paal.symbols import SymbolTable
 from paal.utils import check

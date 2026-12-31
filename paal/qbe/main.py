@@ -9,14 +9,14 @@ import platform
 import sys
 import typing as ta
 
-from .amd64 import targ as amd64_targ
-from .arm64 import targ as arm64_targ
+from .arch.amd64 import targ as amd64_targ
+from .arch.arm64 import targ as arm64_targ
+from .arch.rv64 import targ as rv64_targ
 from .driver import Driver
 from .ir.check import nn
 from .ir.options import DebugFlags
 from .ir.types import Target
 from .lite.check import QbeParseError
-from .rv64 import targ as rv64_targ
 
 
 ##

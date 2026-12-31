@@ -24,14 +24,14 @@ from ...asm.lite.errors import RelocationError
 from ...asm.relocations import Relocation
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
-from ..amd64 import targ as amd64_targ
-from ..amd64.asmemit import _Amd64SysvAsmEmitfn
-from ..amd64.emit import _Amd64SysvEmitfn
-from ..amd64.emitbase import Amd64EmitEnv
-from ..amd64.types import RBP
-from ..amd64.types import XMM0
-from ..amd64.types import XMM1
-from ..arm64 import targ as arm64_targ
+from ..arch.amd64 import targ as amd64_targ
+from ..arch.amd64.asmemit import _Amd64SysvAsmEmitfn
+from ..arch.amd64.emit import _Amd64SysvEmitfn
+from ..arch.amd64.emitbase import Amd64EmitEnv
+from ..arch.amd64.types import RBP
+from ..arch.amd64.types import XMM0
+from ..arch.amd64.types import XMM1
+from ..arch.arm64 import targ as arm64_targ
 from ..driver import Driver
 from ..emit.asm import AsmOut
 from ..ir.check import nn

@@ -32,7 +32,7 @@ per-block summaries, passes change instructions in place and the emitters rememb
 | `build.py` (+ `il.py`), `parse.py`, `dump.py`, `cfg.py`, `ssa.py`, `abi.py`, `live.py` | `parse.c`, `cfg.c`, `ssa.c`, `abi.c`, `live.c` |
 | `alias.py`, `load.py`, `mem.py`, `fold.py`, `copy.py`, `gvn.py`, `gcm.py`, `simpl.py`, `ifopt.py` | same names |
 | `spill.py`, `rega.py`, `emit.py` (+ `asmemit.py`), `main.py` | same names |
-| `amd64/`, `arm64/`, `rv64/` | same names (`sysv`/`winabi`/`abi`, `isel`, `emit`, `targ`) |
+| `arch/amd64/`, `arch/arm64/`, `arch/rv64/` | same names (`sysv`/`winabi`/`abi`, `isel`, `emit`, `targ`) |
 
 Each `Ref` is an integer with a 3-bit kind and a 29-bit payload. A temporary's reference is its index. Opcode
 and jump enums are `IntEnum`s generated from `ops.h`. The backward instruction-emission buffer (`insb`/`curi`, on
@@ -50,7 +50,7 @@ by `Driver.parse` only when compiling text). `parse()` keeps `parse.c`'s signatu
 records from a producer that never writes text (paal's MIR). Records render back to IL via `il.render` that `Parser`
 reads back to the same records.
 
-The emitters have asm twins: beside `emit.py` (and `amd64/emit.py`, `arm64/emit.py`), `asmemit.py` assembles each
+The emitters have asm twins: beside `emit.py` (and `arch/amd64/emit.py`, `arch/arm64/emit.py`), `asmemit.py` assembles each
 function with asm's assemblers instead of writing asm text - the emit modules are the only place qbe imports asm.
 The asm emitters subclass the text ones, reading the same `_OMAP` templates into assembler calls, and leave the
 text emitters, and the asm text's match with qbe, untouched. A Target's `asmemitfn` is set where there is one (arm64,

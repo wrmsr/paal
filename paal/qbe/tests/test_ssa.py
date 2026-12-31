@@ -1,9 +1,9 @@
 import io
 
-from ..amd64.targ import t_amd64_sysv
 from ..analysis import cfg
 from ..analysis import live
 from ..analysis import ssa
+from ..arch.amd64.targ import t_amd64_sysv
 from ..frontend import parse
 from ..ir.strings import StringTable
 from ..ir.types import TMP0

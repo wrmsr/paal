@@ -754,12 +754,12 @@ def _warm_inproc_backend(arch: str) -> None:
 
 def _make_qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
     if arch == 'amd64':
-        from ...qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
+        from ...qbe.arch.amd64 import targ as amd64_targ  # noqa: PLC0415
 
         return amd64_targ.t_amd64_sysv()
 
     if arch == 'arm64':
-        from ...qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
+        from ...qbe.arch.arm64 import targ as arm64_targ  # noqa: PLC0415
 
         if cpu_caps is not None:
             return arm64_targ.t_arm64(lse=bool(cpu_caps & CPU_CAP_ARM64_LSE))

@@ -2,6 +2,10 @@ import io
 
 import pytest
 
+from ..arch.rv64.emit import _Rv64Emitfn
+from ..arch.rv64.targ import t_rv64
+from ..arch.rv64.types import A0
+from ..arch.rv64.types import FA0
 from ..ir.emitstate import EmitState
 from ..ir.ops import O
 from ..ir.strings import StringTable
@@ -14,10 +18,6 @@ from ..ir.types import TMP
 from ..ir.types import Fn
 from ..ir.types import Ins
 from ..ir.util import get_con
-from ..rv64.emit import _Rv64Emitfn
-from ..rv64.targ import t_rv64
-from ..rv64.types import A0
-from ..rv64.types import FA0
 from . import fuzz
 
 

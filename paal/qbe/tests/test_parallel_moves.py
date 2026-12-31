@@ -7,10 +7,10 @@ from ...asm.arches import Arch
 from ...asm.dialects import AsmDialect
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
-from ..arm64.asmemit import _Arm64AsmEmitfn
-from ..arm64.emit import _Arm64Emitfn
-from ..arm64.emitbase import Arm64EmitEnv
-from ..arm64.targ import t_arm64_apple
+from ..arch.arm64.asmemit import _Arm64AsmEmitfn
+from ..arch.arm64.emit import _Arm64Emitfn
+from ..arch.arm64.emitbase import Arm64EmitEnv
+from ..arch.arm64.targ import t_arm64_apple
 from ..emit.asm import AsmOut
 from ..ir.emitstate import EmitState
 from ..ir.ops import O

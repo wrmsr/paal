@@ -1,10 +1,10 @@
 """Address rematerialization preserves ABI parallel copies and uses outside ordinary instruction operands."""
 import pytest
 
-from ..amd64.types import RAX
-from ..amd64.types import RDI
-from ..amd64.types import RSI
 from ..analysis import cfg
+from ..arch.amd64.types import RAX
+from ..arch.amd64.types import RDI
+from ..arch.amd64.types import RSI
 from ..ir.ops import J
 from ..ir.ops import O
 from ..ir.types import CALL

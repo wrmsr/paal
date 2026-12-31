@@ -59,8 +59,8 @@ def test_defwidthle_does_not_poison_failed_phi_visits():
 
     import io
 
-    from ..amd64.targ import t_amd64_sysv
     from ..analysis import ssa
+    from ..arch.amd64.targ import t_amd64_sysv
     from ..frontend import parse
     from ..ir.strings import StringTable
     from ..opt import copy as qcopy
@@ -111,8 +111,8 @@ def test_defwidthle_is_linear_on_phi_and_bitwise_dags_and_sound_on_nested_cycles
 
     import io
 
-    from ..amd64.targ import t_amd64_sysv
     from ..analysis import ssa
+    from ..arch.amd64.targ import t_amd64_sysv
     from ..frontend import parse
     from ..ir.strings import StringTable
     from ..opt import copy as qcopy
@@ -190,7 +190,7 @@ def test_gvn_is_dominator_scoped_and_does_not_hoist_across_jmptab_siblings():
     import io
 
     from .. import driver
-    from ..amd64.targ import t_amd64_sysv
+    from ..arch.amd64.targ import t_amd64_sysv
     from ..ir.options import CompileOptions
 
     il = """

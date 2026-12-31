@@ -394,10 +394,10 @@ def test_ssa_single_tmp_live_matches_fill_live():
 
     import io as _io
 
-    from ..amd64.targ import t_amd64_sysv
     from ..analysis import cfg
     from ..analysis import live
     from ..analysis import ssa
+    from ..arch.amd64.targ import t_amd64_sysv
     from ..frontend import parse
     from ..frontend.build import Builder
     from ..ir.check import nn
@@ -503,7 +503,7 @@ def test_driver_fast_preserves_gvn_and_gcm_invariants() -> None:
     import io as _io
 
     from .. import driver
-    from ..amd64.targ import t_amd64_sysv
+    from ..arch.amd64.targ import t_amd64_sysv
     from ..ir.options import CompileOptions
 
     il = """
@@ -543,9 +543,9 @@ def test_cfg_reaches_and_simpl_jmp_deep_chain_under_default_recursion_limit() ->
 
     from ...testing import recursion_limit
     from .. import driver
-    from ..amd64.targ import t_amd64_sysv
     from ..analysis import cfg
-    from ..arm64.targ import t_arm64
+    from ..arch.amd64.targ import t_amd64_sysv
+    from ..arch.arm64.targ import t_arm64
 
     n = 1400
     fn = types.Fn()
@@ -634,8 +634,8 @@ def test_gcm_copy_and_load_deep_chains_under_default_recursion_limit() -> None:
 
     from ...testing import recursion_limit
     from .. import driver
-    from ..amd64.targ import t_amd64_sysv
-    from ..arm64.targ import t_arm64
+    from ..arch.amd64.targ import t_amd64_sysv
+    from ..arch.arm64.targ import t_arm64
 
     n = 1150
 

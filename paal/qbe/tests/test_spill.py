@@ -123,7 +123,7 @@ def test_the_existing_mandatory_use_preference_still_wins():
 def test_cold_only_spill_stores_sink_to_cold_edge():
     import io
 
-    from ..amd64.targ import t_amd64_sysv
+    from ..arch.amd64.targ import t_amd64_sysv
     from ..driver import Driver
 
     # %x is kept in a caller-saved register on the hot path and evicted only by a call in @slow.cold.

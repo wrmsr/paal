@@ -21,7 +21,7 @@ from ...asm.arches import Arch
 from ...asm.dialects import AsmDialect
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
-from ..arm64 import targ as arm64_targ
+from ..arch.arm64 import targ as arm64_targ
 from ..driver import Driver
 from ..emit.asm import AsmOut
 from ..ir.check import nn
@@ -657,9 +657,9 @@ def test_branches_that_test_a_register(tmp_path: ta.Any) -> None:
 
 
 def test_textonly_literal_pool(tmp_path: ta.Any) -> None:
-    from ..arm64.asmemit import arm64_asmemitfn
-    from ..arm64.emit import arm64_emitfn
-    from ..arm64.types import R0
+    from ..arch.arm64.asmemit import arm64_asmemitfn
+    from ..arch.arm64.emit import arm64_emitfn
+    from ..arch.arm64.types import R0
     from ..ir.ops import J
     from ..ir.ops import O
     from ..ir.types import CBITS
@@ -760,9 +760,9 @@ def test_textonly_literal_pool(tmp_path: ta.Any) -> None:
 
 
 def test_load_store_pairing(tmp_path: ta.Any) -> None:
-    from ..arm64.pair import pair_block
-    from ..arm64.types import R0
-    from ..arm64.types import R1
+    from ..arch.arm64.pair import pair_block
+    from ..arch.arm64.types import R0
+    from ..arch.arm64.types import R1
     from ..ir.ops import O
     from ..ir.types import CBITS
     from ..ir.types import KL

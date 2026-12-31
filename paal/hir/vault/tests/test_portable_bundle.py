@@ -449,7 +449,7 @@ def test_cpu_caps_helpers_and_arm64_lse_vs_baseline_codegen() -> None:
     # Verify `_ensure_backend_loaded('arm64')` pre-populates both baseline and LSE `Target` objects on the clean
     # thread so calling `_qbe_target('arm64', cpu_caps=...)` from a `ScratchRunner` never allocates persistent
     # `Target` or `lru_cache` key tuples on a `paal-scratch` heap.
-    from ....qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
+    from ....qbe.arch.arm64 import targ as arm64_targ  # noqa: PLC0415
     from ....workers.threads import ScratchRunner  # noqa: PLC0415
 
     mir_backend._ensure_backend_loaded('arm64')  # noqa: SLF001
