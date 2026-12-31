@@ -1,6 +1,6 @@
 ### General / Specific / Misc. / Read These First
 
-These points are the most frequently forgotten / violated pieces of advice, kept at the top for emphasis.
+These points are the most frequently forgotten / violated pieces of advice, kept here at the top for emphasis.
 
 - **Add blank lines between code 'paragraphs' / small groups of tightly related functionality - *especially* for example
   between more-or-less symmetric cases in long `if`/`elif` runs.**
