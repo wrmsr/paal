@@ -11,7 +11,7 @@ from ..ir.ops import Op
 
 
 if ta.TYPE_CHECKING:
-    from .mirlowering import Lowerer
+    from .context import LowerRuleCtx
 
 
 OpT = ta.TypeVar('OpT', bound=Op)
@@ -28,7 +28,7 @@ SKIP_OUT: ta.Literal[LowerAction.SKIP_OUT] = LowerAction.SKIP_OUT
 
 LowerResult: ta.TypeAlias = MirValue | ta.Literal[LowerAction.SKIP_OUT]
 
-Rule: ta.TypeAlias = ta.Callable[['Lowerer', ta.Any], MirValue | None]
+Rule: ta.TypeAlias = ta.Callable[['LowerRuleCtx', ta.Any], MirValue | None]
 
 RULES: dict[type[Op], Rule] = {}
 _RULES_VERSION: int = 0
@@ -38,10 +38,10 @@ def rules_version() -> int:
     return _RULES_VERSION
 
 
-def lowers(cls: type[OpT]) -> ta.Callable[[ta.Callable[[Lowerer, OpT], MirValue | None]], Rule]:
+def lowers(cls: type[OpT]) -> ta.Callable[[ta.Callable[[LowerRuleCtx, OpT], MirValue | None]], Rule]:
     """Register the rule for instructions of exactly `cls`. Its result is the instruction's value, if it has one."""
 
-    def register(rule: ta.Callable[[Lowerer, OpT], MirValue | None]) -> Rule:
+    def register(rule: ta.Callable[[LowerRuleCtx, OpT], MirValue | None]) -> Rule:
         global _RULES_VERSION
         if cls in RULES:
             raise KeyError(cls)

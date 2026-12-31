@@ -1088,7 +1088,7 @@ def _process_dataclass__011e321de1718eb29ff240a607f82da973dd8118():
 
 
 @_register(
-    installer_sha1='b26f9db4558e9b5a98eac489b5b13b57ad79a5c4',
+    installer_sha1='8d40adcd8719e5b6d2acffc43c479ae7806d3c3b',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
@@ -1097,15 +1097,16 @@ def _process_dataclass__011e321de1718eb29ff240a607f82da973dd8118():
             ", (('calls_python', True, True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('"
             "check_abort', True, True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('framel"
             "ess_cache', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('unboxed_si"
-            "g_cache', True, True, None, True, True, None, False, None), 'instance', 'value', 'short')), False), ((Fals"
-            "e,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "g_cache', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('unboxed_shap"
+            "es', True, True, None, True, True, None, False, None), 'instance', 'value', 'short')), False), ((False,), "
+            "(), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.capabilities.inputs', 'LiftCallbacks'),
     ),
 )
-def _process_dataclass__b26f9db4558e9b5a98eac489b5b13b57ad79a5c4():
+def _process_dataclass__8d40adcd8719e5b6d2acffc43c479ae7806d3c3b():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1117,6 +1118,7 @@ def _process_dataclass__b26f9db4558e9b5a98eac489b5b13b57ad79a5c4():
         __dc_gen__init__default__frameless_cache__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__plan_callee__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__runnable__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__unboxed_shapes__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__unboxed_sig_cache__ = __dc_gen__spec__.fields[5].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
@@ -1137,13 +1139,14 @@ def _process_dataclass__b26f9db4558e9b5a98eac489b5b13b57ad79a5c4():
                     self.calls_python == other.calls_python and
                     self.check_abort == other.check_abort and
                     self.frameless_cache == other.frameless_cache and
-                    self.unboxed_sig_cache == other.unboxed_sig_cache
+                    self.unboxed_sig_cache == other.unboxed_sig_cache and
+                    self.unboxed_shapes == other.unboxed_shapes
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('plan_callee', 'runnable', 'calls_python', 'check_abort', 'frameless_cache', 'unboxed_sig_cache'))
+        __dc_gen__frozen_field_names__ = frozenset(('plan_callee', 'runnable', 'calls_python', 'check_abort', 'frameless_cache', 'unboxed_sig_cache', 'unboxed_shapes'))
 
         def __setattr__(
             self,
@@ -1174,6 +1177,7 @@ def _process_dataclass__b26f9db4558e9b5a98eac489b5b13b57ad79a5c4():
                 self.check_abort,
                 self.frameless_cache,
                 self.unboxed_sig_cache,
+                self.unboxed_shapes,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -1187,6 +1191,7 @@ def _process_dataclass__b26f9db4558e9b5a98eac489b5b13b57ad79a5c4():
             check_abort=__dc_gen__init__default__check_abort__,
             frameless_cache=__dc_gen__init__default__frameless_cache__,
             unboxed_sig_cache=__dc_gen__init__default__unboxed_sig_cache__,
+            unboxed_shapes=__dc_gen__init__default__unboxed_shapes__,
         ):
             __dc_gen__object_setattr__(self, 'plan_callee', plan_callee)
             __dc_gen__object_setattr__(self, 'runnable', runnable)
@@ -1194,6 +1199,7 @@ def _process_dataclass__b26f9db4558e9b5a98eac489b5b13b57ad79a5c4():
             __dc_gen__object_setattr__(self, 'check_abort', check_abort)
             __dc_gen__object_setattr__(self, 'frameless_cache', frameless_cache)
             __dc_gen__object_setattr__(self, 'unboxed_sig_cache', unboxed_sig_cache)
+            __dc_gen__object_setattr__(self, 'unboxed_shapes', unboxed_shapes)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -1208,6 +1214,7 @@ def _process_dataclass__b26f9db4558e9b5a98eac489b5b13b57ad79a5c4():
                 'check_abort',
                 'frameless_cache',
                 'unboxed_sig_cache',
+                'unboxed_shapes',
             ),
             return_type=None,
         )
@@ -1227,6 +1234,8 @@ def _process_dataclass__b26f9db4558e9b5a98eac489b5b13b57ad79a5c4():
                 parts.append(f"frameless_cache={s}")
             if (s := __dc_gen__short_repr__(self.unboxed_sig_cache)) is not None:
                 parts.append(f"unboxed_sig_cache={s}")
+            if (s := __dc_gen__short_repr__(self.unboxed_shapes)) is not None:
+                parts.append(f"unboxed_shapes={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -2400,7 +2409,7 @@ def _process_dataclass__21c632dec05f98983006282e0b3264b531480a42():
         ),
     ),
     cls_names=(
-        ('paal.hir.lifting.inlining.genexpr', '_GenexprPlan'),
+        ('paal.hir.lifting.inlining.genexpr.planning', 'GenexprPlan'),
     ),
 )
 def _process_dataclass__e9d1f48c8cb6554fae29e323766a26d14e85df9c():
@@ -2501,7 +2510,7 @@ def _process_dataclass__e9d1f48c8cb6554fae29e323766a26d14e85df9c():
         ),
     ),
     cls_names=(
-        ('paal.hir.lifting.inlining.genexpr', '_StageSpec'),
+        ('paal.hir.lifting.inlining.genexpr.planning', 'StageSpec'),
     ),
 )
 def _process_dataclass__ab811cf12ff0203519a54855ebcffa972d6df855():
@@ -12068,169 +12077,6 @@ def _process_dataclass__e78348717d54c77e8be1cda62670353bf8941202():
 
 
 @_register(
-    installer_sha1='4ac5ac5a7e867b4632580400dfdc285de17a640c',
-    spec_keys=(
-        (
-            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False, False), ((('qualname', True, True, None, True, False, None, False, None), 'instance', 'missing', "
-            "False), (('tier', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kin"
-            "d', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('code_bytes', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('frameless', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', False), (('leaves', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'missing', False), (('generic', True, True, None, True, False, None,"
-            " False, None), 'instance', 'missing', False), (('op_counts', True, True, None, True, False, None, False, N"
-            "one), 'instance', 'missing', False), (('unchecked_int_ops', True, True, None, True, False, None, False, No"
-            "ne), 'instance', 'missing', False), (('graph_text', True, True, None, True, False, None, False, None), 'in"
-            "stance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), "
-            "(False,), (False,), (None,), (None,)))"
-        ),
-    ),
-    cls_names=(
-        ('paal.hir.runtime.compiling', 'CompileReport'),
-    ),
-)
-def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
-        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
-        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-
-        def __eq__(
-            self,
-            other,
-        ):
-            if self is other:
-                return True
-            if other.__class__ is self.__class__:
-                return (
-                    self.qualname == other.qualname and
-                    self.tier == other.tier and
-                    self.kind == other.kind and
-                    self.code_bytes == other.code_bytes and
-                    self.frameless == other.frameless and
-                    self.leaves == other.leaves and
-                    self.generic == other.generic and
-                    self.op_counts == other.op_counts and
-                    self.unchecked_int_ops == other.unchecked_int_ops and
-                    self.graph_text == other.graph_text
-                )
-            return NotImplemented
-
-        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
-
-        __dc_gen__frozen_field_names__ = frozenset(('qualname', 'tier', 'kind', 'code_bytes', 'frameless', 'leaves', 'generic', 'op_counts', 'unchecked_int_ops', 'graph_text'))
-
-        def __setattr__(
-            self,
-            name,
-            value,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
-            super(__class__, self).__setattr__(name, value)
-
-        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
-
-        def __delattr__(
-            self,
-            name,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
-            super(__class__, self).__delattr__(name)
-
-        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-        def __hash__(self):
-            return hash((
-                self.qualname,
-                self.tier,
-                self.kind,
-                self.code_bytes,
-                self.frameless,
-                self.leaves,
-                self.generic,
-                self.op_counts,
-                self.unchecked_int_ops,
-                self.graph_text,
-            ))
-
-        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
-
-        def __init__(
-            self,
-            qualname,
-            tier,
-            kind,
-            code_bytes,
-            frameless,
-            leaves,
-            generic,
-            op_counts,
-            unchecked_int_ops,
-            graph_text,
-        ):
-            __dc_gen__object_setattr__(self, 'qualname', qualname)
-            __dc_gen__object_setattr__(self, 'tier', tier)
-            __dc_gen__object_setattr__(self, 'kind', kind)
-            __dc_gen__object_setattr__(self, 'code_bytes', code_bytes)
-            __dc_gen__object_setattr__(self, 'frameless', frameless)
-            __dc_gen__object_setattr__(self, 'leaves', leaves)
-            __dc_gen__object_setattr__(self, 'generic', generic)
-            __dc_gen__object_setattr__(self, 'op_counts', op_counts)
-            __dc_gen__object_setattr__(self, 'unchecked_int_ops', unchecked_int_ops)
-            __dc_gen__object_setattr__(self, 'graph_text', graph_text)
-
-        __dc_gen__set_cls_attr__(
-            __class__,
-            '__init__',
-            __init__,
-            'skip',
-            set_qualname=True,
-            annotation_fields=(
-                'qualname',
-                'tier',
-                'kind',
-                'code_bytes',
-                'frameless',
-                'leaves',
-                'generic',
-                'op_counts',
-                'unchecked_int_ops',
-                'graph_text',
-            ),
-            return_type=None,
-        )
-
-        @__dc_gen__recursive_repr__()
-        def __repr__(self):
-            return (
-                f"{self.__class__.__qualname__}("
-                f"qualname={self.qualname!r}, "
-                f"tier={self.tier!r}, "
-                f"kind={self.kind!r}, "
-                f"code_bytes={self.code_bytes!r}, "
-                f"frameless={self.frameless!r}, "
-                f"leaves={self.leaves!r}, "
-                f"generic={self.generic!r}, "
-                f"op_counts={self.op_counts!r}, "
-                f"unchecked_int_ops={self.unchecked_int_ops!r}, "
-                f"graph_text={self.graph_text!r}"
-                ")"
-            )
-
-        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
     installer_sha1='bdd447d9f2aac295c471a863a4987e876fd655fa',
     spec_keys=(
         (
@@ -12609,7 +12455,7 @@ def _process_dataclass__5141628126c6c94b1ce31bd34bd2fc892805d69a():
 
 
 @_register(
-    installer_sha1='f8f6bbb347feac6992a827a92c1da28add619fba',
+    installer_sha1='eaf279762d100d3959d6859f17d681637e77a4ab',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
@@ -12627,28 +12473,31 @@ def _process_dataclass__5141628126c6c94b1ce31bd34bd2fc892805d69a():
             "', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('callee_stores', Tru"
             "e, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('frameless_cache', True, T"
             "rue, None, True, True, None, False, None), 'instance', 'value', 'short'), (('unboxed_sig_cache', True, Tru"
-            "e, None, True, True, None, False, None), 'instance', 'value', 'short'), (('allow_instrumented', True, True"
-            ", None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (Fa"
-            "lse, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "e, None, True, True, None, False, None), 'instance', 'value', 'short'), (('unboxed_shapes', True, True, No"
+            "ne, True, True, None, False, None), 'instance', 'value', 'short'), (('allow_instrumented', True, True, Non"
+            "e, True, True, None, False, None), 'instance', 'value', False), (('inlining_config', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('add',), (False, Fals"
+            "e), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.runtime.compiling', 'Inputs'),
     ),
 )
-def _process_dataclass__f8f6bbb347feac6992a827a92c1da28add619fba():
+def _process_dataclass__eaf279762d100d3959d6859f17d681637e77a4ab():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__allow_instrumented__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__allow_instrumented__ = __dc_gen__spec__.fields[17].default
         __dc_gen__init__default__big_ints__ = __dc_gen__spec__.fields[8].default
         __dc_gen__init__default__callee_stores__ = __dc_gen__spec__.fields[13].default
         __dc_gen__init__default__despecialize__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__dicts__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__frameless_cache__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__inlining_config__ = __dc_gen__spec__.fields[18].default
         __dc_gen__init__default__managed_dict__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__miss_store__ = __dc_gen__spec__.fields[12].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[6].default
@@ -12658,6 +12507,7 @@ def _process_dataclass__f8f6bbb347feac6992a827a92c1da28add619fba():
         __dc_gen__init__default__site_plans__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__spliced__ = __dc_gen__spec__.fields[10].default
         __dc_gen__init__default__tier__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__unboxed_shapes__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__unboxed_sig_cache__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__default__use_deps__ = __dc_gen__spec__.fields[11].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
@@ -12690,13 +12540,15 @@ def _process_dataclass__f8f6bbb347feac6992a827a92c1da28add619fba():
                     self.callee_stores == other.callee_stores and
                     self.frameless_cache == other.frameless_cache and
                     self.unboxed_sig_cache == other.unboxed_sig_cache and
-                    self.allow_instrumented == other.allow_instrumented
+                    self.unboxed_shapes == other.unboxed_shapes and
+                    self.allow_instrumented == other.allow_instrumented and
+                    self.inlining_config == other.inlining_config
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('tier', 'profile', 'profiles', 'recording', 'dicts', 'site_plans', 'observed', 'despecialize', 'big_ints', 'managed_dict', 'spliced', 'use_deps', 'miss_store', 'callee_stores', 'frameless_cache', 'unboxed_sig_cache', 'allow_instrumented'))
+        __dc_gen__frozen_field_names__ = frozenset(('tier', 'profile', 'profiles', 'recording', 'dicts', 'site_plans', 'observed', 'despecialize', 'big_ints', 'managed_dict', 'spliced', 'use_deps', 'miss_store', 'callee_stores', 'frameless_cache', 'unboxed_sig_cache', 'unboxed_shapes', 'allow_instrumented', 'inlining_config'))
 
         def __setattr__(
             self,
@@ -12737,7 +12589,9 @@ def _process_dataclass__f8f6bbb347feac6992a827a92c1da28add619fba():
                 self.callee_stores,
                 self.frameless_cache,
                 self.unboxed_sig_cache,
+                self.unboxed_shapes,
                 self.allow_instrumented,
+                self.inlining_config,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -12761,7 +12615,9 @@ def _process_dataclass__f8f6bbb347feac6992a827a92c1da28add619fba():
             callee_stores=__dc_gen__init__default__callee_stores__,
             frameless_cache=__dc_gen__init__default__frameless_cache__,
             unboxed_sig_cache=__dc_gen__init__default__unboxed_sig_cache__,
+            unboxed_shapes=__dc_gen__init__default__unboxed_shapes__,
             allow_instrumented=__dc_gen__init__default__allow_instrumented__,
+            inlining_config=__dc_gen__init__default__inlining_config__,
         ):
             __dc_gen__object_setattr__(self, 'tier', tier)
             __dc_gen__object_setattr__(self, 'profile', profile)
@@ -12779,7 +12635,9 @@ def _process_dataclass__f8f6bbb347feac6992a827a92c1da28add619fba():
             __dc_gen__object_setattr__(self, 'callee_stores', callee_stores)
             __dc_gen__object_setattr__(self, 'frameless_cache', frameless_cache)
             __dc_gen__object_setattr__(self, 'unboxed_sig_cache', unboxed_sig_cache)
+            __dc_gen__object_setattr__(self, 'unboxed_shapes', unboxed_shapes)
             __dc_gen__object_setattr__(self, 'allow_instrumented', allow_instrumented)
+            __dc_gen__object_setattr__(self, 'inlining_config', inlining_config)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -12804,7 +12662,9 @@ def _process_dataclass__f8f6bbb347feac6992a827a92c1da28add619fba():
                 'callee_stores',
                 'frameless_cache',
                 'unboxed_sig_cache',
+                'unboxed_shapes',
                 'allow_instrumented',
+                'inlining_config',
             ),
             return_type=None,
         )
@@ -12840,7 +12700,11 @@ def _process_dataclass__f8f6bbb347feac6992a827a92c1da28add619fba():
                 parts.append(f"frameless_cache={s}")
             if (s := __dc_gen__short_repr__(self.unboxed_sig_cache)) is not None:
                 parts.append(f"unboxed_sig_cache={s}")
+            if (s := __dc_gen__short_repr__(self.unboxed_shapes)) is not None:
+                parts.append(f"unboxed_shapes={s}")
             parts.append(f"allow_instrumented={self.allow_instrumented!r}")
+            if (s := __dc_gen__short_repr__(self.inlining_config)) is not None:
+                parts.append(f"inlining_config={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -13433,6 +13297,169 @@ def _process_dataclass__e57cf223c6b8b88a201aef84f28751b30b7ae04e():
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='4ac5ac5a7e867b4632580400dfdc285de17a640c',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('qualname', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "False), (('tier', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kin"
+            "d', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('code_bytes', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('frameless', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', False), (('leaves', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'missing', False), (('generic', True, True, None, True, False, None,"
+            " False, None), 'instance', 'missing', False), (('op_counts', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'missing', False), (('unchecked_int_ops', True, True, None, True, False, None, False, No"
+            "ne), 'instance', 'missing', False), (('graph_text', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), "
+            "(False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.runtime.packaging', 'CompileReport'),
+    ),
+)
+def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.qualname == other.qualname and
+                    self.tier == other.tier and
+                    self.kind == other.kind and
+                    self.code_bytes == other.code_bytes and
+                    self.frameless == other.frameless and
+                    self.leaves == other.leaves and
+                    self.generic == other.generic and
+                    self.op_counts == other.op_counts and
+                    self.unchecked_int_ops == other.unchecked_int_ops and
+                    self.graph_text == other.graph_text
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('qualname', 'tier', 'kind', 'code_bytes', 'frameless', 'leaves', 'generic', 'op_counts', 'unchecked_int_ops', 'graph_text'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.qualname,
+                self.tier,
+                self.kind,
+                self.code_bytes,
+                self.frameless,
+                self.leaves,
+                self.generic,
+                self.op_counts,
+                self.unchecked_int_ops,
+                self.graph_text,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            qualname,
+            tier,
+            kind,
+            code_bytes,
+            frameless,
+            leaves,
+            generic,
+            op_counts,
+            unchecked_int_ops,
+            graph_text,
+        ):
+            __dc_gen__object_setattr__(self, 'qualname', qualname)
+            __dc_gen__object_setattr__(self, 'tier', tier)
+            __dc_gen__object_setattr__(self, 'kind', kind)
+            __dc_gen__object_setattr__(self, 'code_bytes', code_bytes)
+            __dc_gen__object_setattr__(self, 'frameless', frameless)
+            __dc_gen__object_setattr__(self, 'leaves', leaves)
+            __dc_gen__object_setattr__(self, 'generic', generic)
+            __dc_gen__object_setattr__(self, 'op_counts', op_counts)
+            __dc_gen__object_setattr__(self, 'unchecked_int_ops', unchecked_int_ops)
+            __dc_gen__object_setattr__(self, 'graph_text', graph_text)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'qualname',
+                'tier',
+                'kind',
+                'code_bytes',
+                'frameless',
+                'leaves',
+                'generic',
+                'op_counts',
+                'unchecked_int_ops',
+                'graph_text',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"qualname={self.qualname!r}, "
+                f"tier={self.tier!r}, "
+                f"kind={self.kind!r}, "
+                f"code_bytes={self.code_bytes!r}, "
+                f"frameless={self.frameless!r}, "
+                f"leaves={self.leaves!r}, "
+                f"generic={self.generic!r}, "
+                f"op_counts={self.op_counts!r}, "
+                f"unchecked_int_ops={self.unchecked_int_ops!r}, "
+                f"graph_text={self.graph_text!r}"
                 ")"
             )
 

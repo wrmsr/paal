@@ -4544,7 +4544,7 @@ def test_s2_build_tuple_contains_and_inline_values_virtual_record() -> None:
             ),
             LowerOptions(site_plans=sp_fb),
         )
-        assert not lo_fb.assets.use_deopt_vm
+        assert not lo_fb._assets.use_deopt_vm  # noqa: SLF001
         mir_fb = lo_fb.lower()
         assert mir_fb is not None
         mir_fb.dispose()

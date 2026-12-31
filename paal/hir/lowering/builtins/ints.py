@@ -45,7 +45,7 @@ from .common import steal_ref
 
 
 if ta.TYPE_CHECKING:
-    from ..mirlowering import Lowerer
+    from ..context import LowerRuleCtx
 
 
 ##
@@ -387,90 +387,90 @@ class IntLowering:
 
 
 @lowers(UnboxIntIndex)
-def _unbox_int_index(lo: Lowerer, op: UnboxIntIndex) -> MirValue | None:
+def _unbox_int_index(lo: LowerRuleCtx, op: UnboxIntIndex) -> MirValue | None:
     return lo.builtins.ints.unbox_int_index(op)
 
 
 @lowers(IntBitop)
-def _int_bitop(lo: Lowerer, op: IntBitop) -> MirValue | None:
+def _int_bitop(lo: LowerRuleCtx, op: IntBitop) -> MirValue | None:
     return lo.builtins.ints.int_bitop(op)
 
 
 @lowers(IntArithObj)
-def _int_arith_obj(lo: Lowerer, op: IntArithObj) -> MirValue | None:
+def _int_arith_obj(lo: LowerRuleCtx, op: IntArithObj) -> MirValue | None:
     return lo.builtins.ints.int_arith_obj(op)
 
 
 @lowers(IntBitLength)
-def _int_bit_length(lo: Lowerer, op: IntBitLength) -> MirValue | None:
+def _int_bit_length(lo: LowerRuleCtx, op: IntBitLength) -> MirValue | None:
     return lo.builtins.ints.int_bit_length(op)
 
 
 @lowers(IntBitCount)
-def _int_bit_count(lo: Lowerer, op: IntBitCount) -> MirValue | None:
+def _int_bit_count(lo: LowerRuleCtx, op: IntBitCount) -> MirValue | None:
     return lo.builtins.ints.int_bit_count(op)
 
 
 @lowers(IntMask)
-def _int_mask(lo: Lowerer, op: IntMask) -> MirValue | None:
+def _int_mask(lo: LowerRuleCtx, op: IntMask) -> MirValue | None:
     return lo.builtins.ints.int_mask(op)
 
 
 @lowers(IntUnary)
-def _int_unary(lo: Lowerer, op: IntUnary) -> MirValue | None:
+def _int_unary(lo: LowerRuleCtx, op: IntUnary) -> MirValue | None:
     return lo.builtins.ints.int_unary(op)
 
 
 @lowers(FloatNeg)
-def _float_neg(lo: Lowerer, op: FloatNeg) -> MirValue | None:
+def _float_neg(lo: LowerRuleCtx, op: FloatNeg) -> MirValue | None:
     return lo.builtins.ints.float_neg(op)
 
 
 @lowers(FloatAbs)
-def _float_abs(lo: Lowerer, op: FloatAbs) -> MirValue | None:
+def _float_abs(lo: LowerRuleCtx, op: FloatAbs) -> MirValue | None:
     return lo.builtins.ints.float_abs(op)
 
 
 @lowers(IntAbs)
-def _int_abs(lo: Lowerer, op: IntAbs) -> MirValue | None:
+def _int_abs(lo: LowerRuleCtx, op: IntAbs) -> MirValue | None:
     return lo.builtins.ints.int_abs(op)
 
 
 @lowers(BoolBitop)
-def _bool_bitop(lo: Lowerer, op: BoolBitop) -> MirValue | None:
+def _bool_bitop(lo: LowerRuleCtx, op: BoolBitop) -> MirValue | None:
     return lo.builtins.ints.bool_bitop(op)
 
 
 @lowers(BoolToInt)
-def _bool_to_int(lo: Lowerer, op: BoolToInt) -> MirValue | None:
+def _bool_to_int(lo: LowerRuleCtx, op: BoolToInt) -> MirValue | None:
     return lo.builtins.ints.bool_to_int(op)
 
 
 @lowers(IntCompareObj)
-def _int_compare_obj(lo: Lowerer, op: IntCompareObj) -> MirValue | None:
+def _int_compare_obj(lo: LowerRuleCtx, op: IntCompareObj) -> MirValue | None:
     return lo.builtins.ints.int_compare_obj(op)
 
 
 @lowers(MakeGen1)
-def _make_gen1(lo: Lowerer, op: MakeGen1) -> MirValue | None:
+def _make_gen1(lo: LowerRuleCtx, op: MakeGen1) -> MirValue | None:
     return lo.builtins.ints.make_gen1(op)
 
 
 @lowers(MakeFunction)
-def _make_function(lo: Lowerer, op: MakeFunction) -> MirValue | None:
+def _make_function(lo: LowerRuleCtx, op: MakeFunction) -> MirValue | None:
     return lo.builtins.ints.make_function(op)
 
 
 @lowers(SetFuncAttr)
-def _set_func_attr(lo: Lowerer, op: SetFuncAttr) -> MirValue | None:
+def _set_func_attr(lo: LowerRuleCtx, op: SetFuncAttr) -> MirValue | None:
     return lo.builtins.ints.set_func_attr(op)
 
 
 @lowers(AllocInstance)
-def _alloc_instance(lo: Lowerer, op: AllocInstance) -> MirValue | None:
+def _alloc_instance(lo: LowerRuleCtx, op: AllocInstance) -> MirValue | None:
     return lo.builtins.ints.alloc_instance(op)
 
 
 @lowers(CopyFreeVars)
-def _copy_free_vars(lo: Lowerer, op: CopyFreeVars) -> MirValue | None:
+def _copy_free_vars(lo: LowerRuleCtx, op: CopyFreeVars) -> MirValue | None:
     return lo.builtins.ints.copy_free_vars(op)

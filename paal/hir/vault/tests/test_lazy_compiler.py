@@ -26,7 +26,7 @@ import pytest
 from .... import _rt
 from ....config import VaultConfig
 from ....testing import native_backend
-from ..engine import CacheConfig
+from ..config import CacheConfig
 
 
 ##

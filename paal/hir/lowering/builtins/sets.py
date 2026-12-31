@@ -1,7 +1,7 @@
 """`set` / `frozenset` mutation, binary operation, and construction lowering."""
 import typing as ta
 
-from ....llpy.lib.mappings import set_probe0_i64_inline as _ll_set_probe0_i64_inline
+from ....llpy.lib.sets import set_probe0_i64_inline as _ll_set_probe0_i64_inline
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Ty
 from ....mir.nodes import Value as MirValue
@@ -25,7 +25,7 @@ from .common import const_key_hash
 
 
 if ta.TYPE_CHECKING:
-    from ..mirlowering import Lowerer
+    from ..context import LowerRuleCtx
 
 
 ##
@@ -206,40 +206,40 @@ class SetLowering:
 
 
 @lowers(SetAdd)
-def _set_add(lo: Lowerer, op: SetAdd) -> MirValue | None:
+def _set_add(lo: LowerRuleCtx, op: SetAdd) -> MirValue | None:
     return lo.builtins.sets.set_add(op)
 
 
 @lowers(SetDiscard)
-def _set_discard(lo: Lowerer, op: SetDiscard) -> MirValue | None:
+def _set_discard(lo: LowerRuleCtx, op: SetDiscard) -> MirValue | None:
     return lo.builtins.sets.set_discard(op)
 
 
 @lowers(SetBinop)
-def _set_binop(lo: Lowerer, op: SetBinop) -> MirValue | None:
+def _set_binop(lo: LowerRuleCtx, op: SetBinop) -> MirValue | None:
     return lo.builtins.sets.set_binop(op)
 
 
 @lowers(SetIorSub)
-def _set_ior_sub(lo: Lowerer, op: SetIorSub) -> MirValue | None:
+def _set_ior_sub(lo: LowerRuleCtx, op: SetIorSub) -> MirValue | None:
     return lo.builtins.sets.set_ior_sub(op)
 
 
 @lowers(SetAndLen)
-def _set_and_len(lo: Lowerer, op: SetAndLen) -> MirValue | None:
+def _set_and_len(lo: LowerRuleCtx, op: SetAndLen) -> MirValue | None:
     return lo.builtins.sets.set_and_len(op)
 
 
 @lowers(SetIsDisjoint)
-def _set_isdisjoint(lo: Lowerer, op: SetIsDisjoint) -> MirValue | None:
+def _set_isdisjoint(lo: LowerRuleCtx, op: SetIsDisjoint) -> MirValue | None:
     return lo.builtins.sets.set_isdisjoint(op)
 
 
 @lowers(SetCompare)
-def _set_compare(lo: Lowerer, op: SetCompare) -> MirValue | None:
+def _set_compare(lo: LowerRuleCtx, op: SetCompare) -> MirValue | None:
     return lo.builtins.sets.set_compare(op)
 
 
 @lowers(BuildEmptySet)
-def _build_empty_set(lo: Lowerer, op: BuildEmptySet) -> MirValue | None:
+def _build_empty_set(lo: LowerRuleCtx, op: BuildEmptySet) -> MirValue | None:
     return lo.builtins.sets.build_empty_set(op)

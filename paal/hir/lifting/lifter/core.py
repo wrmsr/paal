@@ -16,14 +16,11 @@ Collaborator dependency DAG (strictly acyclic - zero back-edges, zero `dispose()
   Layer 8: `ControlLifter`
   Layer 9: `Lifter` (passes `self.lift_instr` at call time only; never stored on any collaborator)
 """
-import sys
 import typing as ta
 
 from .... import _rt
-from ....bytecode.decoding import DecodedInstr
 from ....sites.handlers import HandlerLandingInfo
 from ....utils import check
-from ....utils import dataclasses as dc
 from ...ir.graphs import Block
 from ...ir.graphs import Dispatch
 from ...ir.graphs import Graph
@@ -46,7 +43,6 @@ from ..capabilities.coercer import StandardValueCoercer
 from ..capabilities.coercer import ValueCoercer
 from ..capabilities.constants import _CO_VARARGS
 from ..capabilities.constants import _CO_VARKEYWORDS
-from ..capabilities.constants import _SPECULATED
 from ..capabilities.constants import _phi_preserves_type
 from ..capabilities.effects import FrameEffects
 from ..capabilities.effects import StandardFrameEffects
@@ -55,7 +51,6 @@ from ..capabilities.framemodel import StandardFrameStateModel
 from ..capabilities.graphemit import GraphEmitter
 from ..capabilities.graphemit import StandardGraphEmitter
 from ..capabilities.inliningstate import DEFAULT_INLINING_CONFIG
-from ..capabilities.inliningstate import InliningConfig
 from ..capabilities.inliningstate import InliningState
 from ..capabilities.inputs import DEFAULT_LIFT_CALLBACKS
 from ..capabilities.inputs import DEFAULT_LIFT_ENVIRONMENT
@@ -75,52 +70,19 @@ from ..inlining import Splicer
 from ..leaves import LeafRules
 from ..tracking import UNBOUND
 from ..tracking import Local
-from ..tracking import NotInlinedError
 from ..tracking import State
 from ..tracking import TypeFact
 from .arith import ArithLifter
 from .arrays import ArrayTypeInferrer
 from .containers import ContainerAndOpLifter
 from .control import ControlLifter
+from .dispatch import InstrRuleCtx
 from .instrrules import default_instr_matcher
 from .joins import JoinAndLoopLifter
 from .locals import LocalsLifter
 
 
 ##
-
-
-def _resolve_inlining_config(config: InliningConfig | None) -> InliningConfig:
-    if config is not None:
-        return config
-
-    pkg = sys.modules.get(check.not_none(__package__))
-    if pkg is None:
-        return DEFAULT_INLINING_CONFIG
-
-    d = DEFAULT_INLINING_CONFIG
-    uncond = int(getattr(pkg, 'MAX_UNCONDITIONAL_CALLOUTS', d.max_unconditional_callouts))
-    mono = int(getattr(pkg, 'MAX_MONO_CALLOUTS', d.max_mono_callouts))
-    cond = int(getattr(pkg, 'MAX_CONDITIONAL_CALLOUTS', d.max_conditional_callouts))
-    loop = int(getattr(pkg, 'MAX_LOOP_CALLOUTS', d.max_loop_callouts))
-    varargs = int(getattr(pkg, 'MAX_VARARGS_WRAPPER_OPS', d.max_varargs_wrapper_ops))
-    if (
-            uncond == d.max_unconditional_callouts and
-            mono == d.max_mono_callouts and
-            cond == d.max_conditional_callouts and
-            loop == d.max_loop_callouts and
-            varargs == d.max_varargs_wrapper_ops
-    ):
-        return d
-
-    return dc.replace(
-        d,
-        max_unconditional_callouts=uncond,
-        max_mono_callouts=mono,
-        max_conditional_callouts=cond,
-        max_loop_callouts=loop,
-        max_varargs_wrapper_ops=varargs,
-    )
 
 
 class Lifter:
@@ -138,7 +100,7 @@ class Lifter:
     ) -> None:
         super().__init__()
 
-        inlining_cfg = _resolve_inlining_config(env.inlining)
+        inlining_cfg = env.inlining if env.inlining is not None else DEFAULT_INLINING_CONFIG
         inferred_big = (
             infer_profile_big_ints(target.code, target.decoded, feedback.profile)
             if env.speculates else
@@ -357,133 +319,24 @@ class Lifter:
 
         matcher = instr_matcher if instr_matcher is not None else default_instr_matcher()
         self._instr_matcher = matcher
-        self._instr_table = matcher.table
-        self._instr_fallback = matcher.fallback
-
-    # Public capability and collaborator accessors (used by `instrrules.py` and tests)
-
-    @property
-    def graph(self) -> GraphEmitter:
-        return self._graph
-
-    @property
-    def scopes(self) -> LiftScopeStack:
-        return self._scopes
-
-    @property
-    def policy(self) -> CompilePolicy:
-        return self._policy
-
-    @property
-    def frames(self) -> FrameStateModel:
-        return self._frames
-
-    @property
-    def coercer(self) -> ValueCoercer:
-        return self._coercer
-
-    @property
-    def effects(self) -> FrameEffects:
-        return self._effects
-
-    @property
-    def branches(self) -> LandingBranchPolicy:
-        return self._branches
-
-    @property
-    def cfg(self) -> CfgState:
-        return self._cfg
-
-    @property
-    def inlining_state(self) -> InliningState:
-        return self._inlining_state
-
-    @property
-    def locals(self) -> LocalsLifter:
-        return self._locals
-
-    @property
-    def arrays(self) -> ArrayTypeInferrer:
-        return self._arrays
-
-    @property
-    def leaves(self) -> LeafRules:
-        return self._leaves
-
-    @property
-    def recorder(self) -> Recorder | None:
-        return self._recorder
-
-    @property
-    def joins(self) -> JoinAndLoopLifter:
-        return self._joins
-
-    @property
-    def splicer(self) -> Splicer:
-        return self._splicer
-
-    @property
-    def attributes(self) -> AttributeRules:
-        return self._attributes
-
-    @property
-    def builtins(self) -> BuiltinRules:
-        return self._builtins
-
-    @property
-    def calls(self) -> CallRules:
-        return self._calls
-
-    @property
-    def arith(self) -> ArithLifter:
-        return self._arith
-
-    @property
-    def containers(self) -> ContainerAndOpLifter:
-        return self._containers
-
-    @property
-    def inliner(self) -> Inliner:
-        return self._inliner
-
-    @property
-    def control(self) -> ControlLifter:
-        return self._control
-
-    # Instruction dispatch
-
-    def lift_instr(self, instr: DecodedInstr) -> None:
-        scopes = self._scopes
-        name = instr.opinfo.name
-        code_id = id(scopes.code)
-        if scopes.null_done is not None:
-            done, scopes.null_done = scopes.null_done, None
-            if done != (code_id, instr.offset) or name != 'PUSH_NULL':
-                raise HirUnsupportedError('fused', f'{name} at {instr.offset} follows a read that took its PUSH_NULL')
-            return
-
-        if (code_id, instr.offset) in scopes.taken:
-            scopes.taken.discard((code_id, instr.offset))
-            return
-
-        if self._recorder is not None:
-            self._recorder.before(instr)
-
-        if instr.offset in scopes.despecialized and name in _SPECULATED:
-            if name == 'CALL' and self._calls.call(instr, self.lift_instr, speculate=False):
-                return
-            if name == 'CALL_KW' and self._calls.call_kw(instr):
-                return
-            if scopes.inline is None:
-                self._leaves.as_itself(instr)
-                return
-            raise NotInlinedError('callee site despecialized')
-
-        fn = self._instr_table.get(name)
-        if fn is not None:
-            fn(self, instr)
-        elif (fb := self._instr_fallback) is not None:
-            fb(self, instr)
+        self._dispatch = InstrRuleCtx(
+            graph=self._graph,
+            scopes=self._scopes,
+            policy=self._policy,
+            frames=self._frames,
+            effects=self._effects,
+            locals_=self._locals,
+            leaves=self._leaves,
+            recorder=self._recorder,
+            attributes=self._attributes,
+            builtins=self._builtins,
+            calls=self._calls,
+            arith=self._arith,
+            containers=self._containers,
+            inliner=self._inliner,
+            instr_table=matcher.table,
+            instr_fallback=matcher.fallback,
+        )
 
     # Driver & partial-graph exception cleanup
 
@@ -679,15 +532,16 @@ class Lifter:
         handler_only = ({b.label for b in order} - normal_reach) if cfg.handlers else set()
 
         check_abort = policy.check_abort
+        lift_instr = self._dispatch.lift_instr
         for block in order:
             if check_abort is not None:
                 check_abort()
             cfg.in_handler = block.label in handler_only and not cfg.blocks[block.label].loop
-            ctrl.block(block, self.lift_instr)
+            ctrl.block(block, lift_instr)
             cfg.in_handler = False
             if (sv_list := stopval_by_body.get(block.label)) is not None:
                 for s_entry, sinfo in sv_list:
-                    ctrl.lift_stop_value_landing(s_entry, block, sinfo, self.lift_instr)
+                    ctrl.lift_stop_value_landing(s_entry, block, sinfo, lift_instr)
 
         for phi, want_cls in cfg.typed_loop_phis.items():
             if not phi.incoming or not all(_phi_preserves_type(inc, phi, want_cls) for inc in phi.incoming):

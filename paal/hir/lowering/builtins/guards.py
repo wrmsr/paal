@@ -30,7 +30,7 @@ from .common import deque_len_call
 
 
 if ta.TYPE_CHECKING:
-    from ..mirlowering import Lowerer
+    from ..context import LowerRuleCtx
 
 
 ##
@@ -211,55 +211,55 @@ class GuardLowering:
 
 
 @lowers(PolyEq)
-def _poly_eq(lo: Lowerer, op: PolyEq) -> MirValue | None:
+def _poly_eq(lo: LowerRuleCtx, op: PolyEq) -> MirValue | None:
     return lo.builtins.guards.poly_eq(op)
 
 
 @lowers(GuardCell)
-def _guard_cell(lo: Lowerer, op: GuardCell) -> MirValue | None:
+def _guard_cell(lo: LowerRuleCtx, op: GuardCell) -> MirValue | None:
     return lo.builtins.guards.guard_cell(op)
 
 
 @lowers(GuardFieldIs)
-def _guard_field_is(lo: Lowerer, op: GuardFieldIs) -> MirValue | None:
+def _guard_field_is(lo: LowerRuleCtx, op: GuardFieldIs) -> MirValue | None:
     return lo.builtins.guards.guard_field_is(op)
 
 
 @lowers(GuardCFunction)
-def _guard_cfunction(lo: Lowerer, op: GuardCFunction) -> MirValue | None:
+def _guard_cfunction(lo: LowerRuleCtx, op: GuardCFunction) -> MirValue | None:
     return lo.builtins.guards.guard_cfunction(op)
 
 
 @lowers(GuardEmptyDict)
-def _guard_empty_dict(lo: Lowerer, op: GuardEmptyDict) -> MirValue | None:
+def _guard_empty_dict(lo: LowerRuleCtx, op: GuardEmptyDict) -> MirValue | None:
     return lo.builtins.guards.guard_empty_dict(op)
 
 
 @lowers(GuardListOrTuple)
-def _guard_list_or_tuple(lo: Lowerer, op: GuardListOrTuple) -> MirValue | None:
+def _guard_list_or_tuple(lo: LowerRuleCtx, op: GuardListOrTuple) -> MirValue | None:
     return lo.builtins.guards.guard_list_or_tuple(op)
 
 
 @lowers(AbcToken)
-def _abc_token(lo: Lowerer, op: AbcToken) -> MirValue | None:
+def _abc_token(lo: LowerRuleCtx, op: AbcToken) -> MirValue | None:
     return lo.builtins.guards.abc_token(op)
 
 
 @lowers(Truth)
-def _truth(lo: Lowerer, op: Truth) -> MirValue | None:
+def _truth(lo: LowerRuleCtx, op: Truth) -> MirValue | None:
     return lo.builtins.guards.truth(op)
 
 
 @lowers(Length)
-def _length(lo: Lowerer, op: Length) -> MirValue | None:
+def _length(lo: LowerRuleCtx, op: Length) -> MirValue | None:
     return lo.builtins.guards.length(op)
 
 
 @lowers(GuardNonNull)
-def _guard_non_null(lo: Lowerer, op: GuardNonNull) -> MirValue | None:
+def _guard_non_null(lo: LowerRuleCtx, op: GuardNonNull) -> MirValue | None:
     return lo.builtins.guards.guard_non_null(op)
 
 
 @lowers(GuardTupleLen)
-def _guard_tuple_len(lo: Lowerer, op: GuardTupleLen) -> MirValue | None:
+def _guard_tuple_len(lo: LowerRuleCtx, op: GuardTupleLen) -> MirValue | None:
     return lo.builtins.guards.guard_tuple_len(op)

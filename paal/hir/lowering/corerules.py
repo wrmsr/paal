@@ -89,12 +89,12 @@ from ..matching import CompiledMatcher
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
+from .context import LowerRuleCtx
 from .entries import emit_code_local_monitors_check
 from .entries import layout as entry_layout
 from .lowerrecords import WATCHED_WORD
 from .lowerrecords import ZERO_FLOAT
 from .lowerrecords import RefillSpec
-from .mirlowering import Lowerer
 from .rules import RULES
 from .rules import SKIP_OUT
 from .rules import LowerResult
@@ -137,11 +137,11 @@ _IMMUTABLETYPE = 1 << 8
 # 1. Locals & stack-slot rules
 
 
-_locals = RuleBuilder[Lowerer, LowerResult](name='lower_locals')
+_locals = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_locals')
 
 
 @_locals.on(group='locals')
-def _lower_load_local(lo: Lowerer, op: LoadLocal) -> LowerResult:
+def _lower_load_local(lo: LowerRuleCtx, op: LoadLocal) -> LowerResult:
     fl = lo.callouts.frameless
     if fl is not None:
         if fl.is_unboxed_load(op) or fl.is_unboxed_float_load(op):
@@ -151,7 +151,7 @@ def _lower_load_local(lo: Lowerer, op: LoadLocal) -> LowerResult:
 
 
 @_locals.on(group='locals')
-def _lower_extract_out(lo: Lowerer, op: ExtractOut) -> LowerResult:
+def _lower_extract_out(lo: LowerRuleCtx, op: ExtractOut) -> LowerResult:
     b = lo.mir.b
     buf = lo.mir.val(op.args[0])
     addr = b.add(buf, 8 * op.index) if op.index else buf
@@ -166,7 +166,7 @@ def _lower_extract_out(lo: Lowerer, op: ExtractOut) -> LowerResult:
 
 
 @_locals.on(group='locals')
-def _lower_load_stack(lo: Lowerer, op: LoadStack) -> LowerResult:
+def _lower_load_stack(lo: LowerRuleCtx, op: LoadStack) -> LowerResult:
     slot = lo.mir.nlp + op.depth
     out = lo.mir.b.load(lo.addr.stack_slot(op.depth), ty=Ty.L)
     if lo.callouts.frameless is None:
@@ -175,7 +175,7 @@ def _lower_load_stack(lo: Lowerer, op: LoadStack) -> LowerResult:
 
 
 @_locals.on(group='locals')
-def _lower_store_local(lo: Lowerer, op: StoreLocal) -> LowerResult | None:
+def _lower_store_local(lo: LowerRuleCtx, op: StoreLocal) -> LowerResult | None:
     b = lo.mir.b
     addr = lo.addr.slot(op.index)
     old = b.load(addr, ty=Ty.L)
@@ -185,7 +185,7 @@ def _lower_store_local(lo: Lowerer, op: StoreLocal) -> LowerResult | None:
 
 
 @_locals.on(group='locals')
-def _lower_swap_local(lo: Lowerer, op: SwapLocal) -> LowerResult:
+def _lower_swap_local(lo: LowerRuleCtx, op: SwapLocal) -> LowerResult:
     addr = lo.addr.local_slot(op.index)
     out = lo.mir.b.load(addr, ty=Ty.L)
     lo.mir.b.store(lo.mir.val(op.args[0]), addr, ty=Ty.L)
@@ -193,7 +193,7 @@ def _lower_swap_local(lo: Lowerer, op: SwapLocal) -> LowerResult:
 
 
 @_locals.on(group='locals')
-def _lower_pop_except(lo: Lowerer, op: PopExcept) -> LowerResult | None:
+def _lower_pop_except(lo: LowerRuleCtx, op: PopExcept) -> LowerResult | None:
     mir = lo.mir
     b = mir.b
     val_sr = mir.val(op.args[0])
@@ -248,7 +248,7 @@ def _lower_pop_except(lo: Lowerer, op: PopExcept) -> LowerResult | None:
 
 
 @_locals.on(group='locals')
-def _lower_materialize_local(lo: Lowerer, op: MaterializeLocal) -> LowerResult | None:
+def _lower_materialize_local(lo: LowerRuleCtx, op: MaterializeLocal) -> LowerResult | None:
     mir = lo.mir
     if is_virtual_composite(op.args[0]):
         return lo.mat.materialize_vr(
@@ -267,53 +267,53 @@ def _lower_materialize_local(lo: Lowerer, op: MaterializeLocal) -> LowerResult |
 # 2. Constants & null rules
 
 
-_consts = RuleBuilder[Lowerer, LowerResult](name='lower_consts')
+_consts = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_consts')
 
 
 @_consts.on(group='consts')
-def _lower_const(lo: Lowerer, op: Const) -> LowerResult:
+def _lower_const(lo: LowerRuleCtx, op: Const) -> LowerResult:
     return lo.assets.const(op.obj)
 
 
 @_consts.on(group='consts')
-def _lower_const_int(lo: Lowerer, op: ConstInt) -> LowerResult:
+def _lower_const_int(lo: LowerRuleCtx, op: ConstInt) -> LowerResult:
     return ScalarConst(op.value) if lo.mir.relocating else MirConst(op.value)
 
 
 @_consts.on(group='consts')
-def _lower_const_bool(lo: Lowerer, op: ConstBool) -> LowerResult:
+def _lower_const_bool(lo: LowerRuleCtx, op: ConstBool) -> LowerResult:
     return MirConst(1 if op.value else 0)
 
 
 @_consts.on(group='consts')
-def _lower_const_float(lo: Lowerer, op: ConstFloat) -> LowerResult:
+def _lower_const_float(lo: LowerRuleCtx, op: ConstFloat) -> LowerResult:
     return lo.mir.b.load(id(op.obj) + _FLOAT['fval_offset'], ty=Ty.D)
 
 
 @_consts.on(group='consts')
-def _lower_null(lo: Lowerer, op: Null) -> LowerResult:
+def _lower_null(lo: LowerRuleCtx, op: Null) -> LowerResult:
     return lo.mir.b.sr_null()
 
 
 # 3. Reference-count rules
 
 
-_refs = RuleBuilder[Lowerer, LowerResult](name='lower_refs')
+_refs = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_refs')
 
 
 @_refs.on(group='refs')
-def _lower_dup(lo: Lowerer, op: Dup) -> LowerResult:
+def _lower_dup(lo: LowerRuleCtx, op: Dup) -> LowerResult:
     return lo.mir.b.sr_dup(lo.mir.val(op.args[0]))
 
 
 @_refs.on(group='refs')
-def _lower_close(lo: Lowerer, op: Close) -> LowerResult | None:
+def _lower_close(lo: LowerRuleCtx, op: Close) -> LowerResult | None:
     lo.mir.b.sr_xclose(lo.mir.val(op.args[0]))
     return None
 
 
 @_refs.on(group='refs')
-def _lower_release(lo: Lowerer, op: Release) -> LowerResult | None:
+def _lower_release(lo: LowerRuleCtx, op: Release) -> LowerResult | None:
     lo.releases.emit_release(op, leave=lo.mir.forced_leave)
     return None
 
@@ -321,11 +321,11 @@ def _lower_release(lo: Lowerer, op: Release) -> LowerResult | None:
 # 4. Boxing, unboxing, and numeric conversion rules
 
 
-_box = RuleBuilder[Lowerer, LowerResult](name='lower_box')
+_box = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_box')
 
 
 @_box.on(group='box')
-def _lower_unbox_int(lo: Lowerer, op: UnboxInt) -> LowerResult:
+def _lower_unbox_int(lo: LowerRuleCtx, op: UnboxInt) -> LowerResult:
     fl = lo.callouts.frameless
     if fl is not None and fl.is_unboxed_load(op.args[0]):
         return fl.arg_params[op.args[0].index]
@@ -333,7 +333,7 @@ def _lower_unbox_int(lo: Lowerer, op: UnboxInt) -> LowerResult:
 
 
 @_box.on(group='box')
-def _lower_unbox_float(lo: Lowerer, op: UnboxFloat) -> LowerResult:
+def _lower_unbox_float(lo: LowerRuleCtx, op: UnboxFloat) -> LowerResult:
     fl = lo.callouts.frameless
     if fl is not None and fl.is_unboxed_float_load(op.args[0]):
         return fl.arg_params[op.args[0].index]
@@ -349,7 +349,7 @@ def _lower_unbox_float(lo: Lowerer, op: UnboxFloat) -> LowerResult:
 
 
 @_box.on(group='box')
-def _lower_unbox_number(lo: Lowerer, op: UnboxNumber) -> LowerResult:
+def _lower_unbox_number(lo: LowerRuleCtx, op: UnboxNumber) -> LowerResult:
     mir = lo.mir
     b = mir.b
     miss = lo.guards.leave(check.not_none(op.state))
@@ -381,7 +381,7 @@ def _lower_unbox_number(lo: Lowerer, op: UnboxNumber) -> LowerResult:
 
 
 @_box.on(group='box')
-def _lower_int_to_float(lo: Lowerer, op: IntToFloat) -> LowerResult:
+def _lower_int_to_float(lo: LowerRuleCtx, op: IntToFloat) -> LowerResult:
     mir = lo.mir
     b = mir.b
     arg = op.args[0]
@@ -402,7 +402,7 @@ def _lower_int_to_float(lo: Lowerer, op: IntToFloat) -> LowerResult:
 
 
 @_box.on(group='box')
-def _lower_float_to_int(lo: Lowerer, op: FloatToInt) -> LowerResult:
+def _lower_float_to_int(lo: LowerRuleCtx, op: FloatToInt) -> LowerResult:
     mir = lo.mir
     b = mir.b
     miss = lo.guards.leave(check.not_none(op.state))
@@ -415,33 +415,33 @@ def _lower_float_to_int(lo: Lowerer, op: FloatToInt) -> LowerResult:
 
 
 @_box.on(group='box')
-def _lower_box_int(lo: Lowerer, op: BoxInt) -> LowerResult:
+def _lower_box_int(lo: LowerRuleCtx, op: BoxInt) -> LowerResult:
     return lo.mat.box_int_sr(lo.mir.val(op.args[0]))
 
 
 @_box.on(group='box')
-def _lower_box_float(lo: Lowerer, op: BoxFloat) -> LowerResult:
+def _lower_box_float(lo: LowerRuleCtx, op: BoxFloat) -> LowerResult:
     return lo.mir.b.sr_steal(lo.mat.box(lo.mir.val(op.args[0]), Rep.FLOAT))
 
 
 @_box.on(group='box')
-def _lower_box_bool(lo: Lowerer, op: BoxBool) -> LowerResult:
+def _lower_box_bool(lo: LowerRuleCtx, op: BoxBool) -> LowerResult:
     return lo.mir.bool_ref(lo.mir.val(op.args[0]))
 
 
 # 5. Arithmetic & comparison rules
 
 
-_arith = RuleBuilder[Lowerer, LowerResult](name='lower_arith')
+_arith = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_arith')
 
 
 @_arith.on(group='arith')
-def _lower_int_binary(lo: Lowerer, op: IntBinary) -> LowerResult:
+def _lower_int_binary(lo: LowerRuleCtx, op: IntBinary) -> LowerResult:
     return lo.arith.emit_int_binary(op)
 
 
 @_arith.on(group='arith')
-def _lower_float_binary(lo: Lowerer, op: FloatBinary) -> LowerResult:
+def _lower_float_binary(lo: LowerRuleCtx, op: FloatBinary) -> LowerResult:
     miss = lo.guards.leave(check.not_none(op.state)) if op.op in ('div', 'pow') else ''
     const_r = op.args[1].obj if isinstance(op.args[1], ConstFloat) else None
     return lo.arith.emit_float_binary(
@@ -454,7 +454,7 @@ def _lower_float_binary(lo: Lowerer, op: FloatBinary) -> LowerResult:
 
 
 @_arith.on(group='arith')
-def _lower_float_sqrt(lo: Lowerer, op: FloatSqrt) -> LowerResult:
+def _lower_float_sqrt(lo: LowerRuleCtx, op: FloatSqrt) -> LowerResult:
     mir = lo.mir
     b = mir.b
     miss = lo.guards.leave(check.not_none(op.state))
@@ -467,7 +467,7 @@ def _lower_float_sqrt(lo: Lowerer, op: FloatSqrt) -> LowerResult:
 
 
 @_arith.on(group='arith')
-def _lower_float_trig(lo: Lowerer, op: FloatTrig) -> LowerResult:
+def _lower_float_trig(lo: LowerRuleCtx, op: FloatTrig) -> LowerResult:
     mir = lo.mir
     b = mir.b
     miss = lo.guards.leave(check.not_none(op.state))
@@ -480,38 +480,38 @@ def _lower_float_trig(lo: Lowerer, op: FloatTrig) -> LowerResult:
 
 
 @_arith.on(group='arith')
-def _lower_int_compare(lo: Lowerer, op: IntCompare) -> LowerResult:
+def _lower_int_compare(lo: LowerRuleCtx, op: IntCompare) -> LowerResult:
     return lo.mir.b.cmp(_INT_COMPARES[op.cond], lo.mir.val(op.args[0]), lo.mir.val(op.args[1]), ty=Ty.W)
 
 
 @_arith.on(group='arith')
-def _lower_float_compare(lo: Lowerer, op: FloatCompare) -> LowerResult:
+def _lower_float_compare(lo: LowerRuleCtx, op: FloatCompare) -> LowerResult:
     return lo.mir.b.cmp(_FLOAT_COMPARES[op.cond], lo.mir.val(op.args[0]), lo.mir.val(op.args[1]), ty=Ty.W)
 
 
 # 6. Boolean & identity predicates
 
 
-_bools = RuleBuilder[Lowerer, LowerResult](name='lower_bools')
+_bools = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_bools')
 
 
 @_bools.on(group='bools')
-def _lower_is_true(lo: Lowerer, op: IsTrue) -> LowerResult:
+def _lower_is_true(lo: LowerRuleCtx, op: IsTrue) -> LowerResult:
     return lo.mir.b.sr_is_true(lo.mir.val(op.args[0]))
 
 
 @_bools.on(group='bools')
-def _lower_is_none(lo: Lowerer, op: IsNone) -> LowerResult:
+def _lower_is_none(lo: LowerRuleCtx, op: IsNone) -> LowerResult:
     return lo.mir.b.sr_is_none(lo.mir.val(op.args[0]))
 
 
 @_bools.on(group='bools')
-def _lower_is_same(lo: Lowerer, op: IsSame) -> LowerResult:
+def _lower_is_same(lo: LowerRuleCtx, op: IsSame) -> LowerResult:
     return lo.mir.b.cmp('ceql', lo.mir.obj(op.args[0]), lo.mir.obj(op.args[1]), ty=Ty.W)
 
 
 @_bools.on(group='bools')
-def _lower_bool_of(lo: Lowerer, op: BoolOf) -> LowerResult:
+def _lower_bool_of(lo: LowerRuleCtx, op: BoolOf) -> LowerResult:
     mir = lo.mir
     b = mir.b
     out = b.sr_is_true(mir.val(op.args[0]))
@@ -521,18 +521,18 @@ def _lower_bool_of(lo: Lowerer, op: BoolOf) -> LowerResult:
 
 
 @_bools.on(group='bools')
-def _lower_bool_not(lo: Lowerer, op: BoolNot) -> LowerResult:
+def _lower_bool_not(lo: LowerRuleCtx, op: BoolNot) -> LowerResult:
     return lo.mir.b.cmp('ceqw', lo.mir.val(op.args[0]), 0, ty=Ty.W)
 
 
 # 7. Guards, fields, and globals
 
 
-_guards = RuleBuilder[Lowerer, LowerResult](name='lower_guards')
+_guards = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_guards')
 
 
 @_guards.on(group='guards')
-def _lower_guard_type(lo: Lowerer, op: GuardType) -> LowerResult | None:
+def _lower_guard_type(lo: LowerRuleCtx, op: GuardType) -> LowerResult | None:
     fl = lo.callouts.frameless
     if fl is not None and (
         (op.cls is int and fl.is_unboxed_load(op.args[0])) or
@@ -561,7 +561,7 @@ def _lower_guard_type(lo: Lowerer, op: GuardType) -> LowerResult | None:
 
 
 @_guards.on(group='guards')
-def _lower_guard_unshadowed(lo: Lowerer, op: GuardUnshadowed) -> LowerResult | None:
+def _lower_guard_unshadowed(lo: LowerRuleCtx, op: GuardUnshadowed) -> LowerResult | None:
     mir = lo.mir
     guards = lo.guards
     b = mir.b
@@ -594,22 +594,22 @@ def _lower_guard_unshadowed(lo: Lowerer, op: GuardUnshadowed) -> LowerResult | N
 
 
 @_guards.on(group='guards')
-def _lower_load_field(lo: Lowerer, op: LoadField) -> LowerResult:
+def _lower_load_field(lo: LowerRuleCtx, op: LoadField) -> LowerResult:
     return lo.fields.emit_load_field(op)
 
 
 @_guards.on(group='guards')
-def _lower_object_getattribute(lo: Lowerer, op: ObjectGetAttr) -> LowerResult:
+def _lower_object_getattribute(lo: LowerRuleCtx, op: ObjectGetAttr) -> LowerResult:
     return lo.fields.emit_object_getattribute(op)
 
 
 @_guards.on(group='guards')
-def _lower_getattr_default(lo: Lowerer, op: GetAttrDefault) -> LowerResult:
+def _lower_getattr_default(lo: LowerRuleCtx, op: GetAttrDefault) -> LowerResult:
     return lo.fields.emit_getattr_default(op)
 
 
 @_guards.on(group='guards')
-def _lower_guard_is(lo: Lowerer, op: GuardIs) -> LowerResult | None:
+def _lower_guard_is(lo: LowerRuleCtx, op: GuardIs) -> LowerResult | None:
     obj = lo.mir.obj(op.args[0])
     lo.guards.must_recording(
         lo.mir.b.cmp('ceql', obj, id(op.obj), ty=Ty.W), op.args[0], obj, check.not_none(op.state))
@@ -617,7 +617,7 @@ def _lower_guard_is(lo: Lowerer, op: GuardIs) -> LowerResult | None:
 
 
 @_guards.on(group='guards')
-def _lower_guard_global(lo: Lowerer, op: GuardGlobal) -> LowerResult | None:
+def _lower_guard_global(lo: LowerRuleCtx, op: GuardGlobal) -> LowerResult | None:
     if lo.deps.is_watched(op):
         return SKIP_OUT
     mir = lo.mir
@@ -635,12 +635,12 @@ def _lower_guard_global(lo: Lowerer, op: GuardGlobal) -> LowerResult | None:
 
 
 @_guards.on(group='guards')
-def _lower_read_global(lo: Lowerer, op: ReadGlobal) -> LowerResult:
+def _lower_read_global(lo: LowerRuleCtx, op: ReadGlobal) -> LowerResult:
     return lo.fields.emit_read_global(op)
 
 
 @_guards.on(group='guards')
-def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
+def _lower_guard_function(lo: LowerRuleCtx, op: GuardFunction) -> LowerResult | None:
     mir = lo.mir
     guards = lo.guards
     b = mir.b
@@ -706,7 +706,7 @@ def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
 
 
 @_guards.on(group='guards')
-def _lower_guard_no_frame_object(lo: Lowerer, op: GuardNoFrameObject) -> LowerResult | None:
+def _lower_guard_no_frame_object(lo: LowerRuleCtx, op: GuardNoFrameObject) -> LowerResult | None:
     if lo.callouts.frameless is None:
         mir = lo.mir
         b = mir.b
@@ -720,11 +720,11 @@ def _lower_guard_no_frame_object(lo: Lowerer, op: GuardNoFrameObject) -> LowerRe
 # 8. Iterators, generators, and virtual objects
 
 
-_iters = RuleBuilder[Lowerer, LowerResult](name='lower_iters')
+_iters = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_iters')
 
 
 @_iters.on(group='iters')
-def _lower_resumed(lo: Lowerer, op: Resumed) -> LowerResult:
+def _lower_resumed(lo: LowerRuleCtx, op: Resumed) -> LowerResult:
     mir = lo.mir
     b = mir.b
     if lo.callouts.frameless is not None:
@@ -736,7 +736,7 @@ def _lower_resumed(lo: Lowerer, op: Resumed) -> LowerResult:
 
 
 @_iters.on(group='iters')
-def _lower_get_iter(lo: Lowerer, op: GetIter) -> LowerResult:
+def _lower_get_iter(lo: LowerRuleCtx, op: GetIter) -> LowerResult:
     mir = lo.mir
     b = mir.b
     it = check.not_none(b.call(lo.assets.helper('PyObject_GetIter'), [(Ty.L, mir.obj(op.args[0]))], ty=Ty.L))
@@ -747,31 +747,31 @@ def _lower_get_iter(lo: Lowerer, op: GetIter) -> LowerResult:
 
 
 @_iters.on(group='iters')
-def _lower_iter_item(lo: Lowerer, op: IterItem) -> LowerResult:
+def _lower_iter_item(lo: LowerRuleCtx, op: IterItem) -> LowerResult:
     return lo.mir.b.load(check.not_none(lo.mir.iter_home), ty=Ty.L)
 
 
 @_iters.on(group='iters')
-def _lower_enum_idx(lo: Lowerer, op: EnumIdx) -> LowerResult:
+def _lower_enum_idx(lo: LowerRuleCtx, op: EnumIdx) -> LowerResult:
     return lo.mir.b.load(check.not_none(lo.mir.viter.enum_idx_home), ty=Ty.L)
 
 
 @_iters.on(group='iters')
-def _lower_dict_iter_val(lo: Lowerer, op: DictIterVal) -> LowerResult:
+def _lower_dict_iter_val(lo: LowerRuleCtx, op: DictIterVal) -> LowerResult:
     return lo.mir.b.load(check.not_none(lo.mir.viter.dict_val_home), ty=Ty.L)
 
 
 @_iters.on(group='iters')
-def _lower_range_idx(lo: Lowerer, op: RangeIdx) -> LowerResult:
+def _lower_range_idx(lo: LowerRuleCtx, op: RangeIdx) -> LowerResult:
     return lo.mir.b.load(check.not_none(lo.mir.viter.range_idx_home), ty=Ty.L)
 
 
-_virtuals = RuleBuilder[Lowerer, LowerResult](name='lower_virtuals')
+_virtuals = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_virtuals')
 
 
 @_virtuals.on(group='virtuals')
 def _lower_virtual_noop(
-        lo: Lowerer,
+        lo: LowerRuleCtx,
         op: (
             VirtualTuple |
             VirtualList |
@@ -786,7 +786,7 @@ def _lower_virtual_noop(
 
 
 @_virtuals.on(group='virtuals')
-def _lower_virtual_seq_iter(lo: Lowerer, op: VirtualSeqIter) -> LowerResult:
+def _lower_virtual_seq_iter(lo: LowerRuleCtx, op: VirtualSeqIter) -> LowerResult:
     mir = lo.mir
     b = mir.b
     vidx = mir.viter.idx[op]
@@ -851,25 +851,25 @@ def _lower_virtual_seq_iter(lo: Lowerer, op: VirtualSeqIter) -> LowerResult:
 
 
 @_virtuals.on(group='virtuals')
-def _lower_virtual_enum_iter(lo: Lowerer, op: VirtualEnumIter) -> LowerResult:
+def _lower_virtual_enum_iter(lo: LowerRuleCtx, op: VirtualEnumIter) -> LowerResult:
     lo.mir.b.store(MirConst(0), lo.mir.viter.idx[op], ty=Ty.L)
     return lo.mir.val(op.args[0])
 
 
 @_virtuals.on(group='virtuals')
-def _lower_virtual_tuple_iter(lo: Lowerer, op: VirtualTupleIter) -> LowerResult:
+def _lower_virtual_tuple_iter(lo: LowerRuleCtx, op: VirtualTupleIter) -> LowerResult:
     init_idx = len(op.args) - 1 if op.reverse else 0
     lo.mir.b.store(MirConst(init_idx), lo.mir.viter.idx[op], ty=Ty.L)
     return lo.assets.const(None)
 
 
 @_virtuals.on(group='virtuals')
-def _lower_virtual_range_iter(lo: Lowerer, op: VirtualRangeIter) -> LowerResult:
+def _lower_virtual_range_iter(lo: LowerRuleCtx, op: VirtualRangeIter) -> LowerResult:
     return emit_virtual_range_iter(lo.mir, lo.assets, lo.guards, op)
 
 
 @_virtuals.on(group='virtuals')
-def _lower_virtual_dict_iter(lo: Lowerer, op: VirtualDictIter) -> LowerResult:
+def _lower_virtual_dict_iter(lo: LowerRuleCtx, op: VirtualDictIter) -> LowerResult:
     mir = lo.mir
     b = mir.b
     d_obj = mir.obj(op.args[0])
@@ -881,7 +881,7 @@ def _lower_virtual_dict_iter(lo: Lowerer, op: VirtualDictIter) -> LowerResult:
 
 
 @_virtuals.on(group='virtuals')
-def _lower_virtual_set_iter(lo: Lowerer, op: VirtualSetIter) -> LowerResult:
+def _lower_virtual_set_iter(lo: LowerRuleCtx, op: VirtualSetIter) -> LowerResult:
     mir = lo.mir
     b = mir.b
     s_obj = mir.obj(op.args[0])
@@ -895,30 +895,30 @@ def _lower_virtual_set_iter(lo: Lowerer, op: VirtualSetIter) -> LowerResult:
 # 9. Generic fallback op
 
 
-_generic = RuleBuilder[Lowerer, LowerResult](name='lower_generic')
+_generic = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_generic')
 
 
 @_generic.on(group='generic')
-def _lower_generic(lo: Lowerer, op: Generic) -> LowerResult | None:
+def _lower_generic(lo: LowerRuleCtx, op: Generic) -> LowerResult | None:
     return lo.generic.emit_generic(op)
 
 
 # Public composable RuleSets & cached lock-free dispatch table
 
 
-LOCAL_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _locals.build()
-CONST_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _consts.build()
-REF_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _refs.build()
-BOX_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _box.build()
-ARITH_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _arith.build()
-BOOL_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _bools.build()
-GUARD_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _guards.build()
-ITER_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _iters.build()
-VIRTUAL_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _virtuals.build()
-GENERIC_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _generic.build()
+LOCAL_LOWER_RULES: RuleSet[LowerRuleCtx, LowerResult] = _locals.build()
+CONST_LOWER_RULES: RuleSet[LowerRuleCtx, LowerResult] = _consts.build()
+REF_LOWER_RULES: RuleSet[LowerRuleCtx, LowerResult] = _refs.build()
+BOX_LOWER_RULES: RuleSet[LowerRuleCtx, LowerResult] = _box.build()
+ARITH_LOWER_RULES: RuleSet[LowerRuleCtx, LowerResult] = _arith.build()
+BOOL_LOWER_RULES: RuleSet[LowerRuleCtx, LowerResult] = _bools.build()
+GUARD_LOWER_RULES: RuleSet[LowerRuleCtx, LowerResult] = _guards.build()
+ITER_LOWER_RULES: RuleSet[LowerRuleCtx, LowerResult] = _iters.build()
+VIRTUAL_LOWER_RULES: RuleSet[LowerRuleCtx, LowerResult] = _virtuals.build()
+GENERIC_LOWER_RULES: RuleSet[LowerRuleCtx, LowerResult] = _generic.build()
 
 
-def default_core_lower_rules() -> RuleSet[Lowerer, LowerResult]:
+def default_core_lower_rules() -> RuleSet[LowerRuleCtx, LowerResult]:
     """Return the immutable `RuleSet` covering all 59 core HIR ops owned by `Lowerer`."""
 
     return RuleSet.of(
@@ -936,16 +936,16 @@ def default_core_lower_rules() -> RuleSet[Lowerer, LowerResult]:
     )
 
 
-default_core_lower_matcher: ta.Callable[[], CompiledMatcher[Lowerer, LowerResult]] = define_matcher(
+default_core_lower_matcher: ta.Callable[[], CompiledMatcher[LowerRuleCtx, LowerResult]] = define_matcher(
     default_core_lower_rules,
     module=__name__,
 )
 
 
-def default_lower_rules() -> RuleSet[Lowerer, LowerResult]:
+def default_lower_rules() -> RuleSet[LowerRuleCtx, LowerResult]:
     """Return a unified immutable `RuleSet` combining all `@lowers(...)` rules and all 59 core lowering rules."""
 
-    rb = RuleBuilder[Lowerer, LowerResult](name='lower_registered')
+    rb = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_registered')
     for cls, rule in RULES.items():
         rb.dispatch(cls, rule, name=f'lowers_{cls.__name__}', group='registered')
     return rb.build() + default_core_lower_rules()
@@ -953,10 +953,10 @@ def default_lower_rules() -> RuleSet[Lowerer, LowerResult]:
 
 _TABLE_LOCK = threading.Lock()
 _TABLE_VER: int = -1
-_TABLE_CACHE: ta.Mapping[type, ta.Callable[[Lowerer, ta.Any], LowerResult | None]] = frozendict()
+_TABLE_CACHE: ta.Mapping[type, ta.Callable[[LowerRuleCtx, ta.Any], LowerResult | None]] = frozendict()
 
 
-def default_lower_table() -> ta.Mapping[type, ta.Callable[[Lowerer, ta.Any], LowerResult | None]]:
+def default_lower_table() -> ta.Mapping[type, ta.Callable[[LowerRuleCtx, ta.Any], LowerResult | None]]:
     """
     Return the unified, lock-free `frozendict` dispatch table covering both `@lowers(...)` rules and all 59 core
     lowering rules. Automatically refreshes if an external module (such as `recording.py`) registers a new `@lowers`
@@ -972,7 +972,7 @@ def default_lower_table() -> ta.Mapping[type, ta.Callable[[Lowerer, ta.Any], Low
         if _TABLE_VER == ver and _TABLE_CACHE:
             return _TABLE_CACHE
         core = default_core_lower_matcher().table
-        merged: dict[type, ta.Callable[[Lowerer, ta.Any], LowerResult | None]] = dict(RULES)
+        merged: dict[type, ta.Callable[[LowerRuleCtx, ta.Any], LowerResult | None]] = dict(RULES)
         for cls, fn in core.items():
             check.state(cls not in merged, f'Duplicate lowering rule for {cls.__name__}')
             merged[cls] = fn

@@ -8,8 +8,9 @@ Real CFG splicing (diamonds without path duplication) and bodies with loops (`wh
 import signal
 import traceback
 
+from ...utils import dataclasses as dc
 from .. import testing
-from ..lifting import lifter
+from ..lifting.capabilities.inliningstate import DEFAULT_INLINING_CONFIG
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
@@ -256,7 +257,7 @@ def test_diamond_cfg_spliced_linearly_and_matches_cpython(monkeypatch) -> None:
 
 def test_spliced_while_and_for_loops_match_cpython(monkeypatch) -> None:
     monkeypatch.setattr(testing, 'REFS_CALLS', 8)
-    monkeypatch.setattr(lifter, 'MAX_UNCONDITIONAL_CALLOUTS', 2)
+    inlining_cfg = dc.replace(DEFAULT_INLINING_CONFIG, max_unconditional_callouts=2)
     ns = _ns()
     import collections
     ctr = ns['Counter']
@@ -275,13 +276,13 @@ def test_spliced_while_and_for_loops_match_cpython(monkeypatch) -> None:
         ('use_gen_drain', [(4,), (0,)], [(1,), (6,)]),
     ]
     for name, typical, others in cases:
-        check(ns[name], typical, others)
+        check(ns[name], typical, others, inlining_config=inlining_cfg)
 
 
-def test_spliced_loops_are_actually_inlined_in_hir_graph(monkeypatch) -> None:
-    monkeypatch.setattr(lifter, 'MAX_UNCONDITIONAL_CALLOUTS', 2)
+def test_spliced_loops_are_actually_inlined_in_hir_graph() -> None:
+    inlining_cfg = dc.replace(DEFAULT_INLINING_CONFIG, max_unconditional_callouts=2)
     ns = _ns()
-    with hir_session():
+    with hir_session(inlining_config=inlining_cfg):
         drive(ns['use_while_sum'], [(5,)])
         g_while = graph_of(ns['use_while_sum'])
         assert 'GuardFunction' in g_while and 'BackEdge' in g_while and ' in while_sum@' in g_while, g_while
@@ -298,17 +299,23 @@ def test_spliced_loops_are_actually_inlined_in_hir_graph(monkeypatch) -> None:
 
 def test_custom_iter_traceback_getframe_and_f_locals_in_spliced_loop(monkeypatch) -> None:
     monkeypatch.setattr(testing, 'REFS_CALLS', 8)
-    monkeypatch.setattr(lifter, 'MAX_UNCONDITIONAL_CALLOUTS', 2)
+    inlining_cfg = dc.replace(DEFAULT_INLINING_CONFIG, max_unconditional_callouts=2)
     ns = _ns()
     ci = ns['CustomIter']
     use_drain = ns['use_drain']
     use_drain_caught = ns['use_drain_caught']
 
-    check(use_drain, [lambda: (ci([1, 2, 3]),)], [lambda: (ci([]),), lambda: (ci([5, 6], fail_at=1),)])
+    check(
+        use_drain,
+        [lambda: (ci([1, 2, 3]),)],
+        [lambda: (ci([]),), lambda: (ci([5, 6], fail_at=1),)],
+        inlining_config=inlining_cfg,
+    )
     check(
         use_drain_caught,
         [lambda: (ci([1, 2, 3]),), lambda: (ci([1, 2, 3], fail_at=2),)],
         [lambda: (ci([10], fail_at=0),)],
+        inlining_config=inlining_cfg,
     )
 
     # Exact traceback verification through spliced for-loop generic __next__
@@ -328,7 +335,7 @@ def test_custom_iter_traceback_getframe_and_f_locals_in_spliced_loop(monkeypatch
     ns2 = _ns()
     ci2 = ns2['CustomIter']
     u2 = ns2['use_drain']
-    with hir_session():
+    with hir_session(inlining_config=inlining_cfg):
         drive(u2, [lambda: (ci2([1, 2, 3]),)])
         g = graph_of(u2)
         assert 'GuardFunction' in g and 'for_iter' in g and ' in drain_iter@' in g, g

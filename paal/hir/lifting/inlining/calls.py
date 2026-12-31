@@ -40,7 +40,6 @@ from ...ir.reps import Rep
 from ...ir.states import FrameState
 from ...ir.values import Phi
 from ...ir.values import Value
-from ...lowering.framelessplan import lookup_unboxed_ret_shape
 from ...profiling.kinds.callees import Callees
 from ..capabilities.branchpolicy import LandingBranchPolicy
 from ..capabilities.cfgstate import CfgState
@@ -633,7 +632,7 @@ def _try_unboxed_bound_args(
         if info.multi_kind == _ops.UNBOXED_MULTI_TUPLE:
             shape = UnboxedRetShape(kind='tuple', out_rep_codes=info.out_rep_codes)
         elif info.multi_kind == _ops.UNBOXED_MULTI_RECORD:
-            shape = lookup_unboxed_ret_shape(state_addr, cand_ub)
+            shape = policy.lookup_unboxed_ret_shape(state_addr, cand_ub)
             if (
                 shape is None or
                 shape.kind != 'record' or

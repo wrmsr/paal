@@ -9,7 +9,7 @@ from ..ir.ops import Const
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import LoadField
 from ..ir.ops import Op
-from ..lowering.resuming import packed_next_offset
+from ..lowering.resumeframes import packed_next_offset
 from .artifact import CodeStateSlot
 from .artifact import ObjAddrSlot
 from .artifact import PatchSlot

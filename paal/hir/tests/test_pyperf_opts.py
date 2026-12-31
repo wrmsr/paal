@@ -1384,6 +1384,7 @@ def test_l1b_unboxed_float_and_multi_return_abi_and_pea() -> None:
     constant-default record rejection, frameless-calling-frameless multi-return, and `amd64`/`arm64` codegen.
     """
 
+    from ...engines import get_engine
     from ..ir.ops import UNBOXED_MULTI_RECORD
     from ..ir.ops import UNBOXED_MULTI_TUPLE
     from ..ir.ops import UNBOXED_RET_FLOAT
@@ -1392,7 +1393,6 @@ def test_l1b_unboxed_float_and_multi_return_abi_and_pea() -> None:
     from ..ir.ops import UNBOXED_RET_OBJ
     from ..ir.ops import unpack_unboxed_sig_full
     from ..ir.reps import Rep
-    from ..lowering.framelessplan import lookup_unboxed_ret_shape
 
     # Large-enough bodies so they do NOT inline into callers -> guarantees cross-call ABI + PEA `ExtractOut`!
     def _big_float_fn(x: float, y: float, n: int) -> float:
@@ -1541,7 +1541,8 @@ def test_l1b_unboxed_float_and_multi_return_abi_and_pea() -> None:
         assert inf_vd.ret_kind == UNBOXED_RET_MULTI and inf_vd.multi_kind == UNBOXED_MULTI_RECORD, inf_vd
         assert inf_vd.out_reps == (Rep.FLOAT, Rep.FLOAT, Rep.FLOAT), inf_vd
         st_vd = _rt.code_state_addr(_make_vec_dict.__code__)
-        assert lookup_unboxed_ret_shape(st_vd, sig_vd) is not None
+        hir_eng = get_engine('hir')
+        assert getattr(hir_eng, 'unboxed_shapes').lookup(st_vd, sig_vd) is not None
 
         sig_vs = (get_compiled_metadata(_make_vec_slot) or {}).get('unboxed_sig', 0)
         inf_vs = unpack_unboxed_sig_full(sig_vs)

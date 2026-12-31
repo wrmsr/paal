@@ -45,12 +45,12 @@ if ta.TYPE_CHECKING:
     from .compact import CompactResult
     from .compact import compact_pack_dir
     from .compact import live_code_digests_for_source
-    from .engine import CacheConfig
-    from .engine import CacheStats
+    from .config import CacheConfig
+    from .config import CacheStats
     from .engine import CachingHirEngine
-    from .engine import collect_module_codes
-    from .engine import preload_modules
     from .engine import register_engine
+    from .preloading import collect_module_codes
+    from .preloading import preload_modules
     from .epoch import CACHE_FORMAT_VERSION
     from .epoch import EpochMode
     from .epoch import compute_epoch
@@ -131,13 +131,15 @@ _LAZY_EXPORTS: ta.Mapping[str, str] = frozendict({
     'CompactResult': '.compact',
     'compact_pack_dir': '.compact',
     'live_code_digests_for_source': '.compact',
+    # config
+    'CacheConfig': '.config',
+    'CacheStats': '.config',
     # engine
-    'CacheConfig': '.engine',
-    'CacheStats': '.engine',
     'CachingHirEngine': '.engine',
-    'collect_module_codes': '.engine',
-    'preload_modules': '.engine',
     'register_engine': '.engine',
+    # preloading
+    'collect_module_codes': '.preloading',
+    'preload_modules': '.preloading',
     # epoch
     'CACHE_FORMAT_VERSION': '.epoch',
     'EpochMode': '.epoch',

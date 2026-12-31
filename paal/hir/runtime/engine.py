@@ -13,11 +13,9 @@ interpreter's. A function the next tier refuses keeps its first-tier code; one w
 leaving, past what a recompile can answer, goes back to the first tier for good.
 """
 import os
-import threading
 import time
 import types
 import typing as ta
-import weakref
 
 from ... import _rt
 from ...bytecode.codeattrs import code_bytes
@@ -31,7 +29,6 @@ from ...compiler import CompileFailure
 from ...compiler import format_instructions
 from ...engines import CompileJob
 from ...engines import CompileWorker
-from ...runtime import CodeMap
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
 from ...targets import Target
@@ -42,6 +39,7 @@ from ...workers.store import ScopedStore
 from ...workers.threads import is_scratch_thread
 from ..lifting.errors import HirUnsupportedError
 from ..lowering.entrymeta import has_direct_entry
+from ..lowering.shaperegistry import UnboxedShapeRegistry
 from ..profiling.store import ProfileStore
 from ..profiling.store import new_profile_store
 from ..profiling.store import recycle_profile_store
@@ -70,47 +68,18 @@ from .tiers import BY_KIND
 from .tiers import ENTRY
 from .tiers import TIERS
 from .tiers import Tier
+from .waitqueues import ScratchCalleeState
+from .waitqueues import WaitQueueIndex
+from .warmup import ensure_compiling_imported
 
 
 if ta.TYPE_CHECKING:
     from ...mir.stage import Stage
+    from ..lifting.capabilities.inliningstate import InliningConfig
     from ..lowering.inputs import LowerHooks
     from ..profiling.profile import Profile
     from ..profiling.recording import Recording
-    from .compiling import CompileReport
-
-
-_COMPILING_IMPORT_LOCK = threading.Lock()
-_COMPILING_IMPORTED = threading.Event()
-
-
-def ensure_compiling_imported(
-        run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
-) -> None:
-    """
-    Import HIR compiler modules on the clean coordinator thread (`run_clean`) once before any `jit-worker` or
-    `jit-scratch` thread touches them, preventing module/type/global allocations from landing in scratch segments.
-    """
-
-    if _COMPILING_IMPORTED.is_set():
-        return
-    with _COMPILING_IMPORT_LOCK:
-        if _COMPILING_IMPORTED.is_set():
-            return
-
-        def _do_import() -> None:
-            from ..lifting import tracking as _tracking  # noqa: F401, PLC0415
-            from ..profiling import hints as _hints  # noqa: F401, PLC0415
-            from ..profiling import profile as _profile  # noqa: F401, PLC0415
-            from ..profiling import reading as _reading  # noqa: F401, PLC0415
-            from ..profiling import recording as _recording  # noqa: F401, PLC0415
-            from . import compiling as _compiling  # noqa: F401, PLC0415
-
-        if run_clean is not None:
-            run_clean(_do_import)
-        else:
-            _do_import()
-        _COMPILING_IMPORTED.set()
+    from .packaging import CompileReport
 
 
 def compile_code(*args: ta.Any, **kwargs: ta.Any) -> ta.Any:
@@ -208,9 +177,9 @@ class _ScratchCompileData:
 
     compiled: CompiledCode
     callees: dict[types.CodeType, ProfileStore]
-    callee_big_ints: dict[types.CodeType, ta.Sequence[int]]
-    callee_despecialized: dict[types.CodeType, ta.Sequence[int]]
-    callee_managed_dict: dict[types.CodeType, ta.Sequence[int]]
+    callee_big_ints: dict[types.CodeType, tuple[int, ...]]
+    callee_despecialized: dict[types.CodeType, tuple[int, ...]]
+    callee_managed_dict: dict[types.CodeType, tuple[int, ...]]
     callee_splice_rev: dict[types.CodeType, int]
     waited_for: set[types.CodeType]
     report: ta.Any
@@ -232,105 +201,10 @@ class _CleanCompileData:
     report: ta.Any
 
 
-class _ScratchCalleeState:
-    """Scratch-local accumulator for callees inspected/spliced during one optimizing compile."""
-
-    __slots__ = (
-        'callees',
-        'callee_miss',
-        'callee_big',
-        'callee_despec',
-        'callee_md',
-        'callee_rev',
-        'waited',
-    )
-
-    def __init__(self) -> None:
-        super().__init__()
-
-        self.callees: dict[types.CodeType, ProfileStore] = {}
-        self.callee_miss: dict[types.CodeType, ProfileStore] = {}
-        self.callee_big: dict[types.CodeType, ta.Sequence[int]] = {}
-        self.callee_despec: dict[types.CodeType, ta.Sequence[int]] = {}
-        self.callee_md: dict[types.CodeType, ta.Sequence[int]] = {}
-        self.callee_rev: dict[types.CodeType, int] = {}
-        self.waited: set[types.CodeType] = set()
-
-    def make_lookup(
-            self,
-            runtime: JitRuntime,
-            caller_code: types.CodeType,
-    ) -> ta.Callable[[types.CodeType], Profile | None]:
-        def spliced_profile(callee: types.CodeType) -> Profile | None:
-            # the profile of a function whose body the compile splices in (kept with it: what it was made from)
-            cmd = runtime.get_compiled_metadata(callee)
-            theirs = cmd.get('profile') if cmd is not None else None
-            if not isinstance(theirs, ProfileStore):
-                if callee is not caller_code:
-                    self.waited.add(callee)
-                return None
-
-            if cmd is not None and cmd.get('tier') == 'first':
-                # A Tier-1 recording callee that has not yet run even a single native call has an all-zero
-                # ProfileStore; treat it as unprofiled so callers do not treat live calls/loops inside it
-                # as `never` and splice permanent Leave traps.
-                c_st = _rt.get_code_state(callee)
-                if c_st is None or c_st['native_calls'] <= cmd.get('native_calls_at_compile', 0):
-                    if callee is not caller_code:
-                        self.waited.add(callee)
-                    return None
-
-            if cmd is not None and cmd.get('reprofile_sites'):
-                # Do not splice a callee while it is actively re-profiling sites: callers must invoke the
-                # callee's own recording entry so it reaches `reprofile_for` calls and finishes re-profiling
-                # instead of starving under stale spliced copies.
-                if callee is not caller_code:
-                    self.waited.add(callee)
-                return None
-
-            self.callees[callee] = theirs
-            c_miss = cmd.get('miss_store') if cmd is not None else None
-            if isinstance(c_miss, ProfileStore):
-                self.callee_miss[callee] = c_miss
-
-            c_big = frozenset(cmd.get('big_int_sites', ())) if cmd is not None else frozenset()
-            if c_big:
-                self.callee_big[callee] = sorted(c_big)
-
-            c_reprof = (
-                frozenset(off for off, _ in cmd.get('reprofile_sites', ()))
-                if cmd is not None else
-                frozenset()
-            )
-            c_despec = (frozenset(cmd.get('despecialized', ())) - c_reprof) if cmd is not None else frozenset()
-            if c_despec:
-                self.callee_despec[callee] = sorted(c_despec)
-
-            c_md = frozenset(cmd.get('managed_dict_sites', ())) if cmd is not None else frozenset()
-            if c_md:
-                self.callee_md[callee] = sorted(c_md)
-
-            c_rev = int(cmd.get('splice_rev', 0)) if cmd is not None else 0
-            if c_rev:
-                self.callee_rev[callee] = c_rev
-
-            from ..profiling.reading import RecordedProfile  # noqa: PLC0415
-
-            return RecordedProfile(
-                theirs,
-                resolve_code=runtime.resolve_code,
-                big_ints=c_big,
-                despecialized=c_despec,
-                managed_dict=c_md,
-            )
-
-        return spliced_profile
-
-
 def _clone_clean_report(report: CompileReport | None) -> CompileReport | None:
     if report is None:
         return None
-    from .compiling import CompileReport as _CompileReport  # noqa: PLC0415
+    from .packaging import CompileReport as _CompileReport  # noqa: PLC0415
 
     return _CompileReport(
         qualname=str(clone_clean(report.qualname)),
@@ -460,16 +334,10 @@ class HirEngine:
         # Explicit opt-in instrumentation hooks invoked during real compiles (tests / diagnostics).
         self.on_compile: ta.Callable[[types.CodeType, CompileReport], None] | None = None
         self.lower_hooks: LowerHooks | None = None
+        self.inlining_config: InliningConfig | None = None
 
-        # callees whose missing profile held back a caller's splice -> callers to wake when that callee optimizes
-        # (stored in clean-heap `CodeMap` + clean-heap weakref lists instead of `WeakKeyDictionary`/`WeakSet` so
-        # compiler worker threads never pin 4 MB mimalloc segments with `DictRemover` / `WeakSet` objects).
-        self._waiting_lock = threading.Lock()
-        self._waiting: CodeMap[list[weakref.ref[types.CodeType]]] = CodeMap()
-        self._fl_waiting: dict[int, list[weakref.ref[types.CodeType]]] = {}
-        self._ub_waiting: dict[int, list[weakref.ref[types.CodeType]]] = {}
-        # callees whose body was spliced into callers -> callers to wake if that callee later learns big_int_sites
-        self._splicers: CodeMap[list[weakref.ref[types.CodeType]]] = CodeMap()
+        self._wait_queues: WaitQueueIndex = WaitQueueIndex()
+        self._unboxed_shapes: UnboxedShapeRegistry = UnboxedShapeRegistry()
 
     @property
     def name(self) -> str:
@@ -478,6 +346,10 @@ class HirEngine:
     @property
     def policy(self) -> StormPolicy:
         return self._policy
+
+    @property
+    def unboxed_shapes(self) -> UnboxedShapeRegistry:
+        return self._unboxed_shapes
 
     def _make_helpers(self, target: Target) -> SymbolTable:
         return SymbolTable(_rt.get_helper_addrs())
@@ -596,7 +468,7 @@ class HirEngine:
         from ..lifting.tracking import SplicedSites  # noqa: PLC0415
         from ..profiling.profile import EmptyProfile  # noqa: PLC0415
         from .compiling import Inputs  # noqa: PLC0415
-        from .compiling import warm_compiler  # noqa: PLC0415
+        from .warmup import warm_compiler  # noqa: PLC0415
 
         warm_compiler(
             direct_entries=self.direct_entries and tier.speculates,
@@ -647,7 +519,9 @@ class HirEngine:
             spliced=SplicedSites(plan.quiet),
             use_deps=plan.use_deps,
             miss_store=miss_store,
+            unboxed_shapes=self._unboxed_shapes,
             allow_instrumented=runtime.compiles_under_monitoring(code),
+            inlining_config=self.inlining_config,
         )
         began = time.perf_counter()
 
@@ -685,7 +559,7 @@ class HirEngine:
         code = job.code
         dicts = job.dicts if tier.speculates else None
         is_self = job.is_self
-        callee_state = _ScratchCalleeState()
+        callee_state = ScratchCalleeState()
         if tier.speculates:
             from ..profiling.reading import RecordedProfile  # noqa: PLC0415
 
@@ -752,6 +626,7 @@ class HirEngine:
                             hooks=self.lower_hooks,
                             stage=stage,
                             ins_memos=ins_memos,
+                            diagnostics=runtime.diagnostics,
                         )
                         s_report = rep_out[0] if rep_out else None
                         return 'ok', _ScratchCompileData(
@@ -1004,7 +879,6 @@ class HirEngine:
             md['native_calls_at_compile'] = attached['native_calls']
 
         from ..lowering.entries import stubs  # noqa: PLC0415
-        from ..lowering.framelessplan import register_unboxed_ret_shape  # noqa: PLC0415
 
         if self.direct_entries and tier.speculates and not again and not watched:
             if has_direct_entry(code):
@@ -1013,40 +887,12 @@ class HirEngine:
             if (fl_off := md.get('frameless_offset')) is not None:
                 _rt.set_frameless_entry(code, compiled_mem.addr + fl_off)
             if (ub_off := md.get('unboxed_offset')) is not None and (ub_sig := md.get('unboxed_sig')):
-                register_unboxed_ret_shape(code, _rt.code_state_addr(code), ub_sig, md.get('unboxed_ret_shape'))
+                self._unboxed_shapes.register(code, _rt.code_state_addr(code), ub_sig, md.get('unboxed_ret_shape'))
                 _rt.set_unboxed_entry(code, compiled_mem.addr + ub_off, ub_sig)
             else:
-                register_unboxed_ret_shape(code, _rt.code_state_addr(code), 0, None)
+                self._unboxed_shapes.register(code, _rt.code_state_addr(code), 0, None)
         else:
-            register_unboxed_ret_shape(code, _rt.code_state_addr(code), 0, None)
-
-    @staticmethod
-    def _register_state_waiters(
-            table: dict[int, list[weakref.ref[types.CodeType]]],
-            code: types.CodeType,
-            code_ref: weakref.ref[types.CodeType] | None,
-            states: ta.Sequence[int],
-            skip_pred: ta.Callable[[int], bool],
-    ) -> weakref.ref[types.CodeType] | None:
-        for sa in states:
-            if skip_pred(sa):
-                continue
-
-            refs = table.get(sa)
-            if refs is None:
-                refs = []
-                table[sa] = refs
-            else:
-                alive = [r for r in refs if r() is not None]
-                if len(alive) != len(refs):
-                    refs[:] = alive
-                if any(r() is code for r in refs):
-                    continue
-
-            if code_ref is None:
-                code_ref = weakref.ref(code)
-            refs.append(code_ref)
-        return code_ref
+            self._unboxed_shapes.register(code, _rt.code_state_addr(code), 0, None)
 
     def _update_wait_queues(
             self,
@@ -1058,126 +904,18 @@ class HirEngine:
             clean: _CleanCompileData,
             runtime: JitRuntime,
     ) -> tuple[bool, list[types.CodeType]]:
-        max_retiers = self._policy.max_retiers
-        now_reprof = frozenset(off for off, _ in md.get('reprofile_sites', ()))
-        prev_reprof = (
-            frozenset(off for off, _ in prev.get('reprofile_sites', ()))
-            if prev is not None else
-            frozenset()
+        return self._wait_queues.update_after_compile(
+            code,
+            md,
+            prev,
+            plan,
+            tier,
+            max_retiers=self._policy.max_retiers,
+            callees=clean.callees,
+            callee_splice_rev=clean.callee_splice_rev,
+            waited_for=clean.waited_for,
+            get_metadata=runtime.get_compiled_metadata,
         )
-        gained_splice_guard = bool(
-            (plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ())) or
-            (
-                (frozenset(md.get('despecialized', ())) - now_reprof) -
-                (frozenset(prev.get('despecialized', ()) if prev is not None else ()) - prev_reprof)
-            ) or
-            (plan.managed_dict - frozenset(prev.get('managed_dict_sites', ()) if prev is not None else ())) or
-            (prev is not None and plan.instant_reprofiles > int(prev.get('instant_reprofiles', 0))) or
-            (now_reprof - prev_reprof) or
-            (prev is not None and bool(prev_reprof) and not now_reprof),
-        )
-        prev_rev = int(prev.get('splice_rev', 0)) if prev is not None else 0
-        md['splice_rev'] = prev_rev + 1 if gained_splice_guard else prev_rev
-        code_ref: weakref.ref[types.CodeType] | None = None
-
-        def _add_weak(cmap: CodeMap[list[weakref.ref[types.CodeType]]], key_code: types.CodeType) -> None:
-            nonlocal code_ref
-            refs = cmap.get(key_code)
-            if refs is None:
-                refs = []
-                cmap[key_code] = refs
-            else:
-                alive = [r for r in refs if r() is not None]
-                if len(alive) != len(refs):
-                    refs[:] = alive
-                for r in refs:
-                    if r() is code:
-                        return
-            if code_ref is None:
-                code_ref = weakref.ref(code)
-            refs.append(code_ref)
-
-        wake_self = False
-        to_wake: list[types.CodeType] = []
-        with self._waiting_lock:
-            for spliced_callee in clean.callees:
-                if spliced_callee is not code:
-                    _add_weak(self._splicers, spliced_callee)
-                    callee_md = runtime.get_compiled_metadata(spliced_callee)
-                    if (
-                        callee_md is not None and
-                        int(callee_md.get('splice_rev', 0)) > clean.callee_splice_rev.get(spliced_callee, 0)
-                    ):
-                        wake_self = True
-
-            if md.get('held_back') and plan.retiers < max_retiers and clean.waited_for:
-                for callee in clean.waited_for:
-                    callee_md = runtime.get_compiled_metadata(callee)
-                    if (
-                        callee_md is not None and
-                        callee_md.get('kind') == tier.kind and
-                        not callee_md.get('reprofile_sites')
-                    ):
-                        wake_self = True
-                        break
-                    _add_weak(self._waiting, callee)
-
-            if not now_reprof:
-                for ref in self._waiting.pop(code) or ():
-                    if (caller := ref()) is not None:
-                        to_wake.append(caller)
-
-            if gained_splice_guard:
-                for ref in self._splicers.get(code) or ():
-                    if (caller := ref()) is not None and caller not in to_wake:
-                        to_wake.append(caller)
-
-            self_sa = _rt.code_state_addr(code)
-            if md.get('frameless_offset') is not None:
-                for ref in self._fl_waiting.pop(self_sa, ()):
-                    if (caller := ref()) is not None and caller not in to_wake:
-                        to_wake.append(caller)
-
-            elif (fl_waits := md.get('fl_wait_states')) and plan.retiers < max_retiers:
-                if all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits):
-                    wake_self = True
-                else:
-                    code_ref = self._register_state_waiters(
-                        self._fl_waiting,
-                        code,
-                        code_ref,
-                        fl_waits,
-                        lambda sa: _rt.state_frameless_status(sa) == 1,
-                    )
-
-            if (
-                (md.get('unboxed_offset') is not None and md.get('unboxed_sig')) or
-                (self_sa in self._ub_waiting and _rt.state_unboxed_sig(self_sa) != 0)
-            ):
-                for ref in self._ub_waiting.pop(self_sa, ()):
-                    if (caller := ref()) is not None and caller not in to_wake:
-                        to_wake.append(caller)
-
-            if (
-                (ub_waits := md.get('ub_wait_states')) and
-                (plan.retiers == 0 if md.get('ub_wait_all') else plan.retiers < max_retiers)
-            ):
-                ub_ready = (
-                    all(_rt.state_unboxed_sig(sa) != 0 for sa in ub_waits) and
-                    any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
-                ) if md.get('ub_wait_all') else any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
-                if ub_ready:
-                    wake_self = True
-                else:
-                    code_ref = self._register_state_waiters(
-                        self._ub_waiting,
-                        code,
-                        code_ref,
-                        ub_waits,
-                        lambda sa: _rt.state_unboxed_sig(sa) != 0,
-                    )
-
-        return wake_self, to_wake
 
     def _cannot(
             self,

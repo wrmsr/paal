@@ -32,7 +32,6 @@ from ..ir.reps import Rep
 from ..ir.states import FrameState
 from .assets import RuntimeAssets
 from .callframeless import CallDispatchHelper
-from .callframeless import ensure_partial_setup as _ensure_partial_setup  # noqa: F401
 from .callouts import CallOutCoordinator
 from .deoptemit import DeoptEmitter
 from .depstracker import DepsTracker
@@ -57,7 +56,7 @@ from .rules import lowers
 
 
 if ta.TYPE_CHECKING:
-    from .mirlowering import Lowerer
+    from .context import LowerRuleCtx
 
 
 ##
@@ -1021,35 +1020,35 @@ class CallLowering:
 
 
 @lowers(CallGetter)
-def _call_getter(lo: Lowerer, op: CallGetter) -> MirValue | None:
+def _call_getter(lo: LowerRuleCtx, op: CallGetter) -> MirValue | None:
     return lo.calls.call_getter(op)
 
 
 @lowers(Call)
-def _call(lo: Lowerer, op: Call) -> MirValue | None:
+def _call(lo: LowerRuleCtx, op: Call) -> MirValue | None:
     return lo.calls.call(op)
 
 
 @lowers(CallKnown)
-def _call_known(lo: Lowerer, op: CallKnown) -> MirValue | None:
+def _call_known(lo: LowerRuleCtx, op: CallKnown) -> MirValue | None:
     return lo.calls.call_known(op)
 
 
 @lowers(ResolveMethod)
-def _resolve_method(lo: Lowerer, op: ResolveMethod) -> MirValue | None:
+def _resolve_method(lo: LowerRuleCtx, op: ResolveMethod) -> MirValue | None:
     return lo.calls.resolve_method(op)
 
 
 @lowers(CallBound)
-def _call_bound(lo: Lowerer, op: CallBound) -> MirValue | None:
+def _call_bound(lo: LowerRuleCtx, op: CallBound) -> MirValue | None:
     return lo.calls.call_bound(op)
 
 
 @lowers(CallEx)
-def _call_ex(lo: Lowerer, op: CallEx) -> MirValue | None:
+def _call_ex(lo: LowerRuleCtx, op: CallEx) -> MirValue | None:
     return lo.calls.call_ex(op)
 
 
 @lowers(CheckBreaker)
-def _check_breaker(lo: Lowerer, op: CheckBreaker) -> MirValue | None:
+def _check_breaker(lo: LowerRuleCtx, op: CheckBreaker) -> MirValue | None:
     return lo.calls.check_breaker(op)

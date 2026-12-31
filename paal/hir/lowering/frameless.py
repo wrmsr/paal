@@ -70,36 +70,12 @@ from .assets import RuntimeAssets
 from .depstracker import DepsTracker
 from .entries import emit_code_local_monitors_check
 from .entries import layout as entry_layout
-from .framelessplan import DEFAULT_FRAMELESS_CONFIG  # noqa: F401
 from .framelessplan import FRAMELESS_DEOPT
-from .framelessplan import FRAMELESS_MAX_BLOCKS  # noqa: F401
-from .framelessplan import FRAMELESS_MAX_LOCALS  # noqa: F401
-from .framelessplan import FRAMELESS_MAX_MACHINE_BYTES  # noqa: F401
 from .framelessplan import FRAMELESS_RESUME
-from .framelessplan import FRAMELESS_THROW_LEAF  # noqa: F401
 from .framelessplan import UNBOXED_INT_DEOPT
-from .framelessplan import UNBOXED_INT_ERR  # noqa: F401
-from .framelessplan import UNBOXED_INT_OK_MIN  # noqa: F401
 from .framelessplan import UNBOXED_INT_RESUME
-from .framelessplan import UNBOXED_MAX_MACHINE_BYTES  # noqa: F401
-from .framelessplan import FramelessConfig  # noqa: F401
 from .framelessplan import analyze_multi_ret_plan
-from .framelessplan import can_frameless  # noqa: F401
-from .framelessplan import can_frameless_coro  # noqa: F401
-from .framelessplan import compute_unboxed_plan  # noqa: F401
-from .framelessplan import compute_unboxed_sig  # noqa: F401
-from .framelessplan import frameless_active_plan  # noqa: F401
-from .framelessplan import frameless_params  # noqa: F401
-from .framelessplan import frameless_reachable  # noqa: F401
-from .framelessplan import frameless_waiting_states  # noqa: F401
-from .framelessplan import is_frameless_op_allowed  # noqa: F401
-from .framelessplan import is_reachable_const_none  # noqa: F401
-from .framelessplan import lookup_unboxed_ret_shape  # noqa: F401
 from .framelessplan import op_never_leaves as _op_never_leaves
-from .framelessplan import reachable_from  # noqa: F401
-from .framelessplan import register_unboxed_ret_shape  # noqa: F401
-from .framelessplan import unboxed_waiting_states  # noqa: F401
-from .framelessrules import FRAMELESS_MAX_ARGS  # noqa: F401
 from .framesync import FrameSync
 from .lowerrecords import FramelessState
 from .lowerrecords import MissTarget

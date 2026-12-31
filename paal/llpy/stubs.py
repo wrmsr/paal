@@ -1,17 +1,17 @@
 """
 Central registry of pure-Python MIR-compiled runtime stubs (`STUBS`), consulted lazily by `paal.symbols.SymbolTable`.
 """
-import sys
 import threading
 import typing as ta
 
 from .compiler import StubRegistry
+from .stubmem import SHARED_STUB_MEMS
 
 
 ##
 
 
-STUBS = StubRegistry()
+STUBS = StubRegistry(mems=SHARED_STUB_MEMS)
 
 _LOAD_LOCK = threading.Lock()
 _LOADED = False
@@ -49,16 +49,6 @@ def ensure_loaded() -> StubRegistry:
             ll_builtins.register(STUBS)
             sortbuiltins.register(STUBS)
             strbuiltins.register(STUBS)
-
-            # Reuse any `llpy` stubs already materialized directly from Vault without importing `llpy`.
-            sc_mod = sys.modules.get(f'{__name__.partition(".")[0]}.hir.vault.stubs_cache')
-            if sc_mod is not None:
-                vault_mems = getattr(sc_mod, '_VAULT_LL_MEMS', None)
-                if isinstance(vault_mems, dict) and vault_mems:
-                    with STUBS._lock:  # noqa: SLF001
-                        for k, mem in list(vault_mems.items()):
-                            STUBS._compiled_mems.setdefault(k, mem)  # noqa: SLF001
-
             _LOADED = True
 
     return STUBS

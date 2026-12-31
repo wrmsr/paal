@@ -1,10 +1,10 @@
 """`dict` / `frozendict` lookup, mutation, and construction lowering."""
 import typing as ta
 
-from ....llpy.lib.mappings import dict_lookup_tuple2_inline as _ll_dict_lookup_tuple2_inline
-from ....llpy.lib.mappings import dict_probe0_gen_inline as _ll_dict_probe0_gen_inline
-from ....llpy.lib.mappings import dict_probe0_i64_inline as _ll_dict_probe0_i64_inline
-from ....llpy.lib.mappings import dict_probe0_str_inline as _ll_dict_probe0_str_inline
+from ....llpy.lib.dicts import dict_lookup_tuple2_inline as _ll_dict_lookup_tuple2_inline
+from ....llpy.lib.dicts import dict_probe0_gen_inline as _ll_dict_probe0_gen_inline
+from ....llpy.lib.dicts import dict_probe0_i64_inline as _ll_dict_probe0_i64_inline
+from ....llpy.lib.dicts import dict_probe0_str_inline as _ll_dict_probe0_str_inline
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import Ty
@@ -34,7 +34,7 @@ from .common import steal_ref
 
 
 if ta.TYPE_CHECKING:
-    from ..mirlowering import Lowerer
+    from ..context import LowerRuleCtx
 
 
 ##
@@ -532,35 +532,35 @@ class DictLowering:
 
 
 @lowers(DictItem)
-def _dict_item(lo: Lowerer, op: DictItem) -> MirValue | None:
+def _dict_item(lo: LowerRuleCtx, op: DictItem) -> MirValue | None:
     return lo.builtins.dicts.dict_item(op)
 
 
 @lowers(DictLookupTuple2)
-def _dict_lookup_tuple2(lo: Lowerer, op: DictLookupTuple2) -> MirValue | None:
+def _dict_lookup_tuple2(lo: LowerRuleCtx, op: DictLookupTuple2) -> MirValue | None:
     return lo.builtins.dicts.dict_lookup_tuple2(op)
 
 
 @lowers(DictGet)
-def _dict_get(lo: Lowerer, op: DictGet) -> MirValue | None:
+def _dict_get(lo: LowerRuleCtx, op: DictGet) -> MirValue | None:
     return lo.builtins.dicts.dict_get(op)
 
 
 @lowers(DictPop)
-def _dict_pop(lo: Lowerer, op: DictPop) -> MirValue | None:
+def _dict_pop(lo: LowerRuleCtx, op: DictPop) -> MirValue | None:
     return lo.builtins.dicts.dict_pop(op)
 
 
 @lowers(StoreDictItem)
-def _store_dict_item(lo: Lowerer, op: StoreDictItem) -> MirValue | None:
+def _store_dict_item(lo: LowerRuleCtx, op: StoreDictItem) -> MirValue | None:
     return lo.builtins.dicts.store_dict_item(op)
 
 
 @lowers(BuildEmptyDict)
-def _build_empty_dict(lo: Lowerer, op: BuildEmptyDict) -> MirValue | None:
+def _build_empty_dict(lo: LowerRuleCtx, op: BuildEmptyDict) -> MirValue | None:
     return lo.builtins.dicts.build_empty_dict(op)
 
 
 @lowers(BuildDict)
-def _build_dict(lo: Lowerer, op: BuildDict) -> MirValue | None:
+def _build_dict(lo: LowerRuleCtx, op: BuildDict) -> MirValue | None:
     return lo.builtins.dicts.build_dict(op)

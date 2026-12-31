@@ -370,7 +370,7 @@ PAAL_DUMP_IL = (1 << 0)
 PAAL_DUMP_ASM = (1 << 1)
 
 
-def comments_enabled() -> bool:
+def comments_enabled(diagnostics: diag.Diagnostics | None = None) -> bool:
     """
     The comments diagnostic (docs/47, `paal.diag`): annotate the emitted IL and asm - a function header, each bytecode
     instruction's offset, name and source line, the names of the addresses called. A diagnostics switch only: comments
@@ -378,7 +378,7 @@ def comments_enabled() -> bool:
     way).
     """
 
-    return diag.get().comments
+    return (diagnostics if diagnostics is not None else diag.get()).comments
 
 
 def assemble(
@@ -395,6 +395,7 @@ def assemble(
         stackmaps_out: StackMapsOut | None = None,
         stage: Stage | None = None,
         ins_memos: InsMemos | None = None,
+        diagnostics: diag.Diagnostics | None = None,
 ) -> bytes:
     """
     A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, qbe is
@@ -414,7 +415,7 @@ def assemble(
     if tsan:
         fn = instrument_tsan(fn)
 
-    d = diag.get()
+    d = diagnostics if diagnostics is not None else diag.get()
     if dump_level is None:
         dump_level = (PAAL_DUMP_IL if d.dump_il else 0) | (PAAL_DUMP_ASM if d.dump_asm else 0)
 

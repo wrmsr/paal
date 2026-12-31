@@ -19,6 +19,7 @@ from ..testing import jit_session
 from ..testing import wait_jit_idle
 from ..utils import dataclasses as dc
 from .ir.printing import format_graph
+from .lifting.capabilities.inliningstate import InliningConfig
 from .lowering.inputs import LowerHooks
 from .profiling.hints import InterpreterHints
 from .profiling.hints import take as take_hints
@@ -28,12 +29,12 @@ from .profiling.reading import RecordedProfile
 from .profiling.recording import Recording
 from .profiling.store import ProfileStore
 from .runtime.compiling import KIND
-from .runtime.compiling import CompileReport
 from .runtime.compiling import Forcing
 from .runtime.compiling import Inputs
 from .runtime.compiling import build_graph
 from .runtime.compiling import compile_code
 from .runtime.compiling import made_from
+from .runtime.packaging import CompileReport
 from .runtime.tiers import BY_KIND
 from .runtime.tiers import FIRST
 
@@ -74,6 +75,7 @@ def hir_session(
         threshold: int = 2,
         on_compile: ta.Callable[[ta.Any, CompileReport], None] | None = None,
         lower_hooks: LowerHooks | None = None,
+        inlining_config: InliningConfig | None = None,
         fresh: bool = False,
         **kwargs: ta.Any,
 ) -> ta.Iterator[None]:
@@ -89,10 +91,13 @@ def hir_session(
     eng = get_engine(KIND)
     prev = getattr(eng, 'on_compile', None)
     prev_hooks = getattr(eng, 'lower_hooks', None)
+    prev_inlining = getattr(eng, 'inlining_config', None)
     if on_compile is not None:
         setattr(eng, 'on_compile', on_compile)
     if lower_hooks is not None:
         setattr(eng, 'lower_hooks', lower_hooks)
+    if inlining_config is not None:
+        setattr(eng, 'inlining_config', inlining_config)
     try:
         with jit_session(threshold=threshold, engine=KIND, **kwargs):
             yield
@@ -101,6 +106,8 @@ def hir_session(
             setattr(eng, 'on_compile', prev)
         if lower_hooks is not None:
             setattr(eng, 'lower_hooks', prev_hooks)
+        if inlining_config is not None:
+            setattr(eng, 'inlining_config', prev_inlining)
 
 
 def drive(
@@ -227,12 +234,17 @@ def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
     assert md is not None and md.get('kind') in BY_KIND, md
     _rt.set_thread_disabled(True)
     try:
+        eng = get_engine(KIND)
         made = made_from(
             md,
             dicts=(fn.__globals__, fn.__builtins__),  # type: ignore[attr-defined,unused-ignore]
             resolve_code=_RUNTIME.resolve_code,
+            unboxed_shapes=getattr(eng, 'unboxed_shapes', None),
         )
-        strict_heap = getattr(get_engine(KIND), 'memory_model', 'strict') == 'strict'
+        inlining_cfg = getattr(eng, 'inlining_config', None)
+        if inlining_cfg is not None:
+            made = dc.replace(made, inlining_config=inlining_cfg)
+        strict_heap = getattr(eng, 'memory_model', 'strict') == 'strict'
         g = build_graph(fn.__code__, made, strict_heap=strict_heap)  # noqa
         try:
             return format_graph(g)
@@ -252,6 +264,7 @@ def check(
         hookless: bool = False,
         memory_model: ta.Literal['strict', 'relaxed'] | None = None,
         subject: ta.Callable[..., ta.Any] | None = None,
+        inlining_config: InliningConfig | None = None,
 ) -> ta.Mapping[str, ta.Any]:
     """
     `fn` does what the interpreter does. `typical`: the arguments it is profiled and compiled with; `others`: more to
@@ -269,7 +282,7 @@ def check(
     argsets = [*typical, *others]
     want = [outcome(fn, a) for a in argsets]
     want_refs = [ref_drift(fn, a, REFS_CALLS) for a in argsets] if REFS_CALLS else None
-    with hir_session(hookless=hookless, memory_model=memory_model):
+    with hir_session(hookless=hookless, memory_model=memory_model, inlining_config=inlining_config):
         md = drive(fn, typical, until=target)
         for _ in range(repeat):
             got = [outcome(fn, a) for a in argsets]
@@ -285,10 +298,17 @@ def check(
             # first tier goes on recording whenever it runs - which a forced way out makes it do).
             # (counted on a compile made now: the profile may have moved since the one the session attached - a
             # code object shared with another test's session)
-            made = made_from(md, dicts=dicts, resolve_code=_RUNTIME.resolve_code)
+            hir_eng = get_engine('hir')
+            made = made_from(
+                md,
+                dicts=dicts,
+                resolve_code=_RUNTIME.resolve_code,
+                unboxed_shapes=getattr(hir_eng, 'unboxed_shapes', None),
+            )
+            if inlining_config is not None:
+                made = dc.replace(made, inlining_config=inlining_config)
             kept = {'profile': md['profile'], 'callee_profiles': md.get('callee_profiles', {})}
             # (calls of known functions as the session made them: through direct entries or not - docs/80)
-            hir_eng = get_engine('hir')
             direct = bool(getattr(hir_eng, 'direct_entries', False))
             strict_heap = getattr(hir_eng, 'memory_model', 'strict') == 'strict'
 

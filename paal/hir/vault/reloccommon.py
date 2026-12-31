@@ -13,9 +13,9 @@ from ...qbe.lite.bits import wrap64
 from ...utils import dataclasses as dc
 from ..lowering import resuming as _resuming
 from ..lowering.entries import layout as entry_layout
-from ..lowering.frameless import UNBOXED_INT_DEOPT
-from ..lowering.frameless import UNBOXED_INT_OK_MIN
-from ..lowering.frameless import UNBOXED_INT_RESUME
+from ..lowering.framelessplan import UNBOXED_INT_DEOPT
+from ..lowering.framelessplan import UNBOXED_INT_OK_MIN
+from ..lowering.framelessplan import UNBOXED_INT_RESUME
 from ..lowering.lowerrecords import ONE_FLOAT
 from ..lowering.lowerrecords import OOM_MESSAGE
 from ..lowering.lowerrecords import ZERO_FLOAT
@@ -270,14 +270,13 @@ def _is_immortal_primitive_ref(imm_ref: ObjRef, imm_obj: object) -> bool:
 def _sync_llpy_pinned_addrs(addr_map: dict[int, PatchSlot]) -> None:
     """Populate `addr_map` with any C symbols, floats, or C strings pinned by `paal.llpy.astcache`."""
 
-    ll_ac = sys.modules.get(f'{__name__.partition(".")[0]}.llpy.astcache')
-    if ll_ac is None:
-        return
-    for cname, caddr in list(getattr(ll_ac, '_RESOLVED_C_SYMS', {}).items()):
+    from ...llpy import astcache as ll_ac  # noqa: PLC0415
+
+    for cname, caddr in list(ll_ac._RESOLVED_C_SYMS.items()):  # noqa: SLF001
         addr_map.setdefault(caddr, HelperSlot(cname))
-    for bits, fobj in list(getattr(ll_ac, '_PINNED_FLOATS', {}).items()):
+    for bits, fobj in list(ll_ac._PINNED_FLOATS.items()):  # noqa: SLF001
         addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
-    for text, cbuf in list(getattr(ll_ac, '_PINNED_CSTRS', {}).items()):
+    for text, cbuf in list(ll_ac._PINNED_CSTRS.items()):  # noqa: SLF001
         cstr_addr = (
             id(cbuf) + _LL['bytes_sval_offset']
             if isinstance(cbuf, bytes) else

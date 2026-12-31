@@ -10,10 +10,8 @@ Pure HIR graph analysis deciding:
 """
 import ctypes as ct
 import opcode
-import threading
 import types
 import typing as ta
-import weakref
 
 from ... import _rt
 from ...bytecode.codeattrs import code_bytes
@@ -636,63 +634,6 @@ def frameless_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, .
 
 ##
 # Typed unboxed signature & multi-return shape planning
-
-
-_SHAPE_LOCK = threading.Lock()
-_UNBOXED_RET_SHAPES: dict[int, tuple[int, weakref.ref[types.CodeType], UnboxedRetShape]] = {}
-_UNBOXED_SHAPE_FINALIZERS: dict[int, weakref.finalize] = {}
-
-
-def _discard_unboxed_ret_shape(state_addr: int, sig: int) -> None:
-    with _SHAPE_LOCK:
-        cur = _UNBOXED_RET_SHAPES.get(state_addr)
-        if cur is not None and cur[0] == sig:
-            _UNBOXED_RET_SHAPES.pop(state_addr, None)
-            _UNBOXED_SHAPE_FINALIZERS.pop(state_addr, None)
-
-
-def register_unboxed_ret_shape(
-        code: types.CodeType,
-        state_addr: int,
-        sig: int,
-        shape: UnboxedRetShape | None,
-) -> None:
-    """Publish (or clear) the `UnboxedRetShape` for `state_addr` synchronized with `_rt.set_unboxed_entry`."""
-
-    if not state_addr:
-        return
-    with _SHAPE_LOCK:
-        if sig <= 0 or shape is None:
-            _UNBOXED_RET_SHAPES.pop(state_addr, None)
-            fin = _UNBOXED_SHAPE_FINALIZERS.pop(state_addr, None)
-            if fin is not None:
-                fin.detach()
-            return
-        old_fin = _UNBOXED_SHAPE_FINALIZERS.pop(state_addr, None)
-        if old_fin is not None:
-            old_fin.detach()
-        _UNBOXED_RET_SHAPES[state_addr] = (sig, weakref.ref(code), shape)
-        _UNBOXED_SHAPE_FINALIZERS[state_addr] = weakref.finalize(
-            code,
-            _discard_unboxed_ret_shape,
-            state_addr,
-            sig,
-        )
-
-
-def lookup_unboxed_ret_shape(state_addr: int, expected_sig: int) -> UnboxedRetShape | None:
-    """Return the published `UnboxedRetShape` for `state_addr` if it still matches `expected_sig`, else `None`."""
-
-    if not state_addr or expected_sig <= 0:
-        return None
-    with _SHAPE_LOCK:
-        entry = _UNBOXED_RET_SHAPES.get(state_addr)
-        if entry is None:
-            return None
-        sig, code_ref, shape = entry
-        if sig != expected_sig or code_ref() is None:
-            return None
-        return shape
 
 
 def _is_nofin_record_cls(cls: type) -> bool:

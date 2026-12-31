@@ -163,8 +163,8 @@ def test_type_flag_mask_provenance() -> None:
     from ...mir.nodes import Const  # noqa: PLC0415
     from ...mir.nodes import Function  # noqa: PLC0415
     from ...mir.nodes import ScalarConst  # noqa: PLC0415
-    from ..lib.mappings import dict_probe0_i64_contains_inline  # noqa: PLC0415
-    from ..lib.mappings import set_probe0_i64_inline  # noqa: PLC0415
+    from ..lib.dicts import dict_probe0_i64_contains_inline  # noqa: PLC0415
+    from ..lib.sets import set_probe0_i64_inline  # noqa: PLC0415
 
     flag = LL['tpflags_long_subclass']
     syms = SymbolTable(_rt.get_helper_addrs())
@@ -683,7 +683,7 @@ def test_emit_inline_label_prefix_collision_free() -> None:
     from ...mir.builder import FunctionBuilder  # noqa: PLC0415
     from ...mir.nodes import Ty  # noqa: PLC0415
     from ..compiler import emit_inline  # noqa: PLC0415
-    from ..lib.seqs import list_store_unique_inline  # noqa: PLC0415
+    from ..lib.lists import list_store_unique_inline  # noqa: PLC0415
     from ..types import MTYPES  # noqa: PLC0415
 
     syms = SymbolTable(_rt.get_helper_addrs())
@@ -849,7 +849,7 @@ def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
     from ...targets import get_native_target  # noqa: PLC0415
     from ..astcache import exact_type_addr  # noqa: PLC0415
     from ..compiler import emit_inline  # noqa: PLC0415
-    from ..lib.mappings import dict_probe0_str_inline  # noqa: PLC0415
+    from ..lib.dicts import dict_probe0_str_inline  # noqa: PLC0415
     from ..types import MTYPES  # noqa: PLC0415
 
     syms = SymbolTable(_rt.get_helper_addrs())
@@ -952,8 +952,8 @@ def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
         del m0, m1
 
     # Wave 5B: `dict_lookup_tuple2_inline` & `lru_cache_hit_inline` specialize away ob_type / locking checks.
-    from ..lib.mappings import dict_lookup_tuple2_inline  # noqa: PLC0415
-    from ..lib.mappings import lru_cache_hit_inline  # noqa: PLC0415
+    from ..lib.dicts import dict_lookup_tuple2_inline  # noqa: PLC0415
+    from ..lib.dicts import lru_cache_hit_inline  # noqa: PLC0415
 
     i32_t = MTYPES['i32']
 
@@ -991,12 +991,12 @@ def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
     assert len(lru_int.blocks) < len(lru_gen.blocks)
 
     # Wave 6B: `poly_eq_inline` specializes away type/family checks when `exact={'b': str}` (and compiles cross-arch).
-    from ..lib.mappings import ll_poly_eq_empty_dict  # noqa: PLC0415
-    from ..lib.mappings import ll_poly_eq_empty_list  # noqa: PLC0415
-    from ..lib.mappings import ll_poly_eq_none  # noqa: PLC0415
-    from ..lib.mappings import ll_poly_eq_obj  # noqa: PLC0415
-    from ..lib.mappings import ll_poly_eq_str  # noqa: PLC0415
-    from ..lib.mappings import poly_eq_inline  # noqa: PLC0415
+    from ..lib.mappingcommon import ll_poly_eq_empty_dict  # noqa: PLC0415
+    from ..lib.mappingcommon import ll_poly_eq_empty_list  # noqa: PLC0415
+    from ..lib.mappingcommon import ll_poly_eq_none  # noqa: PLC0415
+    from ..lib.mappingcommon import ll_poly_eq_obj  # noqa: PLC0415
+    from ..lib.mappingcommon import ll_poly_eq_str  # noqa: PLC0415
+    from ..lib.mappingcommon import poly_eq_inline  # noqa: PLC0415
 
     def build_pe(exact: dict[str, type] | None) -> Function:
         fb = FunctionBuilder('pe', ret=Ty.W, params=[(Ty.L, 'a'), (Ty.L, 'b')])

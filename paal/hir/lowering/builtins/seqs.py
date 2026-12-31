@@ -1,10 +1,10 @@
 """`list` and `tuple` indexing, slicing, comparison, mutation, unpacking, and construction lowering."""
 import typing as ta
 
-from ....llpy.lib.seqs import list_item_fast_inline as _ll_list_item_fast_inline
-from ....llpy.lib.seqs import list_store_local_inline as _ll_list_store_local_inline
-from ....llpy.lib.seqs import str_item_fast_inline as _ll_str_item_fast_inline
-from ....llpy.lib.seqs import tuple_item_inline as _ll_tuple_item_inline
+from ....llpy.lib.bytes_ import str_item_fast_inline as _ll_str_item_fast_inline
+from ....llpy.lib.lists import list_item_fast_inline as _ll_list_item_fast_inline
+from ....llpy.lib.lists import list_store_local_inline as _ll_list_store_local_inline
+from ....llpy.lib.tuples import tuple_item_inline as _ll_tuple_item_inline
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import Ty
@@ -45,7 +45,7 @@ from .common import steal_ref
 
 
 if ta.TYPE_CHECKING:
-    from ..mirlowering import Lowerer
+    from ..context import LowerRuleCtx
 
 
 ##
@@ -878,110 +878,110 @@ class SeqLowering:
 
 
 @lowers(TupleEqual)
-def _tuple_equal(lo: Lowerer, op: TupleEqual) -> MirValue | None:
+def _tuple_equal(lo: LowerRuleCtx, op: TupleEqual) -> MirValue | None:
     return lo.builtins.seqs.tuple_equal(op)
 
 
 @lowers(Tuple2Eq)
-def _tuple2_eq(lo: Lowerer, op: Tuple2Eq) -> MirValue | None:
+def _tuple2_eq(lo: LowerRuleCtx, op: Tuple2Eq) -> MirValue | None:
     return lo.builtins.seqs.tuple2_eq(op)
 
 
 @lowers(TupleCompare)
-def _tuple_compare(lo: Lowerer, op: TupleCompare) -> MirValue | None:
+def _tuple_compare(lo: LowerRuleCtx, op: TupleCompare) -> MirValue | None:
     return lo.builtins.seqs.tuple_compare(op)
 
 
 @lowers(TupleSlice)
-def _tuple_slice(lo: Lowerer, op: TupleSlice) -> MirValue | None:
+def _tuple_slice(lo: LowerRuleCtx, op: TupleSlice) -> MirValue | None:
     return lo.builtins.seqs.tuple_slice(op)
 
 
 @lowers(TupleConcat)
-def _tuple_concat(lo: Lowerer, op: TupleConcat) -> MirValue | None:
+def _tuple_concat(lo: LowerRuleCtx, op: TupleConcat) -> MirValue | None:
     return lo.builtins.seqs.tuple_concat(op)
 
 
 @lowers(ListToTuple)
-def _list_to_tuple(lo: Lowerer, op: ListToTuple) -> MirValue | None:
+def _list_to_tuple(lo: LowerRuleCtx, op: ListToTuple) -> MirValue | None:
     return lo.builtins.seqs.list_to_tuple(op)
 
 
 @lowers(TupleSplice)
-def _tuple_splice(lo: Lowerer, op: TupleSplice) -> MirValue | None:
+def _tuple_splice(lo: LowerRuleCtx, op: TupleSplice) -> MirValue | None:
     return lo.builtins.seqs.tuple_splice(op)
 
 
 @lowers(TupleItem)
-def _tuple_item(lo: Lowerer, op: TupleItem) -> MirValue | None:
+def _tuple_item(lo: LowerRuleCtx, op: TupleItem) -> MirValue | None:
     return lo.builtins.seqs.tuple_item(op)
 
 
 @lowers(BuildTuple)
-def _build_tuple(lo: Lowerer, op: BuildTuple) -> MirValue | None:
+def _build_tuple(lo: LowerRuleCtx, op: BuildTuple) -> MirValue | None:
     return lo.builtins.seqs.build_tuple(op)
 
 
 @lowers(Item)
-def _item(lo: Lowerer, op: Item) -> MirValue | None:
+def _item(lo: LowerRuleCtx, op: Item) -> MirValue | None:
     return lo.builtins.seqs.item(op)
 
 
 @lowers(ListSlice)
-def _list_slice(lo: Lowerer, op: ListSlice) -> MirValue | None:
+def _list_slice(lo: LowerRuleCtx, op: ListSlice) -> MirValue | None:
     return lo.builtins.seqs.list_slice(op)
 
 
 @lowers(ListSliceStep)
-def _list_slice_step(lo: Lowerer, op: ListSliceStep) -> MirValue | None:
+def _list_slice_step(lo: LowerRuleCtx, op: ListSliceStep) -> MirValue | None:
     return lo.builtins.seqs.list_slice_step(op)
 
 
 @lowers(StoreListSlice)
-def _store_list_slice(lo: Lowerer, op: StoreListSlice) -> MirValue | None:
+def _store_list_slice(lo: LowerRuleCtx, op: StoreListSlice) -> MirValue | None:
     return lo.builtins.seqs.store_list_slice(op)
 
 
 @lowers(ListReversePrefix)
-def _list_reverse_prefix(lo: Lowerer, op: ListReversePrefix) -> MirValue | None:
+def _list_reverse_prefix(lo: LowerRuleCtx, op: ListReversePrefix) -> MirValue | None:
     return lo.builtins.seqs.list_reverse_prefix(op)
 
 
 @lowers(BisectInt)
-def _bisect_int(lo: Lowerer, op: BisectInt) -> MirValue | None:
+def _bisect_int(lo: LowerRuleCtx, op: BisectInt) -> MirValue | None:
     return lo.builtins.seqs.bisect_int(op)
 
 
 @lowers(ListRepeat)
-def _list_repeat(lo: Lowerer, op: ListRepeat) -> MirValue | None:
+def _list_repeat(lo: LowerRuleCtx, op: ListRepeat) -> MirValue | None:
     return lo.builtins.seqs.list_repeat(op)
 
 
 @lowers(BuildList)
-def _build_list(lo: Lowerer, op: BuildList) -> MirValue | None:
+def _build_list(lo: LowerRuleCtx, op: BuildList) -> MirValue | None:
     return lo.builtins.seqs.build_list(op)
 
 
 @lowers(ListAppend)
-def _list_append(lo: Lowerer, op: ListAppend) -> MirValue | None:
+def _list_append(lo: LowerRuleCtx, op: ListAppend) -> MirValue | None:
     return lo.builtins.seqs.list_append(op)
 
 
 @lowers(ListExtend)
-def _list_extend(lo: Lowerer, op: ListExtend) -> MirValue | None:
+def _list_extend(lo: LowerRuleCtx, op: ListExtend) -> MirValue | None:
     return lo.builtins.seqs.list_extend(op)
 
 
 @lowers(StoreListInt)
-def _store_list_int(lo: Lowerer, op: StoreListInt) -> MirValue | None:
+def _store_list_int(lo: LowerRuleCtx, op: StoreListInt) -> MirValue | None:
     return lo.builtins.seqs.store_list_int(op)
 
 
 @lowers(UnpackList)
-def _unpack_list(lo: Lowerer, op: UnpackList) -> MirValue | None:
+def _unpack_list(lo: LowerRuleCtx, op: UnpackList) -> MirValue | None:
     return lo.builtins.seqs.unpack_list(op)
 
 
 @lowers(UnpackItem)
-def _unpack_item(lo: Lowerer, op: UnpackItem) -> MirValue | None:
+def _unpack_item(lo: LowerRuleCtx, op: UnpackItem) -> MirValue | None:
     return lo.builtins.seqs.unpack_item(op)

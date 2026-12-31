@@ -33,7 +33,7 @@ from .loops import Step
 
 
 if ta.TYPE_CHECKING:
-    from .mirlowering import Lowerer
+    from .context import LowerRuleCtx
 
 
 ##
@@ -45,7 +45,7 @@ _OBJ = object_layout()
 class TermLowerCtx:
     __slots__ = ('lo', 'block')
 
-    def __init__(self, lo: Lowerer, block: Block) -> None:
+    def __init__(self, lo: LowerRuleCtx, block: Block) -> None:
         self.lo = lo
         self.block = block
 
@@ -53,7 +53,7 @@ class TermLowerCtx:
 class VirtualIterLowerCtx:
     __slots__ = ('lo', 'term')
 
-    def __init__(self, lo: Lowerer, term: ForIter) -> None:
+    def __init__(self, lo: LowerRuleCtx, term: ForIter) -> None:
         self.lo = lo
         self.term = term
 

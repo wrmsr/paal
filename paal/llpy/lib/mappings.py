@@ -25,22 +25,11 @@ from . import attrs
 from . import dicts
 from . import mappingcommon
 from . import sets
-from .attrs import store_attr_slot_keep_fast_inline  # noqa: F401
-from .attrs import store_attr_values_fresh_inline  # noqa: F401
-from .attrs import store_attr_values_keep_fast_inline  # noqa: F401
 from .containers import SMALL_INT_NEG
 from .containers import SMALL_INT_SPAN
 from .containers import SMALL_INT_STRIDE
 from .containers import SMALL_INT_ZERO_ADDR
-from .dicts import dict_lookup_tuple2_inline  # noqa: F401
-from .dicts import dict_probe0_contains_gen_inline  # noqa: F401
-from .dicts import dict_probe0_contains_str_inline  # noqa: F401
-from .dicts import dict_probe0_gen_inline  # noqa: F401
-from .dicts import dict_probe0_i64_contains_inline  # noqa: F401
-from .dicts import dict_probe0_i64_inline  # noqa: F401
-from .dicts import dict_probe0_str_inline  # noqa: F401
 from .dicts import ll_dict_probe_any_noout
-from .dicts import lru_cache_hit_inline  # noqa: F401
 from .mappingcommon import ASCII_OBJECT_SIZE
 from .mappingcommon import BOOL_TYPE_ADDR
 from .mappingcommon import DICT_TYPE_ADDR
@@ -57,22 +46,9 @@ from .mappingcommon import TUPLE_TYPE_ADDR
 from .mappingcommon import UNICODE_COMPACT_ASCII_MASK
 from .mappingcommon import UNICODE_COMPACT_ASCII_VALUE
 from .mappingcommon import UNICODE_TYPE_ADDR
-from .mappingcommon import int_hash_inline  # noqa: F401
 from .mappingcommon import is_unique_unlocked
-from .mappingcommon import ll_poly_eq_empty_dict  # noqa: F401
-from .mappingcommon import ll_poly_eq_empty_list  # noqa: F401
-from .mappingcommon import ll_poly_eq_none  # noqa: F401
-from .mappingcommon import ll_poly_eq_obj  # noqa: F401
-from .mappingcommon import ll_poly_eq_str  # noqa: F401
-from .mappingcommon import poly_eq_inline  # noqa: F401
-from .mappingcommon import ptr_hash_inline  # noqa: F401
 from .mappingcommon import pure_key_equal
-from .mappingcommon import str_hash_inline  # noqa: F401
 from .sets import ll_set_probe_pure
-from .sets import set_iter_step_inline  # noqa: F401
-from .sets import set_probe0_i64_inline  # noqa: F401
-from .sets import set_probe0_int_inline  # noqa: F401
-from .sets import set_probe0_str_inline  # noqa: F401
 
 
 if ta.TYPE_CHECKING:

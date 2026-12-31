@@ -7,10 +7,23 @@ import types
 import unittest.mock
 
 from .... import _rt
-from .. import bundle
+from ....config import VaultConfig
+from ....targets import get_native_target
+from ...profiling.reading import RecordedProfile
+from ...profiling.store import ProfileStore
+from ...runtime.compiling import Inputs
+from ...runtime.tiers import OPTIMIZING as _DEFAULT_OPT_TIER
+from ...runtime.warmup import warm_compiler
+from ..bundle import discovery as bundle_discovery
+from ..bundle import training as bundle_training
+from ..bundle.config import BundleConfig
+from ..bundle.config import HotFuncEntry
+from ..engine import CachingHirEngine
 from ..pack import PackReader
+from ..reloc import compile_relocatable
 from ..store import DiskCacheStore
 from ..store import PackStore
+from ..warmup import warm_vault
 
 
 ##
@@ -21,13 +34,13 @@ def _sample(x: int, y: int) -> int:
 
 
 def test_vault_profile_measures_hits_without_attaching_to_corpus() -> None:
-    bundle.warm_compiler(direct_entries=False)
-    bundle.warm_vault()
+    warm_compiler(direct_entries=False)
+    warm_vault()
     code = _sample.__code__
     before = _rt.get_code_state(code)['state']
-    prof = bundle._profile_vault_loads(
+    prof = bundle_discovery._profile_vault_loads(
         [(code, (globals(), vars(builtins)))],
-        bundle.BundleConfig(memory_model='relaxed', compress=False),
+        BundleConfig(memory_model='relaxed', compress=False),
     )
 
     calls = {e.code.co_qualname: e.callcount for e in prof.getstats() if isinstance(e.code, types.CodeType)}
@@ -42,7 +55,7 @@ def test_vault_profile_measures_hits_without_attaching_to_corpus() -> None:
 
 
 def test_vault_discovery_selects_loader_functions() -> None:
-    disc = bundle.discover_hot_set(bundle.BundleConfig(
+    disc = bundle_discovery.discover_hot_set(BundleConfig(
         corpus_modules=('json.decoder',),
         corpus_max_functions=3,
         max_functions=1,
@@ -53,15 +66,15 @@ def test_vault_discovery_selects_loader_functions() -> None:
 
 
 def test_replay_reads_missing_local_and_staged_bundle_without_replacing_code(tmp_path: pathlib.Path) -> None:
-    bundle.warm_compiler(direct_entries=False)
-    bundle.warm_vault()
+    warm_compiler(direct_entries=False)
+    warm_vault()
     code = _sample.__code__
     dicts = (globals(), vars(builtins))
-    art = bundle.compile_relocatable(
+    art = compile_relocatable(
         code,
-        bundle.Inputs(
-            tier=bundle._DEFAULT_OPT_TIER,
-            profile=bundle.RecordedProfile(bundle.ProfileStore()),
+        Inputs(
+            tier=_DEFAULT_OPT_TIER,
+            profile=RecordedProfile(ProfileStore()),
             dicts=dicts,
         ),
         direct_entries=False,
@@ -76,7 +89,7 @@ def test_replay_reads_missing_local_and_staged_bundle_without_replacing_code(tmp
         return refresh(store, force=force)
 
     before = _rt.get_code_state(code)['state']
-    with contextlib.closing(bundle.CachingHirEngine(bundle.VaultConfig(cache_dir=str(tmp_path)))) as writer:
+    with contextlib.closing(CachingHirEngine(VaultConfig(cache_dir=str(tmp_path)))) as writer:
         store = writer.router.fixed_store
         assert store is not None
         store.save_artifact(art)
@@ -84,11 +97,11 @@ def test_replay_reads_missing_local_and_staged_bundle_without_replacing_code(tmp
                 unittest.mock.patch.object(PackStore, 'refresh', record),
                 unittest.mock.patch.object(_rt, 'attach_code', wraps=_rt.attach_code) as attach,
         ):
-            bundle._replay_vault_loads(
+            bundle_training._replay_vault_loads(
                 writer,
                 [(code, dicts)],
-                target=bundle.get_native_target(),
-                config=bundle.BundleConfig(direct_entries=False),
+                target=get_native_target(),
+                config=BundleConfig(direct_entries=False),
             )
     assert seen == {(DiskCacheStore, False), (PackStore, True)}
     # A successful hit should attach to a disposable code object and leave the training profile alone.
@@ -98,26 +111,26 @@ def test_replay_reads_missing_local_and_staged_bundle_without_replacing_code(tmp
 
 
 def test_nonrelocatable_corpus_does_not_profile_misses() -> None:
-    with unittest.mock.patch.object(bundle, 'compile_relocatable', side_effect=ValueError):
-        prof = bundle._profile_vault_loads(
+    with unittest.mock.patch.object(bundle_discovery, 'compile_relocatable', side_effect=ValueError):
+        prof = bundle_discovery._profile_vault_loads(
             [(_sample.__code__, (globals(), vars(builtins)))],
-            bundle.BundleConfig(),
+            BundleConfig(),
         )
     assert not prof.getstats()
-    assert bundle._rank_profile_stats(prof, {}, max_bytecode=12288, role='vault') == ([], 0.0)
+    assert bundle_discovery._rank_profile_stats(prof, {}, max_bytecode=12288, role='vault') == ([], 0.0)
 
 
 def test_warm_vault_resolves_inlined_relocation_dependency() -> None:
     from ....utils import dataclasses as dc  # noqa: PLC0415
 
-    bundle.warm_vault()
+    warm_vault()
     # Reading the attribute would resolve the lazy import and hide a miss during preload.
     assert type(vars(dc)['replace_']) is types.FunctionType
 
 
 def test_call_coverage_preserves_primary_order_and_limits() -> None:
-    def entry(name: str, seconds: float, calls: int) -> bundle.HotFuncEntry:
-        return bundle.HotFuncEntry('compiler', name, name, seconds, seconds, calls, 40)
+    def entry(name: str, seconds: float, calls: int) -> HotFuncEntry:
+        return HotFuncEntry('compiler', name, name, seconds, seconds, calls, 40)
 
     heavy = entry('pass', 8., 2)
     other = entry('other', 1., 3)
@@ -125,9 +138,9 @@ def test_call_coverage_preserves_primary_order_and_limits() -> None:
     second = entry('second', .4, 10)
     ranked = [heavy, other, first, second]
 
-    def select(share: float, limit: int = 4) -> list[bundle.HotFuncEntry]:
-        cfg = bundle.BundleConfig(target_share=.8, target_call_share=share, max_functions=limit)
-        return bundle._select_compiler_entries(ranked, 10., cfg)
+    def select(share: float, limit: int = 4) -> list[HotFuncEntry]:
+        cfg = BundleConfig(target_share=.8, target_call_share=share, max_functions=limit)
+        return bundle_discovery._select_compiler_entries(ranked, 10., cfg)
 
     assert select(0.) == [heavy]
     assert select(.08) == [heavy]
@@ -136,4 +149,4 @@ def test_call_coverage_preserves_primary_order_and_limits() -> None:
     assert select(1.) == [heavy, first, second, other]
     assert select(1., 2) == [heavy, first]
     assert select(1., 0) == []
-    assert bundle._select_compiler_entries([], 0., bundle.BundleConfig()) == []
+    assert bundle_discovery._select_compiler_entries([], 0., BundleConfig()) == []

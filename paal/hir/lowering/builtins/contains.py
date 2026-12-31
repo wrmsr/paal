@@ -1,10 +1,10 @@
 """Membership (`in` / `not in`) lowering across `str`, `set`/`frozenset`, `dict`/`frozendict`, and `list`."""
 import typing as ta
 
-from ....llpy.lib.mappings import dict_probe0_i64_contains_inline as _ll_dict_probe0_i64_contains_inline
-from ....llpy.lib.mappings import set_probe0_i64_inline as _ll_set_probe0_i64_inline
-from ....llpy.lib.mappings import set_probe0_int_inline as _ll_set_probe0_int_inline
-from ....llpy.lib.mappings import set_probe0_str_inline as _ll_set_probe0_str_inline
+from ....llpy.lib.dicts import dict_probe0_i64_contains_inline as _ll_dict_probe0_i64_contains_inline
+from ....llpy.lib.sets import set_probe0_i64_inline as _ll_set_probe0_i64_inline
+from ....llpy.lib.sets import set_probe0_int_inline as _ll_set_probe0_int_inline
+from ....llpy.lib.sets import set_probe0_str_inline as _ll_set_probe0_str_inline
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import Ty
@@ -36,7 +36,7 @@ from .common import is_compact_ascii
 
 
 if ta.TYPE_CHECKING:
-    from ..mirlowering import Lowerer
+    from ..context import LowerRuleCtx
 
 
 ##
@@ -559,20 +559,20 @@ class ContainsLowering:
 
 
 @lowers(Contains)
-def _contains(lo: Lowerer, op: Contains) -> MirValue | None:
+def _contains(lo: LowerRuleCtx, op: Contains) -> MirValue | None:
     return lo.builtins.contains.contains(op)
 
 
 @lowers(ContainsListInt)
-def _contains_list_int(lo: Lowerer, op: ContainsListInt) -> MirValue | None:
+def _contains_list_int(lo: LowerRuleCtx, op: ContainsListInt) -> MirValue | None:
     return lo.builtins.contains.contains_list_int(op)
 
 
 @lowers(ContainsSetInt)
-def _contains_set_int(lo: Lowerer, op: ContainsSetInt) -> MirValue | None:
+def _contains_set_int(lo: LowerRuleCtx, op: ContainsSetInt) -> MirValue | None:
     return lo.builtins.contains.contains_set_int(op)
 
 
 @lowers(ContainsDictInt)
-def _contains_dict_int(lo: Lowerer, op: ContainsDictInt) -> MirValue | None:
+def _contains_dict_int(lo: LowerRuleCtx, op: ContainsDictInt) -> MirValue | None:
     return lo.builtins.contains.contains_dict_int(op)

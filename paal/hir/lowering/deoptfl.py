@@ -45,7 +45,7 @@ from .deoptvm import vref_temp
 
 
 if ta.TYPE_CHECKING:
-    from .deoptemit import DeoptEmitter
+    from .deoptvirtuals import DeoptVirtualEmitter
     from .lowerrecords import MissTarget
 
 
@@ -61,7 +61,7 @@ _PUSH_NULL: int = 1 << 30
 
 
 def _emit_fl_pack_virtual_iter(
-        emit: DeoptEmitter,
+        emit: DeoptVirtualEmitter,
         prog: SiteProgram,
         v: Value,
         viter_loads: ta.Mapping[tuple[str, Value], MirValue],
@@ -180,7 +180,7 @@ def _emit_fl_pack_virtual_iter(
 
 
 def _emit_fl_pack_value(
-        emit: DeoptEmitter,
+        emit: DeoptVirtualEmitter,
         prog: SiteProgram,
         v: Value,
         virt_cache: dict[Value, int] | None,
@@ -239,7 +239,7 @@ def _emit_fl_pack_value(
 
 
 def _emit_fl_pack_and_push_callee(
-        emit: DeoptEmitter,
+        emit: DeoptVirtualEmitter,
         prog: SiteProgram,
         cf: CalleeFrame,
         offset: int,
@@ -275,7 +275,7 @@ def _emit_fl_pack_and_push_callee(
 
 
 def _emit_fl_pack_local(
-        emit: DeoptEmitter,
+        emit: DeoptVirtualEmitter,
         prog: SiteProgram,
         idx: int,
         pending_map: ta.Mapping[int, Value],
@@ -354,7 +354,7 @@ def _emit_fl_pack_local(
 
 
 def _emit_fl_pack_and_push_self(
-        emit: DeoptEmitter,
+        emit: DeoptVirtualEmitter,
         prog: SiteProgram,
         state: FrameState,
         offset: int,
@@ -402,7 +402,7 @@ def _emit_fl_pack_and_push_self(
 
 
 def _emit_fl_coro_sync_deopt(
-        emit: DeoptEmitter,
+        emit: DeoptVirtualEmitter,
         prog: SiteProgram,
         state: FrameState,
         written_vals: ta.Mapping[int, MirValue],
@@ -472,7 +472,7 @@ def _emit_fl_coro_sync_deopt(
 
 
 def _emit_fl_push_frames(
-        emit: DeoptEmitter,
+        emit: DeoptVirtualEmitter,
         prog: SiteProgram,
         state: FrameState,
         *,
@@ -586,7 +586,7 @@ def _emit_fl_push_frames(
 
 
 def _collect_fl_deopt_closes(
-        emit: DeoptEmitter,
+        emit: DeoptVirtualEmitter,
         prog: SiteProgram,
         state: FrameState,
         *,
@@ -674,7 +674,7 @@ def _collect_fl_deopt_closes(
 
 
 def emit_frameless_resume_exit(
-        emit: DeoptEmitter,
+        emit: DeoptVirtualEmitter,
         state: FrameState,
         *,
         offset: int | None = None,

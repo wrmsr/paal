@@ -33,7 +33,7 @@ from .common import exact
 
 
 if ta.TYPE_CHECKING:
-    from ..mirlowering import Lowerer
+    from ..context import LowerRuleCtx
 
 
 ##
@@ -582,25 +582,25 @@ class StructLowering:
 
 
 @lowers(StructPack)
-def _struct_pack(lo: Lowerer, op: StructPack) -> MirValue | None:
+def _struct_pack(lo: LowerRuleCtx, op: StructPack) -> MirValue | None:
     return lo.builtins.structs.struct_pack(op)
 
 
 @lowers(StructPackInto)
-def _struct_pack_into(lo: Lowerer, op: StructPackInto) -> MirValue | None:
+def _struct_pack_into(lo: LowerRuleCtx, op: StructPackInto) -> MirValue | None:
     return lo.builtins.structs.struct_pack_into(op)
 
 
 @lowers(StructCheckOffset)
-def _struct_check_offset(lo: Lowerer, op: StructCheckOffset) -> MirValue | None:
+def _struct_check_offset(lo: LowerRuleCtx, op: StructCheckOffset) -> MirValue | None:
     return lo.builtins.structs.struct_check_offset(op)
 
 
 @lowers(StructUnpackBytes)
-def _struct_unpack_bytes(lo: Lowerer, op: StructUnpackBytes) -> MirValue | None:
+def _struct_unpack_bytes(lo: LowerRuleCtx, op: StructUnpackBytes) -> MirValue | None:
     return lo.builtins.structs.struct_unpack_bytes(op)
 
 
 @lowers(StructUnpackByteArray)
-def _struct_unpack_bytearray(lo: Lowerer, op: StructUnpackByteArray) -> MirValue | None:
+def _struct_unpack_bytearray(lo: LowerRuleCtx, op: StructUnpackByteArray) -> MirValue | None:
     return lo.builtins.structs.struct_unpack_bytearray(op)

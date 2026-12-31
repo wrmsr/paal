@@ -14,7 +14,7 @@ import types
 import pytest
 
 from ..... import _rt
-from .....hir.runtime.compiling import CompileReport
+from .....hir.runtime.packaging import CompileReport
 from .....hir.testing import check
 from .....hir.testing import drive
 from .....hir.testing import hir_session

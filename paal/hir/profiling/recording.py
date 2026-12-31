@@ -28,7 +28,7 @@ if ta.TYPE_CHECKING:
     from ..lifting.capabilities.framemodel import FrameStateModel
     from ..lifting.capabilities.graphemit import GraphEmitter
     from ..lifting.capabilities.scopes import LiftScopeStack
-    from ..lowering.mirlowering import Lowerer
+    from ..lowering.context import LowerRuleCtx
 
 
 ##
@@ -50,7 +50,7 @@ class Record(Op):
 
 
 @lowers(Record)
-def _record(lo: Lowerer, op: Record) -> MirValue | None:
+def _record(lo: LowerRuleCtx, op: Record) -> MirValue | None:
     op.probe.record(lo.mir, lo.assets, op.args, op.words)
     return None
 

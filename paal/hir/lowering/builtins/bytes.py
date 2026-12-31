@@ -2,11 +2,11 @@
 import typing as ta
 
 from ....llpy.lib.bytes_ import BA_VALID as _BA_VALID
-from ....llpy.lib.seqs import bytearray_item_inline as _ll_bytearray_item_inline
-from ....llpy.lib.seqs import bytearray_store_inline as _ll_bytearray_store_inline
-from ....llpy.lib.seqs import bytes_item_inline as _ll_bytes_item_inline
-from ....llpy.lib.seqs import bytes_slice_to_int_inline as _ll_bytes_slice_to_int_inline
-from ....llpy.lib.seqs import bytes_to_int_inline as _ll_bytes_to_int_inline
+from ....llpy.lib.bytes_ import bytearray_item_inline as _ll_bytearray_item_inline
+from ....llpy.lib.bytes_ import bytearray_store_inline as _ll_bytearray_store_inline
+from ....llpy.lib.bytes_ import bytes_item_inline as _ll_bytes_item_inline
+from ....llpy.lib.bytes_ import bytes_slice_to_int_inline as _ll_bytes_slice_to_int_inline
+from ....llpy.lib.bytes_ import bytes_to_int_inline as _ll_bytes_to_int_inline
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import Ty
@@ -34,7 +34,7 @@ from .common import LL_MTYPES
 
 
 if ta.TYPE_CHECKING:
-    from ..mirlowering import Lowerer
+    from ..context import LowerRuleCtx
 
 
 ##
@@ -318,65 +318,65 @@ class BytesLowering:
 
 
 @lowers(BytesConcat)
-def _bytes_concat(lo: Lowerer, op: BytesConcat) -> MirValue | None:
+def _bytes_concat(lo: LowerRuleCtx, op: BytesConcat) -> MirValue | None:
     return lo.builtins.bytes.bytes_concat(op)
 
 
 @lowers(BytesSlice)
-def _bytes_slice(lo: Lowerer, op: BytesSlice) -> MirValue | None:
+def _bytes_slice(lo: LowerRuleCtx, op: BytesSlice) -> MirValue | None:
     return lo.builtins.bytes.bytes_slice(op)
 
 
 @lowers(ByteArrayExtend)
-def _bytearray_extend(lo: Lowerer, op: ByteArrayExtend) -> MirValue | None:
+def _bytearray_extend(lo: LowerRuleCtx, op: ByteArrayExtend) -> MirValue | None:
     return lo.builtins.bytes.bytearray_extend(op)
 
 
 @lowers(ByteArrayNew)
-def _bytearray_new(lo: Lowerer, op: ByteArrayNew) -> MirValue | None:
+def _bytearray_new(lo: LowerRuleCtx, op: ByteArrayNew) -> MirValue | None:
     return lo.builtins.bytes.bytearray_new(op)
 
 
 @lowers(BytesNew)
-def _bytes_new(lo: Lowerer, op: BytesNew) -> MirValue | None:
+def _bytes_new(lo: LowerRuleCtx, op: BytesNew) -> MirValue | None:
     return lo.builtins.bytes.bytes_new(op)
 
 
 @lowers(ByteArrayExtendZero)
-def _bytearray_extend_zero(lo: Lowerer, op: ByteArrayExtendZero) -> MirValue | None:
+def _bytearray_extend_zero(lo: LowerRuleCtx, op: ByteArrayExtendZero) -> MirValue | None:
     return lo.builtins.bytes.bytearray_extend_zero(op)
 
 
 @lowers(BytesToInt)
-def _bytes_to_int(lo: Lowerer, op: BytesToInt) -> MirValue | None:
+def _bytes_to_int(lo: LowerRuleCtx, op: BytesToInt) -> MirValue | None:
     return lo.builtins.bytes.bytes_to_int(op)
 
 
 @lowers(BytesSliceToInt)
-def _bytes_slice_to_int(lo: Lowerer, op: BytesSliceToInt) -> MirValue | None:
+def _bytes_slice_to_int(lo: LowerRuleCtx, op: BytesSliceToInt) -> MirValue | None:
     return lo.builtins.bytes.bytes_slice_to_int(op)
 
 
 @lowers(BytesEqual)
-def _bytes_equal(lo: Lowerer, op: BytesEqual) -> MirValue | None:
+def _bytes_equal(lo: LowerRuleCtx, op: BytesEqual) -> MirValue | None:
     return lo.builtins.bytes.bytes_equal(op)
 
 
 @lowers(BytesItem)
-def _bytes_item(lo: Lowerer, op: BytesItem) -> MirValue | None:
+def _bytes_item(lo: LowerRuleCtx, op: BytesItem) -> MirValue | None:
     return lo.builtins.bytes.bytes_item(op)
 
 
 @lowers(ByteArrayItem)
-def _bytearray_item(lo: Lowerer, op: ByteArrayItem) -> MirValue | None:
+def _bytearray_item(lo: LowerRuleCtx, op: ByteArrayItem) -> MirValue | None:
     return lo.builtins.bytes.bytearray_item(op)
 
 
 @lowers(StoreByteArrayItem)
-def _store_bytearray_item(lo: Lowerer, op: StoreByteArrayItem) -> MirValue | None:
+def _store_bytearray_item(lo: LowerRuleCtx, op: StoreByteArrayItem) -> MirValue | None:
     return lo.builtins.bytes.store_bytearray_item(op)
 
 
 @lowers(ByteArraySlice)
-def _bytearray_slice(lo: Lowerer, op: ByteArraySlice) -> MirValue | None:
+def _bytearray_slice(lo: LowerRuleCtx, op: ByteArraySlice) -> MirValue | None:
     return lo.builtins.bytes.bytearray_slice(op)

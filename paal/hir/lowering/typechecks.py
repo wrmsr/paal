@@ -37,7 +37,7 @@ from .rules import lowers
 
 
 if ta.TYPE_CHECKING:
-    from .mirlowering import Lowerer
+    from .context import LowerRuleCtx
 
 
 ##
@@ -492,35 +492,35 @@ class TypecheckLowering:
 
 
 @lowers(TypeOf)
-def _type_of(lo: Lowerer, op: TypeOf) -> MirValue | None:
+def _type_of(lo: LowerRuleCtx, op: TypeOf) -> MirValue | None:
     return lo.typechecks.type_of(op)
 
 
 @lowers(IsInstance)
-def _is_instance(lo: Lowerer, op: IsInstance) -> MirValue | None:
+def _is_instance(lo: LowerRuleCtx, op: IsInstance) -> MirValue | None:
     return lo.typechecks.is_instance(op)
 
 
 @lowers(IsInstanceKnown)
-def _is_instance_known(lo: Lowerer, op: IsInstanceKnown) -> MirValue | None:
+def _is_instance_known(lo: LowerRuleCtx, op: IsInstanceKnown) -> MirValue | None:
     return lo.typechecks.is_instance_known(op)
 
 
 @lowers(IsSubclass)
-def _is_subclass(lo: Lowerer, op: IsSubclass) -> MirValue | None:
+def _is_subclass(lo: LowerRuleCtx, op: IsSubclass) -> MirValue | None:
     return lo.typechecks.is_subclass(op)
 
 
 @lowers(IsSubclassKnown)
-def _is_subclass_known(lo: Lowerer, op: IsSubclassKnown) -> MirValue | None:
+def _is_subclass_known(lo: LowerRuleCtx, op: IsSubclassKnown) -> MirValue | None:
     return lo.typechecks.is_subclass_known(op)
 
 
 @lowers(WeakrefGet)
-def _weakref_get(lo: Lowerer, op: WeakrefGet) -> MirValue | None:
+def _weakref_get(lo: LowerRuleCtx, op: WeakrefGet) -> MirValue | None:
     return lo.typechecks.weakref_get(op)
 
 
 @lowers(WeakrefNew)
-def _weakref_new(lo: Lowerer, op: WeakrefNew) -> MirValue | None:
+def _weakref_new(lo: LowerRuleCtx, op: WeakrefNew) -> MirValue | None:
     return lo.typechecks.weakref_new(op)

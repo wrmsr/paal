@@ -416,7 +416,8 @@ def test_asan_recursive_stack_unpoisoning() -> None:
 _VAULT_ROUNDTRIP_SRC = """
 import sys, time
 import paal
-from paal.hir.vault.engine import CacheConfig, register_engine
+from paal.hir.vault.config import CacheConfig
+from paal.hir.vault.engine import register_engine
 from paal.testing import wait_jit_idle
 
 cache_dir, phase = sys.argv[1], sys.argv[2]

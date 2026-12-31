@@ -23,6 +23,7 @@ from .astcache import AstCache
 from .astcache import _parse_fn
 from .intrinsics import _ty
 from .lowering import _Compiler
+from .stubmem import StubMemoryStore
 from .types import MType
 
 
@@ -258,17 +259,24 @@ def compile_stub(
 class StubRegistry:
     """Thread-safe registry & immortal cache of pure-Python MIR-compiled native stubs."""
 
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
+    def __init__(self, *, mems: StubMemoryStore | None = None) -> None:
+        super().__init__()
+
+        self._mems = mems if mems is not None else StubMemoryStore()
+        self._lock = self._mems.lock
         # Separate dicts so registering a plain sub-stub (`spec is None`) allocates zero GC-tracked tuples.
         self._def_fns: dict[str, types.FunctionType] = {}
         self._def_specs: dict[str, dict[str, int | bool | float]] = {}
         self._fast: set[str] = set()
         self._fn_names: dict[types.FunctionType, str] = {}
-        # Keyed by non-GC `str` (`f'{name}:{arch}'`) -> non-GC `_rt.CodeMemory` so lazy stub compilation on an
-        # ephemeral scratch thread leaves zero surviving GC-tracked objects!
-        self._compiled_mems: dict[str, _rt.CodeMemory] = {}
-        self._in_flight: dict[str, tuple[int, threading.Event]] = {}
+        # Share the underlying `StubMemoryStore` maps directly so thin Vault stub loads and full `StubRegistry`
+        # compiles coordinate on the exact same lock, compiled memory map, and single-flight claim map.
+        self._compiled_mems = self._mems._mems  # noqa: SLF001
+        self._in_flight = self._mems._in_flight  # noqa: SLF001
+
+    @property
+    def mems(self) -> StubMemoryStore:
+        return self._mems
 
     def register(
             self,
@@ -306,13 +314,10 @@ class StubRegistry:
         return {k: (fn, self._def_specs.get(k)) for k, fn in self._def_fns.items()}
 
     def get_compiled_addr(self, key: str) -> int | None:
-        mem = self._compiled_mems.get(key)
-        return mem.addr if mem is not None else None
+        return self._mems.get_addr(key)
 
     def store_compiled_mem(self, key: str, mem: _rt.CodeMemory) -> int:
-        with self._lock:
-            existing = self._compiled_mems.setdefault(key, mem)
-        return existing.addr
+        return self._mems.store(key, mem).addr
 
     def resolve_addr(self, name: str, syms: ta.Mapping[str, int], *, arch: str | None = None) -> int | None:
         fn = self._def_fns.get(name)

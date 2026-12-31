@@ -9,6 +9,7 @@ import types
 import typing as ta
 
 from .. import _rt
+from .. import diag
 from ..bytecode.decoding import DecodedInstr
 from ..bytecode.decoding import UnsupportedError
 from ..bytecode.decoding import decode
@@ -22,7 +23,6 @@ from ..compiler import format_instructions
 from ..cpy.pipeline import legalize
 from ..mir.backend import InsMemos
 from ..mir.backend import assemble
-from ..mir.backend import comments_enabled
 from ..mir.stage import Stage
 from ..symbols import SymbolTable
 from ..targets import Target
@@ -91,6 +91,7 @@ def generate(
         allow_instrumented: bool = False,
         stage: Stage | None = None,
         ins_memos: InsMemos | None = None,
+        diagnostics: diag.Diagnostics | None = None,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). `snapshot`: the
@@ -99,7 +100,8 @@ def generate(
     """
 
     tgt = target if target is not None else get_native_target()
-    comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
+    eff_diag = diagnostics if diagnostics is not None else diag.get()
+    comments = eff_diag.comments  # (diagnostics only: annotations, never different code - docs/47)
     ci = CodeInfo.from_raw(_rt.get_code_info(code))
     decoded = decode(code, refuse_instrumented=not allow_instrumented)
     helpers = SymbolTable(_rt.get_helper_addrs())
@@ -127,7 +129,7 @@ def generate(
     if comments:
         mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
     return Generated(
-        assemble(mir, tgt.arch, stage=stage, ins_memos=ins_memos),
+        assemble(mir, tgt.arch, stage=stage, ins_memos=ins_memos, diagnostics=eff_diag),
         tuple(instr.opinfo.name for instr in decoded.instrs),
         {st.offset: st for st in hook.sites},
         cells,
@@ -143,6 +145,7 @@ def compile_code(
         allow_instrumented: bool = False,
         stage: Stage | None = None,
         ins_memos: InsMemos | None = None,
+        diagnostics: diag.Diagnostics | None = None,
 ) -> CompileResult:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
@@ -154,6 +157,7 @@ def compile_code(
             allow_instrumented=allow_instrumented,
             stage=stage,
             ins_memos=ins_memos,
+            diagnostics=diagnostics,
         )
     except UnsupportedError as e:
         return CompileFailure(reason=e.reason, detail=e.detail, instructions=format_instructions(code))

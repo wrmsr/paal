@@ -28,6 +28,10 @@ lazy from .config import normalize_self_accel
 lazy from .utils import dataclasses as dc
 
 
+if ta.TYPE_CHECKING:
+    from .diag import Diagnostics
+
+
 ##
 
 
@@ -202,6 +206,7 @@ def install(
         reclaim: CodeReclaimConfig | None = None,
         debug: DebugConfig | None = None,
         vault: VaultConfig | bool | None = None,
+        diagnostics: Diagnostics | None = None,
 ) -> None:
     # call_stats=True counts every native call in get_code_state()['native_calls'] (tests use it to prove code ran
     # native). Off by default: a per-call store to shared state costs scaling under free threading.
@@ -376,7 +381,7 @@ def install(
     # Reject toggling memory_model, sync, or self_accel while an active session is installed BEFORE mutating
     # engine or runtime configuration so a rejected call leaves the live session untouched.
     already_installed = _rt.is_installed()
-    workers_alive = _RUNTIME._thread is not None and _RUNTIME._thread.is_alive()  # noqa: SLF001
+    workers_alive = _RUNTIME.is_running
     if already_installed:
         if (
                 _RUNTIME.last_session_memory_model is not None and
@@ -414,7 +419,12 @@ def install(
     configure_runtime(engine=eng, engine_name=session_engine_name)
     configure_runtime_reclaim(effective_reclaim_code)
     _RUNTIME.configure_max_bytecode(max_bytecode)
-    attr_misses = diag.get().attr_misses if os.environ.get('PAAL_DIAG') else False
+    _RUNTIME.configure_diagnostics(diagnostics)
+    attr_misses = (
+        diagnostics.attr_misses
+        if diagnostics is not None else
+        (diag.get().attr_misses if os.environ.get('PAAL_DIAG') else False)
+    )
     _rt.set_diagnostics(attr_misses=attr_misses)  # (counting in a C fallback: no effect on the code)
 
     # compile_workers=N runs N compile threads, each with a backend worker subprocess (docs/54): N compiles at

@@ -3963,7 +3963,7 @@ def _process_dataclass__88bfadcc06c02e8aa302812124ad124a57f8b674():
         ),
     ),
     cls_names=(
-        ('paal.hir.vault.bundle', 'BundleConfig'),
+        ('paal.hir.vault.bundle.config', 'BundleConfig'),
     ),
 )
 def _process_dataclass__dc7f434b31d73b0d82136f5dc146a5af917fd9df():
@@ -4230,7 +4230,7 @@ def _process_dataclass__dc7f434b31d73b0d82136f5dc146a5af917fd9df():
         ),
     ),
     cls_names=(
-        ('paal.hir.vault.bundle', 'BundleResult'),
+        ('paal.hir.vault.bundle.config', 'BundleResult'),
     ),
 )
 def _process_dataclass__73e4bbb86b6b5fc7b05070cb0ea30e424e8e6422():
@@ -4446,7 +4446,7 @@ def _process_dataclass__73e4bbb86b6b5fc7b05070cb0ea30e424e8e6422():
         ),
     ),
     cls_names=(
-        ('paal.hir.vault.bundle', 'DiscoveryResult'),
+        ('paal.hir.vault.bundle.config', 'DiscoveryResult'),
     ),
 )
 def _process_dataclass__dde9e1c1d4e1cbafab720ad25fe98d0c24db689b():
@@ -4589,7 +4589,7 @@ def _process_dataclass__dde9e1c1d4e1cbafab720ad25fe98d0c24db689b():
         ),
     ),
     cls_names=(
-        ('paal.hir.vault.bundle', 'HotFuncEntry'),
+        ('paal.hir.vault.bundle.config', 'HotFuncEntry'),
     ),
 )
 def _process_dataclass__63662fafd81f1d9d16ced4c15be4d6aee4ac87ce():
@@ -5075,7 +5075,7 @@ def _process_dataclass__a6420c4b99efcf0110684bcfd8e907a15fbed708():
         ),
     ),
     cls_names=(
-        ('paal.hir.vault.engine', 'CacheConfig'),
+        ('paal.hir.vault.config', 'CacheConfig'),
     ),
 )
 def _process_dataclass__6646a7245f507a17331db75e0f5b3fe96687de2e():
@@ -5384,7 +5384,7 @@ def _process_dataclass__6646a7245f507a17331db75e0f5b3fe96687de2e():
         ),
     ),
     cls_names=(
-        ('paal.hir.vault.engine', 'CacheStats'),
+        ('paal.hir.vault.config', 'CacheStats'),
     ),
 )
 def _process_dataclass__311f20d7395d6de0c8e723d92e38c75a9f47e696():
@@ -5510,355 +5510,6 @@ def _process_dataclass__311f20d7395d6de0c8e723d92e38c75a9f47e696():
                 f"save_seconds={self.save_seconds!r}, "
                 f"uncacheable_reasons={self.uncacheable_reasons!r}, "
                 f"load_failure_reasons={self.load_failure_reasons!r}"
-                ")"
-            )
-
-        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
-    installer_sha1='128f45ea7458d39b631d608c27ac74776e7e07dd',
-    spec_keys=(
-        (
-            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False, False), ((('mem', True, True, None, True, False, None, False, None), 'instance', 'missing', 'shor"
-            "t'), (('md', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('site_p"
-            "lans', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callees', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_big_ints', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_despecialized',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_managed_dic"
-            "t', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_splice_r"
-            "ev', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('waited_for', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('elapsed', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', False), (('saved_ok', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', False), (('save_dt', True, True, None, True, False, "
-            "None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), "
-            "(), False, False), (), (False,), (False,), (None,), (None,)))"
-        ),
-    ),
-    cls_names=(
-        ('paal.hir.vault.engine', '_CleanRelocData'),
-    ),
-)
-def _process_dataclass__128f45ea7458d39b631d608c27ac74776e7e07dd():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
-        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
-        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
-
-        def __eq__(
-            self,
-            other,
-        ):
-            if self is other:
-                return True
-            if other.__class__ is self.__class__:
-                return (
-                    self.mem == other.mem and
-                    self.md == other.md and
-                    self.site_plans == other.site_plans and
-                    self.callees == other.callees and
-                    self.callee_big_ints == other.callee_big_ints and
-                    self.callee_despecialized == other.callee_despecialized and
-                    self.callee_managed_dict == other.callee_managed_dict and
-                    self.callee_splice_rev == other.callee_splice_rev and
-                    self.waited_for == other.waited_for and
-                    self.elapsed == other.elapsed and
-                    self.saved_ok == other.saved_ok and
-                    self.save_dt == other.save_dt
-                )
-            return NotImplemented
-
-        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
-
-        __dc_gen__frozen_field_names__ = frozenset(('mem', 'md', 'site_plans', 'callees', 'callee_big_ints', 'callee_despecialized', 'callee_managed_dict', 'callee_splice_rev', 'waited_for', 'elapsed', 'saved_ok', 'save_dt'))
-
-        def __setattr__(
-            self,
-            name,
-            value,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
-            super(__class__, self).__setattr__(name, value)
-
-        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
-
-        def __delattr__(
-            self,
-            name,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
-            super(__class__, self).__delattr__(name)
-
-        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-        def __hash__(self):
-            return hash((
-                self.mem,
-                self.md,
-                self.site_plans,
-                self.callees,
-                self.callee_big_ints,
-                self.callee_despecialized,
-                self.callee_managed_dict,
-                self.callee_splice_rev,
-                self.waited_for,
-                self.elapsed,
-                self.saved_ok,
-                self.save_dt,
-            ))
-
-        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
-
-        def __init__(
-            self,
-            mem,
-            md,
-            site_plans,
-            callees,
-            callee_big_ints,
-            callee_despecialized,
-            callee_managed_dict,
-            callee_splice_rev,
-            waited_for,
-            elapsed,
-            saved_ok,
-            save_dt,
-        ):
-            __dc_gen__object_setattr__(self, 'mem', mem)
-            __dc_gen__object_setattr__(self, 'md', md)
-            __dc_gen__object_setattr__(self, 'site_plans', site_plans)
-            __dc_gen__object_setattr__(self, 'callees', callees)
-            __dc_gen__object_setattr__(self, 'callee_big_ints', callee_big_ints)
-            __dc_gen__object_setattr__(self, 'callee_despecialized', callee_despecialized)
-            __dc_gen__object_setattr__(self, 'callee_managed_dict', callee_managed_dict)
-            __dc_gen__object_setattr__(self, 'callee_splice_rev', callee_splice_rev)
-            __dc_gen__object_setattr__(self, 'waited_for', waited_for)
-            __dc_gen__object_setattr__(self, 'elapsed', elapsed)
-            __dc_gen__object_setattr__(self, 'saved_ok', saved_ok)
-            __dc_gen__object_setattr__(self, 'save_dt', save_dt)
-
-        __dc_gen__set_cls_attr__(
-            __class__,
-            '__init__',
-            __init__,
-            'skip',
-            set_qualname=True,
-            annotation_fields=(
-                'mem',
-                'md',
-                'site_plans',
-                'callees',
-                'callee_big_ints',
-                'callee_despecialized',
-                'callee_managed_dict',
-                'callee_splice_rev',
-                'waited_for',
-                'elapsed',
-                'saved_ok',
-                'save_dt',
-            ),
-            return_type=None,
-        )
-
-        @__dc_gen__recursive_repr__()
-        def __repr__(self):
-            parts = []
-            if (s := __dc_gen__short_repr__(self.mem)) is not None:
-                parts.append(f"mem={s}")
-            if (s := __dc_gen__short_repr__(self.md)) is not None:
-                parts.append(f"md={s}")
-            if (s := __dc_gen__short_repr__(self.site_plans)) is not None:
-                parts.append(f"site_plans={s}")
-            if (s := __dc_gen__short_repr__(self.callees)) is not None:
-                parts.append(f"callees={s}")
-            if (s := __dc_gen__short_repr__(self.callee_big_ints)) is not None:
-                parts.append(f"callee_big_ints={s}")
-            if (s := __dc_gen__short_repr__(self.callee_despecialized)) is not None:
-                parts.append(f"callee_despecialized={s}")
-            if (s := __dc_gen__short_repr__(self.callee_managed_dict)) is not None:
-                parts.append(f"callee_managed_dict={s}")
-            if (s := __dc_gen__short_repr__(self.callee_splice_rev)) is not None:
-                parts.append(f"callee_splice_rev={s}")
-            if (s := __dc_gen__short_repr__(self.waited_for)) is not None:
-                parts.append(f"waited_for={s}")
-            parts.append(f"elapsed={self.elapsed!r}")
-            parts.append(f"saved_ok={self.saved_ok!r}")
-            parts.append(f"save_dt={self.save_dt!r}")
-            return (
-                f"{self.__class__.__qualname__}("
-                f"{', '.join(parts)}"
-                ")"
-            )
-
-        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
-    installer_sha1='44f298bfc744806d9e198050f1e187406a338e81',
-    spec_keys=(
-        (
-            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False, False), ((('artifact', True, True, None, True, False, None, False, None), 'instance', 'missing', "
-            "False), (('site_plans', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
-            "(('callees', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_b"
-            "ig_ints', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_desp"
-            "ecialized', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_ma"
-            "naged_dict', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_s"
-            "plice_rev', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('waited_fo"
-            "r', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,)"
-            ", (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
-        ),
-    ),
-    cls_names=(
-        ('paal.hir.vault.engine', '_ScratchRelocData'),
-    ),
-)
-def _process_dataclass__44f298bfc744806d9e198050f1e187406a338e81():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
-        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
-        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
-
-        def __eq__(
-            self,
-            other,
-        ):
-            if self is other:
-                return True
-            if other.__class__ is self.__class__:
-                return (
-                    self.artifact == other.artifact and
-                    self.site_plans == other.site_plans and
-                    self.callees == other.callees and
-                    self.callee_big_ints == other.callee_big_ints and
-                    self.callee_despecialized == other.callee_despecialized and
-                    self.callee_managed_dict == other.callee_managed_dict and
-                    self.callee_splice_rev == other.callee_splice_rev and
-                    self.waited_for == other.waited_for
-                )
-            return NotImplemented
-
-        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
-
-        __dc_gen__frozen_field_names__ = frozenset(('artifact', 'site_plans', 'callees', 'callee_big_ints', 'callee_despecialized', 'callee_managed_dict', 'callee_splice_rev', 'waited_for'))
-
-        def __setattr__(
-            self,
-            name,
-            value,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
-            super(__class__, self).__setattr__(name, value)
-
-        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
-
-        def __delattr__(
-            self,
-            name,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
-            super(__class__, self).__delattr__(name)
-
-        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-        def __hash__(self):
-            return hash((
-                self.artifact,
-                self.site_plans,
-                self.callees,
-                self.callee_big_ints,
-                self.callee_despecialized,
-                self.callee_managed_dict,
-                self.callee_splice_rev,
-                self.waited_for,
-            ))
-
-        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
-
-        def __init__(
-            self,
-            artifact,
-            site_plans,
-            callees,
-            callee_big_ints,
-            callee_despecialized,
-            callee_managed_dict,
-            callee_splice_rev,
-            waited_for,
-        ):
-            __dc_gen__object_setattr__(self, 'artifact', artifact)
-            __dc_gen__object_setattr__(self, 'site_plans', site_plans)
-            __dc_gen__object_setattr__(self, 'callees', callees)
-            __dc_gen__object_setattr__(self, 'callee_big_ints', callee_big_ints)
-            __dc_gen__object_setattr__(self, 'callee_despecialized', callee_despecialized)
-            __dc_gen__object_setattr__(self, 'callee_managed_dict', callee_managed_dict)
-            __dc_gen__object_setattr__(self, 'callee_splice_rev', callee_splice_rev)
-            __dc_gen__object_setattr__(self, 'waited_for', waited_for)
-
-        __dc_gen__set_cls_attr__(
-            __class__,
-            '__init__',
-            __init__,
-            'skip',
-            set_qualname=True,
-            annotation_fields=(
-                'artifact',
-                'site_plans',
-                'callees',
-                'callee_big_ints',
-                'callee_despecialized',
-                'callee_managed_dict',
-                'callee_splice_rev',
-                'waited_for',
-            ),
-            return_type=None,
-        )
-
-        @__dc_gen__recursive_repr__()
-        def __repr__(self):
-            parts = []
-            if (s := __dc_gen__short_repr__(self.artifact)) is not None:
-                parts.append(f"artifact={s}")
-            if (s := __dc_gen__short_repr__(self.site_plans)) is not None:
-                parts.append(f"site_plans={s}")
-            if (s := __dc_gen__short_repr__(self.callees)) is not None:
-                parts.append(f"callees={s}")
-            if (s := __dc_gen__short_repr__(self.callee_big_ints)) is not None:
-                parts.append(f"callee_big_ints={s}")
-            if (s := __dc_gen__short_repr__(self.callee_despecialized)) is not None:
-                parts.append(f"callee_despecialized={s}")
-            if (s := __dc_gen__short_repr__(self.callee_managed_dict)) is not None:
-                parts.append(f"callee_managed_dict={s}")
-            if (s := __dc_gen__short_repr__(self.callee_splice_rev)) is not None:
-                parts.append(f"callee_splice_rev={s}")
-            if (s := __dc_gen__short_repr__(self.waited_for)) is not None:
-                parts.append(f"waited_for={s}")
-            return (
-                f"{self.__class__.__qualname__}("
-                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7144,6 +6795,489 @@ def _process_dataclass__71d30905b029b5e3a62102d1ca626a0fe18d6237():
                 f"epoch={self.epoch!r}, "
                 f"level={self.level!r}, "
                 f"pack_id={self.pack_id!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='128f45ea7458d39b631d608c27ac74776e7e07dd',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('mem', True, True, None, True, False, None, False, None), 'instance', 'missing', 'shor"
+            "t'), (('md', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('site_p"
+            "lans', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callees', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_big_ints', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_despecialized',"
+            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_managed_dic"
+            "t', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_splice_r"
+            "ev', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('waited_for', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('elapsed', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('saved_ok', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', False), (('save_dt', True, True, None, True, False, "
+            "None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.persisting', 'CleanRelocData'),
+    ),
+)
+def _process_dataclass__128f45ea7458d39b631d608c27ac74776e7e07dd():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.mem == other.mem and
+                    self.md == other.md and
+                    self.site_plans == other.site_plans and
+                    self.callees == other.callees and
+                    self.callee_big_ints == other.callee_big_ints and
+                    self.callee_despecialized == other.callee_despecialized and
+                    self.callee_managed_dict == other.callee_managed_dict and
+                    self.callee_splice_rev == other.callee_splice_rev and
+                    self.waited_for == other.waited_for and
+                    self.elapsed == other.elapsed and
+                    self.saved_ok == other.saved_ok and
+                    self.save_dt == other.save_dt
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('mem', 'md', 'site_plans', 'callees', 'callee_big_ints', 'callee_despecialized', 'callee_managed_dict', 'callee_splice_rev', 'waited_for', 'elapsed', 'saved_ok', 'save_dt'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.mem,
+                self.md,
+                self.site_plans,
+                self.callees,
+                self.callee_big_ints,
+                self.callee_despecialized,
+                self.callee_managed_dict,
+                self.callee_splice_rev,
+                self.waited_for,
+                self.elapsed,
+                self.saved_ok,
+                self.save_dt,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            mem,
+            md,
+            site_plans,
+            callees,
+            callee_big_ints,
+            callee_despecialized,
+            callee_managed_dict,
+            callee_splice_rev,
+            waited_for,
+            elapsed,
+            saved_ok,
+            save_dt,
+        ):
+            __dc_gen__object_setattr__(self, 'mem', mem)
+            __dc_gen__object_setattr__(self, 'md', md)
+            __dc_gen__object_setattr__(self, 'site_plans', site_plans)
+            __dc_gen__object_setattr__(self, 'callees', callees)
+            __dc_gen__object_setattr__(self, 'callee_big_ints', callee_big_ints)
+            __dc_gen__object_setattr__(self, 'callee_despecialized', callee_despecialized)
+            __dc_gen__object_setattr__(self, 'callee_managed_dict', callee_managed_dict)
+            __dc_gen__object_setattr__(self, 'callee_splice_rev', callee_splice_rev)
+            __dc_gen__object_setattr__(self, 'waited_for', waited_for)
+            __dc_gen__object_setattr__(self, 'elapsed', elapsed)
+            __dc_gen__object_setattr__(self, 'saved_ok', saved_ok)
+            __dc_gen__object_setattr__(self, 'save_dt', save_dt)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'mem',
+                'md',
+                'site_plans',
+                'callees',
+                'callee_big_ints',
+                'callee_despecialized',
+                'callee_managed_dict',
+                'callee_splice_rev',
+                'waited_for',
+                'elapsed',
+                'saved_ok',
+                'save_dt',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.mem)) is not None:
+                parts.append(f"mem={s}")
+            if (s := __dc_gen__short_repr__(self.md)) is not None:
+                parts.append(f"md={s}")
+            if (s := __dc_gen__short_repr__(self.site_plans)) is not None:
+                parts.append(f"site_plans={s}")
+            if (s := __dc_gen__short_repr__(self.callees)) is not None:
+                parts.append(f"callees={s}")
+            if (s := __dc_gen__short_repr__(self.callee_big_ints)) is not None:
+                parts.append(f"callee_big_ints={s}")
+            if (s := __dc_gen__short_repr__(self.callee_despecialized)) is not None:
+                parts.append(f"callee_despecialized={s}")
+            if (s := __dc_gen__short_repr__(self.callee_managed_dict)) is not None:
+                parts.append(f"callee_managed_dict={s}")
+            if (s := __dc_gen__short_repr__(self.callee_splice_rev)) is not None:
+                parts.append(f"callee_splice_rev={s}")
+            if (s := __dc_gen__short_repr__(self.waited_for)) is not None:
+                parts.append(f"waited_for={s}")
+            parts.append(f"elapsed={self.elapsed!r}")
+            parts.append(f"saved_ok={self.saved_ok!r}")
+            parts.append(f"save_dt={self.save_dt!r}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='d80625529a42eee1ae30003695fdb45e242c8c68',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('target', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('direct_entries', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('memory_model', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'self_enqueue', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('inlin"
+            "ing_config', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')), False), (("
+            "False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.persisting', 'RelocCompileOptions'),
+    ),
+)
+def _process_dataclass__d80625529a42eee1ae30003695fdb45e242c8c68():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__inlining_config__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.target == other.target and
+                    self.direct_entries == other.direct_entries and
+                    self.memory_model == other.memory_model and
+                    self.self_enqueue == other.self_enqueue and
+                    self.inlining_config == other.inlining_config
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('target', 'direct_entries', 'memory_model', 'self_enqueue', 'inlining_config'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.target,
+                self.direct_entries,
+                self.memory_model,
+                self.self_enqueue,
+                self.inlining_config,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            target,
+            direct_entries,
+            memory_model,
+            self_enqueue,
+            inlining_config=__dc_gen__init__default__inlining_config__,
+        ):
+            __dc_gen__object_setattr__(self, 'target', target)
+            __dc_gen__object_setattr__(self, 'direct_entries', direct_entries)
+            __dc_gen__object_setattr__(self, 'memory_model', memory_model)
+            __dc_gen__object_setattr__(self, 'self_enqueue', self_enqueue)
+            __dc_gen__object_setattr__(self, 'inlining_config', inlining_config)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'target',
+                'direct_entries',
+                'memory_model',
+                'self_enqueue',
+                'inlining_config',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.target)) is not None:
+                parts.append(f"target={s}")
+            parts.append(f"direct_entries={self.direct_entries!r}")
+            parts.append(f"memory_model={self.memory_model!r}")
+            parts.append(f"self_enqueue={self.self_enqueue!r}")
+            if (s := __dc_gen__short_repr__(self.inlining_config)) is not None:
+                parts.append(f"inlining_config={s}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='44f298bfc744806d9e198050f1e187406a338e81',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('artifact', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "False), (('site_plans', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
+            "(('callees', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_b"
+            "ig_ints', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_desp"
+            "ecialized', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_ma"
+            "naged_dict', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_s"
+            "plice_rev', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('waited_fo"
+            "r', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,)"
+            ", (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.persisting', '_ScratchRelocData'),
+    ),
+)
+def _process_dataclass__44f298bfc744806d9e198050f1e187406a338e81():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.artifact == other.artifact and
+                    self.site_plans == other.site_plans and
+                    self.callees == other.callees and
+                    self.callee_big_ints == other.callee_big_ints and
+                    self.callee_despecialized == other.callee_despecialized and
+                    self.callee_managed_dict == other.callee_managed_dict and
+                    self.callee_splice_rev == other.callee_splice_rev and
+                    self.waited_for == other.waited_for
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('artifact', 'site_plans', 'callees', 'callee_big_ints', 'callee_despecialized', 'callee_managed_dict', 'callee_splice_rev', 'waited_for'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.artifact,
+                self.site_plans,
+                self.callees,
+                self.callee_big_ints,
+                self.callee_despecialized,
+                self.callee_managed_dict,
+                self.callee_splice_rev,
+                self.waited_for,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            artifact,
+            site_plans,
+            callees,
+            callee_big_ints,
+            callee_despecialized,
+            callee_managed_dict,
+            callee_splice_rev,
+            waited_for,
+        ):
+            __dc_gen__object_setattr__(self, 'artifact', artifact)
+            __dc_gen__object_setattr__(self, 'site_plans', site_plans)
+            __dc_gen__object_setattr__(self, 'callees', callees)
+            __dc_gen__object_setattr__(self, 'callee_big_ints', callee_big_ints)
+            __dc_gen__object_setattr__(self, 'callee_despecialized', callee_despecialized)
+            __dc_gen__object_setattr__(self, 'callee_managed_dict', callee_managed_dict)
+            __dc_gen__object_setattr__(self, 'callee_splice_rev', callee_splice_rev)
+            __dc_gen__object_setattr__(self, 'waited_for', waited_for)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'artifact',
+                'site_plans',
+                'callees',
+                'callee_big_ints',
+                'callee_despecialized',
+                'callee_managed_dict',
+                'callee_splice_rev',
+                'waited_for',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.artifact)) is not None:
+                parts.append(f"artifact={s}")
+            if (s := __dc_gen__short_repr__(self.site_plans)) is not None:
+                parts.append(f"site_plans={s}")
+            if (s := __dc_gen__short_repr__(self.callees)) is not None:
+                parts.append(f"callees={s}")
+            if (s := __dc_gen__short_repr__(self.callee_big_ints)) is not None:
+                parts.append(f"callee_big_ints={s}")
+            if (s := __dc_gen__short_repr__(self.callee_despecialized)) is not None:
+                parts.append(f"callee_despecialized={s}")
+            if (s := __dc_gen__short_repr__(self.callee_managed_dict)) is not None:
+                parts.append(f"callee_managed_dict={s}")
+            if (s := __dc_gen__short_repr__(self.callee_splice_rev)) is not None:
+                parts.append(f"callee_splice_rev={s}")
+            if (s := __dc_gen__short_repr__(self.waited_for)) is not None:
+                parts.append(f"waited_for={s}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
                 ")"
             )
 

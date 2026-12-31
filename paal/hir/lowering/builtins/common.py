@@ -6,11 +6,11 @@ from .... import _rt
 from ....cpy.layout import array_layout
 from ....cpy.layout import bytearray_layout
 from ....cpy.layout import object_layout
-from ....llpy.lib.mappings import dict_probe0_contains_gen_inline as _ll_dict_probe0_contains_gen_inline
-from ....llpy.lib.mappings import dict_probe0_contains_str_inline as _ll_dict_probe0_contains_str_inline
-from ....llpy.lib.mappings import int_hash_inline as _ll_int_hash_inline
-from ....llpy.lib.mappings import ptr_hash_inline as _ll_ptr_hash_inline
-from ....llpy.lib.mappings import str_hash_inline as _ll_str_hash_inline
+from ....llpy.lib.dicts import dict_probe0_contains_gen_inline as _ll_dict_probe0_contains_gen_inline
+from ....llpy.lib.dicts import dict_probe0_contains_str_inline as _ll_dict_probe0_contains_str_inline
+from ....llpy.lib.mappingcommon import int_hash_inline as _ll_int_hash_inline
+from ....llpy.lib.mappingcommon import ptr_hash_inline as _ll_ptr_hash_inline
+from ....llpy.lib.mappingcommon import str_hash_inline as _ll_str_hash_inline
 from ....llpy.types import MTYPES as LL_MTYPES
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Temp as MirTemp

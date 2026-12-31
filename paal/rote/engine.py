@@ -115,6 +115,7 @@ class RoteEngine:
             metadata={'recompiles': recompiles, 'looks': looks},
             allow_instrumented=runtime.compiles_under_monitoring(code),
             stage=worker.stage,
+            diagnostics=runtime.diagnostics,
         )
         if isinstance(compiled, CompileFailure):
             runtime.engine_failed(code, compiled, keep_code=prev is not None, is_self=job.is_self)

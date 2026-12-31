@@ -45,10 +45,11 @@ from ....targets import get_native_target
 from ....targets import parse_cpu_caps
 from ...profiling.reading import RecordedProfile
 from ...profiling.store import ProfileStore
-from ...runtime import compiling
+from ...runtime import warmup as hir_warmup
 from ...runtime.compiling import Inputs
 from ...runtime.tiers import TIERS
 from .. import engine as vault_engine
+from .. import preloading as vault_preloading
 from ..artifact import CachedArtifact
 from ..artifact import HirMetadataSpec
 from ..artifact import RuntimeAddrSlot
@@ -792,8 +793,8 @@ def test_self_preload_enqueue_policy(module: str, adaptive: bool, dynamic: bool,
     eng.try_load_code.return_value = True
     with (
         unittest.mock.patch.object(vault_engine, 'warm_vault'),
-        unittest.mock.patch.object(compiling, 'warm_compiler'),
-        unittest.mock.patch.object(vault_engine, 'collect_module_codes', return_value=pairs),
+        unittest.mock.patch.object(hir_warmup, 'warm_compiler'),
+        unittest.mock.patch.object(vault_preloading, 'collect_module_codes', return_value=pairs),
     ):
         res = vault_engine.CachingHirEngine.preload_on_install(
             eng,

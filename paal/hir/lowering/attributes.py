@@ -5,9 +5,9 @@ import typing as ta
 
 from ... import _rt
 from ...cpy.layout import object_layout
-from ...llpy.lib.mappings import store_attr_slot_keep_fast_inline as _ll_store_attr_slot_keep_fast_inline
-from ...llpy.lib.mappings import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
-from ...llpy.lib.mappings import store_attr_values_keep_fast_inline as _ll_store_attr_values_keep_fast_inline
+from ...llpy.lib.attrs import store_attr_slot_keep_fast_inline as _ll_store_attr_slot_keep_fast_inline
+from ...llpy.lib.attrs import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
+from ...llpy.lib.attrs import store_attr_values_keep_fast_inline as _ll_store_attr_values_keep_fast_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
@@ -45,7 +45,7 @@ from .rules import lowers
 
 
 if ta.TYPE_CHECKING:
-    from .mirlowering import Lowerer
+    from .context import LowerRuleCtx
 
 
 ##
@@ -456,65 +456,65 @@ class AttributeLowering:
 
 
 @lowers(IsTypeVersion)
-def _is_type_version(lo: Lowerer, op: IsTypeVersion) -> MirValue | None:
+def _is_type_version(lo: LowerRuleCtx, op: IsTypeVersion) -> MirValue | None:
     return lo.attributes.is_type_version(op)
 
 
 @lowers(GuardClassVersion)
-def _guard_class_version(lo: Lowerer, op: GuardClassVersion) -> MirValue | None:
+def _guard_class_version(lo: LowerRuleCtx, op: GuardClassVersion) -> MirValue | None:
     return lo.attributes.guard_class_version(op)
 
 
 @lowers(GuardVersionSet)
-def _guard_version_set(lo: Lowerer, op: GuardVersionSet) -> MirValue | None:
+def _guard_version_set(lo: LowerRuleCtx, op: GuardVersionSet) -> MirValue | None:
     return lo.attributes.guard_version_set(op)
 
 
 @lowers(GuardNoDict)
-def _guard_no_dict(lo: Lowerer, op: GuardNoDict) -> MirValue | None:
+def _guard_no_dict(lo: LowerRuleCtx, op: GuardNoDict) -> MirValue | None:
     return lo.attributes.guard_no_dict(op)
 
 
 @lowers(LoadTupleItem)
-def _load_tuple_item(lo: Lowerer, op: LoadTupleItem) -> MirValue | None:
+def _load_tuple_item(lo: LowerRuleCtx, op: LoadTupleItem) -> MirValue | None:
     return lo.attributes.load_tuple_item(op)
 
 
 @lowers(LoadGetSet)
-def _load_getset(lo: Lowerer, op: LoadGetSet) -> MirValue | None:
+def _load_getset(lo: LowerRuleCtx, op: LoadGetSet) -> MirValue | None:
     return lo.attributes.load_getset(op)
 
 
 @lowers(LoadMember)
-def _load_member(lo: Lowerer, op: LoadMember) -> MirValue | None:
+def _load_member(lo: LowerRuleCtx, op: LoadMember) -> MirValue | None:
     return lo.attributes.load_member(op)
 
 
 @lowers(StoreMember)
-def _store_member(lo: Lowerer, op: StoreMember) -> MirValue | None:
+def _store_member(lo: LowerRuleCtx, op: StoreMember) -> MirValue | None:
     return lo.attributes.store_member(op)
 
 
 @lowers(LoadClass)
-def _load_class(lo: Lowerer, op: LoadClass) -> MirValue | None:
+def _load_class(lo: LowerRuleCtx, op: LoadClass) -> MirValue | None:
     return lo.attributes.load_class(op)
 
 
 @lowers(LoadTypeName)
-def _load_type_name(lo: Lowerer, op: LoadTypeName) -> MirValue | None:
+def _load_type_name(lo: LowerRuleCtx, op: LoadTypeName) -> MirValue | None:
     return lo.attributes.load_type_name(op)
 
 
 @lowers(MakeBoundMethod)
-def _make_bound_method(lo: Lowerer, op: MakeBoundMethod) -> MirValue | None:
+def _make_bound_method(lo: LowerRuleCtx, op: MakeBoundMethod) -> MirValue | None:
     return lo.attributes.make_bound_method(op)
 
 
 @lowers(StoreField)
-def _store_field(lo: Lowerer, op: StoreField) -> MirValue | None:
+def _store_field(lo: LowerRuleCtx, op: StoreField) -> MirValue | None:
     return lo.attributes.store_field(op)
 
 
 @lowers(DeleteField)
-def _delete_field(lo: Lowerer, op: DeleteField) -> MirValue | None:
+def _delete_field(lo: LowerRuleCtx, op: DeleteField) -> MirValue | None:
     return lo.attributes.delete_field(op)

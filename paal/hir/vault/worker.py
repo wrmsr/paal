@@ -592,10 +592,10 @@ def _init_reloc_worker(
     if has_cache_dir or use_bundled:
         try:
             from ... import install  # noqa: PLC0415
-            from ..runtime.compiling import warm_compiler  # noqa: PLC0415
-            from .engine import CacheConfig  # noqa: PLC0415
-            from .engine import preload_modules  # noqa: PLC0415
+            from ..runtime.warmup import warm_compiler  # noqa: PLC0415
+            from .config import CacheConfig  # noqa: PLC0415
             from .engine import register_engine  # noqa: PLC0415
+            from .preloading import preload_modules  # noqa: PLC0415
 
             cfg = CacheConfig(
                 cache_dir=preload_cache_dir if has_cache_dir else None,

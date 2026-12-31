@@ -9,7 +9,7 @@ import typing as ta
 
 from ... import _rt
 from ...cpy.layout import object_layout
-from ...llpy.lib.mappings import lru_cache_hit_inline as _ll_lru_cache_hit_inline
+from ...llpy.lib.dicts import lru_cache_hit_inline as _ll_lru_cache_hit_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
@@ -41,7 +41,7 @@ from .rules import lowers
 
 
 if ta.TYPE_CHECKING:
-    from .mirlowering import Lowerer
+    from .context import LowerRuleCtx
 
 
 ##
@@ -654,25 +654,25 @@ class CallCLowering:
 
 
 @lowers(CallC)
-def _call_c(lo: Lowerer, op: CallC) -> MirValue | None:
+def _call_c(lo: LowerRuleCtx, op: CallC) -> MirValue | None:
     return lo.callc.call_c(op)
 
 
 @lowers(CallLruCache)
-def _call_lru_cache(lo: Lowerer, op: CallLruCache) -> MirValue | None:
+def _call_lru_cache(lo: LowerRuleCtx, op: CallLruCache) -> MirValue | None:
     return lo.callc.call_lru_cache(op)
 
 
 @lowers(CallMapCtor)
-def _call_map_ctor(lo: Lowerer, op: CallMapCtor) -> MirValue | None:
+def _call_map_ctor(lo: LowerRuleCtx, op: CallMapCtor) -> MirValue | None:
     return lo.callc.call_map_ctor(op)
 
 
 @lowers(CallBuiltin)
-def _call_builtin(lo: Lowerer, op: CallBuiltin) -> MirValue | None:
+def _call_builtin(lo: LowerRuleCtx, op: CallBuiltin) -> MirValue | None:
     return lo.callc.call_builtin(op)
 
 
 @lowers(CallRecord)
-def _call_record(lo: Lowerer, op: CallRecord) -> MirValue | None:
+def _call_record(lo: LowerRuleCtx, op: CallRecord) -> MirValue | None:
     return lo.callc.call_record(op)

@@ -129,9 +129,9 @@ def test_live_trace_capture_and_roundtrip(tmp_path: pathlib.Path) -> None:
     if not was_installed:
         api.install(threshold=2)
     try:
-        before_listeners = len(_RUNTIME._trace_listeners)  # noqa: SLF001
+        before_listeners = len(_RUNTIME._trace)  # noqa: SLF001
         with JitTrace() as trace:
-            assert len(_RUNTIME._trace_listeners) == before_listeners + 1  # noqa: SLF001
+            assert len(_RUNTIME._trace) == before_listeners + 1  # noqa: SLF001
             for _ in range(16):
                 assert _local_loop(60) == sum(i * 3 + 1 for i in range(60))
                 assert _sample_method_loop(40) == 40 * 25
@@ -139,7 +139,7 @@ def test_live_trace_capture_and_roundtrip(tmp_path: pathlib.Path) -> None:
             snaps = trace.snapshot_deopts(include_zero=True)
             assert snaps
         # Listener must be cleanly removed on context exit.
-        assert len(_RUNTIME._trace_listeners) == before_listeners  # noqa: SLF001
+        assert len(_RUNTIME._trace) == before_listeners  # noqa: SLF001
 
         compiled = [e for e in trace.events if e.kind == 'compiled']
         assert compiled

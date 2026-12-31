@@ -8,8 +8,9 @@ import traceback
 
 import pytest
 
+from ...utils import dataclasses as dc
 from .. import testing
-from ..lifting import lifter
+from ..lifting.capabilities.inliningstate import DEFAULT_INLINING_CONFIG
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
@@ -191,9 +192,11 @@ def _tb_entries(fn, *args) -> list[tuple[str, int | None]]:
     raise AssertionError('did not raise')
 
 
+_CALLOUTS_INLINING = dc.replace(DEFAULT_INLINING_CONFIG, max_unconditional_callouts=6)
+
+
 def test_in_body_callouts_match_interpreter_on_every_way_out(monkeypatch) -> None:
     monkeypatch.setattr(testing, 'REFS_CALLS', 8)
-    monkeypatch.setattr(lifter, 'MAX_UNCONDITIONAL_CALLOUTS', 6)
     ns = _ns()
     w, da, db, dca = ns['Wrapper'], ns['DeepA'], ns['DeepB'], ns['DeepCatchA']
     cases: list[tuple[str, list, list]] = [
@@ -206,14 +209,13 @@ def test_in_body_callouts_match_interpreter_on_every_way_out(monkeypatch) -> Non
         ('run_deep_catch', [(dca(db(1)), 3), (dca(db(1)), -5)], [(dca(db(-10)), 2)]),
     ]
     for name, typical, others in cases:
-        check(ns[name], typical, others)
+        check(ns[name], typical, others, inlining_config=_CALLOUTS_INLINING)
 
 
-def test_in_body_callouts_are_actually_spliced(monkeypatch) -> None:
-    monkeypatch.setattr(lifter, 'MAX_UNCONDITIONAL_CALLOUTS', 6)
+def test_in_body_callouts_are_actually_spliced() -> None:
     ns = _ns()
     w, da, db = ns['Wrapper'], ns['DeepA'], ns['DeepB']
-    with hir_session():
+    with hir_session(inlining_config=_CALLOUTS_INLINING):
         drive(ns['run_single'], [(w(2), 3)])
         g_single = graph_of(ns['run_single'])
         assert ' in call_single@' in g_single and 'CallKnown' in g_single, g_single
@@ -231,23 +233,21 @@ def test_in_body_callouts_are_actually_spliced(monkeypatch) -> None:
         assert ' in step@' in g_deep and g_deep.count('GuardFunction') >= 2, g_deep
 
 
-def test_tracebacks_through_spliced_callouts_match_cpython(monkeypatch) -> None:
-    monkeypatch.setattr(lifter, 'MAX_UNCONDITIONAL_CALLOUTS', 6)
+def test_tracebacks_through_spliced_callouts_match_cpython() -> None:
     ns = _ns()
     da, db = ns['DeepA'], ns['DeepB']
     run_deep = ns['run_deep']
     a = da(db(-20))
     want = _tb_entries(run_deep, a, 2)
     assert [name for name, _ in want] == ['run_deep', 'step', 'step', 'boom']
-    with hir_session():
+    with hir_session(inlining_config=_CALLOUTS_INLINING):
         drive(run_deep, [(da(db(1)), 3)])
         assert ' in step@' in graph_of(run_deep)
         got = _tb_entries(run_deep, a, 2)
         assert got == want
 
 
-def test_getframe_and_f_locals_inspection_and_mutation(monkeypatch) -> None:
-    monkeypatch.setattr(lifter, 'MAX_UNCONDITIONAL_CALLOUTS', 6)
+def test_getframe_and_f_locals_inspection_and_mutation() -> None:
     ns = _ns()
     w = ns['Wrapper']
     run_inspect = ns['run_inspect']
@@ -259,7 +259,7 @@ def test_getframe_and_f_locals_inspection_and_mutation(monkeypatch) -> None:
     want_outer = run_mutate_outer(w(5), 10)
     assert want_mid == 104
     assert want_outer == (15, 77)
-    with hir_session():
+    with hir_session(inlining_config=_CALLOUTS_INLINING):
         drive(run_inspect, [(inst, 'hi')])
         assert ' in inspect_mid@' in graph_of(run_inspect)
         assert run_inspect(inst, 'hi') == want_inspect
@@ -273,10 +273,9 @@ def test_getframe_and_f_locals_inspection_and_mutation(monkeypatch) -> None:
         assert run_mutate_outer(w(5), 10) == want_outer
 
 
-def test_signal_during_in_body_callout_caught_by_in_body_handler(monkeypatch) -> None:
+def test_signal_during_in_body_callout_caught_by_in_body_handler() -> None:
     if not hasattr(signal, 'SIGUSR1'):
         pytest.skip('no SIGUSR1')
-    monkeypatch.setattr(lifter, 'MAX_UNCONDITIONAL_CALLOUTS', 6)
     src = """
 import signal
 
@@ -310,7 +309,7 @@ def outer(fire):
     try:
         assert outer(False) == 42
         assert outer(True) == 'sig:usr1'
-        with hir_session():
+        with hir_session(inlining_config=_CALLOUTS_INLINING):
             drive(outer, [(False,)])
             assert ' in inner@' in graph_of(outer)
             assert outer(True) == 'sig:usr1'
@@ -321,7 +320,6 @@ def outer(fire):
 
 def test_in_body_ops_compare_container_leaf_delete_params_bools_and_props(monkeypatch) -> None:
     monkeypatch.setattr(testing, 'REFS_CALLS', 8)
-    monkeypatch.setattr(lifter, 'MAX_UNCONDITIONAL_CALLOUTS', 6)
     src = """
 G_VAL = 10
 
@@ -428,9 +426,9 @@ def run_param_bool(x, n):
         ('run_param_bool', [(5, 1), (5, -1)], [(0, 0), (10, 3)]),
     ]
     for name, typical, others in cases:
-        check(ns[name], typical, others)
+        check(ns[name], typical, others, inlining_config=_CALLOUTS_INLINING)
 
-    with hir_session():
+    with hir_session(inlining_config=_CALLOUTS_INLINING):
         drive(ns['run_cmp'], [(box(1), box(1)), (box(1), box(2))])
         assert ' in cmp_body@' in graph_of(ns['run_cmp']) and 'Compare' in graph_of(ns['run_cmp'])
         drive(ns['run_containers'], [('a', 'b')])

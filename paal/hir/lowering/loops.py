@@ -27,7 +27,7 @@ from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.conventions import PERIODIC_EVERY
 from ...cpy.layout import array_layout
 from ...cpy.layout import object_layout
-from ...llpy.lib.mappings import set_iter_step_inline as _ll_set_iter_step_inline
+from ...llpy.lib.sets import set_iter_step_inline as _ll_set_iter_step_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir import Ty
 from ...mir.nodes import CC_DEFAULT
@@ -54,7 +54,7 @@ from .rules import lowers
 
 if ta.TYPE_CHECKING:
     from .callouts import CallOutCoordinator
-    from .mirlowering import Lowerer
+    from .context import LowerRuleCtx
 
 
 ##
@@ -1320,5 +1320,5 @@ class LoopLowering:
 
 
 @lowers(BackEdge)
-def _back_edge(lo: Lowerer, op: BackEdge) -> MirValue | None:
+def _back_edge(lo: LowerRuleCtx, op: BackEdge) -> MirValue | None:
     return lo.loops.back_edge(op)

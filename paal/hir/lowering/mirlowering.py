@@ -36,24 +36,20 @@ from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Function
 from ...mir.nodes import ScalarConst
 from ...mir.nodes import Value as MirValue
+from ...sites.caches import GlobalCacheCells
 from ...utils import check
 from ..ir.graphs import Block
 from ..ir.graphs import Dispatch
-from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.ops import ArrayUnlock
 from ..ir.ops import BackEdge
-from ..ir.ops import BoxFloat
-from ..ir.ops import BoxInt
 from ..ir.ops import CallBound
 from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
-from ..ir.ops import Const
 from ..ir.ops import FloatBinary
 from ..ir.ops import Generic
 from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
-from ..ir.ops import MaterializeLocal
 from ..ir.ops import Op
 from ..ir.ops import PopExcept
 from ..ir.ops import Release
@@ -62,40 +58,34 @@ from ..ir.ops import StoreMember
 from ..ir.ops import VirtualRangeIter
 from ..ir.optraits import CAN_LEAVE_OPS
 from ..ir.reps import Rep
-from ..ir.states import StackEntry
 from ..matching import CompiledMatcher
 from ..matching import RuleSet
 from ..matching import compile_matcher
 from .arith import ArithLowering
-from .arraylocks import ArrayLocks
 from .arraylocks import StandardArrayLocks
-from .assets import RuntimeAssets
 from .assets import StandardRuntimeAssets
 from .attributes import AttributeLowering
 from .builtins import BuiltinLowering
 from .callc import CallCLowering
 from .callframeless import CallDispatchHelper
-from .callouts import CallOutCoordinator
 from .callouts import StandardCallOutCoordinator
 from .calls import CallLowering
+from .context import LowerRuleCtx
 from .deoptemit import DeoptEmitter
-from .depstracker import DepsTracker
+from .deoptvm import DeoptTableBuilder
+from .deps import DepSet
 from .depstracker import StandardDepsTracker
 from .ends import EndsLowering
-from .excpads import ExceptionPads
 from .excpads import StandardExceptionPads
 from .fields import FieldLowering
-from .frameaddr import FrameAddressing
 from .frameaddr import StandardFrameAddressing
 from .frameless import FramelessHelper
-from .frameless import frameless_active_plan
-from .frameless import frameless_params
-from .frameless import is_reachable_const_none
-from .frameless import reachable_from
-from .framesync import FrameSync
+from .framelessplan import frameless_active_plan
+from .framelessplan import frameless_params
+from .framelessplan import is_reachable_const_none
+from .framelessplan import reachable_from
 from .framesync import StandardFrameSync
 from .generic import GenericLowering
-from .guardsink import GuardDeoptSink
 from .guardsink import StandardGuardDeoptSink
 from .inputs import DEFAULT_LOWER_FEEDBACK
 from .inputs import DEFAULT_LOWER_OPTIONS
@@ -109,21 +99,15 @@ from .inputs import LowerVariant
 from .leaves import LeafLowering
 from .loops import LoopLowering
 from .lowerrecords import OOM_MESSAGE
-from .lowerrecords import SMALL_INT_COUNT
-from .lowerrecords import SMALL_INT_HI
-from .lowerrecords import SMALL_INT_LO
-from .lowerrecords import SMALL_INT_STRIDE
-from .lowerrecords import SMALL_INT_ZERO
 from .lowerrecords import FramelessState
 from .lowerrecords import LeavingRecord
 from .materializer import StandardValueMaterializer
-from .materializer import ValueMaterializer
-from .mirstate import MirEmitter
 from .mirstate import MirState
 from .releases import ReleaseLowering
 from .resuming import CalleeResumer
 from .rules import SKIP_OUT
 from .rules import LowerResult
+from .sitewords import SiteWords
 from .termrules import TermLowerCtx
 from .termrules import default_term_matcher
 from .typechecks import TypecheckLowering
@@ -133,7 +117,6 @@ from .typechecks import TypecheckLowering
 
 
 _OBJ = object_layout()
-_FLOAT = _rt.get_float_layout()
 
 _TY: ta.Mapping[Rep, Ty] = frozendict({
     Rep.REF: Ty.L,
@@ -184,8 +167,8 @@ class Lowerer:
             *,
             hooks: LowerHooks = NO_LOWER_HOOKS,
             ast_cache: AstCache | None = None,
-            rules: RuleSet[Lowerer, LowerResult] | None = None,
-            matcher: CompiledMatcher[Lowerer, LowerResult] | None = None,
+            rules: RuleSet[LowerRuleCtx, LowerResult] | None = None,
+            matcher: CompiledMatcher[LowerRuleCtx, LowerResult] | None = None,
             term_matcher: CompiledMatcher[TermLowerCtx, None] | None = None,
     ) -> None:
         super().__init__()
@@ -476,11 +459,40 @@ class Lowerer:
             self._callouts,
         )
 
+        self._ctx = LowerRuleCtx(
+            mir=self._mir,
+            assets=self._assets,
+            addr=self._addr,
+            deps=self._deps,
+            locks=self._locks,
+            mat=self._mat,
+            frames=self._frames,
+            exc=self._exc,
+            guards=self._guards,
+            resuming=self._resuming,
+            deopt_emit=self._deopt_emit,
+            frameless=self._fl,
+            callouts=self._callouts,
+            dispatch=self._dispatch,
+            arith=self._arith,
+            attributes=self._attributes,
+            fields=self._fields,
+            releases=self._releases,
+            loops=self._loops,
+            generic=self._generic,
+            leaves=self._leaves,
+            ends=self._ends,
+            typechecks=self._typechecks,
+            calls=self._calls,
+            callc=self._callc,
+            builtins=self._builtins,
+        )
+
     def _init_matchers(
             self,
             *,
-            rules: RuleSet[Lowerer, LowerResult] | None,
-            matcher: CompiledMatcher[Lowerer, LowerResult] | None,
+            rules: RuleSet[LowerRuleCtx, LowerResult] | None,
+            matcher: CompiledMatcher[LowerRuleCtx, LowerResult] | None,
             term_matcher: CompiledMatcher[TermLowerCtx, None] | None,
     ) -> None:
         if matcher is not None:
@@ -503,214 +515,42 @@ class Lowerer:
         self._term_fallback = self._term_matcher.fallback
 
     #
-    # Direct capability & rule-family accessors
+    # Narrow lowering output accessors (no internal capability leakage)
 
     @property
-    def mir(self) -> MirEmitter:
-        return self._mir
+    def leaves(self) -> int:
+        return self._mir.leaves
 
     @property
-    def assets(self) -> RuntimeAssets:
-        return self._assets
+    def sides(self) -> int:
+        return self._mir.sides
 
     @property
-    def addr(self) -> FrameAddressing:
-        return self._addr
+    def body_cells(self) -> GlobalCacheCells | None:
+        return self._deps.body_cells
 
     @property
-    def deps(self) -> DepsTracker:
-        return self._deps
+    def dep_set(self) -> DepSet:
+        return self._deps.deps
 
     @property
-    def locks(self) -> ArrayLocks:
-        return self._locks
+    def site_words(self) -> SiteWords:
+        return self._assets.words
 
     @property
-    def mat(self) -> ValueMaterializer:
-        return self._mat
+    def deferred_tuples(self) -> list[tuple[_rt.RawWords, tuple[ta.Any, ...]]]:
+        return self._assets.deferred_tuples
 
     @property
-    def frames(self) -> FrameSync:
-        return self._frames
+    def deopt_table(self) -> DeoptTableBuilder:
+        return self._assets.deopt_table
 
-    @property
-    def exc(self) -> ExceptionPads:
-        return self._exc
+    def release_deps(self) -> None:
+        """Release watcher-backed dependency blocks and global cache cells after relocatable lowering."""
 
-    @property
-    def guards(self) -> GuardDeoptSink:
-        return self._guards
-
-    @property
-    def resuming(self) -> CalleeResumer:
-        return self._resuming
-
-    @property
-    def deopt_emit(self) -> DeoptEmitter:
-        return self._deopt_emit
-
-    @property
-    def frameless(self) -> FramelessHelper | None:
-        return self._fl
-
-    @property
-    def callouts(self) -> CallOutCoordinator:
-        return self._callouts
-
-    @property
-    def dispatch(self) -> CallDispatchHelper:
-        return self._dispatch
-
-    @property
-    def arith(self) -> ArithLowering:
-        return self._arith
-
-    @property
-    def attributes(self) -> AttributeLowering:
-        return self._attributes
-
-    @property
-    def fields(self) -> FieldLowering:
-        return self._fields
-
-    @property
-    def releases(self) -> ReleaseLowering:
-        return self._releases
-
-    @property
-    def loops(self) -> LoopLowering:
-        return self._loops
-
-    @property
-    def generic(self) -> GenericLowering:
-        return self._generic
-
-    @property
-    def leaves(self) -> LeafLowering:
-        return self._leaves
-
-    @property
-    def ends(self) -> EndsLowering:
-        return self._ends
-
-    @property
-    def typechecks(self) -> TypecheckLowering:
-        return self._typechecks
-
-    @property
-    def calls(self) -> CallLowering:
-        return self._calls
-
-    @property
-    def callc(self) -> CallCLowering:
-        return self._callc
-
-    @property
-    def builtins(self) -> BuiltinLowering:
-        return self._builtins
-
-    #
-    # Terminator helpers (used by termrules)
-
-    def emit_jump(self, block: Block, target: Block) -> None:
-        mir = self._mir
-        if target.phis:
-            at = next(i for i, p in enumerate(target.preds) if p is block)
-            if mir.is_direct_phi_block(target):
-                cur_lbl = check.not_none(mir.b.cur_block).label
-                for phi in target.phis:
-                    mir.record_direct_phi_edge(phi, cur_lbl, mir.val(phi.incoming[at]))
-            else:
-                for phi in target.phis:
-                    mir.b.store(mir.val(phi.incoming[at]), mir.homes[phi], ty=_TY[check.not_none(phi.rep)])
-
-        mir.b.jmp(mir.label(target))
-
-    def emit_return(self, term: Return) -> None:
-        mir = self._mir
-        b = mir.b
-        v = term.value
-        self._locks.emit_unlock_all_array_locks(hot=True)
-        self._addr.set_frame_sp(0)
-
-        if self._fl is not None and self._fl.unboxed_ret_int:
-            if v.rep is Rep.INT:
-                ub_ret: MirValue = mir.val(v)
-
-            elif isinstance(v, Const) and type(v.obj) is int:
-                ub_ret = MirConst(v.obj)
-
-            elif isinstance(v, BoxInt):
-                ub_ret = mir.val(v.args[0])
-                if v not in self._fl.skip_return_mats and term.owned:
-                    b.sr_xclose(mir.val(v))
-
-            elif isinstance(v, MaterializeLocal):
-                ub_ret = mir.val(v.args[0])
-
-            else:
-                raise TypeError(f'unexpected unboxed_ret_int return value: {v!r}')
-
-            self._fl.emit_epilogue_cleanup()
-            b.ret(ub_ret)
-            return
-
-        if self._fl is not None and self._fl.unboxed_ret_float:
-            if v.rep is Rep.FLOAT:
-                ub_flt: MirValue = mir.val(v)
-
-            elif isinstance(v, Const) and type(v.obj) is float:
-                ub_flt = b.load(id(v.obj) + _FLOAT['fval_offset'], ty=Ty.D)
-
-            elif isinstance(v, BoxFloat):
-                ub_flt = mir.val(v.args[0])
-                if v not in self._fl.skip_return_mats and term.owned:
-                    b.sr_xclose(mir.val(v))
-
-            elif isinstance(v, MaterializeLocal):
-                ub_flt = mir.val(v.args[0])
-
-            else:
-                raise TypeError(f'unexpected unboxed_ret_float return value: {v!r}')
-
-            b.store(ub_flt, check.not_none(self._fl.out_buf), ty=Ty.D)
-            self._fl.emit_epilogue_cleanup()
-            b.ret(MirConst(0))
-            return
-
-        if self._fl is not None and self._fl.unboxed_ret_multi:
-            self._fl.emit_epilogue_cleanup()
-            b.ret(MirConst(0))
-            return
-
-        if v.rep is Rep.INT:
-            raw = mir.val(v)
-            if isinstance(raw, MirConst) and SMALL_INT_LO <= raw.value < SMALL_INT_HI:
-                ret_v: MirValue = MirConst(_OBJ.small_int_addr(raw.value))
-            else:
-                fast, slow = mir.cont(), mir.cont(cold=True)
-                b.jnz(b.cmp('cultl', b.sub(raw, SMALL_INT_LO), SMALL_INT_COUNT, ty=Ty.W), fast, slow)
-                b.block(fast)
-                r_f = b.add(SMALL_INT_ZERO, b.mul(raw, SMALL_INT_STRIDE))
-                if self._fl is not None:
-                    self._fl.emit_epilogue_cleanup()
-                b.ret(r_f)
-                b.block(slow, cold=True)
-                r_s = self._mat.box(raw, Rep.INT)
-                if self._fl is not None:
-                    self._fl.emit_epilogue_cleanup()
-                b.ret(r_s)
-                return
-
-        elif v.rep is Rep.FLOAT:
-            ret_v = self._mat.box(mir.val(v), Rep.FLOAT)
-
-        else:
-            ret_v = b.sr_as_obj_steal(self._mat.frame_form(StackEntry(v, term.owned)))
-
-        if self._fl is not None:
-            self._fl.emit_epilogue_cleanup()
-        b.ret(ret_v)
+        if self._deps.deps.has_deps:
+            self._deps.deps.release()
+        self._deps.release_body_cells()
 
     #
     # Main lowering pipeline
@@ -757,9 +597,9 @@ class Lowerer:
         mir.forced_leave = forced
         rule = self._lower_table.get(type(op))
         if rule is not None:
-            res = rule(self, op)
+            res = rule(self._ctx, op)
         elif self._lower_fallback is not None:
-            res = self._lower_fallback(self, op)
+            res = self._lower_fallback(self._ctx, op)
         else:
             raise TypeError(op)
 
@@ -867,7 +707,7 @@ class Lowerer:
         self._deps.set_cur_cold_deps(block in self._deps.cold_deps_for_iter)
         term = block.term
         b.heading(f'hir {type(term).__name__}')
-        tctx = TermLowerCtx(self, block)
+        tctx = TermLowerCtx(self._ctx, block)
         tfn = self._term_table.get(type(term))
         if tfn is not None:
             tfn(tctx, term)

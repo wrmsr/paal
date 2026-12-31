@@ -46,7 +46,7 @@ from .rules import lowers
 
 
 if ta.TYPE_CHECKING:
-    from .mirlowering import Lowerer
+    from .context import LowerRuleCtx
 
 
 ##
@@ -504,15 +504,15 @@ class LeafLowering:
 
 
 @lowers(Leaf)
-def _leaf(lo: Lowerer, op: Leaf) -> MirValue | None:
+def _leaf(lo: LowerRuleCtx, op: Leaf) -> MirValue | None:
     return lo.leaves.leaf(op)
 
 
 @lowers(Compare)
-def _compare(lo: Lowerer, op: Compare) -> MirValue | None:
+def _compare(lo: LowerRuleCtx, op: Compare) -> MirValue | None:
     return lo.leaves.compare(op)
 
 
 @lowers(MakeContainer)
-def _make_container(lo: Lowerer, op: MakeContainer) -> MirValue | None:
+def _make_container(lo: LowerRuleCtx, op: MakeContainer) -> MirValue | None:
     return lo.leaves.make_container(op)

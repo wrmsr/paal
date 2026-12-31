@@ -62,7 +62,6 @@ from ...ir.ops import unpack_unboxed_sig_full
 from ...ir.optraits import VIRTUAL_STATIC_VALUE_OPS
 from ...ir.reps import Rep
 from ...ir.values import Value
-from ...lowering.framelessplan import lookup_unboxed_ret_shape
 from ...matching import CompiledMatcher
 from ...profiling.kinds.callees import Callees
 from ..capabilities.branchpolicy import LandingBranchPolicy
@@ -771,7 +770,7 @@ class CallRules:
             if info.multi_kind == UNBOXED_MULTI_TUPLE:
                 shape = UnboxedRetShape(kind='tuple', out_rep_codes=info.out_rep_codes)
             elif info.multi_kind == UNBOXED_MULTI_RECORD:
-                shape = lookup_unboxed_ret_shape(op.state_addr, ub_sig)
+                shape = self._policy.lookup_unboxed_ret_shape(op.state_addr, ub_sig)
                 if (
                     shape is None or
                     shape.kind != 'record' or

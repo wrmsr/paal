@@ -26,7 +26,7 @@ from ..hir.lowering.entries import FOR_ITER_STUB
 from ..hir.lowering.entries import SEND_STUB
 from ..hir.lowering.entries import layout as entry_layout
 from ..hir.lowering.entries import stubs
-from ..hir.lowering.frameless import can_frameless
+from ..hir.lowering.framelessplan import can_frameless
 from ..hir.lowering.inputs import LowerOptions
 from ..hir.lowering.inputs import LowerTarget
 from ..hir.lowering.inputs import LowerVariant
@@ -422,9 +422,9 @@ def capture_function(
         ),
     )
     ir = lowerer.lower()
-    leaves = lowerer.mir.leaves
-    sides = lowerer.mir.sides
-    deps_count = _count_deps(lowerer.deps.deps) if lowerer.deps.deps.has_deps else 0
+    leaves = lowerer.leaves
+    sides = lowerer.sides
+    deps_count = _count_deps(lowerer.dep_set) if lowerer.dep_set.has_deps else 0
 
     inline_rc = inline_refcounts_for(ir, tier.speculates)
     mir = legalize(ir, helpers, inline_refcounts=inline_rc)

@@ -4,7 +4,7 @@ String operation lowering (`StrSlice`, `StrConcat`, `IntToStr`, `StrOrdItem`, `S
 import typing as ta
 
 from ....llpy.lib.builtins import ord_fast_inline as _ll_ord_fast_inline
-from ....llpy.lib.seqs import str_ord_item_inline as _ll_str_ord_item_inline
+from ....llpy.lib.bytes_ import str_ord_item_inline as _ll_str_ord_item_inline
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
 from ....mir.nodes import ScalarConst
@@ -34,7 +34,7 @@ from .common import is_compact_ascii
 
 
 if ta.TYPE_CHECKING:
-    from ..mirlowering import Lowerer
+    from ..context import LowerRuleCtx
 
 
 ##
@@ -265,40 +265,40 @@ class StringLowering:
 
 
 @lowers(StrSlice)
-def _str_slice(lo: Lowerer, op: StrSlice) -> MirValue | None:
+def _str_slice(lo: LowerRuleCtx, op: StrSlice) -> MirValue | None:
     return lo.builtins.strings.str_slice(op)
 
 
 @lowers(StrConcat)
-def _str_concat(lo: Lowerer, op: StrConcat) -> MirValue | None:
+def _str_concat(lo: LowerRuleCtx, op: StrConcat) -> MirValue | None:
     return lo.builtins.strings.str_concat(op)
 
 
 @lowers(IntToStr)
-def _int_to_str(lo: Lowerer, op: IntToStr) -> MirValue | None:
+def _int_to_str(lo: LowerRuleCtx, op: IntToStr) -> MirValue | None:
     return lo.builtins.strings.int_to_str(op)
 
 
 @lowers(StrOrdItem)
-def _str_ord_item(lo: Lowerer, op: StrOrdItem) -> MirValue | None:
+def _str_ord_item(lo: LowerRuleCtx, op: StrOrdItem) -> MirValue | None:
     return lo.builtins.strings.str_ord_item(op)
 
 
 @lowers(StrEqual)
-def _str_equal(lo: Lowerer, op: StrEqual) -> MirValue | None:
+def _str_equal(lo: LowerRuleCtx, op: StrEqual) -> MirValue | None:
     return lo.builtins.strings.str_equal(op)
 
 
 @lowers(StrRepeat)
-def _str_repeat(lo: Lowerer, op: StrRepeat) -> MirValue | None:
+def _str_repeat(lo: LowerRuleCtx, op: StrRepeat) -> MirValue | None:
     return lo.builtins.strings.str_repeat(op)
 
 
 @lowers(Ord)
-def _ord(lo: Lowerer, op: Ord) -> MirValue | None:
+def _ord(lo: LowerRuleCtx, op: Ord) -> MirValue | None:
     return lo.builtins.strings.ord_(op)
 
 
 @lowers(Chr)
-def _chr(lo: Lowerer, op: Chr) -> MirValue | None:
+def _chr(lo: LowerRuleCtx, op: Chr) -> MirValue | None:
     return lo.builtins.strings.chr_(op)

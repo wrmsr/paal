@@ -10,7 +10,7 @@ from ....mir.nodes import Const
 from ....mir.nodes import ScalarConst
 from ...ir.ops import ConstInt
 from ...lowering.corerules import _lower_const_int
-from ...lowering.deoptemit import DeoptEmitter
+from ...lowering.deoptvirtuals import DeoptVirtualEmitter
 from ...lowering.deoptvm import V_NULL
 from ...lowering.deoptvm import DeoptTableBuilder
 from .. import mirrewrite
@@ -58,7 +58,7 @@ def test_deopt_scalar_mapping_collision(is_ptr: bool) -> None:
     prog = table.new_site()
     emit = unittest.mock.Mock()
     emit._mir = types.SimpleNamespace(relocating=True)
-    literal = DeoptEmitter.hir_val(emit, prog, ConstInt(value=_BOUND))
+    literal = DeoptVirtualEmitter.hir_val(emit, prog, ConstInt(value=_BOUND))
     assert literal == prog.val(ScalarConst(_BOUND))
     assert prog.val(ScalarConst(0)) == V_NULL
 
@@ -148,7 +148,7 @@ def test_showcase_functions_relocate_under_low_mapped_memory() -> None:
     from ...runtime.compiling import Inputs  # noqa: PLC0415
     from ...runtime.compiling import plan_sites  # noqa: PLC0415
     from ...runtime.tiers import OPTIMIZING as _OPT_TIER  # noqa: PLC0415
-    from ..bundle import _build_feature_showcase  # noqa: PLC0415
+    from ..bundle.showcase import _build_feature_showcase  # noqa: PLC0415
     from ..reloc import compile_relocatable  # noqa: PLC0415
 
     wide_low_map = ((0x0001_0000, 0x1_0000_0000),)

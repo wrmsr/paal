@@ -347,44 +347,46 @@ def test_lowerer_and_collaborators_acyclic_with_gc_disabled():
             variant=LowerVariant(frameless=frameless),
         )
         ir = lo.lower()
+        ctx = lo._ctx  # noqa: SLF001
         refs.append(weakref.ref(lo))
-        refs.append(weakref.ref(lo.mir))
-        refs.append(weakref.ref(lo.assets))
-        refs.append(weakref.ref(lo.addr))
-        refs.append(weakref.ref(lo.deps))
-        refs.append(weakref.ref(lo.locks))
-        refs.append(weakref.ref(lo.mat))
-        refs.append(weakref.ref(lo.frames))
-        refs.append(weakref.ref(lo.exc))
-        refs.append(weakref.ref(lo.guards))
-        refs.append(weakref.ref(lo.resuming))
-        refs.append(weakref.ref(lo.deopt_emit))
-        if lo.frameless is not None:
-            refs.append(weakref.ref(lo.frameless))
-        refs.append(weakref.ref(lo.callouts))
-        refs.append(weakref.ref(lo.dispatch))
-        refs.append(weakref.ref(lo.arith))
-        refs.append(weakref.ref(lo.attributes))
-        refs.append(weakref.ref(lo.fields))
-        refs.append(weakref.ref(lo.releases))
-        refs.append(weakref.ref(lo.loops))
-        refs.append(weakref.ref(lo.generic))
-        refs.append(weakref.ref(lo.leaves))
-        refs.append(weakref.ref(lo.ends))
-        refs.append(weakref.ref(lo.typechecks))
-        refs.append(weakref.ref(lo.calls))
-        refs.append(weakref.ref(lo.callc))
-        refs.append(weakref.ref(lo.builtins))
-        refs.append(weakref.ref(lo.builtins.arrays))
-        refs.append(weakref.ref(lo.builtins.bytes))
-        refs.append(weakref.ref(lo.builtins.contains))
-        refs.append(weakref.ref(lo.builtins.dicts))
-        refs.append(weakref.ref(lo.builtins.guards))
-        refs.append(weakref.ref(lo.builtins.ints))
-        refs.append(weakref.ref(lo.builtins.seqs))
-        refs.append(weakref.ref(lo.builtins.sets))
-        refs.append(weakref.ref(lo.builtins.strings))
-        refs.append(weakref.ref(lo.builtins.structs))
+        refs.append(weakref.ref(ctx))
+        refs.append(weakref.ref(ctx.mir))
+        refs.append(weakref.ref(ctx.assets))
+        refs.append(weakref.ref(ctx.addr))
+        refs.append(weakref.ref(ctx.deps))
+        refs.append(weakref.ref(ctx.locks))
+        refs.append(weakref.ref(ctx.mat))
+        refs.append(weakref.ref(ctx.frames))
+        refs.append(weakref.ref(ctx.exc))
+        refs.append(weakref.ref(ctx.guards))
+        refs.append(weakref.ref(ctx.resuming))
+        refs.append(weakref.ref(ctx.deopt_emit))
+        if ctx.frameless is not None:
+            refs.append(weakref.ref(ctx.frameless))
+        refs.append(weakref.ref(ctx.callouts))
+        refs.append(weakref.ref(ctx.dispatch))
+        refs.append(weakref.ref(ctx.arith))
+        refs.append(weakref.ref(ctx.attributes))
+        refs.append(weakref.ref(ctx.fields))
+        refs.append(weakref.ref(ctx.releases))
+        refs.append(weakref.ref(ctx.loops))
+        refs.append(weakref.ref(ctx.generic))
+        refs.append(weakref.ref(ctx.leaves))
+        refs.append(weakref.ref(ctx.ends))
+        refs.append(weakref.ref(ctx.typechecks))
+        refs.append(weakref.ref(ctx.calls))
+        refs.append(weakref.ref(ctx.callc))
+        refs.append(weakref.ref(ctx.builtins))
+        refs.append(weakref.ref(ctx.builtins.arrays))
+        refs.append(weakref.ref(ctx.builtins.bytes))
+        refs.append(weakref.ref(ctx.builtins.contains))
+        refs.append(weakref.ref(ctx.builtins.dicts))
+        refs.append(weakref.ref(ctx.builtins.guards))
+        refs.append(weakref.ref(ctx.builtins.ints))
+        refs.append(weakref.ref(ctx.builtins.seqs))
+        refs.append(weakref.ref(ctx.builtins.sets))
+        refs.append(weakref.ref(ctx.builtins.strings))
+        refs.append(weakref.ref(ctx.builtins.structs))
         ir.dispose()
         g.dispose()
         # No `lo.dispose()` exists or is called: every lowering collaborator must free by refcounting alone.
@@ -395,7 +397,7 @@ def test_lowerer_and_collaborators_acyclic_with_gc_disabled():
     try:
         lower_and_drop(frameless=False)
         lower_and_drop(frameless=True)
-        assert len(refs) == 73
+        assert len(refs) == 75
         assert all(r() is None for r in refs)
     finally:
         if enabled:
@@ -449,34 +451,35 @@ def test_lifter_and_collaborators_acyclic_with_gc_disabled():
         )
         g = lf.lift()
         refs.append(weakref.ref(lf))
-        refs.append(weakref.ref(lf.graph))
-        refs.append(weakref.ref(lf.scopes))
-        refs.append(weakref.ref(lf.policy))
-        refs.append(weakref.ref(lf.frames))
-        refs.append(weakref.ref(lf.coercer))
-        refs.append(weakref.ref(lf.effects))
-        refs.append(weakref.ref(lf.branches))
-        refs.append(weakref.ref(lf.cfg))
-        refs.append(weakref.ref(lf.inlining_state))
-        refs.append(weakref.ref(lf.locals))
-        refs.append(weakref.ref(lf.arrays))
-        refs.append(weakref.ref(lf.leaves))
-        refs.append(weakref.ref(lf.joins))
-        refs.append(weakref.ref(lf.splicer))
-        refs.append(weakref.ref(lf.attributes))
-        refs.append(weakref.ref(lf.attributes._special))  # noqa: SLF001
-        refs.append(weakref.ref(lf.attributes._stores))  # noqa: SLF001
-        refs.append(weakref.ref(lf.builtins))
-        refs.append(weakref.ref(lf.calls))
-        refs.append(weakref.ref(lf.calls._ops))  # noqa: SLF001
-        refs.append(weakref.ref(lf.calls._ops.containers))  # noqa: SLF001
-        refs.append(weakref.ref(lf.calls._struct))  # noqa: SLF001
-        refs.append(weakref.ref(lf.arith))
-        refs.append(weakref.ref(lf.containers))
-        refs.append(weakref.ref(lf.inliner))
-        refs.append(weakref.ref(lf.control))
-        if lf.recorder is not None:
-            refs.append(weakref.ref(lf.recorder))
+        refs.append(weakref.ref(lf._dispatch))  # noqa: SLF001
+        refs.append(weakref.ref(lf._graph))  # noqa: SLF001
+        refs.append(weakref.ref(lf._scopes))  # noqa: SLF001
+        refs.append(weakref.ref(lf._policy))  # noqa: SLF001
+        refs.append(weakref.ref(lf._frames))  # noqa: SLF001
+        refs.append(weakref.ref(lf._coercer))  # noqa: SLF001
+        refs.append(weakref.ref(lf._effects))  # noqa: SLF001
+        refs.append(weakref.ref(lf._branches))  # noqa: SLF001
+        refs.append(weakref.ref(lf._cfg))  # noqa: SLF001
+        refs.append(weakref.ref(lf._inlining_state))  # noqa: SLF001
+        refs.append(weakref.ref(lf._locals))  # noqa: SLF001
+        refs.append(weakref.ref(lf._arrays))  # noqa: SLF001
+        refs.append(weakref.ref(lf._leaves))  # noqa: SLF001
+        refs.append(weakref.ref(lf._joins))  # noqa: SLF001
+        refs.append(weakref.ref(lf._splicer))  # noqa: SLF001
+        refs.append(weakref.ref(lf._attributes))  # noqa: SLF001
+        refs.append(weakref.ref(lf._attributes._special))  # noqa: SLF001
+        refs.append(weakref.ref(lf._attributes._stores))  # noqa: SLF001
+        refs.append(weakref.ref(lf._builtins))  # noqa: SLF001
+        refs.append(weakref.ref(lf._calls))  # noqa: SLF001
+        refs.append(weakref.ref(lf._calls._ops))  # noqa: SLF001
+        refs.append(weakref.ref(lf._calls._ops.containers))  # noqa: SLF001
+        refs.append(weakref.ref(lf._calls._struct))  # noqa: SLF001
+        refs.append(weakref.ref(lf._arith))  # noqa: SLF001
+        refs.append(weakref.ref(lf._containers))  # noqa: SLF001
+        refs.append(weakref.ref(lf._inliner))  # noqa: SLF001
+        refs.append(weakref.ref(lf._control))  # noqa: SLF001
+        if lf._recorder is not None:  # noqa: SLF001
+            refs.append(weakref.ref(lf._recorder))  # noqa: SLF001
         g.dispose()
         # No `lf.dispose()` exists or is called: every lifting collaborator must free by refcounting alone.
 
@@ -486,7 +489,7 @@ def test_lifter_and_collaborators_acyclic_with_gc_disabled():
     try:
         lift_and_drop(with_recording=False)
         lift_and_drop(with_recording=True)
-        assert len(refs) == 55
+        assert len(refs) == 57
         assert all(r() is None for r in refs)
     finally:
         if enabled:

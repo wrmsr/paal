@@ -22,8 +22,8 @@ from ..ir.ops import VirtualTupleIter
 from ..ir.states import FrameState
 from .assets import RuntimeAssets
 from .frameaddr import FrameAddressing
-from .frameless import FRAMELESS_THROW_LEAF
 from .frameless import FramelessHelper
+from .framelessplan import FRAMELESS_THROW_LEAF
 from .framesync import FrameSync
 from .guardsink import GuardDeoptSink
 from .lowerrecords import is_made_stack_entry

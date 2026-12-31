@@ -10,6 +10,7 @@ import typing as ta
 from ....bytecode.decoding import DecodedCode
 from ....bytecode.decoding import DecodedInstr
 from ....utils import dataclasses as dc
+from ...lowering.shaperegistry import UnboxedShapeRegistry
 from ...profiling.profile import EmptyProfile
 from ...profiling.profile import Profile
 from ...profiling.recording import Recording
@@ -82,6 +83,7 @@ class LiftCallbacks:
     check_abort: ta.Callable[[], None] | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     frameless_cache: dict[int, bool] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     unboxed_sig_cache: dict[int, int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    unboxed_shapes: UnboxedShapeRegistry | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 DEFAULT_LIFT_CALLBACKS = LiftCallbacks()

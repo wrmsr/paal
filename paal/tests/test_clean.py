@@ -481,6 +481,7 @@ _LEAK_REGRESSION_DRIVER = r"""
 import ctypes as ct, dataclasses, gc, json, re, sys, tempfile, threading, time, typing as ta
 import paal
 from paal import runtime as prt
+from paal.runtime import workers as prt_workers
 from paal.workers import threads as worker_threads
 
 
@@ -586,13 +587,14 @@ def wrapped_run(self, fn, commit=None):
 
 worker_threads.ScratchRunner.run = wrapped_run
 # Keep scratch thread alive during the run so we can stamp `ob_tid = segment->thread_id` before retirement.
-saved_retire = prt._SCRATCH_IDLE_RETIRE
-prt._SCRATCH_IDLE_RETIRE = 100_000
+saved_retire = prt_workers._SCRATCH_IDLE_RETIRE
+prt_workers._SCRATCH_IDLE_RETIRE = 100_000
 
 mode = sys.argv[1]
 tmpdir = None
 if mode == 'vault':
-    from paal.hir.vault.engine import CacheConfig, register_engine
+    from paal.hir.vault.config import CacheConfig
+    from paal.hir.vault.engine import register_engine
     tmpdir = tempfile.TemporaryDirectory()
     eng = register_engine(CacheConfig(cache_dir=tmpdir.name, single_pass=True), name='hir-cached-leak-test')
     paal.install(threshold=5, engine='hir-cached-leak-test')
@@ -871,7 +873,7 @@ try:
         parent = o = co = md = p = None
 
         # Phase 2: restore normal idle retirement and verify `paal-scratch` retires on its own when idle.
-        prt._SCRATCH_IDLE_RETIRE = saved_retire
+        prt_workers._SCRATCH_IDLE_RETIRE = saved_retire
         deadline = time.monotonic() + 15.0
         while time.monotonic() < deadline:
             if prt._RUNTIME.is_idle() and not any(r.alive or r._handle is not None for r in prt._RUNTIME._runners):
@@ -1021,7 +1023,7 @@ import paal.runtime as prt
 from paal import _rt
 from paal.hir.lowering.deps import DepSet
 from paal.hir.lowering.sitewords import SiteWords
-from paal.hir.vault.engine import preload_modules
+from paal.hir.vault.preloading import preload_modules
 
 cache_dir, mod_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
 sys.path.insert(0, mod_dir)

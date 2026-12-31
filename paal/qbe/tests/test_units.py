@@ -323,7 +323,7 @@ def test_ref_sugar_helpers_optimize_away_in_hir():
     import types as _types
 
     from ... import _rt
-    from ...hir.runtime.compiling import CompileReport
+    from ...hir.runtime.packaging import CompileReport
     from ...hir.testing import drive
     from ...hir.testing import hir_session
     from ..types import CON

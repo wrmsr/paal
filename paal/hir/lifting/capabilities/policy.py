@@ -28,6 +28,10 @@ from .inputs import LiftTarget
 from .scopes import LiftScopeStack
 
 
+if ta.TYPE_CHECKING:
+    from ...ir.ops import UnboxedRetShape
+
+
 ##
 
 
@@ -133,6 +137,10 @@ class CompilePolicy(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def lookup_unboxed_ret_shape(self, state_addr: int, expected_sig: int) -> UnboxedRetShape | None:
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def use_managed_dict(self, instr: DecodedInstr, cls: type) -> bool:
         raise NotImplementedError
 
@@ -185,6 +193,7 @@ class StandardCompilePolicy(CompilePolicy):
         self._check_abort = callbacks.check_abort
         self._frameless_cache = callbacks.frameless_cache
         self._unboxed_sig_cache = callbacks.unboxed_sig_cache
+        self._unboxed_shapes = callbacks.unboxed_shapes
 
         self._scopes = scopes
 
@@ -290,6 +299,12 @@ class StandardCompilePolicy(CompilePolicy):
             return res
 
         return _rt.state_unboxed_sig(state_addr)
+
+    def lookup_unboxed_ret_shape(self, state_addr: int, expected_sig: int) -> UnboxedRetShape | None:
+        shapes = self._unboxed_shapes
+        if shapes is None:
+            return None
+        return shapes.lookup(state_addr, expected_sig)
 
     def use_managed_dict(self, instr: DecodedInstr, cls: type) -> bool:
         scopes = self._scopes

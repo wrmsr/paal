@@ -346,13 +346,13 @@ def test_rt_self_accel_no_enqueue_and_user_only_idle(hookless: bool) -> None:
             assert rt_probe.is_idle(user_only=True) is True
 
             # Simulate an in-flight self compile (`_busy=1, _user_busy=0`) vs user compile (`_user_busy=1`).
-            rt_probe._busy = 1  # noqa: SLF001
+            rt_probe._pool._busy = 1  # noqa: SLF001
             assert rt_probe.is_idle() is False
             assert rt_probe.is_idle(user_only=True) is True
-            rt_probe._user_busy = 1  # noqa: SLF001
+            rt_probe._pool._user_busy = 1  # noqa: SLF001
             assert rt_probe.is_idle(user_only=True) is False
-            rt_probe._busy = 0  # noqa: SLF001
-            rt_probe._user_busy = 0  # noqa: SLF001
+            rt_probe._pool._busy = 0  # noqa: SLF001
+            rt_probe._pool._user_busy = 0  # noqa: SLF001
         finally:
             _rt.set_thread_disabled(False)
 

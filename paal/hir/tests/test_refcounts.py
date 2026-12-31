@@ -639,7 +639,7 @@ def test_spliced_for_iter_callee_temps_and_framed_call_out_made_no_leak() -> Non
         )
         ir = lo.lower()
         try:
-            assert not lo.frames.call_out_made
+            assert not lo._frames.call_out_made  # noqa: SLF001
             return sum(isinstance(i, SrClose) for b in ir.blocks for i in b.insts), len(ir.blocks)
         finally:
             ir.dispose()
