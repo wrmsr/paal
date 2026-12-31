@@ -157,14 +157,11 @@ def test_managed_dict_shadow_present_at_plan_time_is_not_cached() -> None:
 
     early = Dicty()
     early.m = lambda: 'early'  # type: ignore[method-assign]
-    install(threshold=1)
-    try:
+    with jit_session(threshold=1):
         o = Dicty()
         _drive_tier_up(call_m, o)
         assert call_m(early) == 'early'
         assert call_m(o) == 'class'
-    finally:
-        shutdown()
 
 
 def test_builtin_method_descriptors_are_cached() -> None:

@@ -1193,27 +1193,10 @@ try_incref_compare(PyObject **src, PyObject *op)
 RT_HELPER("rt_try_incref_compare", try_incref_compare);
 
 
-// The strong variant (docs/40), for values held where the GC's frame scan cannot see them - an inlined body's scratch
-// frame and registers: always an owned reference, so a deferred object is incref'd rather than pushed tagged (a tagged
-// reference to it is only kept alive by being on a frame's visible stack). _Py_TryIncrefCompare: the shared-count
-// increment plus the re-check that `src` still holds `op`. Returns op (owned), or 0 if the value moved.
-//
-// When `owner != NULL` (a slot/inline-value/tuple field owned by `owner`), a cold miss on a cross-thread mortal
-// object whose `ob_ref_shared == 0` (no `_Py_REF_MAYBE_WEAKREF` bit yet) acquires `owner`'s critical section once,
-// re-checks inline validity and `*src == op`, and takes a reference with `_Py_NewRefWithLock` (setting
-// `_Py_REF_MAYBE_WEAKREF` so all subsequent cross-thread reads succeed lock-free in `_Py_TryIncrefCompare`).
-static PyObject *
-try_incref_compare_strong(PyObject **src, PyObject *op, PyObject *owner)
+// Shared check + `_Py_NewRefWithLock` body called while `owner->ob_mutex` is held.
+static inline PyObject *
+try_incref_compare_strong_locked(PyObject **src, PyObject *op, PyObject *owner)
 {
-    if (_Py_TryIncrefCompare(src, op)) {
-        return op;
-    }
-    if (owner == NULL) {
-        return NULL;
-    }
-
-    PyObject *res = NULL;
-    Py_BEGIN_CRITICAL_SECTION(owner);
     bool ok = true;
     PyTypeObject *tp = Py_TYPE(owner);
 
@@ -1228,10 +1211,60 @@ try_incref_compare_strong(PyObject **src, PyObject *op, PyObject *owner)
     if (ok) {
         PyObject *cur = (PyObject *)(_Py_atomic_load_ptr_acquire(src));
         if (cur != NULL && cur == op) {
-            res = _Py_NewRefWithLock(cur);
+            return _Py_NewRefWithLock(cur);
         }
     }
 
+    return NULL;
+}
+
+
+// The strong variant (docs/40), for values held where the GC's frame scan cannot see them - an inlined body's scratch
+// frame and registers: always an owned reference, so a deferred object is incref'd rather than pushed tagged (a tagged
+// reference to it is only kept alive by being on a frame's visible stack). _Py_TryIncrefCompare: the shared-count
+// increment plus the re-check that `src` still holds `op`. Returns op (owned), or 0 if the value moved.
+//
+// When `owner != NULL` (a slot/inline-value/tuple field owned by `owner`), a cold miss on a cross-thread mortal
+// object whose `ob_ref_shared == 0` (no `_Py_REF_MAYBE_WEAKREF` bit yet) validates inline validity and `*src == op`
+// under `owner->ob_mutex` and takes a reference with `_Py_NewRefWithLock` (setting `_Py_REF_MAYBE_WEAKREF` so all
+// subsequent cross-thread reads succeed lock-free in `_Py_TryIncrefCompare`).
+//
+// Low-2-bit tag protocol on `owner` (PyObject* is >= 8-byte aligned):
+//   0: no loop locks held on this frame -> blocking `Py_BEGIN_CRITICAL_SECTION(owner)`.
+//   1: caller ALREADY holds `owner->ob_mutex` (e.g. loop-scoped `ObjectLock`) -> do not re-lock/unlock (`PyMutex` is
+//      non-reentrant; re-locking would self-deadlock!).
+//   2: caller may hold another `ObjectLock`/`ArrayBuf` lock -> non-blocking `PyMutex_LockFast(&owner->ob_mutex)`,
+//      returning NULL on contention so the caller deopts and unlocks all held locks (prevents AB-BA deadlock).
+static PyObject *
+try_incref_compare_strong(PyObject **src, PyObject *op, PyObject *owner)
+{
+    if (_Py_TryIncrefCompare(src, op)) {
+        return op;
+    }
+    if (owner == NULL) {
+        return NULL;
+    }
+
+    uintptr_t raw_owner = (uintptr_t)owner;
+    uintptr_t lock_mode = raw_owner & (uintptr_t)3u;
+    owner = (PyObject *)(raw_owner & ~(uintptr_t)3u);
+
+    if (lock_mode == 1u) {
+        return try_incref_compare_strong_locked(src, op, owner);
+    }
+
+    if (lock_mode == 2u) {
+        if (!PyMutex_LockFast(&owner->ob_mutex)) {
+            return NULL;
+        }
+        PyObject *res = try_incref_compare_strong_locked(src, op, owner);
+        PyMutex_Unlock(&owner->ob_mutex);
+        return res;
+    }
+
+    PyObject *res = NULL;
+    Py_BEGIN_CRITICAL_SECTION(owner);
+    res = try_incref_compare_strong_locked(src, op, owner);
     Py_END_CRITICAL_SECTION();
     return res;
 }

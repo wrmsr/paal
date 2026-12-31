@@ -171,16 +171,10 @@ def jit_session(**install_kwargs: ta.Any) -> ta.Iterator[None]:
     eng_name = install_kwargs.get('engine') or 'hir'
     saved_profit: tuple[ta.Any, ta.Any] | None = None
     if profitability is not None and eng_name == 'hir':
-        from .hir.runtime.profitconfig import DEFAULT_PROFITABILITY_CONFIG  # noqa: PLC0415
-        from .hir.runtime.profitconfig import DISABLED_PROFITABILITY_CONFIG  # noqa: PLC0415
-
         eng = get_engine('hir')
-        saved_profit = (eng, getattr(eng, 'profitability_config', None))
-        setattr(
-            eng,
-            'profitability_config',
-            DEFAULT_PROFITABILITY_CONFIG if profitability else DISABLED_PROFITABILITY_CONFIG,
-        )
+        setter = getattr(eng, 'set_profitability_enabled', None)
+        if setter is not None:
+            saved_profit = (eng, setter(bool(profitability)))
 
     install(**install_kwargs)
     try:

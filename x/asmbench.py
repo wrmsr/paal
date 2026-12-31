@@ -42,7 +42,7 @@ from paal.asm.text.parsing import assemble_text
 from paal.mir import backend
 from paal.qbe.arch.amd64 import asmemit as qbe_amd64_asmemit
 from paal.qbe.arch.arm64 import asmemit as qbe_arm64_asmemit
-from paal.qbe.asmemit import AsmOut
+from paal.qbe.emit.asm import AsmOut
 from paal.tools.bench import bench_qbe
 from paal.tools.interpreter import interpreter_build
 

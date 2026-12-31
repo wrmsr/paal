@@ -60,6 +60,10 @@ AST_TRANSFORM_NAMES: tuple[str, ...] = (
     'post_leaf_frame_and_del_trap',
     'portable_immortal_const_vault_trap',
     'c11_watch_htab_reclaim_storm',
+    'wide_int_hoist_cse_and_mod_trap',
+    'divmod_and_unicode_viter_trap',
+    'object_lock_alias_and_vars_trap',
+    'zip_genexpr_pure_splice_trap',
 )
 
 
@@ -1139,6 +1143,134 @@ def _at_ht_step_{tag}():
     return True
 
 
+def _tx_wide_int_hoist_cse_and_mod_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject a loop pairing a `wrap_u64` side-op `(c * d)` with a checked `c * d` on 40-bit ints plus a `wide_i128`
+    `(a * b - c) % m` check (stresses `IntBinary(wrapping=True)` CSE isolation and 2-word `i128` division).
+    """
+
+    tag = _unique_tag(rng)
+    c_lo = rng.randint(1, 31)
+    d_lo = rng.randint(1, 31)
+    helper_src = f"""
+class _AtWiBox_{tag}:
+    def __init__(self, c, d):
+        self.c = c
+        self.d = d
+        self.z = 0
+
+def _at_wi_loop_{tag}(a, b, box, other):
+    s = 0
+    t = 0
+    for i in range(4):
+        c1 = box.c + 0
+        d1 = box.d + 0
+        s += (((a + i) * b + (c1 * d1)) & 0xFFFF)
+        other.z = i
+        c2 = box.c + 0
+        d2 = box.d + 0
+        t = c2 * d2
+    w = ((box.c * box.d) - a) % ((1 << 50) + 13)
+    return (s, t, w)
+
+def _at_wi_step_{tag}():
+    o = _AtWiBox_{tag}(0, 0)
+    b1 = _AtWiBox_{tag}(3, 5)
+    b2 = _AtWiBox_{tag}((1 << 40) + {c_lo}, (1 << 40) + {d_lo})
+    r1 = _at_wi_loop_{tag}(7, 11, b1, o)
+    r2 = _at_wi_loop_{tag}(7, 11, b2, o)
+    return r1[0] + r2[1] + r2[2]
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_wiv_{tag} = _at_wi_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_divmod_and_unicode_viter_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject unboxed `divmod` (unpacked and escaped) + `VirtualStrIter`/`VirtualEnumIter(str)` over mixed ASCII,
+    Latin-1, UCS-2, and UCS-4 strings.
+    """
+
+    tag = _unique_tag(rng)
+    div_v = rng.choice((-7, 7, -13, 13))
+    helper_src = f"""
+def _at_dm_step_{tag}():
+    q, r = divmod(12345, {div_v})
+    esc = divmod(-9876, {div_v})
+    acc = q + r + esc[0] + esc[1]
+    for s in ('abc', 'caf\\xe9', 'hi\\u2603', 'go\\U0001f680'):
+        for i, ch in enumerate(s):
+            acc += (i + 1) * ord(ch)
+    return acc
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_dmv_{tag} = _at_dm_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_object_lock_alias_and_vars_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject an `ObjectLock` two-object scalar-field loop called both unaliased and aliased (`o1 is o2`) plus
+    mid-loop `vars(o1)` mutation to stress `StoreField(locked=True, trylock_only=True)` aliasing soundness.
+    """
+
+    tag = _unique_tag(rng)
+    inc = rng.randint(2, 9)
+    helper_src = f"""
+class _AtOlObj_{tag}:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+def _at_ol_loop_{tag}(a, b, mut):
+    acc = 0
+    for i in range(5):
+        a.x = a.x + b.y + {inc}
+        b.y = b.y + 1
+        if mut and i == 2:
+            vars(a)['x'] = a.x + 17
+        acc += a.x - b.y
+    return acc
+
+def _at_ol_step_{tag}():
+    o1 = _AtOlObj_{tag}(1, 2)
+    o2 = _AtOlObj_{tag}(3, 4)
+    return _at_ol_loop_{tag}(o1, o2, False) + _at_ol_loop_{tag}(o1, o1, True)
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_olv_{tag} = _at_ol_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_zip_genexpr_pure_splice_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """Inject `zip(...)` + pure `<genexpr>` callee splicing and `zip(..., strict=True)` `ValueError` handling."""
+
+    tag = _unique_tag(rng)
+    k = rng.randint(2, 7)
+    helper_src = f"""
+def _at_zg_pure_{tag}(x, y):
+    return x * {k} + y
+
+def _at_zg_step_{tag}():
+    xs = (1, 2, 3, 4)
+    ys = (5, 6, 7, 8)
+    tot = sum(_at_zg_pure_{tag}(a, b) for a, b in zip(xs, ys))
+    try:
+        _ = list(zip(xs, (1, 2), strict=True))
+    except ValueError:
+        tot += 1
+    return tot
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_zgv_{tag} = _at_zg_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
 _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, random.Random], bool]] = frozendict({
     'type_spec_polymorph': _tx_type_spec_polymorph,
     'big_int_mask_cliff': _tx_big_int_mask_cliff,
@@ -1168,6 +1300,10 @@ _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, rand
     'post_leaf_frame_and_del_trap': _tx_post_leaf_frame_and_del_trap,
     'portable_immortal_const_vault_trap': _tx_portable_immortal_const_vault_trap,
     'c11_watch_htab_reclaim_storm': _tx_c11_watch_htab_reclaim_storm,
+    'wide_int_hoist_cse_and_mod_trap': _tx_wide_int_hoist_cse_and_mod_trap,
+    'divmod_and_unicode_viter_trap': _tx_divmod_and_unicode_viter_trap,
+    'object_lock_alias_and_vars_trap': _tx_object_lock_alias_and_vars_trap,
+    'zip_genexpr_pure_splice_trap': _tx_zip_genexpr_pure_splice_trap,
 })
 
 

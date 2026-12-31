@@ -543,6 +543,8 @@ def _range_int_abs(ctx: RangeCtx, op: IntAbs) -> RangeResult:
 
 @_arith.on(group='arith')
 def _range_int_binary(ctx: RangeCtx, op: IntBinary) -> RangeResult:
+    if op.wrapping:
+        return TOP_RANGE
     ar = ctx.range_of(op.args[0])
     br = ctx.range_of(op.args[1])
     r, safe = eval_int_binary(op, ar, br)

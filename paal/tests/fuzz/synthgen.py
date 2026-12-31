@@ -1772,6 +1772,405 @@ class SynthPortableImmortalsProfile(SourceProfile):
         return '\n'.join(lines) + '\n'
 
 
+##
+# Compositional Profile 13: Round-trip wide-int (wrap_u64 + wide_i128 + wrapping side-op CSE)
+
+
+class SynthWideIntChainsProfile(SourceProfile):
+    """
+    Synthesizes programs hammering `FuseWideInts` (`wrap_u64` and 2-word `wide_i128`), `IntBinary(wrapping=True)` vs
+    checked `IntBinary` loop hoisting/CSE, dynamic/negative masks and shifts, Knuth 58-bit divisors, and 62-bit
+    boxed LCG constants across `s59`, `i64`, `i128`, and arbitrary-precision `PyLong` boundaries.
+    """
+
+    @property
+    def name(self) -> str:
+        return 'synth_wide_int_chains'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        lcg_mul = 6364136223846793005
+        lcg_add = 1442695040888963407 + rng.randint(0, 97)
+        mask_bits = rng.choice((16, 24, 32, 48, 52, 58))
+        mask_val = (1 << mask_bits) - 1
+        knuth_div = ((1 << 63) + (1 << 32) - 1) >> 6
+        mod_50 = (1 << 50) + rng.randint(3, 99)
+        rshift_k = rng.randint(17, 45)
+        lshift_k = rng.randint(25, 48)
+        bias = rng.randint(1, 50)
+
+        lines = [
+            f'# seed={seed} mask_bits={mask_bits} mod_50={mod_50}',
+            'class WideBox:',
+            '    def __init__(self, c, d):',
+            '        self.c = c',
+            '        self.d = d',
+            '        self.z = 0',
+            '',
+            f'LCG_MASK = {mask_val}',
+            f'MOD_VAL = {mod_50}',
+            f'KNUTH_DIV = {knuth_div}',
+            'USE_BIG = False',
+            '',
+            'def lcg_and_wrap_cse(seed_v, box, other, n):',
+            '    x = seed_v',
+            '    s = 0',
+            '    t = 0',
+            '    for i in range(n):',
+            f'        x = (x * {lcg_mul} + {lcg_add}) & {mask_val}',
+            '        c1 = box.c + 0',
+            '        d1 = box.d + 0',
+            f'        s += (((x + i) * 17 + (c1 * d1) + (i << {lshift_k})) ^ {bias}) & LCG_MASK',
+            '        other.z = i',
+            '        c2 = box.c + 0',
+            '        d2 = box.d + 0',
+            '        t = c2 * d2',
+            '    return (x, s, t)',
+            '',
+            'def wide_i128_mix(a, b, c, d, m):',
+            '    r1 = (a * b + c) % m',
+            '    r2 = (c - (a * b)) % m',
+            '    r3 = ((a * b + c) ^ d) % KNUTH_DIV',
+            f'    r4 = ((a * b) - c + d) >> {rshift_k}',
+            '    r5 = ((a * b + c) >> 20) & 0x3FFFFFFF',
+            '    return (r1, r2, r3, r4, r5)',
+            '',
+            'def dyn_shift_and_mask(a, b, k, mask):',
+            '    try:',
+            '        v1 = ((a << k) + b) & mask',
+            '    except ValueError as e:',
+            '        v1 = ("valerr", str(e))',
+            '    v2 = (a * b + 12345) & mask',
+            '    return (v1, v2)',
+            '',
+            'def target_wide_ints(step):',
+            '    if USE_BIG or step >= 4:',
+            '        b = WideBox((1 << 40) + step + 3, (1 << 40) + step + 5)',
+            '        a_v, b_v = (1 << 45) + step, -(1 << 44) - step - 1',
+            '    else:',
+            f'        b = WideBox(step + 7, step + {bias + 3})',
+            '        a_v, b_v = step * 1000 + 13, step * 777 - 9',
+            '    other = WideBox(0, 0)',
+            '    r_wrap = lcg_and_wrap_cse(step + 42, b, other, 6)',
+            '    m_use = -MOD_VAL if (step & 1) else MOD_VAL',
+            '    r_wide = wide_i128_mix(a_v, b_v, step * 19 - 5, step * 31 + 7, m_use)',
+            '    shifts = (0, 1, 31, 58, 63, 64, -1 if step >= 5 else 12)',
+            '    masks = (0xFFFF, LCG_MASK, -7 if step >= 5 else 0x3FFFFFF)',
+            '    r_dyn = dyn_shift_and_mask(a_v, b_v, shifts[step % len(shifts)], masks[step % len(masks)])',
+            '    return (r_wrap, r_wide, r_dyn)',
+            '',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 4',
+            'MUTATE_PHASES = 1',
+            'TARGETS = ("lcg_and_wrap_cse", "wide_i128_mix", "dyn_shift_and_mask", "target_wide_ints")',
+            'REFCOUNT_WATCH = ("WideBox", "lcg_and_wrap_cse", "wide_i128_mix")',
+            '',
+            'def run_typical(step):',
+            '    return target_wide_ints(step)',
+            '',
+            'def run_adversarial(step):',
+            '    return target_wide_ints(step + 4)',
+            '',
+            'def mutate_state(phase):',
+            '    global USE_BIG, LCG_MASK',
+            '    USE_BIG = True',
+            '    LCG_MASK = 0xFFFFFF if (phase & 1) == 0 else -15',
+            '',
+            'def refcount_probe(sentinels):',
+            '    b = WideBox((1 << 40) + 1, (1 << 40) + 2)',
+            '    o = WideBox(0, 0)',
+            '    r = lcg_and_wrap_cse(5, b, o, 3)',
+            '    w = wide_i128_mix(1 << 42, 1 << 41, 7, 9, MOD_VAL)',
+            '    return (r[0], w[0], sentinels[0] is sentinels[0])',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
+##
+# Compositional Profile 14: Unboxed divmod, VirtualStrIter / VirtualEnumIter(str), zip & pure genexpr splice
+
+
+class SynthDivmodStrIterZipGenexprProfile(SourceProfile):
+    """
+    Synthesizes programs stressing unboxed `divmod` -> `VirtualTuple` (unpack, escape, negative/zero/float/bigint),
+    `VirtualStrIter` & `VirtualEnumIter(str)` across ASCII/Latin-1/UCS-2/UCS-4 strings, and pure `<genexpr>` callee
+    splicing + `zip(...)` fusion (including `strict=True` unequal-length `ValueError`).
+    """
+
+    @property
+    def name(self) -> str:
+        return 'synth_divmod_str_iter_zip_genexpr'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        mult = rng.randint(2, 9)
+        bias = rng.randint(1, 31)
+        ascii_s = f'paal_{seed}_abcXYZ0123'
+        latin1_s = f'caf\\xe9_{seed}_\\xff\\xe0'
+        ucs2_s = f'hi\\u2603\\u03b1_{seed}_\\ufffd'
+        ucs4_s = f'go\\U0001f680\\U00010400_{seed}_z'
+
+        lines = [
+            f'# seed={seed} mult={mult} bias={bias}',
+            f'STRINGS = ("{ascii_s}", "{latin1_s}", "{ucs2_s}", "{ucs4_s}")',
+            'STRICT_ZIP = False',
+            '',
+            'def _pure_weight(x, y):',
+            f'    return (x * {mult} + y + {bias}) ^ (x & 7)',
+            '',
+            'def divmod_kernels(a, b):',
+            '    try:',
+            '        q, r = divmod(a, b)',
+            '        escaped = divmod(a + 1, b)',
+            '        return (q, r, escaped[0] + escaped[1])',
+            '    except ZeroDivisionError as e:',
+            '        return ("zde", type(e).__name__)',
+            '',
+            'def str_viter_kernel(s, stop_at):',
+            '    acc = 0',
+            '    for ch in s:',
+            '        acc += ord(ch)',
+            '    acc2 = 0',
+            '    for idx, ch in enumerate(s):',
+            '        if idx == stop_at:',
+            '            break',
+            '        acc2 += (idx + 1) * ord(ch)',
+            '    return (acc, acc2)',
+            '',
+            'def zip_genexpr_kernel(xs, ys, strict_flag):',
+            '    s1 = sum(_pure_weight(a, b) for a, b in zip(xs, ys))',
+            '    s2 = sum(i * (a + b) for i, (a, b) in enumerate(zip(xs, ys)))',
+            '    has_big = any((a * b) > 50 for a, b in zip(xs, ys))',
+            '    try:',
+            '        pairs = tuple((a, b) for a, b in zip(xs, ys, strict=strict_flag))',
+            '        n_pairs = len(pairs)',
+            '    except ValueError:',
+            '        n_pairs = -1',
+            '    return (s1, s2, has_big, n_pairs)',
+            '',
+            'def target_divmod_str_zip(step):',
+            '    divs = (7, -5, 13, 0 if step >= 6 else 3, (1 << 70) + 1 if step >= 5 else 11)',
+            '    d = divs[step % len(divs)]',
+            '    a = (-1000 - step * 17) if (step & 1) else (1000 + step * 23)',
+            '    r_dm = divmod_kernels(a, d)',
+            '    s = STRINGS[step % len(STRINGS)]',
+            '    r_str = str_viter_kernel(s, 4 + (step % 5))',
+            '    xs = [step + i for i in range(6)]',
+            '    ys = [step * 2 + i for i in range(5 if (step >= 5 or STRICT_ZIP) else 6)]',
+            '    r_zip = zip_genexpr_kernel(xs, ys, STRICT_ZIP or step >= 5)',
+            '    return (r_dm, r_str, r_zip)',
+            '',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 4',
+            'MUTATE_PHASES = 1',
+            'TARGETS = ("_pure_weight", "divmod_kernels", "str_viter_kernel",',
+            '           "zip_genexpr_kernel", "target_divmod_str_zip")',
+            'REFCOUNT_WATCH = ("STRINGS", "divmod_kernels", "zip_genexpr_kernel")',
+            '',
+            'def run_typical(step):',
+            '    return target_divmod_str_zip(step)',
+            '',
+            'def run_adversarial(step):',
+            '    return target_divmod_str_zip(step + 4)',
+            '',
+            'def mutate_state(phase):',
+            '    global STRICT_ZIP',
+            '    STRICT_ZIP = (phase % 2 == 0)',
+            '',
+            'def refcount_probe(sentinels):',
+            '    r1 = divmod_kernels(123, 7)',
+            '    r2 = str_viter_kernel(STRINGS[2], 3)',
+            '    r3 = zip_genexpr_kernel([1, 2, 3], [4, 5, 6], False)',
+            '    return (r1[0], r2[0], r3[0], sentinels[0] is sentinels[0])',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
+##
+# Compositional Profile 15: ObjectLock scalar-field caching & StoreField(locked=True, trylock_only=True)
+
+
+class SynthObjectLockScalarFieldsProfile(SourceProfile):
+    """
+    Synthesizes programs hammering `ObjectLock` scalar-field caching and `StoreField(locked=True, trylock_only=True)`
+    across plain and `__slots__` objects, aliased parameters (`o1 is o2`), `vars()` / `__dict__` mid-loop mutation,
+    attribute deletion, type/descriptor swaps, and cross-thread contention via `chaos.py`.
+    """
+
+    @property
+    def name(self) -> str:
+        return 'synth_object_lock_scalar_fields'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        k1 = rng.randint(2, 7)
+        k2 = rng.randint(3, 11)
+        iters = rng.randint(6, 12)
+
+        lines = [
+            f'# seed={seed} k1={k1} k2={k2}',
+            'class PlainState:',
+            '    def __init__(self, x, y, f):',
+            '        self.x = x',
+            '        self.y = y',
+            '        self.f = f',
+            '        self.tag = "ok"',
+            '',
+            'class SlottedState:',
+            '    __slots__ = ("x", "y", "f", "tag")',
+            '    def __init__(self, x, y, f):',
+            '        self.x = x',
+            '        self.y = y',
+            '        self.f = f',
+            '        self.tag = "slot"',
+            '',
+            'SHARED_PLAIN = PlainState(1, 2, 0.5)',
+            'SHARED_SLOT = SlottedState(3, 4, 1.5)',
+            '',
+            'def locked_scalar_loop(a, b, n, mutate_dict):',
+            '    acc = 0',
+            '    for i in range(n):',
+            f'        a.x = a.x + b.y + {k1}',
+            f'        b.y = b.y + (i & 3) + {k2}',
+            '        a.f = a.f + 0.25',
+            '        if mutate_dict and i == 2 and hasattr(a, "__dict__"):',
+            '            vars(a)["x"] = a.x + 100',
+            '            vars(a)["extra"] = i',
+            '        acc += a.x - b.y',
+            '    return (acc, a.x, b.y, int(a.f * 4))',
+            '',
+            'def target_object_lock(step):',
+            '    p1 = PlainState(step + 1, step + 2, 1.0)',
+            '    p2 = PlainState(step + 3, step + 4, 2.0)',
+            '    s1 = SlottedState(step + 5, step + 6, 0.5)',
+            '    s2 = SlottedState(step + 7, step + 8, 1.5)',
+            f'    r1 = locked_scalar_loop(p1, p2, {iters}, False)',
+            f'    r2 = locked_scalar_loop(p1, p1, {iters}, step >= 4)',
+            f'    r3 = locked_scalar_loop(s1, s2, {iters}, False)',
+            f'    r4 = locked_scalar_loop(s1, s1, {iters}, False)',
+            '    if step >= 5:',
+            '        del p2.y',
+            '        try:',
+            '            r5 = locked_scalar_loop(p2, p1, 2, False)',
+            '        except AttributeError:',
+            '            r5 = ("attrerr",)',
+            '    else:',
+            '        r5 = ("ok",)',
+            '    return (r1, r2, r3, r4, r5)',
+            '',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 3',
+            'MUTATE_PHASES = 1',
+            'TARGETS = ("locked_scalar_loop", "target_object_lock")',
+            'REFCOUNT_WATCH = ("PlainState", "SlottedState", "SHARED_PLAIN", "SHARED_SLOT")',
+            '',
+            'def run_typical(step):',
+            '    return target_object_lock(step)',
+            '',
+            'def run_adversarial(step):',
+            '    return target_object_lock(step + 4)',
+            '',
+            'def mutate_state(phase):',
+            '    PlainState.bonus = phase + 1',
+            '',
+            'def refcount_probe(sentinels):',
+            '    p1 = PlainState(1, 2, 0.5)',
+            '    p2 = PlainState(3, 4, 1.5)',
+            '    p1.tag = sentinels[0]',
+            '    r = locked_scalar_loop(p1, p2, 4, False)',
+            '    p1.tag = None',
+            '    return (r[0], sentinels[0] is sentinels[0])',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
+##
+# Compositional Profile 16: Value-ranked inlining planner, post-lift [FL] retraction, & profitability gating
+
+
+class SynthRankedInliningAndProfitProfile(SourceProfile):
+    """
+    Synthesizes programs hammering value-ranked inlining (`planner.py`), post-lift `[FL]` retraction, and two-stage
+    profitability gating (`_retired_profiles` weak retention + caller splicing + wait-queue re-tiering on global/
+    callee mutation).
+    """
+
+    @property
+    def name(self) -> str:
+        return 'synth_ranked_inlining_and_profit'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        n_helpers = rng.randint(6, 9)
+        coefs = [rng.randint(2, 13) for _ in range(n_helpers)]
+        biases = [rng.randint(1, 29) for _ in range(n_helpers)]
+
+        lines = [
+            f'# seed={seed} n_helpers={n_helpers}',
+            'SCALE = 3',
+            'COLD_RAISE = False',
+            '',
+        ]
+        for idx in range(n_helpers):
+            lines.extend([
+                f'def _hlp_{idx}(x):',
+                f'    return (x * {coefs[idx]} + {biases[idx]}) ^ (x >> 1)',
+                '',
+            ])
+
+        # Helper with a cold arm that allocates/raises (triggers [FL] retraction when spliced or taken).
+        lines.extend([
+            'def _maybe_cold(x, flag):',
+            '    if flag:',
+            '        return [x, x + 1, x + 2]',
+            '    return x * SCALE + 1',
+            '',
+            '# Loop-free glue wrapper that hits Stage-2 profitability refusal while tiny `_hlp_0` stays spliceable.',
+            'def _unprofitable_glue(a, b, c):',
+            '    s = repr(_hlp_0(a)) + "|" + str(_hlp_1(b)) + "|" + repr(c)',
+            '    return (len(s), s[:8])',
+            '',
+            'def hot_ranked_caller(n, flag):',
+            '    acc = 0',
+            '    for i in range(n):',
+        ])
+        for idx in range(n_helpers):
+            lines.append(f'        acc += _hlp_{idx}(i + (acc & 15))')
+        lines.extend([
+            '        v = _maybe_cold(i, flag and i == n - 1)',
+            '        acc += len(v) if isinstance(v, list) else v',
+            '    return acc',
+            '',
+            'def target_ranked_profit(step):',
+            '    g = _unprofitable_glue(step, step + 1, step + 2)',
+            '    h = hot_ranked_caller(8 + (step % 4), COLD_RAISE or step >= 5)',
+            '    return (g, h)',
+            '',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 3',
+            'MUTATE_PHASES = 2',
+            'TARGETS = ("_hlp_0", "_hlp_1", "_maybe_cold", "_unprofitable_glue",',
+            '           "hot_ranked_caller", "target_ranked_profit")',
+            'REFCOUNT_WATCH = ("_hlp_0", "_unprofitable_glue", "hot_ranked_caller")',
+            '',
+            'def run_typical(step):',
+            '    return target_ranked_profit(step)',
+            '',
+            'def run_adversarial(step):',
+            '    return target_ranked_profit(step + 4)',
+            '',
+            'def mutate_state(phase):',
+            '    global SCALE, COLD_RAISE, _hlp_0',
+            '    if phase == 0:',
+            '        SCALE = 7',
+            '        COLD_RAISE = True',
+            '    else:',
+            '        _hlp_0 = lambda x: (x * 5 + 11)',
+            '',
+            'def refcount_probe(sentinels):',
+            '    r = hot_ranked_caller(5, False)',
+            '    g = _unprofitable_glue(1, 2, 3)',
+            '    return (r, g[0], sentinels[0] is sentinels[0])',
+        ])
+        return '\n'.join(lines) + '\n'
+
+
 SYNTH_SOURCE_PROFILES: tuple[tuple[SourceProfile, float], ...] = (
     (SynthAliasLoopsProfile(), 1.8),
     (SynthVarargsGuardsProfile(), 1.8),
@@ -1785,4 +2184,8 @@ SYNTH_SOURCE_PROFILES: tuple[tuple[SourceProfile, float], ...] = (
     (SynthPostLeafProtocolsProfile(), 1.9),
     (SynthGcUnboxedResurrectionProfile(), 1.8),
     (SynthPortableImmortalsProfile(), 1.9),
+    (SynthWideIntChainsProfile(), 2.0),
+    (SynthDivmodStrIterZipGenexprProfile(), 2.0),
+    (SynthObjectLockScalarFieldsProfile(), 2.0),
+    (SynthRankedInliningAndProfitProfile(), 2.0),
 )

@@ -185,6 +185,8 @@ def _v_materialize_local(op: MaterializeLocal) -> None:
 
 @_rb.on()
 def _v_int_binary(op: IntBinary) -> None:
+    if op.wrapping and (op.checked or op.state is not None):
+        raise VerifyError(f'{_what(op)} is wrapping and must be unchecked with no frame state')
     if op.checked and op.op not in ('min', 'max', 'and', 'or', 'xor') and op.state is None:
         raise VerifyError(f'{_what(op)} can leave and has no frame state')
 

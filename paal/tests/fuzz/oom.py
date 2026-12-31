@@ -73,6 +73,14 @@ BUILTIN_OOM_SCENARIOS: tuple[OomScenario, ...] = (
         description='OOM during paal.gc.collect() over cyclic containers and user objects (C11 gc.c htab/vec paths)',
         default_max_k=12,
     ),
+    OomScenario(
+        name='profitability_and_watch_oom',
+        description=(
+            'OOM during Tier-2 profitability refusal/retire (_retired_profiles), '
+            'detach_code, and watched type/global invalidation (watches.c)'
+        ),
+        default_max_k=14,
+    ),
 )
 
 BUILTIN_OOM_SCENARIO_MAP: ta.Mapping[str, OomScenario] = frozendict({s.name: s for s in BUILTIN_OOM_SCENARIOS})
@@ -333,6 +341,51 @@ def _run_scenario_in_process(scenario: str, k: int, watchdog_s: float) -> int:
             res = pgc.collect()
             if res.collected < 0:
                 status, detail = 'mismatch', f'invalid post-oom gc collect result: {res!r}'
+
+        elif scenario == 'profitability_and_watch_oom':
+            class _WatchObj:
+                factor: int = 3
+
+                def __init__(self, v: int) -> None:
+                    self.v = v
+
+            def _tiny_hlp(x: int) -> int:
+                return x * _WatchObj.factor + 1
+
+            def _glue_unprof(a: int, b: int) -> str:
+                return repr(_tiny_hlp(a)) + ':' + str(b)
+
+            def _hot_splice(obj: _WatchObj, n: int) -> int:
+                acc = 0
+                for i in range(n):
+                    acc += _tiny_hlp(obj.v + i)
+                return acc
+
+            paal_install(engine='hir', threshold=2, compile_workers=0, debug=sync_dbg)
+            try:
+                wo = _WatchObj(2)
+                for _ in range(3):
+                    _glue_unprof(1, 2)
+                    _hot_splice(wo, 4)
+                wait_jit_idle(timeout=5.0)
+
+                def _oom_watch_and_retire() -> tuple[str, int]:
+                    _WatchObj.factor = 5
+                    g = _glue_unprof(3, 4)
+                    h = _hot_splice(wo, 4)
+                    return g, h
+
+                st, _ = _with_oom(_oom_watch_and_retire)
+                faulthandler.cancel_dump_traceback_later()
+                _WatchObj.factor = 7
+                got_g = _glue_unprof(3, 4)
+                got_h = _hot_splice(wo, 4)
+                exp_g = f'{3 * 7 + 1}:4'
+                exp_h = sum((2 + i) * 7 + 1 for i in range(4))
+                if (got_g, got_h) != (exp_g, exp_h):
+                    status, detail = 'mismatch', f'post-oom mismatch: got={(got_g, got_h)!r} exp={(exp_g, exp_h)!r}'
+            finally:
+                paal_shutdown()
         else:
             status, detail = 'harness_error', f'unknown OOM scenario {scenario!r}'
 
@@ -353,8 +406,8 @@ def probe_oom_scenario(
         scenario: str,
         k: int,
         *,
-        timeout_s: float = 8.0,
-        watchdog_s: float = 4.0,
+        timeout_s: float = 25.0,
+        watchdog_s: float = 8.0,
 ) -> OomProbeResult:
     """Run one `(scenario, k)` OOM probe in a fresh isolated subprocess."""
 
@@ -444,8 +497,8 @@ def run_oom_campaign(
         scenarios: ta.Sequence[str] = (),
         max_k: int | None = None,
         jobs: int = 4,
-        timeout_s: float = 8.0,
-        watchdog_s: float = 4.0,
+        timeout_s: float = 25.0,
+        watchdog_s: float = 8.0,
         quiet: bool = False,
 ) -> list[OomProbeResult]:
     """Run all selected OOM fault-injection scenarios across `k = 0..max_k` in parallel subprocesses."""

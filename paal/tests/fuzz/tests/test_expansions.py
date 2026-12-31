@@ -22,6 +22,7 @@ from ..chaos import run_module_chaos
 from ..cli import main as cli_main
 from ..models import CEVAL_MODE
 from ..models import HIR_MODE
+from ..models import HIR_NOPROFIT_MODE
 from ..models import HIR_RELAXED_MODE
 from ..models import HIR_RELOC_RELAXED_MODE
 from ..models import HIR_RELOC_WORKER_MODE
@@ -63,6 +64,10 @@ def test_synth_profiles_registered_and_deterministic_in_ceval():
         'synth_post_leaf_protocols',
         'synth_gc_unboxed_resurrection',
         'synth_portable_immortals',
+        'synth_wide_int_chains',
+        'synth_divmod_str_iter_zip_genexpr',
+        'synth_object_lock_scalar_fields',
+        'synth_ranked_inlining_and_profit',
     }
     for name in names:
         assert name in DEFAULT_REGISTRY.names()
@@ -96,6 +101,10 @@ def test_new_ast_transforms_registered_and_valid_in_ceval():
         'post_leaf_frame_and_del_trap',
         'portable_immortal_const_vault_trap',
         'c11_watch_htab_reclaim_storm',
+        'wide_int_hoist_cse_and_mod_trap',
+        'divmod_and_unicode_viter_trap',
+        'object_lock_alias_and_vars_trap',
+        'zip_genexpr_pure_splice_trap',
     )
     base = generate_source_case(5, profile='arith')
     tap = EngineTap(CEVAL_MODE)
@@ -140,6 +149,10 @@ def test_new_synth_profiles_polluters_and_modes_match_ceval_under_hir(tmp_path):
             'synth_post_leaf_protocols',
             'synth_gc_unboxed_resurrection',
             'synth_portable_immortals',
+            'synth_wide_int_chains',
+            'synth_divmod_str_iter_zip_genexpr',
+            'synth_object_lock_scalar_fields',
+            'synth_ranked_inlining_and_profit',
         ):
             case = generate_source_case(17, profile=prof)
             ref, ref_err = ceval_w.run_case(case, timeout_s=90.0, refcount_calls=4)
@@ -152,6 +165,8 @@ def test_new_synth_profiles_polluters_and_modes_match_ceval_under_hir(tmp_path):
             'xclose_coro_func_churn',
             'fork_quiesce_polluter',
             'gc_unboxed_packed_churn',
+            'profitability_retire_splice_polluter',
+            'object_lock_and_wide_int_churn',
         ):
             assert polluter_kind in POLLUTER_NAMES
             pcase = generate_polluter_case(9, kind=polluter_kind)
@@ -197,6 +212,19 @@ def test_new_synth_profiles_polluters_and_modes_match_ceval_under_hir(tmp_path):
         timeout_s=90.0,
     )
     assert got_rr.ok, (got_rr.failure_kind, got_rr.failure_detail, err_rr)
+
+    # Verify hir-noprofit mode (profitability gating disabled, forcing full Tier-2).
+    np_case = generate_source_case(21, profile='synth_ranked_inlining_and_profit')
+    np_ref, np_ref_err = run_standalone(np_case, CEVAL_MODE, refcount_calls=4)
+    assert np_ref.ok and np_ref.phases is not None, (np_ref, np_ref_err)
+    got_np, err_np = run_standalone(
+        np_case,
+        HIR_NOPROFIT_MODE,
+        expected=np_ref.phases,
+        refcount_calls=4,
+        timeout_s=90.0,
+    )
+    assert got_np.ok, (got_np.failure_kind, got_np.failure_detail, err_np)
 
 
 def test_whole_module_refcount_oracle_detects_function_and_default_leaks():
@@ -299,9 +327,13 @@ def test_oom_cli_list_and_graceful_execution(capsys):
     assert 'first_sight_entry' in BUILTIN_OOM_SCENARIO_MAP
     assert 'reclaim_and_sweep_oom' in BUILTIN_OOM_SCENARIO_MAP
     assert 'gc_collect_oom' in BUILTIN_OOM_SCENARIO_MAP
+    assert 'profitability_and_watch_oom' in BUILTIN_OOM_SCENARIO_MAP
     assert cli_main(['list']) == 0
     out = capsys.readouterr().out
     assert 'synth_alias_loops' in out
+    assert 'synth_wide_int_chains' in out
+    assert 'hir-noprofit' in out
+    assert 'profitability_and_watch_oom' in out
     assert 'synth_jump_tables_and_switches' in out
     assert 'first_sight_entry' in out
     assert 'reclaim_and_sweep_oom' in out

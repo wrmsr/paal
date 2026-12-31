@@ -237,12 +237,12 @@ def _phi_range(
         return (0, init_hi)
 
     # Rule 3: non-negative monotone-increasing (`i = 0; while i < n: i += k`, `k >= 0`).
-    # Sound because HIR `IntBinary('add')` traps on `>= 2**59` (never wraps negative).
+    # Sound because non-wrapping HIR `IntBinary('add')` traps on `>= 2**59` (never wraps negative).
     mono_ok = True
     for bv in back_vals:
         if bv is phi:
             continue
-        if isinstance(bv, IntBinary) and bv.op == 'add':
+        if isinstance(bv, IntBinary) and bv.op == 'add' and not bv.wrapping:
             other: Value | None = None
             if bv.args[0] is phi:
                 other = bv.args[1]

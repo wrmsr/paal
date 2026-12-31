@@ -18,6 +18,7 @@ from .. import is_installed
 from .. import shutdown
 from .. import take_compile_request
 from ..asm.arch.arm64.assembler import Arm64Assembler
+from ..testing import jit_session
 from ..testing import wait_compiled
 
 
@@ -331,8 +332,7 @@ def test_hot_code_reaches_jit_thread() -> None:
             pass
         return C
 
-    install(threshold=3, call_stats=True)
-    try:
+    with jit_session(threshold=3, call_stats=True):
         for _ in range(10):
             assert f(2) is not None
 
@@ -352,8 +352,6 @@ def test_hot_code_reaches_jit_thread() -> None:
         assert 'LOAD_BUILD_CLASS' in failure.detail
         assert any('LOAD_BUILD_CLASS' in instr for instr in failure.instructions)
         assert get_compiled_metadata(f) is None
-    finally:
-        shutdown()
 
 
 def test_jit_thread_compiles_add() -> None:

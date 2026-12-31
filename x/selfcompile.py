@@ -53,11 +53,11 @@ from paal.hir.runtime.compiling import INLINE_REFCOUNTS
 from paal.mir.render import render_records
 from paal.mir.stage import module_code
 from paal.qbe import driver as qbe_driver
-from paal.qbe import il as qbe_il
-from paal.qbe import util as qbe_util
 from paal.qbe.arch.amd64 import targ as amd64_targ
 from paal.qbe.arch.arm64 import targ as arm64_targ
-from paal.qbe.asmemit import AsmOut
+from paal.qbe.emit.asm import AsmOut
+from paal.qbe.frontend import il as qbe_il
+from paal.qbe.ir.options import CompileOptions
 from paal.symbols import SymbolTable
 from paal.utils import check
 
@@ -170,26 +170,33 @@ def discover_files(
 
 def _compile_backend(records: list[qbe_il.Record], arch: str) -> ArchStats:
     targ_fn, asm_arch = _TARGETS[arch]
-    ctx = qbe_util.Context()
     targ = targ_fn()
 
     captured = [0, 0, 0]  # [slot, nblk, ntmp]
     orig_emit = check.not_none(targ.asmemitfn)
 
-    def wrapped_emit(c: qbe_util.Context, fn: ta.Any, out: AsmOut) -> None:
+    def wrapped_emit(
+            fn: ta.Any,
+            t_: ta.Any,
+            strings: ta.Any,
+            emit_state: ta.Any,
+            out: AsmOut,
+            options: CompileOptions,
+            stackmap_sink: ta.Any,
+            check_abort: ta.Any,
+    ) -> None:
         captured[0] = fn.slot
         captured[1] = fn.nblk
         captured[2] = len(fn.tmp)
-        orig_emit(c, fn, out)
+        orig_emit(fn, t_, strings, emit_state, out, options, stackmap_sink, check_abort)
 
-    qbe_util.set_target(ctx, dc.replace(targ, asmemitfn=wrapped_emit))
-    ctx.options['ssa_input'] = True
-    ctx.options['comments'] = False
-    ctx.options['textonly'] = True
+    wrapped_targ = dc.replace(targ, asmemitfn=wrapped_emit)
+    opts = CompileOptions(ssa_input=True, comments=False, textonly=True)
     t0 = time.perf_counter()
     out = AsmOut(asm_arch)
-    qbe_driver.Driver(ctx, None, asm=out).build(records, '<selfcompile>')
-    code_bytes = len(module_code(out.finish(ctx)))
+    drv = qbe_driver.Driver(wrapped_targ, None, asm=out, options=opts)
+    drv.build(records, '<selfcompile>')
+    code_bytes = len(module_code(out.finish(wrapped_targ, drv.emit_state, options=opts)))
     elapsed = time.perf_counter() - t0
     return ArchStats(
         seconds=elapsed,

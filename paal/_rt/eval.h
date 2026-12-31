@@ -89,6 +89,26 @@ local_monitors_active_locked(PyCodeObject *code);
 __attribute__((noinline)) bool
 global_monitors_clean_slow(PyThreadState *tstate);
 
+__attribute__((noinline)) bool
+clear_stale_gil_drop_request_slow(PyThreadState *tstate);
+
+// CPython 3.15.3t bug (Python/ceval_gil.c): transient GIL enable/disable on C-extension import
+// (_PyEval_EnableGILTransient / _PyEval_DisableGIL) can leave _PY_GIL_DROP_REQUEST_BIT set on another thread
+// after gil->enabled returns to 0, and _Py_HandlePending() never clears it while the GIL is disabled. Called
+// strictly on slow paths after eval_breaker has already failed a fast check.
+static inline bool
+clear_stale_gil_drop_request(PyThreadState *tstate)
+{
+#ifdef Py_GIL_DISABLED
+    if ((_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_GIL_DROP_REQUEST_BIT) != 0) {
+        return clear_stale_gil_drop_request_slow(tstate);
+    }
+#else
+    (void)tstate;
+#endif
+    return false;
+}
+
 PyObject *
 eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag);
 
@@ -321,7 +341,12 @@ run_native(
         // points (docs/65: the signal was delivered after the generator had gone on and returned). So with anything
         // pending this resume is the interpreter's, which does exactly that; the next one comes back here.
         if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
-            return _PyEval_EvalFrameDefault(tstate, frame, 0);
+            if (
+                !clear_stale_gil_drop_request(tstate) ||
+                (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) != 0
+            ) {
+                return _PyEval_EvalFrameDefault(tstate, frame, 0);
+            }
         }
     }
 
@@ -493,8 +518,16 @@ invoke_frameless_raw(
         return false;
     }
 
-    if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) != _Py_atomic_load_uintptr_relaxed(&clean_ivers)) {
-        return false;
+    if (__builtin_expect(
+        _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) != _Py_atomic_load_uintptr_relaxed(&clean_ivers),
+        0
+    )) {
+        if (
+            !clear_stale_gil_drop_request(tstate) ||
+            _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) != _Py_atomic_load_uintptr_relaxed(&clean_ivers)
+        ) {
+            return false;
+        }
     }
 
     uintptr_t tid = _Py_ThreadId();

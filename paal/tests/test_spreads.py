@@ -14,6 +14,7 @@ from .. import _rt
 from .. import get_code_state
 from .. import install
 from .. import shutdown
+from ..testing import jit_session
 
 
 ##
@@ -162,8 +163,7 @@ def test_a_call_with_both_spreads_keeps_its_references() -> None:
             for call, want in calls:
                 assert call() == want
 
-    install(threshold=1)
-    try:
+    with jit_session(threshold=1):
         deadline = time.monotonic() + 60.0
         while time.monotonic() < deadline:
             spin(20)
@@ -177,5 +177,3 @@ def test_a_call_with_both_spreads_keeps_its_references() -> None:
         spin(300)
         assert [sys.getrefcount(o) for o in watched] == before
         assert held.args is args and held.args == (o1, o2)  # (not a tuple freed under it and made again as another)
-    finally:
-        shutdown()

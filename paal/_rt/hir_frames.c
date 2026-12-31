@@ -320,7 +320,12 @@ hir_leave_callee(
     }
 
     if ((flags & 1) && _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) != entry_breaker) {
-        return 1;
+        if (
+            !clear_stale_gil_drop_request(tstate) ||
+            _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) != entry_breaker
+        ) {
+            return 1;
+        }
     }
 
     VirtPool *pool = ((flags & 4) && tls_virt_pool != NULL && tls_virt_pool->tstate == tstate)
@@ -513,6 +518,8 @@ hir_finish_pushed(
         ) {
             if (_Py_HandlePending(tstate) != 0) {
                 result = NULL;
+            } else {
+                clear_stale_gil_drop_request(tstate);
             }
         }
 

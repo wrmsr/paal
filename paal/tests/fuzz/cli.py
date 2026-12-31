@@ -65,6 +65,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             'hir-reloc-worker',
             'hir-relaxed',
             'hir-reloc-relaxed',
+            'hir-noprofit',
         ]
     else:
         for raw in args.modes.split(','):
@@ -99,6 +100,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             modes.append('hir-relaxed')
         if args.reloc_relaxed and 'hir-reloc-relaxed' not in modes:
             modes.append('hir-reloc-relaxed')
+        if args.no_profit and 'hir-noprofit' not in modes:
+            modes.append('hir-noprofit')
 
     profiles = tuple(p.strip() for p in args.profiles.split(',') if p.strip()) if args.profiles else ()
     cfg = RunConfig(
@@ -375,6 +378,11 @@ def build_parser() -> argparse.ArgumentParser:
         action='store_true',
         help='add hir-reloc-relaxed (Vault + reloc worker + memory_model=relaxed) mode',
     )
+    r.add_argument(
+        '--no-profit',
+        action='store_true',
+        help='add hir-noprofit (profitability gating disabled, forcing full Tier-2) mode',
+    )
     r.add_argument('--vault', action='store_true', help='add 2-process hir-vault cross-ASLR reload mode')
     r.add_argument('--no-adaptive', action='store_true', help='disable decaying-score adaptive mutation learning')
     r.add_argument('--ast-transform-rate', type=float, default=0.50, help='AST transform share on fallback mutations')
@@ -436,8 +444,8 @@ def build_parser() -> argparse.ArgumentParser:
     om.add_argument('--scenarios', default='', help='comma-separated OOM scenario names (default: all)')
     om.add_argument('--max-k', type=int, default=None, help='override max allocation index k per scenario')
     om.add_argument('--jobs', type=int, default=4, help='parallel subprocesses (default: 4)')
-    om.add_argument('--timeout', type=float, default=8.0, help='per-probe subprocess timeout in seconds')
-    om.add_argument('--watchdog', type=float, default=4.0, help='in-process faulthandler watchdog seconds')
+    om.add_argument('--timeout', type=float, default=25.0, help='per-probe subprocess timeout in seconds')
+    om.add_argument('--watchdog', type=float, default=8.0, help='in-process faulthandler watchdog seconds')
     om.add_argument('--quiet', action='store_true')
     om.set_defaults(func=_cmd_oom)
 

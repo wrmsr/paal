@@ -432,3 +432,115 @@ def test_wide_ints_cross_process_vault_reload() -> None:
         assert rl['r1'] == want_lcg and rl['r2'] == want_pow, rl
         assert rl['d1'] == 0 and rl['d2'] == 0, rl
         assert rl['from_cache'] == [True, True], rl
+
+
+##
+# Regression tests for FuseWideInts IR/CSE soundness
+
+
+class _WrapCseBox:
+    def __init__(self, c: int, d: int) -> None:
+        self.c = c
+        self.d = d
+        self.z = 0
+
+
+def _wrap_side_op_cse_loop(a: int, b: int, box: _WrapCseBox, other: _WrapCseBox, n: int) -> tuple[int, int]:
+    s = 0
+    t = 0
+    for i in range(n):
+        c1 = box.c + 0
+        d1 = box.d + 0
+        s += (((a + i) * b + (c1 * d1)) & 0xFFFF)
+        other.z = i
+        c2 = box.c + 0
+        d2 = box.d + 0
+        t = c2 * d2
+    return s, t
+
+
+def test_wrap_u64_side_op_does_not_cse_into_checked_int_binary() -> None:
+    box_small = _WrapCseBox(3, 5)
+    other = _WrapCseBox(0, 0)
+    box_big = _WrapCseBox((1 << 40) + 3, (1 << 40) + 5)
+    want_small = _wrap_side_op_cse_loop(7, 11, box_small, other, 10)
+    want_big = _wrap_side_op_cse_loop(7, 11, box_big, other, 5)
+
+    with hir_session(threshold=2, fresh=True, direct_entries=True):
+        drive(_wrap_side_op_cse_loop, [(7, 11, box_small, other, 10)])
+        g = graph_of(_wrap_side_op_cse_loop)
+        assert 'IntWideChain wrap_u64' in g, g
+        assert 'mul wrapping' in g, g
+        assert _wrap_side_op_cse_loop(7, 11, box_small, other, 10) == want_small
+        assert _wrap_side_op_cse_loop(7, 11, box_big, other, 5) == want_big
+
+
+def test_fuse_boxed_chain_preserves_duped_box_and_intermediates() -> None:
+    from ...bytecode.decoding import decode
+    from ..ir.graphs import Block
+    from ..ir.graphs import Graph
+    from ..ir.graphs import Return
+    from ..ir.ops import BoxInt
+    from ..ir.ops import Close
+    from ..ir.ops import Const
+    from ..ir.ops import ConstInt
+    from ..ir.ops import Dup
+    from ..ir.ops import IntArithObj
+    from ..ir.ops import IntMask
+    from ..ir.ops import Op
+    from ..ir.states import FrameState
+    from ..ir.verifying import verify
+    from ..passes.wideints import FuseWideInts
+
+    def _dummy(x: int) -> int:
+        return x
+
+    def _emit(g: Graph, blk: Block, op: Op) -> Op:
+        g.add(op)
+        blk.ops.append(op)
+        return op
+
+    dec = decode(_dummy.__code__)
+    st = FrameState(instr=dec.instrs[0])
+
+    # Case 1: BoxInt leaf consumed through Dup must not be deleted while Dup remains live.
+    b0 = Block(number=0)
+    g1 = Graph(decoded=dec, nlocalsplus=1, entry=b0, blocks=[b0])
+    ci = _emit(g1, b0, ConstInt(value=7))
+    bx = _emit(g1, b0, BoxInt(args=[ci]))
+    dp = _emit(g1, b0, Dup(args=[bx]))
+    k1 = _emit(g1, b0, Const(obj=6364136223846793005))
+    k2 = _emit(g1, b0, Const(obj=1442695040888963407))
+    mul = _emit(g1, b0, IntArithObj(op='mul', args=[dp, k1], state=st))
+    add = _emit(g1, b0, IntArithObj(op='add', args=[mul, k2], state=st))
+    msk = _emit(g1, b0, IntMask(mask=0xFFFF, args=[add], state=st))
+    _emit(g1, b0, Close(args=[mul]))
+    _emit(g1, b0, Close(args=[add]))
+    _emit(g1, b0, Close(args=[dp]))
+    _emit(g1, b0, Close(args=[bx]))
+    out = _emit(g1, b0, BoxInt(args=[msk]))
+    b0.term = Return(value=out, owned=True)
+    verify(g1)
+    FuseWideInts().run(g1)
+    verify(g1)
+
+    # Case 2: Intermediate IntArithObj consumed through Dup must not be deleted while Dup remains live.
+    b1 = Block(number=0)
+    g2 = Graph(decoded=dec, nlocalsplus=1, entry=b1, blocks=[b1])
+    ci2 = _emit(g2, b1, ConstInt(value=7))
+    bx2 = _emit(g2, b1, BoxInt(args=[ci2]))
+    k1b = _emit(g2, b1, Const(obj=6364136223846793005))
+    k2b = _emit(g2, b1, Const(obj=1442695040888963407))
+    mul2 = _emit(g2, b1, IntArithObj(op='mul', args=[bx2, k1b], state=st))
+    dp_m = _emit(g2, b1, Dup(args=[mul2]))
+    add2 = _emit(g2, b1, IntArithObj(op='add', args=[dp_m, k2b], state=st))
+    msk2 = _emit(g2, b1, IntMask(mask=0xFFFF, args=[add2], state=st))
+    _emit(g2, b1, Close(args=[add2]))
+    _emit(g2, b1, Close(args=[dp_m]))
+    _emit(g2, b1, Close(args=[mul2]))
+    _emit(g2, b1, Close(args=[bx2]))
+    out2 = _emit(g2, b1, BoxInt(args=[msk2]))
+    b1.term = Return(value=out2, owned=True)
+    verify(g2)
+    FuseWideInts().run(g2)
+    verify(g2)

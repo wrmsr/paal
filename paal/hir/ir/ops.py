@@ -1069,9 +1069,12 @@ class IntBinary(Op):
 
     op: str
     checked: bool = True
+    wrapping: bool = False
     rep: Rep | None = Rep.INT
 
     def attrs(self) -> str:
+        if self.wrapping:
+            return f'{self.op} wrapping'
         return f'{self.op} unchecked' if not self.checked else self.op
 
 

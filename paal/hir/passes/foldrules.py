@@ -406,6 +406,8 @@ def identity_fold_rules() -> RuleSet[FoldCtx, FoldResult]:
 
 
 def _fold_int_binary_const(ctx: FoldCtx, op: IntBinary, a: ConstInt, b: ConstInt) -> FoldResult | None:
+    if op.wrapping:
+        return None
     can_fold = (
         (op.op != 'lshift' or 0 <= b.value < 59) and
         (op.op != 'rshift' or 0 <= b.value < 63) and

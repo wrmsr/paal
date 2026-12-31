@@ -151,6 +151,7 @@ class EngineTap:
         self._registered_engine_name: str | None = None
         self._engine_obj: ta.Any = None
         self._prev_on_compile: ta.Any = None
+        self._prev_profitability: ta.Any = None
         self._lock = threading.Lock()
         self._hir_ops: set[str] = set()
         self._hir_pairs: set[str] = set()
@@ -263,6 +264,16 @@ class EngineTap:
             if hasattr(inner, 'on_compile'):
                 self._prev_on_compile = inner.on_compile
                 inner.on_compile = self._on_compile
+            if hasattr(inner, 'profitability_config'):
+                self._prev_profitability = inner.profitability_config
+                if not self._mode.profitability:
+                    from ...hir.runtime.profitconfig import DISABLED_PROFITABILITY_CONFIG
+
+                    inner.profitability_config = DISABLED_PROFITABILITY_CONFIG
+                else:
+                    from ...hir.runtime.profitconfig import DEFAULT_PROFITABILITY_CONFIG
+
+                    inner.profitability_config = DEFAULT_PROFITABILITY_CONFIG
         except Exception:  # noqa: BLE001
             self._engine_obj = None
         finally:
@@ -276,6 +287,8 @@ class EngineTap:
                 inner = getattr(self._engine_obj, '_inner', self._engine_obj)
                 if hasattr(inner, 'on_compile'):
                     inner.on_compile = self._prev_on_compile
+                if hasattr(inner, 'profitability_config') and self._prev_profitability is not None:
+                    inner.profitability_config = self._prev_profitability
             close_fn = getattr(self._engine_obj, 'close', None)
             if callable(close_fn):
                 close_fn()

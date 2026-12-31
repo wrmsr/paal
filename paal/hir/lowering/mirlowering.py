@@ -346,6 +346,7 @@ class Lowerer:
             self._mir,
             self._assets,
             self._deps,
+            self._locks,
             self._frames,
             self._guards,
             self._exc,

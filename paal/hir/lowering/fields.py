@@ -73,36 +73,41 @@ class FieldLowering:
         mir = self._mir
         guards = self._guards
         b = mir.b
-        inline_ok = mir.cont()
-        slow_dict = mir.cont(cold=True)
         valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed')
-        b.jnz(valid, inline_ok, slow_dict)
-        b.block(slow_dict, cold=True)
-        fb_arg: MirValue = b.copy(id(op.default)) if op.has_default else MirConst(0)
-        dres = check.not_none(b.call(
-            self._assets.helper('ll_load_managed_dict'),
-            [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, fb_arg), (Ty.L, b.tid)],
-            ty=Ty.L,
-        ))
-        miss_lbl = guards.leave(state)
-        dres_ok = mir.cont(cold=True)
-        b.jnz_nonnull(dres, dres_ok, miss_lbl)
-        b.block(dres_ok, cold=True)
-        if op.has_default:
-            b.store(b.sr_steal(dres), home, ty=Ty.L)
-            b.jmp(done)
+        if self._locks.array_lock_count > 0:
+            # Never invoke `ll_load_managed_dict` (which can call blocking `ll_dict_probe_locked`) while a loop-scoped
+            # `ObjectLock`/`ArrayBuf` lock slot exists on this frame: deopt cleanly so locks release first.
+            guards.must(valid, state)
         else:
-            dict_hit = mir.cont(cold=True)
-            absent_tgt = (
-                absent_lbl if op.landing is not None else
-                (empty_lbl if (op.cold_attr and self._callouts.frameless is None) else miss_lbl)
-            )
-            b.jnz(b.cmp('ceql', dres, 1, ty=Ty.W), absent_tgt, dict_hit)
-            b.block(dict_hit, cold=True)
-            b.store(b.sr_steal(dres), home, ty=Ty.L)
-            b.jmp(done)
+            inline_ok = mir.cont()
+            slow_dict = mir.cont(cold=True)
+            b.jnz(valid, inline_ok, slow_dict)
+            b.block(slow_dict, cold=True)
+            fb_arg: MirValue = b.copy(id(op.default)) if op.has_default else MirConst(0)
+            dres = check.not_none(b.call(
+                self._assets.helper('ll_load_managed_dict'),
+                [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, fb_arg), (Ty.L, b.tid)],
+                ty=Ty.L,
+            ))
+            miss_lbl = guards.leave(state)
+            dres_ok = mir.cont(cold=True)
+            b.jnz_nonnull(dres, dres_ok, miss_lbl)
+            b.block(dres_ok, cold=True)
+            if op.has_default:
+                b.store(b.sr_steal(dres), home, ty=Ty.L)
+                b.jmp(done)
+            else:
+                dict_hit = mir.cont(cold=True)
+                absent_tgt = (
+                    absent_lbl if op.landing is not None else
+                    (empty_lbl if (op.cold_attr and self._callouts.frameless is None) else miss_lbl)
+                )
+                b.jnz(b.cmp('ceql', dres, 1, ty=Ty.W), absent_tgt, dict_hit)
+                b.block(dict_hit, cold=True)
+                b.store(b.sr_steal(dres), home, ty=Ty.L)
+                b.jmp(done)
 
-        b.block(inline_ok)
+            b.block(inline_ok)
         if op.keys_version and op.cls is not None:
             keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
             keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
@@ -176,7 +181,14 @@ class FieldLowering:
         b.store(b.sr_steal(got), home, ty=Ty.L)
         b.jmp(done)
         b.block(there)
-        found = b.sr_try_new_compare(slot, value, strong=True, owner=obj)
+        found = b.sr_try_new_compare(
+            slot,
+            value,
+            strong=True,
+            owner=obj,
+            lock_buf=self._locks.array_lock_buf,
+            lock_count=self._locks.array_lock_count,
+        )
         self._guards.must(b.cmp('cnel', found, 0, ty=Ty.W), state)
         b.store(found, home, ty=Ty.L)
         b.jmp(done)
@@ -195,7 +207,12 @@ class FieldLowering:
         b = mir.b
         state = check.not_none(op.state)
         obj = mir.obj(op.args[0])
-        use_managed_fb = op.managed_dict and op.valid_offset > 0 and bool(op.attr)
+        use_managed_fb = (
+            op.managed_dict and
+            op.valid_offset > 0 and
+            bool(op.attr) and
+            (self._locks.array_lock_count == 0 or bool(op.keys_version))
+        )
         absent_lbl = mir.cont(cold=True) if op.landing is not None else ''
         empty_lbl = mir.cont(cold=True) if op.cold_attr else ''
         done = ''
@@ -232,7 +249,14 @@ class FieldLowering:
             b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
             b.jmp(done)
             b.block(there)
-            found = b.sr_try_new_compare(slot, value, strong=True, owner=obj)
+            found = b.sr_try_new_compare(
+                slot,
+                value,
+                strong=True,
+                owner=obj,
+                lock_buf=self._locks.array_lock_buf,
+                lock_count=self._locks.array_lock_count,
+            )
             guards.must(b.cmp('cnel', found, 0, ty=Ty.W), state)
             b.store(found, home, ty=Ty.L)
             b.jmp(done)
@@ -248,7 +272,14 @@ class FieldLowering:
         if op.landing is None:
             guards.must(b.cmp('cnel', value, 0, ty=Ty.W), state)
         # (a counted reference always: the value is held where no collector looks)
-        found = b.sr_try_new_compare(slot, value, strong=True, owner=obj)
+        found = b.sr_try_new_compare(
+            slot,
+            value,
+            strong=True,
+            owner=obj,
+            lock_buf=self._locks.array_lock_buf,
+            lock_count=self._locks.array_lock_count,
+        )
         guards.must(b.cmp('cnel', found, 0, ty=Ty.W), state)
         if use_managed_fb:
             b.store(found, check.not_none(home), ty=Ty.L)
@@ -294,7 +325,12 @@ class FieldLowering:
         # with zero stack home; delegate deferred/counted reads to compact `ll_read_global_cell`.
         mir = self._mir
         b = mir.b
-        inline_refill = state.callee is None and self._callouts.frameless is None and mir.is_compact
+        inline_refill = (
+            state.callee is None and
+            self._callouts.frameless is None and
+            mir.is_compact and
+            self._locks.array_lock_count == 0
+        )
         read = mir.cont() if inline_refill else ''
         fast_imm, slow_cell, chk_nz, taken, done = (
             mir.cont(), mir.cont(cold=True), mir.cont(cold=True), mir.cont(cold=True), mir.cont(),
@@ -351,12 +387,17 @@ class FieldLowering:
 
         home = mir.meet
         read, filled, deferred, other, still, immortal, counted, taken, done = (mir.cont() for _ in range(9))
-        empty = mir.cont(cold=True) if (state.callee is None and self._callouts.frameless is None) else miss
+        allow_inline_refill = (
+            state.callee is None and
+            self._callouts.frameless is None and
+            self._locks.array_lock_count == 0
+        )
+        empty = mir.cont(cold=True) if allow_inline_refill else miss
         b.jmp(read)
         b.block(read)
         word = b.load(b.copy(cell + WATCHED_WORD), ty=Ty.L, op='ldarl')
         b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), filled, empty)
-        if state.callee is None and self._callouts.frameless is None:
+        if allow_inline_refill:
             # The word empty: the name was rebound since it filled (a global the program keeps assigning empties it each
             # time). Filled again here - a call that runs no Python, but may wait for a dict's lock: the frame's stack
             # in its slots first - and read again; a name the watcher will not take stays empty, and that is a leave.

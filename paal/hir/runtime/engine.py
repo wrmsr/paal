@@ -48,6 +48,8 @@ from ..profiling.tags import PROBE_CALLEES
 from ..profiling.tags import PROBE_EXECUTIONS
 from ..profiling.tags import PROBE_OPERAND_TYPES
 from ..profiling.tags import PROBE_RECEIVERS
+from .profitconfig import DEFAULT_PROFITABILITY_CONFIG
+from .profitconfig import DISABLED_PROFITABILITY_CONFIG
 from .profitconfig import ProfitabilityConfig
 from .profitconfig import check_pre_tier1_profitability
 from .profitconfig import default_profitability_config
@@ -312,6 +314,13 @@ class HirEngine:
         # Weakly retains Tier-1 `ProfileStore`s of small functions refused at Tier-2 as unprofitable so callers
         # can still splice them even though direct calls run in CPython's interpreter.
         self._retired_profiles: CodeMap[ProfileStore] = CodeMap()
+
+    def set_profitability_enabled(self, enabled: bool) -> ProfitabilityConfig:
+        """Toggle HIR profitability gating and return the previous `ProfitabilityConfig`."""
+
+        prev = self.profitability_config
+        self.profitability_config = DEFAULT_PROFITABILITY_CONFIG if enabled else DISABLED_PROFITABILITY_CONFIG
+        return prev
 
     @property
     def name(self) -> str:

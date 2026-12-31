@@ -7927,7 +7927,7 @@ def _process_dataclass__eac9c8fd96f5396e7a8cc4770a5eed9a1b61abae():
 
 
 @_register(
-    installer_sha1='9a9a7320d47248700a075a602c20b7798f81463e',
+    installer_sha1='45d0b3470cdcd12661082b05087c1726b0390b36',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -7943,15 +7943,16 @@ def _process_dataclass__eac9c8fd96f5396e7a8cc4770a5eed9a1b61abae():
             "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
             ", True, False, None, False, None), 'class_var', 'value', False), (('op', True, True, None, True, True, Non"
             "e, False, None), 'instance', 'missing', False), (('checked', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False"
-            "), (), (False,), (False,), (None,), (None,)))"
+            "ne), 'instance', 'value', False), (('wrapping', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False"
+            ",), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'IntBinary'),
     ),
 )
-def _process_dataclass__9a9a7320d47248700a075a602c20b7798f81463e():
+def _process_dataclass__45d0b3470cdcd12661082b05087c1726b0390b36():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7963,6 +7964,7 @@ def _process_dataclass__9a9a7320d47248700a075a602c20b7798f81463e():
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__wrapping__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -7979,6 +7981,7 @@ def _process_dataclass__9a9a7320d47248700a075a602c20b7798f81463e():
             state=__dc_gen__init__default__state__,
             op,
             checked=__dc_gen__init__default__checked__,
+            wrapping=__dc_gen__init__default__wrapping__,
         ):
             self.rep = rep
             self.type = type
@@ -7987,6 +7990,7 @@ def _process_dataclass__9a9a7320d47248700a075a602c20b7798f81463e():
             self.state = state
             self.op = op
             self.checked = checked
+            self.wrapping = wrapping
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -8002,6 +8006,7 @@ def _process_dataclass__9a9a7320d47248700a075a602c20b7798f81463e():
                 'state',
                 'op',
                 'checked',
+                'wrapping',
             ),
             return_type=None,
         )
@@ -8018,6 +8023,7 @@ def _process_dataclass__9a9a7320d47248700a075a602c20b7798f81463e():
                 parts.append(f"state={s}")
             parts.append(f"op={self.op!r}")
             parts.append(f"checked={self.checked!r}")
+            parts.append(f"wrapping={self.wrapping!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

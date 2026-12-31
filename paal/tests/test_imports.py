@@ -9,8 +9,7 @@ import pytest
 
 from .. import _rt
 from .. import get_code_state
-from .. import install
-from .. import shutdown
+from ..testing import jit_session
 
 
 ##
@@ -37,14 +36,11 @@ def test_import_name_and_from() -> None:
         from os import sep           # IMPORT_NAME + IMPORT_FROM
         return os.name, sep, op.basename('x/y')
 
-    install(threshold=1)
-    try:
+    with jit_session(threshold=1):
         do_import()
         assert _await_ready(do_import) == 'READY'
         import os
         assert do_import() == (os.name, os.sep, 'y')
-    finally:
-        shutdown()
 
 
 def test_import_from_missing_name_raises() -> None:
@@ -55,8 +51,7 @@ def test_import_from_missing_name_raises() -> None:
         from os import definitely_not_a_real_os_attr  # type: ignore[attr-defined]  # noqa: F401
         return 1
 
-    install(threshold=1)
-    try:
+    with jit_session(threshold=1):
         try:
             bad()
         except ImportError:
@@ -64,8 +59,6 @@ def test_import_from_missing_name_raises() -> None:
         assert _await_ready(bad) == 'READY'
         with pytest.raises(ImportError, match=r"cannot import name 'definitely_not_a_real_os_attr' from 'os'"):
             bad()
-    finally:
-        shutdown()
 
 
 def test_import_result_matches_interpreter() -> None:
@@ -78,10 +71,7 @@ def test_import_result_matches_interpreter() -> None:
 
     expected = f()  # under the interpreter, pre-install
 
-    install(threshold=1)
-    try:
+    with jit_session(threshold=1):
         f()
         assert _await_ready(f) == 'READY'
         assert f() == expected
-    finally:
-        shutdown()

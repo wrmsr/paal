@@ -36,6 +36,7 @@ from ..ir.ops import StoreMember
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..lifting.tracking import IMMUTABLE_TYPES
+from .arraylocks import ArrayLocks
 from .assets import RuntimeAssets
 from .callouts import CallOutCoordinator
 from .depstracker import DepsTracker
@@ -88,6 +89,7 @@ class AttributeLowering:
             mir: MirEmitter,
             assets: RuntimeAssets,
             deps: DepsTracker,
+            locks: ArrayLocks,
             frames: FrameSync,
             guards: GuardDeoptSink,
             exc: ExceptionPads,
@@ -98,6 +100,7 @@ class AttributeLowering:
         self._mir = mir
         self._assets = assets
         self._deps = deps
+        self._locks = locks
         self._frames = frames
         self._guards = guards
         self._exc = exc
@@ -186,7 +189,14 @@ class AttributeLowering:
         if op.borrowed:
             return b.sr_steal(b.load(slot, ty=Ty.L))
         # (a counted reference: the item is held where no collector looks, and outlives the tuple's own)
-        out = b.sr_try_new_compare(slot, b.load(slot, ty=Ty.L), strong=True, owner=obj)
+        out = b.sr_try_new_compare(
+            slot,
+            b.load(slot, ty=Ty.L),
+            strong=True,
+            owner=obj,
+            lock_buf=self._locks.array_lock_buf,
+            lock_count=self._locks.array_lock_count,
+        )
         self._guards.must(b.cmp('cnel', out, 0, ty=Ty.W), state)
         return out
 

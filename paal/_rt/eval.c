@@ -18,6 +18,7 @@
 #include "internal/pycore_code.h"             // _Py_Instrument
 #include "internal/pycore_function.h"         // FUNC_VERSION_CLEARED, FUNC_VERSION_FIRST_VALID
 #include "internal/pycore_instruments.h"
+#include "internal/pycore_interp_structs.h"   // PyInterpreterState::ceval.gil
 #include "internal/pycore_opcode_metadata.h"  // _PyOpcode_Deopt
 #include "internal/pycore_pystate.h"          // _PyEval_StopTheWorld, _PyEval_StartTheWorld
 
@@ -260,6 +261,8 @@ resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeSta
         return NULL;
     }
 
+    clear_stale_gil_drop_request(tstate);
+
     // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
     // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
     // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
@@ -335,9 +338,32 @@ code_monitored(PyInterpreterState *interp, PyCodeObject *code)
 }
 
 
+__attribute__((noinline)) bool
+clear_stale_gil_drop_request_slow(PyThreadState *tstate)
+{
+#ifdef Py_GIL_DISABLED
+    // Safe without locks: this thread is attached, so _PyEval_EnableGILTransient's stop-the-world cannot
+    // transition gil->enabled from 0 -> 1 until this thread detaches or reaches a safepoint.
+    if (
+        !tstate->holds_gil &&
+        !_Py_atomic_load_int_acquire(&tstate->interp->ceval.gil->enabled) &&
+        (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_GIL_DROP_REQUEST_BIT) != 0
+    ) {
+        _Py_unset_eval_breaker_bit(tstate, _PY_GIL_DROP_REQUEST_BIT);
+        return true;
+    }
+#else
+    (void)tstate;
+#endif
+    return false;
+}
+
+
 int
 frame_wants_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
+    clear_stale_gil_drop_request(tstate);
+
     PyCodeObject *code = _PyFrame_GetCode(frame);
     if (!monitoring_active_tstate(tstate, code)) {
         return 0;
@@ -791,6 +817,8 @@ vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject 
             }
         }
     }
+
+    clear_stale_gil_drop_request(tstate);
 
     PyObject *locals = (code->co_flags & CO_OPTIMIZED) ? NULL : f->func_globals;
     size_t total_args = nargs + (kwnames != NULL ? (size_t)(PyTuple_GET_SIZE(kwnames)) : 0);

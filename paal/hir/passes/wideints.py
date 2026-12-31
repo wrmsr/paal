@@ -330,7 +330,7 @@ def _try_fuse_unboxed_at(
             restate_unboxes.append(mid_op)
             continue
         if type(mid_op) is IntBinary and all(a not in chain_set for a in mid_op.args):
-            if not mid_op.checked and mid_op.state is None:
+            if not mid_op.checked and not mid_op.wrapping and mid_op.state is None:
                 hoist_ops.append(mid_op)
                 continue
             if (
@@ -471,10 +471,10 @@ def _try_fuse_boxed_at(
     if type(end_op) is IntMask:
         if not (0 <= end_op.mask <= _S59_MAX):
             return None
-        cur_ref = _strip_dup(end_op.args[0])
+        cur_ref = end_op.args[0]
         rev_chain.append((end_op, 'and', None, end_op.mask, False))
     elif type(end_op) is UnboxInt and not end_op.maybe_null:
-        inner = _strip_dup(end_op.args[0])
+        inner = end_op.args[0]
         if (
             isinstance(inner, IntArithObj) and
             inner.op == 'mod' and
@@ -487,7 +487,7 @@ def _try_fuse_boxed_at(
                 return None
             rev_chain.append((end_op, '__unbox__', None, None, False))
             rev_chain.append((inner, 'mod', inner.args[1], None, False))
-            cur_ref = _strip_dup(inner.args[0])
+            cur_ref = inner.args[0]
         elif (
             isinstance(inner, IntBitop) and
             inner.op == 'rshift' and
@@ -500,7 +500,7 @@ def _try_fuse_boxed_at(
                 return None
             rev_chain.append((end_op, '__unbox__', None, None, False))
             rev_chain.append((inner, 'rshift', inner.args[1], None, False))
-            cur_ref = _strip_dup(inner.args[0])
+            cur_ref = inner.args[0]
         else:
             return None
     else:
@@ -520,7 +520,7 @@ def _try_fuse_boxed_at(
             if ck is not None and not (0 <= ck < 64):
                 break
 
-        a0, a1 = _strip_dup(cur_ref.args[0]), _strip_dup(cur_ref.args[1])
+        a0, a1 = cur_ref.args[0], cur_ref.args[1]
         a0_in = (
             isinstance(a0, (IntArithObj, IntBitop)) and
             a0 in op_pos and
@@ -643,7 +643,7 @@ def _try_fuse_boxed_at(
                 1
                 for co in chain_set
                 for a in co.args
-                if _strip_dup(a) is bx
+                if a is bx
             )
         )
     }
@@ -755,6 +755,7 @@ class FuseWideInts(Pass):
                             ub_op.state = first_state
                         for side_op in unwrap_side_ops:
                             side_op.checked = False
+                            side_op.wrapping = True
                             side_op.state = None
                         repl[op] = emit_ops[-1]
                         removed_any.update(remove_set)

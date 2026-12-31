@@ -30,6 +30,7 @@ class EngineMode:
     concurrent_gc: bool = False
     use_reloc_worker: bool = False
     memory_model: str = 'strict'
+    profitability: bool = True
     threshold: int = 2
     compile_workers: int = 0
     forcing: bool = False
@@ -149,6 +150,13 @@ HIR_RELOC_RELAXED_MODE = EngineMode(
     memory_model='relaxed',
     threshold=2,
 )
+HIR_NOPROFIT_MODE = EngineMode(
+    name='hir-noprofit',
+    engine='hir',
+    direct_entries=True,
+    profitability=False,
+    threshold=2,
+)
 # rote relies on CPython's adaptive specialization warming inline caches before compilation; threshold=25 gives each
 # fresh code object ~24 interpreted runs before rote compiles it.
 ROTE_MODE = EngineMode(name='rote', engine='rote', direct_entries=False, threshold=25)
@@ -180,6 +188,7 @@ BUILTIN_MODES: ta.Mapping[str, EngineMode] = frozendict({
         HIR_RELOC_WORKER_MODE,
         HIR_RELAXED_MODE,
         HIR_RELOC_RELAXED_MODE,
+        HIR_NOPROFIT_MODE,
         ROTE_MODE,
         MALFORMED_MODE,
     )

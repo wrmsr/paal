@@ -49,6 +49,8 @@ POLLUTER_NAMES: tuple[str, ...] = (
     'xclose_coro_func_churn',
     'fork_quiesce_polluter',
     'gc_unboxed_packed_churn',
+    'profitability_retire_splice_polluter',
+    'object_lock_and_wide_int_churn',
 )
 
 
@@ -466,6 +468,83 @@ def run_typical(step):
 
 def run_adversarial(step):
     return gc_unboxed_step(step + 5)
+"""
+    elif chosen == 'profitability_retire_splice_polluter':
+        src = f"""
+import gc
+
+def _pr_tiny_{tag}(x):
+    return (x * 3 + 7) ^ (x >> 1)
+
+def _pr_glue_wrap_{tag}(a, b):
+    # Loop-free glue wrapper that calls a tiny helper and builtins (profitability gate candidate).
+    return repr(_pr_tiny_{tag}(a)) + ':' + str(b)
+
+def _pr_hot_caller_{tag}(n):
+    acc = 0
+    for i in range(n):
+        acc += _pr_tiny_{tag}(i)
+    return acc
+
+def prof_retire_step(step):
+    g = _pr_glue_wrap_{tag}(step, step + 1)
+    h = _pr_hot_caller_{tag}(16 + step)
+    if step == 1:
+        gc.collect(0)
+    return (len(g), h)
+
+TARGETS = ('_pr_tiny_{tag}', '_pr_glue_wrap_{tag}', '_pr_hot_caller_{tag}', 'prof_retire_step')
+TYPICAL_STEPS = 4
+ADVERSARIAL_STEPS = 2
+MUTATE_PHASES = 0
+
+def run_typical(step):
+    return prof_retire_step(step)
+
+def run_adversarial(step):
+    return prof_retire_step(step + 5)
+"""
+    elif chosen == 'object_lock_and_wide_int_churn':
+        src = f"""
+import gc
+
+class _OlWideBox_{tag}:
+    def __init__(self, a, b):
+        self.a = a
+        self.b = b
+        self.acc = 0
+
+def _ol_wide_step_{tag}(box, other, s, step):
+    tot = box.acc
+    for idx, ch in enumerate(s):
+        k = (box.a * box.b + ord(ch) + idx + step) & 0x3FFFFFFFFF
+        tot = (tot + k) & 0x3FFFFFFFFF
+        box.acc = tot
+        other.a = box.a
+    q, r = divmod(tot + 7, 19)
+    return (tot, q, r)
+
+def ol_wide_churn_step(step):
+    b1 = _OlWideBox_{tag}((1 << 32) + step + 3, (1 << 30) + 5)
+    b2 = _OlWideBox_{tag}(11, 13)
+    r1 = _ol_wide_step_{tag}(b1, b2, 'ab\\xe9\\u2603\\U0001f680', step)
+    r2 = _ol_wide_step_{tag}(b1, b1, 'xyz', step)
+    vars(b1)['extra'] = step
+    r3 = _ol_wide_step_{tag}(b1, b2, 'pq', step)
+    if step == 1:
+        gc.collect(0)
+    return (r1, r2, r3)
+
+TARGETS = ('_ol_wide_step_{tag}', 'ol_wide_churn_step')
+TYPICAL_STEPS = 4
+ADVERSARIAL_STEPS = 2
+MUTATE_PHASES = 0
+
+def run_typical(step):
+    return ol_wide_churn_step(step)
+
+def run_adversarial(step):
+    return ol_wide_churn_step(step + 3)
 """
     else:
         # polymorphic_pic_polluter

@@ -16,6 +16,7 @@ from ..compiler import CompiledCode
 from ..hir.runtime.compiling import Inputs
 from ..hir.runtime.compiling import compile_code
 from ..hir.runtime.tiers import ENTRY
+from ..testing import jit_session
 
 
 ##
@@ -77,8 +78,7 @@ def test_module_scope_names() -> None:
     src = 'a = 2\nb = a + 3\nc = [a, b]\nresult = b * 10\n'
     code = compile(src, '<scope-test>', 'exec')
 
-    install(threshold=1)
-    try:
+    with jit_session(threshold=1):
         ns: dict = {}
         for _ in range(5):
             exec(code, ns)  # noqa: S102
@@ -89,8 +89,6 @@ def test_module_scope_names() -> None:
         ns = {}
         exec(code, ns)  # noqa: S102
         assert ns['a'] == 2 and ns['b'] == 5 and ns['c'] == [2, 5] and ns['result'] == 50
-    finally:
-        shutdown()
 
 
 def test_name_error_propagates() -> None:
@@ -98,8 +96,7 @@ def test_name_error_propagates() -> None:
         pytest.skip('no native backend for this arch')
 
     code = compile('x = undefined_name_xyz\n', '<scope-err>', 'exec')
-    install(threshold=1)
-    try:
+    with jit_session(threshold=1):
         for _ in range(5):
             with pytest.raises(NameError):
                 exec(code, {})  # noqa: S102
@@ -109,5 +106,3 @@ def test_name_error_propagates() -> None:
         assert get_code_state(code)['state'] == 'READY'
         with pytest.raises(NameError, match='undefined_name_xyz'):
             exec(code, {})  # noqa: S102
-    finally:
-        shutdown()

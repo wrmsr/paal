@@ -2695,3 +2695,102 @@ def test_object_lock_scalar_field_caching_and_locked_stores() -> None:
             lambda: (_ObjLockVecInline(2.0, 3.0, 0.0), _ObjLockVecInline(4.0, 5.0, 0.0), 0),
         ],
     )
+
+
+def test_object_lock_cross_thread_load_field_no_deadlock() -> None:
+    """
+    Regression test: `LoadField` on a cross-thread mortal object (`ob_ref_shared == 0`) while `ObjectLock` holds
+    `owner->ob_mutex` must NOT re-lock `owner->ob_mutex` via `Py_BEGIN_CRITICAL_SECTION(owner)` (self-deadlock) or
+    acquire a second object's mutex blocking (AB-BA deadlock).
+    """
+
+    import threading  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+
+    def accum_inline(v: _ObjLockVecInline, n: int) -> float:
+        for i in range(n):
+            f = i * 0.5
+            v.x += f
+            v.y -= f * 2.0
+            v.z += f * 3.0
+        return v.x + v.y + v.z
+
+    def lock_a_read_b(a: _ObjLockVecInline, b: _ObjLockVecInline, n: int) -> float:
+        acc = 0.0
+        for i in range(n):
+            a.x += i * 0.25
+            a.y -= i * 0.25
+            acc += b.z
+        return acc + a.x + a.y
+
+    with hir_session(threshold=2):
+        drive(accum_inline, [(_ObjLockVecInline(0.0, 0.0, 0.0), 10), (_ObjLockVecInline(1.0, 2.0, 3.0), 5)])
+        assert 'ObjectLock' in graph_of(accum_inline), graph_of(accum_inline)
+
+        drive(
+            lock_a_read_b,
+            [(_ObjLockVecInline(0.0, 0.0, 0.0), _ObjLockVecInline(0.0, 0.0, 1.5), 10)],
+        )
+        assert 'ObjectLock' in graph_of(lock_a_read_b), graph_of(lock_a_read_b)
+
+        # 1. Deterministic single-shot cross-thread fresh float (`ob_ref_shared == 0`) on locked owner:
+        #    before the fix, `accum_inline(v_xt, 10)` self-deadlocked 100% deterministically on the first call!
+        v_xt = _ObjLockVecInline(0.0, 0.0, 0.0)
+
+        def _write_fresh_floats(target: _ObjLockVecInline) -> None:
+            # Brand-new floats allocated on a worker thread have `ob_tid != main_tid` and `ob_ref_shared == 0`.
+            target.x = float(101) + 0.125
+            target.y = float(202) + 0.25
+            target.z = float(303) + 0.5
+
+        t_init = threading.Thread(target=_write_fresh_floats, args=(v_xt,))
+        t_init.start()
+        t_init.join(timeout=10.0)
+        assert not t_init.is_alive()
+
+        d_before = _rt.get_code_state(accum_inline.__code__)['deopts']
+        got_xt = accum_inline(v_xt, 10)
+        want_xt = 101.125 + 202.25 + 303.5 + sum((i * 0.5) * 2.0 for i in range(10))
+        assert got_xt == want_xt
+        # Already-locked tag (`owner | 1`) upgrades via `_Py_NewRefWithLock` in place with zero deopt!
+        assert _rt.get_code_state(accum_inline.__code__)['deopts'] == d_before
+
+        # 2. Aliased `lock_a_read_b(v_al, v_al, 10)` with cross-thread fresh float in `v_al.z`:
+        v_al = _ObjLockVecInline(0.0, 0.0, 0.0)
+        t_al = threading.Thread(target=_write_fresh_floats, args=(v_al,))
+        t_al.start()
+        t_al.join(timeout=10.0)
+        assert not t_al.is_alive()
+        got_al = lock_a_read_b(v_al, v_al, 10)
+        assert got_al == 10 * 303.5 + 101.125 + 202.25
+
+        # 3. Sustained cross-thread contention + AB-BA pressure across two locked objects: zero deadlocks!
+        obj_a = _ObjLockVecInline(0.0, 0.0, 0.0)
+        obj_b = _ObjLockVecInline(0.0, 0.0, 1.0)
+        stop_ev = threading.Event()
+        errs: list[BaseException] = []
+
+        def _hammer() -> None:
+            try:
+                k = 0
+                while not stop_ev.is_set():
+                    obj_a.z = float(k) + 0.25
+                    obj_b.z = float(k) + 0.75
+                    _ = obj_b.x + obj_a.x
+                    k += 1
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        th = threading.Thread(target=_hammer)
+        th.start()
+        try:
+            for _ in range(300):
+                accum_inline(obj_a, 25)
+                lock_a_read_b(obj_a, obj_b, 20)
+                lock_a_read_b(obj_b, obj_a, 20)
+        finally:
+            stop_ev.set()
+            th.join(timeout=15.0)
+        assert not th.is_alive()
+        assert not errs, errs

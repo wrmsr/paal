@@ -3280,7 +3280,13 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
     if (
         live_gen == 0 ||
         _Py_atomic_load_uint64_relaxed(&code_state->generation) != live_gen ||
-        (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) != 0 ||
+        (
+            (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) != 0 &&
+            (
+                !clear_stale_gil_drop_request(tstate) ||
+                (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) != 0
+            )
+        ) ||
         (
             !_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
             monitoring_active_tstate(tstate, code)

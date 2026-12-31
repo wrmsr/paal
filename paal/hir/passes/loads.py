@@ -276,8 +276,15 @@ def _cse_str_bytes_item(op: StrOrdItem | BytesItem, repl: dict[Value, Value]) ->
 
 def _cse_int_binary(op: IntBinary, repl: dict[Value, Value]) -> tuple[ta.Any, ...]:
     if op.op in _COMM_INT:
-        return (IntBinary, op.op, *_norm_cse_pair(op.args[0], op.args[1], repl))
-    return (IntBinary, op.op, _norm_cse_val(op.args[0], repl), _norm_cse_val(op.args[1], repl))
+        return (IntBinary, op.op, op.checked, op.wrapping, *_norm_cse_pair(op.args[0], op.args[1], repl))
+    return (
+        IntBinary,
+        op.op,
+        op.checked,
+        op.wrapping,
+        _norm_cse_val(op.args[0], repl),
+        _norm_cse_val(op.args[1], repl),
+    )
 
 
 def _cse_float_binary(op: FloatBinary, repl: dict[Value, Value]) -> tuple[ta.Any, ...]:

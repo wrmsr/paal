@@ -136,15 +136,22 @@ class FrameFunctionBuilder(FunctionBuilder):
             *,
             strong: bool = False,
             owner: Value | None = None,
+            lock_buf: Value | None = None,
+            lock_count: int = 0,
     ) -> Temp:
         """
         A new stackref to `obj` (just loaded from slot `src`), or 0 if another thread replaced it meanwhile. `strong`:
         always an owned reference (never tagged) - required wherever the value is held outside the frame's visible stack
         across a point a GC can run (docs/40). `owner`: optional owning PyObject* whose critical section protects `src`
-        so a cold cross-thread miss can upgrade `obj` via `_Py_NewRefWithLock` without deopting.
+        so a cold cross-thread miss can upgrade `obj` via `_Py_NewRefWithLock` without deopting. When `lock_buf` and
+        `lock_count > 0` are given (the function has active `ObjectLock`/`ArrayBuf` lock slots), the cold slow path
+        checks whether `owner` is already held in `lock_buf` (`owner | 1`, avoiding non-reentrant self-deadlock) or
+        must use a non-blocking trylock (`owner | 2`, preventing AB-BA deadlock).
         """
 
         if strong:
+            if owner is not None and lock_buf is not None and lock_count > 0:
+                return self._def(SrTryNewCompareStrong, src, obj, self.tid, owner, lock_buf, lock_count)
             return self._def(SrTryNewCompareStrong, src, obj, self.tid, owner if owner is not None else 0)
         return self._def(SrTryNewCompare, src, obj, self.tid)
 

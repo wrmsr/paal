@@ -44,6 +44,7 @@ from ..mir.nodes import Call
 from ..mir.nodes import Cmp
 from ..mir.nodes import Comment
 from ..mir.nodes import Const
+from ..mir.nodes import Conv
 from ..mir.nodes import Copy
 from ..mir.nodes import Function
 from ..mir.nodes import Inst
@@ -700,12 +701,34 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
     e.copy(_dst(m), res)
 
 
+def _tag_owner_for_locks(e: Expander, owner_arg: Value, lock_buf: Value, lock_count: int) -> Value:
+    # Emitted ONLY inside the cold cross-thread path when the enclosing function has active `ObjectLock`/`ArrayBuf`
+    # lock slots: checks whether `owner_arg` is already held in `lock_buf` (`owner | 1`, skip re-lock) or not
+    # (`owner | 2`, non-blocking `PyMutex_LockFast` only).
+    matched: Value | None = None
+    for j in range(lock_count):
+        slot_addr = lock_buf if j == 0 else e.addr(lock_buf, 8 * j)
+        held = e.load(slot_addr, Ty.L)
+        eq = e.cmp('ceql', held, owner_arg)
+        matched = eq if matched is None else e.bin(Or, matched, eq, Ty.W)
+    check.not_none(matched)
+    m64 = e.tmp()
+    e.emit(Conv(m64, Ty.L, 'extuw', check.not_none(matched)))
+    tag = e.bin(Sub, e.const(2), m64, Ty.L)
+    return e.bin(Or, owner_arg, tag, Ty.L)
+
+
 def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
     # _Py_TryIncrefCompare (pycore_object.h), laid out like count_inline (docs/70, docs/81):
     #   local == immortal? -> cont (obj)      (1 short branch for immortals)
     #   ob_tid != tid?     -> cold (C helper) (out-of-line cold block)
     #   local += 1; fall through into cont    (ZERO taken branches on mortal hit)
-    if len(m.args) == 4:
+    lock_buf: Value | None = None
+    lock_count = 0
+    if len(m.args) == 6:
+        src, obj, tid, owner_arg, lock_buf, lock_count_v = m.args
+        lock_count = check.isinstance(lock_count_v, Const).value
+    elif len(m.args) == 4:
         src, obj, tid, owner_arg = m.args
     else:
         src, obj, tid = m.args
@@ -725,12 +748,17 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
     fast_lbl = e.cur.label
     e.jmp(cont)
     e.open(cold, cold=True)
+    call_owner = (
+        _tag_owner_for_locks(e, owner_arg, lock_buf, lock_count)
+        if lock_buf is not None and lock_count > 0
+        else owner_arg
+    )
     d = e.tmp()
     e.call_preserved(
         'pm_all_rt_try_incref_compare_strong',
         'rt_try_incref_compare_strong',
         CC_PRESERVE_ALL,
-        [src, obj, owner_arg],
+        [src, obj, call_owner],
         d,
     )
     cold_lbl = e.cur.label
@@ -741,13 +769,18 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
 
 def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str) -> None:
     """
-    Fused `dst = SrTryNewCompareStrong(src, obj, tid[, owner]); jnz (dst != 0), ok, miss`:
+    Fused `dst = SrTryNewCompareStrong(src, obj, tid[, owner[, lock_buf, lock_count]]); jnz (dst != 0), ok, miss`:
     `rt_try_incref_compare_strong` returns either `obj` or 0, and `obj` is already known non-null, so the hot
     immortal and mortal-owned paths jump/fall directly into `ok` with ZERO `dst != 0` test and ZERO phi; only the cold
     cross-thread helper checks its return value against 0.
     """
 
-    if len(m.args) == 4:
+    lock_buf: Value | None = None
+    lock_count = 0
+    if len(m.args) == 6:
+        src, obj, tid, owner_arg, lock_buf, lock_count_v = m.args
+        lock_count = check.isinstance(lock_count_v, Const).value
+    elif len(m.args) == 4:
         src, obj, tid, owner_arg = m.args
     else:
         src, obj, tid = m.args
@@ -766,12 +799,17 @@ def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str)
     e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed')
     e.jmp(ok)
     e.open(cold, cold=True)
+    call_owner = (
+        _tag_owner_for_locks(e, owner_arg, lock_buf, lock_count)
+        if lock_buf is not None and lock_count > 0
+        else owner_arg
+    )
     d = e.tmp()
     e.call_preserved(
         'pm_all_rt_try_incref_compare_strong',
         'rt_try_incref_compare_strong',
         CC_PRESERVE_ALL,
-        [src, obj, owner_arg],
+        [src, obj, call_owner],
         d,
     )
     e.jnz(e.cmp('cnel', d, 0), ok, miss)
