@@ -711,6 +711,8 @@ class StoreField(Op):
     keeps: bool = False
     fresh: bool = False
     owned: bool = False
+    locked: bool = False
+    trylock_only: bool = False
     consumed: int = 2
 
     ARG_REPS = (Rep.REF, Rep.REF)
@@ -718,7 +720,14 @@ class StoreField(Op):
     SCRATCH = 1  # (the word what was there comes back in)
 
     def attrs(self) -> str:
-        return f'+{self.offset} @{self.version}' + (' fresh' if self.fresh else '')
+        out = f'+{self.offset} @{self.version}'
+        if self.fresh:
+            out += ' fresh'
+        if self.locked:
+            out += ' locked'
+        elif self.trylock_only:
+            out += ' trylock'
+        return out
 
 
 MEMBER_INT_KINDS: frozenset[str] = frozenset({

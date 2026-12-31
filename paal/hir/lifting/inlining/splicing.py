@@ -510,6 +510,21 @@ def _build_splice_params_and_ctx(
                 ))
                 params[va_slot] = va_tup
                 ctx.owned_locals.add(va_slot)
+    elif outer_inline.resumed is None:
+        ctx = Inline(
+            call_state,
+            total_params,
+            plan.depth,
+            req.func,
+            in_loop=outer_inline.in_loop,
+            resumed=None,
+            done=False,
+            window=req.window,
+            quiet=outer_inline.quiet,
+            counting=outer_inline.counting,
+            parent_frame=None,
+            ctor_inst=req.ctor_inst,
+        )
     else:
         parent_cal = check.not_none(call_state.callee)
         parent_frame = dc.replace(
@@ -965,6 +980,13 @@ def splice_function(
                 )
                 if not exits:
                     raise NotInlinedError('no way through it returns')
+
+                if (
+                    outer_inline is not None and
+                    outer_inline.resumed is None and
+                    any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits)
+                ):
+                    raise NotInlinedError('nested pure splice not pure')
 
                 if req.forbid_not_implemented:
                     check_forbid_not_implemented(graph, req.instr, exits, mark.blocks_mark)

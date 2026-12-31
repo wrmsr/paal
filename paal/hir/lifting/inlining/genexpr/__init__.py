@@ -100,14 +100,14 @@ def _fuse_genexpr_core(
         cells: tuple[Value, ...] | None,
         raw_sources: ta.Sequence[tuple[Value, tuple[type, int] | None, type | None]],
         *,
-        from_chain: bool,
+        source_mode: str,
         lift_instr: LiftInstrFn,
         window: int,
         branch_targets: tuple[str, str] | None,
         container_ex_lbl: str | None = None,
         default_instrs: tuple[DecodedInstr, ...] = (),
 ) -> bool:
-    plan = validate_genexpr_shape(policy, frames, gen_code, raw_sources, from_chain=from_chain)
+    plan = validate_genexpr_shape(policy, frames, gen_code, raw_sources, source_mode=source_mode)
     if plan is None:
         return False
 
@@ -169,7 +169,7 @@ def try_fuse_any_all_genexpr(
     extracted = extract_prefix_sources(scopes, frames, prefix_instrs)
     if extracted is None:
         return False
-    src_win, from_chain, raw_sources = extracted
+    src_win, source_mode, raw_sources = extracted
     fn_val = frames.settle(src_win)
     ginfo = inlining_state.local_genexpr(fn_val)
     if ginfo is None or not graph.is_local_func_unescaped(fn_val, observed=policy.observed):
@@ -192,7 +192,7 @@ def try_fuse_any_all_genexpr(
         gen_code,
         cells,
         raw_sources,
-        from_chain=from_chain,
+        source_mode=source_mode,
         lift_instr=lift_instr,
         window=src_win,
         branch_targets=(ex_lbl, short_lbl),
@@ -226,7 +226,7 @@ def try_fuse_container_genexpr(
     extracted = extract_prefix_sources(scopes, frames, prefix_instrs)
     if extracted is None:
         return False
-    src_win, from_chain, raw_sources = extracted
+    src_win, source_mode, raw_sources = extracted
     st = frames.state
     if len(st.stack) < src_win + 1:
         return False
@@ -257,7 +257,7 @@ def try_fuse_container_genexpr(
         gen_code,
         cells,
         raw_sources,
-        from_chain=from_chain,
+        source_mode=source_mode,
         lift_instr=lift_instr,
         window=src_win + 1,
         branch_targets=None,
@@ -293,7 +293,7 @@ def try_fuse_genexpr(
     extracted = extract_prefix_sources(scopes, frames, prefix_instrs)
     if extracted is None:
         return False
-    src_win, from_chain, raw_sources = extracted
+    src_win, source_mode, raw_sources = extracted
     st = frames.state
     if len(st.stack) < src_win + 2:
         return False
@@ -329,7 +329,7 @@ def try_fuse_genexpr(
         gen_code,
         cells,
         raw_sources,
-        from_chain=from_chain,
+        source_mode=source_mode,
         lift_instr=lift_instr,
         window=src_win + 2,
         branch_targets=None,

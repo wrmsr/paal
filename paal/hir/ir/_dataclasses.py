@@ -11170,7 +11170,7 @@ def _process_dataclass__1231a85dd18cd05f4a6e0dd672812f9031db6fdd():
 
 
 @_register(
-    installer_sha1='162890fcb17ed3f968d7ab8b6d310bd75f9274d8',
+    installer_sha1='70cca26fcfb880ad9a9aa5d90d7b6115a686f33f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -11192,16 +11192,18 @@ def _process_dataclass__1231a85dd18cd05f4a6e0dd672812f9031db6fdd():
             "slot', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('keeps', True, Tru"
             "e, None, True, True, None, False, None), 'instance', 'value', False), (('fresh', True, True, None, True, T"
             "rue, None, False, None), 'instance', 'value', False), (('owned', True, True, None, True, True, None, False"
-            ", None), 'instance', 'value', False), (('consumed', True, True, None, True, True, None, False, None), 'ins"
-            "tance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (F"
-            "alse,), (False,), (None,), (None,)))"
+            ", None), 'instance', 'value', False), (('locked', True, True, None, True, True, None, False, None), 'insta"
+            "nce', 'value', False), (('trylock_only', True, True, None, True, True, None, False, None), 'instance', 'va"
+            "lue', False), (('consumed', True, True, None, True, True, None, False, None), 'instance', 'value', False))"
+            ", False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,"
+            "), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'StoreField'),
     ),
 )
-def _process_dataclass__162890fcb17ed3f968d7ab8b6d310bd75f9274d8():
+def _process_dataclass__70cca26fcfb880ad9a9aa5d90d7b6115a686f33f():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -11210,14 +11212,16 @@ def _process_dataclass__162890fcb17ed3f968d7ab8b6d310bd75f9274d8():
     ):
         __dc_gen__init__default__attr__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__default__cls__ = __dc_gen__spec__.fields[16].default
-        __dc_gen__init__default__consumed__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__consumed__ = __dc_gen__spec__.fields[23].default
         __dc_gen__init__default__fresh__ = __dc_gen__spec__.fields[19].default
         __dc_gen__init__default__keeps__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__locked__ = __dc_gen__spec__.fields[21].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__owned__ = __dc_gen__spec__.fields[20].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__slot__ = __dc_gen__spec__.fields[17].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__trylock_only__ = __dc_gen__spec__.fields[22].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
@@ -11242,6 +11246,8 @@ def _process_dataclass__162890fcb17ed3f968d7ab8b6d310bd75f9274d8():
             keeps=__dc_gen__init__default__keeps__,
             fresh=__dc_gen__init__default__fresh__,
             owned=__dc_gen__init__default__owned__,
+            locked=__dc_gen__init__default__locked__,
+            trylock_only=__dc_gen__init__default__trylock_only__,
             consumed=__dc_gen__init__default__consumed__,
         ):
             self.rep = rep
@@ -11258,6 +11264,8 @@ def _process_dataclass__162890fcb17ed3f968d7ab8b6d310bd75f9274d8():
             self.keeps = keeps
             self.fresh = fresh
             self.owned = owned
+            self.locked = locked
+            self.trylock_only = trylock_only
             self.consumed = consumed
 
         __dc_gen__set_cls_attr__(
@@ -11281,6 +11289,8 @@ def _process_dataclass__162890fcb17ed3f968d7ab8b6d310bd75f9274d8():
                 'keeps',
                 'fresh',
                 'owned',
+                'locked',
+                'trylock_only',
                 'consumed',
             ),
             return_type=None,
@@ -11307,6 +11317,8 @@ def _process_dataclass__162890fcb17ed3f968d7ab8b6d310bd75f9274d8():
             parts.append(f"keeps={self.keeps!r}")
             parts.append(f"fresh={self.fresh!r}")
             parts.append(f"owned={self.owned!r}")
+            parts.append(f"locked={self.locked!r}")
+            parts.append(f"trylock_only={self.trylock_only!r}")
             parts.append(f"consumed={self.consumed!r}")
             return (
                 f"{self.__class__.__qualname__}("

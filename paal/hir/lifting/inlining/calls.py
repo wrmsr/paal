@@ -1028,7 +1028,14 @@ def call(
 ) -> bool:
     """CALL of a known function, bound method, or heap class with positional arguments: splice or bind."""
 
-    if not policy.can_call_out(instr):
+    can_call_out = policy.can_call_out(instr)
+    pure_inline_only = (
+        not can_call_out and
+        scopes.inline is not None and
+        scopes.inline.resumed is None and
+        not policy.observed
+    )
+    if not can_call_out and not pure_inline_only:
         return False
     st = frames.state
     nargs = instr.oparg
@@ -1037,6 +1044,8 @@ def call(
     recv = frames.settle(nargs + 1)
     callee = frames.settle(nargs + 2)
     if isinstance(callee, VirtualBoundMethod) and isinstance(recv, Null):
+        if not can_call_out:
+            return False
         n_in = nargs + 2
         st.stack[-n_in] = Entry(callee.args[0], owned=True)
         st.stack[-n_in + 1] = Entry(callee.args[1], owned=callee.obj_owned)
@@ -1066,6 +1075,8 @@ def call(
             )
         ):
             return True
+        if not can_call_out:
+            return False
         return _splice_profiled_call(
             graph,
             scopes,
@@ -1089,6 +1100,8 @@ def call(
         nparams = nargs if isinstance(recv, Null) else nargs + 1
         if splicer.splice_function(instr, obj, nparams, nargs + 2, lift_instr=lift_instr):
             return True
+        if not can_call_out:
+            return False
         code = obj.__code__
         if nparams < code.co_argcount or code.co_kwonlyargcount > 0:
             return call_bound(graph, scopes, policy, frames, effects, instr, obj, nparams, nargs + 2)
@@ -1105,6 +1118,8 @@ def call(
             bound_self=obj.__self__,
         ):
             return True
+        if not can_call_out:
+            return False
         code = fn.__code__
         if nargs + 1 < code.co_argcount or code.co_kwonlyargcount > 0:
             return call_bound(
@@ -1121,7 +1136,7 @@ def call(
             )
         return False
 
-    if isinstance(obj, type) and isinstance(recv, Null) and not calls.has_record(instr.offset):
+    if can_call_out and isinstance(obj, type) and isinstance(recv, Null) and not calls.has_record(instr.offset):
         return call_ctor(
             graph,
             scopes,
@@ -1155,7 +1170,14 @@ def call_kw(
 ) -> bool:
     """CALL_KW of a known function, bound method, or heap class with constant keyword names: splice or bind."""
 
-    if not policy.can_call_out(instr):
+    can_call_out = policy.can_call_out(instr)
+    pure_inline_only = (
+        not can_call_out and
+        scopes.inline is not None and
+        scopes.inline.resumed is None and
+        not policy.observed
+    )
+    if not can_call_out and not pure_inline_only:
         return False
     st = frames.state
     nargs = instr.oparg
@@ -1167,6 +1189,8 @@ def call_kw(
     recv = frames.settle(nargs + 2)
     callee = frames.settle(nargs + 3)
     if not isinstance(callee, Const):
+        if not can_call_out:
+            return False
         return _splice_profiled_call(
             graph,
             scopes,
@@ -1189,46 +1213,48 @@ def call_kw(
         if not isinstance(recv, Null) and may_be_null(recv, st):
             return False
         nparams = nargs if isinstance(recv, Null) else nargs + 1
-        return (
-            splicer.splice_function(
-                instr,
-                obj,
-                nparams,
-                nargs + 3,
-                lift_instr=lift_instr,
-                kwnames=kwnames_v.obj,
-            ) or
-            call_bound(graph, scopes, policy, frames, effects, instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj)
-        )
+        if splicer.splice_function(
+            instr,
+            obj,
+            nparams,
+            nargs + 3,
+            lift_instr=lift_instr,
+            kwnames=kwnames_v.obj,
+        ):
+            return True
+        if not can_call_out:
+            return False
+        return call_bound(graph, scopes, policy, frames, effects, instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj)
 
     if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType and isinstance(recv, Null):
         fn = obj.__func__
-        return (
-            splicer.splice_function(
-                instr,
-                fn,
-                nargs + 1,
-                nargs + 3,
-                lift_instr=lift_instr,
-                kwnames=kwnames_v.obj,
-                bound_self=obj.__self__,
-            ) or
-            call_bound(
-                graph,
-                scopes,
-                policy,
-                frames,
-                effects,
-                instr,
-                fn,
-                nargs + 1,
-                nargs + 3,
-                kwnames=kwnames_v.obj,
-                bound_self=obj.__self__,
-            )
+        if splicer.splice_function(
+            instr,
+            fn,
+            nargs + 1,
+            nargs + 3,
+            lift_instr=lift_instr,
+            kwnames=kwnames_v.obj,
+            bound_self=obj.__self__,
+        ):
+            return True
+        if not can_call_out:
+            return False
+        return call_bound(
+            graph,
+            scopes,
+            policy,
+            frames,
+            effects,
+            instr,
+            fn,
+            nargs + 1,
+            nargs + 3,
+            kwnames=kwnames_v.obj,
+            bound_self=obj.__self__,
         )
 
-    if isinstance(obj, type) and isinstance(recv, Null):
+    if can_call_out and isinstance(obj, type) and isinstance(recv, Null):
         return call_ctor(
             graph,
             scopes,

@@ -33,6 +33,7 @@ from ....ir.ops import VirtualBoundMethod
 from ....ir.ops import VirtualDict
 from ....ir.ops import VirtualEmptyDict
 from ....ir.ops import VirtualFunc
+from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
 from ....ir.states import FrameState
 from ....ir.values import Phi
@@ -218,6 +219,8 @@ class GenexprConsumer:
     def bool_of_entry(self, en: Entry, leave_state: FrameState) -> Value:
         graph = self._graph
         v = en.value
+        if isinstance(v, VirtualTuple):
+            return graph.emit_at(ConstBool(value=bool(v.args)))
         if v.rep is Rep.BOOL:
             return v
         if v.rep is Rep.INT:
@@ -344,6 +347,9 @@ class GenexprConsumer:
         if isinstance(y_entry.value, (VirtualBoundMethod, VirtualFunc)):
             raise NotInlinedError('genexpr next virtual callable')
 
+        if isinstance(y_entry.value, VirtualTuple):
+            y_entry = frames.as_object(y_entry)
+
         if y_entry.value.rep is not Rep.REF:
             y_obj = frames.as_object(y_entry)
             y_val = y_obj.value
@@ -440,6 +446,9 @@ class GenexprConsumer:
         scopes = self._scopes
         frames = self._frames
         coercer = self._coercer
+
+        if isinstance(y_entry.value, VirtualTuple):
+            raise NotInlinedError('genexpr numeric virtual tuple')
 
         if self._reducer in (min, max):
             kt_m = frames.known_type(y_entry.value)

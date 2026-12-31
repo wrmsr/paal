@@ -46,6 +46,7 @@ from ...ir.ops import LoadTupleItem
 from ...ir.ops import ObjectLock
 from ...ir.ops import Op
 from ...ir.ops import ReadGlobal
+from ...ir.ops import StoreField
 from ...ir.ops import TupleItem
 from ...ir.ops import UnboxFloat
 from ...ir.ops import UnboxInt
@@ -125,6 +126,15 @@ class HoistLoopCtx:
     def len_mut_ok(self, kind: type | None) -> bool:
         return self.muts.len_mut_ok(kind)
 
+    def _owner_needs_no_dict(self, base: Value, op: LoadField) -> bool:
+        if op.valid_offset:
+            return True
+        return any(
+            isinstance(o, StoreField) and not o.fresh and not o.slot and strip_dup(o.args[0]) is base
+            for b in self.geom.body
+            for o in b.ops
+        )
+
     def can_lock_field_owner(self, arg: Value, op: LoadField) -> bool:
         """True when `LoadField(arg, ...)` can hoist under `strict` via an enclosing or new loop-scoped `ObjectLock`."""
 
@@ -134,7 +144,7 @@ class HoistLoopCtx:
         base = strip_dup(arg)
         if base in muts.exit_feeding_owners:
             return False
-        need_no_dict = bool(op.valid_offset)
+        need_no_dict = self._owner_needs_no_dict(base, op)
         encl = muts.already_locked_owners.get(base)
         if encl is not None and (encl or not need_no_dict):
             return True
@@ -147,8 +157,8 @@ class HoistLoopCtx:
 
         if self.muts.heap_hoist_ok:
             return
-        need_no_dict = bool(op.valid_offset)
         base = strip_dup(arg)
+        need_no_dict = self._owner_needs_no_dict(base, op)
         encl = self.muts.already_locked_owners.get(base)
         if encl is not None and (encl or not need_no_dict):
             return

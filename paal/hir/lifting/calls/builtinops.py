@@ -342,6 +342,49 @@ class BuiltinOpEmitters:
             self._effects.release(instr, rels)
         return True
 
+    def divmod_of(self, instr: DecodedInstr) -> bool:
+        """Inline unboxed `divmod(a, b)` for exact `int` operands as `VirtualTuple(a // b, a % b)`."""
+
+        scopes = self._scopes
+        if (
+                self._policy.observed or
+                instr.offset in scopes.despecialized or
+                instr.offset in scopes.big_ints or
+                scopes.profile.operand_big_int(instr.offset)
+        ):
+            return False
+
+        frames = self._frames
+        st = frames.state
+        left, right = st.stack[-2], st.stack[-1]
+        if (
+                (isinstance(right.value, ConstInt) and right.value.value <= 0) or
+                (isinstance(right.value, Const) and type(right.value.obj) is int and right.value.obj <= 0)
+        ):
+            return False
+
+        seen = scopes.profile.operand_types(instr.offset)
+        lt = frames.taken_for(left, seen[0] if seen and len(seen) >= 2 else None)
+        rt = frames.taken_for(right, seen[1] if seen and len(seen) >= 2 else None)
+        is_int_l = left.value.rep is Rep.INT or (left.value.rep is Rep.REF and lt is int)
+        is_int_r = right.value.rep is Rep.INT or (right.value.rep is Rep.REF and rt is int)
+        if not (is_int_l and is_int_r):
+            return False
+
+        state = frames.frame_state(instr)
+        lv = self._coercer.int_of(left, state)
+        rv = self._coercer.int_of(right, state)
+        q = self._graph.emit(IntBinary(op='floordiv', args=[lv, rv], state=state))
+        r = self._graph.emit(IntBinary(op='mod', args=[lv, rv], state=state))
+        vt = self._graph.emit(VirtualTuple(args=[q, r]))
+
+        del st.stack[-4:]
+        st.stack.append(Entry(vt, owned=False))
+        rels = [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF]
+        if rels:
+            self._effects.release(instr, rels)
+        return True
+
     def ord_of(self, instr: DecodedInstr) -> bool:
         """Inline `ord(c)` for 1-char compact `str` or 1-byte `bytes` returning unboxed `Rep.INT`."""
 

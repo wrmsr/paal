@@ -1992,3 +1992,139 @@ def test_int_mask_narrow_big_ints_and_classmethod_descriptors() -> None:
         [(SubInt, b'\x01\x02'), (SubInt, b'\x00\x05')],
         [(int, b'\x01\x02'), (OverrideInt, b'\x00\x05')],
     )
+
+
+def test_unboxed_divmod_virtual_tuple() -> None:
+    """
+    `divmod(a, b)` on exact `int` operands lowers to `IntBinary floordiv` + `IntBinary mod` wrapped in
+    `VirtualTuple` (zero tuple allocation and zero `CallC` when unpacked or indexed), while cleanly
+    materializing on escape and falling back on `b <= 0`, `ZeroDivisionError`, big ints, floats, and custom
+    `__divmod__`.
+    """
+
+    class CustomDivmod:
+        def __divmod__(self, other):
+            return ('q', other)
+
+    def unpack_dyn(a: int, b: int) -> int:
+        q, r = divmod(a, b)
+        return q * 100 + r
+
+    def unpack_const9(place: int) -> int:
+        row, col = divmod(place, 9)
+        return row * 10 + col
+
+    def unpack_pow2(x: int) -> int:
+        q, r = divmod(x, 8)
+        return q * 16 + r
+
+    def escaping_pair(a: int, b: int) -> tuple[int, int]:
+        return divmod(a, b)
+
+    def index_only(a: int, b: int) -> int:
+        return divmod(a, b)[0] + divmod(a, b)[1] * 3
+
+    def const_neg_div(a: int) -> tuple[int, int]:
+        return divmod(a, -9)
+
+    def owned_operands(xs: list[int], b: int) -> int:
+        tot = 0
+        for x in xs:
+            q, r = divmod(x, b)
+            tot += q + r
+        return tot
+
+    with hir_session():
+        from ... import _rt  # noqa: PLC0415
+
+        drive(unpack_dyn, [(47, 9), (100, 7)])
+        gd = graph_of(unpack_dyn)
+        assert 'IntBinary floordiv' in gd and 'IntBinary mod' in gd, gd
+        assert 'CallC' not in gd and 'BuildTuple' not in gd and 'TupleItem' not in gd, gd
+        d0 = _rt.get_code_state(unpack_dyn.__code__)['deopts']
+        assert unpack_dyn(47, 9) == 502
+        assert unpack_dyn(-1, 9) == -92
+        assert unpack_dyn(-(1 << 50), 9) == (-(1 << 50) // 9) * 100 + (-(1 << 50) % 9)
+        assert _rt.get_code_state(unpack_dyn.__code__)['deopts'] == d0
+
+        drive(unpack_const9, [(0,), (47,), (80,)])
+        g9 = graph_of(unpack_const9)
+        assert 'IntBinary floordiv' in g9 and 'IntBinary mod' in g9, g9
+        assert 'CallC' not in g9 and 'BuildTuple' not in g9, g9
+        assert unpack_const9(47) == 52
+        assert unpack_const9(-10) == -12
+
+        drive(unpack_pow2, [(19,), (-19,)])
+        g8 = graph_of(unpack_pow2)
+        assert 'IntBinary floordiv' in g8 and 'IntBinary mod' in g8, g8
+        assert 'CallC' not in g8, g8
+        assert unpack_pow2(19) == 2 * 16 + 3
+        assert unpack_pow2(-19) == (-3) * 16 + 5
+
+        drive(escaping_pair, [(47, 9), (100, 7)])
+        ge = graph_of(escaping_pair)
+        assert 'IntBinary floordiv' in ge and 'IntBinary mod' in ge and 'BuildTuple' in ge, ge
+        assert 'CallC' not in ge, ge
+        assert escaping_pair(47, 9) == (5, 2)
+
+        drive(index_only, [(47, 9), (100, 7)])
+        gi = graph_of(index_only)
+        assert 'CallC' not in gi and 'BuildTuple' not in gi, gi
+        assert index_only(47, 9) == 5 + 2 * 3
+
+        drive(const_neg_div, [(47,), (-47,)])
+        assert const_neg_div(47) == divmod(47, -9)
+        assert const_neg_div(-47) == divmod(-47, -9)
+
+        drive(owned_operands, [([10, 20, 30], 7), ([1, 2, 3], 2)])
+        go = graph_of(owned_operands)
+        assert 'CallC' not in go and 'BuildTuple' not in go, go
+        assert owned_operands([10, 20, 30, -5], 7) == sum(sum(divmod(x, 7)) for x in [10, 20, 30, -5])
+
+    check(
+        unpack_dyn,
+        [(47, 9), (100, 7)],
+        [
+            (0, 9),
+            (-1, 9),
+            (-9, 9),
+            (-10, 9),
+            (10, -3),
+            (-10, -3),
+            (10, 0),
+            (-(1 << 59), 9),
+            ((1 << 59) - 1, 9),
+            (-(1 << 59), -1),
+            (1 << 70, 9),
+            (-(1 << 70), 9),
+            (7.5, 2.0),
+            (True, 2),
+        ],
+    )
+    check(
+        escaping_pair,
+        [(47, 9), (100, 7)],
+        [
+            (-1, 9),
+            (10, -3),
+            (10, 0),
+            (1 << 70, 1 << 20),
+            (7.5, 2.0),
+            (CustomDivmod(), 3),
+        ],
+    )
+    check(
+        unpack_const9,
+        [(0,), (47,)],
+        [(-1,), (-9,), (-10,), (1 << 70,), (7.5,)],
+    )
+    check(
+        unpack_pow2,
+        [(19,), (-19,)],
+        [(0,), (-1,), (-8,), (-(1 << 59),), (1 << 70,)],
+    )
+    check(
+        index_only,
+        [(47, 9), (100, 7)],
+        [(-1, 9), (10, -3), (10, 0), (1 << 70, 9)],
+    )

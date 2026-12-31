@@ -2495,7 +2495,7 @@ def _process_dataclass__e9d1f48c8cb6554fae29e323766a26d14e85df9c():
 
 
 @_register(
-    installer_sha1='ab811cf12ff0203519a54855ebcffa972d6df855',
+    installer_sha1='268321352c170400c1b8e0c1c94ef9de3036886e',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -2505,15 +2505,16 @@ def _process_dataclass__e9d1f48c8cb6554fae29e323766a26d14e85df9c():
             " True, True, None, True, False, None, False, None), 'instance', 'value', False), (('elems', True, True, No"
             "ne, True, False, None, False, None), 'instance', 'value', False), (('dict_mode', True, True, None, True, F"
             "alse, None, False, None), 'instance', 'value', False), (('dict_frozen', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), "
-            "(), False, False), (), (False,), (False,), (None,), (None,)))"
+            "e, False, None), 'instance', 'value', False), (('zip_stages', True, True, None, True, False, None, False, "
+            "None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False,"
+            " False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.inlining.genexpr.planning', 'StageSpec'),
     ),
 )
-def _process_dataclass__ab811cf12ff0203519a54855ebcffa972d6df855():
+def _process_dataclass__268321352c170400c1b8e0c1c94ef9de3036886e():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2525,6 +2526,7 @@ def _process_dataclass__ab811cf12ff0203519a54855ebcffa972d6df855():
         __dc_gen__init__default__elems__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__need_guard_ver__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__default__seq_cls__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__zip_stages__ = __dc_gen__spec__.fields[7].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
@@ -2542,7 +2544,8 @@ def _process_dataclass__ab811cf12ff0203519a54855ebcffa972d6df855():
                     self.need_guard_ver == other.need_guard_ver and
                     self.elems == other.elems and
                     self.dict_mode == other.dict_mode and
-                    self.dict_frozen == other.dict_frozen
+                    self.dict_frozen == other.dict_frozen and
+                    self.zip_stages == other.zip_stages
                 )
             return NotImplemented
 
@@ -2559,6 +2562,7 @@ def _process_dataclass__ab811cf12ff0203519a54855ebcffa972d6df855():
             elems=__dc_gen__init__default__elems__,
             dict_mode=__dc_gen__init__default__dict_mode__,
             dict_frozen=__dc_gen__init__default__dict_frozen__,
+            zip_stages=__dc_gen__init__default__zip_stages__,
         ):
             self.kind = kind
             self.src_val = src_val
@@ -2567,6 +2571,7 @@ def _process_dataclass__ab811cf12ff0203519a54855ebcffa972d6df855():
             self.elems = elems
             self.dict_mode = dict_mode
             self.dict_frozen = dict_frozen
+            self.zip_stages = zip_stages
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -2582,6 +2587,7 @@ def _process_dataclass__ab811cf12ff0203519a54855ebcffa972d6df855():
                 'elems',
                 'dict_mode',
                 'dict_frozen',
+                'zip_stages',
             ),
             return_type=None,
         )
@@ -2596,7 +2602,8 @@ def _process_dataclass__ab811cf12ff0203519a54855ebcffa972d6df855():
                 f"need_guard_ver={self.need_guard_ver!r}, "
                 f"elems={self.elems!r}, "
                 f"dict_mode={self.dict_mode!r}, "
-                f"dict_frozen={self.dict_frozen!r}"
+                f"dict_frozen={self.dict_frozen!r}, "
+                f"zip_stages={self.zip_stages!r}"
                 ")"
             )
 

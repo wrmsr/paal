@@ -15,6 +15,7 @@ from ...ir.ops import Close
 from ...ir.ops import DeleteField
 from ...ir.ops import LoadField
 from ...ir.ops import Null
+from ...ir.ops import ObjectLock
 from ...ir.ops import Op
 from ...ir.ops import Release
 from ...ir.ops import StoreField
@@ -28,8 +29,15 @@ from ...matching import CompiledMatcher
 from ..guards import is_non_clobbering
 from ..guards import is_shared_heap_for_iter
 from ..guards import is_shared_heap_op
+from .arraylocks import emit_loop_array_unlocks
+from .arraylocks import enclosing_object_locks
+from .arraylocks import finalize_object_locked_stores
+from .arraylocks import first_free_lock_slot
+from .arraylocks import is_object_lock_safe_body
+from .common import MAX_ARRAY_LOCK_SLOTS
 from .common import dominates
 from .common import entry_state
+from .common import feeds_loop_exit
 from .common import find_fused_unbox
 from .common import is_non_clobbering_loop
 from .common import natural_loops
@@ -548,22 +556,83 @@ def cache_loop_scalar_fields(
             strict_heap and
             any(isinstance(b.term, ForIter) and is_shared_heap_for_iter(b.term) for b in body_rpo)
         )
+        exits_ok = all(
+            b.successors().count(s) == 1 and isinstance(b.term, (Jump, Branch, ForIter, Send))
+            for b in body
+            for s in b.successors()
+            if s not in body
+        )
+        obj_lock_ok = strict_heap and exits_ok and is_object_lock_safe_body(body)
+        enclosing_locks = enclosing_object_locks(pre, body, loops, index) if obj_lock_ok else {}
+        exit_feeding: set[Value] = set()
+        if obj_lock_ok:
+            normal_only = isinstance(header.term, ForIter)
+            for b in body_rpo:
+                for op in b.ops:
+                    if isinstance(op, LoadField):
+                        base_f = strip_dup(op.args[0])
+                        if base_f not in exit_feeding and feeds_loop_exit(op, body, normal_only=normal_only):
+                            exit_feeding.add(base_f)
+        next_lock_slot = first_free_lock_slot(body, pre, loops, index) if obj_lock_ok else 0
+        new_obj_locks: dict[Value, ObjectLock] = {}
+        forbid_lock_owners: set[Value] = set()
+        used_existing_lock = False
+
         for (base_obj, off), load_list in loads_by_key.items():
-            if has_mut_for_iter:
-                continue
-            if strict_heap and any(
-                    not isinstance(op, BackEdge) and
-                    is_shared_heap_op(op) and not (
-                        isinstance(op, (LoadField, StoreField)) and
-                        op.offset == off and
-                        strip_dup(op.args[0]) is base_obj
-                    )
-                    for b in body_rpo for op in b.ops
-            ):
-                continue
             st_list = stores_by_off.get(off)
-            if not st_list or any(strip_dup(sf.args[0]) is not base_obj for _, sf in st_list):
+            if not st_list:
                 continue
+            own_stores = [(sb, sf) for sb, sf in st_list if strip_dup(sf.args[0]) is base_obj]
+            other_stores = [(sb, sf) for sb, sf in st_list if strip_dup(sf.args[0]) is not base_obj]
+            if not own_stores:
+                continue
+
+            no_lock_ok = (
+                not other_stores and
+                not has_mut_for_iter and
+                base_obj not in enclosing_locks and
+                not (
+                    strict_heap and
+                    any(
+                        not isinstance(op, BackEdge) and
+                        is_shared_heap_op(op) and not (
+                            isinstance(op, (LoadField, StoreField)) and
+                            op.offset == off and
+                            strip_dup(op.args[0]) is base_obj
+                        )
+                        for b in body_rpo for op in b.ops
+                    )
+                )
+            )
+
+            need_lock = False
+            need_no_dict = False
+            if not no_lock_ok:
+                if not obj_lock_ok or base_obj in exit_feeding or base_obj in forbid_lock_owners:
+                    continue
+                if any(
+                    osf.locked or
+                    strip_dup(osf.args[0]) in enclosing_locks or
+                    strip_dup(osf.args[0]) in new_obj_locks
+                    for _, osf in other_stores
+                ):
+                    continue
+                need_no_dict = (
+                    any(bool(lf.valid_offset) for _, lf, _, _, _ in load_list) or
+                    any(
+                        isinstance(op, StoreField) and
+                        not op.fresh and
+                        not op.slot and
+                        strip_dup(op.args[0]) is base_obj
+                        for b in body_rpo for op in b.ops
+                    )
+                )
+                encl_cnd = enclosing_locks.get(base_obj)
+                has_encl = encl_cnd is not None and (encl_cnd or not need_no_dict)
+                if not has_encl and base_obj not in new_obj_locks and next_lock_slot >= MAX_ARRAY_LOCK_SLOTS:
+                    continue
+                need_lock = True
+
             unbox_cls = ta.cast(type[UnboxInt | UnboxFloat], type(load_list[0][2]))
             if any(type(u) is not unbox_cls for _, _, u, _, _ in load_list):
                 continue
@@ -572,7 +641,7 @@ def cache_loop_scalar_fields(
 
             st_sources: dict[StoreField, tuple[str, Value]] = {}
             st_ok = True
-            for sb, sf in st_list:
+            for sb, sf in own_stores:
                 val = sf.args[1]
                 if isinstance(val, box_cls):
                     st_sources[sf] = ('direct', val.args[0])
@@ -597,6 +666,32 @@ def cache_loop_scalar_fields(
             if obj_val not in where or where[obj_val] in body:
                 continue
 
+            if need_lock:
+                encl_cnd = enclosing_locks.get(base_obj)
+                has_encl = encl_cnd is not None and (encl_cnd or not need_no_dict)
+                if has_encl:
+                    used_existing_lock = True
+                elif (existing_lk := new_obj_locks.get(base_obj)) is not None:
+                    if need_no_dict and not existing_lk.check_no_dict:
+                        existing_lk.check_no_dict = True
+                else:
+                    lock_op = ta.cast(
+                        ObjectLock,
+                        graph.add(ObjectLock(
+                            slot=next_lock_slot,
+                            check_no_dict=need_no_dict,
+                            args=[obj_val],
+                            state=entry,
+                        )),
+                    )
+                    next_lock_slot += 1
+                    pre.ops.append(lock_op)
+                    where[lock_op] = pre
+                    new_obj_locks[base_obj] = lock_op
+
+                for _, osf in other_stores:
+                    forbid_lock_owners.add(strip_dup(osf.args[0]))
+
             _thread_cached_scalar_field(
                 graph,
                 header,
@@ -612,5 +707,18 @@ def cache_loop_scalar_fields(
                 want_rep,
             )
             changed = True
+
+        if new_obj_locks:
+            finalize_object_locked_stores(body, set(new_obj_locks) | set(enclosing_locks))
+            emit_loop_array_unlocks(
+                graph,
+                body,
+                index,
+                [(lop.args[0], lop.slot) for lop in new_obj_locks.values()],
+            )
+            for be in back_edges:
+                be.deopt_on_pending = True
+        elif used_existing_lock:
+            finalize_object_locked_stores(body, set(enclosing_locks))
 
     return changed

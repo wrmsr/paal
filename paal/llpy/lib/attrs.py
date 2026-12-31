@@ -413,6 +413,46 @@ def store_attr_values_keep_fast_inline(
 
 
 # cpy: Python/bytecodes.c:_STORE_ATTR_SLOT
+@mir_inline
+def store_attr_slot_locked_inline(
+        owner: ptr,
+        value_bits: sr,
+        version: u32,
+        offset: i64,
+        tid: u64,
+) -> sr:
+    if version != u32(0) and unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
+        return sr(0)
+    slot: ptr = owner + offset
+    old_val: ptr = load_ptr(slot)
+    atomic_store_ptr_release(slot, sr_as_obj_steal(value_bits, tid))
+    return sr_steal(old_val) if old_val != NULL else sr(STACKREF_NULL)
+
+
+# cpy: Python/bytecodes.c:_STORE_ATTR_INSTANCE_VALUE, Objects/dictobject.c:store_instance_attr_lock_held
+@mir_inline
+def store_attr_values_locked_inline(
+        owner: ptr,
+        value_bits: sr,
+        version: u32,
+        offset: i64,
+        tid: u64,
+) -> sr:
+    tp: ptr = PyObj(owner).ob_type
+    if unlikely(PyType(tp).tp_version_tag != version or load_ptr(owner, MANAGED_DICT_OFF) != NULL):
+        return sr(0)
+    vals: ptr = owner + PyType(tp).tp_basicsize
+    if unlikely(PyDictValues(vals).valid == 0):
+        return sr(0)
+    slot: ptr = owner + offset
+    old_val: ptr = load_ptr(slot)
+    if unlikely(old_val == NULL):
+        return sr(0)
+    atomic_store_ptr_release(slot, sr_as_obj_steal(value_bits, tid))
+    return sr_steal(old_val)
+
+
+# cpy: Python/bytecodes.c:_STORE_ATTR_SLOT
 @mir_fn
 def ll_store_attr_slot_keep(
         owner: ptr,

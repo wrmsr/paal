@@ -2321,6 +2321,11 @@ def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
             s.acc += xs[i]
         return s.acc
 
+    def b2_cross_dict(s: _State, d: dict[int, int], n: int) -> int:
+        for i in range(n):
+            s.acc += d[i]
+        return s.acc
+
     # Fail-closed check: an unknown Op subclass MUST be treated as touching shared heap.
     class _UnknownTestOp(Op):
         pass
@@ -2397,7 +2402,13 @@ def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
         drive(b2_cross_list, [(_State(), xs, 8)])
         g_b2c_s = graph_of(b2_cross_list)
         loop_body_c = g_b2c_s[g_b2c_s.index('phi'):g_b2c_s.index('BackEdge')]
-        assert 'LoadField' in loop_body_c, g_b2c_s
+        assert 'ObjectLock' in g_b2c_s and 'ArrayUnlock' in g_b2c_s and ' locked' in g_b2c_s, g_b2c_s
+        assert 'LoadField' not in loop_body_c, g_b2c_s
+
+        drive(b2_cross_dict, [(_State(), dict0, 8)])
+        g_b2d_s = graph_of(b2_cross_dict)
+        loop_body_d = g_b2d_s[g_b2d_s.index('phi'):g_b2d_s.index('BackEdge')]
+        assert 'ObjectLock' not in g_b2d_s and 'LoadField' in loop_body_d, g_b2d_s
 
         # Concurrent HIR-B1c linearizability stress under `strict`: writer sets `s.flag = 1` then `box[0] = 1`;
         # reader must NEVER observe `(box[0] == 1, s.flag == 0)` (`bad > 0`).
@@ -2460,8 +2471,16 @@ def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
         drive(b2_cross_list, [(_State(), xs, 8)])
         g_b2c_r = graph_of(b2_cross_list)
         loop_body_cr = g_b2c_r[g_b2c_r.index('phi'):g_b2c_r.index('BackEdge')]
+        assert 'ObjectLock' not in g_b2c_r, g_b2c_r
         assert g_b2c_r.index('LoadField') < g_b2c_r.index('phi') and 'LoadField' not in loop_body_cr, g_b2c_r
         assert b2_cross_list(_State(), xs, 8) == sum(xs)
+
+        drive(b2_cross_dict, [(_State(), dict0, 8)])
+        g_b2d_r = graph_of(b2_cross_dict)
+        loop_body_dr = g_b2d_r[g_b2d_r.index('phi'):g_b2d_r.index('BackEdge')]
+        assert 'ObjectLock' not in g_b2d_r, g_b2d_r
+        assert g_b2d_r.index('LoadField') < g_b2d_r.index('phi') and 'LoadField' not in loop_body_dr, g_b2d_r
+        assert b2_cross_dict(_State(), dict0, 8) == 0
 
     # 3. Switching back to `strict` MUST discard cached relaxed code (`fresh=True`).
     with hir_session(threshold=2, memory_model='strict'):
@@ -2488,4 +2507,191 @@ def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
         [lambda: (_State(), xs, 8)],
         [lambda: (_State(), xs, 4)],
         memory_model='relaxed',
+    )
+
+
+class _ObjLockVecInline:
+    def __init__(self, x: float, y: float, z: float) -> None:
+        self.x = x
+        self.y = y
+        self.z = z
+        self.stop = False
+
+
+class _ObjLockVecSlot:
+    __slots__ = ('x', 'y', 'z')
+
+    def __init__(self, x: int, y: int, z: int) -> None:
+        self.x = x
+        self.y = y
+        self.z = z
+
+
+def test_object_lock_scalar_field_caching_and_locked_stores() -> None:
+    """
+    `cache_loop_scalar_fields` under default `strict`:
+    - Acquires/reuses loop-scoped `ObjectLock` for multi-field scalar caching on inline-values and `__slots__`
+      objects, rewriting stores on locked owners to `StoreField(locked=True)` (zero per-iteration mutex ops)
+      and non-slot stores on unlocked owners to `StoreField(trylock_only=True)` (deadlock-free + aliasing safe).
+    - Preserves exact results on aliased `f(a, a)`, materialized `__dict__` (`vars(p)`), exit-feeding `while`
+      livelock protection, concurrent multithreaded contention, Vault round-trip, and cross-arch amd64/arm64.
+    """
+
+    import builtins  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+    from ... import get_compiled_metadata  # noqa: PLC0415
+    from ...targets import Target  # noqa: PLC0415
+    from ..profiling.reading import RecordedProfile  # noqa: PLC0415
+    from ..profiling.store import ProfileStore  # noqa: PLC0415
+    from ..runtime.compiling import Inputs  # noqa: PLC0415
+    from ..runtime.compiling import generate  # noqa: PLC0415
+    from ..runtime.compiling import plan_sites  # noqa: PLC0415
+    from ..runtime.tiers import OPTIMIZING as _OPT_TIER  # noqa: PLC0415
+    from ..vault.loader import materialize_artifact  # noqa: PLC0415
+    from ..vault.reloc import compile_relocatable  # noqa: PLC0415
+
+    def accum_inline(v: _ObjLockVecInline, n: int) -> float:
+        for i in range(n):
+            f = i * 0.5
+            v.x += f
+            v.y -= f * 2.0
+            v.z += f * 3.0
+        return v.x + v.y + v.z
+
+    def accum_slot(v: _ObjLockVecSlot, n: int) -> int:
+        for i in range(n):
+            v.x += i
+            v.y += i * 2
+            v.z -= i
+        return v.x + v.y + v.z
+
+    def two_bodies(a: _ObjLockVecInline, b: _ObjLockVecInline, n: int) -> float:
+        for i in range(n):
+            d = i * 0.25
+            a.x -= d
+            a.y += d
+            b.x += d * 2.0
+            b.y -= d * 2.0
+        return a.x + a.y + b.x + b.y
+
+    def while_stop_mut(v: _ObjLockVecInline) -> float:
+        k = 0
+        while not v.stop:
+            v.x += 1.0
+            v.y += 2.0
+            k += 1
+            if k >= 100_000:
+                break
+        return v.x + v.y
+
+    with hir_session(threshold=2):
+        drive(accum_inline, [(_ObjLockVecInline(0.0, 0.0, 0.0), 10), (_ObjLockVecInline(1.0, 2.0, 3.0), 5)])
+        g_in = graph_of(accum_inline)
+        lb_in = g_in[g_in.index('phi'):g_in.index('BackEdge')]
+        assert g_in.count('ObjectLock') == 1 and 'ArrayUnlock' in g_in and ' locked' in g_in, g_in
+        assert 'LoadField' not in lb_in, g_in
+        d0 = _rt.get_code_state(accum_inline.__code__)['deopts']
+        vi = _ObjLockVecInline(1.0, 2.0, 3.0)
+        assert accum_inline(vi, 20) == 1.0 + 2.0 + 3.0 + sum((i * 0.5) * 2.0 for i in range(20))
+        assert _rt.get_code_state(accum_inline.__code__)['deopts'] == d0
+
+        # Materializing `__dict__` via `vars(vi)` must bail out of `ObjectLock` cleanly without losing edits.
+        vi_d = _ObjLockVecInline(1.0, 2.0, 3.0)
+        _ = vars(vi_d)
+        assert accum_inline(vi_d, 10) == 1.0 + 2.0 + 3.0 + sum((i * 0.5) * 2.0 for i in range(10))
+
+        drive(accum_slot, [(_ObjLockVecSlot(0, 0, 0), 10), (_ObjLockVecSlot(1, 2, 3), 5)])
+        g_sl = graph_of(accum_slot)
+        lb_sl = g_sl[g_sl.index('phi'):g_sl.index('BackEdge')]
+        assert g_sl.count('ObjectLock') == 1 and 'ArrayUnlock' in g_sl and ' locked' in g_sl, g_sl
+        assert 'LoadField' not in lb_sl, g_sl
+        d1 = _rt.get_code_state(accum_slot.__code__)['deopts']
+        vs = _ObjLockVecSlot(1, 2, 3)
+        assert accum_slot(vs, 20) == 1 + 2 + 3 + sum(i * 2 for i in range(20))
+        assert _rt.get_code_state(accum_slot.__code__)['deopts'] == d1
+
+        # Two objects with overlapping stored field offsets: `a` locked + cached, `b` trylock_only.
+        drive(two_bodies, [(_ObjLockVecInline(0.0, 0.0, 0.0), _ObjLockVecInline(1.0, 1.0, 0.0), 10)])
+        g_tb = graph_of(two_bodies)
+        assert g_tb.count('ObjectLock') == 1 and ' locked' in g_tb and ' trylock' in g_tb, g_tb
+        a_d, b_d = _ObjLockVecInline(1.0, 2.0, 0.0), _ObjLockVecInline(3.0, 4.0, 0.0)
+        assert two_bodies(a_d, b_d, 10) == 10.0
+        assert a_d.x == 1.0 - sum(i * 0.25 for i in range(10))
+        assert b_d.x == 3.0 + sum(i * 0.5 for i in range(10))
+        # Aliased `two_bodies(c, c, 10)` MUST bail out cleanly and apply BOTH updates!
+        c_a = _ObjLockVecInline(5.0, 7.0, 0.0)
+        res_al = two_bodies(c_a, c_a, 10)
+        want_cx = 5.0 + sum(i * 0.25 for i in range(10))
+        want_cy = 7.0 - sum(i * 0.25 for i in range(10))
+        assert c_a.x == want_cx and c_a.y == want_cy and res_al == 2.0 * (want_cx + want_cy)
+
+        # Exit-feeding `while not v.stop:` MUST NOT emit `ObjectLock` on `v` (prevents livelock).
+        v_done = _ObjLockVecInline(0.0, 0.0, 0.0)
+        v_done.stop = True
+        drive(while_stop_mut, [(v_done,), (v_done,)])
+        assert 'ObjectLock' not in graph_of(while_stop_mut), graph_of(while_stop_mut)
+
+        # Concurrent multithreaded contention on locked multi-field writer + external reader/writer: 0 deadlocks!
+        shared_v = _ObjLockVecInline(0.0, 0.0, 0.0)
+        stop_ev = threading.Event()
+        errs: list[BaseException] = []
+
+        def _contender() -> None:
+            try:
+                k = 0
+                while not stop_ev.is_set():
+                    _ = shared_v.x + shared_v.y + shared_v.z
+                    if (k & 7) == 0:
+                        shared_v.z = shared_v.z + 1.0
+                    k += 1
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        tc = threading.Thread(target=_contender)
+        tc.start()
+        try:
+            for _ in range(80):
+                accum_inline(shared_v, 50)
+        finally:
+            stop_ev.set()
+            tc.join(timeout=15.0)
+        assert not tc.is_alive()
+        assert not errs, errs
+
+        # Vault round-trip + cross-arch amd64/arm64 on inline locked, slot locked, and trylock_only stores.
+        for fn_v in (accum_inline, accum_slot, two_bodies):
+            md = get_compiled_metadata(fn_v)
+            assert md is not None and md.get('tier') == 'optimizing'
+            prof = md.get('profile')
+            assert isinstance(prof, ProfileStore)
+            made = Inputs(
+                tier=_OPT_TIER,
+                profile=RecordedProfile(prof),
+                dicts=(fn_v.__globals__, builtins.__dict__),
+                site_plans=plan_sites(fn_v.__code__, RecordedProfile(prof)),
+            )
+            art = compile_relocatable(fn_v.__code__, made, direct_entries=True)
+            assert art is not None
+            loaded = materialize_artifact(
+                art,
+                fn_v.__code__,
+                own_globals=fn_v.__globals__,
+                own_builtins=builtins.__dict__,
+                direct_entries=True,
+                verify_epoch=False,
+            )
+            assert loaded.mem.size > 0
+            for arch in ('amd64', 'arm64'):
+                gen = generate(fn_v.__code__, made, target=Target(arch, 'linux'))
+                assert len(gen.machine) > 0, arch
+
+    check(
+        two_bodies,
+        [(_ObjLockVecInline(0.0, 0.0, 0.0), _ObjLockVecInline(1.0, 1.0, 0.0), 10)],
+        [
+            lambda: (v := _ObjLockVecInline(2.0, 3.0, 0.0), v, 10),
+            lambda: (_ObjLockVecInline(2.0, 3.0, 0.0), _ObjLockVecInline(4.0, 5.0, 0.0), 0),
+        ],
     )

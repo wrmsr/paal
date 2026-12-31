@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'builtin_plain_calls' (fingerprint=1996d8eb56a4e256)."""
+"""Prebuilt compiled matcher for 'builtin_plain_calls' (fingerprint=ff93dffea3069292)."""
 import typing as ta
 from _abc import get_cache_token as _C_get_cache_token
 from builtins import abs as _C_abs
@@ -11,6 +11,7 @@ from builtins import bytearray as _T_bytearray
 from builtins import bytes as _T_bytes
 from builtins import chr as _C_chr
 from builtins import dict as _T_dict
+from builtins import divmod as _C_divmod
 from builtins import float as _T_float
 from builtins import getattr as _C_getattr
 from builtins import int as _Q_int
@@ -36,6 +37,7 @@ from .builtinrules import _p_abc_cache_token as _h__p_abc_cache_token
 from .builtinrules import _p_abs as _h__p_abs
 from .builtinrules import _p_bool as _h__p_bool
 from .builtinrules import _p_chr as _h__p_chr
+from .builtinrules import _p_divmod as _h__p_divmod
 from .builtinrules import _p_empty_bytearray as _h__p_empty_bytearray
 from .builtinrules import _p_empty_container as _h__p_empty_container
 from .builtinrules import _p_getattr as _h__p_getattr
@@ -68,7 +70,7 @@ _C_int_from_bytes = _Q_int.from_bytes
 
 MATCHER_NAME: str = 'builtin_plain_calls'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '1996d8eb56a4e25667994bd734259bf724593e0932e4595470ea6b8f79b54e2b'
+FINGERPRINT: str = 'ff93dffea3069292b868330a2413c46d001b4f842515c1c5e99aab6b04ef555f'
 DISPATCH_BY: ta.Any = ('obj',)
 RULE_NAMES: tuple[str, ...] = (
     '_p_object_getattribute',
@@ -84,6 +86,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_p_abs',
     '_p_min2',
     '_p_max2',
+    '_p_divmod',
     '_p_chr',
     '_p_ord',
     '_p_type',
@@ -235,6 +238,13 @@ def _match_max(ctx, op):
     return None
 
 
+def _match_divmod(ctx, op):
+    _f0 = op.nargs
+    if _f0 == 2:
+        return _h__p_divmod(ctx, op)
+    return None
+
+
 def _match_chr(ctx, op):
     _f0 = op.nargs
     if _f0 == 1:
@@ -327,6 +337,7 @@ DISPATCH: ta.Mapping[ta.Any, ta.Callable[..., ta.Any]] = frozendict({
     _C_abs: _match_abs,
     _C_min: _match_min,
     _C_max: _match_max,
+    _C_divmod: _match_divmod,
     _C_chr: _match_chr,
     _C_ord: _match_ord,
     _T_type: _match_type,

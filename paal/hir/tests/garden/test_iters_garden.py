@@ -66,7 +66,10 @@ def test_garden_virtual_seq_iters_list_tuple_str_bytes_array() -> None:
         sum_tuple, [((1, 2, 3, 4),), ((),)], [((9,),)],
         require_ops=('VirtualSeqIter',), forbid_ops=('GetIter',),
     )
-    assert_garden(sum_str_ord, [('hello',), ('',)], [('abc',)], require_ops=('GetIter str', 'Ord str'))
+    assert_garden(
+        sum_str_ord, [('hello',), ('',)], [('abc',), ('caf\u00e9',), ('\U0001f600a',)],
+        require_ops=('VirtualSeqIter str', 'Ord str'), forbid_ops=('GetIter',),
+    )
     assert_garden(
         sum_bytes, [(b'\x01\x02\x03\x04',), (b'',)], [(b'\xff',)],
         require_ops=('VirtualSeqIter',), forbid_ops=('GetIter',),

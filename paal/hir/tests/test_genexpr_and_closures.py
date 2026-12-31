@@ -919,3 +919,269 @@ def sum_mixed(xs, flag):
         for arch in ('amd64', 'arm64'):
             gen = generate(sum_dict.__code__, made, target=Target(arch, 'linux'))
             assert len(gen.machine) > 0, arch
+
+
+def test_genexpr_pure_callee_splicing_and_zip_stage() -> None:
+    """
+    1. Pure helpers called inside a fused `<genexpr>` (`resumed=None`) splice inline directly (e.g.
+       `[sum(entry(i, j) * v[j] for j in range(n)) for i in range(n)]` from power iteration), while
+       mutating / side-effecting helpers are refused so rollback to `call0_state` remains 100% pure.
+    2. `zip(s0, s1[, ...])` (`2 <= k <= 4`, non-kw) fuses as a single indexed `<genexpr>` stage over
+       `list`, `tuple`, `range(...)`, `range` variables, and empty sequences, yielding a `VirtualTuple`
+       that unpacks with zero tuple allocation across `sum`, `any`, `all`, `min`, `max`, `list`, `tuple`,
+       `set`, and `next` (1-arg and 2-arg), while preserving `strict=True` and non-iterable errors.
+    """
+
+    ns = _load_module(
+        """
+def entry(i, j):
+    return 1.0 / (i + j + 1)
+
+def times(v):
+    n = len(v)
+    return [sum(entry(i, j) * v[j] for j in range(n)) for i in range(n)]
+
+def helper_add(x, y):
+    return x * 2 + y
+
+def sum_with_kw(xs):
+    return sum(helper_add(x, y=3) for x in xs)
+
+def sum_with_mut(xs, log):
+    def bad(x):
+        log.append(x)
+        return x
+    return sum(bad(x) for x in xs)
+
+def filter_with_mut(xs, log):
+    def bad_pred(x):
+        log.append(x)
+        return x > 0
+    return sum(x for x in xs if bad_pred(x))
+
+def dot_zip(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+def zip_float_dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+def zip_any_eq(a, b):
+    return any(x == y for x, y in zip(a, b))
+
+def zip_all_lt(a, b):
+    return all(x < y for x, y in zip(a, b))
+
+def zip_minmax(a, b):
+    return (min(x + y for x, y in zip(a, b)), max(x + y for x, y in zip(a, b)))
+
+def zip_list_gen(a, b):
+    return list(x + y for x, y in zip(a, b))
+
+def zip_tuple_gen(a, b):
+    return tuple((x, y) for x, y in zip(a, b))
+
+def zip_set_gen(a, b):
+    return set(x + y for x, y in zip(a, b))
+
+def zip_next_default(a, b):
+    return next((x for x, y in zip(a, b) if y > 0), -1)
+
+def zip_next_pair(a, b):
+    return next((p for p in zip(a, b)), None)
+
+def zip_diamond(a, b):
+    return sum((x if x > y else y) for x, y in zip(a, b))
+
+def zip_3_ranges(a, n):
+    return sum(x * i + k for x, i, k in zip(a, range(1, n, 2), range(n, 0, -2)))
+
+def zip_range_obj(a, r):
+    return sum(x * i for x, i in zip(a, r))
+
+def zip_strict_mismatch(a, b):
+    return sum(x + y for x, y in zip(a, b, strict=True))
+
+def zip_empty_check(a):
+    return sum(x + y for x, y in zip((), a))
+
+def zip_helper_splice(a, b):
+    return sum(helper_add(x, y) for x, y in zip(a, b))
+""",
+        'm_genexpr_pure_zip',
+    )
+
+    entry_fn = ns['entry']
+    times_fn = ns['times']
+    helper_add = ns['helper_add']
+    sum_with_kw = ns['sum_with_kw']
+    sum_with_mut = ns['sum_with_mut']
+    filter_with_mut = ns['filter_with_mut']
+    dot_zip = ns['dot_zip']
+    zip_float_dot = ns['zip_float_dot']
+    zip_any_eq = ns['zip_any_eq']
+    zip_all_lt = ns['zip_all_lt']
+    zip_minmax = ns['zip_minmax']
+    zip_list_gen = ns['zip_list_gen']
+    zip_tuple_gen = ns['zip_tuple_gen']
+    zip_set_gen = ns['zip_set_gen']
+    zip_next_default = ns['zip_next_default']
+    zip_next_pair = ns['zip_next_pair']
+    zip_diamond = ns['zip_diamond']
+    zip_3_ranges = ns['zip_3_ranges']
+    zip_range_obj = ns['zip_range_obj']
+    zip_strict_mismatch = ns['zip_strict_mismatch']
+    zip_empty_check = ns['zip_empty_check']
+    zip_helper_splice = ns['zip_helper_splice']
+
+    with hir_session():
+        v = [1.0, 2.0, 3.0, 4.0]
+        drive(entry_fn, [(0, 0), (1, 2)])
+        drive(times_fn, [(v,), ([1.0, 0.5],)])
+        gt = graph_of(times_fn)
+        assert 'MakeFunction' not in gt and 'Call ' not in gt and 'FloatBinary' in gt, gt
+        assert times_fn(v) == [sum(entry_fn(i, j) * v[j] for j in range(len(v))) for i in range(len(v))]
+
+        drive(helper_add, [(1, 2), (3, 4)])
+        drive(sum_with_kw, [([1, 2, 3],), ([4, 5],)])
+        gkw = graph_of(sum_with_kw)
+        assert 'MakeFunction' not in gkw and 'Call ' not in gkw, gkw
+        assert sum_with_kw([1, 2, 3]) == sum(x * 2 + 3 for x in [1, 2, 3])
+
+        # Mutating helpers inside genexpr body / filter MUST NOT double-execute on exception/deopt.
+        drive(sum_with_mut, [([1, 2], []), ([3, 4], [])])
+        log_m: list[object] = []
+        with pytest.raises(TypeError):
+            sum_with_mut([1, 2, 'boom'], log_m)
+        assert log_m == [1, 2, 'boom']
+
+        drive(filter_with_mut, [([1, -2, 3], []), ([0, 4], [])])
+        log_f: list[object] = []
+        with pytest.raises(TypeError):
+            filter_with_mut([1, -2, 'boom'], log_f)
+        assert log_f == [1, -2, 'boom']
+
+        # zip stages across all reducers + mixed sequence/range/empty sources + helper splicing
+        a = [1, 2, 3, 4]
+        b = [10, 20, 30]
+        drive(dot_zip, [(a, b), ([5, 6], [7, 8])])
+        gd = graph_of(dot_zip)
+        assert 'MakeFunction' not in gd and 'Call ' not in gd and 'BuildTuple' not in gd, gd
+        assert dot_zip(a, b) == 140
+        assert dot_zip([], b) == 0
+
+        drive(zip_float_dot, [([1.5, 2.5], [2.0, 4.0]), ([1.0], [3.0])])
+        gfd = graph_of(zip_float_dot)
+        assert 'MakeFunction' not in gfd and 'FloatBinary mul' in gfd, gfd
+        assert zip_float_dot([1.5, 2.5], [2.0, 4.0]) == 13.0
+
+        drive(zip_any_eq, [(a, b), ([1, 2], [9, 2])])
+        assert 'MakeFunction' not in graph_of(zip_any_eq)
+        assert zip_any_eq([1, 2], [9, 2]) is True and zip_any_eq([1, 2], [9, 8]) is False
+
+        drive(zip_all_lt, [(a, b), ([10, 2], [9, 8])])
+        assert 'MakeFunction' not in graph_of(zip_all_lt)
+        assert zip_all_lt([1, 2], [2, 3]) is True and zip_all_lt([1, 5], [2, 3]) is False
+
+        drive(zip_minmax, [(a, b), ([5, 6], [1, 2])])
+        assert 'MakeFunction' not in graph_of(zip_minmax)
+        assert zip_minmax(a, b) == (11, 33)
+
+        drive(zip_list_gen, [(a, b), ([1, 2], [3, 4])])
+        assert 'MakeFunction' not in graph_of(zip_list_gen)
+        assert zip_list_gen(a, b) == [11, 22, 33]
+
+        drive(zip_tuple_gen, [(a, b), ([1, 2], [3, 4])])
+        assert 'MakeFunction' not in graph_of(zip_tuple_gen)
+        assert zip_tuple_gen(a, b) == ((1, 10), (2, 20), (3, 30))
+
+        drive(zip_set_gen, [(a, b), ([1, 2], [3, 4])])
+        assert 'MakeFunction' not in graph_of(zip_set_gen)
+        assert zip_set_gen(a, b) == {11, 22, 33}
+
+        drive(zip_next_default, [(a, [-1, 0, 5, 2]), ([1, 2], [-1, -2])])
+        assert 'MakeFunction' not in graph_of(zip_next_default)
+        assert zip_next_default(a, [-1, 0, 5, 2]) == 3
+        assert zip_next_default([1, 2], [-1, -2]) == -1
+
+        drive(zip_next_pair, [(a, b), ([], [])])
+        assert 'MakeFunction' not in graph_of(zip_next_pair)
+        assert zip_next_pair(a, b) == (1, 10)
+        assert zip_next_pair([], b) is None
+
+        drive(zip_diamond, [(a, [5, 1, 9, 2]), ([1, 2], [3, 0])])
+        assert 'MakeFunction' not in graph_of(zip_diamond)
+        assert zip_diamond([1, 2, 3, 4], [5, 1, 9, 2]) == 5 + 2 + 9 + 4
+
+        drive(zip_3_ranges, [(a, 10), ([1, 2], 4)])
+        assert 'MakeFunction' not in graph_of(zip_3_ranges)
+        assert zip_3_ranges(a, 10) == sum(x * i + k for x, i, k in zip(a, range(1, 10, 2), range(10, 0, -2)))
+        assert zip_3_ranges(a, 0) == 0
+
+        drive(zip_range_obj, [(a, range(2, 20, 3)), ([1, 2], range(5))])
+        assert 'MakeFunction' not in graph_of(zip_range_obj)
+        assert zip_range_obj(a, range(2, 20, 3)) == sum(x * i for x, i in zip(a, range(2, 20, 3)))
+        assert zip_range_obj(a, range(10, 0, -2)) == sum(x * i for x, i in zip(a, range(10, 0, -2)))
+
+        drive(zip_helper_splice, [(a, b), ([2, 3], [4, 5])])
+        ghs = graph_of(zip_helper_splice)
+        assert 'MakeFunction' not in ghs and 'Call ' not in ghs, ghs
+        assert zip_helper_splice(a, b) == sum(x * 2 + y for x, y in zip(a, b))
+
+        # Vault round-trip + cross-arch amd64/arm64 on both pure-spliced times_fn and dot_zip
+        for fn_v in (times_fn, dot_zip):
+            md = get_compiled_metadata(fn_v)
+            assert md is not None and md.get('tier') == 'optimizing'
+            prof = md.get('profile')
+            assert isinstance(prof, ProfileStore)
+            made = Inputs(
+                tier=_OPT_TIER,
+                profile=RecordedProfile(prof),
+                dicts=(fn_v.__globals__, builtins.__dict__),
+                site_plans=plan_sites(fn_v.__code__, RecordedProfile(prof)),
+            )
+            art = compile_relocatable(fn_v.__code__, made, direct_entries=True)
+            assert art is not None
+            loaded = materialize_artifact(
+                art,
+                fn_v.__code__,
+                own_globals=fn_v.__globals__,
+                own_builtins=builtins.__dict__,
+                direct_entries=True,
+                verify_epoch=False,
+            )
+            assert loaded.mem.size > 0
+            for arch in ('amd64', 'arm64'):
+                gen = generate(fn_v.__code__, made, target=Target(arch, 'linux'))
+                assert len(gen.machine) > 0, arch
+
+    check(
+        dot_zip,
+        [([1, 2, 3], [4, 5, 6]), ([1, 2], [3, 4, 5])],
+        [
+            ([], []),
+            ([1], []),
+            ((1, 2), (3, 4)),
+            ([1, 2], [3, 'bad']),
+            ([1, 2], 123),
+        ],
+    )
+    check(
+        zip_strict_mismatch,
+        [([1, 2], [3, 4]), ([5], [6])],
+        [([1, 2], [3]), ([], [1])],
+    )
+    check(
+        zip_empty_check,
+        [([1, 2],), ((),)],
+        [(123,)],  # non-iterable must still raise TypeError!
+    )
+    check(
+        zip_next_default,
+        [([1, 2, 3], [-1, 5, 0]), ([1], [-1])],
+        [([], []), ([1, 2], [1]), ([1, 2], [-1, -2])],
+    )
+    check(
+        zip_3_ranges,
+        [([1, 2, 3, 4], 10), ([1, 2], 4)],
+        [([1, 2, 3], 0), ([1, 2, 3], 1), ([1, 2, 3], 2), ([], 10)],
+    )

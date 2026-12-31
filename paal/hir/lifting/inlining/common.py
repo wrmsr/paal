@@ -47,6 +47,7 @@ ITER_ELEM_TYPES: ta.Mapping[type, type] = frozendict({
     type(iter(b'')): int,
     type(iter(bytearray())): int,
     type(iter('')): str,
+    type(iter('\u00e9')): str,
 })
 
 COMPACT_LIMIT = 1 << 59

@@ -329,8 +329,9 @@ _LIST_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
 
 # Any op whose slow/fast path can acquire a blocking `PyMutex_Lock` (critical section / ABC lock) and therefore
 # cannot safely execute while a loop-scoped `ObjectLock` holds `owner->ob_mutex` (preventing AB-BA / self-deadlock).
+# (`StoreField` is validated explicitly in `is_object_lock_safe_body` because `fresh` / `keeps` stores are made
+# lock-held or non-blocking `trylock_only` by `finalize_object_locked_stores`.)
 _OBJECT_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
-    StoreField,
     DeleteField,
     DictItem,
     DictGet,
@@ -366,6 +367,8 @@ def is_object_lock_safe_body(body: set[Block]) -> bool:
         for op in b.ops:
             if isinstance(op, _OBJECT_LOCK_UNSAFE_OPS):
                 return False
+            if isinstance(op, StoreField) and not op.fresh and not (op.keeps and op.state is not None):
+                return False
             if isinstance(op, Release) and (op.observed or not op.quiet):
                 return False
             if isinstance(op, LoadField) and op.cold_attr:
@@ -375,6 +378,51 @@ def is_object_lock_safe_body(body: set[Block]) -> bool:
             if isinstance(op, StructPackInto) and len(op.args) != 4 + len(op.plan.fields):
                 return False
     return True
+
+
+def enclosing_object_locks(
+        pre: Block,
+        body: set[Block],
+        loops: dict[Block, set[Block]],
+        index: dict[Block, int],
+) -> dict[Value, bool]:
+    """Map `strip_dup(owner) -> check_no_dict` for any `ObjectLock` already held in `pre` or an enclosing preheader."""
+
+    locked: dict[Value, bool] = {}
+    for op in pre.ops:
+        if isinstance(op, ObjectLock):
+            base = strip_dup(op.args[0])
+            locked[base] = locked.get(base, False) or op.check_no_dict
+    for other_hdr, other_body in loops.items():
+        if other_body is body or pre not in other_body:
+            continue
+        outside = [p for p in other_hdr.preds if p in index and p not in other_body]
+        if len(outside) != 1:
+            continue
+        for op in outside[0].ops:
+            if isinstance(op, ObjectLock):
+                base = strip_dup(op.args[0])
+                locked[base] = locked.get(base, False) or op.check_no_dict
+    return locked
+
+
+def finalize_object_locked_stores(body: set[Block], locked_owners: ta.AbstractSet[Value]) -> None:
+    """
+    Reconcile all non-fresh `StoreField` ops inside `body` with active loop-scoped `ObjectLock`s:
+    - Stores on a locked owner (`strip_dup(args[0]) in locked_owners`) become `locked=True` (skip `ob_mutex`
+      acquire/release, avoiding self-deadlock and eliminating per-iteration CAS/release overhead).
+    - Non-slot stores on unlocked owners become `trylock_only=True` (disable blocking `dict_store_dispatch`,
+      preventing AB-BA deadlock and ensuring runtime aliasing with a locked owner bails out cleanly).
+    """
+
+    for b in body:
+        for op in b.ops:
+            if isinstance(op, StoreField) and not op.fresh:
+                if strip_dup(op.args[0]) in locked_owners:
+                    op.locked = True
+                    op.trylock_only = False
+                elif not op.slot and not op.locked:
+                    op.trylock_only = True
 
 
 def _is_array_lock_unsafe_op(op: Op, *, has_list_buf: bool = False) -> bool:

@@ -606,6 +606,72 @@ def _viter_bytes_step(
     b.jmp(exhausted)
 
 
+def _viter_str_step(
+        mir: MirEmitter,
+        assets: RuntimeAssets,
+        seq_obj: MirValue,
+        idx: MirValue,
+        idx_home: Temp,
+        next_slot: MirValue,
+        body: str,
+        exhausted: str,
+        enum_idx_home: Temp | None,
+        reverse: bool,
+        end_home: Temp | None = None,
+) -> None:
+    b = mir.b
+    size = (
+        b.load(end_home, ty=Ty.L)
+        if end_home is not None else
+        b.load(b.add(seq_obj, _OBJ.unicode_length_offset), ty=Ty.L)
+    )
+    more, fast_ascii, slow_uni, ok_uni, done = (
+        mir.cont(),
+        mir.cont(),
+        mir.cont(cold=True),
+        mir.cont(cold=True),
+        mir.cont(),
+    )
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), more, done)
+    b.block(more)
+    st = b.load_u32(b.add(seq_obj, _OBJ.unicode_state_offset))
+    is_ascii = b.cmp(
+        'ceql',
+        b.and_(st, _OBJ.unicode_compact_ascii_mask),
+        _OBJ.unicode_compact_ascii_value,
+        ty=Ty.W,
+    )
+    b.jnz(is_ascii, fast_ascii, slow_uni)
+
+    b.block(fast_ascii)
+    ch = b.load(b.add(b.add(seq_obj, _OBJ.ascii_object_size), idx), ty=Ty.L, op='loadub')
+    item_obj = b.add(b.copy(_OBJ.ascii_strings_addr), b.mul(ch, _OBJ.ascii_strings_stride))
+    ref = b.or_(item_obj, _OBJ.stackref_tag_refcnt)
+    if enum_idx_home is not None:
+        b.store(idx, enum_idx_home, ty=Ty.L)
+    b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(ref, next_slot, ty=Ty.L)
+    b.jmp(body)
+
+    b.block(slow_uni, cold=True)
+    ch_obj = check.not_none(b.call(
+        assets.helper('ll_str_iter_next_char'),
+        [(Ty.L, seq_obj), (Ty.L, idx)],
+        ty=Ty.L,
+    ))
+    b.jnz_nonnull(ch_obj, ok_uni, mir.oom())
+    b.block(ok_uni, cold=True)
+    if enum_idx_home is not None:
+        b.store(idx, enum_idx_home, ty=Ty.L)
+    b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(b.sr_steal(ch_obj), next_slot, ty=Ty.L)
+    b.jmp(body)
+
+    b.block(done)
+    b.store(-1, idx_home, ty=Ty.L)
+    b.jmp(exhausted)
+
+
 def _viter_array_int_step(
         mir: MirEmitter,
         assets: RuntimeAssets,
@@ -861,6 +927,22 @@ class LoopLowering:
         if kind is bytes:
             _viter_bytes_step(
                 mir,
+                seq_obj,
+                idx,
+                idx_home,
+                next_slot,
+                body,
+                exhausted,
+                enum_idx_home,
+                reverse,
+                end_home,
+            )
+            return
+
+        if kind is str:
+            _viter_str_step(
+                mir,
+                assets,
                 seq_obj,
                 idx,
                 idx_home,

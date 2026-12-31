@@ -30,12 +30,14 @@ from ....ir.ops import LoadField
 from ....ir.ops import Null
 from ....ir.ops import UnboxInt
 from ....ir.ops import VirtualDictIter
+from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
 from ....ir.states import FrameState
 from ....ir.values import Phi
 from ....ir.values import Value
 from ....profiling.hints import InterpreterHints
 from ....profiling.hints import take as take_hints
+from ....profiling.kinds.operand_types import OperandTypes
 from ...capabilities.cfgstate import CfgState
 from ...capabilities.coercer import ValueCoercer
 from ...capabilities.constants import _VIRTUAL_STACK_OPS
@@ -301,6 +303,8 @@ class GenexprFuser:
     ) -> Block:
         graph = self._graph
         if dst_lbl == self._plan.for_lbl:
+            if ctx_e.ran_python or ctx_e.done or ctx_e.callouts > 0:
+                raise NotInlinedError('genexpr filter not pure')
             # Filter skip: release owned locals and jump to latch with unchanged accumulator
             skip_b = graph.graph.new_block('gx_skip')
             skip_b.loop = in_loop
@@ -361,18 +365,25 @@ class GenexprFuser:
             window=4,
         )
         ctx_cur.owned_locals = set().union(*(a.ctx.owned_locals for a in jn.arrivals))
-        ctx_cur.deferred = [v for a in jn.arrivals for v in a.ctx.deferred]
-        if ctx_cur.deferred:
+        def0 = a0.ctx.deferred
+        if all(
+            len(a.ctx.deferred) == len(def0) and
+            all(x is y for x, y in zip(a.ctx.deferred, def0))
+            for a in jn.arrivals[1:]
+        ):
+            ctx_cur.deferred = list(def0)
+        else:
             raise NotInlinedError('genexpr deferred across diamond')
 
         for si_k in range(len(st_cur.stack)):
             reps_s = {a.state.stack[si_k].value.rep for a in jn.arrivals}
-            if len(reps_s) != 1 or any(a.state.stack[si_k].owned for a in jn.arrivals):
+            owns_s = {a.state.stack[si_k].owned for a in jn.arrivals}
+            if len(reps_s) != 1 or len(owns_s) != 1:
                 raise NotInlinedError('genexpr diamond stack phi')
             phi_s = ta.cast(Phi, graph.graph.add(Phi(rep=next(iter(reps_s)))))
             phi_s.incoming.extend(a.state.stack[si_k].value for a in jn.arrivals)
             hb.phis.append(phi_s)
-            st_cur.stack[si_k] = Entry(phi_s)
+            st_cur.stack[si_k] = Entry(phi_s, owned=next(iter(owns_s)))
 
         for li_k in range(len(st_cur.locals)):
             vals_l = [a.state.locals[li_k] for a in jn.arrivals]
@@ -519,10 +530,228 @@ class GenexprFuser:
                     in_loop=in_loop,
                 )
 
-    def _emit_stage(
+    def _emit_zip_count(
             self,
             stage: StageSpec,
             bounds: tuple[Value, Value, int, Value] | None,
+            call0_state: FrameState,
+    ) -> Value:
+        graph = self._graph
+        if stage.kind == 'empty':
+            return graph.emit_at(ConstInt(value=0))
+        start_v, stop_v, step_const, step_v = check.not_none(bounds)
+        if stage.kind == 'seq':
+            return stop_v
+
+        zero_v = graph.emit_at(ConstInt(value=0))
+        if (
+            step_const > 0 and
+            isinstance(start_v, ConstInt) and
+            start_v.value == 0 and
+            isinstance(step_v, ConstInt) and
+            step_v.value == 1
+        ):
+            return graph.emit_at(IntBinary(op='max', args=[stop_v, zero_v], state=call0_state))
+
+        cur_b = graph.cur
+        one_v = graph.emit_at(ConstInt(value=1))
+        has_any = graph.emit_at(IntCompare(
+            cond='lt' if step_const > 0 else 'gt',
+            args=[start_v, stop_v],
+        ))
+        ne_blk = graph.graph.new_block('genexpr zip rne')
+        ne_blk.loop = cur_b.loop
+        ne_blk.preds = [cur_b]
+        em_blk = graph.graph.new_block('genexpr zip rem')
+        em_blk.loop = cur_b.loop
+        em_blk.preds = [cur_b]
+        cur_b.term = Branch(cond=has_any, then=ne_blk, orelse=em_blk)
+
+        graph.cur = ne_blk
+        if step_const > 0:
+            span = graph.emit_at(IntBinary(op='sub', args=[stop_v, start_v], state=call0_state))
+            if isinstance(step_v, ConstInt) and step_v.value == 1:
+                cnt_ne = span
+            else:
+                span_m1 = graph.emit_at(IntBinary(op='sub', args=[span, one_v], state=call0_state))
+                q_c = graph.emit_at(IntBinary(op='floordiv', args=[span_m1, step_v], state=call0_state))
+                cnt_ne = graph.emit_at(IntBinary(op='add', args=[q_c, one_v], state=call0_state))
+        else:
+            span = graph.emit_at(IntBinary(op='sub', args=[start_v, stop_v], state=call0_state))
+            if step_const == -1:
+                cnt_ne = span
+            else:
+                neg_step = graph.emit_at(ConstInt(value=-step_const))
+                span_m1 = graph.emit_at(IntBinary(op='sub', args=[span, one_v], state=call0_state))
+                q_c = graph.emit_at(IntBinary(op='floordiv', args=[span_m1, neg_step], state=call0_state))
+                cnt_ne = graph.emit_at(IntBinary(op='add', args=[q_c, one_v], state=call0_state))
+
+        join_blk = graph.graph.new_block('genexpr zip rjoin')
+        join_blk.loop = cur_b.loop
+        join_blk.preds = [ne_blk, em_blk]
+        ne_blk.term = Jump(target=join_blk)
+        em_blk.term = Jump(target=join_blk)
+        cnt_phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.INT)))
+        cnt_phi.incoming.extend((cnt_ne, zero_v))
+        join_blk.phis.append(cnt_phi)
+        graph.cur = join_blk
+        return cnt_phi
+
+    def _emit_zip_stage(
+            self,
+            stage: StageSpec,
+            zip_info: tuple[Value, list[tuple[Value, Value, int, Value] | None]],
+            cur_blk: Block,
+            cur_acc: Value | None,
+            cur_has: Value | None,
+            cur_comp: Value | None,
+            caller: State,
+            sum_rep: Rep,
+    ) -> tuple[Block | None, Value | None, Value | None, Value | None]:
+        graph = self._graph
+        base_loop_state = check.not_none(self._base_loop_state)
+        tracks_has = self._consumer.tracks_has(sum_rep)
+        tracks_comp = self._consumer.tracks_comp(sum_rep)
+        total_cnt, child_bounds = zip_info
+        if any(cs.kind == 'empty' for cs in stage.zip_stages):
+            return cur_blk, cur_acc, cur_has, cur_comp
+
+        self._loop_state = base_loop_state
+        self._active_d_own = None
+
+        zero_v = graph.emit_at(ConstInt(value=0), block=cur_blk)
+        one_v = graph.emit_at(ConstInt(value=1), block=cur_blk)
+
+        hdr = graph.graph.new_block('genexpr zip hdr')
+        hdr.loop = True
+        hdr.preds = [cur_blk]
+        cur_blk.term = Jump(target=hdr)
+
+        idx_phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.INT)))
+        idx_phi.incoming.append(zero_v)
+        hdr.phis.append(idx_phi)
+
+        # For any range child whose start != 0 or step != 1, thread its current value in a loop-carried Phi.
+        range_phis: list[tuple[int, Phi, Value]] = []
+        child_elem_src: list[Value | None] = []
+        for ci, (cs, cb) in enumerate(zip(stage.zip_stages, child_bounds, strict=True)):
+            if cs.kind in ('range_call', 'range_obj'):
+                c_start, _, _, c_step = check.not_none(cb)
+                if (
+                    isinstance(c_start, ConstInt) and
+                    c_start.value == 0 and
+                    isinstance(c_step, ConstInt) and
+                    c_step.value == 1
+                ):
+                    child_elem_src.append(idx_phi)
+                else:
+                    r_phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.INT)))
+                    r_phi.incoming.append(c_start)
+                    hdr.phis.append(r_phi)
+                    range_phis.append((ci, r_phi, c_step))
+                    child_elem_src.append(r_phi)
+            else:
+                child_elem_src.append(None)
+
+        acc_phi_i: Phi | None = None
+        has_phi_i: Phi | None = None
+        comp_phi_i: Phi | None = None
+        if self._reducer in (sum, min, max):
+            acc_phi_i = ta.cast(Phi, graph.graph.add(Phi(rep=sum_rep)))
+            acc_phi_i.incoming.append(check.not_none(cur_acc))
+            hdr.phis.append(acc_phi_i)
+            if tracks_has:
+                has_phi_i = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.BOOL)))
+                has_phi_i.incoming.append(check.not_none(cur_has))
+                hdr.phis.append(has_phi_i)
+            if tracks_comp:
+                comp_phi_i = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.FLOAT)))
+                comp_phi_i.incoming.append(check.not_none(cur_comp))
+                hdr.phis.append(comp_phi_i)
+
+        body_entry = graph.graph.new_block('genexpr zip body')
+        body_entry.loop = True
+        body_entry.preds = [hdr]
+        exhausted_blk = graph.graph.new_block('genexpr zip done')
+        exhausted_blk.loop = cur_blk.loop
+        exhausted_blk.preds = [hdr]
+
+        cond_v = graph.emit_at(IntCompare(cond='lt', args=[idx_phi, total_cnt]), block=hdr)
+        hdr.term = Branch(cond=cond_v, then=body_entry, orelse=exhausted_blk)
+
+        graph.cur = body_entry
+        elem_vals: list[Value] = []
+        owned_items: list[Value] = []
+        for cs, pre_v in zip(stage.zip_stages, child_elem_src, strict=True):
+            if pre_v is not None:
+                elem_vals.append(pre_v)
+            else:
+                seq_k = check.not_none(cs.seq_cls)
+                item_state = state_with_drops(base_loop_state, owned_items)
+                item_v = graph.emit_at(Item(kind=seq_k, args=[cs.src_val, idx_phi], state=item_state))
+                elem_vals.append(item_v)
+                owned_items.append(item_v)
+
+        vt_val = graph.emit_at(VirtualTuple(args=elem_vals))
+
+        self._cur_acc = acc_phi_i
+        self._cur_has = has_phi_i
+        self._cur_comp = comp_phi_i
+        ctx_i = Inline(
+            base_loop_state,
+            0,
+            1,
+            func=None,
+            local_cells=self._cells,
+            in_loop=True,
+            resumed=None,
+            window=4,
+            deferred=list(owned_items),
+        )
+        inner_i = State(
+            [Entry(vt_val, owned=False)],
+            [UNBOUND] * self._gen_code.co_nlocals,
+            dict(caller.ints),
+            dict(caller.floats),
+            dict(caller.types),
+        )
+        self._frames.state = inner_i
+        self._walk_body(sum_rep, inner_i, ctx_i, body_entry, in_loop=True)
+
+        if self._latch_in:
+            latch = graph.graph.new_block('genexpr zip latch')
+            latch.loop = True
+            acc_li, has_li, comp_li = self._consumer.join_latch(
+                sum_rep,
+                latch,
+                self._latch_in,
+                tracks_has=tracks_has,
+                tracks_comp=tracks_comp,
+            )
+            if acc_phi_i is not None:
+                acc_phi_i.incoming.append(check.not_none(acc_li))
+            if has_phi_i is not None:
+                has_phi_i.incoming.append(check.not_none(has_li))
+            if comp_phi_i is not None:
+                comp_phi_i.incoming.append(check.not_none(comp_li))
+            graph.cur, self._scopes.inline = latch, None
+            idx_next = graph.emit_at(IntBinary(op='add', args=[idx_phi, one_v], state=base_loop_state))
+            for _, r_phi, c_step in range_phis:
+                r_next = graph.emit_at(IntBinary(op='add', args=[r_phi, c_step], state=base_loop_state))
+                r_phi.incoming.append(r_next)
+            graph.emit_at(BackEdge(instr=self._first_ins, state=base_loop_state, deopt_on_pending=True))
+            idx_phi.incoming.append(idx_next)
+            hdr.preds.append(latch)
+            latch.term = Jump(target=hdr)
+        else:
+            hdr.loop = cur_blk.loop
+
+        return exhausted_blk, acc_phi_i, has_phi_i, comp_phi_i
+
+    def _emit_stage(
+            self,
+            stage: StageSpec,
+            bounds: ta.Any,
             cur_blk: Block,
             cur_acc: Value | None,
             cur_has: Value | None,
@@ -537,6 +766,18 @@ class GenexprFuser:
 
         if stage.kind == 'empty':
             return cur_blk, cur_acc, cur_has, cur_comp
+
+        if stage.kind == 'zip':
+            return self._emit_zip_stage(
+                stage,
+                check.not_none(bounds),
+                cur_blk,
+                cur_acc,
+                cur_has,
+                cur_comp,
+                caller,
+                sum_rep,
+            )
 
         if stage.kind == 'static_tuple':
             in_loop = cur_blk.loop
@@ -861,8 +1102,29 @@ class GenexprFuser:
 
             # Emit upfront type guards and indexed-stage bounds at `call0_state` (before evaluating any
             # 2-arg `next` default expression, preserving exact Python `iter(src)`-before-`default` order).
-            stage_bounds: list[tuple[Value, Value, int, Value] | None] = []
+            stage_bounds: list[ta.Any] = []
             for stg in self._plan.stages:
+                if stg.kind == 'zip':
+                    child_bounds: list[tuple[Value, Value, int, Value] | None] = []
+                    total_cnt: Value | None = None
+                    for cs in stg.zip_stages:
+                        if cs.need_guard_ver:
+                            frames.guard_type(cs.src_val, check.not_none(cs.seq_cls), cs.need_guard_ver, call0_state)
+                        cb = (
+                            self._emit_stage_bounds(cs, call0_state)
+                            if cs.kind in ('range_call', 'range_obj', 'seq') else
+                            None
+                        )
+                        child_bounds.append(cb)
+                        cnt_c = self._emit_zip_count(cs, cb, call0_state)
+                        total_cnt = (
+                            cnt_c
+                            if total_cnt is None else
+                            graph.emit_at(IntBinary(op='min', args=[total_cnt, cnt_c], state=call0_state))
+                        )
+                    stage_bounds.append((check.not_none(total_cnt), child_bounds))
+                    continue
+
                 if stg.need_guard_ver:
                     frames.guard_type(stg.src_val, check.not_none(stg.seq_cls), stg.need_guard_ver, call0_state)
                 if stg.kind in ('range_call', 'range_obj', 'seq'):
@@ -884,7 +1146,14 @@ class GenexprFuser:
             cur_acc, cur_has, cur_comp = self._consumer.init_accumulators(sum_rep)
 
             profile = policy.profiles(self._gen_code) if policy.profiles is not None else None
-            if profile is None and (gen_hints := take_hints(self._gen_code)):
+            has_body_prof = profile is not None and any(
+                (seen_ot := profile.read(OperandTypes, ins.offset)) is not None and
+                bool(seen_ot) and
+                all(s.types > 0 for s in seen_ot)
+                for bb in self._plan.body_order
+                for ins in bb.instrs
+            )
+            if not has_body_prof and (gen_hints := take_hints(self._gen_code)):
                 profile = InterpreterHints(gen_hints)
 
             cur_blk: Block | None = graph.cur

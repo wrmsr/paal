@@ -6,8 +6,10 @@ import typing as ta
 from ... import _rt
 from ...cpy.layout import object_layout
 from ...llpy.lib.attrs import store_attr_slot_keep_fast_inline as _ll_store_attr_slot_keep_fast_inline
+from ...llpy.lib.attrs import store_attr_slot_locked_inline as _ll_store_attr_slot_locked_inline
 from ...llpy.lib.attrs import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
 from ...llpy.lib.attrs import store_attr_values_keep_fast_inline as _ll_store_attr_values_keep_fast_inline
+from ...llpy.lib.attrs import store_attr_values_locked_inline as _ll_store_attr_values_locked_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
@@ -296,6 +298,21 @@ class AttributeLowering:
         assets = self._assets
         guards = self._guards
         b = mir.b
+        if op.locked:
+            locked_fn = _ll_store_attr_slot_locked_inline if op.slot else _ll_store_attr_values_locked_inline
+            fast_old = check.not_none(mir.emit_ll(
+                locked_fn,
+                [
+                    (owner_o, _LL_MTYPES['ptr']),
+                    (val_sr, _LL_MTYPES['sr']),
+                    (MirConst(op.version), _LL_MTYPES['u32']),
+                    (MirConst(op.offset), _LL_MTYPES['i64']),
+                    (mir.tid, _LL_MTYPES['u64']),
+                ],
+            ))
+            guards.must(b.cmp('cnel', fast_old, 0, ty=Ty.W), state)
+            return fast_old
+
         inline_fn = _ll_store_attr_slot_keep_fast_inline if op.slot else _ll_store_attr_values_keep_fast_inline
         helper_name = 'll_store_attr_slot_keep' if op.slot else 'll_store_attr_values_keep_named'
         slow_args: list[tuple[Ty, MirValue]] = [
@@ -305,7 +322,8 @@ class AttributeLowering:
             (Ty.L, MirConst(op.offset)),
         ]
         if not op.slot:
-            slow_args.append((Ty.L, MirConst(id(op.attr) if op.attr else 0)))
+            name_addr = 0 if op.trylock_only else (id(op.attr) if op.attr else 0)
+            slow_args.append((Ty.L, MirConst(name_addr)))
         slow_args.extend([(Ty.L, mir.scratch), (Ty.L, mir.tid)])
 
         # Keep heavy inline fast-path store expansion to hot loops and compact non-`__init__` methods; large functions

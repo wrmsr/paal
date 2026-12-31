@@ -51,6 +51,7 @@ from .ops import SetDiscard
 from .ops import StoreArrayDouble
 from .ops import StoreArrayInt
 from .ops import StoreDictItem
+from .ops import StoreField
 from .ops import StoreListInt
 from .ops import StoreMember
 from .ops import StrConcat
@@ -402,6 +403,17 @@ def _v_array_buf(op: ArrayBuf) -> None:
 def _v_object_lock(op: ObjectLock) -> None:
     if op.slot < 0 or op.rep is not None or op.state is None:
         raise VerifyError(f'{_what(op)} has invalid ObjectLock (slot={op.slot}, rep={op.rep}, state={op.state})')
+
+
+@_rb.on()
+def _v_store_field(op: StoreField) -> None:
+    if op.locked and op.trylock_only:
+        raise VerifyError(f'{_what(op)} cannot set both locked and trylock_only')
+    if (op.locked or op.trylock_only) and (not op.keeps or op.fresh):
+        raise VerifyError(
+            f'{_what(op)} requires keeps=True and fresh=False for locked/trylock_only '
+            f'(keeps={op.keeps}, fresh={op.fresh})',
+        )
 
 
 @_rb.on()

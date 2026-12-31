@@ -94,6 +94,11 @@ def _p_max2(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.minmax2_of(site.instr, 'max')
 
 
+@_rb.on_key(builtins.divmod, attrs={'nargs': 2}, group='math')
+def _p_divmod(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.divmod_of(site.instr)
+
+
 @_rb.on_key(builtins.chr, attrs={'nargs': 1}, group='text')
 def _p_chr(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.chr_of(site.instr)

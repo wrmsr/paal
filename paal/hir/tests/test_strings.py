@@ -532,3 +532,188 @@ def test_str_item_ascii_singleton_eq_and_shared_half_bitmask():
         assert scan('a"b\\c\n\x00\x7fé🚀', False) == (1, 1, 3, 7)
         assert scan('a"b\\c\n\x00\x7fé🚀', True) == (1, 1, 2, 8)
         assert scan('"\x7f\x7f\\', False) == (1, 1, 2, 2)
+
+
+def test_virtual_str_iter_and_enum() -> None:
+    """
+    `for ch in s:` (and `for i, ch in enumerate(s):` on known `str`) virtualizes to `VirtualSeqIter(str)` /
+    `VirtualEnumIter(str)` with frameless `[FL]` compilation, zero deopts across ASCII / latin1 / UCS-2 /
+    UCS-4 strings, exact mid-loop deopt/exception materialization via `ll_make_seq_iter_steal`, Vault
+    relocation (including `ascii_strings_addr`), and cross-arch `amd64`/`arm64` codegen.
+    """
+
+    import builtins  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+    from ... import get_compiled_metadata  # noqa: PLC0415
+    from ...targets import Target  # noqa: PLC0415
+    from ..profiling.reading import RecordedProfile  # noqa: PLC0415
+    from ..profiling.store import ProfileStore  # noqa: PLC0415
+    from ..runtime.compiling import Inputs  # noqa: PLC0415
+    from ..runtime.compiling import generate  # noqa: PLC0415
+    from ..runtime.compiling import plan_sites  # noqa: PLC0415
+    from ..runtime.tiers import OPTIMIZING as _OPT_TIER  # noqa: PLC0415
+    from ..vault.loader import materialize_artifact  # noqa: PLC0415
+    from ..vault.reloc import compile_relocatable  # noqa: PLC0415
+
+    class SubStr(str):
+        __slots__ = ()
+
+        def __iter__(self):
+            return iter(['X', 'Y'])
+
+    def count_bits(s: str) -> int:
+        n = 0
+        for ch in s:
+            if ch == '0':
+                n += 1
+        return n
+
+    def sum_ords(s: str) -> int:
+        tot = 0
+        for ch in s:
+            tot += ord(ch)
+        return tot
+
+    def mid_loop_deopt(s: str, trigger: str, x: object) -> str:
+        out: list[str] = []
+        for ch in s:
+            if ch == trigger:
+                # Forces mid-loop deopt on non-int `x` while `VirtualSeqIter(str)` is live!
+                out.append(str(x + 1))  # type: ignore[operator]
+            else:
+                out.append(ch)
+        return ''.join(out)
+
+    def enum_str(s: str) -> int:
+        if len(s) == 0:
+            return 0
+        tot = 0
+        for i, ch in enumerate(s):
+            tot += (i + 1) * ord(ch)
+        return tot
+
+    def enum_mid_deopt(s: str, trigger: str, x: object) -> list[tuple[int, str]]:
+        if len(s) == 0:
+            return []
+        out: list[tuple[int, str]] = []
+        for i, ch in enumerate(s):
+            if ch == trigger:
+                out.append((i, str(x + 1)))  # type: ignore[operator]
+            else:
+                out.append((i, ch))
+        return out
+
+    samples = [
+        '',
+        'a',
+        '010010110',
+        'caf\u00e90\u00ff',
+        '\u03b1\u03b20\u03b3',
+        '\U0001f6000\U0001f389a',
+    ]
+
+    with hir_session():
+        drive(count_bits, [('01010',), ('1100',)])
+        g_cb = graph_of(count_bits)
+        assert 'VirtualSeqIter' in g_cb and 'GetIter' not in g_cb, g_cb
+        md_cb = get_compiled_metadata(count_bits.__code__) or {}
+        assert md_cb.get('frameless_offset') is not None, md_cb
+        d0 = _rt.get_code_state(count_bits.__code__)['deopts']
+        for s in samples:
+            assert count_bits(s) == s.count('0'), s
+        assert _rt.get_code_state(count_bits.__code__)['deopts'] == d0
+
+        drive(sum_ords, [('hello',), ('world',)])
+        g_so = graph_of(sum_ords)
+        assert 'VirtualSeqIter' in g_so and 'GetIter' not in g_so, g_so
+        md_so = get_compiled_metadata(sum_ords.__code__) or {}
+        assert md_so.get('frameless_offset') is not None, md_so
+        d1 = _rt.get_code_state(sum_ords.__code__)['deopts']
+        for s in samples:
+            assert sum_ords(s) == sum(ord(c) for c in s), s
+        assert _rt.get_code_state(sum_ords.__code__)['deopts'] == d1
+
+        drive(enum_str, [('abcd',), ('xy',), ('',)])
+        g_es = graph_of(enum_str)
+        assert 'VirtualEnumIter str' in g_es, g_es
+        md_es = get_compiled_metadata(enum_str.__code__) or {}
+        assert md_es.get('frameless_offset') is not None, md_es
+        d2 = _rt.get_code_state(enum_str.__code__)['deopts']
+        for s in samples:
+            assert enum_str(s) == sum((i + 1) * ord(c) for i, c in enumerate(s)), s
+        assert _rt.get_code_state(enum_str.__code__)['deopts'] == d2
+
+        # Mid-loop deopt and exception must materialize exact remaining str iterator (ASCII + non-ASCII).
+        drive(mid_loop_deopt, [('ab!cd', '!', 5), ('xy', '!', 1)])
+        assert 'VirtualSeqIter' in graph_of(mid_loop_deopt)
+        assert mid_loop_deopt('ab!cd', '!', 2.5) == 'ab3.5cd'
+        assert mid_loop_deopt('caf\u00e9!\u03b1\U0001f600', '!', 2.5) == 'caf\u00e93.5\u03b1\U0001f600'
+        with pytest.raises(TypeError):
+            mid_loop_deopt('ab!cd', '!', 'bad')
+
+        drive(enum_mid_deopt, [('ab!cd', '!', 5), ('', '!', 1)])
+        assert 'VirtualEnumIter' in graph_of(enum_mid_deopt)
+        assert enum_mid_deopt('ab!cd', '!', 2.5) == [(0, 'a'), (1, 'b'), (2, '3.5'), (3, 'c'), (4, 'd')]
+        assert enum_mid_deopt('\u03b1!\U0001f600', '!', 2.5) == [(0, '\u03b1'), (1, '3.5'), (2, '\U0001f600')]
+
+        # Vault round-trip + cross-arch amd64/arm64 (exercises `obj_layout:ascii_strings_addr` relocation).
+        for fn_v in (count_bits, sum_ords, enum_str):
+            md = get_compiled_metadata(fn_v)
+            assert md is not None and md.get('tier') == 'optimizing'
+            prof = md.get('profile')
+            assert isinstance(prof, ProfileStore)
+            made = Inputs(
+                tier=_OPT_TIER,
+                profile=RecordedProfile(prof),
+                dicts=(fn_v.__globals__, builtins.__dict__),
+                site_plans=plan_sites(fn_v.__code__, RecordedProfile(prof)),
+            )
+            art = compile_relocatable(fn_v.__code__, made, direct_entries=True)
+            assert art is not None
+            loaded = materialize_artifact(
+                art,
+                fn_v.__code__,
+                own_globals=fn_v.__globals__,
+                own_builtins=builtins.__dict__,
+                direct_entries=True,
+                verify_epoch=False,
+            )
+            assert loaded.mem.size > 0
+            for arch in ('amd64', 'arm64'):
+                gen = generate(fn_v.__code__, made, target=Target(arch, 'linux'))
+                assert len(gen.machine) > 0, arch
+
+    check(
+        count_bits,
+        [('01010',), ('1100',)],
+        [
+            ('',),
+            ('0',),
+            ('caf\u00e90',),
+            ('\u03b10\U0001f6000',),
+            (SubStr('000'),),
+            (['0', '1', '0'],),
+        ],
+    )
+    check(
+        mid_loop_deopt,
+        [('ab!cd', '!', 5), ('xy', '!', 1)],
+        [
+            ('ab!cd', '!', 2.5),
+            ('!z', '!', 2.5),
+            ('ab!', '!', 2.5),
+            ('caf\u00e9!\u03b1\U0001f600', '!', 2.5),
+            ('ab!cd', '!', 'err'),
+            ('', '!', 2.5),
+        ],
+    )
+    check(
+        enum_mid_deopt,
+        [('ab!cd', '!', 5), ('', '!', 1)],
+        [
+            ('ab!cd', '!', 2.5),
+            ('caf\u00e9!\U0001f600', '!', 2.5),
+            ('ab!cd', '!', 'err'),
+        ],
+    )

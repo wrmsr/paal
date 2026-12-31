@@ -160,13 +160,14 @@ def state_with_drops(st: FrameState, extra: ta.Sequence[Value]) -> FrameState:
 
 @dc.dataclass(slots=True)
 class StageSpec:
-    kind: str  # 'range_call' | 'range_obj' | 'seq' | 'static_tuple' | 'empty' | 'dict_iter'
+    kind: str  # 'range_call' | 'range_obj' | 'seq' | 'static_tuple' | 'empty' | 'dict_iter' | 'zip'
     src_val: Value
     seq_cls: type | None = None
     need_guard_ver: int = 0
     elems: tuple[Value, ...] = ()
     dict_mode: int = 0  # 0 = keys, 1 = values
     dict_frozen: bool = False
+    zip_stages: tuple[StageSpec, ...] = ()
 
 
 @dc.dataclass(slots=True)
@@ -188,9 +189,12 @@ def detect_stage_spec(
         body_instr_count: int,
         view_spec: tuple[type, int] | None = None,
         from_chain: bool = False,
+        from_zip: bool = False,
         chain_seen_cls: type | None = None,
 ) -> StageSpec | None:
     if view_spec is not None:
+        if from_zip:
+            return None
         view_cls, view_mode = view_spec
         if isinstance(src_val, VirtualEmptyDict):
             return StageSpec(kind='empty', src_val=src_val)
@@ -215,6 +219,7 @@ def detect_stage_spec(
         if n_el == 0:
             return StageSpec(kind='empty', src_val=src_val)
         if (
+            not from_zip and
             n_el <= STATIC_TUPLE_MAX and
             n_el * body_instr_count <= STATIC_UNROLL_INSTR_BUDGET and
             all(a.rep is Rep.REF and type(a) not in _VIRTUAL_STACK_OPS for a in src_val.args)
@@ -230,6 +235,7 @@ def detect_stage_spec(
         if n_bt == 0:
             return StageSpec(kind='empty', src_val=src_val)
         if (
+            not from_zip and
             n_bt <= STATIC_TUPLE_MAX and
             n_bt * body_instr_count <= STATIC_UNROLL_INSTR_BUDGET and
             all(a.rep is Rep.REF and type(a) not in _VIRTUAL_STACK_OPS for a in src_val.args)
@@ -250,6 +256,7 @@ def detect_stage_spec(
         return StageSpec(kind='range_call', src_val=src_val)
 
     if (
+        not from_zip and
         isinstance(src_val, CallC) and
         len(src_val.args) == 2 and
         isinstance(src_val.args[0], Const) and
@@ -266,11 +273,14 @@ def detect_stage_spec(
                 dict_frozen=(view_cls_c is frozendict),
             )
 
-    allowed: tuple[type, ...] = (
-        (list, tuple, range, dict, frozendict)
-        if RANGE_OFFSETS is not None else
-        (list, tuple, dict, frozendict)
-    )
+    if from_zip:
+        allowed: tuple[type, ...] = (list, tuple, range) if RANGE_OFFSETS is not None else (list, tuple)
+    else:
+        allowed = (
+            (list, tuple, range, dict, frozendict)
+            if RANGE_OFFSETS is not None else
+            (list, tuple, dict, frozendict)
+        )
 
     def _from_cls(cls: type, ver: int) -> StageSpec:
         if cls is range:
@@ -290,7 +300,7 @@ def detect_stage_spec(
     if kt in allowed:
         return _from_cls(kt, 0)
 
-    if from_chain:
+    if from_chain or from_zip:
         if chain_seen_cls is not None and chain_seen_cls in allowed and (ver_c := _rt.type_version(chain_seen_cls)):
             return _from_cls(chain_seen_cls, ver_c)
         return None
@@ -366,7 +376,7 @@ def validate_genexpr_shape(
         gen_code: types.CodeType,
         raw_sources: ta.Sequence[tuple[Value, tuple[type, int] | None, type | None]],
         *,
-        from_chain: bool,
+        source_mode: str = 'direct',
 ) -> GenexprPlan | None:
     """
     Decode and validate CPython 3.15 single-loop `<genexpr>` shape:
@@ -434,6 +444,8 @@ def validate_genexpr_shape(
         return None
 
     body_instr_count = sum(len(b.instrs) for b in body_order)
+    from_chain = source_mode == 'chain'
+    from_zip = source_mode == 'zip'
     stages: list[StageSpec] = []
     for src_val, view_spec, chain_seen_cls in raw_sources:
         spec = detect_stage_spec(
@@ -445,6 +457,7 @@ def validate_genexpr_shape(
             body_instr_count=body_instr_count,
             view_spec=view_spec,
             from_chain=from_chain,
+            from_zip=from_zip,
             chain_seen_cls=chain_seen_cls,
         )
         if spec is None:
@@ -454,12 +467,20 @@ def validate_genexpr_shape(
     if not stages:
         return None
 
+    final_stages: tuple[StageSpec, ...]
+    if from_zip:
+        if len(stages) < 2:
+            return None
+        final_stages = (StageSpec(kind='zip', src_val=stages[0].src_val, zip_stages=tuple(stages)),)
+    else:
+        final_stages = tuple(stages)
+
     return GenexprPlan(
         decoded=decoded,
         for_lbl=for_lbl,
         body_lbl=body_lbl,
         body_order=body_order,
-        stages=tuple(stages),
+        stages=final_stages,
     )
 
 
@@ -467,14 +488,15 @@ def extract_prefix_sources(
         scopes: LiftScopeStack,
         frames: FrameStateModel,
         prefix_instrs: ta.Sequence[DecodedInstr],
-) -> tuple[int, bool, list[tuple[Value, tuple[type, int] | None, type | None]]] | None:
+) -> tuple[int, str, list[tuple[Value, tuple[type, int] | None, type | None]]] | None:
     """
     Inspect the operand stack for a `<genexpr>` call with optional elided source-call prefix:
       - `()` (direct):                  `[..., vf, src]`                                      -> src_window = 2
       - `(CALL 0,)` (dict view):        `[..., vf, Const(dict.values|keys), d]`               -> src_window = 3
       - `(CALL k,)` (itertools.chain):  `[..., vf, Const(chain), Null, s_0..s_{k-1}]`         -> src_window = 3 + k
+      - `(CALL k,)` (zip, 2..4 args):   `[..., vf, Const(zip), Null, s_0..s_{k-1}]`           -> src_window = 3 + k
       - `(CALL 0, CALL k)` (chain+view):`[..., vf, Const(chain), Null, s_0..s_{k-2}, vm, d]`  -> src_window = 4 + k
-    Returns `(src_window, from_chain, raw_sources)` or `None` if the stack does not match.
+    Returns `(src_window, source_mode, raw_sources)` or `None` if the stack does not match.
     """
 
     st = frames.state
@@ -482,7 +504,7 @@ def extract_prefix_sources(
     if n_pre == 0:
         if len(st.stack) < 2:
             return None
-        return 2, False, [(st.stack[-1].value, None, None)]
+        return 2, 'direct', [(st.stack[-1].value, None, None)]
 
     if n_pre == 1:
         p0 = prefix_instrs[0]
@@ -493,7 +515,7 @@ def extract_prefix_sources(
                 return None
             m_val = st.stack[-2].value
             if isinstance(m_val, Const) and (vm := DICT_VIEW_METHODS.get(m_val.obj)) is not None:
-                return 3, False, [(st.stack[-1].value, vm, None)]
+                return 3, 'direct', [(st.stack[-1].value, vm, None)]
             return None
 
         k = p0.oparg
@@ -504,7 +526,13 @@ def extract_prefix_sources(
             return None
         c_val = st.stack[-(2 + k)].value
         n_val = st.stack[-(1 + k)].value
-        if not (isinstance(c_val, Const) and c_val.obj is itertools.chain and isinstance(n_val, Null)):
+        if not (isinstance(c_val, Const) and isinstance(n_val, Null)):
+            return None
+        if c_val.obj is itertools.chain:
+            mode = 'chain'
+        elif c_val.obj is zip and k >= 2:
+            mode = 'zip'
+        else:
             return None
         seen_c = scopes.profile.operand_types(p0.offset) if k <= 2 else None
         cal_c = scopes.profile.read(Callees, p0.offset) if k <= 3 else None
@@ -515,7 +543,7 @@ def extract_prefix_sources(
             if sc is None and idx_s == 0 and cal_c is not None:
                 sc = cal_c.arg0_cls
             raw.append((sv, None, sc))
-        return src_win, True, raw
+        return src_win, mode, raw
 
     if n_pre == 2:
         p0, p1 = prefix_instrs[0], prefix_instrs[1]
@@ -545,6 +573,6 @@ def extract_prefix_sources(
                 sc = cal_c.arg0_cls
             raw.append((sv, None, sc))
         raw.append((st.stack[-1].value, vm, None))
-        return src_win, True, raw
+        return src_win, 'chain', raw
 
     return None

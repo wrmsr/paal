@@ -62,7 +62,6 @@ from ...ir.ops import MakeFunction
 from ...ir.ops import MakeGen1
 from ...ir.ops import MaterializeLocal
 from ...ir.ops import Null
-from ...ir.ops import ObjectLock
 from ...ir.ops import Op
 from ...ir.ops import ReadGlobal
 from ...ir.ops import Release
@@ -91,6 +90,8 @@ from ..guards import is_shared_heap_op
 from .acache import hoist_clobber_array_caches
 from .arraylocks import attach_array_locks
 from .arraylocks import emit_loop_array_unlocks
+from .arraylocks import enclosing_object_locks
+from .arraylocks import finalize_object_locked_stores
 from .arraylocks import first_free_lock_slot
 from .arraylocks import is_object_lock_safe_body
 from .boxelision import detach_loop_resumed_blocks
@@ -734,30 +735,7 @@ def _loop_heap_hoist_ok(geom: LoopGeometry, muts: LoopMutations) -> bool:
     return True
 
 
-def _enclosing_object_locks(
-        pre: Block,
-        body: set[Block],
-        loops: dict[Block, set[Block]],
-        index: dict[Block, int],
-) -> dict[Value, bool]:
-    """Map `strip_dup(owner) -> check_no_dict` for any `ObjectLock` already held in `pre` or an enclosing preheader."""
-
-    locked: dict[Value, bool] = {}
-    for op in pre.ops:
-        if isinstance(op, ObjectLock):
-            base = strip_dup(op.args[0])
-            locked[base] = locked.get(base, False) or op.check_no_dict
-    for other_hdr, other_body in loops.items():
-        if other_body is body or pre not in other_body:
-            continue
-        outside = [p for p in other_hdr.preds if p in index and p not in other_body]
-        if len(outside) != 1:
-            continue
-        for op in outside[0].ops:
-            if isinstance(op, ObjectLock):
-                base = strip_dup(op.args[0])
-                locked[base] = locked.get(base, False) or op.check_no_dict
-    return locked
+_enclosing_object_locks = enclosing_object_locks
 
 
 def _exit_feeding_field_owners(geom: LoopGeometry) -> frozenset[Value]:
@@ -1042,6 +1020,7 @@ class HoistInvariants(Pass):
                 _finalize_hoisted_ref_fields(graph, body, order, index, where, acc.hoisted_ref_fields)
 
             if acc.obj_locks:
+                finalize_object_locked_stores(body, set(acc.obj_locks) | set(muts.already_locked_owners))
                 emit_loop_array_unlocks(
                     graph,
                     body,

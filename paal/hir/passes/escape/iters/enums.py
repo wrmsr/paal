@@ -3,6 +3,7 @@ import typing as ta
 
 from ....ir.graphs import Block
 from ....ir.graphs import Graph
+from ....ir.graphs import dominators
 from ....ir.graphs import is_graph_immortal
 from ....ir.ops import BoxInt
 from ....ir.ops import Call
@@ -22,6 +23,7 @@ from ....ir.ops import VirtualFunc
 from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
 from ....ir.values import Value
+from ..common import doms
 from .common import plan_pair_unpack_bodies
 from .common import rewrite_iter_holders
 from .common import scan_iter_uses
@@ -114,7 +116,20 @@ def _try_virtualize_enum_iter(graph: Graph, order: list[Block], def_block: Block
     if body_plans is None:
         return False
 
-    cls = seq.type if seq.type in (list, tuple) else None
+    cls = seq.type if seq.type in (list, tuple, str) else None
+    if cls is None:
+        idom = dominators(order)
+        for b_gt in order:
+            if not doms(idom, b_gt, def_block):
+                continue
+            for o_gt in b_gt.ops:
+                if b_gt is def_block and o_gt is call_op:
+                    break
+                if isinstance(o_gt, GuardType) and o_gt.args[0] is seq and o_gt.cls in (list, tuple, str):
+                    cls = o_gt.cls
+                    break
+            if cls is not None:
+                break
     insert_ops: list[Op] = []
     if cls is None:
         insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq], state=st_call))))
@@ -139,7 +154,7 @@ def _try_virtualize_enum_iter(graph: Graph, order: list[Block], def_block: Block
 
     repl_items: dict[Value, Value] = {}
     for plan in body_plans:
-        plan.pair_op.type = None
+        plan.pair_op.type = str if cls is str else None
         eidx = ta.cast(Op, graph.add(EnumIdx()))
         ebox = ta.cast(Op, graph.add(BoxInt(args=[eidx])))
         new_body_ops: list[Op] = [plan.pair_op, eidx, ebox]

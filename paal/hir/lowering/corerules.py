@@ -792,7 +792,8 @@ def _lower_virtual_seq_iter(lo: LowerRuleCtx, op: VirtualSeqIter) -> LowerResult
     vidx = mir.viter.idx[op]
     if op.sliced:
         vend = mir.viter.end[op]
-        sz = b.load(b.add(mir.obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
+        size_off = _OBJ.unicode_length_offset if op.kind is str else _OBJ.var_size_offset
+        sz = b.load(b.add(mir.obj(op.args[0]), size_off), ty=Ty.L, atomic='relaxed')
 
         if op.none_mask & 1:
             b.store(MirConst(0), vidx, ty=Ty.L)
@@ -841,7 +842,8 @@ def _lower_virtual_seq_iter(lo: LowerRuleCtx, op: VirtualSeqIter) -> LowerResult
             b.block(e_done)
 
     elif op.reverse:
-        sz = b.load(b.add(mir.obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
+        size_off = _OBJ.unicode_length_offset if op.kind is str else _OBJ.var_size_offset
+        sz = b.load(b.add(mir.obj(op.args[0]), size_off), ty=Ty.L, atomic='relaxed')
         b.store(b.sub(sz, 1), vidx, ty=Ty.L)
 
     else:

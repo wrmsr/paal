@@ -1092,7 +1092,8 @@ def ll_build_string(pieces: ptr, oparg: i32) -> ptr:
 
 
 # cpy: Objects/abstract.c:PyObject_GetIter, Objects/listobject.c:list_iter, Objects/tupleobject.c:tuple_iter
-# cpy: Objects/bytesobject.c:PyBytes_FromStringAndSize, Modules/arraymodule.c:arrayiterobject
+# cpy: Objects/bytesobject.c:PyBytes_FromStringAndSize, Objects/unicodeobject.c:PyUnicode_Substring
+# cpy: Modules/arraymodule.c:arrayiterobject
 @mir_fn
 def ll_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     seq: ptr = stub_call(ll_sr_as_object_steal, seq_ref)
@@ -1108,6 +1109,19 @@ def ll_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
         it_b: ptr = cpy.PyObject_GetIter(rem)
         cpy.Py_DecRef(rem)
         return it_b
+
+    if PyObj(seq).ob_type == UNICODE_TYPE_ADDR:
+        sz_u: i64 = PyUnicode(seq).length
+        rem_u: ptr = (
+            cpy.PyUnicode_Substring(seq, idx, sz_u)
+            if (idx >= 0 and idx < sz_u) else cpy.PyUnicode_Substring(seq, 0, 0)
+        )
+        cpy.Py_DecRef(seq)
+        if unlikely(rem_u == NULL):
+            return NULL
+        it_u: ptr = cpy.PyObject_GetIter(rem_u)
+        cpy.Py_DecRef(rem_u)
+        return it_u
 
     it: ptr = cpy.PyObject_GetIter(seq)
     cpy.Py_DecRef(seq)
@@ -1133,6 +1147,12 @@ def ll_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
             store_i64(it, ARR_ITER_INDEX_OFF, idx)
 
     return it
+
+
+# cpy: Objects/unicodeobject.c:PyUnicode_Substring
+@mir_fn
+def ll_str_iter_next_char(seq: ptr, idx: i64) -> ptr:
+    return cpy.PyUnicode_Substring(seq, idx, idx + 1)
 
 
 # cpy: Objects/listobject.c:PyList_GetSlice, Objects/listobject.c:list_iter
@@ -2846,6 +2866,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_str_join_arr', ll_str_join_arr)
     reg.register('ll_build_string', ll_build_string)
     reg.register('ll_make_seq_iter_steal', ll_make_seq_iter_steal)
+    reg.register('ll_str_iter_next_char', ll_str_iter_next_char)
     reg.register('ll_make_list_slice_iter_steal', ll_make_list_slice_iter_steal)
     reg.register('ll_make_bytes_slice_iter_steal', ll_make_bytes_slice_iter_steal)
     reg.register('ll_make_tuple_slice_iter_steal', ll_make_tuple_slice_iter_steal)

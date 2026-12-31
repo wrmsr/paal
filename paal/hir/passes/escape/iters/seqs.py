@@ -1,4 +1,4 @@
-"""Sequence iterator virtualization (`tuple`, `list`, `bytes`, integer `array.array`)."""
+"""Sequence iterator virtualization (`tuple`, `list`, `bytes`, `str`, integer `array.array`)."""
 import array
 import typing as ta
 
@@ -37,7 +37,7 @@ def virtualize_seq_iters(graph: Graph, order: list[Block]) -> bool:
         (b, op)
         for b in order
         for op in b.ops
-        if isinstance(op, GetIter) and op.kind in (tuple, list, bytes, array.array)
+        if isinstance(op, GetIter) and op.kind in (tuple, list, bytes, str, array.array)
     ]
     if not cands:
         return False
