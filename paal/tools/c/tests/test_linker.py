@@ -465,6 +465,7 @@ def test_macho_raw_objects_archives_tls_and_weak_symbols(target_fn, tmp_path):
     )
     m_exe = MachoReader().read(exe_out.data)
     assert m_exe.filetype == mc.MH_EXECUTE
+    assert m_exe.flags & mc.MH_HAS_TLV_DESCRIPTORS
     sect_names = {s.sectname for s in m_exe.sections}
     assert '__thread_vars' in sect_names
     assert '__thread_data' in sect_names

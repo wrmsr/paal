@@ -1046,7 +1046,13 @@ class MachoLinker(ObjectLinker):
         cmd_blobs.append(LinkeditDataCommand(mc.LC_CODE_SIGNATURE, codesig_off, codesig_size).pack())
 
         cmds_blob = b''.join(cmd_blobs)
-        mflags = mc.MH_NOUNDEFS | mc.MH_DYLDLINK | mc.MH_TWOLEVEL | (0 if is_dylib else mc.MH_PIE)
+        mflags = (
+            mc.MH_NOUNDEFS |
+            mc.MH_DYLDLINK |
+            mc.MH_TWOLEVEL |
+            (0 if is_dylib else mc.MH_PIE) |
+            (mc.MH_HAS_TLV_DESCRIPTORS if has_tlv_vars else 0)
+        )
         mhdr = MachHeader(
             mt.cputype,
             mt.cpusubtype,
