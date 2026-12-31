@@ -244,3 +244,25 @@ class BitHighField(Arm64OperandField):
 
     def decode(self, word: int) -> ta.Any:
         return 32 + ((word >> 19) & 0x1f)
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class VecRShiftField(Arm64OperandField):
+    """NEON right-shift immediate (`1..width`), stored as `(width - shift) & (width - 1)` starting at bit 16."""
+
+    width: int
+
+    @property
+    def bit_mask(self) -> int:
+        return (self.width - 1) << 16
+
+    def matches(self, v: ta.Any) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= self.width
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        s = check.isinstance(v, int)
+        return ((self.width - s) & (self.width - 1)) << 16, None
+
+    def decode(self, word: int) -> int:
+        return self.width - ((word >> 16) & (self.width - 1))

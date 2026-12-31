@@ -105,3 +105,62 @@ def test_neon_f64_faddp_exit():
     a.put_bytes((0xd4000001).to_bytes(4, 'little'))  # svc #0
     rc = run_arm64_blob(a.finish().data)
     assert rc == 46
+
+
+def test_neon_32bit_i32_and_f32_exit():
+    # 4x32-bit integer (mul + shl + addv) and 4x32-bit float (scvtf + faddp v.4s + faddp s, v.2s):
+    #   v0 = [2, 3, 4, 5]
+    #   int part: sum(([2,3,4,5] * 3) << 1) = (6 + 9 + 12 + 15) * 2 = 84
+    #   f32 part: sum([2.0, 3.0, 4.0, 5.0]) = 14.0 -> 14
+    #   exit(84 + 14) == 98
+    from ..arch.arm64.operands import Arm64VecElem  # noqa: PLC0415
+    from ..arch.arm64.operands import Arm64VecElemKind  # noqa: PLC0415
+
+    a = Arm64Assembler()
+    for lane, val in enumerate((2, 3, 4, 5)):
+        a.mov_imm(a.W1, val)
+        a.emit('mov', Arm64VecElem(0, Arm64VecElemKind.S, lane), a.W1)
+    a.mov_imm(a.W2, 3)
+    a.emit('dup', a.V1_4S, a.W2)
+    a.emit('mul', a.V2_4S, a.V0_4S, a.V1_4S)
+    a.emit('shl', a.V2_4S, a.V2_4S, 1)
+    a.emit('addv', a.S3, a.V2_4S)
+    a.emit('fmov', a.W4, a.S3)
+
+    a.emit('scvtf', a.V5_4S, a.V0_4S)
+    a.emit('faddp', a.V5_4S, a.V5_4S, a.V5_4S)
+    a.emit('faddp', a.S6, a.V5_2S)
+    a.emit('fcvtzs', a.W5, a.S6)
+
+    a.emit('add', a.W0, a.W4, a.W5)
+    a.mov_imm(a.X8, 93)
+    a.put_bytes((0xd4000001).to_bytes(4, 'little'))  # svc #0
+    rc = run_arm64_blob(a.finish().data)
+    assert rc == 98
+
+
+def test_neon_8bit_cnt_cmeq_addv_exit():
+    # 16x8-bit NEON: dup 0x0f -> cnt (16 bytes of 4) -> override lane 3 to 9 -> cmeq against 4
+    #   -> ushr #7 (15 ones, 1 zero) -> addv b (15) + uaddlv h on v1 (15*4 + 9 = 69) -> exit(84)
+    from ..arch.arm64.operands import Arm64VecElem  # noqa: PLC0415
+    from ..arch.arm64.operands import Arm64VecElemKind  # noqa: PLC0415
+
+    a = Arm64Assembler()
+    a.mov_imm(a.W1, 0x0f)
+    a.emit('dup', a.V0_16B, a.W1)
+    a.emit('cnt', a.V1_16B, a.V0_16B)
+    a.mov_imm(a.W2, 9)
+    a.emit('mov', Arm64VecElem(1, Arm64VecElemKind.B, 3), a.W2)
+    a.mov_imm(a.W3, 4)
+    a.emit('dup', a.V2_16B, a.W3)
+    a.emit('cmeq', a.V3_16B, a.V1_16B, a.V2_16B)
+    a.emit('ushr', a.V3_16B, a.V3_16B, 7)
+    a.emit('addv', a.B4, a.V3_16B)
+    a.emit('umov', a.W0, Arm64VecElem(4, Arm64VecElemKind.B, 0))
+    a.emit('uaddlv', a.H5, a.V1_16B)
+    a.emit('fmov', a.W6, a.S5)
+    a.emit('add', a.W0, a.W0, a.W6)
+    a.mov_imm(a.X8, 93)
+    a.put_bytes((0xd4000001).to_bytes(4, 'little'))  # svc #0
+    rc = run_arm64_blob(a.finish().data)
+    assert rc == 15 + (15 * 4 + 9)  # 84

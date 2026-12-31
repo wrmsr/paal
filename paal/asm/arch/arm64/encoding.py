@@ -43,6 +43,7 @@ from .fields import RegShiftField
 from .fields import ShiftAmountField
 from .fields import SysRegField
 from .fields import VecElemField
+from .fields import VecRShiftField
 from .immediates import encode_logical_immediate
 from .immediates import movz_chunk
 from .instructions import Arm64Instruction
@@ -261,6 +262,16 @@ def _make_shift_enc(width: int) -> _ExtraEnc:
     return _enc
 
 
+def _make_vec_rshift_enc(width: int) -> _ExtraEnc:
+    mask = width - 1
+
+    def _enc(v: int) -> int | None:
+        if 1 <= v <= width:
+            return ((width - v) & mask) << 16
+        return None
+    return _enc
+
+
 def _make_branch_int_enc(bits: int, shift: int) -> _ExtraEnc:
     lim = 1 << (bits + 1)
     mask = (1 << bits) - 1
@@ -458,6 +469,9 @@ def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _
 
     if ft is ShiftAmountField:
         return {int: (None, _make_shift_enc(ta.cast(ShiftAmountField, f).width))}
+
+    if ft is VecRShiftField:
+        return {int: (None, _make_vec_rshift_enc(ta.cast(VecRShiftField, f).width))}
 
     if ft is RegShiftField:
         return {Arm64RegShift: (None, ta.cast(RegShiftField, f).bits)}

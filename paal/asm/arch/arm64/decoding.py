@@ -18,6 +18,7 @@ from .fields import MemSImm9Field
 from .fields import MemUImm12Field
 from .fields import RegField
 from .fields import VecElemField
+from .fields import VecRShiftField
 from .instructions import Arm64Instruction
 from .operands import Arm64MemOffset
 from .operands import Arm64Operand
@@ -176,6 +177,15 @@ def _compile_field_decoder(f: Arm64OperandField) -> _FieldDecoder:  # noqa: C901
             return (word >> shift) & mask
 
         return dec_imm
+
+    if type(f) is VecRShiftField:
+        width = f.width
+        mask = width - 1
+
+        def dec_vec_rshift(word: int) -> int:
+            return width - ((word >> 16) & mask)
+
+        return dec_vec_rshift
 
     return f.decode
 

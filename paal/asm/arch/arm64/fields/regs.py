@@ -24,10 +24,14 @@ _GP_BASE_KINDS: ta.AbstractSet[Arm64RegisterKind] = frozenset([
 ])
 
 _FP_KINDS: ta.AbstractSet[Arm64RegisterKind] = frozenset([
+    Arm64RegisterKind.B,
+    Arm64RegisterKind.H,
     Arm64RegisterKind.S,
     Arm64RegisterKind.D,
     Arm64RegisterKind.Q,
     Arm64RegisterKind.V16B,
+    Arm64RegisterKind.V2S,
+    Arm64RegisterKind.V4S,
     Arm64RegisterKind.V2D,
 ])
 

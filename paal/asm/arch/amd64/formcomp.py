@@ -27,6 +27,7 @@ from .forms import OpRegRole
 from .forms import RegRole
 from .forms import RelRole
 from .forms import RmRole
+from .forms import VexRole
 from .operands import Amd64Memory
 from .registers import Amd64Register
 from .registers import Amd64RegisterClass
@@ -68,7 +69,9 @@ _ZERO_BYTES: ta.Mapping[int, bytes] = frozendict({
 
 GPR = Amd64RegisterClass.GPR
 XMM = Amd64RegisterClass.XMM
+YMM = Amd64RegisterClass.YMM
 XMM_KIND = 129  # distinct from valid GPR widths (8, 16, 32, 64)
+YMM_KIND = 257  # distinct from GPR widths and XMM_KIND
 
 
 class Amd64Form(ta.NamedTuple):
@@ -107,6 +110,9 @@ def _extract_slots(enc: Amd64Encoding) -> tuple[
     int,
     int,
 ]:
+    if enc.vex_map:
+        return False, -1, -1, -1, -1, -1
+
     reg_i = -1
     rm_i = -1
     opcode_reg_i = -1
@@ -252,6 +258,8 @@ def assemble_general(  # noqa: C901
         form: Amd64Form,
         operands: ta.Sequence[ta.Any],
         lock: bool,
+        *,
+        emit_seg: bool = True,
 ) -> tuple[bytes, tuple[Relocation, ...]]:
     enc = form.enc
     prefixes = form.prefixes
@@ -269,6 +277,7 @@ def assemble_general(  # noqa: C901
     reg_num = fields.reg_num
     rm = fields.rm
     opcode_reg = fields.opcode_reg
+    vex_num = fields.vex_num
     imm = fields.imm
     imm_symbol = fields.imm_symbol
     rel = fields.rel
@@ -276,19 +285,40 @@ def assemble_general(  # noqa: C901
     rm_blob = b''
     rm_reloc: Relocation | None = None
     seg_byte = b''
+    vex_pp = enc.vex_pp
+    rex_r = 0
+    rex_x = 0
+    rex_b = 0
     if has_modrm:
         if reg_num is None:
             reg_num = modrm_ext
         if isinstance(rm, Amd64Register):
             number = rm.number
-            rex |= (((reg_num >> 3) & 1) << 2) | ((number >> 3) & 1)
+            if enc.vex_alt_op >= 0 and number >= 8 and reg_num < 8:
+                reg_num, number = number, reg_num
+                opcode = BYTES[enc.vex_alt_op]
+                if enc.vex_alt_pp >= 0:
+                    vex_pp = enc.vex_alt_pp
+            elif (
+                enc.vex_commute and
+                number >= 8 and
+                vex_num is not None and
+                vex_num < 8 and
+                enc.vex_map == 1 and
+                enc.vex_w == 0
+            ):
+                number, vex_num = vex_num, number
+            rex_r = (reg_num >> 3) & 1
+            rex_b = (number >> 3) & 1
             rm_blob = BYTES[0xc0 | ((reg_num & 0b111) << 3) | (number & 0b111)]
 
         elif isinstance(rm, Amd64Memory):
-            if rm.segment is not None:
+            rex_r = (reg_num >> 3) & 1
+            if emit_seg and rm.segment is not None:
                 seg_byte = BYTES[rm.segment.value]
             mrm = memory_rm(rm, imm_size)
-            rex |= (((reg_num >> 3) & 1) << 2) | (mrm[0] << 1) | mrm[1]
+            rex_x = mrm[0]
+            rex_b = mrm[1]
             rm_blob = BYTES[(mrm[2] << 6) | ((reg_num & 0b111) << 3) | mrm[3]]
             if mrm[4] is not None:
                 rm_blob += BYTES[mrm[4]]
@@ -299,22 +329,41 @@ def assemble_general(  # noqa: C901
             raise EncodingError(f'{enc.mnemonic}: form requires an r/m operand')
 
     elif opcode_reg is not None:
-        rex |= (opcode_reg >> 3) & 1
+        rex_b = (opcode_reg >> 3) & 1
 
-    emit_rex = rex != 0x40
-    if not emit_rex:
-        for op in operands:
-            if isinstance(op, Amd64Register) and op.needs_rex:
-                emit_rex = True
-                break
+    if enc.vex_map:
+        if lock:
+            raise EncodingError(f'{enc.mnemonic}: lock prefix invalid on VEX instruction')
+        vv = vex_num if vex_num is not None else 0
+        if enc.vex_map == 1 and enc.vex_w == 0 and rex_x == 0 and rex_b == 0:
+            vex_bytes = bytes((
+                0xc5,
+                ((rex_r ^ 1) << 7) | ((vv ^ 0xf) << 3) | (enc.vex_l << 2) | vex_pp,
+            ))
+        else:
+            vex_bytes = bytes((
+                0xc4,
+                ((rex_r ^ 1) << 7) | ((rex_x ^ 1) << 6) | ((rex_b ^ 1) << 5) | enc.vex_map,
+                (enc.vex_w << 7) | ((vv ^ 0xf) << 3) | (enc.vex_l << 2) | vex_pp,
+            ))
+        out = seg_byte + vex_bytes + opcode
 
-    if opcode_reg is not None:
-        opcode = opcode[:-1] + BYTES[opcode[-1] | (opcode_reg & 0b111)]
+    else:
+        rex |= (rex_r << 2) | (rex_x << 1) | rex_b
+        emit_rex = rex != 0x40
+        if not emit_rex:
+            for op in operands:
+                if isinstance(op, Amd64Register) and op.needs_rex:
+                    emit_rex = True
+                    break
 
-    out = (b'\xf0' if lock else b'') + seg_byte + prefixes
-    if emit_rex:
-        out += BYTES[rex]
-    out += opcode
+        if opcode_reg is not None:
+            opcode = opcode[:-1] + BYTES[opcode[-1] | (opcode_reg & 0b111)]
+
+        out = (b'\xf0' if lock else b'') + seg_byte + prefixes
+        if emit_rex:
+            out += BYTES[rex]
+        out += opcode
 
     relocations: tuple[Relocation, ...] = ()
     if rm_reloc is not None:
@@ -360,11 +409,13 @@ def _register_kind(cls: Amd64RegisterClass, width: int) -> int | None:
         return width
     if cls is XMM and width == 128:
         return XMM_KIND
+    if cls is YMM and width == 256:
+        return YMM_KIND
     return None
 
 
 def _role_kinds(role: OperandRole) -> ta.Mapping[Kind | None, bool] | None:
-    if type(role) is RegRole or type(role) is OpRegRole:
+    if type(role) is RegRole or type(role) is OpRegRole or type(role) is VexRole:
         return {_register_kind(role.cls, role.width): True}
     if type(role) is RmRole:
         return {
@@ -446,7 +497,7 @@ def _fast_matcher(role: OperandRole) -> ta.Callable[[ta.Any], bool]:
 def _compile_form1(form: Amd64Form, k0: Kind) -> Enc1:  # noqa: C901
     if not form.has_slots or form.suffix:
         def enc_fallback(o0):
-            return assemble_general(form, (o0,), False)
+            return assemble_general(form, (o0,), False, emit_seg=False)
 
         return enc_fallback
 
@@ -548,7 +599,7 @@ def _compile_form1(form: Amd64Form, k0: Kind) -> Enc1:  # noqa: C901
                 return enc_rel_i1
 
     def enc_gen(o0):
-        return assemble_general(form, (o0,), False)
+        return assemble_general(form, (o0,), False, emit_seg=False)
 
     return enc_gen
 
@@ -809,7 +860,7 @@ def _compile_form2_imm_rm(
 def _compile_form2(form: Amd64Form, k0: Kind, k1: Kind) -> Enc2:
     if not form.has_slots or form.suffix:
         def enc_fallback(o0, o1):
-            return assemble_general(form, (o0, o1), False)
+            return assemble_general(form, (o0, o1), False, emit_seg=False)
 
         return enc_fallback
 
@@ -872,7 +923,7 @@ def _compile_form2(form: Amd64Form, k0: Kind, k1: Kind) -> Enc2:
             return enc_acc_i1
 
     def enc_gen(o0, o1):
-        return assemble_general(form, (o0, o1), False)
+        return assemble_general(form, (o0, o1), False, emit_seg=False)
 
     return enc_gen
 
@@ -949,7 +1000,7 @@ def _compile_entry3(cands: list[Cand3]) -> Enc3:
                 if not pred(ops[i]):
                     break
             else:
-                return assemble_general(form, ops, False)
+                return assemble_general(form, ops, False, emit_seg=False)
 
         return None
 

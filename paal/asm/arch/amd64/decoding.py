@@ -18,6 +18,7 @@ from .forms import OpRegRole
 from .forms import RegRole
 from .forms import RelRole
 from .forms import RmRole
+from .forms import VexRole
 from .instructions import Amd64Instruction
 from .operands import Amd64Memory
 from .operands import Amd64Operand
@@ -74,16 +75,42 @@ _DecodeFn: ta.TypeAlias = ta.Callable[
     _Decoded,
 ]
 
-# (state_mask, state_want, modrm_ext, forbid_rex_b, require_mod_reg, suffix, suffix_len, decode_fn)
+# (state_mask, state_want, modrm_ext, forbid_rex_b, require_mod_reg, require_mod_mem, suffix, suffix_len, decode_fn)
 _DecodeCandidate: ta.TypeAlias = tuple[
     int,
     int,
     int,
     bool,
     bool,
+    bool,
     bytes,
     int,
     _DecodeFn,
+]
+
+_VexDecodeFn: ta.TypeAlias = ta.Callable[
+    [
+        bytes,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+    ],
+    _Decoded,
+]
+
+# (vstate_mask, vstate_want, modrm_ext, require_mod_reg, require_mod_mem, has_vex_v, decode_fn)
+_VexDecodeCandidate: ta.TypeAlias = tuple[
+    int,
+    int,
+    int,
+    bool,
+    bool,
+    bool,
+    _VexDecodeFn,
 ]
 
 _TailUnpacker: ta.TypeAlias = ta.Callable[[bytes, int, int], tuple[int, int]]
@@ -522,14 +549,134 @@ def _mandatory_prefix(enc: Amd64Encoding) -> int | None:
     return None
 
 
+def _compile_vex_decoder(enc: Amd64Encoding) -> tuple[bool, _VexDecodeFn]:
+    mn = enc.mnemonic
+    roles = enc.roles
+    has_modrm = enc.has_modrm
+
+    reg_role: RegRole | None = None
+    rm_role: RmRole | None = None
+    vex_role: VexRole | None = None
+    imm_role: ImmRole | None = None
+    for r in roles:
+        if type(r) is RegRole:
+            reg_role = r
+        elif type(r) is RmRole:
+            rm_role = r
+        elif type(r) is VexRole:
+            vex_role = r
+        elif type(r) is ImmRole:
+            imm_role = r
+
+    reg_regs: tuple[Amd64Register, ...] | None = (
+        find_register_table(reg_role.cls, reg_role.width) if reg_role is not None else None
+    )
+    rm_regs: tuple[Amd64Register, ...] = (
+        find_register_table(rm_role.cls, rm_role.width)
+        if rm_role is not None else
+        find_register_table(Amd64RegisterClass.GPR, 64)
+    )
+    vex_regs: tuple[Amd64Register, ...] | None = (
+        find_register_table(vex_role.cls, vex_role.width) if vex_role is not None else None
+    )
+    imm_unpack = _make_tail_unpacker(imm_role.size, imm_role.signed, 'truncated immediate') \
+        if imm_role is not None else None
+
+    if not roles and not has_modrm:
+        inst0 = Amd64Instruction(mn, ())
+
+        def dec_vex_0(
+                data: bytes,
+                start: int,
+                pos: int,
+                n: int,
+                rex_r: int,
+                rex_x: int,
+                rex_b: int,
+                vex_v: int,
+        ) -> _Decoded:
+            return _Decoded(inst0, pos - start)
+
+        return False, dec_vex_0
+
+    # Slot codes: 0=reg, 1=rm, 2=vex, 3=imm.
+    plan_list: list[int] = []
+    for r in roles:
+        if type(r) is RegRole:
+            plan_list.append(0)
+        elif type(r) is RmRole:
+            plan_list.append(1)
+        elif type(r) is VexRole:
+            plan_list.append(2)
+        elif type(r) is ImmRole:
+            plan_list.append(3)
+        else:
+            raise TypeError(r)
+    plan = tuple(plan_list)
+
+    def dec_vex(
+            data: bytes,
+            start: int,
+            pos: int,
+            n: int,
+            rex_r: int,
+            rex_x: int,
+            rex_b: int,
+            vex_v: int,
+    ) -> _Decoded:
+        reg_val: ta.Any = None
+        rm_val: ta.Any = None
+        vex_val: ta.Any = vex_regs[vex_v] if vex_regs is not None else None
+        imm_val: ta.Any = None
+
+        if has_modrm:
+            if pos >= n:
+                raise DecodingError('truncated modrm')
+            if reg_regs is not None:
+                reg_val = reg_regs[(rex_r << 3) | ((data[pos] >> 3) & 7)]
+            rm_val, pos = decode_rm_fast(data, pos, n, rex_x, rex_b, rm_regs)
+
+        if imm_unpack is not None:
+            imm_val, pos = imm_unpack(data, pos, n)
+
+        vals = (reg_val, rm_val, vex_val, imm_val)
+        ops: tuple[Amd64Operand, ...] = tuple(vals[code] for code in plan)
+        return _Decoded(Amd64Instruction(mn, ops), pos - start)
+
+    return vex_regs is not None, dec_vex
+
+
 def _build_decode_tables() -> tuple[
     tuple[tuple[_DecodeCandidate, ...], ...],
     tuple[tuple[_DecodeCandidate, ...], ...],
+    tuple[tuple[_DecodeCandidate, ...], ...],
+    tuple[tuple[_DecodeCandidate, ...], ...],
+    tuple[tuple[tuple[_VexDecodeCandidate, ...], ...], ...],
 ]:
     t1: list[list[_DecodeCandidate]] = [[] for _ in range(256)]
     t0f: list[list[_DecodeCandidate]] = [[] for _ in range(256)]
+    t0f38: list[list[_DecodeCandidate]] = [[] for _ in range(256)]
+    t0f3a: list[list[_DecodeCandidate]] = [[] for _ in range(256)]
+    tvex: list[list[list[_VexDecodeCandidate]]] = [[[] for _ in range(256)] for _ in range(4)]
 
     for enc in sorted(AMD64_INSTRUCTION_SPECS, key=lambda e: -e.priority):
+        modrm_ext = -1 if enc.modrm_ext is None else enc.modrm_ext
+        if enc.vex_map:
+            has_vex_v, vdec = _compile_vex_decoder(enc)
+            vstate_mask = 0b0111 if enc.vex_wig else 0b1111
+            vstate_want = enc.vex_pp | (enc.vex_l << 2) | (0 if enc.vex_wig else (enc.vex_w << 3))
+            vcand: _VexDecodeCandidate = (
+                vstate_mask,
+                vstate_want,
+                modrm_ext,
+                enc.require_mod_reg,
+                enc.require_mod_mem,
+                has_vex_v,
+                vdec,
+            )
+            tvex[enc.vex_map][enc.opcode[0]].append(vcand)
+            continue
+
         mand = _mandatory_prefix(enc)
         rw = int(enc.rex_w) << 3
         o16 = int(enc.opsize16)
@@ -546,7 +693,6 @@ def _build_decode_tables() -> tuple[
             state_mask = 0b1111
             state_want = rw | o16
 
-        modrm_ext = -1 if enc.modrm_ext is None else enc.modrm_ext
         sfx = bytes(enc.suffix)
         cand: _DecodeCandidate = (
             state_mask,
@@ -554,6 +700,7 @@ def _build_decode_tables() -> tuple[
             modrm_ext,
             enc.forbid_rex_b,
             enc.require_mod_reg,
+            enc.require_mod_mem,
             sfx,
             len(sfx),
             _compile_decoder(enc),
@@ -568,7 +715,7 @@ def _build_decode_tables() -> tuple[
                     t1[base | r].append(cand)
             else:
                 t1[b0].append(cand)
-        else:
+        elif len(enc.opcode) == 2:
             b1 = enc.opcode[1]
             if has_opreg:
                 base = b1 & 0xf8
@@ -576,17 +723,110 @@ def _build_decode_tables() -> tuple[
                     t0f[base | r].append(cand)
             else:
                 t0f[b1].append(cand)
+        elif len(enc.opcode) == 3 and enc.opcode[0] == 0x0f and enc.opcode[1] == 0x38:
+            t0f38[enc.opcode[2]].append(cand)
+        elif len(enc.opcode) == 3 and enc.opcode[0] == 0x0f and enc.opcode[1] == 0x3a:
+            t0f3a[enc.opcode[2]].append(cand)
+        else:
+            raise ValueError(f'unsupported opcode length/escape for {enc.mnemonic!r}: {enc.opcode!r}')
 
     return (
         tuple(tuple(v) for v in t1),
         tuple(tuple(v) for v in t0f),
+        tuple(tuple(v) for v in t0f38),
+        tuple(tuple(v) for v in t0f3a),
+        tuple(tuple(tuple(v) for v in m) for m in tvex),
     )
 
 
-_DECODE_1BYTE, _DECODE_0F = _build_decode_tables()
+_DECODE_1BYTE, _DECODE_0F, _DECODE_0F38, _DECODE_0F3A, _DECODE_VEX = _build_decode_tables()
 
 
 ##
+
+
+def _attach_segment(dec: _Decoded, pfx: int) -> _Decoded:
+    seg = Amd64Segment.FS if (pfx & 32) else Amd64Segment.GS
+    inst = dec.inst
+    ops = tuple(
+        Amd64Memory(o.base, o.index, o.scale, o.disp, seg) if isinstance(o, Amd64Memory) else o
+        for o in inst.operands
+    )
+    return _Decoded(Amd64Instruction(inst.mnemonic, ops, lock=inst.lock), dec.length)
+
+
+def _decode_vex(
+        data: bytes,
+        start: int,
+        pos: int,
+        n: int,
+        b0: int,
+        pfx: int,
+        has_rex: bool,
+) -> _Decoded:
+    if has_rex or (pfx & (1 | 2 | 4 | 8)):
+        raise DecodingError(f'invalid legacy/REX prefix before VEX at offset {start}')
+
+    if b0 == 0xc5:
+        if pos >= n:
+            raise DecodingError('truncated 2-byte VEX prefix')
+        v1 = data[pos]
+        pos += 1
+        vex_map = 1
+        rex_r = ((v1 >> 7) & 1) ^ 1
+        rex_x = 0
+        rex_b = 0
+        vex_w = 0
+        vex_v = ((v1 >> 3) & 0xf) ^ 0xf
+        vex_l = (v1 >> 2) & 1
+        vex_pp = v1 & 3
+    else:
+        if pos + 2 > n:
+            raise DecodingError('truncated 3-byte VEX prefix')
+        v1 = data[pos]
+        v2 = data[pos + 1]
+        pos += 2
+        vex_map = v1 & 0x1f
+        if vex_map not in (1, 2, 3):
+            raise DecodingError(f'unsupported VEX map {vex_map} at offset {start}')
+        rex_r = ((v1 >> 7) & 1) ^ 1
+        rex_x = ((v1 >> 6) & 1) ^ 1
+        rex_b = ((v1 >> 5) & 1) ^ 1
+        vex_w = (v2 >> 7) & 1
+        vex_v = ((v2 >> 3) & 0xf) ^ 0xf
+        vex_l = (v2 >> 2) & 1
+        vex_pp = v2 & 3
+
+    if pos >= n:
+        raise DecodingError('truncated VEX opcode')
+    op = data[pos]
+    pos += 1
+    vcands = _DECODE_VEX[vex_map][op]
+    if not vcands:
+        raise DecodingError(f'unknown VEX opcode map={vex_map} op={op:02x} at offset {start}')
+
+    vstate = vex_pp | (vex_l << 2) | (vex_w << 3)
+    modrm_byte = data[pos] if pos < n else -1
+    modrm_reg = (modrm_byte >> 3) & 0b111 if modrm_byte >= 0 else -1
+    modrm_is_reg = (modrm_byte & 0xc0) == 0xc0 if modrm_byte >= 0 else False
+
+    for vstate_mask, vstate_want, modrm_ext, req_reg, req_mem, has_vex_v, vdec_fn in vcands:
+        if (vstate & vstate_mask) != vstate_want:
+            continue
+        if not has_vex_v and vex_v != 0:
+            continue
+        if modrm_ext >= 0 and modrm_reg >= 0 and modrm_ext != modrm_reg:
+            continue
+        if req_reg and not modrm_is_reg:
+            continue
+        if req_mem and modrm_is_reg:
+            continue
+        dec = vdec_fn(data, start, pos, n, rex_r, rex_x, rex_b, vex_v)
+        if pfx & (32 | 64):
+            return _attach_segment(dec, pfx)
+        return dec
+
+    raise DecodingError(f'no VEX form matches map={vex_map} op={op:02x} (pp/L/W/vvvv/modrm mismatch)')
 
 
 def decode_amd64_instruction(data: bytes, pos: int = 0) -> _Decoded:  # noqa: C901
@@ -602,6 +842,7 @@ def decode_amd64_instruction(data: bytes, pos: int = 0) -> _Decoded:  # noqa: C9
                 pfx |= bit
                 pos += 1
 
+    has_rex = False
     rex_w = 0
     rex_r = 0
     rex_x = 0
@@ -609,6 +850,7 @@ def decode_amd64_instruction(data: bytes, pos: int = 0) -> _Decoded:  # noqa: C9
     if pos < n:
         b = data[pos]
         if 0x40 <= b <= 0x4f:
+            has_rex = True
             rex_w = (b >> 3) & 1
             rex_r = (b >> 2) & 1
             rex_x = (b >> 1) & 1
@@ -619,16 +861,38 @@ def decode_amd64_instruction(data: bytes, pos: int = 0) -> _Decoded:  # noqa: C9
         raise DecodingError('truncated opcode')
     b0 = data[pos]
     pos += 1
+    if b0 == 0xc4 or b0 == 0xc5:
+        return _decode_vex(data, start, pos, n, b0, pfx, has_rex)
+
     if b0 == 0x0f:
         if pos >= n:
             raise DecodingError('truncated 0f opcode')
         b1 = data[pos]
         pos += 1
-        candidates = _DECODE_0F[b1]
-        last_op = b1
+        if b1 == 0x38:
+            if pos >= n:
+                raise DecodingError('truncated 0f38 opcode')
+            b2 = data[pos]
+            pos += 1
+            candidates = _DECODE_0F38[b2]
+            last_op = b2
+            op_prefix = '0f38'
+        elif b1 == 0x3a:
+            if pos >= n:
+                raise DecodingError('truncated 0f3a opcode')
+            b2 = data[pos]
+            pos += 1
+            candidates = _DECODE_0F3A[b2]
+            last_op = b2
+            op_prefix = '0f3a'
+        else:
+            candidates = _DECODE_0F[b1]
+            last_op = b1
+            op_prefix = '0f'
     else:
         candidates = _DECODE_1BYTE[b0]
         last_op = b0
+        op_prefix = ''
 
     if not candidates:
         raise DecodingError(f'unknown opcode at offset {start}: {bytes(data[start:pos]).hex()}')
@@ -638,7 +902,17 @@ def decode_amd64_instruction(data: bytes, pos: int = 0) -> _Decoded:  # noqa: C9
     modrm_reg = (modrm_byte >> 3) & 0b111 if modrm_byte >= 0 else -1
     modrm_is_reg = (modrm_byte & 0xc0) == 0xc0 if modrm_byte >= 0 else False
 
-    for state_mask, state_want, modrm_ext, forbid_rex_b, require_mod_reg, suffix, suffix_len, dec_fn in candidates:
+    for (
+        state_mask,
+        state_want,
+        modrm_ext,
+        forbid_rex_b,
+        require_mod_reg,
+        require_mod_mem,
+        suffix,
+        suffix_len,
+        dec_fn,
+    ) in candidates:
         if (state & state_mask) != state_want:
             continue
         if modrm_ext >= 0 and modrm_reg >= 0 and modrm_ext != modrm_reg:
@@ -647,21 +921,16 @@ def decode_amd64_instruction(data: bytes, pos: int = 0) -> _Decoded:  # noqa: C9
             continue
         if require_mod_reg and not modrm_is_reg:
             continue
+        if require_mod_mem and modrm_is_reg:
+            continue
         if suffix_len and data[pos:pos + suffix_len] != suffix:
             continue
         dec = dec_fn(data, start, pos, n, last_op, rex_r, rex_x, rex_b, bool(pfx & 8))
         if pfx & (32 | 64):
-            seg = Amd64Segment.FS if (pfx & 32) else Amd64Segment.GS
-            inst = dec.inst
-            ops = tuple(
-                Amd64Memory(o.base, o.index, o.scale, o.disp, seg) if isinstance(o, Amd64Memory) else o
-                for o in inst.operands
-            )
-            return _Decoded(Amd64Instruction(inst.mnemonic, ops, lock=inst.lock), dec.length)
+            return _attach_segment(dec, pfx)
         return dec
 
-    op_hex = f'0f{last_op:02x}' if b0 == 0x0f else f'{b0:02x}'
-    raise DecodingError(f'no form matches opcode {op_hex} (prefixes/rex/digit mismatch)')
+    raise DecodingError(f'no form matches opcode {op_prefix}{last_op:02x} (prefixes/rex/digit mismatch)')
 
 
 def decode_amd64_word(data: bytes) -> Amd64Instruction:

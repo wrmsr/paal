@@ -381,7 +381,7 @@ def _process_dataclass__1721ee63691b3809e5ddac426f490eaa567262c8():
 
 
 @_register(
-    installer_sha1='86c3f1058892c902f6a9e232d93425b35dccc5f4',
+    installer_sha1='e31d719f045987acfceed9140fd0c7c9d7c6b569',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
@@ -395,15 +395,23 @@ def _process_dataclass__1721ee63691b3809e5ddac426f490eaa567262c8():
             "), 'instance', 'value', False), (('suffix', True, True, None, True, False, None, False, None), 'instance',"
             " 'value', False), (('forbid_rex_b', True, True, None, True, False, None, False, None), 'instance', 'value'"
             ", False), (('require_mod_reg', True, True, None, True, False, None, False, None), 'instance', 'value', Fal"
-            "se)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (No"
-            "ne,), (None,)))"
+            "se), (('require_mod_mem', True, True, None, True, False, None, False, None), 'instance', 'value', False), "
+            "(('vex_map', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('vex_pp', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'value', False), (('vex_l', True, True, None"
+            ", True, False, None, False, None), 'instance', 'value', False), (('vex_w', True, True, None, True, False, "
+            "None, False, None), 'instance', 'value', False), (('vex_wig', True, True, None, True, False, None, False, "
+            "None), 'instance', 'value', False), (('vex_alt_op', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'value', False), (('vex_alt_pp', True, True, None, True, False, None, False, None), 'instance', '"
+            "value', False), (('vex_commute', True, True, None, True, False, None, False, None), 'instance', 'value', F"
+            "alse)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), ("
+            "None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.arch.amd64.forms', 'Amd64Encoding'),
     ),
 )
-def _process_dataclass__86c3f1058892c902f6a9e232d93425b35dccc5f4():
+def _process_dataclass__e31d719f045987acfceed9140fd0c7c9d7c6b569():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -414,8 +422,17 @@ def _process_dataclass__86c3f1058892c902f6a9e232d93425b35dccc5f4():
         __dc_gen__init__default__modrm_ext__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__opsize16__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__priority__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__require_mod_mem__ = __dc_gen__spec__.fields[11].default
         __dc_gen__init__default__require_mod_reg__ = __dc_gen__spec__.fields[10].default
         __dc_gen__init__default__suffix__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__vex_alt_op__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__vex_alt_pp__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__vex_commute__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__vex_l__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__vex_map__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__vex_pp__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__vex_w__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__vex_wig__ = __dc_gen__spec__.fields[16].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -439,13 +456,22 @@ def _process_dataclass__86c3f1058892c902f6a9e232d93425b35dccc5f4():
                     self.opsize16 == other.opsize16 and
                     self.suffix == other.suffix and
                     self.forbid_rex_b == other.forbid_rex_b and
-                    self.require_mod_reg == other.require_mod_reg
+                    self.require_mod_reg == other.require_mod_reg and
+                    self.require_mod_mem == other.require_mod_mem and
+                    self.vex_map == other.vex_map and
+                    self.vex_pp == other.vex_pp and
+                    self.vex_l == other.vex_l and
+                    self.vex_w == other.vex_w and
+                    self.vex_wig == other.vex_wig and
+                    self.vex_alt_op == other.vex_alt_op and
+                    self.vex_alt_pp == other.vex_alt_pp and
+                    self.vex_commute == other.vex_commute
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('mnemonic', 'prefixes', 'rex_w', 'opcode', 'roles', 'modrm_ext', 'priority', 'opsize16', 'suffix', 'forbid_rex_b', 'require_mod_reg'))
+        __dc_gen__frozen_field_names__ = frozenset(('mnemonic', 'prefixes', 'rex_w', 'opcode', 'roles', 'modrm_ext', 'priority', 'opsize16', 'suffix', 'forbid_rex_b', 'require_mod_reg', 'require_mod_mem', 'vex_map', 'vex_pp', 'vex_l', 'vex_w', 'vex_wig', 'vex_alt_op', 'vex_alt_pp', 'vex_commute'))
 
         def __setattr__(
             self,
@@ -481,6 +507,15 @@ def _process_dataclass__86c3f1058892c902f6a9e232d93425b35dccc5f4():
                 self.suffix,
                 self.forbid_rex_b,
                 self.require_mod_reg,
+                self.require_mod_mem,
+                self.vex_map,
+                self.vex_pp,
+                self.vex_l,
+                self.vex_w,
+                self.vex_wig,
+                self.vex_alt_op,
+                self.vex_alt_pp,
+                self.vex_commute,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -498,6 +533,15 @@ def _process_dataclass__86c3f1058892c902f6a9e232d93425b35dccc5f4():
             suffix=__dc_gen__init__default__suffix__,
             forbid_rex_b=__dc_gen__init__default__forbid_rex_b__,
             require_mod_reg=__dc_gen__init__default__require_mod_reg__,
+            require_mod_mem=__dc_gen__init__default__require_mod_mem__,
+            vex_map=__dc_gen__init__default__vex_map__,
+            vex_pp=__dc_gen__init__default__vex_pp__,
+            vex_l=__dc_gen__init__default__vex_l__,
+            vex_w=__dc_gen__init__default__vex_w__,
+            vex_wig=__dc_gen__init__default__vex_wig__,
+            vex_alt_op=__dc_gen__init__default__vex_alt_op__,
+            vex_alt_pp=__dc_gen__init__default__vex_alt_pp__,
+            vex_commute=__dc_gen__init__default__vex_commute__,
         ):
             __dc_gen__object_setattr__(self, 'mnemonic', mnemonic)
             __dc_gen__object_setattr__(self, 'prefixes', prefixes)
@@ -510,6 +554,15 @@ def _process_dataclass__86c3f1058892c902f6a9e232d93425b35dccc5f4():
             __dc_gen__object_setattr__(self, 'suffix', suffix)
             __dc_gen__object_setattr__(self, 'forbid_rex_b', forbid_rex_b)
             __dc_gen__object_setattr__(self, 'require_mod_reg', require_mod_reg)
+            __dc_gen__object_setattr__(self, 'require_mod_mem', require_mod_mem)
+            __dc_gen__object_setattr__(self, 'vex_map', vex_map)
+            __dc_gen__object_setattr__(self, 'vex_pp', vex_pp)
+            __dc_gen__object_setattr__(self, 'vex_l', vex_l)
+            __dc_gen__object_setattr__(self, 'vex_w', vex_w)
+            __dc_gen__object_setattr__(self, 'vex_wig', vex_wig)
+            __dc_gen__object_setattr__(self, 'vex_alt_op', vex_alt_op)
+            __dc_gen__object_setattr__(self, 'vex_alt_pp', vex_alt_pp)
+            __dc_gen__object_setattr__(self, 'vex_commute', vex_commute)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -529,6 +582,15 @@ def _process_dataclass__86c3f1058892c902f6a9e232d93425b35dccc5f4():
                 'suffix',
                 'forbid_rex_b',
                 'require_mod_reg',
+                'require_mod_mem',
+                'vex_map',
+                'vex_pp',
+                'vex_l',
+                'vex_w',
+                'vex_wig',
+                'vex_alt_op',
+                'vex_alt_pp',
+                'vex_commute',
             ),
             return_type=None,
         )
@@ -547,7 +609,16 @@ def _process_dataclass__86c3f1058892c902f6a9e232d93425b35dccc5f4():
                 f"opsize16={self.opsize16!r}, "
                 f"suffix={self.suffix!r}, "
                 f"forbid_rex_b={self.forbid_rex_b!r}, "
-                f"require_mod_reg={self.require_mod_reg!r}"
+                f"require_mod_reg={self.require_mod_reg!r}, "
+                f"require_mod_mem={self.require_mod_mem!r}, "
+                f"vex_map={self.vex_map!r}, "
+                f"vex_pp={self.vex_pp!r}, "
+                f"vex_l={self.vex_l!r}, "
+                f"vex_w={self.vex_w!r}, "
+                f"vex_wig={self.vex_wig!r}, "
+                f"vex_alt_op={self.vex_alt_op!r}, "
+                f"vex_alt_pp={self.vex_alt_pp!r}, "
+                f"vex_commute={self.vex_commute!r}"
                 ")"
             )
 
@@ -557,34 +628,36 @@ def _process_dataclass__86c3f1058892c902f6a9e232d93425b35dccc5f4():
 
 
 @_register(
-    installer_sha1='b82d56af23652d77bab02f655c1228be5942f2e8',
+    installer_sha1='f3b8c8167edd2f200169985319674441e6d0a5cb',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
             " False, False), ((('reg_num', True, True, None, True, False, None, False, None), 'instance', 'value', Fals"
             "e), (('rm', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('opcode_reg'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'value', False), (('imm', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'value', False), (('rel', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (),"
-            " False, False), (), (False,), (False,), (None,), (None,)))"
+            ", True, True, None, True, False, None, False, None), 'instance', 'value', False), (('vex_num', True, True,"
+            " None, True, False, None, False, None), 'instance', 'value', False), (('imm', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'value', False), (('rel', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False"
+            "), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.arch.amd64.forms', 'DecodeFields'),
     ),
 )
-def _process_dataclass__b82d56af23652d77bab02f655c1228be5942f2e8():
+def _process_dataclass__f3b8c8167edd2f200169985319674441e6d0a5cb():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__imm__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__imm__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__opcode_reg__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__reg_num__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__rel__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__rel__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__rm__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__vex_num__ = __dc_gen__spec__.fields[3].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -601,6 +674,7 @@ def _process_dataclass__b82d56af23652d77bab02f655c1228be5942f2e8():
                     self.reg_num == other.reg_num and
                     self.rm == other.rm and
                     self.opcode_reg == other.opcode_reg and
+                    self.vex_num == other.vex_num and
                     self.imm == other.imm and
                     self.rel == other.rel
                 )
@@ -608,7 +682,7 @@ def _process_dataclass__b82d56af23652d77bab02f655c1228be5942f2e8():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('reg_num', 'rm', 'opcode_reg', 'imm', 'rel'))
+        __dc_gen__frozen_field_names__ = frozenset(('reg_num', 'rm', 'opcode_reg', 'vex_num', 'imm', 'rel'))
 
         def __setattr__(
             self,
@@ -636,6 +710,7 @@ def _process_dataclass__b82d56af23652d77bab02f655c1228be5942f2e8():
                 self.reg_num,
                 self.rm,
                 self.opcode_reg,
+                self.vex_num,
                 self.imm,
                 self.rel,
             ))
@@ -647,12 +722,14 @@ def _process_dataclass__b82d56af23652d77bab02f655c1228be5942f2e8():
             reg_num=__dc_gen__init__default__reg_num__,
             rm=__dc_gen__init__default__rm__,
             opcode_reg=__dc_gen__init__default__opcode_reg__,
+            vex_num=__dc_gen__init__default__vex_num__,
             imm=__dc_gen__init__default__imm__,
             rel=__dc_gen__init__default__rel__,
         ):
             __dc_gen__object_setattr__(self, 'reg_num', reg_num)
             __dc_gen__object_setattr__(self, 'rm', rm)
             __dc_gen__object_setattr__(self, 'opcode_reg', opcode_reg)
+            __dc_gen__object_setattr__(self, 'vex_num', vex_num)
             __dc_gen__object_setattr__(self, 'imm', imm)
             __dc_gen__object_setattr__(self, 'rel', rel)
 
@@ -666,6 +743,7 @@ def _process_dataclass__b82d56af23652d77bab02f655c1228be5942f2e8():
                 'reg_num',
                 'rm',
                 'opcode_reg',
+                'vex_num',
                 'imm',
                 'rel',
             ),
@@ -679,6 +757,7 @@ def _process_dataclass__b82d56af23652d77bab02f655c1228be5942f2e8():
                 f"reg_num={self.reg_num!r}, "
                 f"rm={self.rm!r}, "
                 f"opcode_reg={self.opcode_reg!r}, "
+                f"vex_num={self.vex_num!r}, "
                 f"imm={self.imm!r}, "
                 f"rel={self.rel!r}"
                 ")"
@@ -1021,6 +1100,7 @@ def _process_dataclass__4ba7e90c63d60ce99a6dcaab89ee70c100bbf179():
     cls_names=(
         ('paal.asm.arch.amd64.forms', 'OpRegRole'),
         ('paal.asm.arch.amd64.forms', 'RegRole'),
+        ('paal.asm.arch.amd64.forms', 'VexRole'),
     ),
 )
 def _process_dataclass__12f3222e660b8790174ee39dede5e3ba0fc7ab81():

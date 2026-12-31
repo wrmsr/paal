@@ -38,9 +38,14 @@ _REGISTERS: ta.Mapping[str, Arm64Register] = _build_register_map()
 
 def _build_vec_elem_map() -> ta.Mapping[str, Arm64VecElem]:
     return frozendict({
-        f'v{idx}.d[{lane}]': Arm64VecElem(idx, Arm64VecElemKind.D, lane)
+        f'v{idx}.{kind.name.lower()}[{lane}]': Arm64VecElem(idx, kind, lane)
+        for kind, lanes in (
+            (Arm64VecElemKind.B, 16),
+            (Arm64VecElemKind.S, 4),
+            (Arm64VecElemKind.D, 2),
+        )
         for idx in range(32)
-        for lane in range(2)
+        for lane in range(lanes)
     })
 
 

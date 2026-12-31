@@ -1,11 +1,13 @@
 """
-128-bit / 64-bit-lane SIMD (SSE2 on amd64, NEON on arm64): encoding against llvm-mc, decode & disassembly round-trips,
-canonical alias disassembly, and full text-assembly -> disassemble -> reassemble parity across ELF and Mach-O.
+SIMD (SSE2/SSE4.1/AVX/AVX2 on amd64, 64/32/8-bit NEON on arm64): encoding against llvm-mc, decode & disassembly
+round-trips, canonical alias disassembly, and full text-assembly -> disassemble -> reassemble parity across ELF and
+Mach-O.
 """
 from ..arch.amd64.assembler import Amd64Assembler
 from ..arch.amd64.decoding import decode_amd64_word
 from ..arch.amd64.encoding import encode_amd64_instruction
 from ..arch.amd64.instructions import Amd64Instruction
+from ..arch.amd64.operands import Amd64Segment
 from ..arch.amd64.operands import mem
 from ..arch.amd64.printing import format_amd64_instruction
 from ..arch.amd64.registers import Amd64Registers as AR  # noqa: N814,N817
@@ -90,6 +92,183 @@ def _amd64_sse2_cases():
     ]
 
 
+def _amd64_sse32_8_cases():
+    m0 = mem(base=AR.RDI)
+    m16 = mem(base=AR.RBP, disp=-16)
+    return [
+        # 32-bit packed FP & conversions
+        Amd64Instruction('addps', (AR.XMM1, AR.XMM0)),
+        Amd64Instruction('subps', (m0, AR.XMM9)),
+        Amd64Instruction('mulps', (AR.XMM15, AR.XMM2)),
+        Amd64Instruction('divps', (AR.XMM3, AR.XMM10)),
+        Amd64Instruction('sqrtps', (AR.XMM4, AR.XMM11)),
+        Amd64Instruction('minps', (AR.XMM5, AR.XMM12)),
+        Amd64Instruction('maxps', (AR.XMM6, AR.XMM13)),
+        Amd64Instruction('andps', (AR.XMM0, AR.XMM1)),
+        Amd64Instruction('andnps', (AR.XMM2, AR.XMM3)),
+        Amd64Instruction('orps', (AR.XMM4, AR.XMM5)),
+        Amd64Instruction('unpcklps', (AR.XMM7, AR.XMM8)),
+        Amd64Instruction('unpckhps', (m16, AR.XMM9)),
+        Amd64Instruction('shufps', (0xe4, AR.XMM1, AR.XMM14)),
+        Amd64Instruction('cvtdq2ps', (AR.XMM0, AR.XMM8)),
+        Amd64Instruction('cvttps2dq', (m0, AR.XMM9)),
+        Amd64Instruction('cvtps2pd', (AR.XMM2, AR.XMM10)),
+        Amd64Instruction('cvtpd2ps', (AR.XMM3, AR.XMM11)),
+
+        # 32-bit & 8-bit packed integer, SSE4.1 0F38 / 0F3A
+        Amd64Instruction('paddd', (AR.XMM1, AR.XMM0)),
+        Amd64Instruction('psubd', (m0, AR.XMM8)),
+        Amd64Instruction('pmulld', (AR.XMM2, AR.XMM9)),
+        Amd64Instruction('pmuludq', (AR.XMM3, AR.XMM10)),
+        Amd64Instruction('pminsd', (AR.XMM4, AR.XMM11)),
+        Amd64Instruction('pmaxsd', (AR.XMM5, AR.XMM12)),
+        Amd64Instruction('pminud', (m16, AR.XMM13)),
+        Amd64Instruction('pmaxud', (AR.XMM6, AR.XMM14)),
+        Amd64Instruction('pabsd', (AR.XMM7, AR.XMM15)),
+        Amd64Instruction('pcmpeqd', (AR.XMM1, AR.XMM2)),
+        Amd64Instruction('pcmpgtd', (AR.XMM3, AR.XMM4)),
+        Amd64Instruction('pcmpeqq', (AR.XMM5, AR.XMM6)),
+        Amd64Instruction('pcmpgtq', (AR.XMM7, AR.XMM8)),
+        Amd64Instruction('pslld', (3, AR.XMM9)),
+        Amd64Instruction('psrld', (5, AR.XMM10)),
+        Amd64Instruction('psrad', (7, AR.XMM11)),
+        Amd64Instruction('psllq', (11, AR.XMM12)),
+        Amd64Instruction('paddb', (AR.XMM0, AR.XMM1)),
+        Amd64Instruction('psubb', (AR.XMM2, AR.XMM3)),
+        Amd64Instruction('paddsb', (AR.XMM4, AR.XMM5)),
+        Amd64Instruction('psubsb', (AR.XMM6, AR.XMM7)),
+        Amd64Instruction('paddusb', (AR.XMM8, AR.XMM9)),
+        Amd64Instruction('psubusb', (AR.XMM10, AR.XMM11)),
+        Amd64Instruction('pminsb', (AR.XMM12, AR.XMM13)),
+        Amd64Instruction('pmaxsb', (AR.XMM14, AR.XMM15)),
+        Amd64Instruction('pminub', (AR.XMM1, AR.XMM8)),
+        Amd64Instruction('pmaxub', (AR.XMM2, AR.XMM9)),
+        Amd64Instruction('pavgb', (AR.XMM3, AR.XMM10)),
+        Amd64Instruction('pabsb', (AR.XMM4, AR.XMM11)),
+        Amd64Instruction('pcmpeqb', (AR.XMM5, AR.XMM12)),
+        Amd64Instruction('pcmpgtb', (AR.XMM6, AR.XMM13)),
+        Amd64Instruction('pshufb', (AR.XMM7, AR.XMM14)),
+        Amd64Instruction('punpcklbw', (AR.XMM0, AR.XMM1)),
+        Amd64Instruction('punpckhbw', (AR.XMM2, AR.XMM3)),
+        Amd64Instruction('punpckldq', (AR.XMM4, AR.XMM5)),
+        Amd64Instruction('punpckhdq', (AR.XMM6, AR.XMM7)),
+        Amd64Instruction('pmovzxbd', (AR.XMM1, AR.XMM8)),
+        Amd64Instruction('pmovsxbd', (m0, AR.XMM9)),
+        Amd64Instruction('pmovzxdq', (AR.XMM2, AR.XMM10)),
+        Amd64Instruction('pmovsxdq', (AR.XMM3, AR.XMM11)),
+        Amd64Instruction('pmovzxbq', (AR.XMM4, AR.XMM12)),
+        Amd64Instruction('pmovsxbq', (AR.XMM5, AR.XMM13)),
+        Amd64Instruction('pmovmskb', (AR.XMM15, AR.EAX)),
+        Amd64Instruction('pextrb', (15, AR.XMM8, AR.ECX)),
+        Amd64Instruction('pextrb', (3, AR.XMM1, m0)),
+        Amd64Instruction('pextrd', (2, AR.XMM9, AR.EDX)),
+        Amd64Instruction('pextrq', (1, AR.XMM10, AR.R12)),
+        Amd64Instruction('pinsrb', (7, AR.ESI, AR.XMM11)),
+        Amd64Instruction('pinsrd', (3, m16, AR.XMM12)),
+        Amd64Instruction('pinsrq', (1, AR.R13, AR.XMM13)),
+    ]
+
+
+def _amd64_avx2_cases():
+    m0 = mem(base=AR.RDI)
+    m32 = mem(base=AR.RBP, disp=-32)
+    m_sib = mem(base=AR.R8, index=AR.R9, scale=8, disp=32)
+    m_fs = mem(base=AR.RAX, disp=16, segment=Amd64Segment.FS)
+    return [
+        # upper state & moves (128/256-bit, C5 & C4, alt store-opcode C5 canonicalization)
+        Amd64Instruction('vzeroupper', ()),
+        Amd64Instruction('vzeroall', ()),
+        Amd64Instruction('vmovups', (m0, AR.YMM0)),
+        Amd64Instruction('vmovups', (AR.YMM15, m32)),
+        Amd64Instruction('vmovups', (AR.YMM15, AR.YMM0)),  # 2-byte C5 via store opcode 0x11
+        Amd64Instruction('vmovupd', (m_sib, AR.YMM2)),
+        Amd64Instruction('vmovaps', (AR.YMM1, AR.YMM9)),
+        Amd64Instruction('vmovapd', (AR.XMM15, AR.XMM0)),  # 2-byte C5 via store opcode 0x29
+        Amd64Instruction('vmovdqa', (m32, AR.YMM3)),
+        Amd64Instruction('vmovdqu', (AR.YMM4, m0)),
+        Amd64Instruction('vmovdqu', (AR.YMM15, AR.YMM0)),  # 2-byte C5 via store opcode 0x7f
+        Amd64Instruction('vmovss', (m0, AR.XMM1)),
+        Amd64Instruction('vmovss', (AR.XMM1, m0)),
+        Amd64Instruction('vmovsd', (AR.XMM15, AR.XMM0, AR.XMM1)),  # 2-byte C5 via 3-op 0x11
+        Amd64Instruction('vmovd', (AR.EDI, AR.XMM0)),
+        Amd64Instruction('vmovd', (AR.XMM15, AR.R12D)),
+        Amd64Instruction('vmovq', (AR.RDI, AR.XMM8)),
+        Amd64Instruction('vmovq', (AR.XMM15, AR.XMM0)),  # 2-byte C5 via 0xd6 pp=1
+
+        # 256-bit & 128-bit FP arithmetic, FMA3, shuffles, & conversions
+        Amd64Instruction('vaddpd', (AR.YMM2, AR.YMM1, AR.YMM0)),
+        Amd64Instruction('vaddpd', (m_fs, AR.YMM1, AR.YMM2)),  # segmented VEX memory operand
+        Amd64Instruction('vsubps', (AR.YMM15, AR.YMM8, AR.YMM9)),
+        Amd64Instruction('vmulpd', (m_sib, AR.YMM3, AR.YMM10)),
+        Amd64Instruction('vdivps', (AR.YMM4, AR.YMM5, AR.YMM6)),
+        Amd64Instruction('vsqrtpd', (AR.YMM7, AR.YMM11)),
+        Amd64Instruction('vminps', (AR.YMM15, AR.YMM0, AR.YMM1)),
+        Amd64Instruction('vmaxpd', (AR.YMM2, AR.YMM3, AR.YMM4)),
+        Amd64Instruction('vxorps', (AR.YMM0, AR.YMM0, AR.YMM0)),
+        Amd64Instruction('vshufps', (0xe4, AR.YMM2, AR.YMM1, AR.YMM0)),
+        Amd64Instruction('vshufpd', (0x05, AR.YMM3, AR.YMM2, AR.YMM1)),
+        Amd64Instruction('vfmadd213pd', (AR.YMM2, AR.YMM1, AR.YMM0)),
+        Amd64Instruction('vfmadd231ps', (m0, AR.YMM8, AR.YMM15)),
+        Amd64Instruction('vfmsub213pd', (AR.XMM3, AR.XMM4, AR.XMM5)),
+        Amd64Instruction('vcvtdq2ps', (AR.YMM1, AR.YMM2)),
+        Amd64Instruction('vcvttps2dq', (AR.YMM3, AR.YMM4)),
+        Amd64Instruction('vcvtps2pd', (AR.XMM5, AR.YMM6)),
+        Amd64Instruction('vcvtpd2ps', (AR.YMM7, AR.XMM8)),
+        Amd64Instruction('vcvtpd2psy', (m32, AR.XMM9)),
+
+        # 256-bit integer (64/32/8-bit), shifts, & movemask
+        Amd64Instruction('vpaddq', (AR.YMM1, AR.YMM2, AR.YMM3)),
+        Amd64Instruction('vpsubd', (AR.YMM4, AR.YMM5, AR.YMM6)),
+        Amd64Instruction('vpmulld', (AR.YMM7, AR.YMM8, AR.YMM9)),
+        Amd64Instruction('vpmuludq', (AR.YMM10, AR.YMM11, AR.YMM12)),
+        Amd64Instruction('vpminsd', (AR.YMM1, AR.YMM2, AR.YMM3)),
+        Amd64Instruction('vpmaxud', (AR.YMM4, AR.YMM5, AR.YMM6)),
+        Amd64Instruction('vpabsd', (AR.YMM7, AR.YMM8)),
+        Amd64Instruction('vpaddb', (AR.YMM0, AR.YMM1, AR.YMM2)),
+        Amd64Instruction('vpaddusb', (AR.YMM3, AR.YMM4, AR.YMM5)),
+        Amd64Instruction('vpminub', (AR.YMM6, AR.YMM7, AR.YMM8)),
+        Amd64Instruction('vpavgb', (AR.YMM9, AR.YMM10, AR.YMM11)),
+        Amd64Instruction('vpabsb', (AR.YMM12, AR.YMM13)),
+        Amd64Instruction('vpcmpeqb', (AR.YMM1, AR.YMM2, AR.YMM3)),
+        Amd64Instruction('vpcmpeqq', (AR.YMM4, AR.YMM5, AR.YMM6)),
+        Amd64Instruction('vpshufb', (AR.YMM7, AR.YMM8, AR.YMM9)),
+        Amd64Instruction('vpshufd', (0x4e, AR.YMM1, AR.YMM14)),
+        Amd64Instruction('vpslld', (4, AR.YMM2, AR.YMM3)),
+        Amd64Instruction('vpsrld', (8, AR.YMM4, AR.YMM5)),
+        Amd64Instruction('vpsrad', (16, AR.YMM6, AR.YMM7)),
+        Amd64Instruction('vpsrlq', (32, AR.YMM8, AR.YMM9)),
+        Amd64Instruction('vpsllvd', (AR.YMM1, AR.YMM2, AR.YMM3)),
+        Amd64Instruction('vpsravd', (AR.YMM4, AR.YMM5, AR.YMM6)),
+        Amd64Instruction('vpsrlvq', (AR.YMM7, AR.YMM8, AR.YMM9)),
+        Amd64Instruction('vpmovmskb', (AR.YMM15, AR.EAX)),
+
+        # broadcasts, widening extensions, cross-lane extracts/inserts/permutes, & lane ops
+        Amd64Instruction('vbroadcastss', (AR.XMM0, AR.YMM1)),
+        Amd64Instruction('vbroadcastsd', (m0, AR.YMM2)),
+        Amd64Instruction('vpbroadcastb', (AR.XMM3, AR.YMM4)),
+        Amd64Instruction('vpbroadcastd', (m0, AR.YMM5)),
+        Amd64Instruction('vpbroadcastq', (AR.XMM6, AR.YMM7)),
+        Amd64Instruction('vpmovzxbd', (AR.XMM0, AR.YMM8)),
+        Amd64Instruction('vpmovsxdq', (m0, AR.YMM9)),
+        Amd64Instruction('vextractf128', (1, AR.YMM15, AR.XMM0)),
+        Amd64Instruction('vextracti128', (1, AR.YMM8, m0)),
+        Amd64Instruction('vinsertf128', (1, AR.XMM2, AR.YMM1, AR.YMM0)),
+        Amd64Instruction('vinserti128', (1, m0, AR.YMM3, AR.YMM4)),
+        Amd64Instruction('vperm2f128', (0x21, AR.YMM2, AR.YMM1, AR.YMM0)),
+        Amd64Instruction('vperm2i128', (0x31, AR.YMM5, AR.YMM4, AR.YMM3)),
+        Amd64Instruction('vpermq', (0x4e, AR.YMM6, AR.YMM7)),
+        Amd64Instruction('vpermpd', (0x1b, AR.YMM8, AR.YMM9)),
+        Amd64Instruction('vpermd', (AR.YMM2, AR.YMM1, AR.YMM0)),
+        Amd64Instruction('vpermps', (AR.YMM5, AR.YMM4, AR.YMM3)),
+        Amd64Instruction('vpextrb', (15, AR.XMM1, AR.EAX)),
+        Amd64Instruction('vpextrd', (3, AR.XMM2, AR.ECX)),
+        Amd64Instruction('vpextrq', (1, AR.XMM3, AR.RDX)),
+        Amd64Instruction('vpinsrb', (7, AR.ESI, AR.XMM4, AR.XMM5)),
+        Amd64Instruction('vpinsrd', (2, m0, AR.XMM6, AR.XMM7)),
+        Amd64Instruction('vpinsrq', (1, AR.R8, AR.XMM9, AR.XMM10)),
+    ]
+
+
 def _arm64_neon_cases():
     d0 = Arm64VecElem(1, Arm64VecElemKind.D, 0)
     d1 = Arm64VecElem(31, Arm64VecElemKind.D, 1)
@@ -147,6 +326,122 @@ def _arm64_neon_cases():
     ]
 
 
+def _arm64_neon32_8_cases():
+    s0 = Arm64VecElem(1, Arm64VecElemKind.S, 0)
+    s3 = Arm64VecElem(31, Arm64VecElemKind.S, 3)
+    s2_dst = Arm64VecElem(7, Arm64VecElemKind.S, 2)
+    b0 = Arm64VecElem(2, Arm64VecElemKind.B, 0)
+    b15 = Arm64VecElem(30, Arm64VecElemKind.B, 15)
+    b9_dst = Arm64VecElem(5, Arm64VecElemKind.B, 9)
+    return [
+        # 4x32-bit integer, comparisons, & reductions
+        Arm64Instruction('add', (XR.V0_4S, XR.V1_4S, XR.V2_4S)),
+        Arm64Instruction('sub', (XR.V3_4S, XR.V4_4S, XR.V5_4S)),
+        Arm64Instruction('mul', (XR.V6_4S, XR.V7_4S, XR.V8_4S)),
+        Arm64Instruction('mla', (XR.V9_4S, XR.V10_4S, XR.V11_4S)),
+        Arm64Instruction('mls', (XR.V12_4S, XR.V13_4S, XR.V14_4S)),
+        Arm64Instruction('neg', (XR.V15_4S, XR.V16_4S)),
+        Arm64Instruction('abs', (XR.V17_4S, XR.V18_4S)),
+        Arm64Instruction('smin', (XR.V0_4S, XR.V1_4S, XR.V2_4S)),
+        Arm64Instruction('smax', (XR.V3_4S, XR.V4_4S, XR.V5_4S)),
+        Arm64Instruction('umin', (XR.V6_4S, XR.V7_4S, XR.V8_4S)),
+        Arm64Instruction('umax', (XR.V9_4S, XR.V10_4S, XR.V11_4S)),
+        Arm64Instruction('cmeq', (XR.V12_4S, XR.V13_4S, XR.V14_4S)),
+        Arm64Instruction('cmgt', (XR.V15_4S, XR.V16_4S, XR.V17_4S)),
+        Arm64Instruction('cmge', (XR.V18_4S, XR.V19_4S, XR.V20_4S)),
+        Arm64Instruction('cmhi', (XR.V21_4S, XR.V22_4S, XR.V23_4S)),
+        Arm64Instruction('cmhs', (XR.V24_4S, XR.V25_4S, XR.V26_4S)),
+        Arm64Instruction('addp', (XR.V0_4S, XR.V1_4S, XR.V2_4S)),
+        Arm64Instruction('addv', (XR.S0, XR.V31_4S)),
+        Arm64Instruction('sminv', (XR.S1, XR.V2_4S)),
+        Arm64Instruction('smaxv', (XR.S2, XR.V3_4S)),
+        Arm64Instruction('uminv', (XR.S3, XR.V4_4S)),
+        Arm64Instruction('umaxv', (XR.S4, XR.V5_4S)),
+        Arm64Instruction('saddlv', (XR.D5, XR.V6_4S)),
+        Arm64Instruction('uaddlv', (XR.D6, XR.V7_4S)),
+
+        # 4x32-bit FP, conversions, & pairwise reductions
+        Arm64Instruction('fadd', (XR.V0_4S, XR.V1_4S, XR.V2_4S)),
+        Arm64Instruction('fsub', (XR.V3_4S, XR.V4_4S, XR.V5_4S)),
+        Arm64Instruction('fmul', (XR.V6_4S, XR.V7_4S, XR.V8_4S)),
+        Arm64Instruction('fdiv', (XR.V9_4S, XR.V10_4S, XR.V11_4S)),
+        Arm64Instruction('fneg', (XR.V12_4S, XR.V13_4S)),
+        Arm64Instruction('fabs', (XR.V14_4S, XR.V15_4S)),
+        Arm64Instruction('fsqrt', (XR.V16_4S, XR.V17_4S)),
+        Arm64Instruction('fmin', (XR.V18_4S, XR.V19_4S, XR.V20_4S)),
+        Arm64Instruction('fmax', (XR.V21_4S, XR.V22_4S, XR.V23_4S)),
+        Arm64Instruction('fmla', (XR.V24_4S, XR.V25_4S, XR.V26_4S)),
+        Arm64Instruction('fmls', (XR.V27_4S, XR.V28_4S, XR.V29_4S)),
+        Arm64Instruction('faddp', (XR.V0_4S, XR.V1_4S, XR.V2_4S)),
+        Arm64Instruction('faddp', (XR.S7, XR.V31_2S)),
+        Arm64Instruction('scvtf', (XR.V0_4S, XR.V1_4S)),
+        Arm64Instruction('ucvtf', (XR.V2_4S, XR.V3_4S)),
+        Arm64Instruction('fcvtzs', (XR.V4_4S, XR.V5_4S)),
+        Arm64Instruction('fcvtzu', (XR.V6_4S, XR.V7_4S)),
+
+        # 16x8-bit integer, saturating ops, popcount, & reductions
+        Arm64Instruction('add', (XR.V0_16B, XR.V1_16B, XR.V2_16B)),
+        Arm64Instruction('sub', (XR.V3_16B, XR.V4_16B, XR.V5_16B)),
+        Arm64Instruction('sqadd', (XR.V6_16B, XR.V7_16B, XR.V8_16B)),
+        Arm64Instruction('uqadd', (XR.V9_16B, XR.V10_16B, XR.V11_16B)),
+        Arm64Instruction('sqsub', (XR.V12_16B, XR.V13_16B, XR.V14_16B)),
+        Arm64Instruction('uqsub', (XR.V15_16B, XR.V16_16B, XR.V17_16B)),
+        Arm64Instruction('urhadd', (XR.V18_16B, XR.V19_16B, XR.V20_16B)),
+        Arm64Instruction('neg', (XR.V21_16B, XR.V22_16B)),
+        Arm64Instruction('abs', (XR.V23_16B, XR.V24_16B)),
+        Arm64Instruction('smin', (XR.V0_16B, XR.V1_16B, XR.V2_16B)),
+        Arm64Instruction('smax', (XR.V3_16B, XR.V4_16B, XR.V5_16B)),
+        Arm64Instruction('umin', (XR.V6_16B, XR.V7_16B, XR.V8_16B)),
+        Arm64Instruction('umax', (XR.V9_16B, XR.V10_16B, XR.V11_16B)),
+        Arm64Instruction('cmeq', (XR.V12_16B, XR.V13_16B, XR.V14_16B)),
+        Arm64Instruction('cmgt', (XR.V15_16B, XR.V16_16B, XR.V17_16B)),
+        Arm64Instruction('cmhi', (XR.V18_16B, XR.V19_16B, XR.V20_16B)),
+        Arm64Instruction('cnt', (XR.V21_16B, XR.V22_16B)),
+        Arm64Instruction('addp', (XR.V23_16B, XR.V24_16B, XR.V25_16B)),
+        Arm64Instruction('addv', (XR.B0, XR.V31_16B)),
+        Arm64Instruction('sminv', (XR.B1, XR.V2_16B)),
+        Arm64Instruction('smaxv', (XR.B2, XR.V3_16B)),
+        Arm64Instruction('uminv', (XR.B3, XR.V4_16B)),
+        Arm64Instruction('umaxv', (XR.B4, XR.V5_16B)),
+        Arm64Instruction('saddlv', (XR.H5, XR.V6_16B)),
+        Arm64Instruction('uaddlv', (XR.H6, XR.V7_16B)),
+
+        # 2x64-bit symmetry additions, shifts, shuffles, & 32/8-bit lane ops
+        Arm64Instruction('abs', (XR.V0_2D, XR.V1_2D)),
+        Arm64Instruction('fabs', (XR.V2_2D, XR.V3_2D)),
+        Arm64Instruction('cmeq', (XR.V4_2D, XR.V5_2D, XR.V6_2D)),
+        Arm64Instruction('scvtf', (XR.V7_2D, XR.V8_2D)),
+        Arm64Instruction('fcvtzs', (XR.V9_2D, XR.V10_2D)),
+        Arm64Instruction('shl', (XR.V0_16B, XR.V1_16B, 7)),
+        Arm64Instruction('sshr', (XR.V2_16B, XR.V3_16B, 8)),
+        Arm64Instruction('ushr', (XR.V4_16B, XR.V5_16B, 1)),
+        Arm64Instruction('shl', (XR.V6_4S, XR.V7_4S, 31)),
+        Arm64Instruction('sshr', (XR.V8_4S, XR.V9_4S, 32)),
+        Arm64Instruction('ushr', (XR.V10_4S, XR.V11_4S, 16)),
+        Arm64Instruction('shl', (XR.V12_2D, XR.V13_2D, 63)),
+        Arm64Instruction('sshr', (XR.V14_2D, XR.V15_2D, 64)),
+        Arm64Instruction('ushr', (XR.V16_2D, XR.V17_2D, 1)),
+        Arm64Instruction('sshl', (XR.V0_4S, XR.V1_4S, XR.V2_4S)),
+        Arm64Instruction('ushl', (XR.V3_16B, XR.V4_16B, XR.V5_16B)),
+        Arm64Instruction('bsl', (XR.V6_16B, XR.V7_16B, XR.V8_16B)),
+        Arm64Instruction('ext', (XR.V9_16B, XR.V10_16B, XR.V11_16B, 15)),
+        Arm64Instruction('zip1', (XR.V0_16B, XR.V1_16B, XR.V2_16B)),
+        Arm64Instruction('zip2', (XR.V3_4S, XR.V4_4S, XR.V5_4S)),
+        Arm64Instruction('uzp1', (XR.V6_4S, XR.V7_4S, XR.V8_4S)),
+        Arm64Instruction('trn2', (XR.V9_2D, XR.V10_2D, XR.V11_2D)),
+        Arm64Instruction('dup', (XR.V0_4S, XR.W1)),
+        Arm64Instruction('dup', (XR.V1_4S, s3)),
+        Arm64Instruction('mov', (XR.W2, s0)),
+        Arm64Instruction('mov', (s2_dst, XR.W3)),
+        Arm64Instruction('dup', (XR.V2_16B, XR.W4)),
+        Arm64Instruction('dup', (XR.V3_16B, b15)),
+        Arm64Instruction('umov', (XR.W5, b15)),
+        Arm64Instruction('smov', (XR.W6, b0)),
+        Arm64Instruction('smov', (XR.X7, b15)),
+        Arm64Instruction('mov', (b9_dst, XR.W8)),
+    ]
+
+
 def test_amd64_sse2_encode_decode_and_llvm():
     cases = _amd64_sse2_cases()
     lines = [format_amd64_instruction(i) for i in cases]
@@ -159,8 +454,31 @@ def test_amd64_sse2_encode_decode_and_llvm():
         assert dec == inst, f'{text!r}: decoded {dec!r} != {inst!r}'
 
 
+def test_amd64_sse32_8_and_avx2_encode_decode_and_llvm():
+    cases = [*_amd64_sse32_8_cases(), *_amd64_avx2_cases()]
+    lines = [format_amd64_instruction(i) for i in cases]
+    llvm = assemble_encodings('x86_64-linux-gnu', lines)
+
+    for inst, text, ref in zip(cases, lines, llvm):
+        data = encode_amd64_instruction(inst).data
+        assert data == ref, f'{text!r}: ours={data.hex()} llvm={ref.hex()}'
+        dec = decode_amd64_word(data)
+        assert dec == inst, f'{text!r}: decoded {dec!r} != {inst!r}'
+
+    # Explicit check of 2-byte C5 VEX canonicalization:
+    # 1) reg-reg move with src>=8, dst<8 uses store opcode (4 bytes instead of 5) and decodes identically
+    mv = encode_amd64_instruction(Amd64Instruction('vmovups', (AR.YMM15, AR.YMM0))).data
+    assert mv == bytes.fromhex('c57c11f8')
+    assert decode_amd64_word(mv) == Amd64Instruction('vmovups', (AR.YMM15, AR.YMM0))
+
+    # 2) commutative map=1 VEX with src2>=8, src1<8 swaps sources for 4-byte C5 (matching llvm-mc)
+    comm = encode_amd64_instruction(Amd64Instruction('vaddps', (AR.YMM15, AR.YMM0, AR.YMM1))).data
+    assert comm == bytes.fromhex('c58458c8')
+    assert encode_amd64_instruction(decode_amd64_word(comm)).data == comm
+
+
 def test_arm64_neon_encode_decode_and_llvm():
-    cases = _arm64_neon_cases()
+    cases = [*_arm64_neon_cases(), *_arm64_neon32_8_cases()]
     lines = [format_arm64_instruction(i) for i in cases]
     llvm = assemble_encodings('aarch64-linux-gnu', lines)
 
@@ -180,13 +498,28 @@ def test_arm64_neon_preferred_aliases():
     not_bytes = encode_arm64_instruction(Arm64Instruction('not', (XR.V4_16B, XR.V5_16B))).data
     assert decode_arm64_instruction(not_bytes) == Arm64Instruction('mvn', (XR.V4_16B, XR.V5_16B))
 
-    # `umov` and `ins` for `.d[lane]` disassemble as `mov`
-    elem = Arm64VecElem(7, Arm64VecElemKind.D, 1)
-    umov_bytes = encode_arm64_instruction(Arm64Instruction('umov', (XR.X2, elem))).data
-    assert decode_arm64_instruction(umov_bytes) == Arm64Instruction('mov', (XR.X2, elem))
+    # `umov` and `ins` for `.d[lane]` and `.s[lane]` disassemble as `mov`
+    elem_d = Arm64VecElem(7, Arm64VecElemKind.D, 1)
+    umov_d = encode_arm64_instruction(Arm64Instruction('umov', (XR.X2, elem_d))).data
+    assert decode_arm64_instruction(umov_d) == Arm64Instruction('mov', (XR.X2, elem_d))
 
-    ins_bytes = encode_arm64_instruction(Arm64Instruction('ins', (elem, XR.X2))).data
-    assert decode_arm64_instruction(ins_bytes) == Arm64Instruction('mov', (elem, XR.X2))
+    ins_d = encode_arm64_instruction(Arm64Instruction('ins', (elem_d, XR.X2))).data
+    assert decode_arm64_instruction(ins_d) == Arm64Instruction('mov', (elem_d, XR.X2))
+
+    elem_s = Arm64VecElem(9, Arm64VecElemKind.S, 3)
+    umov_s = encode_arm64_instruction(Arm64Instruction('umov', (XR.W4, elem_s))).data
+    assert decode_arm64_instruction(umov_s) == Arm64Instruction('mov', (XR.W4, elem_s))
+
+    ins_s = encode_arm64_instruction(Arm64Instruction('ins', (elem_s, XR.W4))).data
+    assert decode_arm64_instruction(ins_s) == Arm64Instruction('mov', (elem_s, XR.W4))
+
+    # For `.b[lane]`, `ins` disassembles as `mov`, whereas `umov` remains canonical `umov`
+    elem_b = Arm64VecElem(11, Arm64VecElemKind.B, 15)
+    umov_b = encode_arm64_instruction(Arm64Instruction('umov', (XR.W6, elem_b))).data
+    assert decode_arm64_instruction(umov_b) == Arm64Instruction('umov', (XR.W6, elem_b))
+
+    ins_b = encode_arm64_instruction(Arm64Instruction('ins', (elem_b, XR.W6))).data
+    assert decode_arm64_instruction(ins_b) == Arm64Instruction('mov', (elem_b, XR.W6))
 
 
 def test_amd64_sse2_text_parse_disasm_and_objects():
@@ -213,15 +546,43 @@ def test_amd64_sse2_text_parse_disasm_and_objects():
     assert 'movhlps %xmm1, %xmm15' in listing
 
 
+def test_amd64_avx2_and_sse32_8_text_parse_disasm_and_objects():
+    lines = [format_amd64_instruction(i) for i in (*_amd64_sse32_8_cases(), *_amd64_avx2_cases())]
+    src = '.text\n.globl avx2_fn\navx2_fn:\n' + '\n'.join(f'  {line}' for line in lines) + '\n  ret\n'
+
+    mod_elf = assemble_text(src, Arch.AMD64, dialect=AsmDialect.ELF)
+    got_elf = ElfReader().read(ElfWriter(Arch.AMD64).write(mod_elf)).section_bytes('.text')
+    ref_elf = ElfReader().read(assemble_object('x86_64-linux-gnu', src)).section_bytes('.text')
+    assert got_elf == ref_elf
+
+    mod_macho = assemble_text(src, Arch.AMD64, dialect=AsmDialect.MACHO)
+    got_macho = MachoReader().read(MachoWriter(Arch.AMD64).write(mod_macho)).section_bytes('__text')
+    ref_macho = MachoReader().read(assemble_object('x86_64-apple-darwin', src)).section_bytes('__text')
+    assert got_macho == ref_macho
+
+    dis = disassemble(Arch.AMD64, mod_elf.section(SectionKind.TEXT).data)
+    rebuilt = assemble_text('.text\n' + '\n'.join(d.text for d in dis) + '\n', Arch.AMD64)
+    assert rebuilt.section(SectionKind.TEXT).data == mod_elf.section(SectionKind.TEXT).data
+
+    listing = disassemble_listing(Arch.AMD64, mod_elf.section(SectionKind.TEXT).data)
+    assert 'vfmadd213pd %ymm2, %ymm1, %ymm0' in listing
+    assert 'vextractf128 $1, %ymm15, %xmm0' in listing
+    assert 'vpmovmskb %ymm15, %eax' in listing
+    assert 'vzeroupper' in listing
+
+
 def test_arm64_neon_text_parse_disasm_and_objects():
     # Include both canonical aliases (`mov`, `mvn`) and underlying spellings (`umov`, `ins`, `not`)
     lines = [
-        *[format_arm64_instruction(i) for i in _arm64_neon_cases()],
+        *[format_arm64_instruction(i) for i in (*_arm64_neon_cases(), *_arm64_neon32_8_cases())],
         'not v2.16b, v3.16b',
         'umov x4, v5.d[0]',
         'umov x5, v6.d[1]',
         'ins v7.d[0], x8',
         'ins v9.d[1], x10',
+        'umov w1, v2.s[3]',
+        'ins v3.s[2], w4',
+        'ins v5.b[15], w6',
     ]
     src = '.text\n.globl neon_fn\nneon_fn:\n' + '\n'.join(f'  {line}' for line in lines) + '\n  ret\n'
 
@@ -242,6 +603,10 @@ def test_arm64_neon_text_parse_disasm_and_objects():
 
     listing = disassemble_listing(Arch.ARM64, mod_elf.section(SectionKind.TEXT).data)
     assert 'faddp d7, v31.2d' in listing
+    assert 'faddp s7, v31.2s' in listing
+    assert 'addv b0, v31.16b' in listing
+    assert 'uaddlv h6, v7.16b' in listing
+    assert 'sshr v8.4s, v9.4s, #32' in listing
     assert 'dup v2.2d, v1.d[0]' in listing
     assert 'mov x17, v31.d[1]' in listing
 

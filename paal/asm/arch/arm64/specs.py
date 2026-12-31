@@ -37,6 +37,7 @@ from .fields import RegShiftField
 from .fields import ShiftAmountField
 from .fields import SysRegField
 from .fields import VecElemField
+from .fields import VecRShiftField
 from .immediates import move_wide_preferred
 from .lite.fields import Arm64RelocationKind
 from .operands import Arm64Condition
@@ -101,6 +102,14 @@ def _wsp(shift: int) -> RegField:
     return RegField(shift, Arm64RegisterKind.W, Arm64RegisterKind.WSP)
 
 
+def _vb(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.B)
+
+
+def _vh(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.H)
+
+
 def _vs(shift: int) -> RegField:
     return RegField(shift, Arm64RegisterKind.S)
 
@@ -117,8 +126,24 @@ def _v16b(shift: int) -> RegField:
     return RegField(shift, Arm64RegisterKind.V16B)
 
 
+def _v2s(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.V2S)
+
+
+def _v4s(shift: int) -> RegField:
+    return RegField(shift, Arm64RegisterKind.V4S)
+
+
 def _v2d(shift: int) -> RegField:
     return RegField(shift, Arm64RegisterKind.V2D)
+
+
+def _veb(reg_shift: int) -> VecElemField:
+    return VecElemField(reg_shift, 17, 4, Arm64VecElemKind.B)
+
+
+def _ves(reg_shift: int) -> VecElemField:
+    return VecElemField(reg_shift, 19, 2, Arm64VecElemKind.S)
 
 
 def _ved(reg_shift: int) -> VecElemField:
@@ -644,7 +669,7 @@ def _add_fp_and_sys(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
 
 
 def _add_neon(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
-    # 128-bit bitwise & register move (`mov vd.16b, vn.16b` is the preferred alias of `orr vd.16b, vn.16b, vn.16b`)
+    # 128-bit bitwise, select, & register move (`mov vd.16b, vn.16b` is the preferred alias of `orr`)
     put(_spec('and', 0x4e201c00, _v16b(0), _v16b(5), _v16b(16)))
     put(_spec('bic', 0x4e601c00, _v16b(0), _v16b(5), _v16b(16)))
     put(_spec('orr', 0x4ea01c00, _v16b(0), _v16b(5), _v16b(16)))
@@ -657,27 +682,139 @@ def _add_neon(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
         decode_when=lambda w: (_field(w, 5, 5) == _field(w, 16, 5)),
     ))
     put(_spec('eor', 0x6e201c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('bsl', 0x6e601c00, _v16b(0), _v16b(5), _v16b(16)))
     put(_spec('not', 0x6e205800, _v16b(0), _v16b(5)))
     put(_spec('mvn', 0x6e205800, _v16b(0), _v16b(5), priority=10))
+    put(_spec('ext', 0x6e000000, _v16b(0), _v16b(5), _v16b(16), ImmField(11, 4)))
 
-    # 2x64-bit integer arithmetic & pairwise reduction
+    # 2x64-bit integer arithmetic, comparisons, & pairwise reduction
     put(_spec('add', 0x4ee08400, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('sub', 0x6ee08400, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('neg', 0x6ee0b800, _v2d(0), _v2d(5)))
+    put(_spec('abs', 0x4ee0b800, _v2d(0), _v2d(5)))
+    put(_spec('cmeq', 0x6ee08c00, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('cmgt', 0x4ee03400, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('cmge', 0x4ee03c00, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('cmhi', 0x6ee03400, _v2d(0), _v2d(5), _v2d(16)))
+    put(_spec('cmhs', 0x6ee03c00, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('addp', 0x5ef1b800, _vd(0), _v2d(5)))
 
-    # 2x64-bit floating-point arithmetic & pairwise reduction
+    # 2x64-bit floating-point arithmetic, conversions, & pairwise reduction
     put(_spec('fadd', 0x4e60d400, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('fsub', 0x4ee0d400, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('fmul', 0x6e60dc00, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('fdiv', 0x6e60fc00, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('fneg', 0x6ee0f800, _v2d(0), _v2d(5)))
+    put(_spec('fabs', 0x4ee0f800, _v2d(0), _v2d(5)))
     put(_spec('fsqrt', 0x6ee1f800, _v2d(0), _v2d(5)))
     put(_spec('fmin', 0x4ee0f400, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('fmax', 0x4e60f400, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('fmla', 0x4e60cc00, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('fmls', 0x4ee0cc00, _v2d(0), _v2d(5), _v2d(16)))
     put(_spec('faddp', 0x7e70d800, _vd(0), _v2d(5)))
+    put(_spec('scvtf', 0x4e61d800, _v2d(0), _v2d(5)))
+    put(_spec('ucvtf', 0x6e61d800, _v2d(0), _v2d(5)))
+    put(_spec('fcvtzs', 0x4ee1b800, _v2d(0), _v2d(5)))
+    put(_spec('fcvtzu', 0x6ee1b800, _v2d(0), _v2d(5)))
+
+    # 4x32-bit integer arithmetic, comparisons, & horizontal reductions
+    put(_spec('add', 0x4ea08400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('sub', 0x6ea08400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('mul', 0x4ea09c00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('mla', 0x4ea09400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('mls', 0x6ea09400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('neg', 0x6ea0b800, _v4s(0), _v4s(5)))
+    put(_spec('abs', 0x4ea0b800, _v4s(0), _v4s(5)))
+    put(_spec('smin', 0x4ea06c00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('smax', 0x4ea06400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('umin', 0x6ea06c00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('umax', 0x6ea06400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('cmeq', 0x6ea08c00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('cmgt', 0x4ea03400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('cmge', 0x4ea03c00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('cmhi', 0x6ea03400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('cmhs', 0x6ea03c00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('addp', 0x4ea0bc00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('addv', 0x4eb1b800, _vs(0), _v4s(5)))
+    put(_spec('sminv', 0x4eb1a800, _vs(0), _v4s(5)))
+    put(_spec('smaxv', 0x4eb0a800, _vs(0), _v4s(5)))
+    put(_spec('uminv', 0x6eb1a800, _vs(0), _v4s(5)))
+    put(_spec('umaxv', 0x6eb0a800, _vs(0), _v4s(5)))
+    put(_spec('saddlv', 0x4eb03800, _vd(0), _v4s(5)))
+    put(_spec('uaddlv', 0x6eb03800, _vd(0), _v4s(5)))
+
+    # 4x32-bit floating-point arithmetic, conversions, & pairwise reductions
+    put(_spec('fadd', 0x4e20d400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('fsub', 0x4ea0d400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('fmul', 0x6e20dc00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('fdiv', 0x6e20fc00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('fneg', 0x6ea0f800, _v4s(0), _v4s(5)))
+    put(_spec('fabs', 0x4ea0f800, _v4s(0), _v4s(5)))
+    put(_spec('fsqrt', 0x6ea1f800, _v4s(0), _v4s(5)))
+    put(_spec('fmin', 0x4ea0f400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('fmax', 0x4e20f400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('fmla', 0x4e20cc00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('fmls', 0x4ea0cc00, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('faddp', 0x6e20d400, _v4s(0), _v4s(5), _v4s(16)))
+    put(_spec('faddp', 0x7e30d800, _vs(0), _v2s(5)))
+    put(_spec('scvtf', 0x4e21d800, _v4s(0), _v4s(5)))
+    put(_spec('ucvtf', 0x6e21d800, _v4s(0), _v4s(5)))
+    put(_spec('fcvtzs', 0x4ea1b800, _v4s(0), _v4s(5)))
+    put(_spec('fcvtzu', 0x6ea1b800, _v4s(0), _v4s(5)))
+
+    # 16x8-bit integer arithmetic, saturating ops, comparisons, popcount, & horizontal reductions
+    put(_spec('add', 0x4e208400, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('sub', 0x6e208400, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('sqadd', 0x4e200c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('uqadd', 0x6e200c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('sqsub', 0x4e202c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('uqsub', 0x6e202c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('urhadd', 0x6e201400, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('neg', 0x6e20b800, _v16b(0), _v16b(5)))
+    put(_spec('abs', 0x4e20b800, _v16b(0), _v16b(5)))
+    put(_spec('smin', 0x4e206c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('smax', 0x4e206400, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('umin', 0x6e206c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('umax', 0x6e206400, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('cmeq', 0x6e208c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('cmgt', 0x4e203400, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('cmge', 0x4e203c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('cmhi', 0x6e203400, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('cmhs', 0x6e203c00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('cnt', 0x4e205800, _v16b(0), _v16b(5)))
+    put(_spec('addp', 0x4e20bc00, _v16b(0), _v16b(5), _v16b(16)))
+    put(_spec('addv', 0x4e31b800, _vb(0), _v16b(5)))
+    put(_spec('sminv', 0x4e31a800, _vb(0), _v16b(5)))
+    put(_spec('smaxv', 0x4e30a800, _vb(0), _v16b(5)))
+    put(_spec('uminv', 0x6e31a800, _vb(0), _v16b(5)))
+    put(_spec('umaxv', 0x6e30a800, _vb(0), _v16b(5)))
+    put(_spec('saddlv', 0x4e303800, _vh(0), _v16b(5)))
+    put(_spec('uaddlv', 0x6e303800, _vh(0), _v16b(5)))
+
+    # vector shifts (immediate & per-lane register, 8/32/64-bit)
+    for vreg, w, immh, sz in (
+        (_v16b, 8, 0x00080000, 0x00000000),
+        (_v4s, 32, 0x00200000, 0x00800000),
+        (_v2d, 64, 0x00400000, 0x00c00000),
+    ):
+        put(_spec('shl', 0x4f005400 | immh, vreg(0), vreg(5), ImmField(16, w.bit_length() - 1)))
+        put(_spec('sshr', 0x4f000400 | immh, vreg(0), vreg(5), VecRShiftField(w)))
+        put(_spec('ushr', 0x6f000400 | immh, vreg(0), vreg(5), VecRShiftField(w)))
+        put(_spec('sshl', 0x4e204400 | sz, vreg(0), vreg(5), vreg(16)))
+        put(_spec('ushl', 0x6e204400 | sz, vreg(0), vreg(5), vreg(16)))
+
+    # lane interleaving & permutes (8/32/64-bit)
+    for vreg, sz in (
+        (_v16b, 0x00000000),
+        (_v4s, 0x00800000),
+        (_v2d, 0x00c00000),
+    ):
+        put(_spec('zip1', 0x4e003800 | sz, vreg(0), vreg(5), vreg(16)))
+        put(_spec('zip2', 0x4e007800 | sz, vreg(0), vreg(5), vreg(16)))
+        put(_spec('uzp1', 0x4e001800 | sz, vreg(0), vreg(5), vreg(16)))
+        put(_spec('uzp2', 0x4e005800 | sz, vreg(0), vreg(5), vreg(16)))
+        put(_spec('trn1', 0x4e002800 | sz, vreg(0), vreg(5), vreg(16)))
+        put(_spec('trn2', 0x4e006800 | sz, vreg(0), vreg(5), vreg(16)))
 
     # 64-bit broadcast & lane extract/insert (`mov` is the preferred alias of `umov`/`ins` for `.d[lane]`)
     put(_spec('dup', 0x4e080c00, _v2d(0), _x(5)))
@@ -686,6 +823,23 @@ def _add_neon(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
     put(_spec('mov', 0x4e083c00, _x(0), _ved(5), priority=10))
     put(_spec('ins', 0x4e081c00, _ved(0), _x(5)))
     put(_spec('mov', 0x4e081c00, _ved(0), _x(5), priority=10))
+
+    # 32-bit broadcast & lane extract/insert (`mov` is the preferred alias of `umov`/`ins` for `.s[lane]`)
+    put(_spec('dup', 0x4e040c00, _v4s(0), _w(5)))
+    put(_spec('dup', 0x4e040400, _v4s(0), _ves(5)))
+    put(_spec('umov', 0x0e043c00, _w(0), _ves(5)))
+    put(_spec('mov', 0x0e043c00, _w(0), _ves(5), priority=10))
+    put(_spec('ins', 0x4e041c00, _ves(0), _w(5)))
+    put(_spec('mov', 0x4e041c00, _ves(0), _w(5), priority=10))
+
+    # 8-bit broadcast & lane extract/insert (`mov` aliases `ins`, while `umov`/`smov` are canonical for `.b[lane]`)
+    put(_spec('dup', 0x4e010c00, _v16b(0), _w(5)))
+    put(_spec('dup', 0x4e010400, _v16b(0), _veb(5)))
+    put(_spec('umov', 0x0e013c00, _w(0), _veb(5)))
+    put(_spec('smov', 0x0e012c00, _w(0), _veb(5)))
+    put(_spec('smov', 0x4e012c00, _x(0), _veb(5)))
+    put(_spec('ins', 0x4e011c00, _veb(0), _w(5)))
+    put(_spec('mov', 0x4e011c00, _veb(0), _w(5), priority=10))
 
 
 def _build_specs() -> tuple[Arm64InstructionSpec, ...]:

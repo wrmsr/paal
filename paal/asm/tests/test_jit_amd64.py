@@ -164,3 +164,111 @@ def test_sse2_i64_xor_add_reduction():
         assert fn(va, vb, bias) == expected
     finally:
         exe.close()
+
+
+def _has_cpu_flags(*needed: str) -> bool:
+    try:
+        with open('/proc/cpuinfo', encoding='utf-8') as f:
+            for line in f:
+                if line.startswith('flags'):
+                    flags = set(line.split(':', 1)[1].split())
+                    return all(flag in flags for flag in needed)
+    except OSError:
+        return False
+    return False
+
+
+@pytest.mark.skipif(not _has_cpu_flags('avx2', 'fma'), reason='host CPU lacks AVX2/FMA')
+def test_avx2_f64_fma_and_horizontal_sum():
+    # double fma4(const double *a, const double *b, double *c, double k):
+    #   c[0..3] = a[0..3] * b[0..3] + k; return sum(c[0..3]);
+    from ..arch.amd64.operands import mem  # noqa: PLC0415
+
+    a = Amd64Assembler()
+    a.emit('vmovupd', mem(base=a.RDI), a.YMM1)
+    a.emit('vmovupd', mem(base=a.RSI), a.YMM2)
+    a.emit('vbroadcastsd', a.XMM0, a.YMM0)
+    a.emit('vfmadd213pd', a.YMM0, a.YMM2, a.YMM1)   # ymm1 = ymm1 * ymm2 + ymm0
+    a.emit('vmovupd', a.YMM1, mem(base=a.RDX))
+    a.emit('vextractf128', 1, a.YMM1, a.XMM3)
+    a.emit('vaddpd', a.XMM3, a.XMM1, a.XMM0)
+    a.emit('vunpckhpd', a.XMM0, a.XMM0, a.XMM3)
+    a.emit('vaddsd', a.XMM3, a.XMM0, a.XMM0)
+    a.emit('vzeroupper')
+    a.ret()
+
+    exe = map_executable(a.finish().data)
+    try:
+        dbl_p = ct.POINTER(ct.c_double)
+        fn = exe.cfunc(ct.c_double, dbl_p, dbl_p, dbl_p, ct.c_double)
+        va = (ct.c_double * 4)(1.5, -2.0, 3.25, 4.0)
+        vb = (ct.c_double * 4)(2.0, 5.0, -4.0, 0.5)
+        vc = (ct.c_double * 4)(0.0, 0.0, 0.0, 0.0)
+        k = 1.25
+        res = fn(va, vb, vc, k)
+        expected = [va[i] * vb[i] + k for i in range(4)]
+        assert list(vc) == expected
+        assert res == sum(expected)
+    finally:
+        exe.close()
+
+
+@pytest.mark.skipif(not _has_cpu_flags('avx2'), reason='host CPU lacks AVX2')
+def test_avx2_i32_mul_add_reduction():
+    # int32_t dot8_bias(const int32_t *a, const int32_t *b, int32_t bias):
+    #   return sum_i(a[i] * b[i] + bias) for i in 0..7
+    from ..arch.amd64.operands import mem  # noqa: PLC0415
+
+    a = Amd64Assembler()
+    a.emit('vmovdqu', mem(base=a.RDI), a.YMM0)
+    a.emit('vmovdqu', mem(base=a.RSI), a.YMM1)
+    a.emit('vpmulld', a.YMM1, a.YMM0, a.YMM0)
+    a.emit('vmovd', a.EDX, a.XMM2)
+    a.emit('vpbroadcastd', a.XMM2, a.YMM2)
+    a.emit('vpaddd', a.YMM2, a.YMM0, a.YMM0)
+    a.emit('vextracti128', 1, a.YMM0, a.XMM1)
+    a.emit('vpaddd', a.XMM1, a.XMM0, a.XMM0)
+    a.emit('vpshufd', 0x4e, a.XMM0, a.XMM1)
+    a.emit('vpaddd', a.XMM1, a.XMM0, a.XMM0)
+    a.emit('vpshufd', 0xb1, a.XMM0, a.XMM1)
+    a.emit('vpaddd', a.XMM1, a.XMM0, a.XMM0)
+    a.emit('vmovd', a.XMM0, a.EAX)
+    a.emit('vzeroupper')
+    a.ret()
+
+    exe = map_executable(a.finish().data)
+    try:
+        i32_p = ct.POINTER(ct.c_int32)
+        fn = exe.cfunc(ct.c_int32, i32_p, i32_p, ct.c_int32)
+        va = (ct.c_int32 * 8)(1, -2, 3, -4, 5, 6, -7, 8)
+        vb = (ct.c_int32 * 8)(10, 20, -30, 40, 50, -60, 70, 80)
+        bias = 7
+        expected = sum(va[i] * vb[i] + bias for i in range(8))
+        assert fn(va, vb, bias) == expected
+    finally:
+        exe.close()
+
+
+@pytest.mark.skipif(not _has_cpu_flags('avx2'), reason='host CPU lacks AVX2')
+def test_avx2_u8_search_movemask():
+    # uint32_t find_byte32(const uint8_t *buf, uint32_t needle):
+    #   returns 32-bit bitmask where bit i is 1 iff buf[i] == (needle & 0xff)
+    from ..arch.amd64.operands import mem  # noqa: PLC0415
+
+    a = Amd64Assembler()
+    a.emit('vmovdqu', mem(base=a.RDI), a.YMM0)
+    a.emit('vmovd', a.ESI, a.XMM1)
+    a.emit('vpbroadcastb', a.XMM1, a.YMM1)
+    a.emit('vpcmpeqb', a.YMM1, a.YMM0, a.YMM0)
+    a.emit('vpmovmskb', a.YMM0, a.EAX)
+    a.emit('vzeroupper')
+    a.ret()
+
+    exe = map_executable(a.finish().data)
+    try:
+        fn = exe.cfunc(ct.c_uint32, ct.c_char_p, ct.c_uint32)
+        buf = bytes([ord('a') if i in (0, 5, 17, 31) else ord('x') for i in range(32)])
+        assert fn(buf, ord('a')) == ((1 << 0) | (1 << 5) | (1 << 17) | (1 << 31))
+        assert fn(buf, ord('z')) == 0
+    finally:
+        exe.close()

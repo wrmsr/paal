@@ -404,6 +404,7 @@ def _process_dataclass__7ed26e720bfb781505245d390b3dfe9b683b56ea():
         ('paal.asm.arch.arm64.fields.imms', 'LogicalImmField'),
         ('paal.asm.arch.arm64.fields.imms', 'MovImmField'),
         ('paal.asm.arch.arm64.fields.imms', 'ShiftAmountField'),
+        ('paal.asm.arch.arm64.fields.imms', 'VecRShiftField'),
         ('paal.asm.arch.arm64.fields.regs', 'RegShiftField'),
     ),
 )

@@ -18,6 +18,8 @@ from .formcomp import BYTES
 from .formcomp import GPR
 from .formcomp import XMM
 from .formcomp import XMM_KIND
+from .formcomp import YMM
+from .formcomp import YMM_KIND
 from .formcomp import Amd64Form
 from .formcomp import Amd64MnemEntry
 from .formcomp import Enc1
@@ -44,6 +46,8 @@ class EncodedAmd64Instruction(ta.NamedTuple):
 
 
 def _apply_prefix(res: Encoded, seg: Amd64Segment | None, lock: bool) -> Encoded:
+    if lock and res[0] and res[0][0] in (0xc4, 0xc5):
+        raise EncodingError('lock prefix invalid on VEX instruction')
     pfx = (b'\xf0' if lock else b'') + (BYTES[seg.value] if seg is not None else b'')
     if not pfx:
         return res
@@ -52,6 +56,19 @@ def _apply_prefix(res: Encoded, seg: Amd64Segment | None, lock: bool) -> Encoded
         n = len(pfx)
         return pfx + data, tuple(r.shifted(n) for r in relocs)
     return pfx + data, ()
+
+
+def _op_kind(o: ta.Any) -> ta.Any:
+    if type(o) is Amd64Register:
+        cls = o.cls
+        if cls is GPR:
+            return o.width
+        if cls is XMM and o.width == 128:
+            return XMM_KIND
+        if cls is YMM and o.width == 256:
+            return YMM_KIND
+        return None
+    return type(o)
 
 
 class Amd64EncodingTable:
@@ -132,15 +149,9 @@ class Amd64EncodingTable:
 
         if n == 2:
             o0 = operands[0]
-            k0: ta.Any = (
-                (o0.width if o0.cls is GPR else (XMM_KIND if o0.cls is XMM and o0.width == 128 else None))
-                if type(o0) is Amd64Register else type(o0)
-            )
+            k0 = _op_kind(o0)
             o1 = operands[1]
-            k1: ta.Any = (
-                (o1.width if o1.cls is GPR else (XMM_KIND if o1.cls is XMM and o1.width == 128 else None))
-                if type(o1) is Amd64Register else type(o1)
-            )
+            k1 = _op_kind(o1)
             key2 = (mnemonic, k0, k1)
             fn2 = self._idx2.get(key2)
             if fn2 is None and mnemonic not in indexed:
@@ -166,10 +177,7 @@ class Amd64EncodingTable:
 
         elif n == 1:
             o0 = operands[0]
-            k0 = (
-                (o0.width if o0.cls is GPR else (XMM_KIND if o0.cls is XMM and o0.width == 128 else None))
-                if type(o0) is Amd64Register else type(o0)
-            )
+            k0 = _op_kind(o0)
             key1 = (mnemonic, k0)
             fn1 = self._idx1.get(key1)
             if fn1 is None and mnemonic not in indexed:
@@ -204,20 +212,11 @@ class Amd64EncodingTable:
 
         elif n == 3:
             o0 = operands[0]
-            k0 = (
-                (o0.width if o0.cls is GPR else (XMM_KIND if o0.cls is XMM and o0.width == 128 else None))
-                if type(o0) is Amd64Register else type(o0)
-            )
+            k0 = _op_kind(o0)
             o1 = operands[1]
-            k1 = (
-                (o1.width if o1.cls is GPR else (XMM_KIND if o1.cls is XMM and o1.width == 128 else None))
-                if type(o1) is Amd64Register else type(o1)
-            )
+            k1 = _op_kind(o1)
             o2 = operands[2]
-            k2: ta.Any = (
-                (o2.width if o2.cls is GPR else (XMM_KIND if o2.cls is XMM and o2.width == 128 else None))
-                if type(o2) is Amd64Register else type(o2)
-            )
+            k2 = _op_kind(o2)
             key3 = (mnemonic, k0, k1, k2)
             fn3 = self._idx3.get(key3)
             if fn3 is None and mnemonic not in indexed:
@@ -230,7 +229,13 @@ class Amd64EncodingTable:
                     fn3 = self._idx3.get(key3)
             if fn3 is not None:
                 if (res := fn3(o0, o1, o2)) is not None:
-                    return _apply_prefix(res, None, lock) if lock else res
+                    seg = (
+                        ta.cast(Amd64Memory, o0).segment if k0 is Amd64Memory else
+                        ta.cast(Amd64Memory, o1).segment if k1 is Amd64Memory else
+                        ta.cast(Amd64Memory, o2).segment if k2 is Amd64Memory else
+                        None
+                    )
+                    return _apply_prefix(res, seg, lock) if (lock or seg is not None) else res
                 raise EncodingError(
                     f'no encodable form of {mnemonic!r} for operands {operands!r} '
                     f'({len(AMD64_SPECS_BY_MNEMONIC[mnemonic])} forms considered)',

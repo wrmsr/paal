@@ -17,6 +17,7 @@ from ....utils.enum import Enum
 class Amd64RegisterClass(Enum):
     GPR = enum.auto()
     XMM = enum.auto()
+    YMM = enum.auto()
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -123,6 +124,23 @@ class Amd64Registers:
     XMM14: ta.Final = Amd64Register('xmm14', Amd64RegisterClass.XMM, 128, 14)
     XMM15: ta.Final = Amd64Register('xmm15', Amd64RegisterClass.XMM, 128, 15)
 
+    YMM0: ta.Final = Amd64Register('ymm0', Amd64RegisterClass.YMM, 256, 0)
+    YMM1: ta.Final = Amd64Register('ymm1', Amd64RegisterClass.YMM, 256, 1)
+    YMM2: ta.Final = Amd64Register('ymm2', Amd64RegisterClass.YMM, 256, 2)
+    YMM3: ta.Final = Amd64Register('ymm3', Amd64RegisterClass.YMM, 256, 3)
+    YMM4: ta.Final = Amd64Register('ymm4', Amd64RegisterClass.YMM, 256, 4)
+    YMM5: ta.Final = Amd64Register('ymm5', Amd64RegisterClass.YMM, 256, 5)
+    YMM6: ta.Final = Amd64Register('ymm6', Amd64RegisterClass.YMM, 256, 6)
+    YMM7: ta.Final = Amd64Register('ymm7', Amd64RegisterClass.YMM, 256, 7)
+    YMM8: ta.Final = Amd64Register('ymm8', Amd64RegisterClass.YMM, 256, 8)
+    YMM9: ta.Final = Amd64Register('ymm9', Amd64RegisterClass.YMM, 256, 9)
+    YMM10: ta.Final = Amd64Register('ymm10', Amd64RegisterClass.YMM, 256, 10)
+    YMM11: ta.Final = Amd64Register('ymm11', Amd64RegisterClass.YMM, 256, 11)
+    YMM12: ta.Final = Amd64Register('ymm12', Amd64RegisterClass.YMM, 256, 12)
+    YMM13: ta.Final = Amd64Register('ymm13', Amd64RegisterClass.YMM, 256, 13)
+    YMM14: ta.Final = Amd64Register('ymm14', Amd64RegisterClass.YMM, 256, 14)
+    YMM15: ta.Final = Amd64Register('ymm15', Amd64RegisterClass.YMM, 256, 15)
+
 
 ##
 
@@ -146,6 +164,7 @@ _REGISTERS_BY_CLASS_WIDTH: ta.Mapping[tuple[Amd64RegisterClass, int], tuple[Amd6
         (Amd64RegisterClass.GPR, 32),
         (Amd64RegisterClass.GPR, 64),
         (Amd64RegisterClass.XMM, 128),
+        (Amd64RegisterClass.YMM, 256),
     )
 })
 

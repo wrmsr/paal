@@ -94,10 +94,14 @@ class Arm64ShiftKind(Enum):
 class Arm64VecElemKind(Enum):
     """Element width for indexed NEON vector lane operands (`vN.<elem>[lane]`)."""
 
+    B = enum.auto()  # 8-bit lane (.b[0..15])
+    S = enum.auto()  # 32-bit lane (.s[0..3])
     D = enum.auto()  # 64-bit lane (.d[0..1])
 
 
 _VEC_ELEM_LANES: ta.Mapping[Arm64VecElemKind, int] = frozendict({
+    Arm64VecElemKind.B: 16,
+    Arm64VecElemKind.S: 4,
     Arm64VecElemKind.D: 2,
 })
 

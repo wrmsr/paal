@@ -18,6 +18,7 @@ from .imms import (
     MovImmField,
     MovWideAliasField,
     ShiftAmountField,
+    VecRShiftField,
 )
 
 from .memory import (

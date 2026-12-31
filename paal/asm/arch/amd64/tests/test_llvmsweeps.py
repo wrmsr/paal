@@ -14,10 +14,12 @@ from ..forms import OpRegRole
 from ..forms import RegRole
 from ..forms import RelRole
 from ..forms import RmRole
+from ..forms import VexRole
 from ..instructions import Amd64Instruction
 from ..operands import mem
 from ..operands import rip
 from ..printing import format_amd64_instruction
+from ..registers import Amd64Register
 from ..registers import Amd64RegisterClass as C  # noqa: N817
 from ..registers import find_register
 from ..specs import AMD64_INSTRUCTION_SPECS
@@ -28,10 +30,19 @@ TRIPLE = 'x86_64-linux-gnu'
 # representative register numbers exercising rex.r/rex.b, rsp/rbp/r12/r13 quirks
 _GPR_NUMS = (0, 1, 3, 4, 5, 7, 8, 12, 13)
 _XMM_NUMS = (0, 1, 7, 8, 15)
+_YMM_NUMS = (0, 1, 7, 8, 15)
 
 
 def _regs(cls, width, nums):
     return [find_register(cls, width, n) for n in nums]
+
+
+def _nums_for(cls):
+    if cls is C.XMM:
+        return _XMM_NUMS
+    if cls is C.YMM:
+        return _YMM_NUMS
+    return _GPR_NUMS
 
 
 def _mem_samples(width):
@@ -52,12 +63,12 @@ def _role_samples(role):  # noqa: PLR0911
     if isinstance(role, RmRole):
         out = []
         if role.reg_ok:
-            out += _regs(role.cls, role.width, _XMM_NUMS if role.cls is C.XMM else _GPR_NUMS)
+            out += _regs(role.cls, role.width, _nums_for(role.cls))
         if role.mem_ok:
             out += _mem_samples(role.width)
         return out
-    if isinstance(role, RegRole):
-        return _regs(role.cls, role.width, _XMM_NUMS if role.cls is C.XMM else _GPR_NUMS)
+    if isinstance(role, (RegRole, VexRole)):
+        return _regs(role.cls, role.width, _nums_for(role.cls))
     if isinstance(role, OpRegRole):
         return _regs(role.cls, role.width, _GPR_NUMS)
     if isinstance(role, AccRole):
@@ -130,13 +141,30 @@ def test_corpus_size():
 
 
 def test_encodings_match_gnu_as():
-    # cross-check oracle (native binutils). gas and our llvm-matched output agree across the sweep, with one
-    # documented exception: gas places a reg-reg xchg's first operand in ModRM.reg while llvm (which we match, and
-    # which the qbe corpus confirms) places it in ModRM.rm. xchg is excluded here and covered by the llvm sweep.
+    # cross-check oracle (native binutils). gas and our llvm-matched output agree across the sweep, with two
+    # documented llvm-vs-gas divergences:
+    #  1) gas places a reg-reg xchg's first operand in ModRM.reg while llvm (which we match) places it in ModRM.rm.
+    #  2) llvm commutes reg-reg sources on commutative map=1 VEX instructions when src2>=8 and src1<8 to emit a
+    #     4-byte C5 VEX prefix, whereas gas preserves source order and emits a 5-byte C4 VEX prefix.
+    # Both cases are excluded here and covered by test_encodings_match_llvm.
     from ....tests.tools.gnuas import assemble_object  # noqa: PLC0415
     from ....tests.tools.llvmmc import object_section_bytes  # noqa: PLC0415
 
-    corpus = [(i, t, d) for i, t, d in _sweep_corpus() if not i.mnemonic.startswith('xchg')]
+    vex_commute = frozenset(e.mnemonic for e in AMD64_INSTRUCTION_SPECS if e.vex_commute)
+
+    def _skip_gas(inst):
+        if inst.mnemonic.startswith('xchg'):
+            return True
+        return (
+            inst.mnemonic in vex_commute and
+            len(inst.operands) == 3 and
+            isinstance(inst.operands[0], Amd64Register) and
+            isinstance(inst.operands[1], Amd64Register) and
+            inst.operands[0].number >= 8 and
+            inst.operands[1].number < 8
+        )
+
+    corpus = [(i, t, d) for i, t, d in _sweep_corpus() if not _skip_gas(i)]
     text = '.text\n' + '\n'.join(t for _, t, _ in corpus) + '\n'
     obj = assemble_object('x86_64-linux-gnu-as', text)
     ref = object_section_bytes(obj, '.text')

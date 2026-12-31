@@ -15,14 +15,18 @@ We are bringing this up incrementally, validating each layer end-to-end before m
    (`arm64`) vector instructions, operands, encoding, decoding/disassembly, canonical printing, and text parsing to
    `paal/asm`, validated against `llvm-mc`, GNU `as`, disassembly round-trips, native `amd64` JIT execution, and
    `qemu-aarch64` execution.
-2. **Phase 1.2 (`paal/qbe` vector class & codegen):** Add internal `KV` vector class (`vbytes = 16`, `CPU_CAP_BASELINE
+2. **Phase 1.2 (`paal/asm`, AVX2/FMA3 & 32/8-bit widths):** Extend `paal/asm` with VEX (`C4`/`C5`, `ymm0..ymm15` +
+   128-bit VEX) AVX/AVX2/FMA3 and 32/8-bit SSE/SSE4.1 on `amd64`, plus 32-bit (`v.4s`/`v.2s`/`.s[0..3]`) and 8-bit
+   (`v.16b`/`.b[0..15]`/`b`/`h`) NEON on `arm64`, keeping the entire `paal/asm` toolbox verified while the rest of the
+   stack stays frozen for release.
+3. **Phase 2.1 (`paal/qbe` vector class & codegen):** Add internal `KV` vector class (`vbytes = 16`, `CPU_CAP_BASELINE
    = 0`), `O.v*` vector ops, `spiller` / `stack/reuse_slots` 16-byte slot support, `coldsink` / `remat` / `arm64/pair`
    handling, and dual-path `emit.py` + `asmemit.py` (`via_text=True` byte-identical).
-3. **Phase 1.3 (`paal/qbe/opt/vect.py` + `paal/tools/c` wiring):** Port `x/vect/vect.c` into `paal/qbe/opt/vect.py`
+4. **Phase 2.2 (`paal/qbe/opt/vect.py` + `paal/tools/c` wiring):** Port `x/vect/vect.c` into `paal/qbe/opt/vect.py`
    behind `CompileOptions.vectorize` (default `False` to preserve upstream QBE goldens), wire into `paal/tools/c`, and
    port `t2.ssa` / `bench.ssa` differential & execution tests.
-4. **Later phases (TBD):** Narrower element widths (`w`/`s`/`b`/`h`), `paal/hir` loop strip-mining + bounds-check
-   hoisting, and optional wider ISAs (AVX2 via `cpu_caps`).
+5. **Later phases (TBD):** Narrower element widths (`w`/`s`/`b`/`h`) and AVX2 (`cpu_caps`) in QBE, plus `paal/hir` loop
+   strip-mining and bounds-check hoisting.
 
 ---
 
@@ -95,4 +99,101 @@ canonical text printing, text parsing, fluent assemblers, ELF/Mach-O emission, a
   - `paal/asm/disasm/tests/test_disasm.py`: full QBE corpus decode round-trips passed on both `amd64` and `arm64`.
 - `./python -m pytest paal/qbe/tests/test_asmemit.py paal/qbe/tests/test_jitcases.py -q -n 16`: **505 passed**, 2
   skipped, 0 failed (100% golden SHA-256 parity across `amd64` and `arm64`).
+
+---
+
+## 2. Phase 1.2 - `paal/asm` AVX2/FMA3 & 32/8-Bit Widths
+
+Scoped strictly to `paal/asm/` (leaving `paal/qbe`, `paal/hir`, `paal/mir`, and `paal/tools/c` untouched during release
+feature freeze).
+
+### 2.1 `amd64` 32/8-Bit SSE/SSE4.1 & 128/256-Bit AVX/AVX2/FMA3 (`paal/asm/arch/amd64/`)
+- **`registers.py`:** Added `Amd64RegisterClass.YMM`, `YMM0..YMM15` (256-bit) on `Amd64Registers` (automatically wired
+  into `Amd64Assembler` and `paal/asm/text/amd64ops.py`'s `%ymm0..%ymm15` lookup).
+- **`forms.py`, `formcomp.py`, & `encoding.py`:**
+  - Added `VexRole(cls, width)`, `vex_num` on `EncodeFields`/`DecodeFields`, and VEX metadata fields on
+    `Amd64Encoding` (`require_mod_mem`, `vex_map`, `vex_pp`, `vex_l`, `vex_w`, `vex_wig`, `vex_alt_op`, `vex_alt_pp`,
+    `vex_commute`).
+  - Added `YMM_KIND = 257` dispatch kind in `formcomp.py`/`encoding.py` and full 2-byte `C5` + 3-byte `C4` VEX prefix
+    assembly in `assemble_general`.
+  - Implemented `llvm-mc` 2-byte `C5` VEX canonicalizations:
+    1. VEX reg-reg moves (`vmovups`, `vmovupd`, `vmovaps`, `vmovapd`, `vmovdqa`, `vmovdqu`, `vmovq`, 3-op `vmovss`/
+       `vmovsd`) switch to the store opcode (`0x11`/`0x29`/`0x7f`/`0xd6`) when `src >= 8` and `dst < 8` (matching both
+       `llvm-mc` and GNU `as`), saving 1 byte and decoding losslessly back to the original instruction.
+    2. Commutative `map=1` 3-op VEX reg-reg ops (`vadd*`, `vmul*`, `vand*`, `vor*`, `vxor*`, `vpadd*`, `vpmuludq`,
+       `vpcmpeq*`, `vpminub`, `vpmaxub`, `vpavgb`, `vpand`, `vpor`, `vpxor`) swap `rm >= 8` and `vvvv < 8` to emit
+       4-byte `C5` matching `llvm-mc`.
+  - Unified `%fs:`/`%gs:` segment prefix emission across arities 1/2/3 in `encoding.py` (`emit_seg=False` in
+    `_compile_entry3`) and enforced fail-closed `lock=True` rejection on all VEX forms (0..4 operands, with or without
+    segment overrides).
+- **`decoding.py`:**
+  - Added 3-byte legacy escape tables `_DECODE_0F38` and `_DECODE_0F3A` (for SSE4.1 `pmulld`, `pmin*`/`pmax*`, `pabs*`,
+    `pshufb`, `pmovzx*`/`pmovsx*`, `pextr*`/`pinsr*`).
+  - Added VEX decode tables `_DECODE_VEX[1..3]` and `_decode_vex`, strictly rejecting legacy `66`/`F2`/`F3`/`LOCK` or
+    `REX` prefixes before `C4`/`C5`, non-zero unused `vvvv`, unsupported VEX maps, and `mod==3`/`mod!=3` mismatches
+    while preserving `%fs:`/`%gs:` segment re-attachment.
+- **`specs.py`:**
+  - **32/8-bit SSE/SSE4.1 (`_add_sse`):** `addps`/`subps`/`mulps`/`divps`/`sqrtps`/`minps`/`maxps`, `andps`/`andnps`/
+    `orps`, `unpcklps`/`unpckhps`, `shufps`, `cvtps2pd`/`cvtpd2ps`/`cvtdq2ps`/`cvttps2dq`, `paddd`/`psubd`/`pmulld`/
+    `pmuludq`/`pminsd`/`pmaxsd`/`pminud`/`pmaxud`/`pabsd`/`pcmpeqd`/`pcmpgtd`/`pcmpeqq`/`pcmpgtq`/`pslld`/`psrld`/
+    `psrad`, `paddb`/`psubb`/`paddsb`/`psubsb`/`paddusb`/`psubusb`/`pminsb`/`pmaxsb`/`pminub`/`pmaxub`/`pavgb`/`pabsb`/
+    `pcmpeqb`/`pcmpgtb`/`pshufb`/`punpcklbw`/`punpckhbw`/`punpckldq`/`punpckhdq`, `pmovzx*`/`pmovsx*`, `pmovmskb`, and
+    `pextrb`/`pextrd`/`pextrq`/`pinsrb`/`pinsrd`/`pinsrq`.
+  - **128/256-bit AVX/AVX2/FMA3 (`_add_avx2`):** `vzeroupper`/`vzeroall`, `vmov*` (`ups`/`upd`/`aps`/`apd`/`dqa`/
+    `dqu`/`ss`/`sd`/`d`/`q`), `vadd*`/`vsub*`/`vmul*`/`vdiv*`/`vsqrt*`/`vmin*`/`vmax*`/`vand*`/`vor*`/`vxor*`/
+    `vunpck*`/`vshuf*`/`vmovhlps`/`vmovlhps`, `vpadd*`/`vpsub*`/`vpmulld`/`vpmuludq`/`vpmin*`/`vpmax*`/`vpabs*`/
+    `vpavgb`/`vpcmpeq*`/`vpcmpgt*`/`vpshufb`/`vpshufd`/`vpand*`/`vpor`/`vpxor`/`vpunpck*`, immediate & variable
+    per-lane shifts (`vpsll*`/`vpsrl*`/`vpsra*`, `vpsllv*`/`vpsrlv*`/`vpsravd`), `vpmovmskb`, broadcasts
+    (`vbroadcastss`/`sd`, `vpbroadcastb`/`d`/`q`), widening `vpmovzx*`/`vpmovsx*`, cross-lane `vextract*128`/
+    `vinsert*128`/`vperm2*128`/`vpermq`/`vpermpd`/`vpermd`/`vpermps`, lane `vpextr*`/`vpinsr*`, FMA3
+    (`vfmadd213*`/`vfmadd231*`/`vfmsub213*`/`vfmsub231*`), and packed `vcvt*` (`vcvtdq2ps`/`vcvttps2dq`/`vcvtps2pd`/
+    `vcvtpd2ps`/`vcvtpd2psx`/`vcvtpd2psy`).
+
+### 2.2 `arm64` 32/8-Bit NEON (`paal/asm/arch/arm64/` & `paal/asm/text/arm64ops.py`)
+- **`registers.py` & `operands.py`:** Added `Arm64RegisterKind.B` (`b0..b31`), `H` (`h0..h31`), `V2S`
+  (`v0.2s..v31.2s`), and `V4S` (`v0.4s..v31.4s`) on `Arm64Registers`, plus `Arm64VecElemKind.B` (16 lanes, `.b[0..15]`)
+  and `Arm64VecElemKind.S` (4 lanes, `.s[0..3]`).
+- **`fields/imms.py`, `fields/regs.py`, `encoding.py`, & `decoding.py`:**
+  - Added `B`/`H`/`V2S`/`V4S` to `_FP_KINDS` and added `VecRShiftField(width)` for NEON right-shift immediates
+    `1..width` (encoded as `(width - shift) & (width - 1)` at bit 16), wired into both `Arm64EncodingTable._field_kinds`
+    and `_compile_field_decoder`.
+- **`specs.py` (`_add_neon`):**
+  - **4x32-bit (`v.4s`, `v.2s`, `.s[0..3]`):** integer `add`/`sub`/`mul`/`mla`/`mls`/`neg`/`abs`/`smin`/`smax`/`umin`/
+    `umax`/`cmeq`/`cmgt`/`cmge`/`cmhi`/`cmhs`/`addp`/`addv s`/`sminv`/`smaxv`/`uminv`/`umaxv s`/`saddlv`/`uaddlv d`;
+    FP `fadd`/`fsub`/`fmul`/`fdiv`/`fneg`/`fabs`/`fsqrt`/`fmin`/`fmax`/`fmla`/`fmls`/`faddp v.4s`/`faddp s, v.2s`/
+    `scvtf`/`ucvtf`/`fcvtzs`/`fcvtzu`; `dup`/`umov`/`mov`/`ins` (with `mov` preferred for `.s[lane]`).
+  - **16x8-bit (`v.16b`, `.b[0..15]`, `b`/`h`):** `add`/`sub`/`sqadd`/`uqadd`/`sqsub`/`uqsub`/`urhadd`/`neg`/`abs`/
+    `smin`/`smax`/`umin`/`umax`/`cmeq`/`cmgt`/`cmge`/`cmhi`/`cmhs`/`cnt`/`addp`/`addv b`/`sminv`/`smaxv`/`uminv`/
+    `umaxv b`/`saddlv`/`uaddlv h`; `dup`/`umov`/`smov` (`w` and `x`)/`ins`/`mov` (with `mov` preferred for `ins`, and
+    `umov` canonical for byte extract).
+  - **Cross-width symmetry (`8`/`32`/`64`-bit):** `v.2d` `abs`/`fabs`/`cmeq`/`cmgt`/`cmge`/`cmhi`/`cmhs`/`scvtf`/
+    `ucvtf`/`fcvtzs`/`fcvtzu`; immediate & per-lane shifts (`shl`, `sshr`, `ushr`, `sshl`, `ushl`); shuffles & selects
+    (`bsl`, `ext`, `zip1`, `zip2`, `uzp1`, `uzp2`, `trn1`, `trn2`).
+- **`text/arm64ops.py`:** Extended `_VEC_ELEMS` to include all `v{0..31}.s[0..3]` and `v{0..31}.b[0..15]` entries while
+  failing closed on out-of-range lanes like `v0.s[4]` or `v0.b[16]`.
+- Regenerated AOT `_dataclasses.py` in `paal/asm/arch/{amd64,arm64}/`.
+
+### 2.3 Verification (Phase 1.2)
+- `make fgc`: exit 0 (`fixdocstrings`, `ruff`, 100% `[unchanged]` `gen`, `flake8`, `mypy` across 1,541 files, all 7
+  `precheck`s).
+- `./python -m pytest paal/asm -q -n 16`: **568 passed**, 6 skipped, 7 xfailed, 0 failed.
+  - `paal/asm/arch/amd64/tests/test_llvmsweeps.py`: **11,823** unique instructions matched byte-for-byte against
+    `llvm-mc` (zero exclusions) and cross-checked against GNU `x86_64-linux-gnu-as` (filtering only the two documented
+    `llvm`-vs-`gas` canonicalizations: `xchg` operand order and `map=1` commutative VEX `src2>=8, src1<8` 2-byte `C5`
+    swaps), plus 100% decode round-trips.
+  - `paal/asm/arch/arm64/tests/test_llvmsweeps.py`: **2,541** unique instructions matched byte-for-byte against both
+    `llvm-mc` and GNU `aarch64-linux-gnu-as`, plus 100% decode round-trips and decoded-text reassembly through
+    `llvm-mc`.
+  - `paal/asm/tests/test_simd.py`: ELF/Mach-O object parity vs `llvm-mc`, disassemble -> re-parse byte-identity, and
+    canonical alias checks for SSE2/SSE4.1/AVX/AVX2/FMA3 and 64/32/8-bit NEON.
+  - `paal/asm/tests/test_jit_amd64.py`: live native `amd64` AVX2/FMA3 JIT execution (4x`f64` `vfmadd213pd` +
+    `vextractf128` reduction, 8x`i32` `vpmulld`+`vpaddd` reduction, and 32x`u8` `vpcmpeqb`+`vpmovmskb` search with
+    `vzeroupper`).
+  - `paal/asm/tests/test_jit_arm64.py`: live `qemu-aarch64` execution of 32-bit NEON (`v.4s` `mul`+`shl`+`addv` +
+    `scvtf`+`faddp v.4s`+`faddp s, v.2s`) and 8-bit NEON (`v.16b` `dup`+`cnt`+`cmeq`+`ushr`+`addv b`+`umov`+`uaddlv h`).
+  - `paal/asm/tests/test_failclosed.py`: fail-closed checks for `lock` on VEX (all arities including `%fs:`), legacy/REX
+    before VEX, non-zero unused `vvvv`, width/memory restrictions, NEON `.s[4]`/`.b[16]`/`mov w, v.b[0]`, and shift
+    bounds (`shl #width`, `sshr/ushr #0` and `#width+1`).
+- `./python -m pytest paal/qbe/tests/test_asmemit.py paal/qbe/tests/test_jitcases.py -q -n 16`: **505 passed**, 2
+  skipped, 0 failed (100% golden SHA-256 parity across `amd64` and `arm64`, zero QBE changes).
 

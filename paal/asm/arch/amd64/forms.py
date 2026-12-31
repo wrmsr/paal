@@ -36,6 +36,7 @@ class EncodeFields:
         'reg_num',
         'rel',
         'rm',
+        'vex_num',
     )
 
     def __init__(self) -> None:
@@ -44,6 +45,7 @@ class EncodeFields:
         self.reg_num: int | None = None
         self.rm: Amd64Register | Amd64Memory | None = None
         self.opcode_reg: int | None = None
+        self.vex_num: int | None = None
         self.imm: int | None = None
         self.imm_symbol: SymbolRef | None = None
         self.rel: int | Label | SymbolRef | None = None
@@ -55,6 +57,7 @@ class DecodeFields:
     reg_num: int | None = None
     rm: ta.Any = None
     opcode_reg: int | None = None
+    vex_num: int | None = None
     imm: int | None = None
     rel: int | None = None
 
@@ -141,6 +144,24 @@ class OpRegRole(OperandRole):
 
     def decode(self, fields: DecodeFields) -> ta.Any:
         return find_register(self.cls, self.width, check.not_none(fields.opcode_reg))
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class VexRole(OperandRole):
+    """A register encoded in the inverted 4-bit VEX.vvvv field (non-destructive source or shift destination)."""
+
+    cls: Amd64RegisterClass
+    width: int
+
+    def matches(self, v: ta.Any) -> bool:
+        return isinstance(v, Amd64Register) and v.cls is self.cls and v.width == self.width
+
+    def encode(self, v: ta.Any, fields: EncodeFields) -> None:
+        fields.vex_num = check.isinstance(v, Amd64Register).number
+
+    def decode(self, fields: DecodeFields) -> ta.Any:
+        return find_register(self.cls, self.width, check.not_none(fields.vex_num))
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -280,6 +301,15 @@ class Amd64Encoding:
     suffix: tuple[int, ...] = ()   # fixed trailing bytes (endbr64's 0xfa, mfence's 0xf0, ...)
     forbid_rex_b: bool = False     # decode guard: nop (0x90) only matches without rex.b (else it is xchg rAX, r8+)
     require_mod_reg: bool = False  # decode guard: ModRM mod==3 only (e.g. movhlps/movlhps vs movlps/movhps)
+    require_mod_mem: bool = False  # decode guard: ModRM mod!=3 only (e.g. vmovsd/vmovss 2-op mem load vs 3-op reg)
+    vex_map: int = 0               # 0=legacy, 1=VEX 0F, 2=VEX 0F38, 3=VEX 0F3A
+    vex_pp: int = 0                # VEX implied prefix: 0=none, 1=0x66, 2=0xF3, 3=0xF2
+    vex_l: int = 0                 # VEX.L: 0=128-bit, 1=256-bit
+    vex_w: int = 0                 # VEX.W: 0 or 1
+    vex_wig: bool = False          # VEX.W ignored on decode (encoded as 0)
+    vex_alt_op: int = -1           # alternate store opcode for reg-reg src>=8, dst<8 (enables 2-byte C5 VEX)
+    vex_alt_pp: int = -1           # alternate vex_pp when switching to vex_alt_op (-1 keeps vex_pp)
+    vex_commute: bool = False      # commutative map=1 reg-reg: swap rm>=8 and vvvv<8 for 2-byte C5 VEX (llvm-mc)
 
     @property
     def has_modrm(self) -> bool:

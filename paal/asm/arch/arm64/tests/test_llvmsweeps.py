@@ -33,6 +33,7 @@ from ..fields import RegShiftField
 from ..fields import ShiftAmountField
 from ..fields import SysRegField
 from ..fields import VecElemField
+from ..fields import VecRShiftField
 from ..instructions import Arm64Instruction
 from ..operands import Arm64Barrier
 from ..operands import Arm64BtiKind
@@ -54,7 +55,7 @@ TRIPLE = 'aarch64-linux-gnu'
 
 
 def _reg_samples(f: RegField | DupRegField):
-    if f.base in (K.S, K.D, K.Q, K.V16B, K.V2D):
+    if f.base in (K.B, K.H, K.S, K.D, K.Q, K.V16B, K.V2S, K.V4S, K.V2D):
         return [find_register(f.base, i) for i in (0, 7, 31)]
     out = [find_register(f.base, i) for i in (0, 3, 15, 30)]
     if f.alt31 is not None:
@@ -89,6 +90,8 @@ def _field_samples(f):  # noqa: PLR0911
         return [0, 1, 4095, 4096, 0xfff000, Arm64ShiftedImmediate(5, 12)]
     if isinstance(f, ShiftAmountField):
         return [1, f.width // 2, f.width - 1]
+    if isinstance(f, VecRShiftField):
+        return [1, f.width // 2, f.width]
     if isinstance(f, ImmField):
         hi = (f.limit if f.limit is not None else (1 << f.bits)) - 1
         return [0, 1, hi]
