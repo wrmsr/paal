@@ -8,7 +8,7 @@ _shr:
 	lsr	w0, w3, w4
 	cbnz	w0, L2
 	mov	w0, #2
-	b	L3
+	ret
 L2:
 	mov	w0, #1
 L3:
@@ -25,7 +25,7 @@ _sar:
 	asr	w0, w3, w4
 	cbnz	w0, L6
 	mov	w0, #2
-	b	L7
+	ret
 L6:
 	mov	w0, #1
 L7:
@@ -42,7 +42,7 @@ _shll:
 	lsl	x0, x3, x4
 	cbnz	x0, L10
 	mov	w0, #2
-	b	L11
+	ret
 L10:
 	mov	w0, #1
 L11:
@@ -59,7 +59,7 @@ _zero:
 	lsr	w0, w3, w4
 	cbnz	w0, L14
 	mov	w0, #2
-	b	L15
+	ret
 L14:
 	mov	w0, #1
 L15:
@@ -76,7 +76,7 @@ _con:
 	lsr	w0, w3, #3
 	cbnz	w0, L18
 	mov	w0, #2
-	b	L19
+	ret
 L18:
 	mov	w0, #1
 L19:

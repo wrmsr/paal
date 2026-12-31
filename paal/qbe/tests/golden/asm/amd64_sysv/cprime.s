@@ -46,7 +46,7 @@ main:
 	cmpl $1229, %r9d
 	jnz .Lbb10
 	xorl %eax, %eax
-	jmp .Lbb11
+	ret
 .Lbb10:
 	movl $1, %eax
 .Lbb11:

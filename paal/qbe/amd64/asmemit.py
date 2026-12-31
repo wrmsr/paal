@@ -47,6 +47,7 @@ from ..check import die
 from ..emit import ColdTramp
 from ..emit import branch_targets
 from ..emit import plan_coldmaps
+from ..emit import plan_tail_duplication
 from ..emit import stashbits
 from ..ops import JJF
 from ..ops import J
@@ -705,25 +706,21 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         lbl = False
         jtables: list[tuple[int, list[Blk]]] = []
-        abort = self._ctx.check_abort
-        blk_i = 0
-        b: Blk | None = fn.start
-        while b is not None:
-            if abort is not None and (blk_i & 127) == 0:
-                abort()
-            blk_i += 1
-            if lbl or b.npred > 1:
-                for pb in b.pred:
-                    if pb.id >= b.id:
-                        asm.align(16)  # (the text's `.p2align 4` ahead of a loop header's label)
-                        break
-            buf.bind(self._label(b))
+        emitted_jts: set[int] = set()
+        dup_ids, dead_ids = plan_tail_duplication(
+            fn,
+            allow_ret=(not fn.dynalloc and e.nclob <= 2),
+            allow_jmptab=True,
+        )
+
+        def _emit_blk_ins_asm(blk: Blk, *, skip_dbgloc: bool) -> None:
             run_data: bytearray | None = None
-            for i in b.ins:
+            for i in blk.ins:
                 op_i = i.op
                 if op_i == O.dbgloc:
-                    self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
-                    run_data = None
+                    if not skip_dbgloc:
+                        self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
+                        run_data = None
                     continue
 
                 if op_i == O.jtaddr:
@@ -807,6 +804,47 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 self._rec = None
                 run_data = None
 
+        def _emit_jmptab_asm(tb: Blk) -> None:
+            jid = tb.jmp.bit
+            if jid not in emitted_jts:
+                emitted_jts.add(jid)
+                jtables.append((jid, tb.targets or []))
+            ja = tb.jmp.arg
+            if is_reg(ja):
+                self._emit('jmpq', _reg(ref_val(ja), _SLONG))
+            elif rtype(ja) == RSLOT:
+                self._emit('jmpq', self._slot_mem(ja, e))
+            else:
+                die(f'invalid jmptab target {ja}')
+
+        def _emit_jmp_or_dup_asm(dst: Blk | None) -> None:
+            if dst is not None and id(dst) in dup_ids:
+                _emit_blk_ins_asm(dst, skip_dbgloc=True)
+                if dst.jmp.type == J.ret0:
+                    self._emit_epilogue_asm(e)
+                else:
+                    _emit_jmptab_asm(dst)
+            else:
+                asm.emit('jmp', self._label(dst))
+
+        abort = self._ctx.check_abort
+        blk_i = 0
+        b: Blk | None = fn.start
+        while b is not None:
+            if abort is not None and (blk_i & 127) == 0:
+                abort()
+            blk_i += 1
+            if id(b) in dead_ids:
+                b = b.link
+                continue
+            if lbl or b.npred > 1:
+                for pb in b.pred:
+                    if pb.id >= b.id:
+                        asm.align(16)  # (the text's `.p2align 4` ahead of a loop header's label)
+                        break
+            buf.bind(self._label(b))
+            _emit_blk_ins_asm(b, skip_dbgloc=False)
+
             lbl = True
             if b.ins and b.ins[-1].op == O.coldmap and fn.cold_sites[rsval(b.ins[-1].arg0)].is_ret:
                 b = b.link
@@ -820,19 +858,12 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
             elif jt == J.jmp:
                 if b.s1 is not b.link:
-                    asm.emit('jmp', self._label(b.s1))
+                    _emit_jmp_or_dup_asm(b.s1)
                 else:
                     lbl = False
 
             elif jt == J.jmptab:
-                jtables.append((b.jmp.bit, b.targets or []))
-                ja = b.jmp.arg
-                if is_reg(ja):
-                    self._emit('jmpq', _reg(ref_val(ja), _SLONG))
-                elif rtype(ja) == RSLOT:
-                    self._emit('jmpq', self._slot_mem(ja, e))
-                else:
-                    die(f'invalid jmptab target {ja}')
+                _emit_jmptab_asm(b)
 
             else:
                 c = jt - JJF
@@ -840,7 +871,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                     n, target, other = branch_targets(b)
                     asm.emit(_JCC[c][n], self._label(target))
                     if other is not b.link:
-                        asm.emit('jmp', self._label(other))
+                        _emit_jmp_or_dup_asm(other)
                     else:
                         lbl = False
                 else:

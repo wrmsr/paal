@@ -56,7 +56,7 @@ _eq2:
 	fcmpe	d0, d1
 	beq	L7
 	movz	w0, #0
-	b	L8
+	ret
 L7:
 	mov	w0, #1
 L8:
@@ -71,7 +71,7 @@ _eq3:
 	fcmpe	d0, d1
 	beq	L11
 	movz	w0, #0
-	b	L12
+	ret
 L11:
 	fcmpe	d0, d1
 	cset	w0, eq
@@ -97,7 +97,7 @@ _ne2:
 	fcmpe	d0, d1
 	bne	L16
 	movz	w0, #0
-	b	L17
+	ret
 L16:
 	mov	w0, #1
 L17:
@@ -112,7 +112,7 @@ _ne3:
 	fcmpe	d0, d1
 	bne	L20
 	movz	w0, #0
-	b	L21
+	ret
 L20:
 	fcmpe	d0, d1
 	cset	w0, ne

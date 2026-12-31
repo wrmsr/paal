@@ -14,6 +14,9 @@ import typing as ta
 from . import copy
 from . import dump
 from . import util
+from .bits import MASK32
+from .bits import MASK64
+from .bits import ispow2
 from .cfg import dom
 from .cfg import dom_spans
 from .cfg import fill_cfg
@@ -143,6 +146,469 @@ class _UseIndex(ta.NamedTuple):
     indices: list[int]
 
 
+class _IntFact(ta.NamedTuple):
+    z0: int
+    o1: int
+    umin: int
+    umax: int
+
+
+class _BranchFact(ta.NamedTuple):
+    blk: Blk
+    bits: int
+    true_fact: _IntFact | None
+    false_fact: _IntFact | None
+
+
+def _norm_fact(z0: int, o1: int, umin: int, umax: int, mask: int) -> _IntFact | None:
+    z0 &= mask
+    o1 &= mask
+    if z0 & o1:
+        return None
+
+    may1 = (~z0) & mask
+    if o1 > umin:
+        umin = o1
+    if may1 < umax:
+        umax = may1
+    if umin > umax:
+        return None
+
+    diff = umin ^ umax
+    var_mask = (1 << diff.bit_length()) - 1 if diff else 0
+    fixed = mask ^ var_mask
+    o1 |= umin & fixed
+    z0 |= (~umin) & fixed
+
+    if z0 == 0 and o1 == 0 and umin == 0 and umax == mask:
+        return None
+    return _IntFact(z0, o1, umin, umax)
+
+
+def _meet_facts(a: _IntFact | None, b: _IntFact | None, mask: int) -> _IntFact | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return _norm_fact(a.z0 | b.z0, a.o1 | b.o1, max(a.umin, b.umin), min(a.umax, b.umax), mask)
+
+
+def _join_facts(a: _IntFact | None, b: _IntFact | None, mask: int) -> _IntFact | None:
+    if a is None or b is None:
+        return None
+    return _norm_fact(a.z0 & b.z0, a.o1 & b.o1, min(a.umin, b.umin), max(a.umax, b.umax), mask)
+
+
+def _trunc_fact_32(f: _IntFact) -> _IntFact | None:
+    if f.umax <= MASK32:
+        return _norm_fact(f.z0 & MASK32, f.o1 & MASK32, f.umin, f.umax, MASK32)
+    return _norm_fact(f.z0 & MASK32, f.o1 & MASK32, 0, MASK32, MASK32)
+
+
+def _ref_covers_cls(fn: Fn, r: Ref, cls: int) -> bool:
+    if ref_type(r) != RTMP or ref_val(r) == 0:
+        return True
+    return kwide(fn.tmp[ref_val(r)].cls) >= kwide(cls)
+
+
+_CMP_SWAP_W: ta.Mapping[int, int] = frozendict({
+    O.ceqw: O.ceqw,
+    O.cnew: O.cnew,
+    O.cultw: O.cugtw,
+    O.culew: O.cugew,
+    O.cugtw: O.cultw,
+    O.cugew: O.culew,
+    O.csltw: O.csgtw,
+    O.cslew: O.csgew,
+    O.csgtw: O.csltw,
+    O.csgew: O.cslew,
+})
+
+
+def _cmp_base_w(op: int) -> int:
+    return (op - OCMPL + OCMPW) if OCMPL <= op <= OCMPL1 else op
+
+
+def _signed_interval(f: _IntFact | None, bits: int, sign: int) -> tuple[int, int]:
+    if f is None:
+        return -sign, sign - 1
+    if f.umax < sign:
+        return f.umin, f.umax
+    if f.umin >= sign:
+        full = 1 << bits
+        return f.umin - full, f.umax - full
+    return -sign, sign - 1
+
+
+def _eval_cmp_facts(
+        op: int,
+        fa: _IntFact | None,
+        fb: _IntFact | None,
+        bits: int,
+        mask: int,
+        sign: int,
+) -> int | None:
+    if fa is None and fb is None:
+        return None
+
+    za, oa, lo_a, hi_a = fa if fa is not None else (0, 0, 0, mask)
+    zb, ob, lo_b, hi_b = fb if fb is not None else (0, 0, 0, mask)
+    wop = _cmp_base_w(op)
+
+    if wop in (O.ceqw, O.cnew):
+        disjoint = lo_a > hi_b or lo_b > hi_a or bool((oa & zb) | (za & ob))
+        if disjoint:
+            return 0 if wop == O.ceqw else 1
+        if lo_a == hi_a == lo_b == hi_b:
+            return 1 if wop == O.ceqw else 0
+        return None
+
+    if wop == O.cultw:
+        if hi_a < lo_b:
+            return 1
+        if lo_a >= hi_b:
+            return 0
+        return None
+
+    if wop == O.culew:
+        if hi_a <= lo_b:
+            return 1
+        if lo_a > hi_b:
+            return 0
+        return None
+
+    if wop == O.cugtw:
+        if lo_a > hi_b:
+            return 1
+        if hi_a <= lo_b:
+            return 0
+        return None
+
+    if wop == O.cugew:
+        if lo_a >= hi_b:
+            return 1
+        if hi_a < lo_b:
+            return 0
+        return None
+
+    slo_a, shi_a = _signed_interval(fa, bits, sign)
+    slo_b, shi_b = _signed_interval(fb, bits, sign)
+
+    if wop == O.csltw:
+        if shi_a < slo_b:
+            return 1
+        if slo_a >= shi_b:
+            return 0
+        return None
+
+    if wop == O.cslew:
+        if shi_a <= slo_b:
+            return 1
+        if slo_a > shi_b:
+            return 0
+        return None
+
+    if wop == O.csgtw:
+        if slo_a > shi_b:
+            return 1
+        if shi_a <= slo_b:
+            return 0
+        return None
+
+    if wop == O.csgew:
+        if slo_a >= shi_b:
+            return 1
+        if shi_a < slo_b:
+            return 0
+        return None
+
+    return None
+
+
+def _cmp_const_guard(
+        wop: int,
+        cv: int,
+        mask: int,
+        sign: int,
+        *,
+        nonneg: bool,
+) -> _IntFact | None:
+    if wop == O.ceqw:
+        return _IntFact(mask ^ cv, cv, cv, cv)
+
+    if wop == O.cnew:
+        if cv == 0:
+            return _IntFact(0, 0, 1, mask)
+        if cv == mask:
+            return _IntFact(0, 0, 0, mask - 1)
+        return None
+
+    if wop == O.cultw:
+        return _norm_fact(0, 0, 0, cv - 1, mask) if cv > 0 else None
+
+    if wop == O.culew:
+        return _norm_fact(0, 0, 0, cv, mask)
+
+    if wop == O.cugtw:
+        return _norm_fact(0, 0, cv + 1, mask, mask) if cv < mask else None
+
+    if wop == O.cugew:
+        return _norm_fact(0, 0, cv, mask, mask)
+
+    if wop == O.csltw:
+        if cv == 0:
+            return _norm_fact(0, sign, sign, mask, mask)
+        if nonneg and 0 < cv < sign:
+            return _norm_fact(0, 0, 0, cv - 1, mask)
+        return None
+
+    if wop == O.cslew:
+        if cv == mask:
+            return _norm_fact(0, sign, sign, mask, mask)
+        if nonneg and 0 <= cv < sign:
+            return _norm_fact(0, 0, 0, cv, mask)
+        return None
+
+    if wop == O.csgew:
+        if cv == 0:
+            return _norm_fact(sign, 0, 0, sign - 1, mask)
+        if nonneg and 0 < cv < sign:
+            return _norm_fact(sign, 0, cv, sign - 1, mask)
+        return None
+
+    if wop == O.csgtw:
+        if cv == mask:
+            return _norm_fact(sign, 0, 0, sign - 1, mask)
+        if cv == 0:
+            return _norm_fact(sign, 0, 1, sign - 1, mask)
+        if nonneg and 0 < cv < sign - 1:
+            return _norm_fact(sign, 0, cv + 1, sign - 1, mask)
+        return None
+
+    return None
+
+
+def _transfer_ins_fact(
+        fn: Fn,
+        i: Ins,
+        arg_fact: ta.Callable[[Ref, int], _IntFact | None],
+) -> _IntFact | None:
+    cls = i.cls
+    if cls not in (KW, KL):
+        return None
+
+    op = i.op
+    bits = 64 if cls == KL else 32
+    mask = MASK64 if bits == 64 else MASK32
+
+    if op == O.loadub:
+        return _IntFact(mask ^ 0xFF, 0, 0, 0xFF)
+
+    if op == O.loaduh:
+        return _IntFact(mask ^ 0xFFFF, 0, 0, 0xFFFF)
+
+    if op == O.loaduw:
+        return _IntFact(MASK64 ^ MASK32, 0, 0, MASK32) if bits == 64 else None
+
+    if ISCMP[op][0]:
+        return _IntFact(mask ^ 1, 0, 0, 1)
+
+    if op in (O.ctz, O.clz, O.popcnt):
+        return _norm_fact(0, 0, 0, bits, mask)
+
+    if op == O.copy:
+        return arg_fact(i.arg0, bits)
+
+    if op == O.extub:
+        a = arg_fact(i.arg0, 32)
+        if a is None:
+            return _IntFact(mask ^ 0xFF, 0, 0, 0xFF)
+        return _norm_fact(
+            (a.z0 & 0xFF) | (mask ^ 0xFF),
+            a.o1 & 0xFF,
+            a.umin if a.umax <= 0xFF else 0,
+            min(a.umax, 0xFF),
+            mask,
+        )
+
+    if op == O.extuh:
+        a = arg_fact(i.arg0, 32)
+        if a is None:
+            return _IntFact(mask ^ 0xFFFF, 0, 0, 0xFFFF)
+        return _norm_fact(
+            (a.z0 & 0xFFFF) | (mask ^ 0xFFFF),
+            a.o1 & 0xFFFF,
+            a.umin if a.umax <= 0xFFFF else 0,
+            min(a.umax, 0xFFFF),
+            mask,
+        )
+
+    if op == O.extuw:
+        a = arg_fact(i.arg0, 32)
+        if bits == 64:
+            if a is None:
+                return _IntFact(MASK64 ^ MASK32, 0, 0, MASK32)
+            return _norm_fact(a.z0 | (MASK64 ^ MASK32), a.o1, a.umin, a.umax, MASK64)
+        return a
+
+    if op == O.extsb:
+        a = arg_fact(i.arg0, 32)
+        if a is not None and (a.z0 & 0x80):
+            return _norm_fact(
+                (a.z0 & 0x7F) | (mask ^ 0x7F),
+                a.o1 & 0x7F,
+                a.umin if a.umax <= 0x7F else 0,
+                min(a.umax, 0x7F),
+                mask,
+            )
+        return None
+
+    if op == O.extsh:
+        a = arg_fact(i.arg0, 32)
+        if a is not None and (a.z0 & 0x8000):
+            return _norm_fact(
+                (a.z0 & 0x7FFF) | (mask ^ 0x7FFF),
+                a.o1 & 0x7FFF,
+                a.umin if a.umax <= 0x7FFF else 0,
+                min(a.umax, 0x7FFF),
+                mask,
+            )
+        return None
+
+    if op == O.extsw:
+        a = arg_fact(i.arg0, 32)
+        if bits == 64 and a is not None and (a.z0 & 0x80000000):
+            return _norm_fact(a.z0 | (MASK64 ^ 0x7FFFFFFF), a.o1, a.umin, min(a.umax, 0x7FFFFFFF), MASK64)
+        return None
+
+    if op == O.and_:
+        a = arg_fact(i.arg0, bits)
+        b = arg_fact(i.arg1, bits)
+        if a is None and b is None:
+            return None
+        za, oa, _, umax_a = a if a is not None else (0, 0, 0, mask)
+        zb, ob, _, umax_b = b if b is not None else (0, 0, 0, mask)
+        return _norm_fact(za | zb, oa & ob, 0, min(umax_a, umax_b), mask)
+
+    if op == O.or_:
+        a = arg_fact(i.arg0, bits)
+        b = arg_fact(i.arg1, bits)
+        if a is None and b is None:
+            return None
+        za, oa, umin_a, umax_a = a if a is not None else (0, 0, 0, mask)
+        zb, ob, umin_b, umax_b = b if b is not None else (0, 0, 0, mask)
+        return _norm_fact(za & zb, oa | ob, max(umin_a, umin_b), min(mask, umax_a + umax_b), mask)
+
+    if op == O.xor:
+        a = arg_fact(i.arg0, bits)
+        b = arg_fact(i.arg1, bits)
+        if a is None and b is None:
+            return None
+        za, oa = (a.z0, a.o1) if a is not None else (0, 0)
+        zb, ob = (b.z0, b.o1) if b is not None else (0, 0)
+        return _norm_fact((za & zb) | (oa & ob), (za & ob) | (oa & zb), 0, mask, mask)
+
+    if op == O.shl:
+        cv = is_con_bits(fn, i.arg1)
+        if cv is None:
+            return None
+        sh = cv & (bits - 1)
+        a = arg_fact(i.arg0, bits)
+        za, oa, umin_a, umax_a = a if a is not None else (0, 0, 0, mask)
+        z0 = ((za << sh) | ((1 << sh) - 1)) & mask
+        o1 = (oa << sh) & mask
+        if (umax_a << sh) <= mask:
+            return _norm_fact(z0, o1, umin_a << sh, umax_a << sh, mask)
+        return _norm_fact(z0, o1, 0, mask, mask)
+
+    if op == O.shr:
+        cv = is_con_bits(fn, i.arg1)
+        if cv is None:
+            return None
+        sh = cv & (bits - 1)
+        a = arg_fact(i.arg0, bits)
+        za, oa, umin_a, umax_a = a if a is not None else (0, 0, 0, mask)
+        hi = (mask ^ ((1 << (bits - sh)) - 1)) if sh > 0 else 0
+        return _norm_fact((za >> sh) | hi, oa >> sh, umin_a >> sh, umax_a >> sh, mask)
+
+    if op == O.sar:
+        cv = is_con_bits(fn, i.arg1)
+        if cv is None:
+            return None
+        sh = cv & (bits - 1)
+        a = arg_fact(i.arg0, bits)
+        if a is None:
+            return None
+        sign = 1 << (bits - 1)
+        hi = (mask ^ ((1 << (bits - sh)) - 1)) if sh > 0 else 0
+        if a.z0 & sign:
+            return _norm_fact((a.z0 >> sh) | hi, a.o1 >> sh, a.umin >> sh, a.umax >> sh, mask)
+        if a.o1 & sign:
+            return _norm_fact(a.z0 >> sh, (a.o1 >> sh) | hi, (a.umin >> sh) | hi, (a.umax >> sh) | hi, mask)
+        return None
+
+    if op == O.add:
+        a = arg_fact(i.arg0, bits)
+        b = arg_fact(i.arg1, bits)
+        if a is None or b is None:
+            return None
+        z0 = o1 = 0
+        if ((~a.z0 & mask) & (~b.z0 & mask)) == 0:
+            z0 = a.z0 & b.z0
+            o1 = a.o1 | b.o1
+        if a.umax + b.umax <= mask:
+            return _norm_fact(z0, o1, a.umin + b.umin, a.umax + b.umax, mask)
+        if z0 or o1:
+            return _norm_fact(z0, o1, 0, mask, mask)
+        return None
+
+    if op == O.sub:
+        a = arg_fact(i.arg0, bits)
+        b = arg_fact(i.arg1, bits)
+        if a is not None and b is not None and a.umin >= b.umax:
+            return _norm_fact(0, 0, a.umin - b.umax, a.umax - b.umin, mask)
+        return None
+
+    if op == O.mul:
+        a = arg_fact(i.arg0, bits)
+        b = arg_fact(i.arg1, bits)
+        if a is None and b is None:
+            return None
+        za = a.z0 if a is not None else 0
+        zb = b.z0 if b is not None else 0
+        na = (~za) & mask
+        nb = (~zb) & mask
+        tza = bits if na == 0 else (na & -na).bit_length() - 1
+        tzb = bits if nb == 0 else (nb & -nb).bit_length() - 1
+        tz = min(bits, tza + tzb)
+        z0 = (1 << tz) - 1
+        if a is not None and b is not None and a.umax * b.umax <= mask:
+            return _norm_fact(z0, 0, a.umin * b.umin, a.umax * b.umax, mask)
+        if z0:
+            return _norm_fact(z0, 0, 0, mask, mask)
+        return None
+
+    if op == O.udiv:
+        cv = is_con_bits(fn, i.arg1)
+        if cv is None or (cv & mask) == 0:
+            return None
+        dm = cv & mask
+        a = arg_fact(i.arg0, bits)
+        umin_a, umax_a = (a.umin, a.umax) if a is not None else (0, mask)
+        return _norm_fact(0, 0, umin_a // dm, umax_a // dm, mask)
+
+    if op == O.urem:
+        cv = is_con_bits(fn, i.arg1)
+        if cv is None or (cv & mask) == 0:
+            return None
+        dm = cv & mask
+        a = arg_fact(i.arg0, bits)
+        umax_a = a.umax if a is not None else mask
+        return _norm_fact(0, 0, 0, min(umax_a, dm - 1), mask)
+
+    return None
+
+
 class _Gvn:
     def __init__(self, ctx: Context) -> None:
         super().__init__()
@@ -167,6 +633,250 @@ class _Gvn:
         # zero it tests (cmpeqz): what zeroval asks of a block's dominators. A visited block's jump, and the comparison
         # behind it, do not change again.
         self._jnzs: dict[int, list[Blk]] = {}
+
+        # Context-insensitive def facts per temporary (safe under GVN deduplication + GCM hoisting) and dominating
+        # branch-guard fact refinements keyed by the constrained temporary ref.
+        self._def_facts: list[_IntFact | None] = []
+        self._fact_jnzs: dict[int, list[_BranchFact]] = {}
+
+    def _def_fact_at(self, fn: Fn, r: Ref, bits: int) -> _IntFact | None:
+        rt = ref_type(r)
+        if rt == RCON:
+            c = fn.con[ref_val(r)]
+            if c.type == CBITS:
+                mask = MASK64 if bits == 64 else MASK32
+                v = c.bits & mask
+                return _IntFact(mask ^ v, v, v, v)
+            return None
+
+        if rt == RTMP:
+            tv = ref_val(r)
+            if tv < TMP0 or tv >= len(self._def_facts):
+                return None
+            t = fn.tmp[tv]
+            if t.cls not in (KW, KL):
+                return None
+            t_bits = 64 if t.cls == KL else 32
+            if bits == 64 and t_bits == 32:
+                return None
+            f = self._def_facts[tv]
+            if f is None:
+                return None
+            if bits == t_bits:
+                return f
+            return _trunc_fact_32(f)
+
+        return None
+
+    def _fact_in_blk(self, fn: Fn, b: Blk, r: Ref, bits: int) -> _IntFact | None:
+        f = self._def_fact_at(fn, r, bits)
+        guards = self._fact_jnzs.get(r)
+        if not guards:
+            return f
+
+        mask = MASK64 if bits == 64 else MASK32
+        first = self._first
+        point = first[b.id] if first is not None else 0
+        for g in reversed(guards):
+            if bits == 64 and g.bits == 32:
+                continue
+            d = g.blk
+            if first is not None and (bounds := self._branch_ranges[d.id]) is not None:
+                lo1, hi1, lo2, hi2 = bounds
+                if not (lo1 <= point <= hi1 or lo2 <= point <= hi2):
+                    continue
+            if d is b or not self._dominates(d, b):
+                continue
+
+            gf: _IntFact | None = None
+            if g.true_fact is not None and self._branchdom(fn, d, nn(d.s1), nn(d.s2), b):
+                gf = g.true_fact
+            elif g.false_fact is not None and self._branchdom(fn, d, nn(d.s2), nn(d.s1), b):
+                gf = g.false_fact
+            if gf is None:
+                continue
+            if bits == 32 and g.bits == 64:
+                gf = _trunc_fact_32(gf)
+            f = _meet_facts(f, gf, mask)
+        return f
+
+    def _set_def_fact(self, r: Ref, f: _IntFact | None) -> None:
+        if f is None or ref_type(r) != RTMP:
+            return
+        tv = ref_val(r)
+        if tv >= TMP0 and tv < len(self._def_facts):
+            self._def_facts[tv] = f
+
+    def _record_phi_fact(self, fn: Fn, b: Blk, p: Phi) -> None:
+        if p.cls not in (KW, KL) or p.narg == 0:
+            return
+        # Only propagate facts across acyclic merge phis (every predecessor strictly earlier in RPO).
+        for k in range(p.narg):
+            if p.blk[k].id >= b.id:
+                return
+        bits = 64 if p.cls == KL else 32
+        mask = MASK64 if bits == 64 else MASK32
+        acc = self._def_fact_at(fn, p.arg[0], bits)
+        if acc is None:
+            return
+        for k in range(1, p.narg):
+            acc = _join_facts(acc, self._def_fact_at(fn, p.arg[k], bits), mask)
+            if acc is None:
+                return
+        self._set_def_fact(p.to, acc)
+
+    def _simplify_with_facts(self, fn: Fn, b: Blk, i: Ins) -> bool:
+        """Use known-bits and unsigned-interval facts at `b` to fold comparisons, extensions, and bit ops."""
+
+        op = i.op
+        cls = i.cls
+
+        if _is_int_cmp(op):
+            cmp_bits = 64 if OCMPL <= op <= OCMPL1 else 32
+            mask = MASK64 if cmp_bits == 64 else MASK32
+            sign = 1 << (cmp_bits - 1)
+            fa = self._fact_in_blk(fn, b, i.arg0, cmp_bits)
+            fb = self._fact_in_blk(fn, b, i.arg1, cmp_bits)
+            res = _eval_cmp_facts(op, fa, fb, cmp_bits, mask, sign)
+            if res is not None:
+                self._killins(fn, i, self.con01[res])
+                return True
+            return False
+
+        if cls not in (KW, KL):
+            return False
+
+        bits = 64 if cls == KL else 32
+        mask = MASK64 if bits == 64 else MASK32
+
+        if is_ext(op):
+            a0 = i.arg0
+            if ref_type(a0) == RTMP and ref_val(a0) >= TMP0 and _ref_covers_cls(fn, a0, cls):
+                fa = self._fact_in_blk(fn, b, a0, bits)
+                if fa is not None:
+                    lim = (
+                        0xFF if op == O.extub else
+                        0xFFFF if op == O.extuh else
+                        MASK32 if op == O.extuw else
+                        0x7F if op == O.extsb else
+                        0x7FFF if op == O.extsh else
+                        0x7FFFFFFF if op == O.extsw else
+                        -1
+                    )
+                    if fa.umax <= lim:
+                        self._killins(fn, i, a0)
+                        return True
+            return False
+
+        if op == O.and_:
+            fa = self._fact_in_blk(fn, b, i.arg0, bits)
+            fb = self._fact_in_blk(fn, b, i.arg1, bits)
+            if fa is not None or fb is not None:
+                za = fa.z0 if fa is not None else 0
+                zb = fb.z0 if fb is not None else 0
+                if ((~za & mask) & (~zb & mask)) == 0:
+                    self._killins(fn, i, CON_Z)
+                    return True
+                c1 = is_con_bits(fn, i.arg1)
+                if c1 is not None and fa is not None:
+                    cm = c1 & mask
+                    if ((fa.z0 | cm) & mask) == mask and _ref_covers_cls(fn, i.arg0, cls):
+                        self._killins(fn, i, i.arg0)
+                        return True
+                    if ((fa.z0 | fa.o1) & cm) == cm:
+                        self._killins(fn, i, get_con(fa.o1 & cm, fn))
+                        return True
+            return False
+
+        if op == O.or_:
+            c1 = is_con_bits(fn, i.arg1)
+            if c1 is not None:
+                fa = self._fact_in_blk(fn, b, i.arg0, bits)
+                if fa is not None:
+                    cm = c1 & mask
+                    if (fa.o1 & cm) == cm and _ref_covers_cls(fn, i.arg0, cls):
+                        self._killins(fn, i, i.arg0)
+                        return True
+            return False
+
+        if op == O.sar:
+            fa = self._fact_in_blk(fn, b, i.arg0, bits)
+            if fa is not None and (fa.z0 & (1 << (bits - 1))):
+                i.op = O.shr
+            return False
+
+        # General exact-constant collapse for pure arithmetic/bit ops (e.g., `x + 1` inside `if (x == 5)`).
+        if PIN[op] == 0 and op != O.copy:
+            bf = _transfer_ins_fact(fn, i, lambda r, rb: self._fact_in_blk(fn, b, r, rb))
+            if bf is not None and bf.umin == bf.umax:
+                self._killins(fn, i, get_con(bf.umin, fn))
+                return True
+
+        return False
+
+    def _record_branch_facts(self, fn: Fn, b: Blk) -> None:
+        cond = b.jmp.arg
+        if ref_type(cond) != RTMP or ref_val(cond) < TMP0:
+            return
+
+        # Plain `jnz r` proves `r != 0` on `s1` and `r == 0` on `s2` (in KW).
+        self._fact_jnzs.setdefault(cond, []).append(
+            _BranchFact(b, 32, _IntFact(0, 0, 1, MASK32), _IntFact(MASK32, 0, 0, 0)),
+        )
+
+        d = fn.tmp[ref_val(cond)].def_
+        if d is None or not _is_int_cmp(d.op):
+            return
+
+        cmp_bits = 64 if OCMPL <= d.op <= OCMPL1 else 32
+        mask = MASK64 if cmp_bits == 64 else MASK32
+        sign = 1 << (cmp_bits - 1)
+        wop = _cmp_base_w(d.op)
+
+        var_r = R
+        cv: int | None = None
+        if ref_type(d.arg0) == RTMP and ref_val(d.arg0) >= TMP0 and (c1 := is_con_bits(fn, d.arg1)) is not None:
+            var_r = d.arg0
+            cv = c1 & mask
+        elif ref_type(d.arg1) == RTMP and ref_val(d.arg1) >= TMP0 and (c0 := is_con_bits(fn, d.arg0)) is not None:
+            var_r = d.arg1
+            cv = c0 & mask
+            wop = _CMP_SWAP_W[wop]
+
+        if cv is None:
+            return
+
+        cur_f = self._fact_in_blk(fn, b, var_r, cmp_bits)
+        nonneg = cur_f is not None and bool(cur_f.z0 & sign)
+        neg_wop = _cmp_base_w(cmpwlneg(d.op))
+        if var_r == d.arg1:
+            neg_wop = _CMP_SWAP_W[neg_wop]
+
+        tf = _cmp_const_guard(wop, cv, mask, sign, nonneg=nonneg)
+        ff = _cmp_const_guard(neg_wop, cv, mask, sign, nonneg=nonneg)
+        if tf is not None or ff is not None:
+            self._fact_jnzs.setdefault(var_r, []).append(_BranchFact(b, cmp_bits, tf, ff))
+
+        # Bitmask guard: `ceq/cne (and x, M), C` refines known bits of `x` directly.
+        if wop in (O.ceqw, O.cnew):
+            vd = fn.tmp[ref_val(var_r)].def_
+            if (
+                vd is not None and
+                vd.op == O.and_ and
+                (64 if vd.cls == KL else 32) == cmp_bits and
+                ref_type(vd.arg0) == RTMP and
+                ref_val(vd.arg0) >= TMP0 and
+                (m_raw := is_con_bits(fn, vd.arg1)) is not None
+            ):
+                m_val = m_raw & mask
+                if (cv & ~m_val) == 0:
+                    eq_f = _norm_fact(m_val & ~cv, cv, 0, mask, mask)
+                    ne_f: _IntFact | None = None
+                    if m_val != 0 and ispow2(m_val):
+                        ne_f = _norm_fact(0, m_val, 0, mask, mask) if cv == 0 else _norm_fact(m_val, 0, 0, mask, mask)
+                    bm_tf, bm_ff = (eq_f, ne_f) if wop == O.ceqw else (ne_f, eq_f)
+                    if bm_tf is not None or bm_ff is not None:
+                        self._fact_jnzs.setdefault(vd.arg0, []).append(_BranchFact(b, cmp_bits, bm_tf, bm_ff))
 
     def _dominates(self, a: Blk, b: Blk) -> bool:
         first = self._first
@@ -353,6 +1063,8 @@ class _Gvn:
                 else:
                     prev.link = p.link
             else:
+                if self._def_facts:
+                    self._record_phi_fact(fn, b, p)
                 prev = p
 
             p = p.link
@@ -608,12 +1320,17 @@ class _Gvn:
 
         pin = PIN[op]
         if op == _ONOP or pin == 1:
+            if op != _ONOP and self._def_facts:
+                self._set_def_fact(i.to, _transfer_ins_fact(fn, i, lambda r, rb: self._def_fact_at(fn, r, rb)))
             return
 
         if self._simplify_cmp_ext(fn, b, i):
             return
 
         self._simplify_rotate(fn, b, i)
+
+        if self._def_facts and self._simplify_with_facts(fn, b, i):
+            return
 
         op = i.op
         a0, a1 = i.arg0, i.arg1
@@ -645,10 +1362,14 @@ class _Gvn:
                 return
 
         if int_div:
+            if self._def_facts:
+                self._set_def_fact(i.to, _transfer_ins_fact(fn, i, lambda r, rb: self._def_fact_at(fn, r, rb)))
             return
         i1 = self._gvndup(i, True)
         if i1 is not None:
             self._killins(fn, i, i1.to)
+        elif self._def_facts:
+            self._set_def_fact(i.to, _transfer_ins_fact(fn, i, lambda r, rb: self._def_fact_at(fn, r, rb)))
 
     def _usecls(
             self,
@@ -729,6 +1450,13 @@ class _Gvn:
                 cond = True
             else:
                 cond, z = self.zeroval(fn, b, b.jmp.arg, KW)
+                if not cond and self._def_facts:
+                    fj = self._fact_in_blk(fn, b, b.jmp.arg, 32)
+                    if fj is not None:
+                        if fj.umax == 0:
+                            cond, z = True, 1
+                        elif fj.umin >= 1 or fj.o1 != 0:
+                            cond, z = True, 0
 
         if cond:
             if v == 0 or z:
@@ -754,6 +1482,8 @@ class _Gvn:
         self._jnzs.setdefault(r, []).append(b)
         if found and not req(arg, r):
             self._jnzs.setdefault(arg, []).append(b)
+        if self._def_facts:
+            self._record_branch_facts(fn, b)
 
     def _rebuildcfg(self, fn: Fn) -> None:
         nblk = fn.nblk
@@ -1000,6 +1730,8 @@ class _Gvn:
 
         self._gvntbl = {}
         self._jnzs = {}
+        self._def_facts = [None] * fn.ntmp
+        self._fact_jnzs = {}
         self._first, self._last = None, []
         self._branch_ranges = []
         self._have_dom_info = False
@@ -1019,6 +1751,8 @@ class _Gvn:
         self._first, self._last = None, []
         self._branch_ranges = []
         self._use_indices = {}
+        self._def_facts = []
+        self._fact_jnzs = {}
         rebuilt_cfg = self._cfg_changed
         if rebuilt_cfg:
             self._rebuildcfg(fn)

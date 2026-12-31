@@ -256,6 +256,7 @@ class IrToQbeLowerer:
         self._cur_lbl: str = ''
         self._exit_labels: dict[str, str] = {}
         self._orig_phi_indices: set[int] = set()
+        self._unreachable_labels: set[str] = set()
 
     def lower(
             self,
@@ -406,6 +407,21 @@ class IrToQbeLowerer:
         self._cur_fn_name = fn.name
         self._exit_labels = {}
         self._orig_phi_indices = set()
+        # Identify labels that unconditionally reach `Unreachable()` with zero side effects (including jump chains).
+        blk_map = {b.label: b for b in fn.blocks}
+        unreach: set[str] = {
+            b.label for b in fn.blocks
+            if not b.insts and isinstance(b.term, Unreachable)
+        }
+        if unreach:
+            changed = True
+            while changed:
+                changed = False
+                for lbl, b in blk_map.items():
+                    if lbl not in unreach and not b.insts and isinstance(b.term, Jump) and b.term.target in unreach:
+                        unreach.add(lbl)
+                        changed = True
+        self._unreachable_labels = unreach
         needs_cas_pair = any(
             isinstance(inst, AtomicCas)
             or (isinstance(inst, AtomicRmw) and inst.op in (AtomicRmwKind.AND, AtomicRmwKind.OR, AtomicRmwKind.XOR))
@@ -1041,7 +1057,8 @@ class IrToQbeLowerer:
             val_op = il.Temp(ext_t)
         wide = vty.byte_size == 8
         eq_op = O.ceql if wide else O.ceqw
-        if len(term.cases) < 6:
+        min_jt_cases = 4 if term.default in self._unreachable_labels else 6
+        if len(term.cases) < min_jt_cases:
             self._lower_switch_linear(val_op, eq_op, term.cases, term.default, out)
             return
 
@@ -1082,15 +1099,19 @@ class IrToQbeLowerer:
             default: str,
             out: list[il.Record],
     ) -> bool:
-        """Emit an O(1) bounds-checked `jmptab` when `sorted_cases` is sufficiently dense."""
+        """Emit an O(1) `jmptab` when `sorted_cases` is sufficiently dense (eliding bounds check if default is UB)."""
 
+        default_unreachable = default in self._unreachable_labels
         n_cases = len(sorted_cases)
-        if n_cases < 6:
-            return False
         lo = sorted_cases[0][0]
         hi = sorted_cases[-1][0]
         span = hi - lo + 1
-        if span <= 0 or span > 2048 or n_cases * 4 < span:
+        if span <= 0 or span > 2048:
+            return False
+        if default_unreachable and n_cases == span:
+            if n_cases < 4:
+                return False
+        elif n_cases < 6 or n_cases * 4 < span:
             return False
 
         # Compute `diff = val - lo` in the scrutinee width; unsigned `diff < span` holds iff `lo <= val <= hi`.
@@ -1102,14 +1123,16 @@ class IrToQbeLowerer:
             out.append(il.Ins(O.sub, (val_op, il.Int(_to_s64(lo))), il.Def(diff_tmp, cmp_cls)))
             diff_op = il.Temp(diff_tmp)
 
-        ok_tmp = self._fresh_tmp()
-        ult_op = O.cultl if wide else O.cultw
-        jt_lbl = self._fresh_lbl('sw_jt_')
-        out.append(il.Ins(ult_op, (diff_op, il.Int(span)), il.Def(ok_tmp, il.Cls.W)))
-        out.append(il.Jnz(il.Temp(ok_tmp), jt_lbl, default))
+        if not default_unreachable:
+            ok_tmp = self._fresh_tmp()
+            ult_op = O.cultl if wide else O.cultw
+            jt_lbl = self._fresh_lbl('sw_jt_')
+            out.append(il.Ins(ult_op, (diff_op, il.Int(span)), il.Def(ok_tmp, il.Cls.W)))
+            out.append(il.Jnz(il.Temp(ok_tmp), jt_lbl, default))
 
-        out.append(il.Label(jt_lbl))
-        self._cur_lbl = jt_lbl
+            out.append(il.Label(jt_lbl))
+            self._cur_lbl = jt_lbl
+
         if wide:
             idx_tmp = self._fresh_tmp()
             out.append(il.Ins(O.copy, (diff_op,), il.Def(idx_tmp, il.Cls.W)))

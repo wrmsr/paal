@@ -45,7 +45,9 @@ f:
 	movq -200(%rbp), %rax
 	leaq 8(%rax), %rcx
 	movq %rcx, -200(%rbp)
-	jmp .Lbb6
+	movsd (%rax), %xmm0
+	leave
+	ret
 .Lbb5:
 	movq %rcx, %rax
 	addq -192(%rbp), %rax

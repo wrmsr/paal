@@ -38,7 +38,7 @@ main:
 	cmp	w4, #1229
 	bne	.L10
 	movz	w0, #0
-	b	.L11
+	ret
 .L10:
 	mov	w0, #1
 .L11:

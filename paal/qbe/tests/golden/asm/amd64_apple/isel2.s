@@ -69,7 +69,7 @@ _eq2:
 	andl %ecx, %eax
 	jnz Lbb7
 	xorl %eax, %eax
-	jmp Lbb8
+	ret
 Lbb7:
 	movl $1, %eax
 Lbb8:
@@ -89,7 +89,7 @@ _eq3:
 	andl %ecx, %eax
 	jnz Lbb11
 	xorl %eax, %eax
-	jmp Lbb12
+	ret
 Lbb11:
 	ucomisd %xmm1, %xmm0
 	movl $0, %eax
@@ -128,7 +128,7 @@ _ne2:
 	orl %ecx, %eax
 	jnz Lbb16
 	xorl %eax, %eax
-	jmp Lbb17
+	ret
 Lbb16:
 	movl $1, %eax
 Lbb17:
@@ -148,7 +148,7 @@ _ne3:
 	orl %ecx, %eax
 	jnz Lbb20
 	xorl %eax, %eax
-	jmp Lbb21
+	ret
 Lbb20:
 	ucomisd %xmm1, %xmm0
 	movl $0, %eax

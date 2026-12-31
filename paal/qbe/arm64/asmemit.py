@@ -850,7 +850,8 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 {fn.cold_sites[sidx].site_id: tuple(fn.cold_sites[sidx].locs) for sidx in tramp_of_site},
             )
 
-        tb_off = self._block_max_offsets(e)
+        inline_jt, dup_ids, dead_ids = self._plan_arm64_tail_dup(e, rclob_plan)
+        tb_off = self._block_max_offsets(e, dup_ids)
 
         # The memo of what an Ins assembles to (asmemit.py). The key is the Ins - its op, its class, its refs: a
         # temporary's number, and of any other ref what `_ref_key` says - and that, and whether the target is apple's
@@ -858,26 +859,13 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         memo: InsMemo = ins_memo(self._ctx, ('arm64', self._ctx.T.apple, self._ctx.T.lse, e.use_pool))
         buf = asm.buffer
 
-        est_bytes = 0
-        b_sz = e.fn.start
-        while b_sz is not None:
-            est_bytes += len(b_sz.ins) * 12 + 32 + (len(b_sz.targets) * 4 if b_sz.targets is not None else 0)
-            b_sz = b_sz.link
-        inline_jt = est_bytes >= 700_000
         jtables: list[tuple[Label, list[Blk]]] = []
+        jt_lbl_by_blk: dict[int, Label] = {}
 
-        abort = self._ctx.check_abort
-        blk_i = 0
-        b: Blk | None = e.fn.start
-        while b is not None:
-            if abort is not None and (blk_i & 127) == 0:
-                abort()
-            blk_i += 1
-            # (every block gets its label - binding one costs no code - where the text writes only those jumped to)
-            buf.bind(self._label(b))
+        def _emit_blk_body_asm(blk: Blk, *, skip_dbgloc: bool) -> None:
             run_data: bytearray | None = None
-            paired = pair_block(b.ins, e.fn, slot_offset, b)
-            for item in (b.ins if paired is None else paired):
+            paired = pair_block(blk.ins, e.fn, slot_offset, blk)
+            for item in (blk.ins if paired is None else paired):
                 if isinstance(item, MemPair):
                     mnem = 'stp' if item.is_store else ('ldpsw' if item.signed_word else 'ldp')
                     zreg = Arm64Registers.WZR if item.cls == KW else Arm64Registers.XZR
@@ -900,8 +888,9 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
 
                 i = item
                 if i.op == O.dbgloc:
-                    self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
-                    run_data = None
+                    if not skip_dbgloc:
+                        self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
+                        run_data = None
                     continue
 
                 if i.op == O.coldmap:
@@ -961,6 +950,68 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 self._rec = None
                 run_data = None
 
+        def _emit_jmptab_asm(tb: Blk) -> None:
+            rn = _reg(self._jzreg(tb, KW, e), KW)
+            tgts = tb.targets or []
+            if inline_jt:
+                jlbl = Label()
+                asm.emit('adr', _X16, jlbl)
+                emit('mov', _W17, rn)
+                emit('ldrsw', _X17, Arm64MemReg(_X16, _X17, shift=2))
+                emit('add', _X16, _X16, _X17)
+                emit('br', _X16)
+                buf.bind(jlbl)
+                for t in tgts:
+                    tlbl = self._label(t)
+
+                    def _patch_jt_entry_inline(
+                            pc: int,
+                            resolve: ta.Callable[[Label], int],
+                            _t: Label = tlbl,
+                            _base: Label = jlbl,
+                    ) -> bytes:
+                        return _PACK_I32(resolve(_t) - resolve(_base))
+
+                    buf.put_patch(4, _patch_jt_entry_inline)
+                return
+
+            jlbl_opt = jt_lbl_by_blk.get(id(tb))
+            if jlbl_opt is None:
+                jlbl = Label()
+                jt_lbl_by_blk[id(tb)] = jlbl
+                jtables.append((jlbl, tgts))
+            else:
+                jlbl = jlbl_opt
+            asm.emit('adr', _X16, jlbl)
+            emit('mov', _W17, rn)
+            emit('ldrsw', _X17, Arm64MemReg(_X16, _X17, shift=2))
+            emit('add', _X16, _X16, _X17)
+            emit('br', _X16)
+
+        def _emit_b_or_dup_asm(dst: Blk | None) -> None:
+            if dst is not None and id(dst) in dup_ids:
+                _emit_blk_body_asm(dst, skip_dbgloc=True)
+                if dst.jmp.type == J.ret0:
+                    self._emit_epilogue_asm(e, omit_fp, rclob_plan)
+                else:
+                    _emit_jmptab_asm(dst)
+            else:
+                asm.emit('b', self._label(dst))
+
+        abort = self._ctx.check_abort
+        blk_i = 0
+        b: Blk | None = e.fn.start
+        while b is not None:
+            if abort is not None and (blk_i & 127) == 0:
+                abort()
+            blk_i += 1
+            if id(b) in dead_ids:
+                b = b.link
+                continue
+            # (every block gets its label - binding one costs no code - where the text writes only those jumped to)
+            buf.bind(self._label(b))
+            _emit_blk_body_asm(b, skip_dbgloc=False)
+
             if b.ins and b.ins[-1].op == O.coldmap and fn.cold_sites[rsval(b.ins[-1].arg0)].is_ret:
                 b = b.link
                 continue
@@ -973,33 +1024,10 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
 
             elif jt == J.jmp:
                 if b.s1 is not b.link:
-                    asm.emit('b', self._label(b.s1))
+                    _emit_b_or_dup_asm(b.s1)
 
             elif jt == J.jmptab:
-                rn = _reg(self._jzreg(b, KW, e), KW)
-                jlbl = Label()
-                tgts = b.targets or []
-                asm.emit('adr', _X16, jlbl)
-                emit('mov', _W17, rn)
-                emit('ldrsw', _X17, Arm64MemReg(_X16, _X17, shift=2))
-                emit('add', _X16, _X16, _X17)
-                emit('br', _X16)
-                if inline_jt:
-                    buf.bind(jlbl)
-                    for tb in tgts:
-                        tlbl = self._label(tb)
-
-                        def _patch_jt_entry_inline(
-                                pc: int,
-                                resolve: ta.Callable[[Label], int],
-                                _t: Label = tlbl,
-                                _base: Label = jlbl,
-                        ) -> bytes:
-                            return _PACK_I32(resolve(_t) - resolve(_base))
-
-                        buf.put_patch(4, _patch_jt_entry_inline)
-                else:
-                    jtables.append((jlbl, tgts))
+                _emit_jmptab_asm(b)
 
             else:
                 n, target, other = branch_targets(b)
@@ -1027,7 +1055,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     asm.emit(_BCC[c][n], dest)
 
                 if other is not b.link:
-                    asm.emit('b', self._label(other))
+                    _emit_b_or_dup_asm(other)
 
             b = b.link
 

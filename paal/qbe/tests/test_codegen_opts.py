@@ -1626,3 +1626,241 @@ export function w $veto_unlikely(w %c, w %x) {
     pos_fast = asm_x.find('1(') if '1(' in asm_x else asm_x.find('$1,')
     pos_slow = asm_x.find('10(') if '10(' in asm_x else asm_x.find('$10,')
     assert 0 <= pos_fast < pos_slow, asm_x
+
+
+def test_gvn_known_bits_and_unsigned_interval_facts():
+    """Verify GVN known-bits + unsigned-interval propagation, branch refinement, and width soundness."""
+
+    il = """
+export function w $byte_range_and_ext(l %p) {
+@start
+    %b =w loadub %p
+    %b2 =w extub %b
+    %lt =w cultw %b2, 256
+    %eq =w ceqw %b2, 300
+    %disj =w and %b2, 256
+    %t1 =w add %lt, %eq
+    %r =w add %t1, %disj
+    ret %r
+}
+export function w $tag_bit_guard(l %x) {
+@start
+    %tag =l and %x, 7
+    %is_zero =w ceql %tag, 0
+    jnz %is_zero, @aligned, @unaligned
+@aligned
+    %m =l and %x, 3
+    %ok =w ceql %m, 0
+    %c =w cnel %tag, 5
+    %r =w add %ok, %c
+    ret %r
+@unaligned
+    ret 0
+}
+export function w $range_guard_and_const_prop(w %x) {
+@start
+    %c1 =w cultw %x, 10
+    jnz %c1, @small, @big
+@small
+    %c2 =w cultw %x, 20
+    %c3 =w ceqw %x, 15
+    %s =w sub %c2, %c3
+    %c4 =w ceqw %x, 5
+    jnz %c4, @five, @other
+@five
+    %y =w add %x, 3
+    %r5 =w add %s, %y
+    ret %r5
+@other
+    ret %s
+@big
+    ret 99
+}
+export function l $kl_extuw_elim(l %x) {
+@start
+    %m =l and %x, 65535
+    %e =l extuw %m
+    ret %e
+}
+export function l $kw_does_not_leak_to_kl(w %x) {
+@start
+    %m =w and %x, 255
+    %e =l extuw %m
+    ret %e
+}
+export function w $nonneg_signed_guard(w %x) {
+@start
+    %ge0 =w csgew %x, 0
+    jnz %ge0, @pos, @neg
+@pos
+    %lt10 =w csltw %x, 10
+    jnz %lt10, @inrange, @posbig
+@inrange
+    %chk =w cultw %x, 10
+    %sh =w sar %x, 1
+    %r =w add %chk, %sh
+    ret %r
+@posbig
+    ret 20
+@neg
+    ret -1
+}
+"""
+    asm_x = _compile_both_and_check_parity(il, 'amd64')
+    # `byte_range_and_ext` folds completely to `return 1` (zero loads/compares/ands needed).
+    br_sec = asm_x.split('byte_range_and_ext:\n', 1)[1].split('/* end function', 1)[0]
+    assert 'movzbl' not in br_sec and 'cmp' not in br_sec, br_sec
+
+    # `tag_bit_guard` folds `@aligned` straight to `return 2` without re-testing bits.
+    tb_sec = asm_x.split('tag_bit_guard:\n', 1)[1].split('/* end function', 1)[0]
+    assert '$2,' in tb_sec and '$3,' not in tb_sec and '$5,' not in tb_sec, tb_sec
+
+    # `range_guard_and_const_prop` folds `x < 20` -> 1, `x == 15` -> 0, and `x + 3` -> 8 inside `@five`.
+    rg_sec = asm_x.split('range_guard_and_const_prop:\n', 1)[1].split('/* end function', 1)[0]
+    assert '$20,' not in rg_sec and '$15,' not in rg_sec and '$9,' in rg_sec, rg_sec
+
+    # `kw_does_not_leak_to_kl` MUST preserve 32->64 zero extension (`movl %edi, %eax` / `andl $255, %eax`).
+    _compile_both_and_check_parity(il, 'arm64')
+
+    if platform.machine() not in ('x86_64', 'AMD64') or shutil.which('cc') is None:
+        return
+
+    out = _run_native_amd64(
+        il,
+        '#include <stdint.h>\n'
+        '#include <stdio.h>\n'
+        'extern uint32_t byte_range_and_ext(const uint8_t *p);\n'
+        'extern uint32_t tag_bit_guard(uint64_t x);\n'
+        'extern uint32_t range_guard_and_const_prop(uint32_t x);\n'
+        'extern uint64_t kl_extuw_elim(uint64_t x);\n'
+        'extern uint64_t kw_does_not_leak_to_kl(uint64_t x);\n'
+        'extern int32_t nonneg_signed_guard(int32_t x);\n'
+        'int main(void) {\n'
+        '  uint8_t b = 200;\n'
+        '  if (byte_range_and_ext(&b) != 1) return 1;\n'
+        '  if (tag_bit_guard(16) != 2 || tag_bit_guard(17) != 0) return 2;\n'
+        '  if (range_guard_and_const_prop(5) != 9) return 3;\n'
+        '  if (range_guard_and_const_prop(7) != 1) return 4;\n'
+        '  if (range_guard_and_const_prop(10) != 99) return 5;\n'
+        '  if (kl_extuw_elim(0x123456789ABCDEFULL) != 0xCDEFULL) return 6;\n'
+        '  if (kw_does_not_leak_to_kl(0xDEADBEEF00000042ULL) != 0x42ULL) return 7;\n'
+        '  if (nonneg_signed_guard(6) != 4 || nonneg_signed_guard(-3) != -1) return 8;\n'
+        '  if (nonneg_signed_guard(10) != 20) return 9;\n'
+        '  printf("ok\\n");\n'
+        '  return 0;\n'
+        '}\n',
+    )
+    assert out.strip() == 'ok'
+
+
+def test_emit_tail_duplication_ret_and_jmptab():
+    """Verify emit-time tail duplication of tiny `ret0` and shared `jmptab` blocks on amd64 and arm64."""
+
+    ret_il = """
+export function w $early_rets(w %x) {
+@start
+    %c0 =w ceqw %x, 0
+    jnz %c0, @r0, @n1
+@n1
+    %c1 =w ceqw %x, 1
+    jnz %c1, @r1, @n2
+@n2
+    %r2 =w add %x, 10
+    jmp @done
+@r0
+    jmp @done
+@r1
+    jmp @done
+@done
+    %res =w phi @r0 100, @r1 200, @n2 %r2
+    ret %res
+}
+"""
+    vm_il = """
+export function w $threaded_vm(l %ops, w %n) {
+@start
+    jmp @dispatch
+@dispatch
+    %pc =w phi @start 0, @h0 %pc0, @h1 %pc1, @h2 %pc2
+    %acc =w phi @start 0, @h0 %acc0, @h1 %acc1, @h2 %acc2
+    %p64 =l extuw %pc
+    %addr =l add %ops, %p64
+    %op =w loadub %addr
+    jmptab %op, @h0, @h1, @h2, @halt
+@h0
+    %acc0 =w add %acc, 1
+    %pc0 =w add %pc, 1
+    jmp @dispatch
+@h1
+    %acc1 =w add %acc, 10
+    %pc1 =w add %pc, 1
+    jmp @dispatch
+@h2
+    %acc2 =w mul %acc, 2
+    %pc2 =w add %pc, 1
+    jmp @dispatch
+@halt
+    ret %acc
+}
+"""
+    er_x = _compile_both_and_check_parity(ret_il, 'amd64')
+    assert er_x.count('\tret\n') >= 2, er_x
+    er_a = _compile_both_and_check_parity(ret_il, 'arm64')
+    assert er_a.count('\tret\n') >= 2, er_a
+
+    def _compile_asmemit(src_il: str, arch: str):
+        ctx = util.Context()
+        util.set_target(ctx, amd64_targ.t_amd64_sysv() if arch == 'amd64' else arm64_targ.t_arm64())
+        out_mod = AsmOut(Arch.AMD64 if arch == 'amd64' else Arch.ARM64)
+        Driver(ctx, None, asm=out_mod).parse(io.StringIO(src_il), '<test>')
+        return out_mod.finish(ctx)
+
+    # Verify shared `jmptab` tail duplication on both amd64 and arm64 (text + AsmOut).
+    vm_x = _compile_asm(vm_il, 'amd64')
+    assert vm_x.count('\tjmpq *') >= 4, vm_x
+    assert vm_x.count(':\n\t.long ') == 1, vm_x
+    mod_x = _compile_asmemit(vm_il, 'amd64')
+    assert any(s.data for s in mod_x.sections)
+
+    vm_a = _compile_asm(vm_il, 'arm64')
+    assert vm_a.count('\tbr\tx16\n') >= 4, vm_a
+    assert vm_a.count(':\n\t.word ') == 1, vm_a
+    mod_a = _compile_asmemit(vm_il, 'arm64')
+    assert any(s.data for s in mod_a.sections)
+
+    if platform.machine() not in ('x86_64', 'AMD64') or shutil.which('cc') is None:
+        return
+
+    from ...asm.objfmts.elf.writing import ElfWriter  # noqa: PLC0415
+
+    c_main = (
+        '#include <stdint.h>\n'
+        '#include <stdio.h>\n'
+        'extern int32_t early_rets(int32_t x);\n'
+        'extern int32_t threaded_vm(const uint8_t *ops, int32_t n);\n'
+        'int main(void) {\n'
+        '  if (early_rets(0) != 100 || early_rets(1) != 200 || early_rets(5) != 15) return 1;\n'
+        '  uint8_t prog[] = {0, 1, 2, 0, 2, 3};\n'
+        '  /* (((0 + 1 + 10) * 2) + 1) * 2 = 46 */\n'
+        '  if (threaded_vm(prog, 6) != 46) return 2;\n'
+        '  printf("ok\\n");\n'
+        '  return 0;\n'
+        '}\n'
+    )
+    out = _run_native_amd64(ret_il + '\n' + vm_il, c_main)
+    assert out.strip() == 'ok'
+
+    # Also link & execute the AsmOut ELF `.o` directly to verify binary patch encoding of duplicated `jmptab`.
+    mod_both = _compile_asmemit(ret_il + '\n' + vm_il, 'amd64')
+    obj_bytes = ElfWriter(Arch.AMD64).write(mod_both)
+    with tempfile.TemporaryDirectory() as td:
+        obj_p = os.path.join(td, 't.o')
+        c_p = os.path.join(td, 'main.c')
+        exe_p = os.path.join(td, 'a.out')
+        with open(obj_p, 'wb') as fb:
+            fb.write(obj_bytes)
+        with open(c_p, 'w') as fc:
+            fc.write(c_main)
+        subprocess.run(['cc', '-O2', '-no-pie', c_p, obj_p, '-o', exe_p], check=True)
+        res = subprocess.run([exe_p], capture_output=True, text=True, check=True)
+        assert res.stdout.strip() == 'ok'

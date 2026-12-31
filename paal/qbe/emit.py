@@ -18,6 +18,7 @@ from .lite.types import LOC_SLOT
 from .lite.types import LOC_SLOT_ADDR
 from .lite.types import LOC_UNDEF
 from .lite.types import StackMapLoc
+from .ops import J
 from .ops import O
 from .types import CADDR
 from .types import CBITS
@@ -84,6 +85,134 @@ def branch_targets(b: Blk, *, can_invert: bool = True) -> tuple[int, Blk | None,
             return 0, b.s1, b.s2
 
     return 1, b.s2, b.s1
+
+
+_NO_TAIL_DUP_OPS: frozenset[int] = frozenset((
+    O.call,
+    O.coldmap,
+    O.vastart,
+    O.vaarg,
+    O.fence,
+    O.blit0,
+    O.blit1,
+    O.alloc4,
+    O.alloc8,
+    O.alloc16,
+    O.ldarl,
+    O.stlrl,
+    O.stlrb,
+    O.casb,
+    O.ldarb,
+    O.ldarh,
+    O.ldarw,
+    O.stlrh,
+    O.stlrw,
+    O.xchgb,
+    O.xchgh,
+    O.xchgw,
+    O.xchgl,
+    O.xaddb,
+    O.xaddh,
+    O.xaddw,
+    O.xaddl,
+    O.cmpxchgb,
+    O.cmpxchgh,
+    O.cmpxchgw,
+    O.cmpxchgl,
+    O.xcasb,
+    O.xxchgb,
+    O.xxchgh,
+    O.xxchgw,
+    O.xxchgl,
+    O.xxaddb,
+    O.xxaddh,
+    O.xxaddw,
+    O.xxaddl,
+    O.xcmpxchgb,
+    O.xcmpxchgh,
+    O.xcmpxchgw,
+    O.xcmpxchgl,
+))
+
+
+def _is_coldmap_ret(b: Blk, fn: Fn) -> bool:
+    return bool(b.ins and b.ins[-1].op == O.coldmap and fn.cold_sites[rsval(b.ins[-1].arg0)].is_ret)
+
+
+def plan_tail_duplication(
+        fn: Fn,
+        *,
+        allow_ret: bool,
+        allow_jmptab: bool,
+        max_ret_ins: int = 3,
+        max_jmptab_ins: int = 8,
+) -> tuple[set[int], set[int]]:
+    """
+    Plan emit-time tail duplication of tiny `ret0` and `jmptab` blocks at unconditional `jmp` sites.
+
+    Returns `(dup_ids, dead_ids)` of `id(Blk)`:
+    - Any unconditional non-fallthrough jump (`J.jmp` or a conditional branch's `other` edge) targeting `t` with
+      `id(t) in dup_ids` emits `t`'s body and terminator inline instead of branching to `t`.
+    - Any block in `dead_ids` has zero remaining live non-inlined entries and can be omitted completely.
+    """
+
+    dup_ids: set[int] = set()
+    jt_targets: set[int] = set()
+
+    b = fn.start
+    while b is not None:
+        if b.targets is not None:
+            for tb in b.targets:
+                jt_targets.add(id(tb))
+
+        if not _is_coldmap_ret(b, fn):
+            jt = b.jmp.type
+            if (jt == J.ret0 and allow_ret) or (jt == J.jmptab and allow_jmptab):
+                limit = max_ret_ins if jt == J.ret0 else max_jmptab_ins
+                ok = True
+                nins = 0
+                for i in b.ins:
+                    op = i.op
+                    if op in (O.nop, O.dbgloc):
+                        continue
+                    if op in _NO_TAIL_DUP_OPS:
+                        ok = False
+                        break
+                    nins += 1
+                    if nins > limit:
+                        ok = False
+                        break
+                if ok:
+                    dup_ids.add(id(b))
+        b = b.link
+
+    if not dup_ids:
+        return dup_ids, set()
+
+    live_refs: set[int] = set(jt_targets)
+    if fn.start is not None:
+        live_refs.add(id(fn.start))
+
+    b = fn.start
+    while b is not None:
+        if _is_coldmap_ret(b, fn):
+            b = b.link
+            continue
+        jt = b.jmp.type
+        if jt == J.jmp:
+            s1 = b.s1
+            if s1 is not None and (s1 is b.link or id(s1) not in dup_ids):
+                live_refs.add(id(s1))
+        elif jt not in (J.ret0, J.hlt, J.jmptab):
+            _, target, other = branch_targets(b)
+            if target is not None:
+                live_refs.add(id(target))
+            if other is not None and (other is b.link or id(other) not in dup_ids):
+                live_refs.add(id(other))
+        b = b.link
+
+    dead_ids = dup_ids - live_refs
+    return dup_ids, dead_ids
 
 
 _SEC_TEXT = 0

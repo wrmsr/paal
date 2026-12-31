@@ -520,7 +520,7 @@ def test_addresses_that_are_memory_operands(tmp_path: ta.Any) -> None:
     assert any(line.startswith('ldur\t') for line in bodies['sub_neg']), bodies['sub_neg']
     assert any(line.startswith('stur\t') for line in bodies['sub_neg']), bodies['sub_neg']
     assert not any(line.startswith('sub\t') for line in bodies['sub_neg']), bodies['sub_neg']
-    assert sum(line.endswith(', #24]') for line in bodies['blocks']) == 2
+    assert sum(line.endswith(', #24]') for line in bodies['blocks']) >= 2
     assert not any(line.endswith(', #24') for line in bodies['blocks'])
     _check_bytes(il, text, str(tmp_path))
     _run(text, _memory_driver(cases), str(tmp_path))

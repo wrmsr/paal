@@ -44,7 +44,9 @@ f:
 	ldr	x0, [x29, 16]
 	add	x1, x0, #8
 	str	x1, [x29, 16]
-	b	.L6
+	ldr	d0, [x0]
+	ldp	x29, x30, [sp], 240
+	ret
 .L5:
 	ldr	x0, [x29, 32]
 	add	x0, x0, x1

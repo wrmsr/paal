@@ -12,7 +12,7 @@ _shr:
 	testl %eax, %eax
 	jnz Lbb2
 	movl $2, %eax
-	jmp Lbb3
+	ret
 Lbb2:
 	movl $1, %eax
 Lbb3:
@@ -33,7 +33,7 @@ _sar:
 	testl %eax, %eax
 	jnz Lbb6
 	movl $2, %eax
-	jmp Lbb7
+	ret
 Lbb6:
 	movl $1, %eax
 Lbb7:
@@ -54,7 +54,7 @@ _shll:
 	testq %rax, %rax
 	jnz Lbb10
 	movl $2, %eax
-	jmp Lbb11
+	ret
 Lbb10:
 	movl $1, %eax
 Lbb11:
@@ -75,7 +75,7 @@ _zero:
 	testl %eax, %eax
 	jnz Lbb14
 	movl $2, %eax
-	jmp Lbb15
+	ret
 Lbb14:
 	movl $1, %eax
 Lbb15:
@@ -94,7 +94,7 @@ _con:
 	shrl $3, %eax
 	jnz Lbb18
 	movl $2, %eax
-	jmp Lbb19
+	ret
 Lbb18:
 	movl $1, %eax
 Lbb19:

@@ -23,7 +23,7 @@ L6:
 	b	L1
 L8:
 	mov	w0, w4
-	b	L10
+	ret
 L9:
 	mov	w0, w4
 L10:

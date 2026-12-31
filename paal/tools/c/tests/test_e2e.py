@@ -1425,3 +1425,83 @@ def test_e2e_slice3_ptr_diff_mem_builtins_bitops_and_loop_rotation(tmp_path) -> 
     proc_pop = _run_linked_exe(tmp_path, 'slice3_pop', linked_pop.data)
     assert proc_pop.returncode == 0, f'rc={proc_pop.returncode} stderr={proc_pop.stderr!r}'
     assert proc_pop.stdout == 'slice3_ok\n'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_e2e_slice4a_computed_goto_vm_and_known_bits(tmp_path) -> None:
+    """End-to-end execution of computed-goto tail-duplicated VM, unreachable-default switch, and GVN facts."""
+
+    src = r"""
+    #include <stdio.h>
+    #include <stdint.h>
+
+    __attribute__((noinline)) int switch_exhaustive(int x) {
+        switch (x) {
+            case 0: return 10;
+            case 1: return 20;
+            case 2: return 30;
+            case 3: return 40;
+            case 4: return 50;
+            case 5: return 60;
+            default: __builtin_unreachable();
+        }
+    }
+
+    __attribute__((noinline)) int run_vm(const unsigned char *code) {
+        static const void * const tbl[5] = { &&op_inc, &&op_add5, &&op_dbl, &&op_dec, &&op_halt };
+        int acc = 0;
+        const unsigned char *pc = code;
+        goto *tbl[*pc++];
+    op_inc:
+        acc += 1;
+        goto *tbl[*pc++];
+    op_add5:
+        acc += 5;
+        goto *tbl[*pc++];
+    op_dbl:
+        acc *= 2;
+        goto *tbl[*pc++];
+    op_dec:
+        acc -= 1;
+        goto *tbl[*pc++];
+    op_halt:
+        return acc;
+    }
+
+    __attribute__((noinline)) int tag_and_range(uint64_t x, uint32_t idx) {
+        int out = 0;
+        if ((x & 7) == 0) {
+            if ((x & 3) == 0) out += 10;
+            if ((x & 7) == 5) out += 1000;
+        }
+        if (idx < 10u) {
+            if (idx < 20u) out += 1;
+            if (idx == 5u) out += (int)(idx + 3u);
+        }
+        return out;
+    }
+
+    int main(void) {
+        for (int i = 0; i < 6; i++) {
+            if (switch_exhaustive(i) != (i + 1) * 10) return 1;
+        }
+        /* (((0 + 1 + 5) * 2) - 1) * 2 + 5 = 27 */
+        unsigned char prog[] = { 0, 1, 2, 3, 2, 1, 4 };
+        if (run_vm(prog) != 27) return 2;
+        if (tag_and_range(24, 5) != 19) return 3;
+        if (tag_and_range(24, 7) != 11) return 4;
+        if (tag_and_range(25, 12) != 0) return 5;
+        printf("slice4a_ok\n");
+        return 0;
+    }
+    """
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver(verify_ir=True)
+    _, linked = drv.build_with_bundle(
+        [SourceInput('slice4a_e2e.c', src)],
+        bundle=bundle,
+        optimize=OptimizeConfig(level=2),
+    )
+    proc = _run_linked_exe(tmp_path, 'slice4a_e2e', linked.data)
+    assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
+    assert proc.stdout == 'slice4a_ok\n'

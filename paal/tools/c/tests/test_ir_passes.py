@@ -503,3 +503,59 @@ def test_slice3_noreturn_cold_expect_single_site_inline_and_loop_rotate():
     assert f'jl {loop_lbl}' in loop_hdr
     loop_body = loop_hdr.split(f'jl {loop_lbl}', 1)[0]
     assert '\tjmp ' not in loop_body
+
+
+def test_slice4a_unreachable_jmptab_bounds_and_computed_goto_tail_dup():
+    from ..targets import target_linux_arm64  # noqa: PLC0415
+
+    src = """
+    int switch_unreach(int x) {
+        switch (x) {
+            case 0: return 11;
+            case 1: return 22;
+            case 2: return 33;
+            case 3: return 44;
+            default: __builtin_unreachable();
+        }
+    }
+
+    int vm_computed_goto(const unsigned char *code) {
+        static const void * const tbl[4] = { &&op_add, &&op_sub, &&op_mul, &&op_ret };
+        int acc = 1;
+        const unsigned char *pc = code;
+        goto *tbl[*pc++];
+    op_add:
+        acc += 3;
+        goto *tbl[*pc++];
+    op_sub:
+        acc -= 1;
+        goto *tbl[*pc++];
+    op_mul:
+        acc *= 2;
+        goto *tbl[*pc++];
+    op_ret:
+        return acc;
+    }
+    """
+    drv = CompilerDriver(verify_ir=True)
+
+    for targ, indirect_tok, bounds_tok in (
+        (target_linux_amd64(), '\tjmpq *', 'jae '),
+        (target_linux_arm64(), '\tbr\tx16\n', 'b.hs\t'),
+    ):
+        cfg = CompileConfig(
+            target=targ,
+            optimize=OptimizeConfig(level=2),
+            emit_asm_text=True,
+        )
+        res = drv.compile_unit(SourceInput('vm.c', src), config=cfg)
+        asm = res.unit.asm_text or ''
+
+        sw_sec = asm.split('switch_unreach:', 1)[1].split('.type ', 1)[0]
+        assert indirect_tok in sw_sec, sw_sec
+        assert bounds_tok not in sw_sec, sw_sec
+
+        vm_sec = asm.split('vm_computed_goto:', 1)[1].split('.type ', 1)[0]
+        # Computed-goto default is unreachable (no bounds check) and each handler gets its own indirect jump.
+        assert bounds_tok not in vm_sec, vm_sec
+        assert vm_sec.count(indirect_tok) >= 4, vm_sec

@@ -802,3 +802,52 @@ intentionally skipped** (no default-omit switch was added; `CompileConfig.frame_
   `check_regressions.py`, 22/22 `llvm-mc` encoding sweeps, compilation of all 18 `paal/_rt/*.c` files (`verify_ir=True`,
   0 errors), and 2,037 passed / 204 skipped / 0 failed across `paal/tools/c/tests/`, `x/llpy2/tests/`,
   `paal/qbe/tests/`, `paal/asm/**/tests/`, and `paal/hir/vault/tests/test_portable_bundle.py`.
+
+### 5.4 Slice 4A - GVN Known-Bits/Intervals & Emit-Time Tail Duplication (Completed, `057899fb`)
+
+Implemented Slice 4 items 2 and 5 across `paal/qbe` and `paal/tools/c`:
+
+1. **Compact known-bits & unsigned-interval facts in `paal/qbe/gvn.py`:**
+   - Added a compact per-temp `_IntFact(z0, o1, umin, umax)` lattice propagated in RPO alongside `_dedupins`, with
+     strict separation between context-insensitive `_def_facts` (safe under global GVN deduplication + GCM hoisting)
+     and dominating branch-guard refinements (`_fact_jnzs`, filtered via `_branch_ranges`) used only to fold/kill ops
+     in dominated blocks or fold `J.jnz` terminators.
+   - Enforced strict QBE width semantics (`KW` facts never extrapolate to `KL` without `extuw`; `KL` facts truncate to
+     low 32 bits for `KW` uses). Handles loads (`loadub`/`loaduh`/`loaduw`), compares, `ctz`/`clz`/`popcnt`,
+     extensions, `and`/`or`/`xor`, `shl`/`shr`/`sar`, non-overflowing `add`/`sub`/`mul`, constant `udiv`/`urem`,
+     acyclic merge phis, unsigned/non-negative signed branch guards, and bitmask guards `(x & M) == C` / `!= C`.
+   - Eliminates redundant tag/bounds comparisons, redundant `ext*` ops, no-op/disjoint masks, `sar -> shr` on
+     non-negative values, exact-constant expressions under equality guards, and provably-constant branches.
+2. **Emit-time tail duplication of tiny `ret0` and `jmptab` blocks (`paal/qbe/emit.py`, `amd64/{emit,asmemit}.py`,
+   `arm64/{emit,asmemit}.py`):**
+   - Added shared `plan_tail_duplication` in `paal/qbe/emit.py` so text `emit.py` and binary `asmemit.py` stay 100%
+     byte-identical on both `amd64` and `arm64` (preserving async `.eh_frame` CFI `remember_state`/`restore_state` and
+     ARM64 `tbz`/`adr` range budgets).
+   - At unconditional non-fallthrough jumps (`J.jmp` and conditional branch `other` edges) targeting eligible tiny
+     `J.ret0` (`<= 3` ins, `<= 2` callee-saves, no `dynalloc`) or `J.jmptab` (`<= 8` ins, no `coldmap`/calls/atomics)
+     blocks, emits the target body + `ret`/`jmpq *%reg`/`br x16` inline while sharing a single jump table per `jmptab`
+     block and omitting now-unreachable original blocks.
+3. **Unreachable `jmptab` bounds-check elision (`paal/tools/c/backend/qbelower.py`):**
+   - Detected `Unreachable()` default targets (including jump-only chains such as `default: __builtin_unreachable();`
+     and computed-goto `cg_undef_`) in `_lower_function` and elided the `ult` bounds check before `il.JmpTab` (also
+     lowering dense unreachable-default switches starting at 4 cases). Combined with emit-time `jmptab` tail
+     duplication, C computed-goto interpreters emit per-handler indirect jumps with zero bounds checks and a single
+     shared jump table.
+
+#### Slice 4A Measured Results (Linux `amd64`, Intel Xeon, best of 5, `-O2`, `unroll=False`)
+
+| Microbenchmark / Metric | Before Slice 4A (`165ce296`) | After Slice 4A | Speedup / Delta | Reference (`gcc -O2`) |
+| --- | ---: | ---: | ---: | ---: |
+| `computed_goto_vm` (16-op threaded VM) | 98.06 ms | **57.50 ms** | **1.71x** | 41.62 ms |
+| `switch_unreach` (`default: __builtin_unreachable()`) | 46.35 ms | **40.04 ms** | **1.16x** | 47.78 ms |
+| `known_bits_guards` (tag masks + unsigned bounds) | 48.22 ms | **29.51 ms** | **1.63x** | 38.81 ms |
+| `early_rets` (leaf shared-epilogue early returns) | 60.13 ms | **51.10 ms** | **1.18x** | 51.47 ms |
+| JIT corpus changed cases (`amd64`, 6 cases) | 47,704 ins | **47,021 ins** | **-683 ins (-1.43%)** | - |
+| JIT corpus changed cases (`arm64`, 13 cases) | 50,234 ins | **49,690 ins** | **-544 ins (-1.08%)** | - |
+
+- **Verification:** `ruff`, `flake8`, `paal.tools.precheck`, full-repo `mypy` (1,498 source files, 0 errors), 25/25
+  `check_regressions.py`, 37 golden snapshots updated via `paal.qbe.tests.golden`, and 2,024 passed / 204 skipped / 0
+  failed across `paal/qbe/tests/` (including `test_asmemit.py`, `test_arm64_selection.py`, `test_jmptab.py`,
+  `test_diff.py`, and `test_jitcases.py`), `paal/tools/c/tests/`, `x/llpy2/tests/`, and 6 HIR suites
+  (`test_generators`, `test_direct_entries`, `test_inlined_loops`, `test_pure_calls_and_wrappers`,
+  `test_containers_and_guards`, `test_portable_bundle`).

@@ -18,6 +18,7 @@ from ..emit import elf_emitfnfin
 from ..emit import emitdbgloc
 from ..emit import emitfnlnk
 from ..emit import plan_coldmaps
+from ..emit import plan_tail_duplication
 from ..load import loadsz
 from ..load import storesz
 from ..ops import JJF
@@ -1032,7 +1033,47 @@ class _Arm64Emitfn:
         return plan
 
     @staticmethod
-    def _block_max_offsets(e: _E) -> dict[int, int] | None:
+    def _plan_arm64_tail_dup(
+            e: _E,
+            rclob_plan: ta.Sequence[tuple[str, int, int, int]],
+    ) -> tuple[bool, set[int], set[int]]:
+        est_bytes = 0
+        b_sz = e.fn.start
+        while b_sz is not None:
+            est_bytes += len(b_sz.ins) * 12 + 32 + (len(b_sz.targets) * 4 if b_sz.targets is not None else 0)
+            b_sz = b_sz.link
+        inline_jt = est_bytes >= 700_000
+        allow_ret = not e.fn.dynalloc and len(rclob_plan) <= 2
+        allow_jmptab = est_bytes < 500_000
+        dup_ids, dead_ids = plan_tail_duplication(
+            e.fn,
+            allow_ret=allow_ret,
+            allow_jmptab=allow_jmptab,
+        )
+        if dup_ids and allow_jmptab:
+            extra = 0
+            b_ck = e.fn.start
+            while b_ck is not None:
+                jt = b_ck.jmp.type
+                if jt == J.jmp:
+                    s1 = b_ck.s1
+                    if s1 is not b_ck.link and s1 is not None and id(s1) in dup_ids:
+                        extra += len(s1.ins) * 12 + 32
+                elif jt not in (J.ret0, J.hlt, J.jmptab):
+                    _, _, other = branch_targets(b_ck)
+                    if other is not b_ck.link and other is not None and id(other) in dup_ids:
+                        extra += len(other.ins) * 12 + 32
+                b_ck = b_ck.link
+            if est_bytes + extra >= 700_000:
+                dup_ids, dead_ids = plan_tail_duplication(
+                    e.fn,
+                    allow_ret=allow_ret,
+                    allow_jmptab=False,
+                )
+        return inline_jt, dup_ids, dead_ids
+
+    @staticmethod
+    def _block_max_offsets(e: _E, dup_ids: ta.AbstractSet[int] = frozenset()) -> dict[int, int] | None:
         """
         Conservative per-block start/end byte upper-bound positions, used only when the function has tbz/tbnz
         branches (whose 14-bit signed offset is +-32 KB). Returning None means no tbz/tbnz exists in the function.
@@ -1058,6 +1099,14 @@ class _Arm64Emitfn:
         while b is not None:
             offs[b.id] = pos
             pos += len(b.ins) * 16 + 40 + (len(b.targets) * 4 if b.targets is not None else 0)
+            if dup_ids:
+                jt = b.jmp.type
+                if jt == J.jmp and b.s1 is not b.link and b.s1 is not None and id(b.s1) in dup_ids:
+                    pos += len(b.s1.ins) * 16 + 40
+                elif jt not in (J.jmp, J.ret0, J.hlt, J.jmptab):
+                    _, _, other = branch_targets(b)
+                    if other is not b.link and other is not None and id(other) in dup_ids:
+                        pos += len(other.ins) * 16 + 40
             b = b.link
 
         offs[-1] = pos
@@ -1197,7 +1246,8 @@ class _Arm64Emitfn:
         self._framelayout(e)
         omit_fp = self._omit_fp(e)
         rclob_plan = [] if omit_fp else self._rclob_plan(e)
-        tb_off = self._block_max_offsets(e)
+        inline_jt, dup_ids, dead_ids = self._plan_arm64_tail_dup(e, rclob_plan)
+        tb_off = self._block_max_offsets(e, dup_ids)
 
         if e.fn.vararg and not self._ctx.T.apple:
             for n in range(7, -1, -1):
@@ -1246,33 +1296,13 @@ class _Arm64Emitfn:
         jt0 = self._ctx[self._jt0]
         jt_next = jt0
         jtables: list[tuple[str, list[Blk]]] = []
-        est_bytes = 0
-        b_sz = e.fn.start
-        while b_sz is not None:
-            est_bytes += len(b_sz.ins) * 12 + 32 + (len(b_sz.targets) * 4 if b_sz.targets is not None else 0)
-            b_sz = b_sz.link
-        inline_jt = est_bytes >= 700_000
+        jt_lbl_by_blk: dict[int, str] = {}
         asloc = self._ctx.T.asloc
         bb0 = self._ctx[self._id0]
 
-        jt_targets: set[int] = set()
-        b_jt = e.fn.start
-        while b_jt is not None:
-            if b_jt.targets is not None:
-                for tb in b_jt.targets:
-                    jt_targets.add(id(tb))
-            b_jt = b_jt.link
-
-        lbl = False
-        b: Blk | None = e.fn.start
-        while b is not None:
-            if lbl or b.npred > 1 or id(b) in jt_targets:
-                e.f.write(f'{self._ctx.T.asloc}{self._ctx[self._id0] + b.id}:\n')
-            if b.comments:
-                for note in b.comments:
-                    e.f.write(f'\t// {note}\n')
-            paired = pair_block(b.ins, e.fn, slot_offset, b)
-            for item in (b.ins if paired is None else paired):
+        def _emit_blk_body(blk: Blk, *, skip_dbgloc: bool) -> None:
+            paired = pair_block(blk.ins, e.fn, slot_offset, blk)
+            for item in (blk.ins if paired is None else paired):
                 if isinstance(item, MemPair):
                     mnem = 'stp' if item.is_store else ('ldpsw' if item.signed_word else 'ldp')
                     zname = 'wzr' if item.cls == KW else 'xzr'
@@ -1297,8 +1327,73 @@ class _Arm64Emitfn:
                         e.f.write(f'\tmovz\tw17, #{sid & 0xFFFF}\n\tmovk\tw17, #{hex(sid >> 16)}, lsl #16\n')
                     cm_lbl = f'{self._ctx.T.asloc}cm{cm0 + tramp_of_site[sidx]}'
                     e.f.write(f'\t{"b" if site.is_ret else "bl"}\t{cm_lbl}\n')
+                elif skip_dbgloc and item.op == O.dbgloc:
+                    continue
                 else:
                     self._emitins(item, e)
+
+        def _emit_jmptab(tb: Blk) -> None:
+            nonlocal jt_next
+            rn = _rname(self._jzreg(tb, KW, e), KW)
+            tgts = tb.targets or []
+            if inline_jt:
+                jlbl = f'{asloc}jt{jt_next}'
+                jt_next += 1
+                e.f.write(
+                    f'\tadr\tx16, {jlbl}\n'
+                    f'\tmov\tw17, {rn}\n'
+                    f'\tldrsw\tx17, [x16, x17, lsl #2]\n'
+                    f'\tadd\tx16, x16, x17\n'
+                    f'\tbr\tx16\n',
+                )
+                e.f.write(f'{jlbl}:\n')
+                for t in tgts:
+                    e.f.write(f'\t.word {asloc}{bb0 + self._bid(t)} - {jlbl}\n')
+                return
+            jlbl = jt_lbl_by_blk.get(id(tb), '')
+            if not jlbl:
+                jlbl = f'{asloc}jt{jt_next}'
+                jt_next += 1
+                jt_lbl_by_blk[id(tb)] = jlbl
+                jtables.append((jlbl, tgts))
+            e.f.write(
+                f'\tadr\tx16, {jlbl}\n'
+                f'\tmov\tw17, {rn}\n'
+                f'\tldrsw\tx17, [x16, x17, lsl #2]\n'
+                f'\tadd\tx16, x16, x17\n'
+                f'\tbr\tx16\n',
+            )
+
+        def _emit_b_or_dup(dst: Blk | None) -> None:
+            if dst is not None and id(dst) in dup_ids:
+                _emit_blk_body(dst, skip_dbgloc=True)
+                if dst.jmp.type == J.ret0:
+                    self._emit_epilogue(e, omit_fp, rclob_plan)
+                else:
+                    _emit_jmptab(dst)
+            else:
+                e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(dst)}\n')
+
+        jt_targets: set[int] = set()
+        b_jt = e.fn.start
+        while b_jt is not None:
+            if b_jt.targets is not None:
+                for tb in b_jt.targets:
+                    jt_targets.add(id(tb))
+            b_jt = b_jt.link
+
+        lbl = False
+        b: Blk | None = e.fn.start
+        while b is not None:
+            if id(b) in dead_ids:
+                b = b.link
+                continue
+            if lbl or b.npred > 1 or id(b) in jt_targets:
+                e.f.write(f'{self._ctx.T.asloc}{self._ctx[self._id0] + b.id}:\n')
+            if b.comments:
+                for note in b.comments:
+                    e.f.write(f'\t// {note}\n')
+            _emit_blk_body(b, skip_dbgloc=False)
 
             lbl = True
             if b.ins and b.ins[-1].op == O.coldmap and fn.cold_sites[rsval(b.ins[-1].arg0)].is_ret:
@@ -1313,28 +1408,12 @@ class _Arm64Emitfn:
 
             elif jt == J.jmp:
                 if b.s1 is not b.link:
-                    e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s1)}\n')
+                    _emit_b_or_dup(b.s1)
                 else:
                     lbl = False
 
             elif jt == J.jmptab:
-                rn = _rname(self._jzreg(b, KW, e), KW)
-                jlbl = f'{asloc}jt{jt_next}'
-                jt_next += 1
-                tgts = b.targets or []
-                e.f.write(
-                    f'\tadr\tx16, {jlbl}\n'
-                    f'\tmov\tw17, {rn}\n'
-                    f'\tldrsw\tx17, [x16, x17, lsl #2]\n'
-                    f'\tadd\tx16, x16, x17\n'
-                    f'\tbr\tx16\n',
-                )
-                if inline_jt:
-                    e.f.write(f'{jlbl}:\n')
-                    for tb in tgts:
-                        e.f.write(f'\t.word {asloc}{bb0 + self._bid(tb)} - {jlbl}\n')
-                else:
-                    jtables.append((jlbl, tgts))
+                _emit_jmptab(b)
 
             else:
                 n, target, other = branch_targets(b)
@@ -1361,7 +1440,7 @@ class _Arm64Emitfn:
                     e.f.write(f'\tb{_CTOA[c][n]}\t{dest}\n')
 
                 if other is not b.link:
-                    e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(other)}\n')
+                    _emit_b_or_dup(other)
                 else:
                     lbl = False
 

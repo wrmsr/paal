@@ -16,6 +16,7 @@ from ..emit import elf_emitfnfin
 from ..emit import emitdbgloc
 from ..emit import emitfnlnk
 from ..emit import plan_coldmaps
+from ..emit import plan_tail_duplication
 from ..emit import stashbits
 from ..ops import JJF
 from ..ops import NOP
@@ -929,10 +930,42 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
         jt0 = self._ctx[self._jt0]
         e.jt0 = jt0
         jtables: list[tuple[int, list[Blk]]] = []
+        emitted_jts: set[int] = set()
         if fn.cold_sites:
             tramp_of_site, tramps = plan_coldmaps(
                 self._ctx, fn, lambda ref: self._slot(ref, e), self._FPR_MASK,
             )
+
+        dup_ids, dead_ids = plan_tail_duplication(
+            fn,
+            allow_ret=(not fn.dynalloc and e.nclob <= 2),
+            allow_jmptab=True,
+        )
+
+        def _emit_jmptab_term(tb: Blk) -> None:
+            jid = tb.jmp.bit
+            if jid not in emitted_jts:
+                emitted_jts.add(jid)
+                jtables.append((jid, tb.targets or []))
+            ja = tb.jmp.arg
+            if is_reg(ja):
+                f.write(f'\tjmpq *%{self._regtoa(ref_val(ja), _SLONG)}\n')
+            elif rtype(ja) == RSLOT:
+                f.write(f'\tjmpq *{self._slot(ja, e)}(%{self._regtoa(e.fp, _SLONG)})\n')
+            else:
+                die(f'invalid jmptab target {ja}')
+
+        def _emit_jmp_or_dup(dst: Blk | None) -> None:
+            if dst is not None and id(dst) in dup_ids:
+                for di in dst.ins:
+                    if di.op != O.dbgloc:
+                        self._emitins(di, e)
+                if dst.jmp.type == J.ret0:
+                    self._emit_epilogue(e)
+                else:
+                    _emit_jmptab_term(dst)
+            else:
+                f.write(f'\tjmp {self._ctx.T.asloc}bb{self._ctx[self._sysv_id0] + nn_id(dst)}\n')
 
         jt_targets: set[int] = set()
         b_jt = fn.start
@@ -945,6 +978,9 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
         lbl = False
         b: Blk | None = fn.start
         while b is not None:
+            if id(b) in dead_ids:
+                b = b.link
+                continue
             if lbl or b.npred > 1 or id(b) in jt_targets:
                 if any(pb.id >= b.id for pb in b.pred):
                     f.write('.p2align 4\n')
@@ -977,19 +1013,12 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
 
             elif jt == J.jmp:
                 if b.s1 is not b.link:
-                    f.write(f'\tjmp {self._ctx.T.asloc}bb{self._ctx[self._sysv_id0] + nn_id(b.s1)}\n')
+                    _emit_jmp_or_dup(b.s1)
                 else:
                     lbl = False
 
             elif jt == J.jmptab:
-                jtables.append((b.jmp.bit, b.targets or []))
-                ja = b.jmp.arg
-                if is_reg(ja):
-                    f.write(f'\tjmpq *%{self._regtoa(ref_val(ja), _SLONG)}\n')
-                elif rtype(ja) == RSLOT:
-                    f.write(f'\tjmpq *{self._slot(ja, e)}(%{self._regtoa(e.fp, _SLONG)})\n')
-                else:
-                    die(f'invalid jmptab target {ja}')
+                _emit_jmptab_term(b)
 
             else:
                 c = jt - JJF
@@ -999,7 +1028,7 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
 
                     # Jmp:
                     if other is not b.link:
-                        f.write(f'\tjmp {self._ctx.T.asloc}bb{self._ctx[self._sysv_id0] + nn_id(other)}\n')
+                        _emit_jmp_or_dup(other)
                     else:
                         lbl = False
                 else:
