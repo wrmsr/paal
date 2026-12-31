@@ -1029,3 +1029,70 @@ store-forwarding stall), and 16-byte register-passed structs (`{ ptr, len }`) ro
      entries.
    - Exposing `popcnt` (alongside `ctz`/`clz`/`bswap`) in `paal/mir` is a small additive change if JIT codegen ever
      needs `int.bit_count()` intrinsics.
+
+---
+
+### 5.6 CPython 3.15.3 Re-Profile, `jmptab`-Scoped GVN, and Inliner Tuning
+
+Re-compiling and profiling CPython 3.15.3 (GIL & `--disable-gil` FT) after Slices 1–4A exposed a major interpreter-loop
+bottleneck alongside two small C-IR inliner issues and a `long double` literal edge case in `math`/`cmath`:
+
+1. **`jmptab`-scoped GVN + `max_jmptab_ins = 12` (`paal/qbe/opt/gvn/engine.py`, `paal/qbe/emit/text.py`):**
+   - Disassembling `_PyEval_EvalFrameDefault` post-Slice-4A revealed that its single shared dispatch block still ran
+     **190 insns / 68 `(%rbp)` stack stores** (GIL) and **205 insns / 73 `(%rbp)` stack stores** (FT) unconditionally
+     on every bytecode before `jmp *`, blocking Slice 4A's emit-time `jmptab` tail-duplication (1 shared `jmp *` vs
+     GCC's ~260 per-opcode indirect jumps).
+   - **Root cause:** QBE's flat RPO GVN table (`_gvntbl`, inherited from upstream `qbe/gvn.c`) deduplicated pure
+     `oparg`/`stack_pointer`/`next_instr` expressions across mutually exclusive sibling `case` arms of the 257-way
+     `switch (opcode)` (`J.jmptab`), causing GCM to hoist ~60 speculative expressions into the dominating dispatch block.
+   - **Why `jmptab`-scoped rather than blanket dominator-only GVN:** Testing strict dominator-only GVN across all 13
+     JIT golden cases showed that `paal`'s JIT heavily relies on 2-way `J.jnz` diamond CSE (e.g. 1,413 non-dominating
+     `jnz` hits in `opt_HttpHeaders_unpack`) to collapse merge `phi`s (`+599 insns / +324 spills` without it). Scoping
+     the guard strictly to `J.jmptab` switch-arm scopes (`e_sc == b_scope or dom(e, b)`, with zero overhead when a
+     function contains no `jmptab`) preserved **100% byte-identical JIT & upstream golden outputs (0 golden diffs)**
+     while collapsing `_PyEval_EvalFrameDefault`'s dispatch block from 190–205 insns down to 5–10 insns.
+   - Raising `plan_tail_duplication`'s `max_jmptab_ins` from `8` to `12` enabled emit-time tail-duplication on BOTH
+     builds: GIL `_PyEval_EvalFrameDefault` jumped from **1 -> 258** per-opcode `jmp *` dispatch tails, and FT jumped
+     from **1 -> 260** (matching `gcc -O3`'s `260` / `262` computed-goto dispatch sites without enabling C computed
+     gotos!).
+
+2. **`InlinePass` cold-error helper guard & single-site loop-pressure guard (`paal/tools/c/ir/passes/inline.py`):**
+   - Kept call-dense / error-sentinel non-`inline` helpers (like `_json.c`'s `raise_errmsg`, previously cloned 7x into
+     `scanstring_unicode`) and multi-block `.unlikely` call sites out-of-line: `scanstring_unicode` shrank `1,074 -> 848`
+     insns (`42 -> 26` calls), while allowing non-loop dispatchers (`scan_once_unicode`) a larger single-site budget
+     (`768` insts, `568 -> 1,274` insns).
+   - Prevented single-site inlining from merging loop-containing callees (`binarysort`, `count_run`, `found_new_run`,
+     `merge_init`) into already-large looped callers (`list_sort_impl` with `>= 32` blocks): `list_sort_impl` returned
+     from `1,300 insns / 311 rbp` to **`631 insns / 112 rbp`**.
+
+3. **Compile-time `long double` literal conversion (`paal/tools/c/frontend/lowering/exprs.py`):**
+   - Lowered compile-time `long double` literals explicitly cast or implicitly passed to `float`/`double` (such as
+     CPython's `Py_MATH_TAU = 6.2831...L` passed to `PyFloat_FromDouble(double)`) directly to `IR_F32`/`IR_F64` without
+     weakening the Slice 1 fail-closed 16-byte `long double` runtime ABI check. All **22/22** shared extension modules
+     (including `math` and `cmath`) now build cleanly on Linux `amd64` for both GIL and FT.
+
+#### CPython 3.15.3 / 3.15.3t Results (live 3-way vs `GCC 13.3.0 -O3` with computed gotos)
+
+- **Build:** 204/204 GIL core TUs (`138.3s`, `6.29 MB`), 204/204 FT core TUs (`151.0s`, `7.04 MB`), 22/22 sharedmods
+  each (`math` & `cmath` passing).
+- **Full 9-benchmark suite (median of 5; cold startup median of 9):**
+
+| Benchmark | `gcc -O3` GIL | R2 GIL | **Now GIL** | Ratio (R0 -> R2 -> **Now**) | `gcc -O3` FT | R2 FT | **Now FT** | Ratio (R0 -> R2 -> **Now**) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `startup` | 14.31 ms | 14.73 ms | **13.61 ms** | 1.25x -> 1.03x -> **0.95x** | 16.81 ms | 18.69 ms | **16.49 ms** | 1.57x -> 1.11x -> **0.98x** |
+| `str_ops` | 79.16 ms | 90.65 ms | **86.98 ms** | 1.52x -> 1.15x -> **1.10x** | 93.01 ms | 99.97 ms | **88.70 ms** | 1.81x -> 1.07x -> **0.95x** |
+| `json_rt` | 41.74 ms | 52.72 ms | **48.04 ms** | 1.64x -> 1.26x -> **1.15x** | 47.00 ms | 59.39 ms | **52.65 ms** | 1.89x -> 1.26x -> **1.12x** |
+| `dict_120k` | 106.72 ms | 152.05 ms | **101.74 ms** | 1.88x -> 1.42x -> **0.95x** | 131.46 ms | 199.10 ms | **128.99 ms** | 1.99x -> 1.51x -> **0.98x** |
+| `sort_120k` | 35.94 ms | 58.32 ms | **42.11 ms** | 2.00x -> 1.62x -> **1.17x** | 42.31 ms | 66.86 ms | **46.93 ms** | 2.12x -> 1.58x -> **1.11x** |
+| `int_loop` | 279.60 ms | 553.70 ms | **308.04 ms** | 2.95x -> 1.98x -> **1.10x** | 306.90 ms | 669.66 ms | **411.21 ms** | 3.19x -> 2.18x -> **1.34x** |
+| `oop_alloc` | 47.93 ms | 145.09 ms | **57.34 ms** | 4.73x -> 3.03x -> **1.20x** | 56.33 ms | 190.59 ms | **69.59 ms** | 4.83x -> 3.38x -> **1.24x** |
+| `nbody` | 22.22 ms | 84.24 ms | **28.61 ms** | 5.62x -> 3.79x -> **1.29x** | 32.14 ms | 113.03 ms | **39.89 ms** | 4.68x -> 3.52x -> **1.24x** |
+| `fib(28)` | 48.23 ms | 282.71 ms | **89.67 ms** | 8.35x -> 5.86x -> **1.86x** | 57.37 ms | 360.44 ms | **95.49 ms** | 7.47x -> 6.28x -> **1.66x** |
+| **Geomean (excl. startup)** | **1.00x** | *2.14x* | - | **2.97x -> 2.14x -> 1.21x** | **1.00x** | *2.19x* | - | **3.07x -> 2.19x -> 1.19x** |
+
+- **4-thread FT scaling (`4 x 400k int_loop`):** `354.7 ms -> 94.1 ms` (**3.77x scaling**, **1.11x** vs `gcc -O3`'s
+  `84.4 ms`, down from R2's `180.7 ms`).
+- **Pure-C 10-bench geomean:** **1.13x** (GIL) / **1.09x** (FT), with mixed Python+C `py_slot_init` dropping to
+  **1.06x** GIL / **1.18x** FT and `py_slot_step` dropping from `4.03x -> 1.52x` GIL and `3.73x -> 1.33x` FT.
+- **Verification:** `ruff`, `flake8`, `precheck`, `mypy` (0 errors); **1,932 / 1,932** `paal/qbe/tests` +
+  `paal/tools/c/tests` passing with **0 golden snapshot diffs**.

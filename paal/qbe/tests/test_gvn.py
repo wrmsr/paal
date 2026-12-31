@@ -178,3 +178,58 @@ export function l $cyc(l %c, l %wide) {
     assert not qcopy.defwidthle(fn2, by_name2['res'], 8)
     assert not qcopy.defwidthle(fn2, by_name2['p2'], 8)
     cfg.free_fn(fn2)
+
+
+def test_gvn_is_dominator_scoped_and_does_not_hoist_across_jmptab_siblings():
+    """
+    GVN must CSE identical pure expressions when the earlier definition dominates the later one, but must NOT CSE
+    across mutually non-dominating sibling arms of a `jmptab` switch (which would otherwise cause GCM to hoist
+    speculative per-case arithmetic into the shared dispatch block and block `jmptab` tail duplication).
+    """
+
+    import io
+
+    from .. import driver
+    from ..amd64.targ import t_amd64_sysv
+    from ..ir.options import CompileOptions
+
+    il = """
+export function l $dispatch(w %op, l %arg, l %base) {
+@start
+    %dom_a =l mul %arg, 13
+    jmp @disp
+@disp
+    jmptab %op, @c0, @c1, @c2, @c3
+@c0
+    %u0 =l mul %arg, 13
+    %s0 =l shl %arg, 3
+    %p0 =l add %base, %s0
+    %r0 =l add %u0, %p0
+    ret %r0
+@c1
+    %s1 =l shl %arg, 3
+    %p1 =l add %base, %s1
+    %r1 =l add %p1, 1
+    ret %r1
+@c2
+    %s2 =l shl %arg, 3
+    %p2 =l add %base, %s2
+    %r2 =l add %p2, 2
+    ret %r2
+@c3
+    %r3 =l add %dom_a, 1
+    ret %r3
+}
+"""
+    out = io.StringIO()
+    drv = driver.Driver(t_amd64_sysv(), out, options=CompileOptions(trusted_ir=False))
+    drv.parse(io.StringIO(il), '<test>')
+    asm = out.getvalue()
+
+    # The shared dispatch block before the indirect jump must NOT contain hoisted `shl $3` from @c0/@c1/@c2.
+    fn_asm = asm.split('dispatch:', 1)[1]
+    before_jmp = fn_asm.split('jmpq *', 1)[0]
+    assert 'shlq $3' not in before_jmp
+    assert 'leaq (,' not in before_jmp
+    # Dominating `%dom_a =l mul %arg, 13` in @start MUST still be CSE'd with `%u0` in @c0 (only one `$13` multiply).
+    assert fn_asm.count('$13') == 1

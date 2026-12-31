@@ -71,6 +71,7 @@ from ...types import C_VOID
 from ...types import C_VOID_PTR
 from ...types import ArrayType
 from ...types import CType
+from ...types import FloatKind
 from ...types import FloatType
 from ...types import FuncType
 from ...types import PtrType
@@ -321,6 +322,33 @@ class ExprLowerer:
     ##
     # Main expression lowering.
 
+    def _try_lower_long_double_lit_as(self, node: ExprNode, target_ty: CType) -> TypedVal | None:
+        """
+        Compile-time conversion of a `long double` literal (e.g. `Py_MATH_TAU = 6.283...L`) directly to `float` or
+        `double` without requiring a 16-byte runtime `long double` ABI.
+        """
+
+        clean_dst = strip_quals(target_ty)
+        if not isinstance(clean_dst, FloatType) or clean_dst.kind not in (FloatKind.FLOAT, FloatKind.DOUBLE):
+            return None
+
+        sign = 1.0
+        cur: ExprNode = node
+        while isinstance(cur, UnaryExpr) and cur.op in ('+', '-'):
+            if cur.op == '-':
+                sign = -sign
+            cur = cur.operand
+
+        if not isinstance(cur, FloatLitExpr):
+            return None
+
+        fval, fty = parse_float_literal(cur.raw)
+        if not isinstance(fty, FloatType) or fty.kind is not FloatKind.LONG_DOUBLE:
+            return None
+
+        ir_ty = self._s.typeconv.to_ir_scalar(clean_dst)
+        return TypedVal(FloatConst(sign * fval, ir_ty), clean_dst)
+
     def lower_expr(self, node: ExprNode) -> TypedVal:
         if isinstance(node, IntLitExpr):
             ival, ity = parse_int_literal(node.raw, self._s.target)
@@ -386,9 +414,12 @@ class ExprLowerer:
 
         if isinstance(node, CastExpr):
             dst_ty = self._s.type_resolver.resolve_type_name(node.type_name)
-            cast_val = self.lower_expr(node.expr)
             if isinstance(dst_ty, VoidType):
+                self.lower_expr(node.expr)
                 return TypedVal(IntConst(0, IR_I32), C_VOID)
+            if (ld_conv := self._try_lower_long_double_lit_as(node.expr, dst_ty)) is not None:
+                return ld_conv
+            cast_val = self.lower_expr(node.expr)
             return self._s.convert(cast_val, dst_ty)
 
         if isinstance(node, (IndexExpr, MemberExpr)):
@@ -1097,15 +1128,19 @@ class ExprLowerer:
         vararg_start = fixed_n if (ftype.vararg or ftype.unprototyped) else None
 
         for idx, arg_node in enumerate(node.args):
-            av = self.lower_expr(arg_node)
             if idx < fixed_n:
                 param_ty = ftype.params[idx].ty
+                if (ld_conv := self._try_lower_long_double_lit_as(arg_node, param_ty)) is not None:
+                    call_args.append(CallArg(ld_conv.val, self._s.typeconv.to_ir_type(param_ty)))
+                    continue
+                av = self.lower_expr(arg_node)
                 if isinstance(param_ty, RecordRefType):
                     call_args.append(CallArg(av.val, self._s.typeconv.to_ir_type(param_ty)))
                 else:
                     cv = self._s.convert(av, param_ty)
                     call_args.append(CallArg(cv.val, self._s.typeconv.to_ir_type(param_ty)))
             else:
+                av = self.lower_expr(arg_node)
                 promo_ty = self._s.layout.default_vararg_promote(decay_type(av.ty))
                 if isinstance(promo_ty, RecordRefType):
                     call_args.append(CallArg(av.val, self._s.typeconv.to_ir_type(promo_ty)))

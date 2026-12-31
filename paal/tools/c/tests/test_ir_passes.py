@@ -559,3 +559,91 @@ def test_slice4a_unreachable_jmptab_bounds_and_computed_goto_tail_dup():
         # Computed-goto default is unreachable (no bounds check) and each handler gets its own indirect jump.
         assert bounds_tok not in vm_sec, vm_sec
         assert vm_sec.count(indirect_tok) >= 4, vm_sec
+
+
+def test_inliner_cold_error_guard_single_site_loop_guard_and_long_double_lit_conv():
+    """
+    Verify:
+    1. Call-dense / error-raising non-inline helpers (`raise_err`) are kept out-of-line across multiple sites.
+    2. Single-site loop helpers are NOT merged into an already-large looped caller (`loop_caller`).
+    3. Compile-time `long double` literals converted to `double` (e.g. CPython `Py_MATH_TAU`) lower cleanly on
+       16-byte `long double` targets while runtime `long double` arithmetic still fails closed.
+    """
+
+    extra_blocks = '\n'.join(
+        f'        if (x == {i}) acc += i * {i + 1};'
+        for i in range(1, 20)
+    )
+    src = f"""
+    extern void *ext_a(const char *s);
+    extern void *ext_b(void *p, int n);
+    extern void ext_c(void *p);
+    extern double ext_take_double(double d);
+
+    static void raise_err(const char *msg, int code) {{
+        void *m = ext_a(msg);
+        if (!m) return;
+        void *e = ext_b(m, code);
+        ext_c(e);
+    }}
+
+    int multi_caller(int n) {{
+        if (n < 0) {{ raise_err("neg", n); return -1; }}
+        if (n == 1) {{ raise_err("one", n); return -1; }}
+        if (n == 2) {{ raise_err("two", n); return -1; }}
+        return n * 2;
+    }}
+
+    static int big_loop_helper(int *buf, int n) {{
+        int s = 0;
+        for (int i = 0; i < n; i++) {{
+            if (buf[i] > 0) s += buf[i];
+            else if (buf[i] < -10) s -= buf[i];
+            else s ^= i;
+        }}
+        return s;
+    }}
+
+    int looped_caller(int *buf, int n, int x) {{
+        int acc = 0;
+        for (int i = 0; i < n; i++) {{
+            acc += buf[i];
+{extra_blocks}
+        }}
+        return acc + big_loop_helper(buf, n);
+    }}
+
+    double tau_double(void) {{
+        return ext_take_double(6.2831853071795864769252867665590057683943L) + (double)(-3.14159265358979323846L);
+    }}
+    """
+    drv = CompilerDriver(verify_ir=True)
+    cfg = CompileConfig(
+        target=target_linux_amd64(),
+        optimize=OptimizeConfig(level=2, unroll=False, rotate_loops=False),
+    )
+    ir = drv.compile_to_ir(SourceInput('inl_guard.c', src), config=cfg)
+    fn_by_name = {f.name: f for f in ir.functions}
+
+    # 1. raise_err stays out-of-line in multi_caller.
+    assert 'raise_err' in fn_by_name
+    mc_calls = [
+        inst.callee.name
+        for b in fn_by_name['multi_caller'].blocks
+        for inst in b.insts
+        if isinstance(inst, Call) and isinstance(inst.callee, SymAddr)
+    ]
+    assert mc_calls.count('raise_err') == 3
+
+    # 2. big_loop_helper stays out-of-line from looped_caller (both have loops & caller has >= 32 blocks).
+    assert 'big_loop_helper' in fn_by_name
+    lc_calls = [
+        inst.callee.name
+        for b in fn_by_name['looped_caller'].blocks
+        for inst in b.insts
+        if isinstance(inst, Call) and isinstance(inst.callee, SymAddr)
+    ]
+    assert 'big_loop_helper' in lc_calls
+
+    # 3. tau_double lowered cleanly to f64 without erroring on the compile-time long double literal.
+    assert 'tau_double' in fn_by_name

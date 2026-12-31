@@ -4774,23 +4774,24 @@ def _process_dataclass__2810721aaa92bc736f2af20afbebf14701c6fbdc():
 
 
 @_register(
-    installer_sha1='9957c9f75da396e1bdd76499bdc17d7c0503e954',
+    installer_sha1='7f5bfcc1e024a2f336603f22b8fdd415dc7eb23e',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
             ", False, False), ((('fn', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
             ", (('n_insts', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('agg_pa"
             "ram_readonly', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('single"
-            "_return_block', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False),"
-            " ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)"
-            "))"
+            "_return_block', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('has_l"
+            "oop', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('is_cold_error',"
+            " True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (),"
+            " ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.tools.c.ir.passes.inline', '_Candidate'),
     ),
 )
-def _process_dataclass__9957c9f75da396e1bdd76499bdc17d7c0503e954():
+def _process_dataclass__7f5bfcc1e024a2f336603f22b8fdd415dc7eb23e():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4813,13 +4814,15 @@ def _process_dataclass__9957c9f75da396e1bdd76499bdc17d7c0503e954():
                     self.fn == other.fn and
                     self.n_insts == other.n_insts and
                     self.agg_param_readonly == other.agg_param_readonly and
-                    self.single_return_block == other.single_return_block
+                    self.single_return_block == other.single_return_block and
+                    self.has_loop == other.has_loop and
+                    self.is_cold_error == other.is_cold_error
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('fn', 'n_insts', 'agg_param_readonly', 'single_return_block'))
+        __dc_gen__frozen_field_names__ = frozenset(('fn', 'n_insts', 'agg_param_readonly', 'single_return_block', 'has_loop', 'is_cold_error'))
 
         def __setattr__(
             self,
@@ -4848,6 +4851,8 @@ def _process_dataclass__9957c9f75da396e1bdd76499bdc17d7c0503e954():
                 self.n_insts,
                 self.agg_param_readonly,
                 self.single_return_block,
+                self.has_loop,
+                self.is_cold_error,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -4858,11 +4863,15 @@ def _process_dataclass__9957c9f75da396e1bdd76499bdc17d7c0503e954():
             n_insts,
             agg_param_readonly,
             single_return_block,
+            has_loop,
+            is_cold_error,
         ):
             __dc_gen__object_setattr__(self, 'fn', fn)
             __dc_gen__object_setattr__(self, 'n_insts', n_insts)
             __dc_gen__object_setattr__(self, 'agg_param_readonly', agg_param_readonly)
             __dc_gen__object_setattr__(self, 'single_return_block', single_return_block)
+            __dc_gen__object_setattr__(self, 'has_loop', has_loop)
+            __dc_gen__object_setattr__(self, 'is_cold_error', is_cold_error)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -4875,6 +4884,8 @@ def _process_dataclass__9957c9f75da396e1bdd76499bdc17d7c0503e954():
                 'n_insts',
                 'agg_param_readonly',
                 'single_return_block',
+                'has_loop',
+                'is_cold_error',
             ),
             return_type=None,
         )
@@ -4886,7 +4897,9 @@ def _process_dataclass__9957c9f75da396e1bdd76499bdc17d7c0503e954():
                 f"fn={self.fn!r}, "
                 f"n_insts={self.n_insts!r}, "
                 f"agg_param_readonly={self.agg_param_readonly!r}, "
-                f"single_return_block={self.single_return_block!r}"
+                f"single_return_block={self.single_return_block!r}, "
+                f"has_loop={self.has_loop!r}, "
+                f"is_cold_error={self.is_cold_error!r}"
                 ")"
             )
 

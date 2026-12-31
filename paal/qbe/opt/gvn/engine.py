@@ -128,11 +128,18 @@ class _Gvn:
 
         self.con01: list[Ref] = [R, R]  # 0 and 1
 
-        # The instructions that stand for their value, by (op, cls, the two arguments). qbe keeps them in an open
-        # addressing hash table; what it finds there - the one instruction equal to the one asked about - is what a
-        # dict finds, as an instruction's key does not change once it is in: uses are only rewritten in instructions
-        # yet to be visited.
-        self._gvntbl: dict[int | tuple[int, int, int, int], Ins] = {}
+        # Value table keyed by `(op, cls, arg0, arg1)`. When a function has no `J.jmptab`, each key holds a single
+        # `Ins` (matching upstream QBE so 2-way `jnz` diamonds keep full CSE and trivial-phi collapse). When a
+        # function has a `J.jmptab`, each key stores `(dom_first, dom_last, jt_scope, ins)` (or a list of such
+        # tuples) and only deduplicates within the same switch-arm scope or from a dominating block - preventing GVN
+        # + GCM from hoisting speculative per-case arithmetic into the shared `jmptab` dispatch block.
+        self._has_jmptab = False
+        self._jt_scope: list[int] = []
+        self._jt_scope_last_rpo: list[int] = []
+        self._gvntbl: dict[
+            int | tuple[int, int, int, int],
+            Ins | tuple[int, int, int, Ins] | list[tuple[int, int, int, Ins]],
+        ] = {}
 
         # The blocks already visited that end in a jnz, by the ref the jnz tests and by the ref whose comparison with
         # zero it tests (cmpeqz): what zeroval asks of a block's dominators. A visited block's jump, and the comparison
@@ -441,7 +448,7 @@ class _Gvn:
 
         return out
 
-    def _gvndup(self, i: Ins, insert: bool) -> Ins | None:
+    def _gvndup(self, b: Blk, i: Ins) -> Ins | None:
         a0 = i.arg0
         a1 = i.arg1
         v0 = ref_val(a0)
@@ -459,10 +466,51 @@ class _Gvn:
             )
         else:
             key = (i.op, i.cls, a0, a1)
-        ii = self._gvntbl.get(key)
-        if ii is None and insert:
-            self._gvntbl[key] = i
-        return ii
+
+        tbl = self._gvntbl
+        if not self._has_jmptab:
+            ii = tbl.get(key)
+            if ii is None:
+                tbl[key] = i
+                return None
+            return ta.cast(Ins, ii)
+
+        first = self._first
+        bid = b.id
+        if first is not None:
+            b_pos = first[bid]
+            b_last = self._last[bid]
+        else:
+            b_pos = b_last = bid
+        b_scope = self._jt_scope[bid]
+        scope_last = self._jt_scope_last_rpo
+
+        entry = tbl.get(key)
+        if entry is None:
+            tbl[key] = (b_pos, b_last, b_scope, i)
+            return None
+
+        if isinstance(entry, tuple):
+            e_lo, e_hi, e_sc, e_ins = entry
+            if e_sc == b_scope or (e_lo <= b_pos <= e_hi):
+                return e_ins
+            # Evict in-place if the prior entry is a dominator leaf whose switch-arm scope has finished in RPO.
+            if e_lo == e_hi and bid > scope_last[e_sc]:
+                tbl[key] = (b_pos, b_last, b_scope, i)
+            else:
+                tbl[key] = [entry, (b_pos, b_last, b_scope, i)]
+            return None
+
+        elist = ta.cast(list[tuple[int, int, int, Ins]], entry)
+        for e_lo, e_hi, e_sc, e_ins in elist:
+            if e_sc == b_scope or (e_lo <= b_pos <= e_hi):
+                return e_ins
+        last_e = elist[-1]
+        if last_e[0] == last_e[1] and bid > scope_last[last_e[2]]:
+            elist[-1] = (b_pos, b_last, b_scope, i)
+        else:
+            elist.append((b_pos, b_last, b_scope, i))
+        return None
 
     def zeroval(self, fn: Fn, b: Blk, r: Ref, cls: int) -> tuple[bool, int]:
         """
@@ -682,7 +730,7 @@ class _Gvn:
             if self._def_facts:
                 self._set_def_fact(i.to, transfer_ins_fact(fn, i, lambda r, rb: self._def_fact_at(fn, r, rb)))
             return
-        i1 = self._gvndup(i, True)
+        i1 = self._gvndup(b, i)
         if i1 is not None:
             self._killins(fn, i, i1.to)
         elif self._def_facts:
@@ -801,24 +849,6 @@ class _Gvn:
             self._jnzs.setdefault(arg, []).append(b)
         if self._def_facts:
             self._record_branch_facts(fn, b)
-
-    def _rebuildcfg(self, fn: Fn) -> None:
-        nblk = fn.nblk
-        rpo = list(fn.rpo)
-
-        fill_cfg(fn)
-
-        # move instructions that were in killed blocks and may be active in the computation in the start block
-        s = nn(fn.start)
-        for n in range(nblk):
-            b = rpo[n]
-            if b.id != -1:
-                continue
-            # blk unreachable after GVN
-            check(b is not s)
-            for i in b.ins:
-                if not optab[i.op].pinned and self._gvndup(i, False) is i:
-                    util.add_ins(s.ins, i)
 
     @staticmethod
     def _no_zeroval(_fn: Fn, _b: Blk, _r: Ref, _cls: int) -> tuple[bool, int]:
@@ -1050,9 +1080,40 @@ class _Gvn:
         self._jnzs = {}
         self._def_facts = [None] * fn.ntmp
         self._fact_jnzs = {}
-        self._first, self._last = None, []
-        self._branch_ranges = []
-        self._have_dom_info = False
+        self._has_jmptab = any(fn.rpo[n].jmp.type == J.jmptab for n in range(fn.nblk))
+        if self._has_jmptab:
+            spans = dom_spans(fn)
+            if spans is not None:
+                self._first, self._last = spans
+                self._branch_ranges = [None] * fn.nblk
+            else:
+                self._first, self._last = None, []
+                self._branch_ranges = []
+            self._have_dom_info = True
+            jt_scope = [0] * fn.nblk
+            jt_scope_last = [0]
+            next_scope = 1
+            for n in range(fn.nblk):
+                rb = fn.rpo[n]
+                idom = rb.idom
+                if idom is None:
+                    sc = 0
+                elif idom.jmp.type == J.jmptab:
+                    sc = next_scope
+                    next_scope += 1
+                    jt_scope_last.append(n)
+                else:
+                    sc = jt_scope[idom.id]
+                    jt_scope_last[sc] = n
+                jt_scope[n] = sc
+            self._jt_scope = jt_scope
+            self._jt_scope_last_rpo = jt_scope_last
+        else:
+            self._first, self._last = None, []
+            self._branch_ranges = []
+            self._have_dom_info = False
+            self._jt_scope = []
+            self._jt_scope_last_rpo = []
         self._use_indices = {}
         self._cfg_changed = False
         abort = self._check_abort
@@ -1068,12 +1129,15 @@ class _Gvn:
         # The queries above use the existing dominator tree, even as edges are folded. Rebuilding renumbers blocks.
         self._first, self._last = None, []
         self._branch_ranges = []
+        self._jt_scope = []
+        self._jt_scope_last_rpo = []
+        self._has_jmptab = False
         self._use_indices = {}
         self._def_facts = []
         self._fact_jnzs = {}
         rebuilt_cfg = self._cfg_changed
         if rebuilt_cfg:
-            self._rebuildcfg(fn)
+            self._rebuildcfg_live(fn)
         self._gvntbl = {}
         self._jnzs = {}
 

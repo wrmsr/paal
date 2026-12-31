@@ -58,6 +58,55 @@ def _fn_inst_count(fn: IrFunction) -> int:
     return sum(len(b.insts) + 1 for b in fn.blocks)
 
 
+def _fn_has_loop(fn: IrFunction) -> bool:
+    """True iff `fn`'s CFG contains any backedge in block order."""
+
+    idx_by_lbl = {b.label: i for i, b in enumerate(fn.blocks)}
+    for i, blk in enumerate(fn.blocks):
+        term = blk.term
+        if isinstance(term, Jump):
+            if idx_by_lbl.get(term.target, i + 1) <= i:
+                return True
+        elif isinstance(term, Branch):
+            if idx_by_lbl.get(term.if_true, i + 1) <= i or idx_by_lbl.get(term.if_false, i + 1) <= i:
+                return True
+        elif isinstance(term, Switch):
+            if idx_by_lbl.get(term.default, i + 1) <= i:
+                return True
+            if any(idx_by_lbl.get(lbl, i + 1) <= i for _, lbl in term.cases):
+                return True
+    return False
+
+
+def _is_cold_error_callee(fn: IrFunction, *, n_insts: int) -> bool:
+    """
+    Heuristic identifying non-`inline` error-raising / call-dense helpers (such as CPython's `raise_errmsg` or
+    `raise_stop_iteration`) that bloat hot callers when cloned at multiple call sites.
+    """
+
+    if fn.is_inline or fn.is_always_inline:
+        return False
+    if fn.is_cold:
+        return True
+
+    call_count = 0
+    has_ret = False
+    all_error_sentinel_rets = True
+    for blk in fn.blocks:
+        for inst in blk.insts:
+            if isinstance(inst, Call):
+                call_count += 1
+        if isinstance(blk.term, Return):
+            has_ret = True
+            rv = blk.term.value
+            if rv is not None and not (isinstance(rv, IntConst) and rv.value in (0, -1)):
+                all_error_sentinel_rets = False
+
+    if call_count >= 3 and n_insts >= 16:
+        return True
+    return call_count >= 2 and has_ret and all_error_sentinel_rets
+
+
 def _types_compatible(a: IrType, b: IrType) -> bool:
     if isinstance(a, AggType) or isinstance(b, AggType):
         return isinstance(a, AggType) and isinstance(b, AggType) and a.size == b.size
@@ -325,6 +374,8 @@ class _Candidate:
     n_insts: int
     agg_param_readonly: tuple[bool, ...]
     single_return_block: bool
+    has_loop: bool
+    is_cold_error: bool
 
 
 class InlinePass(IrPass):
@@ -344,6 +395,7 @@ class InlinePass(IrPass):
             max_always_inline_insts: int = 512,
             max_spec_callee_insts: int = 256,
             max_single_site_callee_insts: int = 512,
+            max_single_site_dispatch_insts: int = 768,
             tiny_inline_insts: int = 36,
             max_sites_per_fn: int = 8192,
             max_medium_sites_per_fn: int = 512,
@@ -359,6 +411,7 @@ class InlinePass(IrPass):
         self._max_always_inline_insts = max_always_inline_insts
         self._max_spec_callee_insts = max_spec_callee_insts
         self._max_single_site_callee_insts = max_single_site_callee_insts
+        self._max_single_site_dispatch_insts = max_single_site_dispatch_insts
         self._tiny_inline_insts = tiny_inline_insts
         self._max_sites_per_fn = max_sites_per_fn
         self._max_medium_sites_per_fn = max_medium_sites_per_fn
@@ -378,7 +431,7 @@ class InlinePass(IrPass):
             max_inline_insts=self._max_inline_callee_insts,
             max_always_inline_insts=self._max_always_inline_insts,
             max_spec_insts=self._max_spec_callee_insts,
-            max_single_site_insts=self._max_single_site_callee_insts,
+            max_single_site_insts=max(self._max_single_site_callee_insts, self._max_single_site_dispatch_insts),
             is_single_site=is_single_site,
         )
         if not ok:
@@ -393,6 +446,8 @@ class InlinePass(IrPass):
             n_insts=n_insts,
             agg_param_readonly=ro,
             single_return_block=single_ret,
+            has_loop=_fn_has_loop(f),
+            is_cold_error=_is_cold_error_callee(f, n_insts=n_insts),
         )
 
     def run(self, mod: IrModule) -> IrModule:
@@ -527,6 +582,7 @@ class InlinePass(IrPass):
         round_tag = _fresh_round_tag(fn)
         caller_insts = _fn_inst_count(fn)
         caller_blocks = len(fn.blocks)
+        caller_has_loop = _fn_has_loop(fn)
         hoisted_allocas: list[Alloca] = []
         out_blocks: list[IrBlock] = []
         cloned_block_indices: set[int] = set()
@@ -537,6 +593,7 @@ class InlinePass(IrPass):
 
         for orig_blk in fn.blocks:
             cur_lbl = orig_blk.label
+            site_is_cold = orig_blk.label.endswith('.unlikely')
             cur_insts: list[IrInst] = []
 
             for inst in orig_blk.insts:
@@ -553,6 +610,8 @@ class InlinePass(IrPass):
                     inst,
                     cand,
                     is_single_site=(inst.callee.name in single_site_fns),
+                    site_is_cold=site_is_cold,
+                    caller_has_loop=caller_has_loop,
                     caller_insts=caller_insts,
                     caller_blocks=caller_blocks,
                     caller_hot_always_inline=hot_always_inline,
@@ -732,6 +791,8 @@ class InlinePass(IrPass):
             cand: _Candidate,
             *,
             is_single_site: bool = False,
+            site_is_cold: bool = False,
+            caller_has_loop: bool = False,
             caller_insts: int,
             caller_blocks: int,
             caller_hot_always_inline: bool,
@@ -765,13 +826,25 @@ class InlinePass(IrPass):
                 return False
             return cand.n_insts <= self._max_always_inline_insts
 
+        # Do not inline multi-block helpers at explicitly cold (`.unlikely`) call sites.
+        if site_is_cold and not cand.single_return_block:
+            return False
+
+        # Keep call-dense / error-raising non-inline helpers out-of-line unless they have a single non-cold call site.
+        if cand.is_cold_error and (not is_single_site or site_is_cold):
+            return False
+
         # Prevent large heuristic multi-block helpers from blowing up caller CFG block count while still letting small
         # helpers (<= 8 blocks) inline freely into large dispatch functions.
         if len(callee.blocks) > 8 and caller_blocks + len(callee.blocks) > self._max_caller_blocks:
             return False
 
         if is_single_site:
-            return cand.n_insts <= self._max_single_site_callee_insts
+            # Avoid merging two non-trivial loop nests into one function, which spikes register spilling under QBE.
+            if caller_has_loop and cand.has_loop and caller_blocks >= 32 and len(callee.blocks) > 4:
+                return False
+            lim = self._max_single_site_callee_insts if caller_has_loop else self._max_single_site_dispatch_insts
+            return cand.n_insts <= lim
 
         has_sym_arg = any(isinstance(a.value, SymAddr) for a in inst.args)
 

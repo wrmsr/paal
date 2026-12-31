@@ -147,7 +147,7 @@ def plan_tail_duplication(
         allow_ret: bool,
         allow_jmptab: bool,
         max_ret_ins: int = 3,
-        max_jmptab_ins: int = 8,
+        max_jmptab_ins: int = 12,
 ) -> tuple[set[int], set[int]]:
     """
     Plan emit-time tail duplication of tiny `ret0` and `jmptab` blocks at unconditional `jmp` sites.
