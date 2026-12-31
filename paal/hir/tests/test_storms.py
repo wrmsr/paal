@@ -741,3 +741,57 @@ def run_many(objs, k):
             assert run_many(mixed, 3) == want_mixed
         assert get_code_state(step)['deopts'] == d_callee
         assert get_code_state(run_many)['deopts'] == d_caller
+
+
+def test_hoisted_load_field_and_int_binary_do_not_pollute_inline_attr_or_big_int_sites() -> None:
+    """
+    When `LICM` hoists a `LoadField` and a dependent `IntBinary` to a loop preheader, they inherit the loop
+    header's `FOR_ITER` `FrameState`. `collect_leave_sites` must not classify that `FOR_ITER` offset as an
+    `inline_attr_sites` or `int_binary_sites` target, so overflowing the hoisted `IntBinary` never causes
+    `StormReviewer` to waste an identical `managed_dict={for_iter_off}` recompile.
+    """
+
+    import dis  # noqa: PLC0415
+
+    src = """
+class Box:
+    def __init__(self, c, d):
+        self.c = c
+        self.d = d
+
+
+def loop_hoisted_mul(box, n):
+    t = 0
+    for i in range(n):
+        c = box.c + 0
+        d = box.d + 0
+        t = c * d + i
+    return t
+"""
+    ns: dict = {'__name__': 'paal_hir_storms_hoisted_sites'}
+    exec(compile(src, '<hir-storms-hoisted-sites>', 'exec'), ns)  # noqa: S102
+    box_cls = ns['Box']
+    fn = ns['loop_hoisted_mul']
+    for_iter_offs = {ins.offset for ins in dis.get_instructions(fn.__code__) if ins.opname == 'FOR_ITER'}
+    assert for_iter_offs
+
+    small = box_cls(17, 23)
+    big = box_cls((1 << 40) + 3, (1 << 40) + 5)
+    want_small = 17 * 23 + 4
+    want_big = ((1 << 40) + 3) * ((1 << 40) + 5) + 4
+
+    with hir_session():
+        drive(fn, [(small, 5)])
+        md = dict(get_compiled_metadata(fn) or {})
+        assert md.get('kind') == 'hir', md
+        assert not (for_iter_offs & set(md.get('inline_attr_sites', ()))), md
+        assert not (for_iter_offs & set(md.get('int_binary_sites', ()))), md
+
+        # Overflowing the hoisted `c * d` at the preheader must never promote `FOR_ITER` into `managed_dict_sites`.
+        for _ in range(100):
+            assert fn(big, 5) == want_big
+        assert wait_jit_idle()
+        md_after = dict(get_compiled_metadata(fn) or {})
+        assert not (for_iter_offs & set(md_after.get('managed_dict_sites', ()))), md_after
+        assert fn(small, 5) == want_small
+        assert fn(big, 5) == want_big

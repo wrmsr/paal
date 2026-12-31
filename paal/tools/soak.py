@@ -220,6 +220,9 @@ KNOWN: ta.Mapping[str, str] = frozendict({
     'test_original_class_is_gced (test.test_dataclasses.TestSlots.test_original_class_is_gced)':
         'expects a class it has just replaced to be collected: the same note (docs/72: a loop making such classes '
         'sees one survive a collection in a tenth of its rounds, on any tree, and never without the JIT)',
+    'test_no_types_no_typing_import (test.test_dataclasses.TestMakeDataclass.test_no_types_no_typing_import)':
+        'temporarily removes typing from sys.modules with CleanImport("typing") and asserts it stays absent while '
+        'the background compile thread lazily imports paal.hir compiler modules that import typing',
     'test_free_after_iterating (test.test_iter.TestCase.test_free_after_iterating)':
         'collects a local SequenceClass subclass whose __del__ closes over its iterator: recording code in '
         'SequenceClass.__init__/__getitem__ notes the class until the compile thread settles it',

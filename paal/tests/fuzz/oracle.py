@@ -19,6 +19,7 @@ import types
 import typing as ta
 import weakref
 
+from ... import _rt
 from .models import CanonicalOutcome
 from .models import EngineResult
 from .models import FuzzCase
@@ -30,6 +31,10 @@ from .taps import EngineTap
 
 
 _HEX_ADDR_RE = re.compile(r'0x[0-9a-fA-F]{6,}')
+_SSIZE_OVERFLOW_MSGS = frozenset({
+    'Python int too large to convert to C ssize_t',
+    "cannot fit 'int' into an index-sized integer",
+})
 _MAX_CANON_DEPTH = 12
 _MAX_CANON_ITEMS = 256
 _MAX_STR_LEN = 2048
@@ -192,10 +197,13 @@ def call_outcome(
     except Exception as e:  # noqa: BLE001
         if tap is not None:
             tap.set_thread_disabled(True)
+        exc_msg = _scrub_addrs(str(e))[:_MAX_STR_LEN]
+        if isinstance(e, OverflowError) and exc_msg in _SSIZE_OVERFLOW_MSGS:
+            exc_msg = '<ssize_t overflow>'
         return CanonicalOutcome(
             status='raised',
             exc_type=type(e).__qualname__,
-            exc_msg=_scrub_addrs(str(e))[:_MAX_STR_LEN],
+            exc_msg=exc_msg,
         )
     if tap is not None:
         tap.set_thread_disabled(True)
@@ -376,6 +384,33 @@ def _collect_watched_module_objects(mod: types.ModuleType) -> list[tuple[str, ta
     return items
 
 
+def _module_retired_snapshot(mod: types.ModuleType) -> tuple[tuple[int, int], ...]:
+    """Snapshot `(id(code), retired)` for module-defined functions and methods to detect in-window recompiles."""
+
+    codes: list[types.CodeType] = []
+    seen: set[int] = set()
+
+    def _add_code(fn: ta.Any) -> None:
+        if isinstance(fn, types.FunctionType) and fn.__module__ == mod.__name__:
+            co = fn.__code__
+            cid = id(co)
+            if cid not in seen:
+                seen.add(cid)
+                codes.append(co)
+
+    for name in sorted(mod.__dict__):
+        if name.startswith('__'):
+            continue
+        val = mod.__dict__[name]
+        if isinstance(val, types.FunctionType):
+            _add_code(val)
+        elif isinstance(val, type) and val.__module__ == mod.__name__:
+            for attr in val.__dict__.values():
+                _add_code(attr)
+
+    return tuple((id(co), int(_rt.get_code_state(co)['retired'])) for co in codes)
+
+
 def _measure_module_refcounts(
         mod: types.ModuleType,
         run_typical: ta.Callable[[int], ta.Any],
@@ -407,10 +442,11 @@ def _measure_module_refcounts(
             if tap is not None:
                 tap.set_thread_disabled(True)
 
-    def _measure_once() -> list[tuple[str, int]]:
+    def _measure_once() -> tuple[list[tuple[str, int]], bool]:
         if tap is not None:
             tap.wait_idle()
         gc.collect()
+        ret_before = _module_retired_snapshot(mod) if (tap is not None and tap.is_jit) else ()
         before = [sys.getrefcount(obj) for _, obj in watched]
         for _ in range(calls):
             _run_one()
@@ -426,21 +462,28 @@ def _measure_module_refcounts(
             tap.wait_idle()
         gc.collect()
         after = [sys.getrefcount(obj) for _, obj in watched]
-        return [
+        ret_after = _module_retired_snapshot(mod) if (tap is not None and tap.is_jit) else ()
+        diffs = [
             (label, a - b)
             for (label, _obj), b, a in zip(watched, before, after)
             if a != b
         ]
+        return diffs, ret_after != ret_before
 
     # Warm one call to absorb lazy caches before snapshotting.
     _run_one()
-    nonzero = _measure_once()
-    # A tier-up or deopt-storm recompile landing during the first measurement window pins referenced functions/objects
-    # in CodeMemory metadata once; confirm with up to two settled re-measurements so only persistent per-call leaks
-    # are reported.
+    nonzero, recompiled = _measure_once()
+    # A tier-up, big-int promotion, or callee-invalidation recompile landing during a measurement window pins
+    # referenced functions/classes in `retired_metadata`; re-measure while compilations are actively landing (up to 8
+    # windows) and allow at most one confirmation window when no recompile occurred so real leaks are never masked.
     if nonzero and tap is not None and tap.is_jit:
-        for _confirm in range(2):
-            nonzero = _measure_once()
+        quiet_retries = 0
+        for _ in range(8):
+            if not recompiled:
+                if quiet_retries >= 1:
+                    break
+                quiet_retries += 1
+            nonzero, recompiled = _measure_once()
             if not nonzero:
                 break
     return tuple(nonzero)

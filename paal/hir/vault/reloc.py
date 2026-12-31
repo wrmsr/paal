@@ -23,19 +23,10 @@ from ...qbe.lite.types import StackMapLoc
 from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target
-from ...utils import check
 from ...workers.base import check_compile_cancelled
-from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import is_portably_immortal
 from ..ir.ops import Generic
-from ..ir.ops import GuardNoFrameObject
-from ..ir.ops import GuardUnshadowed
-from ..ir.ops import IntBinary
-from ..ir.ops import IntUnary
-from ..ir.ops import LoadField
-from ..ir.ops import Release
-from ..ir.ops import UnboxInt
 from ..lowering.entries import stubs as entry_stubs
 from ..lowering.entrymeta import CALL_BOUND
 from ..lowering.entrymeta import CALL_FOUND
@@ -59,6 +50,7 @@ from ..profiling.probes import the
 from ..runtime.compiling import Inputs
 from ..runtime.compiling import build_graph
 from ..runtime.compiling import inline_refcounts_for
+from ..runtime.packaging import collect_leave_sites
 from ..runtime.profitability import evaluate_graph_profitability
 from .analyzeseed import analyze_graph as _analyze_graph
 from .artifact import CachedArtifact
@@ -83,14 +75,6 @@ from .validation import ImmortalCheck
 ##
 # Shared compilation helpers
 
-
-_BITOP_OPS: frozenset[str] = frozenset((
-    'lshift',
-    'rshift',
-    'and',
-    'or',
-    'xor',
-))
 
 _REPROF_ARITH_OPS: frozenset[int] = frozenset({
     0,
@@ -344,48 +328,11 @@ def _collect_hir_metadata(
 ) -> HirMetadataSpec:
     """Compute exact `HirEngine`-compatible metadata fields (mirrors `runtime/compiling.py:compile_code`)."""
 
-    frame_guards: set[int] = set()
-    site_leaves: set[int] = set()
-    int_binary_sites: set[int] = set()
-    bitop_int_sites: set[int] = set()
-    inline_attr_sites: set[int] = set()
-
     reachable = graph.reachable()
     ops_list = [op for b in reachable for op in b.ops if op.rep is not None or isinstance(op, Generic)]
     n_generic = sum(1 for op in ops_list if isinstance(op, Generic))
 
-    for block in reachable:
-        for op in block.ops:
-            if isinstance(op, Release) and op.quiet and not op.observed and op.state is not None:
-                site_leaves.add(op.state.instr.resume_offset)
-            elif isinstance(op, Release) and not op.check_frame:
-                continue
-            elif isinstance(op, (GuardNoFrameObject, Release)):
-                frame_guards.add(check.not_none(op.state).instr.offset)
-            elif isinstance(op, Generic):
-                site_leaves.add(op.instr.offset)
-            elif op.state is not None:
-                site_leaves.add(op.state.instr.offset)
-                if isinstance(op, (IntBinary, IntUnary, UnboxInt)) and op.state.callee is None:
-                    int_binary_sites.add(op.state.instr.offset)
-                    if (
-                            (isinstance(op, IntUnary) and op.op == 'invert') or
-                            (isinstance(op, IntBinary) and op.op in _BITOP_OPS)
-                    ):
-                        bitop_int_sites.add(op.state.instr.offset)
-                elif (
-                        isinstance(op, (LoadField, GuardUnshadowed)) and
-                        op.state.callee is None and
-                        op.valid_offset > 0 and
-                        not op.managed_dict
-                ):
-                    inline_attr_sites.add(op.state.instr.offset)
-
-        if isinstance(block.term, ForIter):
-            if block.term.state is not None:
-                site_leaves.add(block.term.state.instr.offset)
-            frame_guards.add(block.term.body_at.offset)
-            frame_guards.add(block.term.exhausted_at.offset)
+    frame_guards, site_leaves, int_binary_sites, bitop_int_sites, inline_attr_sites = collect_leave_sites(graph)
 
     recv_probe = the(Receivers)
     op_probe = the(OperandTypes)

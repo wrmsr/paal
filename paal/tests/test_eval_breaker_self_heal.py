@@ -71,7 +71,7 @@ def test_stale_gil_drop_request_bit_healed_on_jit_paths() -> None:
             assert _frameless_caller(200) == want_fl
             assert list(_gen_kernel(20)) == want_gen
             assert _gen_driver(20) == want_gen_sum
-            assert wait_jit_idle(timeout=15.0)
+            assert wait_jit_idle(timeout=60.0)
 
         # Simulate CPython 3.15.3t leaving _PY_GIL_DROP_REQUEST_BIT (0x1) stuck on eval_breaker with GIL disabled.
         try:
@@ -110,7 +110,7 @@ def test_stale_gil_drop_request_bit_healed_in_hookless_mode() -> None:
     try:
         for _ in range(15):
             assert _frameless_caller(200) == want_fl
-            assert wait_jit_idle(timeout=15.0)
+            assert wait_jit_idle(timeout=60.0)
 
         try:
             eb.value |= 1

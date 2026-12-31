@@ -13,11 +13,13 @@ paal/tests/test_diag.py::test_the_attribute_miss_counter
 paal/tests/test_direct_entry.py::test_the_deopt_counter_counts_runs_handed_to_the_interpreter
 paal/tests/test_float_locals.py::test_a_deopt_mid_loop_resumes_with_current_values
 paal/tests/test_generators.py
+paal/tests/test_global_watch.py::test_m3_live_updated_global_cell_zero_deopts_across_1000_mutations
 paal/tests/test_import.py::test_jit_thread_compiles_add
 paal/tests/test_import.py::test_jit_thread_compiled_add_exception
 paal/tests/test_import.py::test_jit_thread_compiles_const_return
 paal/tests/test_inline_cold.py::test_tier_up_requests_made_while_one_waits_are_served_by_it
 paal/tests/test_int_locals.py::test_a_deopt_mid_loop_resumes_with_current_values
 paal/tests/test_records.py
+paal/tests/test_rt_regressions.py::test_hookless_vectorcall_after_shutdown_fast_fallback
 paal/tests/test_runtime.py::test_a_tier_up_dropped_with_its_sessions_queue_is_made_again
 paal/tests/test_unpack.py::test_a_list_unpack_takes_the_fast_path

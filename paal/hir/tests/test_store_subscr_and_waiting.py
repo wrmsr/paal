@@ -129,7 +129,7 @@ def test_store_list_int_correctness_and_ir() -> None:
     )
     check(store_via_spliced_loop, [(6,), (0,)])
 
-    with hir_session(direct_entries=True):
+    with hir_session(direct_entries=True, fresh=True):
         drive(store_basic, [lambda: ([1, 2, 3], 1, 99)])
         g_basic = graph_of(store_basic)
         assert 'StoreListInt' in g_basic, g_basic
@@ -178,7 +178,7 @@ def test_store_list_int_finalizer_and_frame_inspection() -> None:
     def overwrite_in_spliced(xs: list[object], idx: int, val: object) -> list[object]:
         return _put_in_list(xs, idx, val)
 
-    with hir_session(direct_entries=True):
+    with hir_session(direct_entries=True, fresh=True):
         drive(overwrite_fin, [lambda: ([0, 1], 0, 2)])
         assert 'StoreListInt' in graph_of(overwrite_fin)
 
@@ -238,7 +238,7 @@ def test_polymorphic_attr_func_spliced_way_out_with_null_self() -> None:
     t_a = _TargetHolder(_target_fn_a)
     t_b = _TargetHolder(_target_fn_b)
 
-    with hir_session(direct_entries=True):
+    with hir_session(direct_entries=True, fresh=True):
         drive(_target_fn_a, [(1,), (2,)])
         drive(_target_fn_b, [(1,), (2,)])
         drive(dispatch, [(t_a, 1), (t_b, 2)])

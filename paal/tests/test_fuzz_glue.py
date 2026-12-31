@@ -262,11 +262,23 @@ def _atypical(ns: dict, rng: random.Random) -> list:
     return out
 
 
+# CPython 3.15's adaptive `BINARY_OP_EXTEND` (`str.__mul__` -> `PyLong_AsSsize_t`) vs generic `PyNumber_Multiply`
+# (`PyNumber_AsSsize_t`) emit two different OverflowError messages for the same `str * big_int` operation depending on
+# whether the inline cache counter specialized before the call. Normalize both so differential comparison stays exact.
+_SSIZE_OVERFLOW_MSGS = frozenset({
+    'Python int too large to convert to C ssize_t',
+    "cannot fit 'int' into an index-sized integer",
+})
+
+
 def _outcome(fn: types.FunctionType, xs: list) -> tuple:
     try:
         return 'ok', repr(fn(xs))
     except Exception as e:  # noqa: BLE001
-        return 'raised', type(e).__name__, str(e)
+        msg = str(e)
+        if isinstance(e, OverflowError) and msg in _SSIZE_OVERFLOW_MSGS:
+            msg = '<ssize_t overflow>'
+        return 'raised', type(e).__name__, msg
 
 
 @pytest.mark.parametrize('seed', range(_SEEDS))

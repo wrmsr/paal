@@ -226,6 +226,20 @@ def test_new_synth_profiles_polluters_and_modes_match_ceval_under_hir(tmp_path):
     )
     assert got_np.ok, (got_np.failure_kind, got_np.failure_detail, err_np)
 
+    # Verify depth_sweep module refcount settlement on multi-step wide-int callee promotions.
+    wi_case = generate_source_case(15006411734, profile='synth_wide_int_chains')
+    wi_ref, wi_ref_err = run_standalone(wi_case, CEVAL_MODE, refcount_calls=8, depth_sweep=True)
+    assert wi_ref.ok and wi_ref.phases is not None, (wi_ref, wi_ref_err)
+    got_wi, err_wi = run_standalone(
+        wi_case,
+        HIR_MODE,
+        expected=wi_ref.phases,
+        refcount_calls=8,
+        depth_sweep=True,
+        timeout_s=90.0,
+    )
+    assert got_wi.ok, (got_wi.failure_kind, got_wi.failure_detail, err_wi)
+
 
 def test_whole_module_refcount_oracle_detects_function_and_default_leaks():
     # Clean module has zero module_rc_deltas.

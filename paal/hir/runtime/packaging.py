@@ -108,6 +108,28 @@ _ARITH_REPROF_OPS = frozenset({
     26,
 })
 
+# Only bytecode opcodes whose lifting actually consults `big_ints` / `use_managed_dict` may be recorded in
+# `int_binary_sites` / `inline_attr_sites`. Loop-invariant hoisting (`LICM`) rewrites hoisted `LoadField` and
+# `IntBinary`/`UnboxInt` `FrameState`s to the loop header (e.g. `FOR_ITER`): recording a loop header in
+# `inline_attr_sites` causes `StormReviewer` to waste an identical `managed_dict` recompile on a site where
+# `use_managed_dict` is never consulted, and recording it in `int_binary_sites` falsely triggers `big_int_early`.
+_BIG_INT_OPNAMES: frozenset[str] = frozenset((
+    'BINARY_OP',
+    'UNARY_NEGATIVE',
+    'UNARY_INVERT',
+    'COMPARE_OP',
+    'STORE_SUBSCR',
+    'CALL',
+))
+
+_INLINE_ATTR_OPNAMES: frozenset[str] = frozenset((
+    'LOAD_ATTR',
+    'LOAD_SUPER_ATTR',
+    'STORE_ATTR',
+    'DELETE_ATTR',
+    'LOAD_SPECIAL',
+))
+
 
 def collect_leave_sites(
         graph: Graph,
@@ -155,7 +177,11 @@ def collect_leave_sites(
 
             elif op.state is not None:
                 site_leaves.add(op.state.instr.offset)
-                if isinstance(op, (IntBinary, IntUnary, UnboxInt)) and op.state.callee is None:
+                if (
+                    isinstance(op, (IntBinary, IntUnary, UnboxInt)) and
+                    op.state.callee is None and
+                    op.state.instr.opinfo.name in _BIG_INT_OPNAMES
+                ):
                     int_binary_sites.add(op.state.instr.offset)
                     if (
                         (isinstance(op, IntUnary) and op.op == 'invert') or
@@ -166,7 +192,8 @@ def collect_leave_sites(
                 elif (
                     isinstance(op, (LoadField, GuardUnshadowed)) and
                     op.valid_offset > 0 and
-                    not op.managed_dict
+                    not op.managed_dict and
+                    (op.state.callee is not None or op.state.instr.opinfo.name in _INLINE_ATTR_OPNAMES)
                 ):
                     inline_attr_sites.add(op.state.instr.offset)
 

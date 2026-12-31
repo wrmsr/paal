@@ -460,6 +460,7 @@ _at_floc_{tag} = _AT_FRM_CTR_{tag} * 3 + 1
 if (_AT_FRM_CTR_{tag} & 7) == 7:
     _at_fr_{tag} = sys._getframe(0)
     _at_floc_{tag} = _at_fr_{tag}.f_locals.get('_at_floc_{tag}', 0) + len(locals())
+    del _at_fr_{tag}
 """)
     _insert_after_docstring(fn.body, inject)
     return True
