@@ -2,7 +2,7 @@
 Pure-Python Mach-O 64-bit executable (`MH_EXECUTE`) and dylib (`MH_DYLIB`) linker for Darwin `arm64` & `amd64`.
 
 Synthesizes standard macOS segments (`__PAGEZERO`, `__TEXT`, `__DATA`, `__LINKEDIT`), load commands (`LC_MAIN` /
-`LC_ID_DYLIB`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`, `LC_BUILD_VERSION`, `LC_DYLD_CHAINED_FIXUPS`,
+`LC_ID_DYLIB`, `LC_LOAD_DYLINKER`, `LC_UUID`, `LC_LOAD_DYLIB`, `LC_BUILD_VERSION`, `LC_DYLD_CHAINED_FIXUPS`,
 `LC_DYLD_EXPORTS_TRIE`, `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_CODE_SIGNATURE`), `__stubs` / `__got` for external dylib
 imports, chained bind/rebase fixups, and an ad-hoc SHA-256 `LC_CODE_SIGNATURE` SuperBlob hashing every 4 KiB code page
 (required by macOS arm64).
@@ -61,6 +61,10 @@ from .machoread import read_macho_relocatable
 
 _PACK_U32 = struct.Struct('<I').pack
 _PACK_U64 = struct.Struct('<Q').pack
+
+# LC_UUID load command (required by modern macOS dyld).
+_LC_UUID = 0x1B
+_UUID_CMD = struct.Struct('<II16s')
 
 # Apple chained-fixups binary headers (dyld_chained_fixups_header, starts_in_image, starts_in_segment, import).
 _CF_HEADER = struct.Struct('<7I')
@@ -164,7 +168,7 @@ def _build_chained_fixups(
             seg_info.extend(struct.pack('<H', ps))
         seg_info.extend(bytes(seg_size - len(seg_info)))
 
-    starts_hdr_size = align_up(4 + n_segments * 4, 4)
+    starts_hdr_size = align_up(4 + n_segments * 4, 8)
     starts_in_image = bytearray(struct.pack('<I', n_segments))
     for i in range(n_segments):
         starts_in_image.extend(struct.pack('<I', starts_hdr_size if (i == data_seg_index and seg_info) else 0))
@@ -204,41 +208,116 @@ def _build_chained_fixups(
     return bytes(out), patch_map
 
 
+class _TrieNode:
+    __slots__ = ('children', 'offset')
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.offset: int | None = None
+        self.children: dict[bytes, _TrieNode] = {}
+
+
+def _compress_trie(node: _TrieNode) -> None:
+    new_children: dict[bytes, _TrieNode] = {}
+    for edge, child in node.children.items():
+        _compress_trie(child)
+        cur_edge = edge
+        cur_node = child
+        while cur_node.offset is None and len(cur_node.children) == 1:
+            sub_edge, sub_node = next(iter(cur_node.children.items()))
+            cur_edge += sub_edge
+            cur_node = sub_node
+        new_children[cur_edge] = cur_node
+    node.children = new_children
+
+
 def _build_exports_trie(exports: ta.Sequence[tuple[str, int]]) -> bytes:
-    """Build a minimal valid dyld exports trie (empty root if no exports, flat root->leaves otherwise)."""
+    """Build a prefix-compressed dyld exports radix trie (handles any number of exported symbols)."""
 
     if not exports:
         return bytes(8)
 
-    # Simple 2-level radix trie: root node with one edge per exported symbol.
-    leaf_blobs: list[bytes] = []
-    for _name, offset in exports:
-        # Terminal payload: flags=0 (regular), address ULEB128; preceded by payload length, followed by 0 children.
-        payload = _encode_uleb128(0) + _encode_uleb128(offset)
-        leaf_blobs.append(_encode_uleb128(len(payload)) + payload + b'\x00')
+    root = _TrieNode()
+    for name, offset in exports:
+        cur = root
+        for b in name.encode('utf-8'):
+            key = bytes((b,))
+            nxt = cur.children.get(key)
+            if nxt is None:
+                nxt = _TrieNode()
+                cur.children[key] = nxt
+            cur = nxt
+        cur.offset = offset
+    _compress_trie(root)
 
-    # Iterate root size to fixpoint since child offsets depend on root node length.
-    root_len = 2
-    for _ in range(8):
-        child_offs: list[int] = []
-        cur = root_len
-        for lb in leaf_blobs:
-            child_offs.append(cur)
-            cur += len(lb)
-        root = bytearray()
-        root.append(0)  # terminal size = 0
-        root.append(len(exports))
-        for (name, _), coff in zip(exports, child_offs):
-            root.extend(name.encode('utf-8') + b'\x00')
-            root.extend(_encode_uleb128(coff))
-        if len(root) == root_len:
-            blob = bytes(root) + b''.join(leaf_blobs)
-            return blob + bytes((-len(blob)) % 8)
-        root_len = len(root)
-    return bytes(8)
+    # Flatten nodes in pre-order (root at index 0) with sorted edges.
+    nodes: list[_TrieNode] = []
+    node_idx: dict[int, int] = {}
+    stack: list[_TrieNode] = [root]
+    while stack:
+        n = stack.pop()
+        node_idx[id(n)] = len(nodes)
+        nodes.append(n)
+        for _, ch in sorted(n.children.items(), reverse=True):
+            stack.append(ch)
+
+    # Precompute terminal payloads and sorted edge lists.
+    terminals: list[bytes] = []
+    edges_list: list[list[tuple[bytes, int]]] = []
+    for n in nodes:
+        if n.offset is not None:
+            payload = _encode_uleb128(0) + _encode_uleb128(n.offset)
+            terminals.append(_encode_uleb128(len(payload)) + payload)
+        else:
+            terminals.append(b'\x00')
+        edges_list.append([(e, node_idx[id(ch)]) for e, ch in sorted(n.children.items())])
+
+    # Iterate node offsets to fixpoint as ULEB128 child offsets converge monotonically.
+    offsets = [0] * len(nodes)
+    for _ in range(16):
+        new_offsets = [0] * len(nodes)
+        cur_off = 0
+        for i in range(len(nodes)):
+            new_offsets[i] = cur_off
+            cur_off += len(terminals[i]) + 1
+            for e, ch_i in edges_list[i]:
+                cur_off += len(e) + 1 + len(_encode_uleb128(offsets[ch_i]))
+        if new_offsets == offsets:
+            break
+        offsets = new_offsets
+
+    out = bytearray()
+    for i in range(len(nodes)):
+        out.extend(terminals[i])
+        edges = edges_list[i]
+        out.append(len(edges))
+        for e, ch_i in edges:
+            out.extend(e)
+            out.append(0)
+            out.extend(_encode_uleb128(offsets[ch_i]))
+    out.extend(bytes((-len(out)) % 8))
+    return bytes(out)
 
 
-def _build_adhoc_codesign(image_prefix: bytes, *, identifier: str, text_size: int) -> bytes:
+def _pack_uuid_command(parts: ta.Sequence[bytes | bytearray]) -> bytes:
+    """Build a deterministic RFC-4122 `LC_UUID` load command hashed from the linked image payloads."""
+
+    h = hashlib.sha256()
+    for p in parts:
+        h.update(p)
+    raw = bytearray(h.digest()[:16])
+    raw[6] = (raw[6] & 0x0F) | 0x50
+    raw[8] = (raw[8] & 0x3F) | 0x80
+    return _UUID_CMD.pack(_LC_UUID, _UUID_CMD.size, bytes(raw))
+
+
+def _build_adhoc_codesign(
+        image_prefix: bytes,
+        *,
+        identifier: str,
+        text_size: int,
+        is_main: bool = True,
+) -> bytes:
     """Build an Apple ad-hoc linker-signed SHA-256 `LC_CODE_SIGNATURE` SuperBlob hashing every 4 KiB page."""
 
     page_size = 4096
@@ -282,7 +361,7 @@ def _build_adhoc_codesign(image_prefix: bytes, *, identifier: str, text_size: in
         0,
         0,
         text_size,
-        1,
+        1 if is_main else 0,
     )
     cd_blob = cd_hdr + ident_b + bytes(hashes)
 
@@ -518,7 +597,7 @@ class MachoLinker(ObjectLinker):
         id_dylib_cmd = DylibCommand(config.soname or 'libout.dylib', cmd=mc.LC_ID_DYLIB) if is_dylib else None
         libsystem_cmd = DylibCommand('/usr/lib/libSystem.B.dylib', cmd=mc.LC_LOAD_DYLIB)
         rpath_cmds = [RpathCommand(p) for p in config.runtime_library_dirs]
-        build_ver_cmd = BuildVersionCommand(mc.PLATFORM_MACOS, (12 << 16))
+        build_ver_cmd = BuildVersionCommand(mc.PLATFORM_MACOS, (12 << 16), (12 << 16))
 
         # Precompute total load-command bytes to lay out __TEXT cleanly.
         cmds_size = 0
@@ -535,6 +614,7 @@ class MachoLinker(ObjectLinker):
             cmds_size += dylinker_cmd.cmdsize
         if id_dylib_cmd is not None:
             cmds_size += id_dylib_cmd.cmdsize
+        cmds_size += _UUID_CMD.size
         cmds_size += len(build_ver_cmd.pack())
         if not is_dylib:
             cmds_size += EntryPointCommand(0).cmdsize
@@ -806,10 +886,30 @@ class MachoLinker(ObjectLinker):
 
         # Compute exact ad-hoc code signature size (depends only on codesig_off + identifier!).
         ident_name = (config.soname or 'a.out').rsplit('/', 1)[-1]
-        dummy_cs = _build_adhoc_codesign(bytes(codesig_off), identifier=ident_name, text_size=text_seg_size)
+        dummy_cs = _build_adhoc_codesign(
+            bytes(codesig_off),
+            identifier=ident_name,
+            text_size=text_seg_size,
+            is_main=not is_dylib,
+        )
         codesig_size = len(dummy_cs)
         linkedit_filesz = (codesig_off + codesig_size) - linkedit_file_off
         linkedit_vmsize = align_up(linkedit_filesz, page)
+
+        uuid_cmd_blob = _pack_uuid_command((
+            merged_data[SectionKind.TEXT],
+            stubs_buf,
+            merged_data[SectionKind.RODATA],
+            merged_data[SectionKind.DATA],
+            merged_data[SectionKind.INIT_ARRAY],
+            merged_data[SectionKind.FINI_ARRAY],
+            merged_data[SectionKind.TLV_VARS],
+            merged_data[SectionKind.TDATA],
+            fixups_blob,
+            exports_blob,
+            symtab_bytes,
+            strtab_bytes,
+        ))
 
         # 10. Assemble load commands!
         cmd_blobs: list[bytes] = []
@@ -902,6 +1002,7 @@ class MachoLinker(ObjectLinker):
             cmd_blobs.append(dylinker_cmd.pack())
         if id_dylib_cmd is not None:
             cmd_blobs.append(id_dylib_cmd.pack())
+        cmd_blobs.append(uuid_cmd_blob)
         cmd_blobs.append(build_ver_cmd.pack())
         if not is_dylib:
             cmd_blobs.append(EntryPointCommand(entry_off).pack())
@@ -955,7 +1056,12 @@ class MachoLinker(ObjectLinker):
         out[symtab_off:symtab_off + len(symtab_bytes)] = symtab_bytes
         out[strtab_off:strtab_off + len(strtab_bytes)] = strtab_bytes
 
-        codesig_blob = _build_adhoc_codesign(bytes(out), identifier=ident_name, text_size=text_seg_size)
+        codesig_blob = _build_adhoc_codesign(
+            bytes(out),
+            identifier=ident_name,
+            text_size=text_seg_size,
+            is_main=not is_dylib,
+        )
         out.extend(codesig_blob)
 
         return LinkOutput(

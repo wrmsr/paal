@@ -338,6 +338,7 @@ def test_macho_executable_and_dylib_linking(target_fn, tmp_path):
     assert m_exe.filetype == mc.MH_EXECUTE
     assert mc.LC_MAIN in m_exe.load_commands
     assert mc.LC_LOAD_DYLINKER in m_exe.load_commands
+    assert 0x1B in m_exe.load_commands  # LC_UUID (required by macOS dyld)
     assert mc.LC_LOAD_DYLIB in m_exe.load_commands
     assert mc.LC_DYLD_CHAINED_FIXUPS in m_exe.load_commands
     assert mc.LC_CODE_SIGNATURE in m_exe.load_commands
@@ -357,6 +358,7 @@ def test_macho_executable_and_dylib_linking(target_fn, tmp_path):
     m_lib = MachoReader().read(dylib_out.data)
     assert m_lib.filetype == mc.MH_DYLIB
     assert mc.LC_ID_DYLIB in m_lib.load_commands
+    assert 0x1B in m_lib.load_commands  # LC_UUID
     assert any(s.name == '_exported_add' and s.defined for s in m_lib.symbols)
 
     # Validate Mach-O binary headers & exports trie with llvm-objdump if installed!
@@ -365,13 +367,42 @@ def test_macho_executable_and_dylib_linking(target_fn, tmp_path):
         with open(p, 'wb') as f:
             f.write(exe_out.data)
         proc = subprocess.run(
+            ['llvm-objdump', '--macho', '--private-headers', '--exports-trie', '--chained-fixups', p],
+            capture_output=True, text=True, check=False, timeout=10,
+        )
+        assert proc.returncode == 0, f'llvm-objdump failed: {proc.stderr}'
+        assert 'LC_UUID' in proc.stdout
+        assert 'LC_MAIN' in proc.stdout
+        assert 'LC_DYLD_CHAINED_FIXUPS' in proc.stdout
+        assert 'LC_CODE_SIGNATURE' in proc.stdout
+        assert '_main' in proc.stdout
+
+
+def test_macho_exports_trie_large_symbol_count(tmp_path):
+    """Verify Mach-O prefix radix exports trie scales past 255 exported symbols (validated via llvm-objdump)."""
+
+    src_lines = [f'int fn_{i:03d}(void) {{ return {i}; }}' for i in range(300)]
+    src_lines.append('int main(void) { return fn_000() + fn_299(); }')
+    target = target_darwin_arm64()
+    _, exe_out = CompilerDriver().build_executable(
+        [SourceInput('many_exports.c', '\n'.join(src_lines))],
+        compile_config=CompileConfig(target=target),
+        link_config=LinkConfig(target=target, crt_mode=CrtMode.NONE, libraries=()),
+    )
+    m_exe = MachoReader().read(exe_out.data)
+    assert 0x1B in m_exe.load_commands
+    if shutil.which('llvm-objdump') is not None:
+        p = os.path.join(str(tmp_path), 'many_exports.macho')
+        with open(p, 'wb') as f:
+            f.write(exe_out.data)
+        proc = subprocess.run(
             ['llvm-objdump', '--macho', '--private-headers', '--exports-trie', p],
             capture_output=True, text=True, check=False, timeout=10,
         )
         assert proc.returncode == 0, f'llvm-objdump failed: {proc.stderr}'
-        assert 'LC_MAIN' in proc.stdout
-        assert 'LC_DYLD_CHAINED_FIXUPS' in proc.stdout
-        assert 'LC_CODE_SIGNATURE' in proc.stdout
+        assert 'LC_UUID' in proc.stdout
+        assert '_fn_000' in proc.stdout
+        assert '_fn_299' in proc.stdout
         assert '_main' in proc.stdout
 
 
