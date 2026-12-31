@@ -4,11 +4,11 @@ import threading
 
 from ...targets import CPU_CAP_ARM64_LSE
 from ...targets import host_cpu_caps
-from ..abi import elimsb
-from ..bits import bit
-from ..emit import elf_emitfin
-from ..emit import macho_emitfin
-from ..types import Target
+from ..emit.text import elf_emitfin
+from ..emit.text import macho_emitfin
+from ..ir.bits import bit
+from ..ir.types import Target
+from ..opt.abi import elimsb
 from .types import FP
 from .types import IP0
 from .types import IP1
@@ -72,6 +72,7 @@ def _arm64_common() -> dict:
         emitfn=arm64_emitfn,
         asmemitfn=arm64_asmemitfn,
         cansel=True,
+        scaled_mem_offsets=True,
     )
 
 
@@ -95,7 +96,6 @@ def t_arm64(*, lse: bool | None = None) -> Target:
         cached = _T_ARM64.get(use_lse)
         if cached is not None:
             return cached
-        from .abi import apple_extsb  # noqa: F401
 
         t = Target(
             name='arm64',

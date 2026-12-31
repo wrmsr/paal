@@ -3,8 +3,8 @@ import struct
 import typing as ta
 
 from ....asm.arches import Arch
-from ....qbe import il
-from ....qbe.ops import O
+from ....qbe.frontend import il
+from ....qbe.ir.ops import O
 from ....utils import check
 from ..errors import CodeGenError
 from ..ir import AggType

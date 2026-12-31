@@ -1,22 +1,22 @@
 """Stack-slot reuse must respect loops, mixed widths, explicit allocations and escaped addresses."""
 import pytest
 
-from .. import cfg
-from ..ops import J
-from ..ops import O
-from ..stack import reuse_slots
-from ..types import CON_Z
-from ..types import KL
-from ..types import KW
-from ..types import MEM
-from ..types import SLOT
-from ..types import TMP
-from ..types import Fn
-from ..types import Ins
-from ..types import Mem
-from ..types import R
-from ..types import Tmp
-from ..types import ref_val
+from ..analysis import cfg
+from ..ir.ops import J
+from ..ir.ops import O
+from ..ir.types import CON_Z
+from ..ir.types import KL
+from ..ir.types import KW
+from ..ir.types import MEM
+from ..ir.types import SLOT
+from ..ir.types import TMP
+from ..ir.types import Fn
+from ..ir.types import Ins
+from ..ir.types import Mem
+from ..ir.types import R
+from ..ir.types import Tmp
+from ..ir.types import ref_val
+from ..regalloc.stack import reuse_slots
 
 
 @pytest.fixture

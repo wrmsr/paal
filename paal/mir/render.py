@@ -6,40 +6,38 @@ is one renderer and the text always parses back to the exact same records.
 """
 import typing as ta
 
-from ..qbe import il
+from ..qbe.frontend import il
+from ..qbe.ir.ops import J
+from ..qbe.ir.ops import O
+from ..qbe.ir.strings import StringTable
+from ..qbe.ir.types import CADDR
+from ..qbe.ir.types import CBITS
+from ..qbe.ir.types import CON
+from ..qbe.ir.types import INT
+from ..qbe.ir.types import KD
+from ..qbe.ir.types import KL
+from ..qbe.ir.types import KS
+from ..qbe.ir.types import KW
+from ..qbe.ir.types import KX
+from ..qbe.ir.types import SGLO
+from ..qbe.ir.types import SYM_ZERO
+from ..qbe.ir.types import TMP
+from ..qbe.ir.types import TMP0
+from ..qbe.ir.types import Blk
+from ..qbe.ir.types import ColdSite
+from ..qbe.ir.types import Con
+from ..qbe.ir.types import Fn
+from ..qbe.ir.types import Ins as QbeIns
+from ..qbe.ir.types import Lnk
+from ..qbe.ir.types import Phi as QbePhi
+from ..qbe.ir.types import R
+from ..qbe.ir.types import Ref
+from ..qbe.ir.types import Sym
+from ..qbe.ir.types import Target
+from ..qbe.ir.types import Tmp
+from ..qbe.ir.types import ref_val
+from ..qbe.ir.util import new_con
 from ..qbe.lite.bits import wrap64
-from ..qbe.ops import J
-from ..qbe.ops import O
-from ..qbe.types import CADDR
-from ..qbe.types import CBITS
-from ..qbe.types import CON
-from ..qbe.types import INT
-from ..qbe.types import KD
-from ..qbe.types import KL
-from ..qbe.types import KS
-from ..qbe.types import KW
-from ..qbe.types import KX
-from ..qbe.types import SGLO
-from ..qbe.types import SYM_ZERO
-from ..qbe.types import TMP
-from ..qbe.types import TMP0
-from ..qbe.types import Blk
-from ..qbe.types import ColdSite
-from ..qbe.types import Con
-from ..qbe.types import Fn
-from ..qbe.types import Ins as QbeIns
-from ..qbe.types import Lnk
-from ..qbe.types import Phi as QbePhi
-from ..qbe.types import R
-from ..qbe.types import Ref
-from ..qbe.types import Sym
-from ..qbe.types import Tmp
-from ..qbe.types import ref_val
-from ..qbe.util import Context
-from ..qbe.util import intern
-from ..qbe.util import new_con
-from ..qbe.util import set_inpath
-from ..qbe.util import set_lnum
 from ..utils import check
 from .nodes import Add
 from .nodes import Alloc
@@ -501,7 +499,7 @@ def _qbe_blk(blkh: dict[str, Blk], blks: list[Blk], cold: set[str], label: str) 
 
 
 def _qbe_cold_target(
-        ctx: Context,
+        strings: StringTable,
         curf: Fn,
         con_refs: dict[int, Ref],
         con: list[Con],
@@ -510,12 +508,18 @@ def _qbe_cold_target(
         off: int,
 ) -> Ref:
     if sym is not None:
-        c = Con(type=CADDR, sym=Sym(type=SGLO, id=intern(ctx, sym)), bits=wrap64(off))
+        c = Con(type=CADDR, sym=Sym(type=SGLO, id=strings.intern(sym)), bits=wrap64(off))
         return new_con(c, curf)
     return _qbe_con(con_refs, con, addr)
 
 
-def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
+def build_qbe_fn(
+        fn: Function,
+        target: Target,
+        strings: StringTable,
+        *,
+        comments: bool = False,
+) -> Fn:
     """
     Build a ``qbe.types.Fn`` directly from a legalized MIR ``Function``, bypassing ``il.Record`` construction and
     ``qbe.build.Builder``. Preserves exact temporary, block, and constant numbering for bit-identical codegen.
@@ -524,15 +528,10 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
     if not fn.blocks:
         raise ValueError('empty function')
 
-    set_inpath(ctx, path)
-    set_lnum(ctx, 1)
-    ctx.typ.clear()
-    ctx.curi = 0
-
     curf = Fn()
     tmps = curf.tmp
-    fpr0 = ctx.T.fpr0
-    fpr_end = fpr0 + ctx.T.nfpr
+    fpr0 = target.fpr0
+    fpr_end = fpr0 + target.nfpr
     for i in range(TMP0):
         tmps.append(Tmp('', None, -1, 0, 1, 1, 0, 0, -1, KD if fpr0 <= i < fpr_end else KL))
 
@@ -554,7 +553,7 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
     blkh: dict[str, Blk] = {}
     blks = curf.blks
     cold = {b.label for b in fn.blocks if b.cold}
-    want_comments = bool(ctx.options.get('comments'))
+    want_comments = comments
     symbols: ta.Mapping[int, str] | None = fn.meta.get('symbols') if want_comments else None
 
     mnemonics = _MNEMONICS_INT
@@ -732,9 +731,9 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
             elif inst_t is ColdCall:
                 curf.leaf = False
                 h_ref = _qbe_cold_target(
-                    ctx, curf, con_refs, con, inst.handler, inst.handler_sym, inst.handler_off,
+                    strings, curf, con_refs, con, inst.handler, inst.handler_sym, inst.handler_off,
                 )
-                c_ref = _qbe_cold_target(ctx, curf, con_refs, con, inst.ctx, inst.ctx_sym, inst.ctx_off)
+                c_ref = _qbe_cold_target(strings, curf, con_refs, con, inst.ctx, inst.ctx_sym, inst.ctx_off)
                 vals_q = [_qbe_val(tmph, tmps, con_refs, con, v) for v in inst.vals]
                 sidx = len(curf.cold_sites)
                 curf.cold_sites.append(ColdSite(
@@ -791,8 +790,8 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
 
         elif tt is ColdExit:
             curf.leaf = False
-            h_ref = _qbe_cold_target(ctx, curf, con_refs, con, term.handler, term.handler_sym, term.handler_off)
-            c_ref = _qbe_cold_target(ctx, curf, con_refs, con, term.ctx, term.ctx_sym, term.ctx_off)
+            h_ref = _qbe_cold_target(strings, curf, con_refs, con, term.handler, term.handler_sym, term.handler_off)
+            c_ref = _qbe_cold_target(strings, curf, con_refs, con, term.ctx, term.ctx_sym, term.ctx_off)
             vals_q = [_qbe_val(tmph, tmps, con_refs, con, v) for v in term.vals]
             sidx = len(curf.cold_sites)
             curf.cold_sites.append(ColdSite(

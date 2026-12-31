@@ -4,73 +4,78 @@ rv64 instruction selection - the translation of qbe's ``rv64/isel.c``.
 Fixes immediates (12-bit signed range per the rv64 op table) and slots, sign-extends l temps used as w, and lowers
 comparisons onto slt/sltu/seqz/snez/xor combinations and the float compare primitives.
 """
-import sys
+import typing as ta
 
-from .. import dump
-from ..bits import fits_symbol_offset
-from ..cfg import iter_blks
-from ..check import check
-from ..check import die
-from ..check import err
-from ..check import nn
-from ..ops import OALLOC
-from ..ops import OALLOC1
-from ..ops import J
-from ..ops import O
-from ..ops import is_load
-from ..ops import is_store
-from ..types import CADDR
-from ..types import CBITS
-from ..types import CFEQ
-from ..types import CFGE
-from ..types import CFGT
-from ..types import CFLE
-from ..types import CFLT
-from ..types import CFNE
-from ..types import CFO
-from ..types import CFUO
-from ..types import CIEQ
-from ..types import CINE
-from ..types import CISGE
-from ..types import CISGT
-from ..types import CISLE
-from ..types import CISLT
-from ..types import CIUGE
-from ..types import CIUGT
-from ..types import CIULE
-from ..types import CIULT
-from ..types import CON
-from ..types import KL
-from ..types import KW
-from ..types import NCMPI
-from ..types import RCON
-from ..types import RTMP
-from ..types import SEXT
-from ..types import SLOT
-from ..types import Blk
-from ..types import Con
-from ..types import Fn
-from ..types import Ins
-from ..types import R
-from ..types import Ref
-from ..types import Sym
-from ..types import is_reg
-from ..types import kbase
-from ..types import kwide
-from ..types import ref_val
-from ..types import rtype
-from ..util import Context
-from ..util import argcls
-from ..util import emit
-from ..util import emiti
-from ..util import get_con
-from ..util import idup
-from ..util import intern
-from ..util import is_cmp
-from ..util import new_con
-from ..util import new_tmp
-from ..util import nopify
-from ..util import salloc
+from ..analysis.cfg import iter_blks
+from ..emit.text import stashbits
+from ..ir.bits import fits_symbol_offset
+from ..ir.check import check
+from ..ir.check import die
+from ..ir.check import err
+from ..ir.check import nn
+from ..ir.dump import IrDumper
+from ..ir.emitstate import EmitState
+from ..ir.insbuf import InsBuf
+from ..ir.insbuf import emit
+from ..ir.insbuf import emiti
+from ..ir.ops import OALLOC
+from ..ir.ops import OALLOC1
+from ..ir.ops import J
+from ..ir.ops import O
+from ..ir.ops import is_load
+from ..ir.ops import is_store
+from ..ir.options import DEFAULT_OPTIONS
+from ..ir.options import CompileOptions
+from ..ir.strings import StringTable
+from ..ir.types import CADDR
+from ..ir.types import CBITS
+from ..ir.types import CFEQ
+from ..ir.types import CFGE
+from ..ir.types import CFGT
+from ..ir.types import CFLE
+from ..ir.types import CFLT
+from ..ir.types import CFNE
+from ..ir.types import CFO
+from ..ir.types import CFUO
+from ..ir.types import CIEQ
+from ..ir.types import CINE
+from ..ir.types import CISGE
+from ..ir.types import CISGT
+from ..ir.types import CISLE
+from ..ir.types import CISLT
+from ..ir.types import CIUGE
+from ..ir.types import CIUGT
+from ..ir.types import CIULE
+from ..ir.types import CIULT
+from ..ir.types import CON
+from ..ir.types import KL
+from ..ir.types import KW
+from ..ir.types import NCMPI
+from ..ir.types import RCON
+from ..ir.types import RTMP
+from ..ir.types import SEXT
+from ..ir.types import SLOT
+from ..ir.types import Blk
+from ..ir.types import Con
+from ..ir.types import Fn
+from ..ir.types import Ins
+from ..ir.types import R
+from ..ir.types import Ref
+from ..ir.types import Sym
+from ..ir.types import Target
+from ..ir.types import is_reg
+from ..ir.types import kbase
+from ..ir.types import kwide
+from ..ir.types import ref_val
+from ..ir.types import rtype
+from ..ir.util import argcls
+from ..ir.util import get_con
+from ..ir.util import idup
+from ..ir.util import is_cmp
+from ..ir.util import new_con
+from ..ir.util import new_tmp
+from ..ir.util import nopify
+from ..ir.util import salloc
 
 
 ##
@@ -100,10 +105,22 @@ _LOW_WORD_OPS = frozenset((
 
 
 class _Rv64Isel:
-    def __init__(self, ctx: Context) -> None:
+    def __init__(
+            self,
+            buf: InsBuf,
+            target: Target,
+            strings: StringTable,
+            emit_state: EmitState,
+            *,
+            dumper: IrDumper | None = None,
+    ) -> None:
         super().__init__()
 
-        self._ctx = ctx
+        self._buf = buf
+        self._target = target
+        self._strings = strings
+        self._emit_state = emit_state
+        self._dumper = dumper
 
     def _fixarg(self, r: Ref, k: int, i: Ins | None, n: int, fn: Fn) -> Ref:
         r0 = r
@@ -112,14 +129,14 @@ class _Rv64Isel:
             c = fn.con[ref_val(r0)]
             if c.type == CADDR and c.bits and ((c.sym.type & SEXT) or not fits_symbol_offset(c.bits)):
                 # The GOT entry is for the symbol alone. Add the displacement to its value.
-                base = new_tmp(self._ctx, 'isel', KL, fn)
-                dst = new_tmp(self._ctx, 'isel', KL, fn)
+                base = new_tmp('isel', KL, fn)
+                dst = new_tmp('isel', KL, fn)
                 add = Ins(O.add, KL, dst, base, get_con(c.bits, fn))
-                emiti(self._ctx, add, copy=False)
+                emiti(self._buf, add, copy=False)
                 add.arg1 = self._fixarg(add.arg1, KL, add, 1, fn)
                 sym = c.copy()
                 sym.bits = 0
-                emit(self._ctx, O.copy, KL, base, new_con(sym, fn), R)
+                emit(self._buf, O.copy, KL, base, new_con(sym, fn), R)
                 return dst
             if c.type == CADDR and _memarg(n, op):
                 return r0
@@ -129,21 +146,19 @@ class _Rv64Isel:
                 return get_con(c.bits & (63 if nn(i).cls == KL else 31), fn)
             if kbase(k) == 0 and c.type == CBITS and _immarg(n, op) and -2048 <= c.bits < 2048:
                 return r0
-            r1 = new_tmp(self._ctx, 'isel', k, fn)
+            r1 = new_tmp('isel', k, fn)
             if kbase(k) == 1:
                 # load floating points from memory slots, they can't be used as immediates
-                from ..emit import stashbits
-
                 check(c.type == CBITS)
-                nb = stashbits(self._ctx, c.bits, 8 if kwide(k) else 4)
+                nb = stashbits(self._emit_state, c.bits, 8 if kwide(k) else 4)
                 cc = Con(type=CADDR)
-                buf = f'"{self._ctx.T.asloc}fp{nb}"'
-                cc.sym = Sym(cc.sym.type, intern(self._ctx, buf))
+                buf = f'"{self._target.asloc}fp{nb}"'
+                cc.sym = Sym(cc.sym.type, self._strings.intern(buf))
                 fn.con.append(cc)
-                emit(self._ctx, O.load, k, r1, CON(fn.ncon - 1), R)
+                emit(self._buf, O.load, k, r1, CON(fn.ncon - 1), R)
                 return r1
 
-            emit(self._ctx, O.copy, k, r1, r0, R)
+            emit(self._buf, O.copy, k, r1, r0, R)
             return r1
 
         if rtype(r0) == RTMP:
@@ -154,15 +169,15 @@ class _Rv64Isel:
                 # aggregate passed by value on stack, or fast local address, replace with slot if we can
                 if _memarg(n, op):
                     return SLOT(s)
-                r1 = new_tmp(self._ctx, 'isel', k, fn)
-                emit(self._ctx, O.addr, k, r1, SLOT(s), R)
+                r1 = new_tmp('isel', k, fn)
+                emit(self._buf, O.addr, k, r1, SLOT(s), R)
                 return r1
 
             if k == KW and fn.tmp[ref_val(r0)].cls == KL:
                 if op in _LOW_WORD_OPS:
                     return r0
-                r1 = new_tmp(self._ctx, 'isel', k, fn)
-                emit(self._ctx, O.extsw, KL, r1, r0, R)
+                r1 = new_tmp('isel', k, fn)
+                emit(self._buf, O.extsw, KL, r1, r0, R)
                 return r1
 
             check(k == fn.tmp[ref_val(r0)].cls)
@@ -171,16 +186,16 @@ class _Rv64Isel:
         return r0
 
     def _negate(self, pr: Ref, fn: Fn) -> Ref:
-        r = new_tmp(self._ctx, 'isel', KW, fn)
-        emit(self._ctx, O.xor, KW, pr, r, get_con(1, fn))
+        r = new_tmp('isel', KW, fn)
+        emit(self._buf, O.xor, KW, pr, r, get_con(1, fn))
         return r
 
     def _selcmp(self, i: Ins, k: int, op: int, fn: Fn) -> None:
         if op in (CIEQ, CINE):
-            r = new_tmp(self._ctx, 'isel', k, fn)
-            emit(self._ctx, O.reqz if op == CIEQ else O.rnez, i.cls, i.to, r, R)
-            emit(self._ctx, O.xor, k, r, i.arg0, i.arg1)
-            icmp = self._ctx.insb[self._ctx.curi]
+            r = new_tmp('isel', k, fn)
+            emit(self._buf, O.reqz if op == CIEQ else O.rnez, i.cls, i.to, r, R)
+            emit(self._buf, O.xor, k, r, i.arg0, i.arg1)
+            icmp = self._buf.insb[self._buf.curi]
             icmp.arg0 = self._fixarg(icmp.arg0, k, icmp, 0, fn)
             icmp.arg1 = self._fixarg(icmp.arg1, k, icmp, 1, fn)
             return
@@ -215,16 +230,16 @@ class _Rv64Isel:
         elif op in (NCMPI + CFUO, NCMPI + CFO):
             if op == NCMPI + CFUO:
                 i.to = self._negate(i.to, fn)
-            r0 = new_tmp(self._ctx, 'isel', i.cls, fn)
-            r1 = new_tmp(self._ctx, 'isel', i.cls, fn)
-            emit(self._ctx, O.and_, i.cls, i.to, r0, r1)
+            r0 = new_tmp('isel', i.cls, fn)
+            r1 = new_tmp('isel', i.cls, fn)
+            emit(self._buf, O.and_, i.cls, i.to, r0, r1)
             op2 = O.ceqd if kwide(k) else O.ceqs
-            emit(self._ctx, op2, i.cls, r0, i.arg0, i.arg0)
-            icmp = self._ctx.insb[self._ctx.curi]
+            emit(self._buf, op2, i.cls, r0, i.arg0, i.arg0)
+            icmp = self._buf.insb[self._buf.curi]
             icmp.arg0 = self._fixarg(icmp.arg0, k, icmp, 0, fn)
             icmp.arg1 = self._fixarg(icmp.arg1, k, icmp, 1, fn)
-            emit(self._ctx, op2, i.cls, r1, i.arg1, i.arg1)
-            icmp = self._ctx.insb[self._ctx.curi]
+            emit(self._buf, op2, i.cls, r1, i.arg1, i.arg1)
+            icmp = self._buf.insb[self._buf.curi]
             icmp.arg0 = self._fixarg(icmp.arg0, k, icmp, 0, fn)
             icmp.arg1 = self._fixarg(icmp.arg1, k, icmp, 1, fn)
             return
@@ -242,16 +257,16 @@ class _Rv64Isel:
             i.arg0, i.arg1 = i.arg1, i.arg0
         if neg:
             i.to = self._negate(i.to, fn)
-        emiti(self._ctx, i)
-        icmp = self._ctx.insb[self._ctx.curi]
+        emiti(self._buf, i)
+        icmp = self._buf.insb[self._buf.curi]
         icmp.arg0 = self._fixarg(icmp.arg0, k, icmp, 0, fn)
         icmp.arg1 = self._fixarg(icmp.arg1, k, icmp, 1, fn)
 
     def _sel(self, i: Ins, fn: Fn) -> None:
         if OALLOC <= i.op <= OALLOC1:
-            i0pos = self._ctx.curi - 1
-            salloc(self._ctx, i.to, i.arg0, fn)
-            i0 = self._ctx.insb[i0pos]
+            i0pos = self._buf.curi - 1
+            salloc(self._buf, i.to, i.arg0, fn)
+            i0 = self._buf.insb[i0pos]
             i0.arg0 = self._fixarg(i0.arg0, KL, i0, 0, fn)
             return
 
@@ -261,8 +276,8 @@ class _Rv64Isel:
             return
 
         if i.op != O.nop:
-            emiti(self._ctx, i)
-            i0 = self._ctx.insb[self._ctx.curi]  # _fixarg() can change curi
+            emiti(self._buf, i)
+            i0 = self._buf.insb[self._buf.curi]  # _fixarg() can change curi
             i0.arg0 = self._fixarg(i0.arg0, argcls(i, 0), i0, 0, fn)
             i0.arg1 = self._fixarg(i0.arg1, argcls(i, 1), i0, 1, fn)
 
@@ -284,7 +299,7 @@ class _Rv64Isel:
                         break
                     sz = fn.con[ref_val(i.arg0)].bits
                     if sz < 0 or sz >= (1 << 31) - 1 - 15:
-                        err(self._ctx, f'invalid alloc size {sz}')
+                        err(f'invalid alloc size {sz}')
                     sz = (sz + n - 1) & -n
                     sz //= 4
                     if sz > (1 << 31) - 1 - fn.slot:
@@ -297,7 +312,7 @@ class _Rv64Isel:
             n *= 2
 
         for b in iter_blks(fn):
-            self._ctx.curi = 0
+            self._buf.curi = 0
             for sb in (b.s1, b.s2):
                 if sb is None:
                     break
@@ -317,13 +332,22 @@ class _Rv64Isel:
                 idx -= 1
                 self._sel(b.ins[idx].copy(), fn)
 
-            idup(b, self._ctx.get_ins())
+            idup(b, self._buf.get_ins())
 
-        if self._ctx.debug['I']:
-            sys.stderr.write('\n> After instruction selection:\n')
-            dump.print_fn(self._ctx, fn, sys.stderr)
+        if self._dumper is not None and self._dumper.flags.isel:
+            self._dumper.print_fn(fn, '\n> After instruction selection:\n')
         return False
 
 
-def rv64_isel(ctx: Context, fn: Fn) -> bool:
-    return _Rv64Isel(ctx).rv64_isel(fn)
+def rv64_isel(
+        fn: Fn,
+        buf: InsBuf,
+        target: Target,
+        strings: StringTable,
+        emit_state: EmitState,
+        options: CompileOptions = DEFAULT_OPTIONS,
+        dumper: IrDumper | None = None,
+        check_abort: ta.Callable[[], None] | None = None,
+) -> bool:
+    del options, check_abort
+    return _Rv64Isel(buf, target, strings, emit_state, dumper=dumper).rv64_isel(fn)

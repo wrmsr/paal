@@ -93,11 +93,12 @@ lazy from ...mir.render import block_name
 lazy from ...mir.render import comment_text
 lazy from ...mir.render import layout as mir_layout
 lazy from ...qbe import driver as _qbe_driver
-lazy from ...qbe import il as _qbe_il
-lazy from ...qbe import util as _qbe_util
-lazy from ...qbe.asmemit import AsmOut
-lazy from ...qbe.asmemit import set_ins_memos
-lazy from ...qbe.ops import O
+lazy from ...qbe.emit.asm import AsmOut
+lazy from ...qbe.emit.asm import set_ins_memos
+lazy from ...qbe.frontend import il as _qbe_il
+lazy from ...qbe.ir.emitstate import EmitState
+lazy from ...qbe.ir.ops import O
+lazy from ...qbe.ir.options import CompileOptions
 
 
 ##
@@ -739,10 +740,11 @@ def _warm_inproc_backend(arch: str) -> None:
         mir_layout,
         _qbe_driver,
         _qbe_il,
-        _qbe_util,
         AsmOut,
         set_ins_memos,
+        EmitState,
         O,
+        CompileOptions,
     )
     _get_qbe_tables()
     _get_asm_arches()
@@ -935,19 +937,26 @@ def _assemble_relocatable(
             rc(lambda: _warm_inproc_backend(arch))
 
     check_compile_cancelled()
+    from ...workers.warming import ensure_asm_cache_warmer  # noqa: PLC0415
+
+    ensure_asm_cache_warmer()
     records = _render_reloc_records(fn, n_slots)
-    ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
-    ctx.options['ssa_input'] = True
-    ctx.options['comments'] = False
-    ctx.options['textonly'] = True
-    ctx.options['trusted_ir'] = True
+    target = _make_qbe_target(arch, cpu_caps=cpu_caps)
+    opts = CompileOptions.for_jit(trusted_ir=True)
+    emit_state = EmitState()
     memos = ins_memos.memos if isinstance(ins_memos, InsMemoCache) else ins_memos
     if memos is not None:
-        set_ins_memos(ctx, memos)
+        set_ins_memos(emit_state, memos)
     out = AsmOut(_get_asm_arches()[arch])
-    _qbe_driver.Driver(ctx, None, asm=out, check_abort=check_compile_cancelled).build(records, '<paal-cache>')
-    mod = out.finish(ctx)
+    _qbe_driver.Driver(
+        target,
+        None,
+        asm=out,
+        options=opts,
+        emit_state=emit_state,
+        check_abort=check_compile_cancelled,
+    ).build(records, '<paal-cache>')
+    mod = out.finish(target, emit_state, options=opts)
     if stackmaps_out is not None:
         stackmaps_out.update(out.stackmaps.get(fn.name, {}))
 

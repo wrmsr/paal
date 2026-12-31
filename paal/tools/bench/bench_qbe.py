@@ -68,7 +68,7 @@ def read_il(path: str) -> str:
 
 
 def read_records(path: str) -> list[ta.Any]:
-    from ...qbe import parse  # noqa: PLC0415
+    from ...qbe.frontend import parse  # noqa: PLC0415
 
     return parse.parse_records(io.StringIO(read_il(path)), path)
 

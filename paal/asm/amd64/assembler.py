@@ -27,21 +27,21 @@ _PACK_BB_I32 = struct.Struct('<BBi').pack
 
 
 # jmp and the conditional jumps (primary spellings and their aliases) may target a fragment-local label and relax
-def _build_jcc_maps() -> tuple[dict[str, int], dict[str, int]]:
+def _build_jcc_maps() -> tuple[ta.Mapping[str, int], ta.Mapping[str, int]]:
     rel8: dict[str, int] = {}
     rel32_b1: dict[str, int] = {}
     for tttn, primary, aliases in CONDITION_CODES:
         for suffix in (primary, *aliases):
             rel8[f'j{suffix}'] = 0x70 + tttn
             rel32_b1[f'j{suffix}'] = 0x80 + tttn
-    return rel8, rel32_b1
+    return frozendict(rel8), frozendict(rel32_b1)
 
 
 _JCC_REL8, _JCC_REL32_B1 = _build_jcc_maps()
 
 
 @ta.final
-class _BranchRelax(RelaxableItem):
+class BranchRelax(RelaxableItem):
     """A jmp/jcc to a fragment-local label: starts rel8, grows to rel32 if the target is out of reach."""
 
     __slots__ = (
@@ -93,7 +93,7 @@ class _BranchRelax(RelaxableItem):
 class Amd64Assembler(AssemblerBase, Amd64Registers):
     def emit(self, mnemonic: str, *operands: Amd64Operand, lock: bool = False) -> None:
         if len(operands) == 1 and isinstance(operands[0], Label) and (mnemonic == 'jmp' or mnemonic in _JCC_REL8):
-            self.buffer.put_relaxable(_BranchRelax(mnemonic, operands[0]))
+            self.buffer.put_relaxable(BranchRelax(mnemonic, operands[0]))
             return
         for idx, op in enumerate(operands):
             if type(op) is Amd64Memory and op.base is RIP and isinstance(op.disp, Label):
@@ -127,7 +127,7 @@ class Amd64Assembler(AssemblerBase, Amd64Registers):
 
     @staticmethod
     def _alignment_filler(size: int) -> bytes:
-        return _nop_fill(size)
+        return nop_fill(size)
 
     # a curated set of common named methods (everything else goes through emit)
 
@@ -175,7 +175,7 @@ _NOPS: ta.Sequence[bytes] = (
 )
 
 
-def _nop_fill(size: int) -> bytes:
+def nop_fill(size: int) -> bytes:
     out = bytearray()
     while size > 0:
         n = min(size, 15)

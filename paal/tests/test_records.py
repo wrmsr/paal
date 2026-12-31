@@ -30,8 +30,8 @@ from ..mir.backend import records_to_code
 from ..mir.render import render_function
 from ..mir.render import render_records
 from ..mir.stage import assemble_asm
-from ..qbe import il
-from ..qbe.parse import parse_records
+from ..qbe.frontend import il
+from ..qbe.frontend.parse import parse_records
 from ..runtime import _RUNTIME
 from ..symbols import SymbolTable
 from ..testing import jit_session
@@ -137,7 +137,7 @@ def f(x):
 
 cc = compile_code(f.__code__, Inputs(tier=ENTRY))
 assert cc.mem.size > 0
-assert 'paal.qbe.parse' not in sys.modules
+assert 'paal.qbe.frontend.parse' not in sys.modules
 assert 'paal.asm.text.parsing' not in sys.modules
 """
     p = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, check=False)

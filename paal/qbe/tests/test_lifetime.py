@@ -10,33 +10,32 @@ import pytest
 from ...mir.backend import qbe_to_code
 from ...mir.backend import records_to_code
 from ...utils import dataclasses as dc
-from .. import cfg
 from .. import driver
-from .. import il
-from .. import parse
 from ..amd64.targ import t_amd64_sysv
-from ..asmemit import forget_ins_memos
-from ..asmemit import ins_memo
+from ..analysis import cfg
+from ..emit.asm import forget_ins_memos
+from ..emit.asm import ins_memo
+from ..frontend import il
+from ..frontend import parse
+from ..ir.emitstate import EmitState
+from ..ir.types import Addr
+from ..ir.types import Alias
+from ..ir.types import Blk
+from ..ir.types import Con
+from ..ir.types import Dat
+from ..ir.types import Field
+from ..ir.types import Fn
+from ..ir.types import Hint
+from ..ir.types import Ins
+from ..ir.types import Jmp
+from ..ir.types import Lnk
+from ..ir.types import Num
+from ..ir.types import Phi
+from ..ir.types import Sym
+from ..ir.types import Tmp
+from ..ir.types import Typ
+from ..ir.types import Use
 from ..lite.check import QbeParseError
-from ..types import Addr
-from ..types import Alias
-from ..types import Blk
-from ..types import Con
-from ..types import Dat
-from ..types import Field
-from ..types import Fn
-from ..types import Hint
-from ..types import Ins
-from ..types import Jmp
-from ..types import Lnk
-from ..types import Num
-from ..types import Phi
-from ..types import Sym
-from ..types import Tmp
-from ..types import Typ
-from ..types import Use
-from ..util import Context
-from ..util import set_target
 
 
 def test_free_fn_unlinks_all_owned_blocks():
@@ -93,9 +92,7 @@ def test_driver_releases_ir_before_reading_the_next_record():
             self.fn = fn
             super()._compile_func(fn)
 
-    ctx = Context()
-    set_target(ctx, t_amd64_sysv())
-    drv = CaptureDriver(ctx, io.StringIO())
+    drv = CaptureDriver(t_amd64_sysv(), io.StringIO())
     records = parse.parse_records(io.StringIO('function $f() {\n@start\nret\n}\n'))
 
     def feed():
@@ -104,7 +101,7 @@ def test_driver_releases_ir_before_reading_the_next_record():
         assert fn.start is None
         assert not fn.tmp and not fn.con and not fn.mem and not fn.rpo
         assert not fn.con_index and not fn.con_bits
-        assert not ctx.insb
+        assert not drv._insbuf.insb
 
     drv.build(feed(), '-')
 
@@ -157,8 +154,8 @@ def test_driver_releases_blocks_with_gc_disabled(monkeypatch, failure, records_i
             gc.enable()
 
 
-def test_instruction_memos_are_isolated_between_contexts():
-    a, b = Context(), Context()
+def test_instruction_memos_are_isolated_between_emit_states():
+    a, b = EmitState(), EmitState()
     ma, mb = ins_memo(a, 'test'), ins_memo(b, 'test')
     ma[('ins',)] = b'a'
     mb[('ins',)] = b'b'

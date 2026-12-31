@@ -40,70 +40,74 @@ from ...asm.objfmts.dwarf import CfiRestore
 from ...asm.objfmts.dwarf import CfiRestoreState
 from ...asm.relocations import SymbolRef
 from ...asm.relocations import SymbolRefModifier
-from ...workers.threads import defer_clean_warm
-from ...workers.threads import is_scratch_thread
-from ..asmemit import AsmOut
-from ..asmemit import InsMemo
-from ..asmemit import ins_memo
-from ..asmemit import remember
-from ..asmemit import symbol_name
-from ..bits import MASK32
-from ..bits import MASK64
-from ..check import check
-from ..check import die
-from ..emit import ColdTramp
-from ..emit import branch_targets
-from ..emit import plan_coldmaps
-from ..ops import JJF
-from ..ops import J
-from ..ops import O
-from ..ops import is_load
-from ..ops import is_store
-from ..ops import is_xsel
-from ..types import CADDR
-from ..types import CBITS
-from ..types import KD
-from ..types import KL
-from ..types import KS
-from ..types import KW
-from ..types import KX
-from ..types import NCMP
-from ..types import RCON
-from ..types import RMEM
-from ..types import RSLOT
-from ..types import RTMP
-from ..types import SEXT
-from ..types import SEXTTHR
-from ..types import SGLO
-from ..types import SLOT
-from ..types import STHR
-from ..types import TMP
-from ..types import Blk
-from ..types import Con
-from ..types import Fn
-from ..types import Ins
-from ..types import R
-from ..types import Ref
-from ..types import is_reg
-from ..types import kbase
-from ..types import kwide
-from ..types import ref_type
-from ..types import ref_val
-from ..types import req
-from ..types import rsval
-from ..types import rtype
-from ..util import Context
-from ..util import str_
-from .emit import _CTOA  # noqa: PLC2701
-from .emit import _E  # noqa: PLC2701
-from .emit import _V31  # noqa: PLC2701
-from .emit import JTBIT
-from .emit import JZERO
-from .emit import LOGICAL_OPS
-from .emit import _Arm64Emitfn  # noqa: PLC2701
-from .emit import _rname  # noqa: PLC2701
-from .emit import mem_operand
-from .emit import mem_reg_operand
+from ..emit.asm import AsmOut
+from ..emit.asm import InsMemo
+from ..emit.asm import TemplateCache
+from ..emit.asm import ins_memo
+from ..emit.asm import remember
+from ..emit.asm import symbol_name
+from ..emit.text import ColdTramp
+from ..emit.text import branch_targets
+from ..emit.text import plan_coldmaps
+from ..ir.bits import MASK32
+from ..ir.bits import MASK64
+from ..ir.check import check
+from ..ir.check import die
+from ..ir.emitstate import EmitState
+from ..ir.ops import JJF
+from ..ir.ops import J
+from ..ir.ops import O
+from ..ir.ops import is_xsel
+from ..ir.options import DEFAULT_OPTIONS
+from ..ir.options import CompileOptions
+from ..ir.options import StackMapSink
+from ..ir.strings import StringTable
+from ..ir.types import CADDR
+from ..ir.types import CBITS
+from ..ir.types import KD
+from ..ir.types import KL
+from ..ir.types import KS
+from ..ir.types import KW
+from ..ir.types import KX
+from ..ir.types import NCMP
+from ..ir.types import RCON
+from ..ir.types import RMEM
+from ..ir.types import RSLOT
+from ..ir.types import RTMP
+from ..ir.types import SEXT
+from ..ir.types import SEXTTHR
+from ..ir.types import SGLO
+from ..ir.types import SLOT
+from ..ir.types import STHR
+from ..ir.types import TMP
+from ..ir.types import Blk
+from ..ir.types import Con
+from ..ir.types import Fn
+from ..ir.types import Ins
+from ..ir.types import R
+from ..ir.types import Ref
+from ..ir.types import Target
+from ..ir.types import is_reg
+from ..ir.types import kbase
+from ..ir.types import kwide
+from ..ir.types import ref_type
+from ..ir.types import ref_val
+from ..ir.types import req
+from ..ir.types import rsval
+from ..ir.types import rtype
+from .emitbase import CTOA
+from .emitbase import FPR_MASK
+from .emitbase import JTBIT
+from .emitbase import JZERO
+from .emitbase import LOGICAL_OPS
+from .emitbase import V31
+from .emitbase import Arm64EmitBase
+from .emitbase import Arm64EmitEnv
+from .emitbase import Id0Key
+from .emitbase import mem_operand
+from .emitbase import mem_reg_operand
+from .emitbase import movwide_ops
+from .emitbase import rname
 from .isel import arm64_logimm
 from .pair import XZR_REG
 from .pair import MemPair
@@ -138,7 +142,7 @@ _PACK_I32 = struct.Struct('<i').pack
 _CONDITIONS: ta.Mapping[str, Arm64Condition] = frozendict({c.name.lower(): c for c in Arm64Condition})
 _BARRIERS: ta.Mapping[str, Arm64Barrier] = frozendict({b.name.lower(): b for b in Arm64Barrier})
 
-_BCC: ta.Mapping[int, tuple[str, str]] = frozendict({c: (f'b.{s}', f'b.{n}') for c, (s, n) in _CTOA.items()})
+_BCC: ta.Mapping[int, tuple[str, str]] = frozendict({c: (f'b.{s}', f'b.{n}') for c, (s, n) in CTOA.items()})
 
 _KOVERRIDES: ta.Mapping[str, int] = frozendict({
     'W': KW,
@@ -149,9 +153,9 @@ _KOVERRIDES: ta.Mapping[str, int] = frozendict({
 
 
 _REGISTER_TABLE = frozendict({
-    **{(r, k): _REGISTERS[_rname(r, k)] for r in range(R0, LR + 1) for k in (KX, KW, KL)},
-    **{(r, k): _REGISTERS[_rname(r, k)] for r in range(V0, V30 + 1) for k in (KX, KS, KD)},
-    **{(_V31, k): _REGISTERS[_rname(_V31, k)] for k in (KS, KD)},
+    **{(r, k): _REGISTERS[rname(r, k)] for r in range(R0, LR + 1) for k in (KX, KW, KL)},
+    **{(r, k): _REGISTERS[rname(r, k)] for r in range(V0, V30 + 1) for k in (KX, KS, KD)},
+    **{(V31, k): _REGISTERS[rname(V31, k)] for k in (KS, KD)},
     (SP, KL): _SP,
 })
 
@@ -160,7 +164,7 @@ def _reg(r: int, k: int) -> Arm64Register:
     try:
         return _REGISTER_TABLE[r, k]
     except KeyError:
-        return _REGISTERS[_rname(r, k)]  # preserve _rname's checks for an invalid register/class
+        return _REGISTERS[rname(r, k)]  # preserve rname's checks for an invalid register/class
 
 
 ##
@@ -206,30 +210,32 @@ def _compile(s: str) -> tuple[tuple[str, tuple[_Spec, ...]], ...]:
     return tuple(out)
 
 
-_TEMPLATES: dict[str, tuple[tuple[str, tuple[_Spec, ...]], ...]] = {}
+_TEMPLATE_CACHE: TemplateCache[tuple[tuple[str, tuple[_Spec, ...]], ...]] = TemplateCache(_compile)
+_TEMPLATES = _TEMPLATE_CACHE.entries
 
 
-def _warm_template(s: str) -> None:
-    if s not in _TEMPLATES:
-        _TEMPLATES.setdefault(s, _compile(s))
-
-
-def _get_template(s: str) -> tuple[tuple[str, tuple[_Spec, ...]], ...]:
-    lines = _TEMPLATES.get(s)
-    if lines is not None:
-        return lines
-    built = _compile(s)
-    if is_scratch_thread():
-        defer_clean_warm(_warm_template, s)
-        return built
-    return _TEMPLATES.setdefault(s, built)
-
-
-class _Arm64AsmEmitfn(_Arm64Emitfn):
-    def __init__(self, ctx: Context, out: AsmOut) -> None:
-        super().__init__(ctx)
+class _Arm64AsmEmitfn(Arm64EmitBase):
+    def __init__(
+            self,
+            target: Target,
+            strings: StringTable,
+            emit_state: EmitState,
+            out: AsmOut,
+            *,
+            options: CompileOptions = DEFAULT_OPTIONS,
+            stackmap_sink: StackMapSink | None = None,
+            check_abort: ta.Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(
+            target,
+            strings,
+            emit_state,
+            options=options,
+            stackmap_sink=stackmap_sink,
+        )
 
         self._out = out
+        self._check_abort = check_abort
         self._asm = ta.cast(Arm64Assembler, out.assembler)
         self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
@@ -262,7 +268,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
 
     #
 
-    def _operand(self, sp: _Spec, i: Ins, e: _E) -> ta.Any:
+    def _operand(self, sp: _Spec, i: Ins, e: Arm64EmitEnv) -> ta.Any:
         k = i.cls if sp.k is None else sp.k
         kind = sp.kind
         if kind == '=' or kind == '0':
@@ -272,7 +278,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     and e.fn.con[ref_val(r)].type == CBITS and e.fn.con[ref_val(r)].bits == 0
             ):
                 return Arm64Registers.XZR if k == KL else Arm64Registers.WZR
-            check(is_reg(r) or req(r, TMP(_V31)))
+            check(is_reg(r) or req(r, TMP(V31)))
             return _reg(ref_val(r), k)
 
         if kind == '1':
@@ -309,7 +315,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             return die('invalid second argument')
 
         if kind == '?':
-            return _reg(IP1 if kbase(k) == 0 else _V31, k)
+            return _reg(IP1 if kbase(k) == 0 else V31, k)
 
         if kind == 'M':
             r = i.to if sp.arg == '=' else (i.arg0 if sp.arg == '0' else i.arg1)
@@ -333,10 +339,10 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
 
         return sp.arg
 
-    def _emitf(self, s: str, i: Ins, e: _E) -> None:
+    def _emitf(self, s: str, i: Ins, e: Arm64EmitEnv) -> None:
         lines = _TEMPLATES.get(s)
         if lines is None:
-            lines = _get_template(s)
+            lines = _TEMPLATE_CACHE.populate(s)
         for mnemonic, specs in lines:
             ns = len(specs)
             if ns == 3:
@@ -362,14 +368,14 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
 
     def _loadaddr_asm(self, c: Con, rn: Arm64Register) -> None:
         emit = self._emit
-        name = symbol_name(self._ctx, str_(self._ctx, c.sym.id))
+        name = symbol_name(self._target, self._strings.str_(c.sym.id))
         if c.sym.type == SGLO:
             # (`adrp R, S` and `add R, R, #:lo12:S`, or their @page/@pageoff spellings: the same instructions)
             emit('adrp', rn, SymbolRef(name, c.bits, SymbolRefModifier.PAGE))
             emit('add', rn, rn, SymbolRef(name, c.bits, SymbolRefModifier.PAGEOFF))
 
         elif c.sym.type in (SEXTTHR, STHR):
-            if self._ctx.T.apple:
+            if self._target.apple:
                 emit('adrp', rn, SymbolRef(name, 0, SymbolRefModifier.TLVP_PAGE))
                 emit('ldr', rn, Arm64MemOffset(rn, SymbolRef(name, 0, SymbolRefModifier.TLVP_PAGEOFF)))
             elif c.sym.type == SEXTTHR:
@@ -392,7 +398,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         else:
             die('unreachable')
 
-    def _loadcon(self, c: Con, r: int, k: int, e: _E) -> None:
+    def _loadcon(self, c: Con, r: int, k: int, e: Arm64EmitEnv) -> None:
         emit = self._emit
         w = kwide(k)
         n = c.bits
@@ -408,7 +414,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         if (n | 0xFFFF) == -1 or arm64_logimm(n, k):
             emit('mov', rn, n)
         else:
-            ops = self._movwide_ops(n, w)
+            ops = movwide_ops(n, w)
             if w and e.use_pool and len(ops) >= 3:
                 pid = e.pool_entry(n & MASK64)
                 self._rec = None  # PC-relative patch: never memoize
@@ -418,129 +424,81 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             for mnem, imm16, sh in ops:
                 emit(mnem, rn, Arm64ShiftedImmediate(imm16, sh))
 
-    def _emitins(self, i: Ins, e: _E) -> None:  # noqa: C901
+    def _emit_addr(self, i: Ins, e: Arm64EmitEnv) -> None:
         emit = self._emit
-        if i.op == O.nop:
-            return
+        check(rtype(i.arg0) == RSLOT)
+        rn = _reg(ref_val(i.to), KL)
+        s = self._slot(i.arg0, e)
+        if s <= 4095:
+            emit('add', rn, _X29, s)
 
-        if (
-                i.op == O.xor and
-                ref_type(i.arg1) == RCON and
-                e.fn.con[ref_val(i.arg1)].type == CBITS and
-                (
-                    (e.fn.con[ref_val(i.arg1)].bits & (MASK64 if i.cls == KL else MASK32)) ==
-                    (MASK64 if i.cls == KL else MASK32)
-                )
-        ):
-            self._emitf('mvn %=, %0', i, e)
-            return
+        elif s <= 65535:
+            emit('mov', rn, s)
+            emit('add', rn, _X29, rn)
 
-        if i.op == O.copy:
-            self._emitcopy(i, e)
-            return
+        else:
+            emit('mov', rn, s & 0xFFFF)
+            emit('movk', rn, Arm64ShiftedImmediate(s >> 16, 16))
+            emit('add', rn, _X29, rn)
 
-        if i.op == O.addr:
-            check(rtype(i.arg0) == RSLOT)
-            rn = _reg(ref_val(i.to), KL)
-            s = self._slot(i.arg0, e)
-            if s <= 4095:
-                emit('add', rn, _X29, s)
+    def _emit_call_con(self, i: Ins, e: Arm64EmitEnv) -> None:
+        c = e.fn.con[ref_val(i.arg0)]
+        if c.type != CADDR or (c.sym.type & STHR) or c.bits:
+            die('invalid call argument')
+        self._emit('bl', SymbolRef(symbol_name(self._target, self._strings.str_(c.sym.id))))
 
-            elif s <= 65535:
-                emit('mov', rn, s)
-                emit('add', rn, _X29, rn)
+    def _emit_dbgloc(self, i: Ins, e: Arm64EmitEnv) -> None:
+        self._rec = None
+        self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
 
-            else:
-                emit('mov', rn, s & 0xFFFF)
-                emit('movk', rn, Arm64ShiftedImmediate(s >> 16, 16))
-                emit('add', rn, _X29, rn)
+    def _emit_retaddr(self, i: Ins, e: Arm64EmitEnv) -> None:
+        check(is_reg(i.to))
+        self._emit('ldr', _reg(ref_val(i.to), KL), Arm64MemOffset(_X29, 8))
 
-            return
+    def _emit_readtp(self, i: Ins, e: Arm64EmitEnv) -> None:
+        check(is_reg(i.to))
+        sysreg = Arm64SysReg.TPIDRRO_EL0 if self._target.apple else Arm64SysReg.TPIDR_EL0
+        self._emit('mrs', _reg(ref_val(i.to), KL), sysreg)
 
-        if i.op == O.call and rtype(i.arg0) == RCON:
-            c = e.fn.con[ref_val(i.arg0)]
-            if c.type != CADDR or (c.sym.type & STHR) or c.bits:
-                die('invalid call argument')
-            emit('bl', SymbolRef(symbol_name(self._ctx, str_(self._ctx, c.sym.id))))
-            return
-
-        if i.op == O.salloc:
-            self._emitf('sub sp, sp, %0', i, e)
-            if not req(i.to, R):
-                self._emitf('mov %=, sp', i, e)
-            return
-
-        if i.op == O.dbgloc:
-            self._rec = None
-            self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
-            return
-
-        if i.op == O.retaddr:
-            check(is_reg(i.to))
-            emit('ldr', _reg(ref_val(i.to), KL), Arm64MemOffset(_X29, 8))
-            return
-
-        if i.op == O.readtp:
-            check(is_reg(i.to))
-            sysreg = Arm64SysReg.TPIDRRO_EL0 if self._ctx.T.apple else Arm64SysReg.TPIDR_EL0
-            emit('mrs', _reg(ref_val(i.to), KL), sysreg)
-            return
-
-        if i.op in (O.casb, O.xcasb):
-            check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0))
-            addr_m = Arm64MemOffset(_reg(ref_val(i.arg0), KL), 0)
-            w17 = Arm64Registers.W17
-            if self._ctx.T.lse:
-                if i.op == O.casb:
-                    exp = e.fn.con[ref_val(i.arg1)].bits
-                    emit('mov', w17, exp)
-                    emit('casalb', w17, Arm64Registers.WZR, addr_m)
-                    emit('cmp', w17, exp)
-                else:
-                    check(is_reg(i.arg1))
-                    des_r = _reg(ref_val(i.arg1), KW)
-                    # isel packs (expected << 8) | desired. casalb uses Rs[7:0] as expected, Rt[7:0] as desired.
-                    emit('lsr', w17, des_r, 8)
-                    emit('casalb', w17, des_r, addr_m)
-                    emit('cmp', w17, des_r, Arm64RegShift(Arm64ShiftKind.LSR, 8))
-                if not req(i.to, R):
-                    emit('cset', _reg(ref_val(i.to), KW), Arm64Condition.EQ)
-                return
-
-            emit('ldaxrb', w17, addr_m)
+    def _emit_casb(self, i: Ins, e: Arm64EmitEnv) -> None:
+        emit = self._emit
+        check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0))
+        addr_m = Arm64MemOffset(_reg(ref_val(i.arg0), KL), 0)
+        w17 = Arm64Registers.W17
+        if self._target.lse:
             if i.op == O.casb:
                 exp = e.fn.con[ref_val(i.arg1)].bits
-                des_r = Arm64Registers.WZR
+                emit('mov', w17, exp)
+                emit('casalb', w17, Arm64Registers.WZR, addr_m)
                 emit('cmp', w17, exp)
             else:
                 check(is_reg(i.arg1))
                 des_r = _reg(ref_val(i.arg1), KW)
-                # isel packs (expected << 8) | desired. stlxrb consumes just the low byte.
+                # isel packs (expected << 8) | desired. casalb uses Rs[7:0] as expected, Rt[7:0] as desired.
+                emit('lsr', w17, des_r, 8)
+                emit('casalb', w17, des_r, addr_m)
                 emit('cmp', w17, des_r, Arm64RegShift(Arm64ShiftKind.LSR, 8))
-            emit('b.ne', 12)
-            emit('stlxrb', w17, des_r, addr_m)
-            emit('cbnz', w17, -16)
             if not req(i.to, R):
                 emit('cset', _reg(ref_val(i.to), KW), Arm64Condition.EQ)
             return
 
-        if O.xchgb <= i.op <= O.xaddl:
-            self._emit_atomic_rmw_asm(i)
-            return
+        emit('ldaxrb', w17, addr_m)
+        if i.op == O.casb:
+            exp = e.fn.con[ref_val(i.arg1)].bits
+            des_r = Arm64Registers.WZR
+            emit('cmp', w17, exp)
+        else:
+            check(is_reg(i.arg1))
+            des_r = _reg(ref_val(i.arg1), KW)
+            # isel packs (expected << 8) | desired. stlxrb consumes just the low byte.
+            emit('cmp', w17, des_r, Arm64RegShift(Arm64ShiftKind.LSR, 8))
+        emit('b.ne', 12)
+        emit('stlxrb', w17, des_r, addr_m)
+        emit('cbnz', w17, -16)
+        if not req(i.to, R):
+            emit('cset', _reg(ref_val(i.to), KW), Arm64Condition.EQ)
 
-        if O.xcmpxchgb <= i.op <= O.xcmpxchgl:
-            self._emit_xcmpxchg_asm(i)
-            return
-
-        if is_load(i.op):
-            i = self._fixmem(i, 0, e)
-
-        elif is_store(i.op):
-            i = self._fixmem(i, 1, e)
-
-        self._emitins_table(i, e)
-
-    def _emit_atomic_rmw_asm(self, i: Ins) -> None:
+    def _emit_atomic_rmw(self, i: Ins, e: Arm64EmitEnv) -> None:
         check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0) and is_reg(i.arg1))
         emit = self._emit
         op = i.op
@@ -555,7 +513,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             dst_r = Arm64Registers.X17 if k == KL else Arm64Registers.W17
         else:
             dst_r = _reg(ref_val(i.to), k)
-        if self._ctx.T.lse:
+        if self._target.lse:
             emit(('ldaddal' if is_add else 'swpal') + sfx, val_r, dst_r, addr_m)
             return
         w16 = Arm64Registers.W16
@@ -576,7 +534,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             if not req(i.to, R):
                 emit('sub', dst_r, r16, val_r)
 
-    def _emit_xcmpxchg_asm(self, i: Ins) -> None:
+    def _emit_xcmpxchg(self, i: Ins, e: Arm64EmitEnv) -> None:
         check(is_reg(i.arg0) and is_reg(i.arg1))
         emit = self._emit
         idx = i.op - O.xcmpxchgb
@@ -585,7 +543,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         addr_m = Arm64MemOffset(_reg(ref_val(i.arg0), KL), 0)
         des_r = _reg(ref_val(i.arg1), k)
         r0 = Arm64Registers.X0 if k == KL else Arm64Registers.W0
-        if self._ctx.T.lse:
+        if self._target.lse:
             emit(f'casal{sfx}', r0, des_r, addr_m)
             return
         w16 = Arm64Registers.W16
@@ -612,7 +570,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             emit('movk', _X16, Arm64ShiftedImmediate(n >> 16, 16))
             emit(mnemonic, _SP, _SP, _X16)
 
-    def _ref_key(self, r: Ref, e: _E) -> ta.Hashable:
+    def _ref_key(self, r: Ref, e: Arm64EmitEnv) -> ta.Hashable:
         """
         The part of an Ins's memo key (asmemit.py) for a ref that is not a temporary: what emitting the Ins reads
         through the ref - a constant's bits, a slot's offset from the frame pointer - or None for what is not to be
@@ -642,9 +600,9 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         except Exception:  # noqa: BLE001
             return None
 
-    def _emit_epilogue_asm(self, e: _E, omit_fp: bool, rclob_plan: list[tuple[str, int, int, int]]) -> None:
+    def _emit_epilogue_asm(self, e: Arm64EmitEnv, omit_fp: bool, rclob_plan: list[tuple[str, int, int, int]]) -> None:
         emit = self._emit
-        emit_cfi = bool(self._ctx.options.get('emit_eh_frame'))
+        emit_cfi = self._options.emit_eh_frame
         if not omit_fp:
             if emit_cfi:
                 self._out.record_cfi(CfiRememberState())
@@ -667,7 +625,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 emit('mov', _SP, _X29)
 
             o = e.frame + 16
-            if e.fn.vararg and not self._ctx.T.apple:
+            if e.fn.vararg and not self._target.apple:
                 o += 192
 
             if o <= 504:
@@ -696,7 +654,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             self,
             tr: ColdTramp,
             lbl: Label,
-            e: _E,
+            e: Arm64EmitEnv,
             omit_fp: bool,
             rclob_plan: list[tuple[str, int, int, int]],
     ) -> None:
@@ -757,7 +715,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         elif c_h.type == CADDR:
             if (c_h.sym.type & STHR) or c_h.bits:
                 die('invalid coldmap handler')
-            emit('bl', SymbolRef(symbol_name(self._ctx, str_(self._ctx, c_h.sym.id))))
+            emit('bl', SymbolRef(symbol_name(self._target, self._strings.str_(c_h.sym.id))))
         else:
             check(c_h.type == CBITS)
             self._loadcon(c_h, IP0, KL, e)
@@ -775,19 +733,19 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
     def arm64_asmemitfn(self, fn: Fn) -> None:  # noqa: C901
         asm = self._asm
         emit = self._emit
-        e = _E(ta.cast(ta.TextIO, None), fn)
+        e = Arm64EmitEnv(fn)
         e.use_pool = self._can_use_pool(fn)
-        if self._ctx.T.apple:
+        if self._target.apple:
             e.fn.lnk.align = 4
-        self._out.begin_function(self._ctx, e.fn.name, e.fn.lnk)
+        self._out.begin_function(self._target, e.fn.name, e.fn.lnk)
         emit('hint', 34)
         self._framelayout(e)
         omit_fp = self._omit_fp(e)
         rclob_plan = [] if omit_fp else self._rclob_plan(e)
 
-        emit_cfi = bool(self._ctx.options.get('emit_eh_frame'))
+        emit_cfi = self._options.emit_eh_frame
         cfa_sp_off = 0
-        if e.fn.vararg and not self._ctx.T.apple:
+        if e.fn.vararg and not self._target.apple:
             for n in range(7, -1, -1):
                 emit('str', _REGISTERS[f'q{n}'], Arm64MemPreIndex(_SP, -16))
                 cfa_sp_off += 16
@@ -842,7 +800,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         cm_labels: list[Label] = []
         if fn.cold_sites:
             tramp_of_site, tramps = plan_coldmaps(
-                self._ctx, fn, slot_offset, self._FPR_MASK,
+                self._target,
+                fn,
+                slot_offset,
+                FPR_MASK,
+                stackmap_sink=self._stackmap_sink,
             )
             cm_labels = [Label() for _ in tramps]
             self._out.record_stackmaps(
@@ -856,7 +818,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         # The memo of what an Ins assembles to (asmemit.py). The key is the Ins - its op, its class, its refs: a
         # temporary's number, and of any other ref what `_ref_key` says - and that, and whether the target is apple's
         # (the memo's flavor), are all `_emitins` reads to write its instructions.
-        memo: InsMemo = ins_memo(self._ctx, ('arm64', self._ctx.T.apple, self._ctx.T.lse, e.use_pool))
+        memo: InsMemo = ins_memo(self._emit_state, ('arm64', self._target.apple, self._target.lse, e.use_pool))
         buf = asm.buffer
 
         jtables: list[tuple[Label, list[Blk]]] = []
@@ -998,7 +960,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             else:
                 asm.emit('b', self._label(dst))
 
-        abort = self._ctx.check_abort
+        abort = self._check_abort
         blk_i = 0
         b: Blk | None = e.fn.start
         while b is not None:
@@ -1062,7 +1024,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         for tr, tlbl in zip(tramps, cm_labels):
             self._emit_cold_tramp_asm(tr, tlbl, e, omit_fp, rclob_plan)
 
-        self._ctx[self._id0] += e.fn.nblk
+        self._emit_state[Id0Key] += e.fn.nblk
         if e.pool_order:
             asm.align(8)
             for pid, val in enumerate(e.pool_order):
@@ -1089,8 +1051,25 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         self._out.end_function()
 
 
-def arm64_asmemitfn(ctx: Context, fn: Fn, out: AsmOut) -> None:
-    _Arm64AsmEmitfn(ctx, out).arm64_asmemitfn(fn)
+def arm64_asmemitfn(
+        fn: Fn,
+        target: Target,
+        strings: StringTable,
+        emit_state: EmitState,
+        out: AsmOut,
+        options: CompileOptions = DEFAULT_OPTIONS,
+        stackmap_sink: StackMapSink | None = None,
+        check_abort: ta.Callable[[], None] | None = None,
+) -> None:
+    _Arm64AsmEmitfn(
+        target,
+        strings,
+        emit_state,
+        out,
+        options=options,
+        stackmap_sink=stackmap_sink,
+        check_abort=check_abort,
+    ).arm64_asmemitfn(fn)
 
 
 def _arm64_dwarf_reg(r: int) -> int:

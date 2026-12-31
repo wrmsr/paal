@@ -24,30 +24,31 @@ from ...asm.lite.errors import RelocationError
 from ...asm.relocations import Relocation
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
-from .. import util
 from ..amd64 import targ as amd64_targ
 from ..amd64.asmemit import _Amd64SysvAsmEmitfn
-from ..amd64.emit import _E
 from ..amd64.emit import _Amd64SysvEmitfn
+from ..amd64.emitbase import Amd64EmitEnv
 from ..amd64.types import RBP
 from ..amd64.types import XMM0
 from ..amd64.types import XMM1
 from ..arm64 import targ as arm64_targ
-from ..asmemit import AsmOut
-from ..check import nn
 from ..driver import Driver
-from ..ops import O
-from ..types import CBITS
-from ..types import CON
-from ..types import KD
-from ..types import KL
-from ..types import SLOT
-from ..types import TMP
-from ..types import Con
-from ..types import Fn
-from ..types import Ins
-from ..types import R
-from ..util import Context
+from ..emit.asm import AsmOut
+from ..ir.check import nn
+from ..ir.emitstate import EmitState
+from ..ir.ops import O
+from ..ir.options import CompileOptions
+from ..ir.strings import StringTable
+from ..ir.types import CBITS
+from ..ir.types import CON
+from ..ir.types import KD
+from ..ir.types import KL
+from ..ir.types import SLOT
+from ..ir.types import TMP
+from ..ir.types import Con
+from ..ir.types import Fn
+from ..ir.types import Ins
+from ..ir.types import R
 from . import harness
 
 
@@ -59,26 +60,23 @@ _TARGETS: ta.Mapping[str, tuple[ta.Callable[[], ta.Any], Arch, AsmDialect]] = fr
 })
 
 
-def _ctx(target):
-    ctx = Context()
-    util.set_target(ctx, _TARGETS[target][0]())
-    return ctx
-
-
-def _by_text(text, target):
-    _, arch, dialect = _TARGETS[target]
-    ctx = _ctx(target)
+def _by_text(text, target_name):
+    t_fn, arch, dialect = _TARGETS[target_name]
+    target = t_fn()
     out = io.StringIO()
-    Driver(ctx, out).parse(io.StringIO(text), '-')
-    nn(ctx.T.emitfin)(ctx, out)
+    drv = Driver(target, out)
+    drv.parse(io.StringIO(text), '-')
+    nn(target.emitfin)(target, drv.emit_state, out)
     return assemble_text(out.getvalue(), arch, dialect=dialect)
 
 
-def _by_asm(text, target):
-    ctx = _ctx(target)
-    out = AsmOut(_TARGETS[target][1])
-    Driver(ctx, None, asm=out).parse(io.StringIO(text), '-')
-    return out.finish(ctx)
+def _by_asm(text, target_name):
+    t_fn, arch, _ = _TARGETS[target_name]
+    target = t_fn()
+    out = AsmOut(arch)
+    drv = Driver(target, None, asm=out)
+    drv.parse(io.StringIO(text), '-')
+    return out.finish(target, drv.emit_state)
 
 
 class _RecordingLinker(Linker):
@@ -145,23 +143,23 @@ def test_repeated_float_negation_keeps_each_relocation(target):
 
 @pytest.mark.parametrize('op', [O.add, O.sub, O.div])
 def test_two_address_conversion_preserves_allocated_operands(op):
-    ctx = _ctx('amd64_sysv')
-    ctx.options['textonly'] = True
+    target = amd64_targ.t_amd64_sysv()
+    opts = CompileOptions(textonly=True)
     f = io.StringIO()
-    e = _E(f, Fn())
+    e = Amd64EmitEnv(Fn(), f)
     ins = Ins(op, KD, TMP(XMM0), TMP(XMM1), TMP(XMM0))
     original = ins.copy()
-    _Amd64SysvEmitfn(ctx)._emitins(ins, e)
+    _Amd64SysvEmitfn(target, StringTable(), EmitState(), options=opts)._emitins(ins, e)
     assert ins == original
     out = AsmOut(Arch.AMD64)
-    _Amd64SysvAsmEmitfn(ctx, out)._emitins(ins, e)
+    _Amd64SysvAsmEmitfn(target, StringTable(), EmitState(), out, options=opts)._emitins(ins, e)
     assert ins == original
     assert out.assembler.finish().data == assemble_text('.text\n' + f.getvalue(), Arch.AMD64).sections[0].data
 
 
 def test_a_64_bit_constant_stored_to_a_slot():
     # `movl $N, slot` then `movl $N>>32, 4+slot`: the form asm's text frontend once could not read
-    ctx = _ctx('amd64_sysv')
+    target = amd64_targ.t_amd64_sysv()
     fn = Fn()
     fn.con = [Con(type=CBITS, bits=0xDEADDEAD), Con(type=CBITS, bits=0), Con(type=CBITS, bits=-81985529216486895)]
     fn.slot = 4
@@ -170,18 +168,18 @@ def test_a_64_bit_constant_stored_to_a_slot():
         return Ins(O.copy, KL, SLOT(2), CON(2), R)
 
     f = io.StringIO()
-    e = _E(f, fn)
+    e = Amd64EmitEnv(fn, f)
     e.fp = RBP
-    _Amd64SysvEmitfn(ctx)._emitins(ins(), e)
+    _Amd64SysvEmitfn(target, StringTable(), EmitState())._emitins(ins(), e)
     assert f.getvalue() == (
         '\tmovl $-81985529216486895, -8(%rbp)\n'
         '\tmovl $-81985529216486895>>32, 4+-8(%rbp)\n'
     )
 
     out = AsmOut(Arch.AMD64)
-    e = _E(io.StringIO(), fn)
+    e = Amd64EmitEnv(fn)
     e.fp = RBP
-    _Amd64SysvAsmEmitfn(ctx, out)._emitins(ins(), e)
+    _Amd64SysvAsmEmitfn(target, StringTable(), EmitState(), out)._emitins(ins(), e)
 
     want = bytes.fromhex('c745f811325476c745fc98badcfe')  # (llvm-mc's and gas's)
     assert out.assembler.finish().data == want
@@ -251,10 +249,11 @@ export function l $sel_and_test(l %x, l %a, l %b) {
     ret %r
 }
 """
-    ctx = _ctx('amd64_sysv')
+    target = amd64_targ.t_amd64_sysv()
     out_s = io.StringIO()
-    Driver(ctx, out_s).parse(io.StringIO(il), '-')
-    nn(ctx.T.emitfin)(ctx, out_s)
+    drv = Driver(target, out_s)
+    drv.parse(io.StringIO(il), '-')
+    nn(target.emitfin)(target, drv.emit_state, out_s)
     text = out_s.getvalue()
 
     bodies: dict[str, list[str]] = {}
@@ -285,14 +284,12 @@ export function l $sel_and_test(l %x, l %a, l %b) {
     assert any(l.startswith('cmov') for l in bodies['sel_and_test']), bodies['sel_and_test']
 
     # textonly +0.0 produces zero relocations
-    ctx_to = Context()
-    ctx_to.options['textonly'] = True
-    util.set_target(ctx_to, amd64_targ.t_amd64_sysv())
     out_to = AsmOut(Arch.AMD64)
-    Driver(ctx_to, None, asm=out_to).parse(
+    drv_to = Driver(target, None, asm=out_to, options=CompileOptions(textonly=True))
+    drv_to.parse(
         io.StringIO('export function d $z() {\n@start\n\tret d_0.0\n}\n'), '-',
     )
-    assert len(out_to.finish(ctx_to).section(SectionKind.TEXT).relocations) == 0
+    assert len(out_to.finish(target, drv_to.emit_state).section(SectionKind.TEXT).relocations) == 0
 
     # Byte-for-byte link identity between emit.py and asmemit.py
     by_text = assemble_text(text, Arch.AMD64, dialect=AsmDialect.ELF)
@@ -381,15 +378,17 @@ export function l $leaf_and_nonleaf(l %a, l %b) {
     by_text = _by_text(il, target)
     arch = _TARGETS[target][1]
 
-    from ..asmemit import InsMemoMap  # noqa: PLC0415
-    from ..asmemit import set_ins_memos  # noqa: PLC0415
+    from ..emit.asm import InsMemoMap  # noqa: PLC0415
+    from ..emit.asm import set_ins_memos  # noqa: PLC0415
 
     shared: InsMemoMap = {}
-    ctx = _ctx(target)
-    set_ins_memos(ctx, shared)
+    t_fn, arch, _ = _TARGETS[target]
+    tgt = t_fn()
+    emit_state = EmitState()
+    set_ins_memos(emit_state, shared)
     out = AsmOut(arch)
-    Driver(ctx, None, asm=out).parse(io.StringIO(il), '-')
-    by_asm = out.finish(ctx)
+    Driver(tgt, None, asm=out, emit_state=emit_state).parse(io.StringIO(il), '-')
+    by_asm = out.finish(tgt, emit_state)
 
     want, _ = _link(by_text, arch, ['ext_fn'])
     got, _ = _link(by_asm, arch, ['ext_fn'])

@@ -1,49 +1,53 @@
 """rv64 assembly emission - the translation of qbe's ``rv64/emit.c``."""
 import typing as ta
 
-from ..bits import bit
-from ..check import check
-from ..check import die
-from ..emit import branch_targets
-from ..emit import elf_emitfnfin
-from ..emit import emitdbgloc
-from ..emit import emitfnlnk
-from ..ops import NOP
-from ..ops import J
-from ..ops import O
-from ..ops import is_load
-from ..ops import is_store
-from ..ops import optab
-from ..types import CADDR
-from ..types import CBITS
-from ..types import KD
-from ..types import KL
-from ..types import KS
-from ..types import KW
-from ..types import RCON
-from ..types import RSLOT
-from ..types import RTMP
-from ..types import SEXT
-from ..types import SEXTTHR
-from ..types import SGLO
-from ..types import STHR
-from ..types import TMP
-from ..types import Blk
-from ..types import Con
-from ..types import Fn
-from ..types import Ins
-from ..types import R
-from ..types import Ref
-from ..types import is_reg
-from ..types import kbase
-from ..types import kwide
-from ..types import ref_val
-from ..types import req
-from ..types import rsval
-from ..types import rtype
-from ..util import Context
-from ..util import ContextKey
-from ..util import str_
+from ..emit.text import branch_targets
+from ..emit.text import elf_emitfnfin
+from ..emit.text import emitdbgloc
+from ..emit.text import emitfnlnk
+from ..ir.bits import bit
+from ..ir.check import check
+from ..ir.check import die
+from ..ir.emitstate import EmitKey
+from ..ir.emitstate import EmitState
+from ..ir.ops import NOP
+from ..ir.ops import J
+from ..ir.ops import O
+from ..ir.ops import is_load
+from ..ir.ops import is_store
+from ..ir.ops import optab
+from ..ir.options import DEFAULT_OPTIONS
+from ..ir.options import CompileOptions
+from ..ir.options import StackMapSink
+from ..ir.strings import StringTable
+from ..ir.types import CADDR
+from ..ir.types import CBITS
+from ..ir.types import KD
+from ..ir.types import KL
+from ..ir.types import KS
+from ..ir.types import KW
+from ..ir.types import RCON
+from ..ir.types import RSLOT
+from ..ir.types import RTMP
+from ..ir.types import SEXT
+from ..ir.types import SEXTTHR
+from ..ir.types import SGLO
+from ..ir.types import STHR
+from ..ir.types import TMP
+from ..ir.types import Blk
+from ..ir.types import Con
+from ..ir.types import Fn
+from ..ir.types import Ins
+from ..ir.types import R
+from ..ir.types import Ref
+from ..ir.types import Target
+from ..ir.types import is_reg
+from ..ir.types import kbase
+from ..ir.types import kwide
+from ..ir.types import ref_val
+from ..ir.types import req
+from ..ir.types import rsval
+from ..ir.types import rtype
 from .types import A0
 from .types import A7
 from .types import FA0
@@ -199,10 +203,17 @@ _RNAME = _build_rname()
 
 
 class _Rv64Emitfn:
-    def __init__(self, ctx: Context) -> None:
+    def __init__(
+            self,
+            target: Target,
+            strings: StringTable,
+            emit_state: EmitState,
+    ) -> None:
         super().__init__()
 
-        self._ctx = ctx
+        self._target = target
+        self._strings = strings
+        self._emit_state = emit_state
 
     def _slot(self, r: Ref, fn: Fn) -> int:
         s = rsval(r)
@@ -213,7 +224,7 @@ class _Rv64Emitfn:
 
     def _emitaddr(self, c: Con, f: ta.TextIO) -> None:
         check((c.sym.type & ~SEXT) == SGLO)
-        f.write(str_(self._ctx, c.sym.id))
+        f.write(self._strings.str_(c.sym.id))
         if c.bits:
             # qbe e786f06 - TODO upstream: fix isel to ensure no offset for SGlo
             if c.sym.type & SEXT:
@@ -308,9 +319,9 @@ class _Rv64Emitfn:
 
         elif c.sym.type == STHR:
             off = f'+{c.bits}' if c.bits else ''
-            f.write(f'\tlui {rn}, %tprel_hi({str_(self._ctx, c.sym.id)}){off}\n')
-            f.write(f'\tadd {rn}, {rn}, tp, %tprel_add({str_(self._ctx, c.sym.id)}){off}\n')
-            f.write(f'\taddi {rn}, {rn}, %tprel_lo({str_(self._ctx, c.sym.id)}){off}\n')
+            f.write(f'\tlui {rn}, %tprel_hi({self._strings.str_(c.sym.id)}){off}\n')
+            f.write(f'\tadd {rn}, {rn}, tp, %tprel_add({self._strings.str_(c.sym.id)}){off}\n')
+            f.write(f'\taddi {rn}, {rn}, %tprel_lo({self._strings.str_(c.sym.id)}){off}\n')
 
         elif c.sym.type == SEXTTHR:
             die('extern thread unavailable on rv64')
@@ -416,7 +427,7 @@ class _Rv64Emitfn:
                 con = fn.con[ref_val(i.arg0)]
                 if con.type != CADDR or (con.sym.type & STHR) or con.bits:
                     die('invalid call argument')
-                f.write(f'\tcall {str_(self._ctx, con.sym.id)}\n')
+                f.write(f'\tcall {self._strings.str_(con.sym.id)}\n')
 
             elif rt == RTMP:
                 self._emitf('jalr %0', i, fn, f)
@@ -433,7 +444,7 @@ class _Rv64Emitfn:
             return
 
         if i.op == O.dbgloc:
-            emitdbgloc(self._ctx, ref_val(i.arg0), ref_val(i.arg1), f)
+            emitdbgloc(self._emit_state, ref_val(i.arg0), ref_val(i.arg1), f)
             return
 
         if is_load(i.op):
@@ -473,13 +484,13 @@ class _Rv64Emitfn:
     #   |  registers  |
     #   +=============+
 
-    class _id0(ContextKey[int]):  # noqa
+    class _id0(EmitKey[int]):  # noqa
         _default = 0
 
     def rv64_emitfn(self, fn: Fn, f: ta.TextIO) -> None:  # noqa: C901
         from .targ import RV64_RCLOB
 
-        emitfnlnk(self._ctx, fn.name, fn.lnk, f)
+        emitfnlnk(self._target, fn.name, fn.lnk, f)
 
         if fn.vararg:
             # TODO: only need space for registers unused by named arguments
@@ -513,7 +524,7 @@ class _Rv64Emitfn:
         b: Blk | None = fn.start
         while b is not None:
             if lbl or b.npred > 1:
-                f.write(f'.L{self._ctx[self._id0] + b.id}:\n')
+                f.write(f'.L{self._emit_state[self._id0] + b.id}:\n')
             if b.comments:
                 for note in b.comments:
                     f.write(f'\t# {note}\n')
@@ -541,7 +552,7 @@ class _Rv64Emitfn:
 
             elif jt == J.jmp:
                 if b.s1 is not b.link:
-                    f.write(f'\tj .L{self._ctx[self._id0] + self._bid(b.s1)}\n')
+                    f.write(f'\tj .L{self._emit_state[self._id0] + self._bid(b.s1)}\n')
                 else:
                     lbl = False
 
@@ -555,10 +566,10 @@ class _Rv64Emitfn:
                 check(is_reg(arg))
                 f.write(
                     f'\tb{"eq" if n else "ne"}z '
-                    f'{_RNAME[ref_val(arg)]}, .L{self._ctx[self._id0] + self._bid(target)}\n',
+                    f'{_RNAME[ref_val(arg)]}, .L{self._emit_state[self._id0] + self._bid(target)}\n',
                 )
                 if other is not b.link:
-                    f.write(f'\tj .L{self._ctx[self._id0] + self._bid(other)}\n')
+                    f.write(f'\tj .L{self._emit_state[self._id0] + self._bid(other)}\n')
                 else:
                     lbl = False
 
@@ -567,13 +578,22 @@ class _Rv64Emitfn:
 
             b = b.link
 
-        self._ctx[self._id0] += fn.nblk
-        elf_emitfnfin(self._ctx, fn.name, f)
+        self._emit_state[self._id0] += fn.nblk
+        elf_emitfnfin(fn.name, f)
 
     def _bid(self, b: Blk | None) -> int:
         check(b is not None)
         return b.id  # type: ignore[union-attr]
 
 
-def rv64_emitfn(ctx: Context, fn: Fn, f: ta.TextIO) -> None:  # noqa: C901
-    _Rv64Emitfn(ctx).rv64_emitfn(fn, f)
+def rv64_emitfn(
+        fn: Fn,
+        target: Target,
+        strings: StringTable,
+        emit_state: EmitState,
+        f: ta.TextIO,
+        options: CompileOptions = DEFAULT_OPTIONS,
+        stackmap_sink: StackMapSink | None = None,
+) -> None:
+    del options, stackmap_sink
+    _Rv64Emitfn(target, strings, emit_state).rv64_emitfn(fn, f)

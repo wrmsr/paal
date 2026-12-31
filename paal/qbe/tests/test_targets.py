@@ -12,12 +12,10 @@ import pytest
 
 from ...asm.arches import Arch
 from ...utils import dataclasses as dc
-from ..asmemit import AsmOut
-from ..cfg import iter_blks
+from ..analysis.cfg import iter_blks
 from ..driver import Driver
+from ..emit.asm import AsmOut
 from ..main import _targets
-from ..util import Context
-from ..util import set_target
 from . import golden
 from . import harness
 
@@ -105,18 +103,16 @@ def test_emission_preserves_branch_edges(target):
 }
 """
 
-    def checked_emit(ctx, fn, out):
+    def checked_emit(fn, t_, strings, emit_state, out, options, stackmap_sink):
         branches = [(b, b.s1, b.s2, b.jmp.arg) for b in iter_blks(fn) if b.s2 is not None]
         assert any(b.link is s2 for b, _, s2, _ in branches)
-        target.emitfn(ctx, fn, out)
+        target.emitfn(fn, t_, strings, emit_state, out, options, stackmap_sink)
         for b, s1, s2, arg in branches:
             assert b.s1 is s1 and b.s2 is s2 and b.jmp.arg == arg
         if target.asmemitfn:
             arch = Arch.ARM64 if target.name.startswith('arm64') else Arch.AMD64
-            target.asmemitfn(ctx, fn, AsmOut(arch))
+            target.asmemitfn(fn, t_, strings, emit_state, AsmOut(arch), options, stackmap_sink, None)
             for b, s1, s2, arg in branches:
                 assert b.s1 is s1 and b.s2 is s2 and b.jmp.arg == arg
 
-    ctx = Context()
-    set_target(ctx, dc.replace_(target, emitfn=checked_emit))
-    Driver(ctx, io.StringIO()).parse(io.StringIO(il), '-')
+    Driver(dc.replace_(target, emitfn=checked_emit), io.StringIO()).parse(io.StringIO(il), '-')

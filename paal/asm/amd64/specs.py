@@ -242,17 +242,7 @@ def _add_mov(b: _Builder) -> None:
     b.add('movabsq', (0xb8,), (ImmRole(8, signed=False), OpRegRole(C.GPR, 64)), rex_w=True, priority=5)
 
 
-def _build_specs() -> tuple[Amd64Encoding, ...]:  # noqa: PLR0915
-    b = _Builder()
-
-    # integer alu
-    _add_alu(b, 'add', 0x00, 0)
-    _add_alu(b, 'or', 0x08, 1)
-    _add_alu(b, 'and', 0x20, 4)
-    _add_alu(b, 'sub', 0x28, 5)
-    _add_alu(b, 'xor', 0x30, 6)
-    _add_alu(b, 'cmp', 0x38, 7)
-
+def _add_test_imul_and_bitops(b: _Builder) -> None:
     # test (only the MR and MI forms exist)
     for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
         op_mr = 0x84 if width == 8 else 0x85
@@ -298,7 +288,7 @@ def _build_specs() -> tuple[Amd64Encoding, ...]:  # noqa: PLR0915
     _add_unary(b, 'div', 6)
     _add_unary(b, 'idiv', 7)
 
-    # imul 2-op and 3-op
+    # imul 2-op and 3-op, bit-scan, popcnt
     for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
         if width == 8:
             continue
@@ -337,17 +327,8 @@ def _build_specs() -> tuple[Amd64Encoding, ...]:  # noqa: PLR0915
     b.add('bswapl', (0x0f, 0xc8), (OpRegRole(C.GPR, 32),))
     b.add('bswapq', (0x0f, 0xc8), (OpRegRole(C.GPR, 64),), rex_w=True)
 
-    # shifts & rotates
-    _add_shift(b, 'rol', 0)
-    _add_shift(b, 'ror', 1)
-    _add_shift(b, 'shl', 4)
-    _add_shift(b, 'sal', 4)
-    _add_shift(b, 'shr', 5)
-    _add_shift(b, 'sar', 7)
 
-    # mov family
-    _add_mov(b)
-
+def _add_control_xchg_and_misc(b: _Builder) -> None:
     # lea (memory source only)
     for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
         if width == 8:
@@ -448,6 +429,33 @@ def _build_specs() -> tuple[Amd64Encoding, ...]:  # noqa: PLR0915
     b.add('nopl', (0x0f, 0x1f), (_rm(C.GPR, 32),), modrm_ext=0)
     b.add('nopw', (0x0f, 0x1f), (_rm(C.GPR, 16),), modrm_ext=0, opsize16=True, prefixes=(0x66,))
     b.add('endbr64', (0x0f, 0x1e), prefixes=(0xf3,), suffix=(0xfa,))
+
+
+def _build_specs() -> tuple[Amd64Encoding, ...]:
+    b = _Builder()
+
+    # integer alu
+    _add_alu(b, 'add', 0x00, 0)
+    _add_alu(b, 'or', 0x08, 1)
+    _add_alu(b, 'and', 0x20, 4)
+    _add_alu(b, 'sub', 0x28, 5)
+    _add_alu(b, 'xor', 0x30, 6)
+    _add_alu(b, 'cmp', 0x38, 7)
+
+    _add_test_imul_and_bitops(b)
+
+    # shifts & rotates
+    _add_shift(b, 'rol', 0)
+    _add_shift(b, 'ror', 1)
+    _add_shift(b, 'shl', 4)
+    _add_shift(b, 'sal', 4)
+    _add_shift(b, 'shr', 5)
+    _add_shift(b, 'sar', 7)
+
+    # mov family
+    _add_mov(b)
+
+    _add_control_xchg_and_misc(b)
 
     # sse2 scalar
     _add_sse(b)

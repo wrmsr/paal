@@ -1,7 +1,7 @@
 """amd64 registers and op info - the translation of qbe's ``amd64/all.h``."""
 from ...utils import dataclasses as dc
-from ..check import check
-from ..types import TMP0
+from ..ir.check import check
+from ..ir.types import TMP0
 
 
 ##

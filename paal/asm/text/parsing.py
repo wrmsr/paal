@@ -11,7 +11,7 @@ import typing as ta
 
 from ...utils import check
 from ...utils import dataclasses as dc
-from ..amd64.assembler import _nop_fill  # noqa: PLC2701
+from ..amd64.assembler import nop_fill
 from ..arches import Arch
 from ..buffers import CodeBuffer
 from ..dialects import AsmDialect
@@ -287,7 +287,7 @@ class TextAssembler:
     def _align_filler(self) -> ta.Callable[[int], bytes]:
         if self._cur is not None and self._cur.kind is SectionKind.TEXT:
             if self._arch is Arch.AMD64:
-                return _nop_fill
+                return nop_fill
             if self._arch is Arch.ARM64:
                 return _arm64_nop_fill
         return bytes

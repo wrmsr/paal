@@ -29,6 +29,53 @@ IMPLEMENTATION_KEY = '6edd1e1376cc776e4aa3debbfad8eeba96364f413a2e407e2e770a9887
 
 
 @_register(
+    installer_sha1='1596bc5c2b1cf43f309dde0611ea0c2735100b8b',
+    spec_keys=(
+        (
+            "(((False, False, False, False, False, True, False, False, True, False, True, None, False, False, False, Fa"
+            "lse, False, False), (), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fal"
+            "se,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.arm64.fields.base', 'Arm64OperandField'),
+    ),
+)
+def _process_dataclass__1596bc5c2b1cf43f309dde0611ea0c2735100b8b():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='5f45be0dadd3ab0ce11b392c5a140502124b40d0',
     spec_keys=(
         (
@@ -38,14 +85,14 @@ IMPLEMENTATION_KEY = '6edd1e1376cc776e4aa3debbfad8eeba96364f413a2e407e2e770a9887
         ),
     ),
     cls_names=(
-        ('paal.asm.arm64.fields', 'AddSubImmField'),
-        ('paal.asm.arm64.fields', 'AdrField'),
-        ('paal.asm.arm64.fields', 'AdrpField'),
-        ('paal.asm.arm64.fields', 'BarrierField'),
-        ('paal.asm.arm64.fields', 'BitHighField'),
-        ('paal.asm.arm64.fields', 'BtiField'),
-        ('paal.asm.arm64.fields', 'MemBaseField'),
-        ('paal.asm.arm64.fields', 'SysRegField'),
+        ('paal.asm.arm64.fields.branches', 'AdrField'),
+        ('paal.asm.arm64.fields.branches', 'AdrpField'),
+        ('paal.asm.arm64.fields.imms', 'AddSubImmField'),
+        ('paal.asm.arm64.fields.imms', 'BitHighField'),
+        ('paal.asm.arm64.fields.memory', 'MemBaseField'),
+        ('paal.asm.arm64.fields.system', 'BarrierField'),
+        ('paal.asm.arm64.fields.system', 'BtiField'),
+        ('paal.asm.arm64.fields.system', 'SysRegField'),
     ),
 )
 def _process_dataclass__5f45be0dadd3ab0ce11b392c5a140502124b40d0():
@@ -120,53 +167,6 @@ def _process_dataclass__5f45be0dadd3ab0ce11b392c5a140502124b40d0():
 
 
 @_register(
-    installer_sha1='1596bc5c2b1cf43f309dde0611ea0c2735100b8b',
-    spec_keys=(
-        (
-            "(((False, False, False, False, False, True, False, False, True, False, True, None, False, False, False, Fa"
-            "lse, False, False), (), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fal"
-            "se,), (False,), (None,), (None,)))"
-        ),
-    ),
-    cls_names=(
-        ('paal.asm.arm64.fields', 'Arm64OperandField'),
-    ),
-)
-def _process_dataclass__1596bc5c2b1cf43f309dde0611ea0c2735100b8b():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-
-        def __setattr__(
-            self,
-            name,
-            value,
-        ):
-            if type(self) is __class__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
-            super(__class__, self).__setattr__(name, value)
-
-        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
-
-        def __delattr__(
-            self,
-            name,
-        ):
-            if type(self) is __class__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
-            super(__class__, self).__delattr__(name)
-
-        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
     installer_sha1='fb1f3a64facd0e146e83e89c6a99fa8c5ea19e32',
     spec_keys=(
         (
@@ -178,7 +178,7 @@ def _process_dataclass__1596bc5c2b1cf43f309dde0611ea0c2735100b8b():
         ),
     ),
     cls_names=(
-        ('paal.asm.arm64.fields', 'BranchField'),
+        ('paal.asm.arm64.fields.branches', 'BranchField'),
     ),
 )
 def _process_dataclass__fb1f3a64facd0e146e83e89c6a99fa8c5ea19e32():
@@ -276,238 +276,6 @@ def _process_dataclass__fb1f3a64facd0e146e83e89c6a99fa8c5ea19e32():
 
 
 @_register(
-    installer_sha1='680bac3473e7b1917e532c0483a17913c1f53d25',
-    spec_keys=(
-        (
-            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False, False), ((('shift', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('invert', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False),"
-            " ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)"
-            "))"
-        ),
-    ),
-    cls_names=(
-        ('paal.asm.arm64.fields', 'CondField'),
-    ),
-)
-def _process_dataclass__680bac3473e7b1917e532c0483a17913c1f53d25():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__init__default__invert__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
-        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
-        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-
-        def __eq__(
-            self,
-            other,
-        ):
-            if self is other:
-                return True
-            if other.__class__ is self.__class__:
-                return (
-                    self.shift == other.shift and
-                    self.invert == other.invert
-                )
-            return NotImplemented
-
-        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
-
-        __dc_gen__frozen_field_names__ = frozenset(('shift', 'invert'))
-
-        def __setattr__(
-            self,
-            name,
-            value,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
-            super(__class__, self).__setattr__(name, value)
-
-        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
-
-        def __delattr__(
-            self,
-            name,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
-            super(__class__, self).__delattr__(name)
-
-        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-        def __hash__(self):
-            return hash((
-                self.shift,
-                self.invert,
-            ))
-
-        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
-
-        def __init__(
-            self,
-            shift,
-            invert=__dc_gen__init__default__invert__,
-        ):
-            __dc_gen__object_setattr__(self, 'shift', shift)
-            __dc_gen__object_setattr__(self, 'invert', invert)
-
-        __dc_gen__set_cls_attr__(
-            __class__,
-            '__init__',
-            __init__,
-            'skip',
-            set_qualname=True,
-            annotation_fields=(
-                'shift',
-                'invert',
-            ),
-            return_type=None,
-        )
-
-        @__dc_gen__recursive_repr__()
-        def __repr__(self):
-            return (
-                f"{self.__class__.__qualname__}("
-                f"shift={self.shift!r}, "
-                f"invert={self.invert!r}"
-                ")"
-            )
-
-        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
-    installer_sha1='2cdb0e9c15b0afb9f829d90ef82d6f136513660b',
-    spec_keys=(
-        (
-            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False, False), ((('shift1', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
-            "alse), (('shift2', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ba"
-            "se', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('alt31', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), "
-            "(False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
-        ),
-    ),
-    cls_names=(
-        ('paal.asm.arm64.fields', 'DupRegField'),
-    ),
-)
-def _process_dataclass__2cdb0e9c15b0afb9f829d90ef82d6f136513660b():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__init__default__alt31__ = __dc_gen__spec__.fields[3].default
-        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
-        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
-        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-
-        def __eq__(
-            self,
-            other,
-        ):
-            if self is other:
-                return True
-            if other.__class__ is self.__class__:
-                return (
-                    self.shift1 == other.shift1 and
-                    self.shift2 == other.shift2 and
-                    self.base == other.base and
-                    self.alt31 == other.alt31
-                )
-            return NotImplemented
-
-        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
-
-        __dc_gen__frozen_field_names__ = frozenset(('shift1', 'shift2', 'base', 'alt31'))
-
-        def __setattr__(
-            self,
-            name,
-            value,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
-            super(__class__, self).__setattr__(name, value)
-
-        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
-
-        def __delattr__(
-            self,
-            name,
-        ):
-            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
-                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
-            super(__class__, self).__delattr__(name)
-
-        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-        def __hash__(self):
-            return hash((
-                self.shift1,
-                self.shift2,
-                self.base,
-                self.alt31,
-            ))
-
-        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
-
-        def __init__(
-            self,
-            shift1,
-            shift2,
-            base,
-            alt31=__dc_gen__init__default__alt31__,
-        ):
-            __dc_gen__object_setattr__(self, 'shift1', shift1)
-            __dc_gen__object_setattr__(self, 'shift2', shift2)
-            __dc_gen__object_setattr__(self, 'base', base)
-            __dc_gen__object_setattr__(self, 'alt31', alt31)
-            self.__post_init__()
-
-        __dc_gen__set_cls_attr__(
-            __class__,
-            '__init__',
-            __init__,
-            'skip',
-            set_qualname=True,
-            annotation_fields=(
-                'shift1',
-                'shift2',
-                'base',
-                'alt31',
-            ),
-            return_type=None,
-        )
-
-        @__dc_gen__recursive_repr__()
-        def __repr__(self):
-            return (
-                f"{self.__class__.__qualname__}("
-                f"shift1={self.shift1!r}, "
-                f"shift2={self.shift2!r}, "
-                f"base={self.base!r}, "
-                f"alt31={self.alt31!r}"
-                ")"
-            )
-
-        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
     installer_sha1='7ed26e720bfb781505245d390b3dfe9b683b56ea',
     spec_keys=(
         (
@@ -519,7 +287,7 @@ def _process_dataclass__2cdb0e9c15b0afb9f829d90ef82d6f136513660b():
         ),
     ),
     cls_names=(
-        ('paal.asm.arm64.fields', 'ImmField'),
+        ('paal.asm.arm64.fields.imms', 'ImmField'),
     ),
 )
 def _process_dataclass__7ed26e720bfb781505245d390b3dfe9b683b56ea():
@@ -633,10 +401,10 @@ def _process_dataclass__7ed26e720bfb781505245d390b3dfe9b683b56ea():
         ),
     ),
     cls_names=(
-        ('paal.asm.arm64.fields', 'LogicalImmField'),
-        ('paal.asm.arm64.fields', 'MovImmField'),
-        ('paal.asm.arm64.fields', 'RegShiftField'),
-        ('paal.asm.arm64.fields', 'ShiftAmountField'),
+        ('paal.asm.arm64.fields.imms', 'LogicalImmField'),
+        ('paal.asm.arm64.fields.imms', 'MovImmField'),
+        ('paal.asm.arm64.fields.imms', 'ShiftAmountField'),
+        ('paal.asm.arm64.fields.regs', 'RegShiftField'),
     ),
 )
 def _process_dataclass__1721ee63691b3809e5ddac426f490eaa567262c8():
@@ -727,6 +495,114 @@ def _process_dataclass__1721ee63691b3809e5ddac426f490eaa567262c8():
 
 
 @_register(
+    installer_sha1='6e46d2ef1a8f232e6a657a15824982b6ad13e886',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
+            "e, False, False), ((('width', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('negated', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fals"
+            "e), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (Non"
+            "e,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.arm64.fields.imms', 'MovWideAliasField'),
+    ),
+)
+def _process_dataclass__6e46d2ef1a8f232e6a657a15824982b6ad13e886():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.width == other.width and
+                    self.negated == other.negated
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('width', 'negated'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.width,
+                self.negated,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            width,
+            negated,
+        ):
+            __dc_gen__object_setattr__(self, 'width', width)
+            __dc_gen__object_setattr__(self, 'negated', negated)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'width',
+                'negated',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"width={self.width!r}, "
+                f"negated={self.negated!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='af1f7ae34033f87c54938ff861e340a73663a5ba',
     spec_keys=(
         (
@@ -738,7 +614,7 @@ def _process_dataclass__1721ee63691b3809e5ddac426f490eaa567262c8():
         ),
     ),
     cls_names=(
-        ('paal.asm.arm64.fields', 'MemPairField'),
+        ('paal.asm.arm64.fields.memory', 'MemPairField'),
     ),
 )
 def _process_dataclass__af1f7ae34033f87c54938ff861e340a73663a5ba():
@@ -845,8 +721,8 @@ def _process_dataclass__af1f7ae34033f87c54938ff861e340a73663a5ba():
         ),
     ),
     cls_names=(
-        ('paal.asm.arm64.fields', 'MemRegField'),
-        ('paal.asm.arm64.fields', 'MemUImm12Field'),
+        ('paal.asm.arm64.fields.memory', 'MemRegField'),
+        ('paal.asm.arm64.fields.memory', 'MemUImm12Field'),
     ),
 )
 def _process_dataclass__264f23cb6de00b1275a3fffc68ca7f3e7cc8f009():
@@ -947,7 +823,7 @@ def _process_dataclass__264f23cb6de00b1275a3fffc68ca7f3e7cc8f009():
         ),
     ),
     cls_names=(
-        ('paal.asm.arm64.fields', 'MemSImm9Field'),
+        ('paal.asm.arm64.fields.memory', 'MemSImm9Field'),
     ),
 )
 def _process_dataclass__500bdce2b43f3a611d051761b68c30402a693a66():
@@ -1038,27 +914,29 @@ def _process_dataclass__500bdce2b43f3a611d051761b68c30402a693a66():
 
 
 @_register(
-    installer_sha1='6e46d2ef1a8f232e6a657a15824982b6ad13e886',
+    installer_sha1='2cdb0e9c15b0afb9f829d90ef82d6f136513660b',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False, False), ((('width', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('negated', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fals"
-            "e), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (Non"
-            "e,)))"
+            "e, False, False), ((('shift1', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
+            "alse), (('shift2', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ba"
+            "se', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('alt31', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), "
+            "(False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
-        ('paal.asm.arm64.fields', 'MovWideAliasField'),
+        ('paal.asm.arm64.fields.regs', 'DupRegField'),
     ),
 )
-def _process_dataclass__6e46d2ef1a8f232e6a657a15824982b6ad13e886():
+def _process_dataclass__2cdb0e9c15b0afb9f829d90ef82d6f136513660b():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__alt31__ = __dc_gen__spec__.fields[3].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -1072,14 +950,16 @@ def _process_dataclass__6e46d2ef1a8f232e6a657a15824982b6ad13e886():
                 return True
             if other.__class__ is self.__class__:
                 return (
-                    self.width == other.width and
-                    self.negated == other.negated
+                    self.shift1 == other.shift1 and
+                    self.shift2 == other.shift2 and
+                    self.base == other.base and
+                    self.alt31 == other.alt31
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('width', 'negated'))
+        __dc_gen__frozen_field_names__ = frozenset(('shift1', 'shift2', 'base', 'alt31'))
 
         def __setattr__(
             self,
@@ -1104,19 +984,26 @@ def _process_dataclass__6e46d2ef1a8f232e6a657a15824982b6ad13e886():
 
         def __hash__(self):
             return hash((
-                self.width,
-                self.negated,
+                self.shift1,
+                self.shift2,
+                self.base,
+                self.alt31,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
-            width,
-            negated,
+            shift1,
+            shift2,
+            base,
+            alt31=__dc_gen__init__default__alt31__,
         ):
-            __dc_gen__object_setattr__(self, 'width', width)
-            __dc_gen__object_setattr__(self, 'negated', negated)
+            __dc_gen__object_setattr__(self, 'shift1', shift1)
+            __dc_gen__object_setattr__(self, 'shift2', shift2)
+            __dc_gen__object_setattr__(self, 'base', base)
+            __dc_gen__object_setattr__(self, 'alt31', alt31)
+            self.__post_init__()
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -1125,8 +1012,10 @@ def _process_dataclass__6e46d2ef1a8f232e6a657a15824982b6ad13e886():
             'skip',
             set_qualname=True,
             annotation_fields=(
-                'width',
-                'negated',
+                'shift1',
+                'shift2',
+                'base',
+                'alt31',
             ),
             return_type=None,
         )
@@ -1135,8 +1024,10 @@ def _process_dataclass__6e46d2ef1a8f232e6a657a15824982b6ad13e886():
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
-                f"width={self.width!r}, "
-                f"negated={self.negated!r}"
+                f"shift1={self.shift1!r}, "
+                f"shift2={self.shift2!r}, "
+                f"base={self.base!r}, "
+                f"alt31={self.alt31!r}"
                 ")"
             )
 
@@ -1157,7 +1048,7 @@ def _process_dataclass__6e46d2ef1a8f232e6a657a15824982b6ad13e886():
         ),
     ),
     cls_names=(
-        ('paal.asm.arm64.fields', 'RegField'),
+        ('paal.asm.arm64.fields.regs', 'RegField'),
     ),
 )
 def _process_dataclass__4b2887a0f78b033da03f2ce8de17f39c373472be():
@@ -1253,6 +1144,115 @@ def _process_dataclass__4b2887a0f78b033da03f2ce8de17f39c373472be():
                 f"shift={self.shift!r}, "
                 f"base={self.base!r}, "
                 f"alt31={self.alt31!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='680bac3473e7b1917e532c0483a17913c1f53d25',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
+            "e, False, False), ((('shift', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('invert', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False),"
+            " ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)"
+            "))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.arm64.fields.system', 'CondField'),
+    ),
+)
+def _process_dataclass__680bac3473e7b1917e532c0483a17913c1f53d25():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__invert__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.shift == other.shift and
+                    self.invert == other.invert
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('shift', 'invert'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.shift,
+                self.invert,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            shift,
+            invert=__dc_gen__init__default__invert__,
+        ):
+            __dc_gen__object_setattr__(self, 'shift', shift)
+            __dc_gen__object_setattr__(self, 'invert', invert)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'shift',
+                'invert',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"shift={self.shift!r}, "
+                f"invert={self.invert!r}"
                 ")"
             )
 

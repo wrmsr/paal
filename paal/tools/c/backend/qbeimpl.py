@@ -15,14 +15,14 @@ from ....asm.symbols import SymbolBinding
 from ....asm.symbols import SymbolKind
 from ....asm.symbols import SymbolVisibility as AsmSymbolVisibility
 from ....asm.symbols import UndefinedSymbolDef
-from ....qbe import il
-from ....qbe import util as qbe_util
 from ....qbe.amd64 import targ as amd64_targ
 from ....qbe.arm64 import targ as arm64_targ
-from ....qbe.asmemit import AsmOut
-from ....qbe.check import nn
 from ....qbe.driver import Driver
-from ....qbe.types import Target as QbeTarget
+from ....qbe.emit.asm import AsmOut
+from ....qbe.frontend import il
+from ....qbe.ir.check import nn
+from ....qbe.ir.options import CompileOptions
+from ....qbe.ir.types import Target as QbeTarget
 from ....targets import CPU_CAP_AMD64_POPCNT
 from ..configs import OptimizeConfig
 from ..configs import SymbolVisibility
@@ -174,32 +174,29 @@ class QbeCodeGenerator(CodeGenerator):
 
         qbe_target = _resolve_qbe_target(ir_module.target, target_cpu_caps=target_cpu_caps)
 
-        ctx = qbe_util.Context()
-        qbe_util.set_target(ctx, qbe_target)
-        if optimize.qbe_fast:
-            ctx.options['fast'] = True
-        if frame_pointer:
-            ctx.options['no_omit_fp'] = True
-        if unwind_tables:
-            ctx.options['emit_eh_frame'] = True
+        opts = CompileOptions(
+            fast=optimize.qbe_fast,
+            no_omit_fp=frame_pointer,
+            emit_eh_frame=unwind_tables,
+        )
 
         asm_out = AsmOut(ir_module.target.arch)
-        Driver(ctx, None, asm=asm_out).build(records, ir_module.name)
-        asm_module = asm_out.finish(ctx)
+        drv = Driver(qbe_target, None, asm=asm_out, options=opts)
+        drv.build(records, ir_module.name)
+        asm_module = asm_out.finish(qbe_target, drv.emit_state, options=opts)
         _append_thread_pointer_helper(asm_module, qbe_target)
         _apply_weak_bindings(asm_module, ir_module, qbe_target)
 
         asm_text: str | None = None
         if emit_asm_text:
-            text_ctx = qbe_util.Context()
-            qbe_util.set_target(text_ctx, qbe_target)
-            if optimize.qbe_fast:
-                text_ctx.options['fast'] = True
-            if frame_pointer:
-                text_ctx.options['no_omit_fp'] = True
+            text_opts = CompileOptions(
+                fast=optimize.qbe_fast,
+                no_omit_fp=frame_pointer,
+            )
             buf = io.StringIO()
-            Driver(text_ctx, buf).build(records, ir_module.name)
-            nn(text_ctx.T.emitfin)(text_ctx, buf)
+            text_drv = Driver(qbe_target, buf, options=text_opts)
+            text_drv.build(records, ir_module.name)
+            nn(qbe_target.emitfin)(qbe_target, text_drv.emit_state, buf)
             asm_text = buf.getvalue()
 
         return CompiledUnit(

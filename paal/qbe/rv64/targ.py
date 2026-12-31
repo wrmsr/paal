@@ -2,11 +2,11 @@
 import threading
 
 from ...utils import dataclasses as dc
-from ..abi import elimsb
-from ..bits import bit
-from ..emit import elf_emitfin
-from ..ops import ALL_OPS
-from ..types import Target
+from ..emit.text import elf_emitfin
+from ..ir.bits import bit
+from ..ir.ops import ALL_OPS
+from ..ir.types import Target
+from ..opt.abi import elimsb
 from .types import A0
 from .types import FA0
 from .types import FP
@@ -112,6 +112,7 @@ def t_rv64() -> Target:
             emitfin=elf_emitfin,
             asloc='.L',
             cansel=False,
+            has_rotate=False,
         )
         _T_RV64 = t
         return t

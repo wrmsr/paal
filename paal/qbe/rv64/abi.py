@@ -4,56 +4,57 @@ The RISC-V LP64D ABI lowering - the translation of qbe's ``rv64/abi.c``.
 Flattens small float-bearing structs onto FP registers (``_fpstruct``), classifies the rest onto integer registers
 or the stack (``Cstk1``/``Cstk2`` halves, ``Cptr`` for large), and lowers calls/params/returns/varargs.
 """
-import sys
+import typing as ta
 
-from .. import dump
-from ..abi import load_aggregate
-from ..cfg import iter_blks
-from ..check import check
-from ..check import die
-from ..check import err
-from ..check import nn
-from ..ops import J
-from ..ops import O
-from ..ops import is_arg
-from ..ops import is_par
-from ..ops import is_ret
-from ..types import CALL
-from ..types import FB
-from ..types import FD
-from ..types import FEND
-from ..types import FH
-from ..types import FL
-from ..types import FPAD
-from ..types import FS
-from ..types import FTYP
-from ..types import FW
-from ..types import INT
-from ..types import KD
-from ..types import KL
-from ..types import KS
-from ..types import KW
-from ..types import RCALL
-from ..types import RTMP
-from ..types import RTYPE
-from ..types import SLOT
-from ..types import TMP
-from ..types import Blk
-from ..types import Fn
-from ..types import Ins
-from ..types import R
-from ..types import Ref
-from ..types import Typ
-from ..types import kbase
-from ..types import kwide
-from ..types import ref_val
-from ..types import rtype
-from ..util import Context
-from ..util import emit
-from ..util import emiti
-from ..util import get_con
-from ..util import idup
-from ..util import new_tmp
+from ..analysis.cfg import iter_blks
+from ..ir.check import check
+from ..ir.check import die
+from ..ir.check import err
+from ..ir.check import nn
+from ..ir.dump import IrDumper
+from ..ir.insbuf import InsBuf
+from ..ir.insbuf import emit
+from ..ir.insbuf import emiti
+from ..ir.ops import J
+from ..ir.ops import O
+from ..ir.ops import is_arg
+from ..ir.ops import is_par
+from ..ir.ops import is_ret
+from ..ir.types import CALL
+from ..ir.types import FB
+from ..ir.types import FD
+from ..ir.types import FEND
+from ..ir.types import FH
+from ..ir.types import FL
+from ..ir.types import FPAD
+from ..ir.types import FS
+from ..ir.types import FTYP
+from ..ir.types import FW
+from ..ir.types import INT
+from ..ir.types import KD
+from ..ir.types import KL
+from ..ir.types import KS
+from ..ir.types import KW
+from ..ir.types import RCALL
+from ..ir.types import RTMP
+from ..ir.types import RTYPE
+from ..ir.types import SLOT
+from ..ir.types import TMP
+from ..ir.types import Blk
+from ..ir.types import Fn
+from ..ir.types import Ins
+from ..ir.types import R
+from ..ir.types import Ref
+from ..ir.types import Target
+from ..ir.types import Typ
+from ..ir.types import kbase
+from ..ir.types import kwide
+from ..ir.types import ref_val
+from ..ir.types import rtype
+from ..ir.util import get_con
+from ..ir.util import idup
+from ..ir.util import new_tmp
+from ..opt.abi import load_aggregate
 from .types import A0
 from .types import FA0
 from .types import T5
@@ -193,10 +194,18 @@ _ST = frozendict({
 
 
 class _Rv64Abi:
-    def __init__(self, ctx: Context) -> None:
+    def __init__(
+            self,
+            buf: InsBuf,
+            types: ta.Sequence[Typ],
+            *,
+            dumper: IrDumper | None = None,
+    ) -> None:
         super().__init__()
 
-        self._ctx = ctx
+        self._buf = buf
+        self._types = types
+        self._dumper = dumper
 
     def _fpstruct(self, t: Typ, off: int, c: _Class) -> int:
         if t.isunion or t.isdark:
@@ -210,7 +219,7 @@ class _Rv64Abi:
                 off += f.len
 
             elif f.type == FTYP:
-                nested = self._ctx.typ[f.len]
+                nested = self._types[f.len]
                 if self._fpstruct(nested, off, c) == -1:
                     return -1
                 off += nested.size
@@ -251,7 +260,7 @@ class _Rv64Abi:
         c.nfp = 0
 
         if t.align > 4:
-            err(self._ctx, 'alignments larger than 16 are not supported')
+            err('alignments larger than 16 are not supported')
 
         if t.isdark or t.size > 16 or t.size == 0:
             # large structs are replaced by a pointer to some caller-allocated memory
@@ -285,16 +294,16 @@ class _Rv64Abi:
         check(ntmp > 0)
         check(ntmp <= 2)
         for i in range(ntmp):
-            tmp[i] = new_tmp(self._ctx, 'abi', c.cls[i], fn)
-            r = new_tmp(self._ctx, 'abi', KL, fn)
-            emit(self._ctx, _ST[c.cls[i]], 0, R, tmp[i], r)
-            emit(self._ctx, O.add, KL, r, mem, get_con(c.off[i], fn))
+            tmp[i] = new_tmp('abi', c.cls[i], fn)
+            r = new_tmp('abi', KL, fn)
+            emit(self._buf, _ST[c.cls[i]], 0, R, tmp[i], r)
+            emit(self._buf, O.add, KL, r, mem, get_con(c.off[i], fn))
 
     def _ldregs(self, c: _Class, mem: Ref, fn: Fn) -> None:
         for i in range(c.nreg):
-            r = new_tmp(self._ctx, 'abi', KL, fn)
-            load_aggregate(self._ctx, c.cls[i], TMP(c.reg[i]), r, nn(c.type).size - c.off[i], fn)
-            emit(self._ctx, O.add, KL, r, mem, get_con(c.off[i], fn))
+            r = new_tmp('abi', KL, fn)
+            load_aggregate(self._buf, c.cls[i], TMP(c.reg[i]), r, nn(c.type).size - c.off[i], fn)
+            emit(self._buf, O.add, KL, r, mem, get_con(c.off[i], fn))
 
     def _selret(self, b: Blk, fn: Fn) -> None:
         j = b.jmp.type
@@ -307,11 +316,11 @@ class _Rv64Abi:
 
         if j == J.retc:
             cr = _Class()
-            self._typclass(cr, self._ctx.typ[fn.retty], True, _GPREG, _FPREG)
+            self._typclass(cr, self._types[fn.retty], True, _GPREG, _FPREG)
             if cr.class_ & _CPTR:
                 check(rtype(fn.retr) == RTMP)
-                emit(self._ctx, O.blit1, 0, R, INT(nn(cr.type).size), R)
-                emit(self._ctx, O.blit0, 0, R, r, fn.retr)
+                emit(self._buf, O.blit1, 0, R, INT(nn(cr.type).size), R)
+                emit(self._buf, O.blit0, 0, R, r, fn.retr)
                 cty = 0
             else:
                 self._ldregs(cr, r, fn)
@@ -319,10 +328,10 @@ class _Rv64Abi:
         else:
             k = j - J.retw
             if kbase(k) == 0:
-                emit(self._ctx, O.copy, k, TMP(A0), r, R)
+                emit(self._buf, O.copy, k, TMP(A0), r, R)
                 cty = 1
             else:
-                emit(self._ctx, O.copy, k, TMP(FA0), r, R)
+                emit(self._buf, O.copy, k, TMP(FA0), r, R)
                 cty = 1 << 2
 
         b.jmp.arg = CALL(cty)
@@ -363,7 +372,7 @@ class _Rv64Abi:
                 vararg = True
 
             elif i.op in (O.parc, O.argc):
-                t = self._ctx.typ[ref_val(i.arg0)]
+                t = self._types[ref_val(i.arg0)]
                 # Variadic aggregates follow the integer convention. A 16-byte
                 # aligned pair starts at an even register or goes wholly on the stack.
                 if vararg and t.align == 4 and not t.isdark and 0 < t.size <= 16 and gpi & 1:
@@ -415,7 +424,7 @@ class _Rv64Abi:
 
         has_struct_ret = rtype(ic.arg1) == RTYPE
         if has_struct_ret:
-            self._typclass(cr, self._ctx.typ[ref_val(ic.arg1)], True, _GPREG, _FPREG)
+            self._typclass(cr, self._types[ref_val(ic.arg1)], True, _GPREG, _FPREG)
 
         cty = self._argsclass(ins, i0, i1, ca, bool(cr.class_ & _CPTR))
         stk = 0
@@ -426,7 +435,7 @@ class _Rv64Abi:
                 continue
 
             if c.class_ & _CPTR:
-                i.arg0 = new_tmp(self._ctx, 'abi', KL, fn)
+                i.arg0 = new_tmp('abi', KL, fn)
                 self._stkblob(i.arg0, nn(c.type), fn, ilp)
                 i.op = O.arg
 
@@ -439,34 +448,34 @@ class _Rv64Abi:
 
         stk += stk & 15
         if stk:
-            emit(self._ctx, O.salloc, KL, R, get_con(-stk, fn), R)
+            emit(self._buf, O.salloc, KL, R, get_con(-stk, fn), R)
 
         if has_struct_ret:
             self._stkblob(ic.to, nn(cr.type), fn, ilp)
             cty |= (cr.nfp << 2) | cr.ngp
             if cr.class_ & _CPTR:
                 # spill & rega expect calls to be followed by copies from regs, so we emit a dummy
-                emit(self._ctx, O.copy, KW, R, TMP(A0), R)
+                emit(self._buf, O.copy, KW, R, TMP(A0), R)
             else:
                 tmp = [R, R]
                 self._sttmps(tmp, cr.nreg, cr, ic.to, fn)
                 for j in range(cr.nreg):
                     r = TMP(cr.reg[j])
-                    emit(self._ctx, O.copy, cr.cls[j], tmp[j], r, R)
+                    emit(self._buf, O.copy, cr.cls[j], tmp[j], r, R)
 
         elif kbase(ic.cls) == 0:
-            emit(self._ctx, O.copy, ic.cls, ic.to, TMP(A0), R)
+            emit(self._buf, O.copy, ic.cls, ic.to, TMP(A0), R)
             cty |= 1
 
         else:
-            emit(self._ctx, O.copy, ic.cls, ic.to, TMP(FA0), R)
+            emit(self._buf, O.copy, ic.cls, ic.to, TMP(FA0), R)
             cty |= 1 << 2
 
-        emit(self._ctx, O.call, 0, R, ic.arg0, CALL(cty))
+        emit(self._buf, O.call, 0, R, ic.arg0, CALL(cty))
 
         if cr.class_ & _CPTR:
             # struct return argument
-            emit(self._ctx, O.copy, KL, TMP(A0), ic.to, R)
+            emit(self._buf, O.copy, KL, TMP(A0), ic.to, R)
 
         # move arguments into registers
         for idx in range(i0, i1):
@@ -480,30 +489,30 @@ class _Rv64Abi:
 
             elif c.class_ & _CFPINT:
                 k = KL if kwide(c.cls[0]) else KW
-                r = new_tmp(self._ctx, 'abi', k, fn)
-                emit(self._ctx, O.copy, k, TMP(c.reg[0]), r, R)
+                r = new_tmp('abi', k, fn)
+                emit(self._buf, O.copy, k, TMP(c.reg[0]), r, R)
                 c.reg[0] = ref_val(r)
 
             else:
-                emit(self._ctx, O.copy, c.cls[0], TMP(c.reg[0]), i.arg0, R)
+                emit(self._buf, O.copy, c.cls[0], TMP(c.reg[0]), i.arg0, R)
 
         for idx in range(i0, i1):
             i = ins[idx]
             c = ca[idx - i0]
             if c.class_ & _CFPINT:
                 k = KL if kwide(c.cls[0]) else KW
-                emit(self._ctx, O.cast, k, TMP(c.reg[0]), i.arg0, R)
+                emit(self._buf, O.cast, k, TMP(c.reg[0]), i.arg0, R)
 
             if c.class_ & _CPTR:
-                emit(self._ctx, O.blit1, 0, R, INT(nn(c.type).size), R)
-                emit(self._ctx, O.blit0, 0, R, i.arg1, i.arg0)
+                emit(self._buf, O.blit1, 0, R, INT(nn(c.type).size), R)
+                emit(self._buf, O.blit0, 0, R, i.arg1, i.arg0)
 
         if not stk:
             return
 
         # populate the stack
         off = 0
-        r = new_tmp(self._ctx, 'abi', KL, fn)
+        r = new_tmp('abi', KL, fn)
         for idx in range(i0, i1):
             i = ins[idx]
             c = ca[idx - i0]
@@ -511,52 +520,52 @@ class _Rv64Abi:
                 continue
 
             if i.op == O.arg:
-                r1 = new_tmp(self._ctx, 'abi', KL, fn)
-                emit(self._ctx, O.storew + i.cls, KW, R, i.arg0, r1)
+                r1 = new_tmp('abi', KL, fn)
+                emit(self._buf, O.storew + i.cls, KW, R, i.arg0, r1)
                 if i.cls == KW:
                     # TODO: we only need this sign extension for l temps passed as w arguments
                     # (see rv64/isel.c:fixarg)
-                    cur = self._ctx.insb[self._ctx.curi]
+                    cur = self._buf.insb[self._buf.curi]
                     cur.op = O.storel
-                    cur.arg0 = new_tmp(self._ctx, 'abi', KL, fn)
-                    emit(self._ctx, O.extsw, KL, cur.arg0, i.arg0, R)
+                    cur.arg0 = new_tmp('abi', KL, fn)
+                    emit(self._buf, O.extsw, KL, cur.arg0, i.arg0, R)
 
-                emit(self._ctx, O.add, KL, r1, r, get_con(off, fn))
+                emit(self._buf, O.add, KL, r1, r, get_con(off, fn))
                 off += 8
 
             if i.op == O.argc:
                 if _align_stack_pair(c):
                     off += off & 15
                 if c.class_ & _CSTK1:
-                    r1 = new_tmp(self._ctx, 'abi', KL, fn)
-                    r2 = new_tmp(self._ctx, 'abi', KL, fn)
-                    emit(self._ctx, O.storel, 0, R, r2, r1)
-                    emit(self._ctx, O.add, KL, r1, r, get_con(off, fn))
-                    load_aggregate(self._ctx, KL, r2, i.arg1, nn(c.type).size, fn)
+                    r1 = new_tmp('abi', KL, fn)
+                    r2 = new_tmp('abi', KL, fn)
+                    emit(self._buf, O.storel, 0, R, r2, r1)
+                    emit(self._buf, O.add, KL, r1, r, get_con(off, fn))
+                    load_aggregate(self._buf, KL, r2, i.arg1, nn(c.type).size, fn)
                     off += 8
 
                 if c.class_ & _CSTK2:
-                    r1 = new_tmp(self._ctx, 'abi', KL, fn)
-                    r2 = new_tmp(self._ctx, 'abi', KL, fn)
-                    emit(self._ctx, O.storel, 0, R, r2, r1)
-                    emit(self._ctx, O.add, KL, r1, r, get_con(off, fn))
-                    r1 = new_tmp(self._ctx, 'abi', KL, fn)
-                    load_aggregate(self._ctx, KL, r2, r1, nn(c.type).size - 8, fn)
-                    emit(self._ctx, O.add, KL, r1, i.arg1, get_con(8, fn))
+                    r1 = new_tmp('abi', KL, fn)
+                    r2 = new_tmp('abi', KL, fn)
+                    emit(self._buf, O.storel, 0, R, r2, r1)
+                    emit(self._buf, O.add, KL, r1, r, get_con(off, fn))
+                    r1 = new_tmp('abi', KL, fn)
+                    load_aggregate(self._buf, KL, r2, r1, nn(c.type).size - 8, fn)
+                    emit(self._buf, O.add, KL, r1, i.arg1, get_con(8, fn))
                     off += 8
 
-        emit(self._ctx, O.salloc, KL, r, get_con(stk, fn), R)
+        emit(self._buf, O.salloc, KL, r, get_con(stk, fn), R)
 
     def _selpar(self, fn: Fn, ins: list[Ins], i0: int, i1: int) -> _Params:
         ca = [_Class() for _ in range(i1 - i0)]
         cr = _Class()
-        self._ctx.curi = 0
+        self._buf.curi = 0
 
         if fn.retty >= 0:
-            self._typclass(cr, self._ctx.typ[fn.retty], True, _GPREG, _FPREG)
+            self._typclass(cr, self._types[fn.retty], True, _GPREG, _FPREG)
             if cr.class_ & _CPTR:
-                fn.retr = new_tmp(self._ctx, 'abi', KL, fn)
-                emit(self._ctx, O.copy, KL, fn.retr, TMP(A0), R)
+                fn.retr = new_tmp('abi', KL, fn)
+                emit(self._buf, O.copy, KL, fn.retr, TMP(A0), R)
 
         cty = self._argsclass(ins, i0, i1, ca, bool(cr.class_ & _CPTR))
         fn.reg = rv64_argregs(CALL(cty), None)
@@ -571,8 +580,8 @@ class _Rv64Abi:
                 r = i.to
                 k = c.cls[0]
                 c.cls[0] = KL if kwide(k) else KW
-                i.to = new_tmp(self._ctx, 'abi', k, fn)
-                emit(self._ctx, O.cast, k, r, i.to, R)
+                i.to = new_tmp('abi', k, fn)
+                emit(self._buf, O.cast, k, r, i.to, R)
 
             if i.op == O.parc and not (c.class_ & _CPTR) and c.nreg != 0:
                 nt = c.nreg
@@ -590,7 +599,7 @@ class _Rv64Abi:
                 t += nt
 
         for ins_il in reversed(il):
-            emiti(self._ctx, ins_il)
+            emiti(self._buf, ins_il)
 
         t = 0
         s = 2 + 8 * int(fn.vararg)
@@ -607,20 +616,20 @@ class _Rv64Abi:
 
                 for j in range(c.nreg):
                     r = TMP(c.reg[j])
-                    emit(self._ctx, O.copy, c.cls[j], tmp[t], r, R)
+                    emit(self._buf, O.copy, c.cls[j], tmp[t], r, R)
                     t += 1
 
                 if c.class_ & _CSTK2:
-                    emit(self._ctx, O.load, KL, tmp[t], SLOT(-s), R)
+                    emit(self._buf, O.load, KL, tmp[t], SLOT(-s), R)
                     t += 1
                     s += 1
 
             elif c.class_ & _CSTK1:
-                emit(self._ctx, O.load, c.cls[0], i.to, SLOT(-s), R)
+                emit(self._buf, O.load, c.cls[0], i.to, SLOT(-s), R)
                 s += 1
 
             else:
-                emit(self._ctx, O.copy, c.cls[0], i.to, TMP(c.reg[0]), R)
+                emit(self._buf, O.copy, c.cls[0], i.to, TMP(c.reg[0]), R)
 
         return _Params(
             stk=s,
@@ -629,18 +638,18 @@ class _Rv64Abi:
         )
 
     def _selvaarg(self, fn: Fn, i: Ins) -> None:
-        loc = new_tmp(self._ctx, 'abi', KL, fn)
-        newloc = new_tmp(self._ctx, 'abi', KL, fn)
-        emit(self._ctx, O.storel, KW, R, newloc, i.arg0)
-        emit(self._ctx, O.add, KL, newloc, loc, get_con(8, fn))
-        emit(self._ctx, O.load, i.cls, i.to, loc, R)
-        emit(self._ctx, O.load, KL, loc, i.arg0, R)
+        loc = new_tmp('abi', KL, fn)
+        newloc = new_tmp('abi', KL, fn)
+        emit(self._buf, O.storel, KW, R, newloc, i.arg0)
+        emit(self._buf, O.add, KL, newloc, loc, get_con(8, fn))
+        emit(self._buf, O.load, i.cls, i.to, loc, R)
+        emit(self._buf, O.load, KL, loc, i.arg0, R)
 
     def _selvastart(self, fn: Fn, p: _Params, ap: Ref) -> None:
-        rsave = new_tmp(self._ctx, 'abi', KL, fn)
-        emit(self._ctx, O.storel, KW, R, rsave, ap)
+        rsave = new_tmp('abi', KL, fn)
+        emit(self._buf, O.storel, KW, R, rsave, ap)
         s = p.stk if p.stk > 2 + 8 * int(fn.vararg) else 2 + p.ngp
-        emit(self._ctx, O.addr, KL, rsave, SLOT(-s), R)
+        emit(self._buf, O.addr, KL, rsave, SLOT(-s), R)
 
     def rv64_abi(self, fn: Fn) -> bool:
         for b in iter_blks(fn):
@@ -655,7 +664,7 @@ class _Rv64Abi:
             npar += 1
 
         p = self._selpar(fn, b.ins, 0, npar)
-        b.ins = [x.copy() for x in self._ctx.get_ins()] + b.ins[npar:]
+        b.ins = [x.copy() for x in self._buf.get_ins()] + b.ins[npar:]
 
         # lower calls, returns, and vararg instructions
         il: list[Ins] = []
@@ -668,7 +677,7 @@ class _Rv64Abi:
                     break
                 continue
 
-            self._ctx.curi = 0
+            self._buf.curi = 0
             self._selret(b, fn)
             idx = b.nins
             while idx != 0:
@@ -691,21 +700,27 @@ class _Rv64Abi:
                     die('unreachable')
 
                 else:
-                    emiti(self._ctx, i)
+                    emiti(self._buf, i)
 
             if b is fn.start:
                 for ri in reversed(il):
-                    emiti(self._ctx, ri)
+                    emiti(self._buf, ri)
 
-            idup(b, self._ctx.get_ins())
+            idup(b, self._buf.get_ins())
             if b is fn.start:
                 break
 
-        if self._ctx.debug['A']:
-            sys.stderr.write('\n> After ABI lowering:\n')
-            dump.print_fn(self._ctx, fn, sys.stderr)
+        if self._dumper is not None and self._dumper.flags.abi:
+            self._dumper.print_fn(fn, '\n> After ABI lowering:\n')
         return False
 
 
-def rv64_abi(ctx: Context, fn: Fn) -> bool:
-    return _Rv64Abi(ctx).rv64_abi(fn)
+def rv64_abi(
+        fn: Fn,
+        buf: InsBuf,
+        types: ta.Sequence[Typ],
+        target: Target,
+        dumper: IrDumper | None = None,
+) -> bool:
+    del target
+    return _Rv64Abi(buf, types, dumper=dumper).rv64_abi(fn)

@@ -2,24 +2,23 @@
 arm64 instruction encoding: pick the first spec table form whose fields match the operands, pack the 32-bit instruction
 word (little-endian), and emit any relocation (at offset 0, spanning the word) a symbolic operand produced.
 
-The encoder compiles the spec table once into `_INDEXES`: per mnemonic, keyed by the exact operand kinds (register
-kind for `Arm64Register`, exact type otherwise). For each candidate form, `RegField` operands are guaranteed by the
-kind lookup and packed directly by `(operand_index, shift)`, while value-constrained operands run a single-pass
-match-and-encode function (avoiding duplicate matching and `check.isinstance` overhead). Non-exact operand types (e.g.
-subclasses or `bool`) fall back to the full spec-table walk in `_FORMS`.
+`Arm64EncodingTable` lazily compiles each mnemonic's spec table into an exact-operand-kind dispatch index: `RegField`
+operands are packed directly by `(operand_index, shift)` while value-constrained operands run a single-pass
+match-and-encode function. Cache population respects the injectable `CacheWarmer` policy so ephemeral scratch threads
+defer permanent table writes.
 """
 import itertools
 import struct
 import threading
 import typing as ta
 
-from ...workers.threads import defer_clean_warm
-from ...workers.threads import is_scratch_thread
 from ..errors import EncodingError
 from ..errors import UnsupportedFeatureError
 from ..relocations import Relocation
 from ..relocations import SymbolRef
 from ..relocations import SymbolRefModifier
+from ..warming import CacheWarmer
+from ..warming import get_cache_warmer
 from .fields import AddSubImmField
 from .fields import AdrField
 from .fields import AdrpField
@@ -366,7 +365,6 @@ def _make_cond_enc(shift: int, invert: bool) -> _ExtraEnc:
     return _enc
 
 
-# Map a field to {operand_kind: (reg_shift | None, extra_enc | None)}, or None if unknown.
 def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _ExtraEnc | None]] | None:
     ft = type(f)
 
@@ -471,7 +469,6 @@ def _build_index_for(specs: ta.Sequence[Arm64InstructionSpec]) -> _Index:
             reg_shifts: list[tuple[int, int]] = []
             extras: list[tuple[int, _ExtraEnc]] = []
             for idx, (kind, (rshift, enc)) in enumerate(combo):
-
                 key.append(kind)
                 if rshift is not None:
                     reg_shifts.append((idx, rshift))
@@ -481,36 +478,6 @@ def _build_index_for(specs: ta.Sequence[Arm64InstructionSpec]) -> _Index:
             index.setdefault(tuple(key), []).append((spec.bits, tuple(reg_shifts), tuple(extras)))
 
     return {k: tuple(v) for k, v in index.items()}
-
-
-_INDEX_LOCK = threading.Lock()
-_FORMS: dict[str, tuple[tuple[_Form, ...], ...]] = {}
-_INDEXES: dict[str, _Index] = {}
-
-
-def _warm_index(mnemonic: str) -> None:
-    if mnemonic in _INDEXES:
-        return
-    with _INDEX_LOCK:
-        if mnemonic in _INDEXES:
-            return
-        specs = ARM64_SPECS_BY_MNEMONIC.get(mnemonic)
-        if specs is None:
-            return
-        _INDEXES[mnemonic] = _build_index_for(specs)
-
-
-def _ensure_index(mnemonic: str) -> _Index | None:
-    if (idx := _INDEXES.get(mnemonic)) is not None:
-        return idx
-    if is_scratch_thread():
-        specs = ARM64_SPECS_BY_MNEMONIC.get(mnemonic)
-        idx = _build_index_for(specs) if specs is not None else None
-        if idx is not None:
-            defer_clean_warm(_warm_index, mnemonic)
-        return idx
-    _warm_index(mnemonic)
-    return _INDEXES.get(mnemonic)
 
 
 def _build_forms_for(mnemonic: str) -> tuple[tuple[_Form, ...], ...]:
@@ -527,26 +494,6 @@ def _build_forms_for(mnemonic: str) -> tuple[tuple[_Form, ...], ...]:
         tuple(f for f in forms if len(f.matchers) == n)
         for n in range(max((len(f.matchers) for f in forms), default=0) + 1)
     )
-
-
-def _warm_forms(mnemonic: str) -> None:
-    if mnemonic in _FORMS:
-        return
-    with _INDEX_LOCK:
-        if mnemonic in _FORMS:
-            return
-        _FORMS[mnemonic] = _build_forms_for(mnemonic)
-
-
-def _ensure_forms(mnemonic: str) -> tuple[tuple[_Form, ...], ...]:
-    if (by_count := _FORMS.get(mnemonic)) is not None:
-        return by_count
-    if is_scratch_thread():
-        by_count = _build_forms_for(mnemonic)
-        defer_clean_warm(_warm_forms, mnemonic)
-        return by_count
-    _warm_forms(mnemonic)
-    return _FORMS[mnemonic]
 
 
 def _pack_regs(word: int, reg_shifts: tuple[tuple[int, int], ...], operands: ta.Sequence[ta.Any]) -> int:
@@ -573,119 +520,187 @@ def _pack_regs(word: int, reg_shifts: tuple[tuple[int, int], ...], operands: ta.
     return word
 
 
-def encode_arm64(
-        mnemonic: str,
-        operands: ta.Sequence[Arm64Operand] = (),
-) -> tuple[bytes, tuple[Relocation, ...]]:
-    """An instruction's bytes and relocations, from its mnemonic and operands: what an EncodedArm64Instruction holds."""
+class Arm64EncodingTable:
+    """Thread-safe lazy dispatch table for arm64 instruction encoding."""
 
-    index = _INDEXES.get(mnemonic)
-    if index is None:
-        index = _ensure_index(mnemonic)
+    __slots__ = (
+        '_forms',
+        '_indexes',
+        '_lock',
+        '_warmer',
+    )
+
+    def __init__(self, *, warmer: CacheWarmer | None = None) -> None:
+        super().__init__()
+
+        self._warmer = warmer
+        self._lock = threading.Lock()
+        self._forms: dict[str, tuple[tuple[_Form, ...], ...]] = {}
+        self._indexes: dict[str, _Index] = {}
+
+    def _active_warmer(self) -> CacheWarmer:
+        return self._warmer if self._warmer is not None else get_cache_warmer()
+
+    def warm_index(self, mnemonic: str) -> None:
+        if mnemonic in self._indexes:
+            return
+        with self._lock:
+            if mnemonic in self._indexes:
+                return
+            specs = ARM64_SPECS_BY_MNEMONIC.get(mnemonic)
+            if specs is None:
+                return
+            self._indexes[mnemonic] = _build_index_for(specs)
+
+    def _ensure_index(self, mnemonic: str) -> _Index | None:
+        if (idx := self._indexes.get(mnemonic)) is not None:
+            return idx
+        warmer = self._active_warmer()
+        if warmer.should_defer():
+            specs = ARM64_SPECS_BY_MNEMONIC.get(mnemonic)
+            idx = _build_index_for(specs) if specs is not None else None
+            if idx is not None:
+                warmer.defer(self.warm_index, mnemonic)
+            return idx
+        self.warm_index(mnemonic)
+        return self._indexes.get(mnemonic)
+
+    def warm_forms(self, mnemonic: str) -> None:
+        if mnemonic in self._forms:
+            return
+        with self._lock:
+            if mnemonic in self._forms:
+                return
+            self._forms[mnemonic] = _build_forms_for(mnemonic)
+
+    def _ensure_forms(self, mnemonic: str) -> tuple[tuple[_Form, ...], ...]:
+        if (by_count := self._forms.get(mnemonic)) is not None:
+            return by_count
+        warmer = self._active_warmer()
+        if warmer.should_defer():
+            by_count = _build_forms_for(mnemonic)
+            warmer.defer(self.warm_forms, mnemonic)
+            return by_count
+        self.warm_forms(mnemonic)
+        return self._forms[mnemonic]
+
+    def encode(
+            self,
+            mnemonic: str,
+            operands: ta.Sequence[Arm64Operand] = (),
+    ) -> tuple[bytes, tuple[Relocation, ...]]:
+        index = self._indexes.get(mnemonic)
         if index is None:
-            raise EncodingError(f'unknown arm64 mnemonic: {mnemonic!r}')
+            index = self._ensure_index(mnemonic)
+            if index is None:
+                raise EncodingError(f'unknown arm64 mnemonic: {mnemonic!r}')
 
-    n = len(operands)
+        n = len(operands)
 
-    if n == 2:
-        o0, o1 = operands
-        k0 = o0.kind if type(o0) is Arm64Register else type(o0)
-        k1 = o1.kind if type(o1) is Arm64Register else type(o1)
-        candidates = index.get((k0, k1))
+        if n == 2:
+            o0, o1 = operands
+            k0 = o0.kind if type(o0) is Arm64Register else type(o0)
+            k1 = o1.kind if type(o1) is Arm64Register else type(o1)
+            candidates = index.get((k0, k1))
 
-    elif n == 3:
-        o0, o1, o2 = operands
-        k0 = o0.kind if type(o0) is Arm64Register else type(o0)
-        k1 = o1.kind if type(o1) is Arm64Register else type(o1)
-        k2 = o2.kind if type(o2) is Arm64Register else type(o2)
-        candidates = index.get((k0, k1, k2))
+        elif n == 3:
+            o0, o1, o2 = operands
+            k0 = o0.kind if type(o0) is Arm64Register else type(o0)
+            k1 = o1.kind if type(o1) is Arm64Register else type(o1)
+            k2 = o2.kind if type(o2) is Arm64Register else type(o2)
+            candidates = index.get((k0, k1, k2))
 
-    elif n == 1:
-        o0 = operands[0]
-        k0 = o0.kind if type(o0) is Arm64Register else type(o0)
-        candidates = index.get((k0,))
+        elif n == 1:
+            o0 = operands[0]
+            k0 = o0.kind if type(o0) is Arm64Register else type(o0)
+            candidates = index.get((k0,))
 
-    elif n == 0:
-        candidates = index.get(())
+        elif n == 0:
+            candidates = index.get(())
 
-    elif n == 4:
-        o0, o1, o2, o3 = operands
-        k0 = o0.kind if type(o0) is Arm64Register else type(o0)
-        k1 = o1.kind if type(o1) is Arm64Register else type(o1)
-        k2 = o2.kind if type(o2) is Arm64Register else type(o2)
-        k3 = o3.kind if type(o3) is Arm64Register else type(o3)
-        candidates = index.get((k0, k1, k2, k3))
+        elif n == 4:
+            o0, o1, o2, o3 = operands
+            k0 = o0.kind if type(o0) is Arm64Register else type(o0)
+            k1 = o1.kind if type(o1) is Arm64Register else type(o1)
+            k2 = o2.kind if type(o2) is Arm64Register else type(o2)
+            k3 = o3.kind if type(o3) is Arm64Register else type(o3)
+            candidates = index.get((k0, k1, k2, k3))
 
-    else:
-        candidates = index.get(tuple(
-            op.kind if type(op) is Arm64Register else type(op) for op in operands
-        ))
+        else:
+            candidates = index.get(tuple(
+                op.kind if type(op) is Arm64Register else type(op) for op in operands
+            ))
 
-    if candidates is not None:
-        for base_word, reg_shifts, extras in candidates:
-            ne = len(extras)
+        if candidates is not None:
+            for base_word, reg_shifts, extras in candidates:
+                ne = len(extras)
 
-            if ne == 0:
-                return _PACK_U32(_pack_regs(base_word, reg_shifts, operands)), ()
+                if ne == 0:
+                    return _PACK_U32(_pack_regs(base_word, reg_shifts, operands)), ()
 
-            if ne == 1:
-                ei, efn = extras[0]
-                res = efn(operands[ei])
-                if res is None:
-                    continue
-                if isinstance(res, int):
-                    return _PACK_U32(_pack_regs(base_word | res, reg_shifts, operands)), ()
-                bits, reloc = res
-                return _PACK_U32(_pack_regs(base_word | bits, reg_shifts, operands)), (reloc,)
+                if ne == 1:
+                    ei, efn = extras[0]
+                    res = efn(operands[ei])
+                    if res is None:
+                        continue
+                    if isinstance(res, int):
+                        return _PACK_U32(_pack_regs(base_word | res, reg_shifts, operands)), ()
+                    bits, reloc = res
+                    return _PACK_U32(_pack_regs(base_word | bits, reg_shifts, operands)), (reloc,)
 
-            word = base_word
-            relocations: tuple[Relocation, ...] = ()
+                word = base_word
+                relocations: tuple[Relocation, ...] = ()
 
-            for ei, efn in extras:
-                res = efn(operands[ei])
-                if res is None:
-                    break
-                if isinstance(res, int):
-                    word |= res
-                else:
-                    word |= res[0]
-                    relocations += (res[1],)
-
-            else:
-                if len(relocations) > 1:
-                    inst = Arm64Instruction(mnemonic, tuple(operands))
-                    raise EncodingError(f'instruction produced multiple relocations: {inst!r}')
-
-                return _PACK_U32(_pack_regs(word, reg_shifts, operands)), relocations
-
-    else:
-        by_count = _ensure_forms(mnemonic)
-
-        if n < len(by_count):
-            for word, matchers, encoders in by_count[n]:
-                for matches, v in zip(matchers, operands):
-                    if not matches(v):
+                for ei, efn in extras:
+                    res = efn(operands[ei])
+                    if res is None:
                         break
+                    if isinstance(res, int):
+                        word |= res
+                    else:
+                        word |= res[0]
+                        relocations += (res[1],)
 
                 else:
-                    relocations = ()
-
-                    for encode, v in zip(encoders, operands):
-                        bits, relocation = encode(v)
-                        word |= bits
-                        if relocation is not None:
-                            relocations += (relocation,)
-
                     if len(relocations) > 1:
                         inst = Arm64Instruction(mnemonic, tuple(operands))
                         raise EncodingError(f'instruction produced multiple relocations: {inst!r}')
 
-                    return _PACK_U32(word), relocations
+                    return _PACK_U32(_pack_regs(word, reg_shifts, operands)), relocations
 
-    raise EncodingError(
-        f'no encodable form of {mnemonic!r} for operands {operands!r} '
-        f'({len(ARM64_SPECS_BY_MNEMONIC[mnemonic])} forms considered)',
-    )
+        else:
+            by_count = self._ensure_forms(mnemonic)
+
+            if n < len(by_count):
+                for word, matchers, encoders in by_count[n]:
+                    for matches, v in zip(matchers, operands):
+                        if not matches(v):
+                            break
+
+                    else:
+                        relocations = ()
+
+                        for encode, v in zip(encoders, operands):
+                            bits, relocation = encode(v)
+                            word |= bits
+                            if relocation is not None:
+                                relocations += (relocation,)
+
+                        if len(relocations) > 1:
+                            inst = Arm64Instruction(mnemonic, tuple(operands))
+                            raise EncodingError(f'instruction produced multiple relocations: {inst!r}')
+
+                        return _PACK_U32(word), relocations
+
+        raise EncodingError(
+            f'no encodable form of {mnemonic!r} for operands {operands!r} '
+            f'({len(ARM64_SPECS_BY_MNEMONIC[mnemonic])} forms considered)',
+        )
+
+
+_DEFAULT_TABLE = Arm64EncodingTable()
+
+encode_arm64 = _DEFAULT_TABLE.encode
 
 
 def encode_arm64_instruction(inst: Arm64Instruction) -> EncodedArm64Instruction:

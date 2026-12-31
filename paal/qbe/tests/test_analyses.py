@@ -13,12 +13,12 @@ from ...asm.arches import Arch
 from ...asm.linking import Amd64Linker
 from ...asm.linking import Arm64Linker
 from ...asm.linking import link_module
-from .. import parse
-from .. import util
 from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
-from ..asmemit import AsmOut
 from ..driver import Driver
+from ..emit.asm import AsmOut
+from ..frontend import parse
+from ..ir.options import CompileOptions
 from ..rv64 import targ as rv64_targ
 
 
@@ -34,17 +34,17 @@ def _compile_text(
         verify_analyses: bool = True,
         stats: dict[str, int] | None = None,
 ) -> str:
-    ctx = util.Context()
-    util.set_target(ctx, target_fn())
-    ctx.options['fast'] = fast
-    ctx.options['trusted_ir'] = trusted
-    ctx.options['verify_analyses'] = verify_analyses
-    if stats is not None:
-        ctx.options['analysis_stats'] = stats
+    target = target_fn()
+    opts = CompileOptions(
+        fast=fast,
+        trusted_ir=trusted,
+        verify_analyses=verify_analyses,
+    )
     out = io.StringIO()
-    Driver(ctx, out).parse(io.StringIO(src), '<test>')
-    if ctx.T.emitfin is not None:
-        ctx.T.emitfin(ctx, out)
+    drv = Driver(target, out, options=opts, analysis_stats=stats)
+    drv.parse(io.StringIO(src), '<test>')
+    if target.emitfin is not None:
+        target.emitfin(target, drv.emit_state, out)
     return out.getvalue()
 
 
@@ -327,13 +327,12 @@ export function l $work(l %a, l %b) {
 
     # Verified arm vs normal arm must emit bit-identical machine code and stackmaps.
     def _build(verify: bool):
-        ctx = util.Context()
-        util.set_target(ctx, t_fn())
-        ctx.options['fast'] = fast
-        ctx.options['verify_analyses'] = verify
+        target = t_fn()
+        opts = CompileOptions(fast=fast, verify_analyses=verify)
         out = AsmOut(arch)
-        Driver(ctx, None, asm=out).build(recs, '<test>')
-        mod = out.finish(ctx)
+        drv = Driver(target, None, asm=out, options=opts)
+        drv.build(recs, '<test>')
+        mod = out.finish(target, drv.emit_state, options=opts)
         linker = Amd64Linker() if arch is Arch.AMD64 else Arm64Linker()
         return link_module(linker, mod, base=0x400000).data, out.stackmaps
 
@@ -346,10 +345,8 @@ export function l $work(l %a, l %b) {
     class _Abort(BaseException):
         pass
 
-    ctx = util.Context()
-    util.set_target(ctx, t_fn())
-    ctx.options['fast'] = fast
-    ctx.options['verify_analyses'] = True
+    target = t_fn()
+    opts = CompileOptions(fast=fast, verify_analyses=True)
 
     gc.collect()
     was_gc = gc.isenabled()
@@ -364,7 +361,7 @@ export function l $work(l %a, l %b) {
                     raise _Abort
 
             out = AsmOut(arch)
-            drv = Driver(ctx, None, asm=out, check_abort=_abort_at)
+            drv = Driver(target, None, asm=out, options=opts, check_abort=_abort_at)
             try:
                 drv.build(recs, '<test>')
                 break
@@ -375,8 +372,6 @@ export function l $work(l %a, l %b) {
     finally:
         if was_gc:
             gc.enable()
-    # Ensure `Context` does not retain any `Analyses` or `Fn` references.
-    assert not any(type(v).__name__ in ('Analyses', 'Fn') for v in ctx.options.values())
 
 
 @pytest.mark.parametrize('t_fn', [

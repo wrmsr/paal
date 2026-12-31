@@ -33,7 +33,7 @@ lazy from ...qbe.lite.types import StackMapLoc
 
 if ta.TYPE_CHECKING:
     from ...asm.modules import Module
-    from ...qbe import il as _qbe_il
+    from ...qbe.frontend import il as _qbe_il
 
 
 ##
@@ -140,21 +140,28 @@ def assemble_records_relocatable(
     """
 
     from ...qbe import driver as _qbe_driver  # noqa: PLC0415
-    from ...qbe import util as _qbe_util  # noqa: PLC0415
-    from ...qbe.asmemit import AsmOut  # noqa: PLC0415
-    from ...qbe.asmemit import set_ins_memos  # noqa: PLC0415
+    from ...qbe.emit.asm import AsmOut  # noqa: PLC0415
+    from ...qbe.emit.asm import set_ins_memos  # noqa: PLC0415
+    from ...qbe.ir.emitstate import EmitState  # noqa: PLC0415
+    from ...qbe.ir.options import CompileOptions  # noqa: PLC0415
+    from ...workers.warming import ensure_asm_cache_warmer  # noqa: PLC0415
 
-    ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
-    ctx.options['ssa_input'] = True
-    ctx.options['comments'] = False
-    ctx.options['textonly'] = True
-    ctx.options['trusted_ir'] = True
+    ensure_asm_cache_warmer()
+
+    target = _make_qbe_target(arch, cpu_caps=cpu_caps)
+    opts = CompileOptions.for_jit(trusted_ir=True)
+    emit_state = EmitState()
     if ins_memos is not None:
-        set_ins_memos(ctx, ins_memos)
+        set_ins_memos(emit_state, ins_memos)
     out = AsmOut(_asm_arch(arch))
-    _qbe_driver.Driver(ctx, None, asm=out).build(records, '<paal-cache>')
-    mod = out.finish(ctx)
+    _qbe_driver.Driver(
+        target,
+        None,
+        asm=out,
+        options=opts,
+        emit_state=emit_state,
+    ).build(records, '<paal-cache>')
+    mod = out.finish(target, emit_state, options=opts)
     return _finish_reloc_module(mod, fn_name, n_slots, arch, out.stackmaps.get(fn_name))
 
 

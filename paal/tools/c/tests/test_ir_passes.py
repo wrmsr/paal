@@ -1,5 +1,5 @@
 """Tests for `paal.tools.c` mid-level C-IR verification, printing, and optimization passes."""
-from ....qbe import il
+from ....qbe.frontend import il
 from ..backend.qbelower import IrToQbeLowerer
 from ..configs import CompileConfig
 from ..configs import OptimizeConfig

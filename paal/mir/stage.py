@@ -32,7 +32,7 @@ from ..workers.subproc import write_framed_message as write_message
 
 if ta.TYPE_CHECKING:
     from ..asm.modules import Module
-    from ..qbe import il as _qbe_il
+    from ..qbe.frontend import il as _qbe_il
     from .backend import InsMemos
 
 

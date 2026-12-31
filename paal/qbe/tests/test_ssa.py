@@ -1,13 +1,13 @@
 import io
 
-from .. import cfg
-from .. import live
-from .. import parse
-from .. import ssa
-from .. import util
 from ..amd64.targ import t_amd64_sysv
-from ..types import TMP0
-from ..types import Fn
+from ..analysis import cfg
+from ..analysis import live
+from ..analysis import ssa
+from ..frontend import parse
+from ..ir.strings import StringTable
+from ..ir.types import TMP0
+from ..ir.types import Fn
 
 
 ##
@@ -43,15 +43,14 @@ export function l $f(w %c, l %n) {
     ret %x
 }
 """
-    ctx = util.Context()
-    util.set_target(ctx, t_amd64_sysv())
+    target = t_amd64_sysv()
     fns: list[Fn] = []
-    parse.parse(ctx, io.StringIO(il), '-', lambda _: None, lambda _: None, fns.append)
+    parse.parse(target, StringTable(), [], io.StringIO(il), '-', lambda _: None, lambda _: None, fns.append)
     fn, = fns
     try:
         cfg.fill_cfg(fn)
         ssa.fill_use(fn)
-        live.fill_live(ctx, fn)
+        live.fill_live(fn, target)
         defblks, phi_defids = ssa._defblks(fn)  # noqa: SLF001
         for t in range(TMP0, fn.ntmp):
             defs = defblks.get(t, [])

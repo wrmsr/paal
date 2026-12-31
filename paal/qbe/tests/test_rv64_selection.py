@@ -2,22 +2,22 @@ import io
 
 import pytest
 
-from ..ops import O
+from ..ir.emitstate import EmitState
+from ..ir.ops import O
+from ..ir.strings import StringTable
+from ..ir.types import KD
+from ..ir.types import KL
+from ..ir.types import KS
+from ..ir.types import KW
+from ..ir.types import SLOT
+from ..ir.types import TMP
+from ..ir.types import Fn
+from ..ir.types import Ins
+from ..ir.util import get_con
 from ..rv64.emit import _Rv64Emitfn
 from ..rv64.targ import t_rv64
 from ..rv64.types import A0
 from ..rv64.types import FA0
-from ..types import KD
-from ..types import KL
-from ..types import KS
-from ..types import KW
-from ..types import SLOT
-from ..types import TMP
-from ..types import Fn
-from ..types import Ins
-from ..util import Context
-from ..util import get_con
-from ..util import set_target
 from . import fuzz
 
 
@@ -42,10 +42,8 @@ export function {cls} $f({cls} %x) {{
 
 
 def _emit(fn, i):
-    ctx = Context()
-    set_target(ctx, t_rv64())
     out = io.StringIO()
-    _Rv64Emitfn(ctx)._emitins(i, fn, out)
+    _Rv64Emitfn(t_rv64(), StringTable(), EmitState())._emitins(i, fn, out)
     return [line.strip() for line in out.getvalue().splitlines()]
 
 

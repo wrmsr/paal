@@ -24,17 +24,16 @@ from ...asm.objfmts.macho.writing import MachoWriter
 from ...asm.relocations import Relocation
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
-from .. import cfg
-from .. import il
-from .. import load
-from .. import parse
-from .. import util
 from ..amd64 import targ as amd64_targ
+from ..analysis import cfg
 from ..arm64 import targ as arm64_targ
-from ..asmemit import AsmOut
-from ..check import nn
 from ..driver import Driver
-from ..util import Context
+from ..emit.asm import AsmOut
+from ..frontend import il
+from ..frontend import parse
+from ..ir.check import nn
+from ..ir.options import CompileOptions
+from ..opt import load
 from . import harness
 
 
@@ -186,18 +185,18 @@ class _RecLinker(Linker):
 
 
 def _check_text_matches_asm(il_text: str, targ_fn, arch: Arch, dialect: AsmDialect) -> None:
-    ctx_t = Context()
-    util.set_target(ctx_t, targ_fn())
+    t_txt = targ_fn()
     sio = io.StringIO()
-    Driver(ctx_t, sio).parse(io.StringIO(il_text), '-')
-    nn(ctx_t.T.emitfin)(ctx_t, sio)
+    drv_t = Driver(t_txt, sio)
+    drv_t.parse(io.StringIO(il_text), '-')
+    nn(t_txt.emitfin)(t_txt, drv_t.emit_state, sio)
     by_text = assemble_text(sio.getvalue(), arch, dialect=dialect)
 
-    ctx_a = Context()
-    util.set_target(ctx_a, targ_fn())
+    t_asm = targ_fn()
     out = AsmOut(arch)
-    Driver(ctx_a, None, asm=out).parse(io.StringIO(il_text), '-')
-    by_asm = out.finish(ctx_a)
+    drv_a = Driver(t_asm, None, asm=out)
+    drv_a.parse(io.StringIO(il_text), '-')
+    by_asm = out.finish(t_asm, drv_a.emit_state)
 
     externs = sorted(set(by_text.undefined_symbol_names()) | set(by_asm.undefined_symbol_names()))
     extra = {n: 0x800000 + 16 * i for i, n in enumerate(externs)}
@@ -233,13 +232,13 @@ def test_atomics_and_ext_tls_emit_matches_asmemit(targ_fn, arch, dialect):
 def test_atomics_native_execution(tmp_path):
     if harness.native_target() != 'amd64_sysv':
         pytest.skip('native amd64_sysv required')
-    ctx = Context()
-    util.set_target(ctx, amd64_targ.t_amd64_sysv())
+    target = amd64_targ.t_amd64_sysv()
     out = AsmOut(Arch.AMD64)
-    Driver(ctx, None, asm=out).parse(io.StringIO(_ATOMICS_IL), '-')
+    drv = Driver(target, None, asm=out)
+    drv.parse(io.StringIO(_ATOMICS_IL), '-')
     obj_path = os.path.join(tmp_path, 'atomics.o')
     with open(obj_path, 'wb') as f:
-        f.write(ElfWriter(Arch.AMD64).write(out.finish(ctx)))
+        f.write(ElfWriter(Arch.AMD64).write(out.finish(target, drv.emit_state)))
 
     drv_path = os.path.join(tmp_path, 'driver.c')
     exe_path = os.path.join(tmp_path, 'test_atomics')
@@ -350,11 +349,11 @@ export function w $add_mul2(w %a, w %b) {
     ret %c
 }
 """
-    ctx = Context()
-    util.set_target(ctx, targ_fn())
+    target = targ_fn()
     out = AsmOut(arch)
-    Driver(ctx, None, asm=out).parse(io.StringIO(src), 'demo.ssa')
-    mod = out.finish(ctx)
+    drv = Driver(target, None, asm=out)
+    drv.parse(io.StringIO(src), 'demo.ssa')
+    mod = out.finish(target, drv.emit_state)
     assert SectionKind.DEBUG_LINE in {s.kind for s in mod.sections}
     # Repeated dbgloc 10, 5 across functions must not be swallowed by the instruction memo.
     assert len(out._dbg_locs) == 5  # noqa: SLF001
@@ -394,10 +393,8 @@ export function l $pick_or_default(l %p) {
     ret %res
 }
 """
-    ctx = Context()
-    util.set_target(ctx, amd64_targ.t_amd64_sysv())
     asm_buf = io.StringIO()
-    Driver(ctx, asm_buf).parse(io.StringIO(src), 'xsel_got.ssa')
+    Driver(amd64_targ.t_amd64_sysv(), asm_buf).parse(io.StringIO(src), 'xsel_got.ssa')
     asm_text = asm_buf.getvalue()
 
     lines = [ln.strip() for ln in asm_text.splitlines() if ln.strip() and not ln.strip().startswith('.')]
@@ -413,11 +410,11 @@ export function l $pick_or_default(l %p) {
     assert not any(ln.startswith('add') for ln in between), f'flag-clobbering add between test and cmov:\n{asm_text}'
 
     # Also verify emit.py and asmemit.py assemble to identical machine code.
-    ctx2 = Context()
-    util.set_target(ctx2, amd64_targ.t_amd64_sysv())
+    target2 = amd64_targ.t_amd64_sysv()
     out = AsmOut(Arch.AMD64)
-    Driver(ctx2, None, asm=out).parse(io.StringIO(src), 'xsel_got.ssa')
-    mod_asm = out.finish(ctx2)
+    drv2 = Driver(target2, None, asm=out)
+    drv2.parse(io.StringIO(src), 'xsel_got.ssa')
+    mod_asm = out.finish(target2, drv2.emit_state)
     mod_txt = assemble_text(asm_text, Arch.AMD64, dialect=AsmDialect.ELF)
     txt_a = next(s for s in mod_asm.sections if s.kind is SectionKind.TEXT)
     txt_t = next(s for s in mod_txt.sections if s.kind is SectionKind.TEXT)
@@ -432,7 +429,7 @@ export function l $pick_or_default(l %p) {
     ],
 )
 def test_no_omit_fp_and_eh_frame_leaf_function(targ_fn, arch, fp_insn):
-    """Verify `ctx.options['no_omit_fp']` preserves FP on leaf functions and `emit_eh_frame` emits `.eh_frame`."""
+    """Verify `CompileOptions.no_omit_fp` preserves FP on leaf functions and `emit_eh_frame` emits `.eh_frame`."""
 
     src = """
 export function w $leaf_inc(w %x) {
@@ -442,34 +439,28 @@ export function w $leaf_inc(w %x) {
 }
 """
     # Default: leaf omits frame pointer and does NOT emit .eh_frame (zero JIT overhead!).
-    ctx_def = Context()
-    util.set_target(ctx_def, targ_fn())
     buf_def = io.StringIO()
-    Driver(ctx_def, buf_def).parse(io.StringIO(src), 'leaf.ssa')
+    Driver(targ_fn(), buf_def).parse(io.StringIO(src), 'leaf.ssa')
     assert fp_insn not in buf_def.getvalue()
 
     out_def = AsmOut(arch)
-    ctx_def2 = Context()
-    util.set_target(ctx_def2, targ_fn())
-    Driver(ctx_def2, None, asm=out_def).parse(io.StringIO(src), 'leaf.ssa')
-    mod_def = out_def.finish(ctx_def2)
+    t_def = targ_fn()
+    drv_def = Driver(t_def, None, asm=out_def)
+    drv_def.parse(io.StringIO(src), 'leaf.ssa')
+    mod_def = out_def.finish(t_def, drv_def.emit_state)
     assert SectionKind.EH_FRAME not in {s.kind for s in mod_def.sections}
 
     # With `no_omit_fp` + `emit_eh_frame`: leaf emits frame pointer AND `.eh_frame` (and text/asm match!).
-    ctx_fp = Context()
-    util.set_target(ctx_fp, targ_fn())
-    ctx_fp.options['no_omit_fp'] = True
     buf_fp = io.StringIO()
-    Driver(ctx_fp, buf_fp).parse(io.StringIO(src), 'leaf.ssa')
+    Driver(targ_fn(), buf_fp, options=CompileOptions(no_omit_fp=True)).parse(io.StringIO(src), 'leaf.ssa')
     assert fp_insn in buf_fp.getvalue()
 
     out_fp = AsmOut(arch)
-    ctx_fp2 = Context()
-    util.set_target(ctx_fp2, targ_fn())
-    ctx_fp2.options['no_omit_fp'] = True
-    ctx_fp2.options['emit_eh_frame'] = True
-    Driver(ctx_fp2, None, asm=out_fp).parse(io.StringIO(src), 'leaf.ssa')
-    mod_fp = out_fp.finish(ctx_fp2)
+    t_fp = targ_fn()
+    opts_fp = CompileOptions(no_omit_fp=True, emit_eh_frame=True)
+    drv_fp = Driver(t_fp, None, asm=out_fp, options=opts_fp)
+    drv_fp.parse(io.StringIO(src), 'leaf.ssa')
+    mod_fp = out_fp.finish(t_fp, drv_fp.emit_state, options=opts_fp)
     assert SectionKind.EH_FRAME in {s.kind for s in mod_fp.sections}
     mod_txt = assemble_text(buf_fp.getvalue(), arch, dialect=AsmDialect.ELF)
     txt_a = next(s for s in mod_fp.sections if s.kind is SectionKind.TEXT)
@@ -505,22 +496,19 @@ export function l $tp_cse() {
     assert recs1 == recs2
     assert 'readtp' in rendered
 
-    ctx_txt = Context()
-    util.set_target(ctx_txt, targ_fn())
-    ctx_txt.options['verify_analyses'] = True
+    opts = CompileOptions(verify_analyses=True)
     buf = io.StringIO()
-    Driver(ctx_txt, buf).build(recs1, 'readtp.ssa')
+    Driver(targ_fn(), buf, options=opts).build(recs1, 'readtp.ssa')
     asm_text = buf.getvalue()
     assert expected_insn in asm_text
     # GVN deduplicates the two `readtp` instructions into a single hardware read.
     assert asm_text.count(expected_insn.split()[0]) == 1
 
-    ctx_bin = Context()
-    util.set_target(ctx_bin, targ_fn())
-    ctx_bin.options['verify_analyses'] = True
+    t_bin = targ_fn()
     aout = AsmOut(arch)
-    Driver(ctx_bin, None, asm=aout).build(recs1, 'readtp.ssa')
-    mod = aout.finish(ctx_bin)
+    drv_bin = Driver(t_bin, None, asm=aout, options=opts)
+    drv_bin.build(recs1, 'readtp.ssa')
+    mod = aout.finish(t_bin, drv_bin.emit_state, options=opts)
     assert len(next(s for s in mod.sections if s.kind is SectionKind.TEXT).data) > 0
 
 
@@ -582,12 +570,9 @@ export function l $fold_consts() {
     assert 'ctz ' in rendered and 'clz ' in rendered
 
     for fast in (False, True):
-        ctx_txt = Context()
-        util.set_target(ctx_txt, targ_fn())
-        ctx_txt.options['verify_analyses'] = True
-        ctx_txt.options['fast'] = fast
+        opts = CompileOptions(verify_analyses=True, fast=fast)
         buf = io.StringIO()
-        Driver(ctx_txt, buf).build(recs1, 'bitcnt.ssa')
+        Driver(targ_fn(), buf, options=opts).build(recs1, 'bitcnt.ssa')
         asm_text = buf.getvalue()
 
         for insn in expected_insns:
@@ -600,13 +585,11 @@ export function l $fold_consts() {
             first_op = 'bsfl' if arch is Arch.AMD64 else 'rbit'
             assert ctz32_body.count(first_op) == 1, f'expected GVN CSE in ctz32_cse:\n{ctz32_body}'
 
-        ctx_bin = Context()
-        util.set_target(ctx_bin, targ_fn())
-        ctx_bin.options['verify_analyses'] = True
-        ctx_bin.options['fast'] = fast
+        t_bin = targ_fn()
         aout = AsmOut(arch)
-        Driver(ctx_bin, None, asm=aout).build(recs1, 'bitcnt.ssa')
-        mod_bin = aout.finish(ctx_bin)
+        drv_bin = Driver(t_bin, None, asm=aout, options=opts)
+        drv_bin.build(recs1, 'bitcnt.ssa')
+        mod_bin = aout.finish(t_bin, drv_bin.emit_state, options=opts)
         txt_bin = next(s for s in mod_bin.sections if s.kind is SectionKind.TEXT)
         assert len(txt_bin.data) > 0
 
@@ -680,12 +663,12 @@ export function l $dead_loads_high_pressure(l %p, l %a, l %b, l %c, l %d, l %e, 
 def test_dead_atomic_loads_preserved_under_pressure(targ_fn, arch, dialect, fast):
     """Unused `ldar*` loads must never be elided by `rega`, even under high register pressure."""
 
-    ctx_t = Context()
-    util.set_target(ctx_t, targ_fn())
-    ctx_t.options['fast'] = fast
+    opts = CompileOptions(fast=fast)
+    t_txt = targ_fn()
     sio = io.StringIO()
-    Driver(ctx_t, sio).parse(io.StringIO(_DEAD_ATOMIC_LOADS_IL), '-')
-    nn(ctx_t.T.emitfin)(ctx_t, sio)
+    drv_t = Driver(t_txt, sio, options=opts)
+    drv_t.parse(io.StringIO(_DEAD_ATOMIC_LOADS_IL), '-')
+    nn(t_txt.emitfin)(t_txt, drv_t.emit_state, sio)
     asm_text = sio.getvalue()
 
     if arch is Arch.ARM64:
@@ -700,12 +683,11 @@ def test_dead_atomic_loads_preserved_under_pressure(targ_fn, arch, dialect, fast
 
     by_text = assemble_text(asm_text, arch, dialect=dialect)
 
-    ctx_a = Context()
-    util.set_target(ctx_a, targ_fn())
-    ctx_a.options['fast'] = fast
+    t_asm = targ_fn()
     out = AsmOut(arch)
-    Driver(ctx_a, None, asm=out).parse(io.StringIO(_DEAD_ATOMIC_LOADS_IL), '-')
-    by_asm = out.finish(ctx_a)
+    drv_a = Driver(t_asm, None, asm=out, options=opts)
+    drv_a.parse(io.StringIO(_DEAD_ATOMIC_LOADS_IL), '-')
+    by_asm = out.finish(t_asm, drv_a.emit_state, options=opts)
 
     lt, la = _RecLinker(arch), _RecLinker(arch)
     wt = link_module(lt, by_text, base=0x400000)
@@ -719,13 +701,13 @@ def test_dead_atomic_loads_high_pressure_native_exec(tmp_path):
     if harness.native_target() != 'amd64_sysv':
         pytest.skip('native amd64_sysv required')
 
-    ctx = Context()
-    util.set_target(ctx, amd64_targ.t_amd64_sysv())
+    target = amd64_targ.t_amd64_sysv()
     out = AsmOut(Arch.AMD64)
-    Driver(ctx, None, asm=out).parse(io.StringIO(_DEAD_ATOMIC_LOADS_IL), '-')
+    drv = Driver(target, None, asm=out)
+    drv.parse(io.StringIO(_DEAD_ATOMIC_LOADS_IL), '-')
     obj_path = os.path.join(tmp_path, 'dead_loads.o')
     with open(obj_path, 'wb') as f:
-        f.write(ElfWriter(Arch.AMD64).write(out.finish(ctx)))
+        f.write(ElfWriter(Arch.AMD64).write(out.finish(target, drv.emit_state)))
 
     drv_path = os.path.join(tmp_path, 'driver.c')
     exe_path = os.path.join(tmp_path, 'dead_loads')
@@ -768,11 +750,11 @@ export function $dead_lse(l %p) {
 \tret
 }
 """
-    ctx_t = Context()
-    util.set_target(ctx_t, targ_fn())
+    t_txt = targ_fn()
     sio = io.StringIO()
-    Driver(ctx_t, sio).parse(io.StringIO(il_src), '-')
-    nn(ctx_t.T.emitfin)(ctx_t, sio)
+    drv_t = Driver(t_txt, sio)
+    drv_t.parse(io.StringIO(il_src), '-')
+    nn(t_txt.emitfin)(t_txt, drv_t.emit_state, sio)
     asm_text = sio.getvalue()
 
     assert 'wzr' not in asm_text
@@ -823,24 +805,23 @@ export function l $f_uw(s %x) {
 def test_mem_promote_preserves_subword_extension(tmp_path, fast):
     """Stack promotion must keep `extsw`/`extuw` on `storew` -> `=l loadsw`/`loaduw` and avoid `stores` bit-casts."""
 
+    opts = CompileOptions(fast=fast)
     for targ_fn, arch, dialect in (
         (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),
         (lambda: arm64_targ.t_arm64(lse=False), Arch.ARM64, AsmDialect.ELF),
     ):
-        ctx_t = Context()
-        util.set_target(ctx_t, targ_fn())
-        ctx_t.options['fast'] = fast
+        t_txt = targ_fn()
         sio = io.StringIO()
-        Driver(ctx_t, sio).parse(io.StringIO(_PROMOTE_WIDEN_IL), '-')
-        nn(ctx_t.T.emitfin)(ctx_t, sio)
+        drv_t = Driver(t_txt, sio, options=opts)
+        drv_t.parse(io.StringIO(_PROMOTE_WIDEN_IL), '-')
+        nn(t_txt.emitfin)(t_txt, drv_t.emit_state, sio)
         by_text = assemble_text(sio.getvalue(), arch, dialect=dialect)
 
-        ctx_a = Context()
-        util.set_target(ctx_a, targ_fn())
-        ctx_a.options['fast'] = fast
+        t_asm = targ_fn()
         out = AsmOut(arch)
-        Driver(ctx_a, None, asm=out).parse(io.StringIO(_PROMOTE_WIDEN_IL), '-')
-        by_asm = out.finish(ctx_a)
+        drv_a = Driver(t_asm, None, asm=out, options=opts)
+        drv_a.parse(io.StringIO(_PROMOTE_WIDEN_IL), '-')
+        by_asm = out.finish(t_asm, drv_a.emit_state, options=opts)
 
         lt, la = _RecLinker(arch), _RecLinker(arch)
         wt = link_module(lt, by_text, base=0x400000)
@@ -850,14 +831,13 @@ def test_mem_promote_preserves_subword_extension(tmp_path, fast):
     if harness.native_target() != 'amd64_sysv':
         return
 
-    ctx = Context()
-    util.set_target(ctx, amd64_targ.t_amd64_sysv())
-    ctx.options['fast'] = fast
+    target = amd64_targ.t_amd64_sysv()
     out = AsmOut(Arch.AMD64)
-    Driver(ctx, None, asm=out).parse(io.StringIO(_PROMOTE_WIDEN_IL), '-')
+    drv = Driver(target, None, asm=out, options=opts)
+    drv.parse(io.StringIO(_PROMOTE_WIDEN_IL), '-')
     obj_path = os.path.join(tmp_path, f'promote_{fast}.o')
     with open(obj_path, 'wb') as f:
-        f.write(ElfWriter(Arch.AMD64).write(out.finish(ctx)))
+        f.write(ElfWriter(Arch.AMD64).write(out.finish(target, drv.emit_state, options=opts)))
 
     drv_path = os.path.join(tmp_path, f'promote_{fast}.c')
     exe_path = os.path.join(tmp_path, f'promote_{fast}')
@@ -910,17 +890,17 @@ export function w $sum_field(l %p, w %n) {
 """
     orig = load.load_opt
 
-    def _early_loop_load_opt(ctx, fn):
+    def _early_loop_load_opt(fn, *, dumper=None):
         cfg.fill_loop(fn)
-        return orig(ctx, fn)
+        return orig(fn, dumper=dumper)
 
     load.load_opt = _early_loop_load_opt
     try:
-        ctx = Context()
-        util.set_target(ctx, amd64_targ.t_amd64_sysv())
+        target = amd64_targ.t_amd64_sysv()
         out = AsmOut(Arch.AMD64)
-        Driver(ctx, None, asm=out).parse(io.StringIO(il_src), '-')
-        mod = out.finish(ctx)
+        drv = Driver(target, None, asm=out)
+        drv.parse(io.StringIO(il_src), '-')
+        mod = out.finish(target, drv.emit_state)
     finally:
         load.load_opt = orig
 
@@ -970,12 +950,12 @@ export function w $big_vararg(w %n, ...) {
 \tret %r
 }
 """
-    ctx = Context()
-    util.set_target(ctx, arm64_targ.t_arm64(lse=False))
-    ctx.options['emit_eh_frame'] = True
+    target = arm64_targ.t_arm64(lse=False)
+    opts = CompileOptions(emit_eh_frame=True)
     out = AsmOut(Arch.ARM64)
-    Driver(ctx, None, asm=out).parse(io.StringIO(il_src), '-')
-    mod = out.finish(ctx)
+    drv = Driver(target, None, asm=out, options=opts)
+    drv.parse(io.StringIO(il_src), '-')
+    mod = out.finish(target, drv.emit_state, options=opts)
 
     eh_secs = [s for s in mod.sections if s.kind is SectionKind.EH_FRAME]
     assert len(eh_secs) == 1

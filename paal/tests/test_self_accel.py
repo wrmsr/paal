@@ -654,7 +654,7 @@ hookless = bool(int(sys.argv[2]))
 # Use a fast subset of hot backend modules so the test compiles real compiler code through Tier-1 & Tier-2 quickly.
 root = os.path.dirname(api._as_code(paal.install).co_filename)
 fast_prefixes = tuple(
-    os.path.join(root, 'qbe', name)
+    os.path.join(root, 'qbe', 'ir', name)
     for name in ('types.py', 'bits.py', 'check.py', 'ops.py', 'util.py')
 )
 api._self_accel_prefixes = lambda: fast_prefixes
@@ -743,9 +743,9 @@ for chunk in (fns2[:8], fns2[8:]):
     assert wait_idle(60.0), _rt.get_queue_stats()
 
 # Inspect self-compiled functions
-import paal.qbe.types as qt
-import paal.qbe.check as qc
-import paal.qbe.bits as qb
+import paal.qbe.ir.types as qt
+import paal.qbe.ir.check as qc
+import paal.qbe.ir.bits as qb
 
 self_ready = []
 self_tier2 = []
@@ -905,7 +905,7 @@ def test_live_self_accel_zero_scratch_segment_leaks(hookless: bool, workers: int
         "    _w = int(_w_s)\n"
         "    _root = os.path.dirname(_api._as_code(paal.install).co_filename)\n"
         "    _api._self_accel_prefixes = lambda: tuple(\n"
-        "        os.path.join(_root, 'qbe', f) for f in ('types.py', 'bits.py', 'check.py', 'ops.py')\n"
+        "        os.path.join(_root, 'qbe', 'ir', f) for f in ('types.py', 'bits.py', 'check.py', 'ops.py')\n"
         "    )\n"
         "    eng = None\n"
         "    paal.install(\n"

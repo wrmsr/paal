@@ -1,17 +1,17 @@
 """Dominance-indexed uses retain use-list order and include newly appended uses."""
 import random
 
-from .. import cfg
-from ..cfg import dom_spans
-from ..gvn import _Gvn
-from ..ssa import add_use
-from ..types import CON_Z
-from ..types import TMP
-from ..types import UJMP
-from ..types import USE_BID_MASK
-from ..types import Fn
-from ..types import Tmp
-from ..util import Context
+from ..analysis import cfg
+from ..analysis.cfg import dom_spans
+from ..analysis.ssa import add_use
+from ..ir.types import CON_Z
+from ..ir.types import TMP
+from ..ir.types import UJMP
+from ..ir.types import USE_BID_MASK
+from ..ir.types import Fn
+from ..ir.types import Target
+from ..ir.types import Tmp
+from ..opt.gvn.engine import _Gvn
 
 
 def test_dominated_uses_match_the_ordered_walk():
@@ -29,7 +29,7 @@ def test_dominated_uses_match_the_ordered_walk():
     fn.tmp.extend((Tmp(), tmp))
     for _ in range(80):
         add_use(fn, tmp, UJMP, fn.rpo[rng.randrange(fn.nblk)])
-    gvn = _Gvn(Context())
+    gvn = _Gvn(Target(name='amd64_sysv'))
     spans = dom_spans(fn)
     assert spans is not None
     gvn._first, gvn._last = spans
@@ -59,11 +59,11 @@ def test_defwidthle_does_not_poison_failed_phi_visits():
 
     import io
 
-    from .. import copy as qcopy
-    from .. import parse
-    from .. import ssa
-    from .. import util
     from ..amd64.targ import t_amd64_sysv
+    from ..analysis import ssa
+    from ..frontend import parse
+    from ..ir.strings import StringTable
+    from ..opt import copy as qcopy
 
     il = """
 export function l $f(l %cond, l %a, l %b) {
@@ -89,10 +89,8 @@ export function l $f(l %cond, l %a, l %b) {
     ret %r
 }
 """
-    ctx = util.Context()
-    util.set_target(ctx, t_amd64_sysv())
     fns: list[Fn] = []
-    parse.parse(ctx, io.StringIO(il), '-', lambda _: None, lambda _: None, fns.append)
+    parse.parse(t_amd64_sysv(), StringTable(), [], io.StringIO(il), '-', lambda _: None, lambda _: None, fns.append)
     fn = fns[0]
     cfg.fill_cfg(fn)
     ssa.fill_use(fn)
@@ -113,11 +111,11 @@ def test_defwidthle_is_linear_on_phi_and_bitwise_dags_and_sound_on_nested_cycles
 
     import io
 
-    from .. import copy as qcopy
-    from .. import parse
-    from .. import ssa
-    from .. import util
     from ..amd64.targ import t_amd64_sysv
+    from ..analysis import ssa
+    from ..frontend import parse
+    from ..ir.strings import StringTable
+    from ..opt import copy as qcopy
 
     # 1. 40-stage diamond phi DAG (2^40 paths without memoization) + 32-stage `or` DAG.
     lines = ['export function l $dag(l %c, l %a) {', '@b0', '    %p0 =l copy %a']
@@ -139,10 +137,10 @@ def test_defwidthle_is_linear_on_phi_and_bitwise_dags_and_sound_on_nested_cycles
     lines.extend(['    ret %d32', '}'])
     dag_il = '\n'.join(lines) + '\n'
 
-    ctx = util.Context()
-    util.set_target(ctx, t_amd64_sysv())
+    target = t_amd64_sysv()
+    strings = StringTable()
     fns: list[Fn] = []
-    parse.parse(ctx, io.StringIO(dag_il), '-', lambda _: None, lambda _: None, fns.append)
+    parse.parse(target, strings, [], io.StringIO(dag_il), '-', lambda _: None, lambda _: None, fns.append)
     fn = fns[0]
     cfg.fill_cfg(fn)
     ssa.fill_use(fn)
@@ -172,7 +170,7 @@ export function l $cyc(l %c, l %wide) {
 }
 """
     fns2: list[Fn] = []
-    parse.parse(ctx, io.StringIO(cyc_il), '-', lambda _: None, lambda _: None, fns2.append)
+    parse.parse(target, strings, [], io.StringIO(cyc_il), '-', lambda _: None, lambda _: None, fns2.append)
     fn2 = fns2[0]
     cfg.fill_cfg(fn2)
     ssa.fill_use(fn2)

@@ -6,35 +6,35 @@ import os.path
 
 import pytest
 
-from .. import bits
-from .. import load
-from .. import ops
-from .. import types
-from .. import util
+from ..ir import bits
+from ..ir import ops
+from ..ir import types
+from ..ir import util
+from ..ir.ops import J
+from ..ir.ops import O
+from ..ir.types import CON_Z
+from ..ir.types import INT
+from ..ir.types import KD
+from ..ir.types import KL
+from ..ir.types import KS
+from ..ir.types import KW
+from ..ir.types import NCMPI
+from ..ir.types import NINS
+from ..ir.types import SLOT
+from ..ir.types import TMP
+from ..ir.types import UNDEF
+from ..ir.types import BSet
+from ..ir.types import R
+from ..ir.types import bits_to_f32
+from ..ir.types import bits_to_f64
+from ..ir.types import f32_to_bits
+from ..ir.types import f64_to_bits
+from ..ir.types import is_reg
+from ..ir.types import req
+from ..ir.types import rsval
+from ..ir.types import rtype
 from ..lite.bits import wrap64
-from ..ops import J
-from ..ops import O
-from ..types import CON_Z
-from ..types import INT
-from ..types import KD
-from ..types import KL
-from ..types import KS
-from ..types import KW
-from ..types import NCMPI
-from ..types import NINS
-from ..types import SLOT
-from ..types import TMP
-from ..types import UNDEF
-from ..types import BSet
-from ..types import R
-from ..types import bits_to_f32
-from ..types import bits_to_f64
-from ..types import f32_to_bits
-from ..types import f64_to_bits
-from ..types import is_reg
-from ..types import req
-from ..types import rsval
-from ..types import rtype
+from ..opt import load
 
 
 ##
@@ -132,39 +132,43 @@ def test_symbol_values_are_inlined_without_sharing_mutable_payloads():
 
 
 def test_emission_buffer_grows_without_invalidating_saved_positions():
+    from ..ir.insbuf import InsBuf
+    from ..ir.insbuf import emit
     from ..lite.check import QbeDieError
 
-    ctx = util.Context()
-    assert ctx.get_ins() == []
-    util.emit(ctx, O.copy, KL, TMP(64), TMP(65), R)
-    position = ctx.curi
-    ins = ctx.insb[position]
+    buf = InsBuf()
+    assert buf.get_ins() == []
+    emit(buf, O.copy, KL, TMP(64), TMP(65), R)
+    position = buf.curi
+    ins = buf.insb[position]
     for n in range(300):
-        util.emit(ctx, O.copy, KL, TMP(n + 66), R, R)
-    assert ctx.insb[position] is ins
-    assert [i.to for i in ctx.get_ins()] == [TMP(n + 66) for n in reversed(range(300))] + [TMP(64)]
-    ctx.curi = 0
-    assert ctx.get_ins() == []
-    util.emit(ctx, O.copy, KL, TMP(999), R, R)
-    assert len(ctx.get_ins()) == 1 and ctx.get_ins()[0].to == TMP(999)
+        emit(buf, O.copy, KL, TMP(n + 66), R, R)
+    assert buf.insb[position] is ins
+    assert [i.to for i in buf.get_ins()] == [TMP(n + 66) for n in reversed(range(300))] + [TMP(64)]
+    buf.curi = 0
+    assert buf.get_ins() == []
+    emit(buf, O.copy, KL, TMP(999), R, R)
+    assert len(buf.get_ins()) == 1 and buf.get_ins()[0].to == TMP(999)
     with pytest.raises(QbeDieError, match='too many instructions'):
-        ctx.grow_insb(NINS + 1)
+        buf.grow(NINS + 1)
 
 
 def test_emission_instruction_ownership():
-    from ..types import Ins
+    from ..ir.insbuf import InsBuf
+    from ..ir.insbuf import emiti
+    from ..ir.types import Ins
 
-    ctx = util.Context()
+    buf = InsBuf()
     source = Ins(O.copy, KL, TMP(64), TMP(65), R, 7)
-    util.emiti(ctx, source)
-    copied = ctx.get_ins()[0]
+    emiti(buf, source)
+    copied = buf.get_ins()[0]
     assert copied is not source and copied.arg0 == source.arg0 and copied.arg1 == source.arg1
     assert copied.iid == 0
     copied.arg0 = TMP(66)
     assert source.arg0 == TMP(65)
-    ctx.curi = 0
-    util.emiti(ctx, source, copy=False)
-    assert ctx.get_ins()[0] is source and source.iid == 0
+    buf.curi = 0
+    emiti(buf, source, copy=False)
+    assert buf.get_ins()[0] is source and source.iid == 0
 
 
 def test_float_bits():
@@ -177,15 +181,14 @@ def test_float_bits():
 
 
 def test_fold_single_preserves_nan_bits_and_rounds_long_once():
-    from ..fold import foldflt
+    from ..opt.fold import foldflt
 
-    ctx = util.Context()
     result = types.Con()
     zero = types.Con(type=types.CBITS)
 
     def folded(op, value):
         left = types.Con(type=types.CBITS, bits=wrap64(value))
-        foldflt(ctx, result, op, False, left, zero)
+        foldflt(result, op, False, left, zero)
         return result.bits
 
     assert folded(O.cast, 0x7F800001) == 0x7F800001
@@ -326,19 +329,19 @@ def test_ref_sugar_helpers_optimize_away_in_hir():
     from ...hir.runtime.packaging import CompileReport
     from ...hir.testing import drive
     from ...hir.testing import hir_session
-    from ..types import CON
-    from ..types import RTMP
-    from ..types import SLOT
-    from ..types import TMP
-    from ..types import TMP0
-    from ..types import R
-    from ..types import is_reg
-    from ..types import make_ref
-    from ..types import ref_type
-    from ..types import ref_val
-    from ..types import req
-    from ..types import rsval
-    from ..types import rtype
+    from ..ir.types import CON
+    from ..ir.types import RTMP
+    from ..ir.types import SLOT
+    from ..ir.types import TMP
+    from ..ir.types import TMP0
+    from ..ir.types import R
+    from ..ir.types import is_reg
+    from ..ir.types import make_ref
+    from ..ir.types import ref_type
+    from ..ir.types import ref_val
+    from ..ir.types import req
+    from ..ir.types import rsval
+    from ..ir.types import rtype
 
     def ref_kernel(n: int) -> int:
         acc = 0
@@ -391,16 +394,17 @@ def test_ssa_single_tmp_live_matches_fill_live():
 
     import io as _io
 
-    from .. import cfg
-    from .. import live
-    from .. import mem
-    from .. import parse
-    from .. import ssa
-    from .. import util
     from ..amd64.targ import t_amd64_sysv
-    from ..build import Builder
-    from ..check import nn
-    from ..types import TMP0
+    from ..analysis import cfg
+    from ..analysis import live
+    from ..analysis import ssa
+    from ..frontend import parse
+    from ..frontend.build import Builder
+    from ..ir.check import nn
+    from ..ir.insbuf import InsBuf
+    from ..ir.strings import StringTable
+    from ..ir.types import TMP0
+    from ..opt import mem
 
     il = """
 export function l $loop_mem(l %n, l %flag) {
@@ -437,13 +441,13 @@ export function l $loop_mem(l %n, l %flag) {
 
     def _check(fn):
         nonlocal checked
-        nn(ctx.T.abi0)(ctx, fn)
+        nn(target.abi0)(fn, buf, None)
         cfg.fill_cfg(fn)
         ssa.fill_use(fn)
-        mem.promote(ctx, fn)
+        mem.promote(fn)
         ssa.fill_use(fn)
         cfg.fill_dom(fn)
-        live.fill_live(ctx, fn)
+        live.fill_live(fn, target)
 
         defblks, phi_defids = ssa._defblks(fn)  # noqa: SLF001
         for t in range(TMP0, fn.ntmp):
@@ -481,10 +485,9 @@ export function l $chained_phi(l %a, l %b, l %c1, l %c2) {
 }
 """
 
-    ctx = util.Context()
-    ctx.T = t_amd64_sysv()
-    ctx.insb = [None] * 1024  # type: ignore[list-item]
-    b = Builder(ctx, '<test>', dbgfile=lambda _: None, data=lambda _: None, func=_check)
+    target = t_amd64_sysv()
+    buf = InsBuf(1024)
+    b = Builder(target, StringTable(), [], '<test>', dbgfile=lambda _: None, data=lambda _: None, func=_check)
     parse.Parser(b).parse(_io.StringIO(il + '\n' + il_phi), '<test>')
     b.close()
     assert checked >= 3
@@ -500,8 +503,8 @@ def test_driver_fast_preserves_gvn_and_gcm_invariants() -> None:
     import io as _io
 
     from .. import driver
-    from .. import util
     from ..amd64.targ import t_amd64_sysv
+    from ..ir.options import CompileOptions
 
     il = """
 export function l $fast_diamond_and_const_cmp(l %base, w %flag, w %x) {
@@ -523,12 +526,9 @@ export function l $fast_diamond_and_const_cmp(l %base, w %flag, w %x) {
     ret %r
 }
 """
-    ctx = util.Context()
-    ctx.T = t_amd64_sysv()
-    ctx.options['fast'] = True
-    ctx.options['trusted_ir'] = False  # enforces ssa.ssacheck after gvn+gcm
+    opts = CompileOptions(fast=True, trusted_ir=False)  # enforces ssa.ssacheck after gvn+gcm
     out = _io.StringIO()
-    drv = driver.Driver(ctx, out)
+    drv = driver.Driver(t_amd64_sysv(), out, options=opts)
     drv.parse(_io.StringIO(il), '<test>')
     assert 'fast_diamond_and_const_cmp' in out.getvalue()
 
@@ -542,10 +542,9 @@ def test_cfg_reaches_and_simpl_jmp_deep_chain_under_default_recursion_limit() ->
     import io as _io
 
     from ...testing import recursion_limit
-    from .. import cfg
     from .. import driver
-    from .. import util
     from ..amd64.targ import t_amd64_sysv
+    from ..analysis import cfg
     from ..arm64.targ import t_arm64
 
     n = 1400
@@ -620,10 +619,8 @@ def test_cfg_reaches_and_simpl_jmp_deep_chain_under_default_recursion_limit() ->
 
     for mk_targ in (t_amd64_sysv, t_arm64):
         with recursion_limit(1000):
-            ctx = util.Context()
-            ctx.T = mk_targ()
             out = _io.StringIO()
-            driver.Driver(ctx, out).parse(_io.StringIO(il), '<test>')
+            driver.Driver(mk_targ(), out).parse(_io.StringIO(il), '<test>')
         assert 'deep_gvn_chain' in out.getvalue()
 
 
@@ -637,7 +634,6 @@ def test_gcm_copy_and_load_deep_chains_under_default_recursion_limit() -> None:
 
     from ...testing import recursion_limit
     from .. import driver
-    from .. import util
     from ..amd64.targ import t_amd64_sysv
     from ..arm64.targ import t_arm64
 
@@ -706,10 +702,8 @@ def test_gcm_copy_and_load_deep_chains_under_default_recursion_limit() -> None:
     il = '\n'.join([*ssa_lines, '', *ld_lines, '', *dia_lines]) + '\n'
     for mk_targ in (t_amd64_sysv, t_arm64):
         with recursion_limit(1000):
-            ctx = util.Context()
-            ctx.T = mk_targ()
             out = _io.StringIO()
-            driver.Driver(ctx, out).parse(_io.StringIO(il), '<test>')
+            driver.Driver(mk_targ(), out).parse(_io.StringIO(il), '<test>')
         asm = out.getvalue()
         assert 'deep_ssa_and_copy' in asm
         assert 'deep_load_single_pred' in asm

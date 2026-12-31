@@ -172,6 +172,9 @@ def _arm64_regs() -> tuple[
 def warm_preserve(arch: str | None = None) -> None:
     """Pre-load target register tables on the clean thread so scratch compiles allocate zero persistent objects."""
 
+    from ..workers.warming import ensure_asm_cache_warmer  # noqa: PLC0415
+
+    ensure_asm_cache_warmer()
     a = arch or get_native_target().arch
     if a == 'amd64':
         from ..asm.amd64 import assembler as _amd64_asm  # noqa: F401, PLC0415

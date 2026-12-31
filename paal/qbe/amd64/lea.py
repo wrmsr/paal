@@ -11,43 +11,35 @@ move, straight after the addition tests the flags the addition left (isel's _sel
 emitted. So an addition is rewritten only where the next thing that looks at the flags is not looking at its own:
 some instruction that sets them comes first, or the block ends in a jump that does not read them.
 """
-from ..ops import JJF
-from ..ops import JJF1
-from ..ops import OFLAG
-from ..ops import OFLAG1
-from ..ops import O
-from ..ops import is_xsel
-from ..types import CBITS
-from ..types import KL
-from ..types import KW
-from ..types import MEM
-from ..types import RCON
-from ..types import RTMP
-from ..types import Addr
-from ..types import Con
-from ..types import Fn
-from ..types import R
-from ..types import Ref
-from ..types import is_reg
-from ..types import kbase
-from ..types import ref_type
-from ..types import ref_val
+from ..ir.ops import ALL_OPS
+from ..ir.ops import JJF
+from ..ir.ops import JJF1
+from ..ir.ops import OFLAG
+from ..ir.ops import OFLAG1
+from ..ir.ops import O
+from ..ir.ops import is_xsel
+from ..ir.types import CBITS
+from ..ir.types import KL
+from ..ir.types import KW
+from ..ir.types import MEM
+from ..ir.types import RCON
+from ..ir.types import RTMP
+from ..ir.types import Addr
+from ..ir.types import Con
+from ..ir.types import Fn
+from ..ir.types import R
+from ..ir.types import Ref
+from ..ir.types import is_reg
+from ..ir.types import kbase
+from ..ir.types import ref_type
+from ..ir.types import ref_val
 from .types import RSP
 
 
 ##
 
 
-_LFLAG: tuple[bool, ...] = ()
-
-
-def ensure_lflag() -> tuple[bool, ...]:
-    global _LFLAG  # noqa: PLW0603
-    if not _LFLAG:
-        from .targ import amd64_op  # noqa: PLC0415  (deferred: targ imports the emitters, which import this)
-
-        _LFLAG = tuple(bool(o.lflag) for o in amd64_op())
-    return _LFLAG
+_LFLAG: tuple[bool, ...] = (False, *(bool(x[2]) for _, _, _, x, _ in ALL_OPS))
 
 
 def lea_adds(fn: Fn) -> int:
@@ -58,7 +50,7 @@ def lea_adds(fn: Fn) -> int:
     - `cmp $0, %reg` -> `test %reg, %reg` (flag-identical for all integer conditions)
     """
 
-    lflag = _LFLAG or ensure_lflag()
+    lflag = _LFLAG
     add = O.add
     sub = O.sub
     shl = O.shl

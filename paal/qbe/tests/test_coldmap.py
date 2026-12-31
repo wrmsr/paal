@@ -16,13 +16,13 @@ from ...asm.linking import Amd64Linker
 from ...asm.linking import Arm64Linker
 from ...asm.linking import link_module
 from ...asm.text.parsing import assemble_text
-from .. import il
-from .. import parse
-from .. import util
 from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
-from ..asmemit import AsmOut
 from ..driver import Driver
+from ..emit.asm import AsmOut
+from ..frontend import il
+from ..frontend import parse
+from ..ir.options import CompileOptions
 from ..lite.types import LOC_CONST
 from ..lite.types import LOC_REG
 from ..lite.types import LOC_SLOT
@@ -41,35 +41,39 @@ _TARGETS: ta.Mapping[str, tuple[ta.Callable[[], ta.Any], Arch, AsmDialect]] = fr
 })
 
 
-def _make_ctx(target_name: str, *, textonly: bool = True) -> util.Context:
-    t_fn, _, _ = _TARGETS[target_name]
-    ctx = util.Context()
-    util.set_target(ctx, t_fn())
-    ctx.options['textonly'] = textonly
-    return ctx
-
-
 def _compile_both(src: str, target_name: str, *, textonly: bool = True):
-    _, arch, dialect = _TARGETS[target_name]
+    t_fn, arch, dialect = _TARGETS[target_name]
+    opts = CompileOptions(textonly=textonly)
 
     # 1. Text assembly path (`emitfn` -> `assemble_text`)
-    ctx_txt = _make_ctx(target_name, textonly=textonly)
+    target_txt = t_fn()
     smaps_txt: dict[tuple[str, int], tuple[StackMapLoc, ...]] = {}
-    ctx_txt.options['stackmap_sink'] = lambda fn, sid, locs: smaps_txt.__setitem__((fn, sid), locs)
     out_txt = io.StringIO()
-    Driver(ctx_txt, out_txt).parse(io.StringIO(src), '<test>')
-    if ctx_txt.T.emitfin is not None:
-        ctx_txt.T.emitfin(ctx_txt, out_txt)
+    drv_txt = Driver(
+        target_txt,
+        out_txt,
+        options=opts,
+        stackmap_sink=lambda fn, sid, locs: smaps_txt.__setitem__((fn, sid), locs),
+    )
+    drv_txt.parse(io.StringIO(src), '<test>')
+    if target_txt.emitfin is not None:
+        target_txt.emitfin(target_txt, drv_txt.emit_state, out_txt)
     asm_src = out_txt.getvalue()
     mod_txt = assemble_text(asm_src, arch, dialect=dialect)
 
     # 2. Direct asm emitter path (`asmemitfn`)
-    ctx_asm = _make_ctx(target_name, textonly=textonly)
+    target_asm = t_fn()
     smaps_asm: dict[tuple[str, int], tuple[StackMapLoc, ...]] = {}
-    ctx_asm.options['stackmap_sink'] = lambda fn, sid, locs: smaps_asm.__setitem__((fn, sid), locs)
     asm_out = AsmOut(arch)
-    Driver(ctx_asm, None, asm=asm_out).parse(io.StringIO(src), '<test>')
-    mod_asm = asm_out.finish(ctx_asm)
+    drv_asm = Driver(
+        target_asm,
+        None,
+        asm=asm_out,
+        options=opts,
+        stackmap_sink=lambda fn, sid, locs: smaps_asm.__setitem__((fn, sid), locs),
+    )
+    drv_asm.parse(io.StringIO(src), '<test>')
+    mod_asm = asm_out.finish(target_asm, drv_asm.emit_state, options=opts)
 
     assert smaps_txt == smaps_asm
     for (fn_name, sid), locs in smaps_asm.items():
@@ -116,9 +120,9 @@ def test_coldmap_subclass_reaches_the_same_reader():
         CustomColdMap(5, il.ColdTarget(il.Int(1)), il.ColdTarget(il.Int(2)), (il.Int(99),)),
         il.FuncEnd(),
     ]
-    ctx = _make_ctx('amd64_sysv')
+    target = amd64_targ.t_amd64_sysv()
     out = AsmOut(Arch.AMD64)
-    Driver(ctx, None, asm=out).build(records, '<test>')
+    Driver(target, None, asm=out, options=CompileOptions(textonly=True)).build(records, '<test>')
     loc, = out.stackmaps['observed'][5]
     assert (loc.kind, loc.val) == (LOC_CONST, 99)
 

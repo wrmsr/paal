@@ -1,8 +1,8 @@
 """
 The CLI - the translation of qbe's ``main.c`` entry point.
 
-Each invocation makes its own Context and Driver. The per-function pass pipeline and owned-IR cleanup live in
-``driver.py``; library callers use that Driver directly for text or IL records.
+Each invocation makes its own ``Driver``. The per-function pass pipeline and owned-IR cleanup live in ``driver.py``;
+library callers use that ``Driver`` directly for text or IL records.
 """
 import argparse
 import platform
@@ -11,13 +11,12 @@ import typing as ta
 
 from .amd64 import targ as amd64_targ
 from .arm64 import targ as arm64_targ
-from .check import nn
 from .driver import Driver
+from .ir.check import nn
+from .ir.options import DebugFlags
+from .ir.types import Target
 from .lite.check import QbeParseError
 from .rv64 import targ as rv64_targ
-from .types import Target
-from .util import Context
-from .util import set_target
 
 
 ##
@@ -64,13 +63,8 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
 
     #
 
-    ctx = Context()
-
-    dbg = False
-    for c in ns.d:
-        if c.isalpha():
-            ctx.debug[c.upper()] = True
-            dbg = True
+    debug = DebugFlags.from_str(ns.d)
+    dbg = debug.any
 
     if ns.t is not None:
         if ns.t == '?':
@@ -79,13 +73,13 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
 
         for t in _targets():
             if t.name == ns.t:
-                set_target(ctx, t)
+                target = t
                 break
         else:
             sys.stderr.write(f"unknown target '{ns.t}'\n")
             return 1
     else:
-        set_target(ctx, _deftgt())
+        target = _deftgt()
 
     outf: ta.TextIO = sys.stdout
     if ns.o != '-':
@@ -93,9 +87,10 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
 
     try:
         drv = Driver(
-            ctx,
+            target,
             outf,
             dbg,
+            debug=debug,
         )
 
         files = ns.files or ['-']
@@ -117,7 +112,7 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
             return 1
 
         if not dbg:
-            nn(ctx.T.emitfin)(ctx, outf)
+            nn(target.emitfin)(target, drv.emit_state, outf)
 
     finally:
         if outf is not sys.stdout:

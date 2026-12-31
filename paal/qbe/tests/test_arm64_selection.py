@@ -21,12 +21,13 @@ from ...asm.arm64.immediates import encode_logical_immediate
 from ...asm.dialects import AsmDialect
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
-from .. import util
 from ..arm64 import targ as arm64_targ
-from ..asmemit import AsmOut
-from ..check import nn
 from ..driver import Driver
-from ..util import Context
+from ..emit.asm import AsmOut
+from ..ir.check import nn
+from ..ir.emitstate import EmitState
+from ..ir.options import CompileOptions
+from ..ir.strings import StringTable
 from . import harness
 
 
@@ -137,25 +138,21 @@ def _immediate_cases() -> list[Case]:
 # Compiling, comparing, running
 
 
-def _ctx() -> Context:
-    ctx = Context()
-    util.set_target(ctx, arm64_targ.t_arm64())
-    return ctx
-
-
 def _text(il: str) -> str:
-    ctx = _ctx()
+    target = arm64_targ.t_arm64()
     out = io.StringIO()
-    Driver(ctx, out).parse(io.StringIO(il), '-')
-    nn(ctx.T.emitfin)(ctx, out)
+    drv = Driver(target, out)
+    drv.parse(io.StringIO(il), '-')
+    nn(target.emitfin)(target, drv.emit_state, out)
     return out.getvalue()
 
 
 def _code(il: str) -> bytes:
-    ctx = _ctx()
+    target = arm64_targ.t_arm64()
     out = AsmOut(Arch.ARM64)
-    Driver(ctx, None, asm=out).parse(io.StringIO(il), '-')
-    return bytes(out.finish(ctx).section(SectionKind.TEXT).data)
+    drv = Driver(target, None, asm=out)
+    drv.parse(io.StringIO(il), '-')
+    return bytes(out.finish(target, drv.emit_state).section(SectionKind.TEXT).data)
 
 
 def _il(cases: ta.Sequence[Case]) -> str:
@@ -663,34 +660,34 @@ def test_textonly_literal_pool(tmp_path: ta.Any) -> None:
     from ..arm64.asmemit import arm64_asmemitfn
     from ..arm64.emit import arm64_emitfn
     from ..arm64.types import R0
-    from ..ops import J
-    from ..ops import O
-    from ..types import CBITS
-    from ..types import CON
-    from ..types import KL
-    from ..types import TMP
-    from ..types import Blk
-    from ..types import Con
-    from ..types import Fn
-    from ..types import Ins
-    from ..types import R
+    from ..ir.ops import J
+    from ..ir.ops import O
+    from ..ir.types import CBITS
+    from ..ir.types import CON
+    from ..ir.types import KL
+    from ..ir.types import TMP
+    from ..ir.types import Blk
+    from ..ir.types import Con
+    from ..ir.types import Fn
+    from ..ir.types import Ins
+    from ..ir.types import R
 
     def compile_text(src: str, *, textonly: bool) -> str:
-        ctx = Context()
-        ctx.options['textonly'] = textonly
-        util.set_target(ctx, arm64_targ.t_arm64())
+        target = arm64_targ.t_arm64()
+        opts = CompileOptions(textonly=textonly)
         out = io.StringIO()
-        Driver(ctx, out).parse(io.StringIO(src), '-')
-        nn(ctx.T.emitfin)(ctx, out)
+        drv = Driver(target, out, options=opts)
+        drv.parse(io.StringIO(src), '-')
+        nn(target.emitfin)(target, drv.emit_state, out)
         return out.getvalue()
 
     def compile_code(src: str, *, textonly: bool) -> tuple[bytes, int]:
-        ctx = Context()
-        ctx.options['textonly'] = textonly
-        util.set_target(ctx, arm64_targ.t_arm64())
+        target = arm64_targ.t_arm64()
+        opts = CompileOptions(textonly=textonly)
         out = AsmOut(Arch.ARM64)
-        Driver(ctx, None, asm=out).parse(io.StringIO(src), '-')
-        sec = out.finish(ctx).section(SectionKind.TEXT)
+        drv = Driver(target, None, asm=out, options=opts)
+        drv.parse(io.StringIO(src), '-')
+        sec = out.finish(target, drv.emit_state, options=opts).section(SectionKind.TEXT)
         return bytes(sec.data), len(sec.relocations)
 
     c1 = 0x123456789ABCDEF0
@@ -748,20 +745,17 @@ def test_textonly_literal_pool(tmp_path: ta.Any) -> None:
     big_fn.start = big_blk
     big_fn.nblk = 1
     big_fn.con = [Con(type=CBITS, bits=0), Con(type=CBITS, bits=0), Con(type=CBITS, bits=c1)]
-    ctx = Context()
-    ctx.options['textonly'] = True
-    util.set_target(ctx, arm64_targ.t_arm64())
+    target = arm64_targ.t_arm64()
+    opts = CompileOptions(textonly=True)
     buf = io.StringIO()
-    arm64_emitfn(ctx, big_fn, buf)
+    arm64_emitfn(big_fn, target, StringTable(), EmitState(), buf, opts)
     big_text = buf.getvalue()
     assert '.Llit' not in big_text
     assert '\tmovk\t' in big_text
     out = AsmOut(Arch.ARM64)
-    ctx2 = Context()
-    ctx2.options['textonly'] = True
-    util.set_target(ctx2, arm64_targ.t_arm64())
-    arm64_asmemitfn(ctx2, big_fn, out)
-    big_code = bytes(out.finish(ctx2).section(SectionKind.TEXT).data)
+    emit_state = EmitState()
+    arm64_asmemitfn(big_fn, target, StringTable(), emit_state, out, opts)
+    big_code = bytes(out.finish(target, emit_state, options=opts).section(SectionKind.TEXT).data)
     assert bytes(assemble_text(big_text, Arch.ARM64, dialect=AsmDialect.ELF).section(SectionKind.TEXT).data) == big_code
 
 
@@ -769,16 +763,16 @@ def test_load_store_pairing(tmp_path: ta.Any) -> None:
     from ..arm64.pair import pair_block
     from ..arm64.types import R0
     from ..arm64.types import R1
-    from ..ops import O
-    from ..types import CBITS
-    from ..types import KL
-    from ..types import MEM
-    from ..types import TMP
-    from ..types import Addr
-    from ..types import Con
-    from ..types import Fn
-    from ..types import Ins
-    from ..types import R
+    from ..ir.ops import O
+    from ..ir.types import CBITS
+    from ..ir.types import KL
+    from ..ir.types import MEM
+    from ..ir.types import TMP
+    from ..ir.types import Addr
+    from ..ir.types import Con
+    from ..ir.types import Fn
+    from ..ir.types import Ins
+    from ..ir.types import R
 
     il = """
 export function $st_adj(l %p, l %a, l %b) {

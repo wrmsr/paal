@@ -8,20 +8,20 @@ from ...asm.dialects import AsmDialect
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
 from ..arm64.asmemit import _Arm64AsmEmitfn
-from ..arm64.emit import _E
 from ..arm64.emit import _Arm64Emitfn
+from ..arm64.emitbase import Arm64EmitEnv
 from ..arm64.targ import t_arm64_apple
-from ..asmemit import AsmOut
-from ..ops import O
-from ..types import KD
-from ..types import KL
-from ..types import KS
-from ..types import KW
-from ..types import SLOT
-from ..types import Fn
-from ..types import Ins
-from ..util import Context
-from ..util import set_target
+from ..emit.asm import AsmOut
+from ..ir.emitstate import EmitState
+from ..ir.ops import O
+from ..ir.strings import StringTable
+from ..ir.types import KD
+from ..ir.types import KL
+from ..ir.types import KS
+from ..ir.types import KW
+from ..ir.types import SLOT
+from ..ir.types import Fn
+from ..ir.types import Ins
 from . import fuzz
 
 
@@ -87,18 +87,17 @@ def test_run_spilled_cycles(target):
 
 @pytest.mark.parametrize(('cls', 'fp', 'gp'), [(KL, 'd', 'x'), (KW, 's', 'w'), (KD, 'd', 'x'), (KS, 's', 'w')])
 def test_apple_arm64_stack_copy_needs_both_address_calculations(cls, fp, gp):
-    ctx = Context()
-    set_target(ctx, t_arm64_apple())
+    target = t_arm64_apple()
     text = io.StringIO()
-    e = _E(text, Fn(slot=16400))
+    e = Arm64EmitEnv(Fn(slot=16400), text)
     ins = Ins(O.copy, cls, SLOT(16384), SLOT(16386))
-    _Arm64Emitfn(ctx)._emitins(ins.copy(), e)
+    _Arm64Emitfn(target, StringTable(), EmitState())._emitins(ins.copy(), e)
     asm = text.getvalue()
     assert f'ldr\t{gp}17, [x17]' in asm
     assert f'fmov\t{fp}31, {gp}17' in asm
     assert f'str\t{fp}31, [x17]' in asm
     assert 'x18' not in asm
     out = AsmOut(Arch.ARM64)
-    _Arm64AsmEmitfn(ctx, out)._emitins(ins.copy(), e)
+    _Arm64AsmEmitfn(target, StringTable(), EmitState(), out)._emitins(ins.copy(), e)
     mod = assemble_text('.text\n' + asm, Arch.ARM64, dialect=AsmDialect.ELF)
     assert out.assembler.finish().data == next(s.data for s in mod.sections if s.kind == SectionKind.TEXT)

@@ -12,14 +12,13 @@ import pytest
 from ...asm.arches import Arch
 from ...asm.objfmts.elf.writing import ElfWriter
 from ...asm.objfmts.macho.writing import MachoWriter
-from .. import il
-from .. import parse
 from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
-from ..asmemit import AsmOut
 from ..driver import Driver
-from ..util import Context
-from ..util import set_target
+from ..emit.asm import AsmOut
+from ..frontend import il
+from ..frontend import parse
+from ..ir.options import CompileOptions
 
 
 ##
@@ -148,11 +147,9 @@ def test_jmptab_compile_all_targets_with_verify_analyses(mk_target, arch, is_mac
     src = _DISPATCH_IL + '\n' + _HIGH_PRESSURE_IL + '\n' + _CONST_FOLD_IL
     recs = list(parse.parse_records(io.StringIO(src), 'jt_all.ssa'))
 
-    ctx_txt = Context()
-    set_target(ctx_txt, mk_target())
-    ctx_txt.options['verify_analyses'] = True
+    opts = CompileOptions(verify_analyses=True)
     out = io.StringIO()
-    Driver(ctx_txt, out).build(recs, 'jt_all.ssa')
+    Driver(mk_target(), out, options=opts).build(recs, 'jt_all.ssa')
     asm_text = out.getvalue()
     if arch is Arch.AMD64:
         assert 'leaq ' in asm_text
@@ -163,12 +160,11 @@ def test_jmptab_compile_all_targets_with_verify_analyses(mk_target, arch, is_mac
         assert '\tbr\tx16' in asm_text
         assert '.word ' in asm_text
 
-    ctx_bin = Context()
-    set_target(ctx_bin, mk_target())
-    ctx_bin.options['verify_analyses'] = True
+    target_bin = mk_target()
     aout = AsmOut(arch)
-    Driver(ctx_bin, None, asm=aout).build(recs, 'jt_all.ssa')
-    mod = aout.finish(ctx_bin)
+    drv_bin = Driver(target_bin, None, asm=aout, options=opts)
+    drv_bin.build(recs, 'jt_all.ssa')
+    mod = aout.finish(target_bin, drv_bin.emit_state, options=opts)
 
     # Jump tables live in .text as local PC-relative deltas: zero relocations required!
     for sec in mod.sections:
@@ -189,14 +185,14 @@ def test_jmptab_native_amd64_execution(tmp_path):
 
     src = _DISPATCH_IL + '\n' + _HIGH_PRESSURE_IL + '\n' + _CONST_FOLD_IL
     recs = list(parse.parse_records(io.StringIO(src), 'jt_exec.ssa'))
-    ctx = Context()
-    set_target(ctx, amd64_targ.t_amd64_sysv())
-    ctx.options['verify_analyses'] = True
+    target = amd64_targ.t_amd64_sysv()
+    opts = CompileOptions(verify_analyses=True)
     aout = AsmOut(Arch.AMD64)
-    Driver(ctx, None, asm=aout).build(recs, 'jt_exec.ssa')
+    drv = Driver(target, None, asm=aout, options=opts)
+    drv.build(recs, 'jt_exec.ssa')
     obj_path = os.path.join(str(tmp_path), 'jt.o')
     with open(obj_path, 'wb') as f:
-        f.write(ElfWriter(Arch.AMD64).write(aout.finish(ctx)))
+        f.write(ElfWriter(Arch.AMD64).write(aout.finish(target, drv.emit_state, options=opts)))
 
     harness_c = """
     #include <stdio.h>

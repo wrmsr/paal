@@ -49,9 +49,9 @@ _BRANCH_TARGET_LAST: ta.AbstractSet[str] = frozenset([
 
 
 def _build_branch_tables() -> tuple[
-    dict[str, tuple[int, int, int, int]],
-    dict[tuple[str, Arm64RegisterKind], tuple[int, int, int, int, int]],
-    dict[str, tuple[int, int, int]],
+    ta.Mapping[str, tuple[int, int, int, int]],
+    ta.Mapping[tuple[str, Arm64RegisterKind], tuple[int, int, int, int, int]],
+    ta.Mapping[str, tuple[int, int, int]],
 ]:
     branch0: dict[str, tuple[int, int, int, int]] = {}
     branch1: dict[tuple[str, Arm64RegisterKind], tuple[int, int, int, int, int]] = {}
@@ -75,7 +75,7 @@ def _build_branch_tables() -> tuple[
                     branch1.setdefault((mn, rf.alt31), entry)
             else:
                 fallback[mn] = (lim, mask, shift)
-    return branch0, branch1, fallback
+    return frozendict(branch0), frozendict(branch1), frozendict(fallback)
 
 
 _BRANCH0, _BRANCH1, _BRANCH_FALLBACK = _build_branch_tables()

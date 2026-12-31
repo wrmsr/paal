@@ -118,12 +118,23 @@ def _field(word: int, shift: int, bits: int) -> int:
 ##
 
 
-def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
-    specs: list[Arm64InstructionSpec] = []
-    put = specs.append
+def _sp31(word: int) -> bool:
+    return _field(word, 0, 5) == 31 or _field(word, 5, 5) == 31
 
-    # data processing - register
 
+def _movz_mov_ok(w: int) -> bool:
+    return not (_field(w, 5, 16) == 0 and _field(w, 21, 2) != 0)
+
+
+def _movn_mov_ok_64(w: int) -> bool:
+    return _movz_mov_ok(w)
+
+
+def _movn_mov_ok_32(w: int) -> bool:
+    return _movz_mov_ok(w) and _field(w, 5, 16) != 0xffff
+
+
+def _add_data_proc(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
     # add/sub shifted-register (shift fixed at lsl #0; that is all we ever emit)
     put(_spec('add', 0x8b000000, _x(0), _x(5), _x(16)))
     put(_spec('add', 0x0b000000, _w(0), _w(5), _w(16)))
@@ -131,9 +142,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('sub', 0x4b000000, _w(0), _w(5), _w(16)))
 
     # add/sub extended-register, uxtx #0 form - the sp-capable spelling; decodes only when sp is involved
-    def _sp31(word: int) -> bool:
-        return _field(word, 0, 5) == 31 or _field(word, 5, 5) == 31
-
     put(_spec('add', 0x8b206000, _xsp(0), _xsp(5), _x(16), decode_when=_sp31))
     put(_spec('sub', 0xcb206000, _xsp(0), _xsp(5), _x(16), decode_when=_sp31))
 
@@ -149,7 +157,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('cmn', 0x2b00001f, _w(5), _w(16), priority=10))
 
     # data processing - immediate
-
     put(_spec('add', 0x91000000, _xsp(0), _xsp(5), AddSubImmField()))
     put(_spec('add', 0x11000000, _wsp(0), _wsp(5), AddSubImmField()))
     put(_spec('sub', 0xd1000000, _xsp(0), _xsp(5), AddSubImmField()))
@@ -165,7 +172,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('cmn', 0x3100001f, _wsp(5), AddSubImmField(), priority=10))
 
     # logical - register (shift fixed at lsl #0)
-
     put(_spec('and', 0x8a000000, _x(0), _x(5), _x(16)))
     put(_spec('and', 0x0a000000, _w(0), _w(5), _w(16)))
     put(_spec('orr', 0xaa000000, _x(0), _x(5), _x(16)))
@@ -186,7 +192,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     )))
 
     # logical - immediate
-
     put(_spec('and', 0x92000000, _xsp(0), _x(5), LogicalImmField(64)))
     put(_spec('and', 0x12000000, _wsp(0), _w(5), LogicalImmField(32)))
     put(_spec('orr', 0xb2000000, _xsp(0), _x(5), LogicalImmField(64)))
@@ -196,12 +201,9 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('tst', 0xf200001f, _x(5), LogicalImmField(64), priority=10))
     put(_spec('tst', 0x7200001f, _w(5), LogicalImmField(32), priority=10))
 
+
+def _add_moves_shifts_and_mul(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
     # wide moves and the mov-immediate aliases
-
-    # mov from movz: preferred unless (imm16 == 0 and hw != 0)
-    def _movz_mov_ok(w: int) -> bool:
-        return not (_field(w, 5, 16) == 0 and _field(w, 21, 2) != 0)
-
     put(_spec(
         'mov',
         0xd2800000,
@@ -218,14 +220,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
         priority=10,
         decode_when=_movz_mov_ok,
     ))
-
-    # mov from movn: same gate, plus (32-bit) imm16 != 0xffff
-    def _movn_mov_ok_64(w: int) -> bool:
-        return _movz_mov_ok(w)
-
-    def _movn_mov_ok_32(w: int) -> bool:
-        return _movz_mov_ok(w) and _field(w, 5, 16) != 0xffff
-
     put(_spec(
         'mov',
         0x92800000,
@@ -242,8 +236,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
         priority=10,
         decode_when=_movn_mov_ok_32,
     ))
-
-    # mov from orr-immediate with zr source: preferred unless a wide move could have encoded the value
     put(_spec(
         'mov',
         0xb20003e0,
@@ -268,9 +260,7 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('movk', 0xf2800000, _x(0), MovImmField(64)))
     put(_spec('movk', 0x72800000, _w(0), MovImmField(32)))
 
-    # shifts
-
-    # register forms (lslv/lsrv/asrv/rorv, printed by their aliases)
+    # shifts - register forms (lslv/lsrv/asrv/rorv, printed by their aliases)
     put(_spec('lsl', 0x9ac02000, _x(0), _x(5), _x(16)))
     put(_spec('lsl', 0x1ac02000, _w(0), _w(5), _w(16)))
     put(_spec('lsr', 0x9ac02400, _x(0), _x(5), _x(16)))
@@ -310,7 +300,7 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
         decode_when=lambda w: (_field(w, 10, 6) < 32 and _field(w, 5, 5) == _field(w, 16, 5)),
     ))
 
-    # immediate forms (ubfm/sbfm aliases)
+    # shifts - immediate forms (ubfm/sbfm aliases)
     put(_spec(
         'lsl',
         0xd3400000,
@@ -362,7 +352,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     ))
 
     # extensions (sbfm/ubfm aliases with pinned immr/imms)
-
     put(_spec('sxtb', 0x93401c00, _x(0), _w(5), priority=10))
     put(_spec('sxtb', 0x13001c00, _w(0), _w(5), priority=10))
     put(_spec('sxth', 0x93403c00, _x(0), _w(5), priority=10))
@@ -372,7 +361,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('uxth', 0x53003c00, _w(0), _w(5), priority=10))
 
     # bit manipulation (1-source data processing)
-
     put(_spec('rbit', 0xdac00000, _x(0), _x(5)))
     put(_spec('rbit', 0x5ac00000, _w(0), _w(5)))
     put(_spec('rev16', 0xdac00400, _x(0), _x(5)))
@@ -383,7 +371,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('clz', 0x5ac01000, _w(0), _w(5)))
 
     # multiply / divide
-
     put(_spec('madd', 0x9b000000, _x(0), _x(5), _x(16), _x(10)))
     put(_spec('madd', 0x1b000000, _w(0), _w(5), _w(16), _w(10)))
     put(_spec('msub', 0x9b008000, _x(0), _x(5), _x(16), _x(10)))
@@ -395,8 +382,9 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('udiv', 0x9ac00800, _x(0), _x(5), _x(16)))
     put(_spec('udiv', 0x1ac00800, _w(0), _w(5), _w(16)))
 
-    # conditional select
 
+def _add_branches_and_pcrel(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
+    # conditional select
     put(_spec('csel', 0x9a800000, _x(0), _x(5), _x(16), CondField(12)))
     put(_spec('csel', 0x1a800000, _w(0), _w(5), _w(16), CondField(12)))
     put(_spec(
@@ -417,7 +405,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     ))
 
     # branches
-
     put(_spec('b', 0x14000000, BranchField(26, Arm64RelocationKind.JUMP26)))
     put(_spec('bl', 0x94000000, BranchField(26, Arm64RelocationKind.CALL26)))
     for c in Arm64Condition:
@@ -438,7 +425,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('ret', 0xd65f0000, _xo(5)))
 
     # pc-relative
-
     put(_spec('adr', 0x10000000, _x(0), AdrField()))
     put(_spec('adrp', 0x90000000, _x(0), AdrpField()))
     put(_spec('ldr', 0x58000000, _x(0), BranchField(19)))
@@ -446,8 +432,9 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('ldr', 0x5c000000, _vd(0), BranchField(19)))
     put(_spec('ldr', 0x1c000000, _vs(0), BranchField(19)))
 
-    # loads and stores - unsigned scaled offset
 
+def _add_load_store(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
+    # loads and stores - unsigned scaled offset
     put(_spec('strb', 0x39000000, _w(0), MemUImm12Field(1)))
     put(_spec('ldrb', 0x39400000, _w(0), MemUImm12Field(1)))
     put(_spec('ldrsb', 0x39800000, _x(0), MemUImm12Field(1)))
@@ -469,7 +456,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('ldr', 0x3dc00000, _vq(0), MemUImm12Field(16)))
 
     # loads and stores - unscaled signed 9-bit offset
-
     put(_spec('sturb', 0x38000000, _w(0), MemSImm9Field(Arm64MemOffset)))
     put(_spec('ldurb', 0x38400000, _w(0), MemSImm9Field(Arm64MemOffset)))
     put(_spec('ldursb', 0x38800000, _x(0), MemSImm9Field(Arm64MemOffset)))
@@ -491,7 +477,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('ldur', 0x3cc00000, _vq(0), MemSImm9Field(Arm64MemOffset)))
 
     # loads and stores - register offset `[Xn, Xm{, lsl #log2(size)}]` (option=0b011)
-
     put(_spec('strb', 0x38206800, _w(0), MemRegField(1)))
     put(_spec('ldrb', 0x38606800, _w(0), MemRegField(1)))
     put(_spec('ldrsb', 0x38a06800, _x(0), MemRegField(1)))
@@ -511,7 +496,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('ldr', 0xfc606800, _vd(0), MemRegField(8)))
 
     # loads and stores - single register pre/post-index
-
     put(_spec('str', 0xf8000c00, _x(0), MemSImm9Field(Arm64MemPreIndex)))
     put(_spec('str', 0xf8000400, _x(0), MemSImm9Field(Arm64MemPostIndex)))
     put(_spec('ldr', 0xf8400c00, _x(0), MemSImm9Field(Arm64MemPreIndex)))
@@ -522,7 +506,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('ldr', 0x3cc00400, _vq(0), MemSImm9Field(Arm64MemPostIndex)))
 
     # load/store pair
-
     put(_spec('stp', 0x29000000, _w(0), _w(10), MemPairField(4, Arm64MemOffset)))
     put(_spec('ldp', 0x29400000, _w(0), _w(10), MemPairField(4, Arm64MemOffset)))
     put(_spec('ldpsw', 0x69400000, _x(0), _x(10), MemPairField(4, Arm64MemOffset)))
@@ -537,8 +520,9 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('stp', 0x6d000000, _vd(0), _vd(10), MemPairField(8, Arm64MemOffset)))
     put(_spec('ldp', 0x6d400000, _vd(0), _vd(10), MemPairField(8, Arm64MemOffset)))
 
-    # acquire/release and exclusives
 
+def _add_atomics(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
+    # acquire/release and exclusives
     put(_spec('ldar', 0xc8dffc00, _x(0), MemBaseField()))
     put(_spec('ldar', 0x88dffc00, _w(0), MemBaseField()))
     put(_spec('ldarh', 0x48dffc00, _w(0), MemBaseField()))
@@ -563,25 +547,26 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     # LSE atomics (compare-and-swap, swap, atomic-add) - the acquire-release ordered forms plus the relaxed bases.
     # operand order is (Rs at bit 16, Rt at bit 0, [Xn] base); the 64-bit form sets the size bit.
     for mn, base32 in (
-            ('cas', 0x88a07c00), ('casal', 0x88e0fc00),
-            ('swp', 0xb8208000), ('swpal', 0xb8e08000),
-            ('ldadd', 0xb8200000), ('ldaddal', 0xb8e00000),
+        ('cas', 0x88a07c00), ('casal', 0x88e0fc00),
+        ('swp', 0xb8208000), ('swpal', 0xb8e08000),
+        ('ldadd', 0xb8200000), ('ldaddal', 0xb8e00000),
     ):
         put(_spec(mn, base32, _w(16), _w(0), MemBaseField()))
         put(_spec(mn, base32 | 0x40000000, _x(16), _x(0), MemBaseField()))
 
     for mn, base_sub in (
-            ('casb', 0x08a07c00), ('casab', 0x08e07c00),
-            ('caslb', 0x08a0fc00), ('casalb', 0x08e0fc00),
-            ('cash', 0x48a07c00), ('casah', 0x48e07c00),
-            ('caslh', 0x48a0fc00), ('casalh', 0x48e0fc00),
-            ('swpalb', 0x38e08000), ('swpalh', 0x78e08000),
-            ('ldaddalb', 0x38e00000), ('ldaddalh', 0x78e00000),
+        ('casb', 0x08a07c00), ('casab', 0x08e07c00),
+        ('caslb', 0x08a0fc00), ('casalb', 0x08e0fc00),
+        ('cash', 0x48a07c00), ('casah', 0x48e07c00),
+        ('caslh', 0x48a0fc00), ('casalh', 0x48e0fc00),
+        ('swpalb', 0x38e08000), ('swpalh', 0x78e08000),
+        ('ldaddalb', 0x38e00000), ('ldaddalh', 0x78e00000),
     ):
         put(_spec(mn, base_sub, _w(16), _w(0), MemBaseField()))
 
-    # floating point
 
+def _add_fp_and_sys(put: ta.Callable[[Arm64InstructionSpec], None]) -> None:
+    # floating point
     put(_spec('fmov', 0x1e204000, _vs(0), _vs(5)))
     put(_spec('fmov', 0x1e604000, _vd(0), _vd(5)))
     put(_spec('fmov', 0x1e260000, _w(0), _vs(5)))
@@ -628,7 +613,6 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('fcmpe', 0x1e602010, _vd(5), _vd(16)))
 
     # system
-
     put(_spec('nop', 0xd503201f, priority=20))
     put(_spec('bti', 0xd503241f, BtiField(), priority=10))
     put(_spec('hint', 0xd503201f, ImmField(5, 7)))
@@ -636,6 +620,16 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('dmb', 0xd50330bf, BarrierField()))
     put(_spec('mrs', 0xd5300000, _x(0), SysRegField()))
 
+
+def _build_specs() -> tuple[Arm64InstructionSpec, ...]:
+    specs: list[Arm64InstructionSpec] = []
+    put = specs.append
+    _add_data_proc(put)
+    _add_moves_shifts_and_mul(put)
+    _add_branches_and_pcrel(put)
+    _add_load_store(put)
+    _add_atomics(put)
+    _add_fp_and_sys(put)
     return tuple(specs)
 
 

@@ -6,13 +6,13 @@ lazily so this module stays import-light.
 """
 import threading
 
-from ..abi import elimsb
-from ..bits import bit
-from ..emit import elf_emitfin
-from ..emit import macho_emitfin
-from ..emit import pe_emitfin
-from ..ops import ALL_OPS
-from ..types import Target
+from ..emit.text import elf_emitfin
+from ..emit.text import macho_emitfin
+from ..emit.text import pe_emitfin
+from ..ir.bits import bit
+from ..ir.ops import ALL_OPS
+from ..ir.types import Target
+from ..opt.abi import elimsb
 from .asmemit import amd64_sysv_asmemitfn
 from .emit import amd64_sysv_emitfn
 from .emit import amd64_winabi_emitfn
@@ -80,6 +80,10 @@ def _amd64_common() -> dict:
         abi0=elimsb,
         isel=amd64_isel,
         cansel=True,
+        two_addr=True,
+        has_scaled_lea=True,
+        isel_needs_use_lists=False,
+        prefer_high_slots=True,
     )
 
 

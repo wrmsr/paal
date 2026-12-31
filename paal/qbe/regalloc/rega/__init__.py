@@ -1,0 +1,3 @@
+from .allocator import (
+    rega,
+)

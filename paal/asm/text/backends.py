@@ -8,7 +8,7 @@ import struct
 import typing as ta
 
 from ...utils.abstract import Abstract
-from ..amd64.assembler import _BranchRelax  # noqa: PLC2701
+from ..amd64.assembler import BranchRelax
 from ..amd64.encoding import encode_amd64
 from ..amd64.operands import RIP
 from ..amd64.operands import Amd64Memory
@@ -286,9 +286,9 @@ class Amd64TextBackend(TextBackend):
         if addend != 0:
             raise ValueError('branch to a local label with an addend is unsupported')
         if mnemonic in ('jmp', 'jmpq'):
-            buffer.put_relaxable(_BranchRelax('jmp', target))
+            buffer.put_relaxable(BranchRelax('jmp', target))
         elif mnemonic in _AMD64_RELAXING:
-            buffer.put_relaxable(_BranchRelax(mnemonic, target))
+            buffer.put_relaxable(BranchRelax(mnemonic, target))
         else:
             # a direct call: always rel32 (E8 cd)
             def encoder(offset: int, resolve: LabelResolver) -> bytes:

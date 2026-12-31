@@ -1,20 +1,21 @@
 """Spill costs, loop pressure, fixed registers and call-boundary preferences."""
 import pytest
 
-from .. import cfg
-from ..ops import O
-from ..spill import _aggregate_loops
-from ..spill import _Spill
-from ..spill import fill_cost
-from ..types import KL
-from ..types import MEM
-from ..types import TMP0
-from ..types import BSet
-from ..types import Fn
-from ..types import Ins
-from ..types import Mem
-from ..types import Tmp
-from ..util import Context
+from ..analysis import cfg
+from ..ir.insbuf import InsBuf
+from ..ir.ops import O
+from ..ir.types import KL
+from ..ir.types import MEM
+from ..ir.types import TMP0
+from ..ir.types import BSet
+from ..ir.types import Fn
+from ..ir.types import Ins
+from ..ir.types import Mem
+from ..ir.types import Target
+from ..ir.types import Tmp
+from ..regalloc.spill.cost import _aggregate_loops
+from ..regalloc.spill.cost import fill_cost
+from ..regalloc.spill.spiller import _Spill
 
 
 @pytest.mark.parametrize('stride', [3, 33, 1024])
@@ -61,11 +62,11 @@ def test_spill_cost_counts_addresses_and_saturates():
         b.loop = 1
         fn.mem.append(Mem(base=TMP0, index=TMP0 + 1, scale=8))
         b.ins = [Ins(O.load, KL, TMP0 + 2, MEM(0))]
-        fill_cost(Context(), fn)
+        fill_cost(fn)
         assert [t.cost for t in fn.tmp[TMP0:]] == [16, 16, 16]
         b.loop = 100_000_000
         b.ins *= 10
-        fill_cost(Context(), fn)
+        fill_cost(fn)
         assert [t.cost for t in fn.tmp[TMP0:]] == [0x7fffffff] * 3
     finally:
         cfg.free_fn(fn)
@@ -78,7 +79,7 @@ def test_spill_cost_counts_addresses_and_saturates():
     ((2, 2), {TMP0: 20, TMP0 + 1: 12}, -1, TMP0),
 ])
 def test_only_equal_costs_and_nearby_uses_break_call_boundary_ties(costs, uses, position, want):
-    state = _Spill(Context())
+    state = _Spill(InsBuf(), Target(name='test'))
     state._tmp = [Tmp(cls=KL) for _ in range(TMP0 + 2)]
     state._tmp[TMP0].cost, state._tmp[TMP0 + 1].cost = costs
     state._call_position = position
@@ -92,7 +93,7 @@ def test_only_equal_costs_and_nearby_uses_break_call_boundary_ties(costs, uses, 
 
 
 def test_fixed_registers_win_even_when_a_virtual_cost_saturates():
-    state = _Spill(Context())
+    state = _Spill(InsBuf(), Target(name='test'))
     state._tmp = [Tmp(cls=KL, cost=0xFFFFFFFF) for _ in range(TMP0 + 1)]
     state._call_position = 10
     state._next_use = {TMP0: 11}
@@ -104,7 +105,7 @@ def test_fixed_registers_win_even_when_a_virtual_cost_saturates():
 
 
 def test_the_existing_mandatory_use_preference_still_wins():
-    state = _Spill(Context())
+    state = _Spill(InsBuf(), Target(name='test'))
     state._tmp = [Tmp(cls=KL) for _ in range(TMP0 + 2)]
     state._tmp[TMP0].cost = 100
     state._tmp[TMP0 + 1].cost = 1
@@ -122,7 +123,6 @@ def test_the_existing_mandatory_use_preference_still_wins():
 def test_cold_only_spill_stores_sink_to_cold_edge():
     import io
 
-    from .. import util
     from ..amd64.targ import t_amd64_sysv
     from ..driver import Driver
 
@@ -155,10 +155,8 @@ export function l $f(l %a, l %b, l %c, l %d, l %e, l %flag) {
     ret %t5
 }
 """
-    ctx = util.Context()
-    util.set_target(ctx, t_amd64_sysv())
     buf = io.StringIO()
-    Driver(ctx, buf).parse(io.StringIO(il), '-')
+    Driver(t_amd64_sysv(), buf).parse(io.StringIO(il), '-')
     asm = buf.getvalue()
     # The hot entry block (before first jump) must have no spill stores to (%rbp)
     entry_lines = []

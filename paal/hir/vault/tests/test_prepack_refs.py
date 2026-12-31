@@ -4,11 +4,11 @@ import typing as ta
 
 import pytest
 
-from ....qbe.alias import fill_alias
-from ....qbe.gcm import PIN
-from ....qbe.types import Con
-from ....qbe.types import Tmp
-from ....qbe.util import ISCMP
+from ....qbe.analysis.alias import fill_alias
+from ....qbe.ir.types import Con
+from ....qbe.ir.types import Tmp
+from ....qbe.ir.util import ISCMP
+from ....qbe.opt.gcm import PIN
 from ...ir.ops import LoadField
 from ...runtime.compiling import Inputs
 from ...runtime.compiling import build_graph

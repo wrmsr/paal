@@ -9,30 +9,27 @@ import re
 import shutil
 import typing as ta
 
-from .. import dump
-from .. import parse
-from .. import util
 from ..amd64.types import NFPR
 from ..amd64.types import NGPR
 from ..amd64.types import RAX
 from ..amd64.types import RBP
 from ..amd64.types import RSP
 from ..amd64.types import XMM0
-from ..bits import bit
+from ..frontend import parse
+from ..ir import dump
+from ..ir.bits import bit
+from ..ir.strings import StringTable
+from ..ir.types import Dat
+from ..ir.types import Fn
+from ..ir.types import Target
+from ..ir.types import Typ
 from ..main import default_target
-from ..types import Dat
-from ..types import Fn
-from ..types import Target
-from ..util import Context
 
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 
 
 ##
-
-
-_CONTEXT = Context()  # FIXME
 
 
 def make_parse_target() -> Target:
@@ -55,22 +52,38 @@ def parse_text(
         on_data: ta.Callable[[Dat], None] | None = None,
         on_func: ta.Callable[[Fn], None] | None = None,
         on_dbgfile: ta.Callable[[str], None] | None = None,
-) -> None:
+        *,
+        strings: StringTable | None = None,
+        types: list[Typ] | None = None,
+) -> tuple[StringTable, list[Typ]]:
+    st = strings if strings is not None else StringTable()
+    ts = types if types is not None else []
     parse.parse(
-        _CONTEXT,
+        make_parse_target(),
+        st,
+        ts,
         io.StringIO(text),
         path,
         on_dbgfile if on_dbgfile is not None else lambda s: None,
         on_data if on_data is not None else lambda d: None,
         on_func if on_func is not None else lambda fn: None,
     )
+    return st, ts
 
 
 def print_all_fns(text: str, path: str = '-') -> str:
     """Parse text and return the print_fn dump of every function, in order."""
 
     out = io.StringIO()
-    parse_text(text, path, on_func=lambda fn: dump.print_fn(_CONTEXT, fn, out))
+    st = StringTable()
+    ts: list[Typ] = []
+    parse_text(
+        text,
+        path,
+        on_func=lambda fn: dump.print_fn(fn, out, strings=st, types=ts),
+        strings=st,
+        types=ts,
+    )
     return out.getvalue()
 
 
@@ -100,7 +113,7 @@ def extract_section(what: str, text: str) -> str:
 
 
 def setup_target() -> None:
-    util.set_target(_CONTEXT, make_parse_target())
+    pass
 
 
 ##

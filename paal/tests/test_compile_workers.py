@@ -20,8 +20,8 @@ from .. import shutdown
 from ..engines import register_engine
 from ..mir.stage import WorkerStage
 from ..mir.stage import run_stage_in_process
-from ..qbe import il as qbe_il
-from ..qbe.ops import O
+from ..qbe.frontend import il as qbe_il
+from ..qbe.ir.ops import O
 from ..runtime import _RUNTIME
 from ..runtime import is_runtime_idle
 from ..testing import native_backend

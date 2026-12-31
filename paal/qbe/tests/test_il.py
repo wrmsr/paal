@@ -12,18 +12,19 @@ import typing as ta
 
 import pytest
 
-from .. import build
-from .. import dump
-from .. import il
-from .. import parse
-from .. import util
 from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
-from ..check import nn
 from ..driver import Driver
+from ..frontend import build
+from ..frontend import il
+from ..frontend import parse
+from ..ir import dump
+from ..ir.check import nn
+from ..ir.ops import O
+from ..ir.options import CompileOptions
+from ..ir.strings import StringTable
+from ..ir.types import Typ
 from ..lite.check import QbeParseError
-from ..ops import O
-from ..util import Context
 from . import harness
 
 
@@ -44,21 +45,21 @@ def _records(text, path='-'):
 
 def _dumps(feed):
     # print_fn of every function, after parsing (as test_roundtrip compares against qbe -d P)
-    ctx = Context()
-    util.set_target(ctx, harness.make_parse_target())
+    target = harness.make_parse_target()
+    strings = StringTable()
+    types: list[Typ] = []
     out = io.StringIO()
-    feed(ctx, lambda fn: dump.print_fn(ctx, fn, out))
+    feed(target, strings, types, lambda fn: dump.print_fn(fn, out, strings=strings, types=types))
     return out.getvalue()
 
 
-def _compile(feed, target):
-    ctx = Context()
-    util.set_target(ctx, _TARGETS[target]())
-    ctx.options['comments'] = True  # (so comment placement reaches the output too)
+def _compile(feed, target_name):
+    target = _TARGETS[target_name]()
+    opts = CompileOptions(comments=True)  # (so comment placement reaches the output too)
     out = io.StringIO()
-    drv = Driver(ctx, out)
+    drv = Driver(target, out, options=opts)
     feed(drv)
-    nn(ctx.T.emitfin)(ctx, out)
+    nn(target.emitfin)(target, drv.emit_state, out)
     return out.getvalue()
 
 
@@ -77,11 +78,11 @@ def test_records_render_to_text_that_reads_back_the_same(any_ssa_file):
 def test_a_builder_fed_records_builds_what_parse_builds(any_ssa_file):
     text = _read(any_ssa_file)
 
-    def by_text(ctx, func):
-        parse.parse(ctx, io.StringIO(text), any_ssa_file, lambda s: None, lambda d: None, func)
+    def by_text(target, strings, types, func):
+        parse.parse(target, strings, types, io.StringIO(text), any_ssa_file, lambda s: None, lambda d: None, func)
 
-    def by_records(ctx, func):
-        b = build.Builder(ctx, any_ssa_file, dbgfile=lambda s: None, data=lambda d: None, func=func)
+    def by_records(target, strings, types, func):
+        b = build.Builder(target, strings, types, any_ssa_file, dbgfile=lambda s: None, data=lambda d: None, func=func)
         b.feed_all(_records(text, any_ssa_file))
 
     assert _dumps(by_records) == _dumps(by_text)
@@ -176,11 +177,19 @@ def test_render_refuses_what_text_cannot_say():
 
 
 def _build(*recs, comments=False):
-    ctx = Context()
-    util.set_target(ctx, harness.make_parse_target())
-    ctx.options['comments'] = comments
+    target = harness.make_parse_target()
+    strings = StringTable()
+    types: list[Typ] = []
     fns: list = []
-    build.Builder(ctx, dbgfile=lambda s: None, data=lambda d: None, func=fns.append).feed_all(recs)
+    build.Builder(
+        target,
+        strings,
+        types,
+        options=CompileOptions(comments=comments),
+        dbgfile=lambda s: None,
+        data=lambda d: None,
+        func=fns.append,
+    ).feed_all(recs)
     return fns
 
 
@@ -229,10 +238,17 @@ def test_the_builder_refuses_streams_text_could_not_say(recs):
     ('function $f() {\n@start\n\t%x =l copy 1\n\t%x =d copy d_2.0\n\tret\n}\n', 'qbe:p.ssa:6: temporary %x is'),
 ])
 def test_builder_errors_carry_the_line_of_their_statement(text, want):
-    ctx = Context()
-    util.set_target(ctx, harness.make_parse_target())
     with pytest.raises(QbeParseError) as ei:
-        parse.parse(ctx, io.StringIO(text), 'p.ssa', lambda s: None, lambda d: None, lambda fn: None)
+        parse.parse(
+            harness.make_parse_target(),
+            StringTable(),
+            [],
+            io.StringIO(text),
+            'p.ssa',
+            lambda s: None,
+            lambda d: None,
+            lambda fn: None,
+        )
     assert str(ei.value).startswith(want)
 
 
@@ -261,26 +277,25 @@ def test_direct_record_build_never_imports_parser():
     code = """
 import sys
 from paal.asm.arches import Arch
-from paal.qbe import il
-from paal.qbe import util
 from paal.qbe.amd64.targ import t_amd64_sysv
-from paal.qbe.asmemit import AsmOut
 from paal.qbe.driver import Driver
-from paal.qbe.ops import O
+from paal.qbe.emit.asm import AsmOut
+from paal.qbe.frontend import il
+from paal.qbe.ir.ops import O
 
-ctx = util.Context()
-util.set_target(ctx, t_amd64_sysv())
+target = t_amd64_sysv()
 out = AsmOut(Arch.AMD64)
-Driver(ctx, None, asm=out).build([
+drv = Driver(target, None, asm=out)
+drv.build([
     il.FuncBegin('f', il.Cls.L, (il.Param(il.Cls.L, 'x'),)),
     il.Label('start'),
     il.Ins(O.add, (il.Temp('x'), il.Int(1)), il.Def('y', il.Cls.L)),
     il.Ret(il.Temp('y')),
     il.FuncEnd(),
 ], '-')
-mod = out.finish(ctx)
+mod = out.finish(target, drv.emit_state)
 assert mod.sections[0].data
-assert 'paal.qbe.parse' not in sys.modules, sorted(m for m in sys.modules if 'parse' in m)
+assert 'paal.qbe.frontend.parse' not in sys.modules, sorted(m for m in sys.modules if 'parse' in m)
 assert 'paal.asm.text.parsing' not in sys.modules, sorted(m for m in sys.modules if 'parse' in m)
 """
     p = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=False)

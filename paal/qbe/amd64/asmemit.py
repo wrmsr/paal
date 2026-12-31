@@ -34,64 +34,69 @@ from ...asm.objfmts.dwarf import CfiRememberState
 from ...asm.objfmts.dwarf import CfiRestoreState
 from ...asm.relocations import SymbolRef
 from ...asm.relocations import SymbolRefModifier
-from ...workers.threads import defer_clean_warm
-from ...workers.threads import is_scratch_thread
-from ..asmemit import AsmOut
-from ..asmemit import InsMemo
-from ..asmemit import ins_memo
-from ..asmemit import remember
-from ..asmemit import symbol_name
-from ..bits import bit
-from ..check import check
-from ..check import die
-from ..emit import ColdTramp
-from ..emit import branch_targets
-from ..emit import plan_coldmaps
-from ..emit import plan_tail_duplication
-from ..emit import stashbits
-from ..ops import JJF
-from ..ops import J
-from ..ops import O
-from ..types import CADDR
-from ..types import CBITS
-from ..types import CUNDEF
-from ..types import NCMP
-from ..types import RCON
-from ..types import RMEM
-from ..types import RSLOT
-from ..types import RTMP
-from ..types import SEXT
-from ..types import SEXTTHR
-from ..types import SGLO
-from ..types import STHR
-from ..types import TMP
-from ..types import Blk
-from ..types import Con
-from ..types import Fn
-from ..types import Ins
-from ..types import Mem
-from ..types import R
-from ..types import Ref
-from ..types import is_reg
-from ..types import kwide
-from ..types import ref_type
-from ..types import ref_val
-from ..types import req
-from ..types import rsval
-from ..types import rtype
-from ..util import Context
-from ..util import add_con
-from ..util import str_
-from .emit import _CTOA  # noqa: PLC2701
-from .emit import _E  # noqa: PLC2701
-from .emit import _NEGMASK  # noqa: PLC2701
-from .emit import _RNAME  # noqa: PLC2701
-from .emit import _SBYTE  # noqa: PLC2701
-from .emit import _SLONG  # noqa: PLC2701
-from .emit import _SSHORT  # noqa: PLC2701
-from .emit import _SWORD  # noqa: PLC2701
-from .emit import _Amd64SysvEmitfn  # noqa: PLC2701
-from .emit import nn_id
+from ..emit.asm import AsmOut
+from ..emit.asm import InsMemo
+from ..emit.asm import TemplateCache
+from ..emit.asm import ins_memo
+from ..emit.asm import remember
+from ..emit.asm import symbol_name
+from ..emit.text import ColdTramp
+from ..emit.text import branch_targets
+from ..emit.text import plan_coldmaps
+from ..emit.text import plan_tail_duplication
+from ..emit.text import stashbits
+from ..ir.bits import bit
+from ..ir.check import check
+from ..ir.check import die
+from ..ir.emitstate import EmitState
+from ..ir.ops import JJF
+from ..ir.ops import J
+from ..ir.ops import O
+from ..ir.options import DEFAULT_OPTIONS
+from ..ir.options import CompileOptions
+from ..ir.options import StackMapSink
+from ..ir.strings import StringTable
+from ..ir.types import CADDR
+from ..ir.types import CBITS
+from ..ir.types import CUNDEF
+from ..ir.types import NCMP
+from ..ir.types import RCON
+from ..ir.types import RMEM
+from ..ir.types import RSLOT
+from ..ir.types import RTMP
+from ..ir.types import SEXT
+from ..ir.types import SEXTTHR
+from ..ir.types import SGLO
+from ..ir.types import STHR
+from ..ir.types import TMP
+from ..ir.types import Blk
+from ..ir.types import Con
+from ..ir.types import Fn
+from ..ir.types import Ins
+from ..ir.types import Mem
+from ..ir.types import R
+from ..ir.types import Ref
+from ..ir.types import Target
+from ..ir.types import is_reg
+from ..ir.types import kwide
+from ..ir.types import ref_type
+from ..ir.types import ref_val
+from ..ir.types import req
+from ..ir.types import rsval
+from ..ir.types import rtype
+from ..ir.util import add_con
+from .emitbase import CTOA
+from .emitbase import FPR_MASK
+from .emitbase import NEGMASK
+from .emitbase import RNAME
+from .emitbase import SBYTE
+from .emitbase import SLONG
+from .emitbase import SSHORT
+from .emitbase import SWORD
+from .emitbase import Amd64EmitBase
+from .emitbase import Amd64EmitEnv
+from .emitbase import SysvId0Key
+from .emitbase import nn_id
 from .lea import lea_adds
 from .sysv import AMD64_SYSV_RCLOB
 from .sysv import AMD64_SYSV_RSAVE
@@ -136,15 +141,15 @@ _CLSTOA = (
     'sd',
 )
 
-_JCC: ta.Mapping[int, tuple[str, str]] = frozendict({c: (f'j{s}', f'j{n}') for c, (s, n) in _CTOA.items()})
+_JCC: ta.Mapping[int, tuple[str, str]] = frozendict({c: (f'j{s}', f'j{n}') for c, (s, n) in CTOA.items()})
 
 _SIZES: ta.Mapping[str, int] = frozendict({
-    'D': _SLONG,  # (does not matter for floats)
-    'S': _SLONG,
-    'L': _SLONG,
-    'W': _SWORD,
-    'H': _SSHORT,
-    'B': _SBYTE,
+    'D': SLONG,  # (does not matter for floats)
+    'S': SLONG,
+    'L': SLONG,
+    'W': SWORD,
+    'H': SSHORT,
+    'B': SBYTE,
 })
 
 
@@ -202,26 +207,11 @@ def _compile(s: str) -> tuple[_Line, ...]:
     return tuple(out)
 
 
-_GP_REGISTERS = frozendict({r: tuple(_REGISTERS[n] for n in names) for r, names in _RNAME.items()})
+_GP_REGISTERS = frozendict({r: tuple(_REGISTERS[n] for n in names) for r, names in RNAME.items()})
 _FP_REGISTERS = tuple(_REGISTERS[f'xmm{r}'] for r in range(XMM15 - XMM0 + 1))
 
-_TEMPLATES: dict[str, tuple[_Line, ...]] = {}
-
-
-def _warm_template(s: str) -> None:
-    if s not in _TEMPLATES:
-        _TEMPLATES.setdefault(s, _compile(s))
-
-
-def _get_template(s: str) -> tuple[_Line, ...]:
-    lines = _TEMPLATES.get(s)
-    if lines is not None:
-        return lines
-    built = _compile(s)
-    if is_scratch_thread():
-        defer_clean_warm(_warm_template, s)
-        return built
-    return _TEMPLATES.setdefault(s, built)
+_TEMPLATE_CACHE: TemplateCache[tuple[_Line, ...]] = TemplateCache(_compile)
+_TEMPLATES = _TEMPLATE_CACHE.entries
 
 
 def _reg(r: int, sz: int) -> Amd64Register:
@@ -232,11 +222,28 @@ def _reg(r: int, sz: int) -> Amd64Register:
     return _GP_REGISTERS[r][sz]
 
 
-class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
-    def __init__(self, ctx: Context, out: AsmOut) -> None:
-        super().__init__(ctx)
+class _Amd64SysvAsmEmitfn(Amd64EmitBase):
+    def __init__(
+            self,
+            target: Target,
+            strings: StringTable,
+            emit_state: EmitState,
+            out: AsmOut,
+            *,
+            options: CompileOptions = DEFAULT_OPTIONS,
+            stackmap_sink: StackMapSink | None = None,
+            check_abort: ta.Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(
+            target,
+            strings,
+            emit_state,
+            options=options,
+            stackmap_sink=stackmap_sink,
+        )
 
         self._out = out
+        self._check_abort = check_abort
         self._asm = ta.cast(Amd64Assembler, out.assembler)
         self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
@@ -288,23 +295,23 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         # emit.py's _emitcon, as an operand value
         if con.type == CADDR:
             if con.sym.type == STHR:
-                check(not self._ctx.T.apple)
+                check(not self._target.apple)
                 return SymbolRef(
-                    symbol_name(self._ctx, str_(self._ctx, con.sym.id)),
+                    symbol_name(self._target, self._strings.str_(con.sym.id)),
                     con.bits,
                     SymbolRefModifier.TPOFF,
                 )
             check((con.sym.type & ~SEXT) == SGLO)
-            return SymbolRef(symbol_name(self._ctx, str_(self._ctx, con.sym.id)), con.bits)
+            return SymbolRef(symbol_name(self._target, self._strings.str_(con.sym.id)), con.bits)
 
         if con.type == CBITS:
             return con.bits
         return die('unreachable')
 
-    def _slot_mem(self, ref: Ref, e: _E, delta: int = 0) -> Amd64Memory:
-        return Amd64Memory(_reg(e.fp, _SLONG), None, 1, self._slot(ref, e) + delta)
+    def _slot_mem(self, ref: Ref, e: Amd64EmitEnv, delta: int = 0) -> Amd64Memory:
+        return Amd64Memory(_reg(e.fp, SLONG), None, 1, self._slot(ref, e) + delta)
 
-    def _slotless(self, m: Mem, e: _E) -> Mem:
+    def _slotless(self, m: Mem, e: Amd64EmitEnv) -> Mem:
         # emit.py's _emit_mem's mutation of a Mem: one based on a slot becomes one based on the frame pointer
         if rtype(m.base) == RSLOT:
             off = Con(type=CBITS, bits=self._slot(m.base, e))
@@ -313,13 +320,13 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         return m
 
-    def _mem(self, ref: Ref, e: _E) -> Amd64Memory:
+    def _mem(self, ref: Ref, e: Amd64EmitEnv) -> Amd64Memory:
         # emit.py's _emit_mem (mutations of the Mem included), as the operand its text reads as
         m = self._slotless(e.fn.mem[ref_val(ref)], e)
         disp: int | SymbolRef = 0 if m.offset.type == CUNDEF else self._con(m.offset)
         seg = Amd64Segment.FS if (m.offset.type == CADDR and m.offset.sym.type == STHR) else None
         if not req(m.base, R):
-            base: Amd64Register | None = _reg(ref_val(m.base), _SLONG)
+            base: Amd64Register | None = _reg(ref_val(m.base), SLONG)
 
         elif m.offset.type == CADDR and seg is None:
             base = RIP
@@ -330,14 +337,14 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         if base is RIP:
             return Amd64Memory(RIP, None, 1, disp)
         if not req(m.index, R):
-            return Amd64Memory(base, _reg(ref_val(m.index), _SLONG), m.scale, disp, seg)
+            return Amd64Memory(base, _reg(ref_val(m.index), SLONG), m.scale, disp, seg)
         return Amd64Memory(base, None, 1, disp, seg)
 
-    def _operand(self, sp: _Spec, i: Ins, e: _E) -> ta.Any:  # noqa: C901
+    def _operand(self, sp: _Spec, i: Ins, e: Amd64EmitEnv) -> ta.Any:  # noqa: C901
         kind = sp.kind
         if kind == 'ref':
             ref = self._getarg(sp.which, i)
-            sz = sp.sz if sp.sz is not None else (_SLONG if kwide(i.cls) else _SWORD)
+            sz = sp.sz if sp.sz is not None else (SLONG if kwide(i.cls) else SWORD)
             rt = rtype(ref)
             if rt == RTMP:
                 check(is_reg(ref))
@@ -370,7 +377,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
             if rt == RTMP:
                 check(is_reg(ref))
-                return Amd64Memory(_reg(ref_val(ref), _SLONG), None, 1, 0)
+                return Amd64Memory(_reg(ref_val(ref), SLONG), None, 1, 0)
 
             return die('unreachable')
 
@@ -392,7 +399,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             return Amd64Memory(None, None, 1, 0, Amd64Segment.FS)
         return die(f'unhandled operand spec kind {kind!r}')
 
-    def _emitf(self, s: str, i: Ins, e: _E) -> None:
+    def _emitf(self, s: str, i: Ins, e: Amd64EmitEnv) -> None:
         if s[0] == '+' and req(i.arg1, i.to):
             i = Ins(i.op, i.cls, i.to, i.arg1, i.arg0)
 
@@ -406,7 +413,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         lines = _TEMPLATES.get(s)
         if lines is None:
-            lines = _get_template(s)
+            lines = _TEMPLATE_CACHE.populate(s)
 
         for line in lines:
             mn = line.mnemonic
@@ -429,21 +436,21 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 ops = tuple(self._operand(sp, i, e) for sp in specs)
             self._emit_ops(mnemonic, ops)
 
-    def _emit_neg_mask(self, i: Ins, e: _E) -> None:
-        mask = SymbolRef(f'{self._ctx.T.asloc}fp{stashbits(self._ctx, _NEGMASK[i.cls], 16)}')
-        self._emit(f'xorp{"xxsd"[i.cls]}', Amd64Memory(RIP, None, 1, mask), _reg(ref_val(i.to), _SLONG))
+    def _emit_neg_mask(self, i: Ins, e: Amd64EmitEnv) -> None:
+        mask = SymbolRef(f'{self._target.asloc}fp{stashbits(self._emit_state, NEGMASK[i.cls], 16)}')
+        self._emit(f'xorp{"xxsd"[i.cls]}', Amd64Memory(RIP, None, 1, mask), _reg(ref_val(i.to), SLONG))
 
-    def _emit_symbol_addr(self, i: Ins, e: _E) -> None:
+    def _emit_symbol_addr(self, i: Ins, e: Amd64EmitEnv) -> None:
         con = e.fn.con[ref_val(i.arg0)]
         check(is_reg(i.to) and con.type == CADDR)
-        sym = symbol_name(self._ctx, str_(self._ctx, con.sym.id))
-        reg_to = _reg(ref_val(i.to), _SLONG)
-        if self._ctx.T.apple and (con.sym.type & STHR):
+        sym = symbol_name(self._target, self._strings.str_(con.sym.id))
+        reg_to = _reg(ref_val(i.to), SLONG)
+        if self._target.apple and (con.sym.type & STHR):
             tlvp = SymbolRef(sym, 0, SymbolRefModifier.TLVP)
             self._emit('movq', Amd64Memory(RIP, None, 1, tlvp), reg_to)
             return
 
-        if self._ctx.T.windows and con.sym.type != SGLO:
+        if self._target.windows and con.sym.type != SGLO:
             die('extern/thread unsupported on amd64_win')
 
         if con.sym.type == STHR:
@@ -468,7 +475,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         self._emit_table(i, e)
 
-    def _emit_call_con(self, i: Ins, e: _E) -> None:
+    def _emit_call_con(self, i: Ins, e: Amd64EmitEnv) -> None:
         v = self._con(e.fn.con[ref_val(i.arg0)])
         if isinstance(v, SymbolRef):
             # a direct call to a symbol: through the PLT, as the text frontend relocates one
@@ -476,20 +483,36 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         else:
             self._emit('callq', Amd64Memory(None, None, 1, v))
 
-    def _emit_dbgloc(self, i: Ins, e: _E) -> None:
+    def _emit_dbgloc(self, i: Ins, e: Amd64EmitEnv) -> None:
         self._rec = None
         self._out.dbgloc(ref_val(i.arg0), ref_val(i.arg1))
 
-    def _emit_retaddr(self, i: Ins, e: _E) -> None:
+    def _emit_retaddr(self, i: Ins, e: Amd64EmitEnv) -> None:
         check(e.fp == RBP and is_reg(i.to))
-        self._emit('movq', Amd64Memory(_reg(RBP, _SLONG), None, 1, 8), _reg(ref_val(i.to), _SLONG))
+        self._emit('movq', Amd64Memory(_reg(RBP, SLONG), None, 1, 8), _reg(ref_val(i.to), SLONG))
 
-    def _emit_readtp(self, i: Ins, e: _E) -> None:
+    def _emit_readtp(self, i: Ins, e: Amd64EmitEnv) -> None:
         check(is_reg(i.to))
-        seg = Amd64Segment.GS if self._ctx.T.apple else Amd64Segment.FS
-        self._emit('movq', Amd64Memory(None, None, 1, 0, seg), _reg(ref_val(i.to), _SLONG))
+        seg = Amd64Segment.GS if self._target.apple else Amd64Segment.FS
+        self._emit('movq', Amd64Memory(None, None, 1, 0, seg), _reg(ref_val(i.to), SLONG))
 
-    def _ref_key(self, r: Ref, e: _E) -> ta.Hashable:
+    def _emit_jtaddr(self, i: Ins, e: Amd64EmitEnv) -> None:
+        check(is_reg(i.to))
+        self._rec = None
+        jt_lbl = self._jt_label(rsval(i.arg0))
+        dst_reg = _reg(ref_val(i.to), SLONG)
+
+        def _patch_jtaddr(
+                pc: int,
+                resolve: ta.Callable[[Label], int],
+                _l: Label = jt_lbl,
+                _r: Amd64Register = dst_reg,
+        ) -> bytes:
+            return encode_amd64('leaq', (Amd64Memory(RIP, None, 1, resolve(_l) - (pc + 7)), _r))[0]
+
+        self._asm.buffer.put_patch(7, _patch_jtaddr)
+
+    def _ref_key(self, r: Ref, e: Amd64EmitEnv) -> ta.Hashable:
         """
         The part of an Ins's memo key (asmemit.py) for a ref that is not a temporary: what emitting the Ins reads
         through the ref - a constant's bits, a slot's offset from the frame pointer, the parts of an address, which is
@@ -528,11 +551,11 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         except Exception:  # noqa: BLE001
             return None
 
-    def _emit_epilogue_asm(self, e: _E) -> None:
+    def _emit_epilogue_asm(self, e: Amd64EmitEnv) -> None:
         fn = e.fn
-        rbp = _reg(RBP, _SLONG)
-        rsp = _reg(RSP, _SLONG)
-        emit_cfi = bool(self._ctx.options.get('emit_eh_frame'))
+        rbp = _reg(RBP, SLONG)
+        rsp = _reg(RSP, SLONG)
+        emit_cfi = self._options.emit_eh_frame
         if emit_cfi and (e.fp == RBP or e.fsz or e.nclob):
             self._out.record_cfi(CfiRememberState())
         if fn.dynalloc:
@@ -561,11 +584,11 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         if emit_cfi and (e.fp == RBP or e.fsz or e.nclob):
             self._out.record_cfi(CfiRestoreState())
 
-    def _emit_cold_tramp_asm(self, tr: ColdTramp, lbl: Label, e: _E) -> None:
+    def _emit_cold_tramp_asm(self, tr: ColdTramp, lbl: Label, e: Amd64EmitEnv) -> None:
         fn = e.fn
         check(e.fp == RBP)
-        rbp = _reg(RBP, _SLONG)
-        rsp = _reg(RSP, _SLONG)
+        rbp = _reg(RBP, SLONG)
+        rsp = _reg(RSP, SLONG)
         rdi = Amd64Registers.RDI
         edi = Amd64Registers.EDI
         rsi = Amd64Registers.RSI
@@ -581,7 +604,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         sparse = tr.sparse_regs
         for r in range(1, 16):
             if not sparse or (mask & (1 << r)):
-                self._emit('movq', _reg(r, _SLONG), Amd64Memory(rsp, None, 1, 8 * r))
+                self._emit('movq', _reg(r, SLONG), Amd64Memory(rsp, None, 1, 8 * r))
         if tr.uses_fpr:
             for x in range(15):
                 if not sparse or (mask & (1 << (XMM0 + x))):
@@ -594,7 +617,8 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         elif c_ctx.type == CADDR:
             if c_ctx.sym.type == SEXT:
                 check(not c_ctx.bits)
-                got = SymbolRef(symbol_name(self._ctx, str_(self._ctx, c_ctx.sym.id)), 0, SymbolRefModifier.GOTPCREL)
+                sym_nm = symbol_name(self._target, self._strings.str_(c_ctx.sym.id))
+                got = SymbolRef(sym_nm, 0, SymbolRefModifier.GOTPCREL)
                 self._emit('movq', Amd64Memory(RIP, None, 1, got), rdi)
             else:
                 self._emit('leaq', Amd64Memory(RIP, None, 1, self._con(c_ctx)), rdi)
@@ -636,13 +660,13 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
     def amd64_sysv_asmemitfn(self, fn: Fn) -> None:  # noqa: C901
         asm = self._asm
-        e = _E(ta.cast(ta.TextIO, None), fn)
-        emit_cfi = bool(self._ctx.options.get('emit_eh_frame'))
-        self._out.begin_function(self._ctx, fn.name, fn.lnk)
+        e = Amd64EmitEnv(fn)
+        emit_cfi = self._options.emit_eh_frame
+        self._out.begin_function(self._target, fn.name, fn.lnk)
         self._emit('endbr64')
-        rbp = _reg(RBP, _SLONG)
-        rsp = _reg(RSP, _SLONG)
-        if not fn.leaf or fn.vararg or fn.dynalloc or self._ctx.options.get('no_omit_fp'):
+        rbp = _reg(RBP, SLONG)
+        rsp = _reg(RSP, SLONG)
+        if not fn.leaf or fn.vararg or fn.dynalloc or self._options.no_omit_fp:
             e.fp = RBP
             self._emit('pushq', rbp)
             if emit_cfi:
@@ -663,7 +687,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         if fn.vararg:
             o = -176
             for r in AMD64_SYSV_RSAVE[:6]:
-                self._emit('movq', _reg(r, _SLONG), Amd64Memory(rbp, None, 1, o))
+                self._emit('movq', _reg(r, SLONG), Amd64Memory(rbp, None, 1, o))
                 o += 8
 
             for n in range(8):
@@ -689,7 +713,11 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         cm_labels: list[Label] = []
         if fn.cold_sites:
             tramp_of_site, tramps = plan_coldmaps(
-                self._ctx, fn, lambda ref: self._slot(ref, e), self._FPR_MASK,
+                self._target,
+                fn,
+                lambda ref: self._slot(ref, e),
+                FPR_MASK,
+                stackmap_sink=self._stackmap_sink,
             )
             cm_labels = [Label() for _ in tramps]
             self._out.record_stackmaps(
@@ -701,7 +729,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         # temporary's number, and of any other ref what `_ref_key` says - and that, the frame pointer and the textonly
         # option (the memo's flavor) are all `_emitins` reads to write its instructions. The one thing it writes that
         # they do not decide, the float negation's reference to its mask constant, relocates, and so is not kept.
-        memo: InsMemo = ins_memo(self._ctx, (self._ctx.T.name, bool(self._ctx.options.get('textonly')), e.fp))
+        memo: InsMemo = ins_memo(self._emit_state, (self._target.name, self._options.textonly, e.fp))
         buf = asm.buffer
 
         lbl = False
@@ -724,19 +752,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                     continue
 
                 if op_i == O.jtaddr:
-                    check(is_reg(i.to))
-                    jt_lbl = self._jt_label(rsval(i.arg0))
-                    dst_reg = _reg(ref_val(i.to), _SLONG)
-
-                    def _patch_jtaddr(
-                            pc: int,
-                            resolve: ta.Callable[[Label], int],
-                            _l: Label = jt_lbl,
-                            _r: Amd64Register = dst_reg,
-                    ) -> bytes:
-                        return encode_amd64('leaq', (Amd64Memory(RIP, None, 1, resolve(_l) - (pc + 7)), _r))[0]
-
-                    buf.put_patch(7, _patch_jtaddr)
+                    self._emit_jtaddr(i, e)
                     run_data = None
                     continue
 
@@ -811,7 +827,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 jtables.append((jid, tb.targets or []))
             ja = tb.jmp.arg
             if is_reg(ja):
-                self._emit('jmpq', _reg(ref_val(ja), _SLONG))
+                self._emit('jmpq', _reg(ref_val(ja), SLONG))
             elif rtype(ja) == RSLOT:
                 self._emit('jmpq', self._slot_mem(ja, e))
             else:
@@ -827,7 +843,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             else:
                 asm.emit('jmp', self._label(dst))
 
-        abort = self._ctx.check_abort
+        abort = self._check_abort
         blk_i = 0
         b: Blk | None = fn.start
         while b is not None:
@@ -900,13 +916,30 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
                     buf.put_patch(4, _patch_jt_entry)
 
-        self._ctx[self._sysv_id0] += fn.nblk
+        self._emit_state[SysvId0Key] += fn.nblk
         self._out.end_function()
 
 
-def amd64_sysv_asmemitfn(ctx: Context, fn: Fn, out: AsmOut) -> None:
+def amd64_sysv_asmemitfn(
+        fn: Fn,
+        target: Target,
+        strings: StringTable,
+        emit_state: EmitState,
+        out: AsmOut,
+        options: CompileOptions = DEFAULT_OPTIONS,
+        stackmap_sink: StackMapSink | None = None,
+        check_abort: ta.Callable[[], None] | None = None,
+) -> None:
     lea_adds(fn)
-    _Amd64SysvAsmEmitfn(ctx, out).amd64_sysv_asmemitfn(fn)
+    _Amd64SysvAsmEmitfn(
+        target,
+        strings,
+        emit_state,
+        out,
+        options=options,
+        stackmap_sink=stackmap_sink,
+        check_abort=check_abort,
+    ).amd64_sysv_asmemitfn(fn)
 
 
 # System V AMD64 ABI Table 3.36 DWARF register numbers for QBE callee-saved GPRs (`AMD64_SYSV_RCLOB`).

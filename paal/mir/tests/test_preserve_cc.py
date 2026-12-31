@@ -25,10 +25,10 @@ from ...asm.amd64.assembler import Amd64Assembler
 from ...asm.amd64.operands import Amd64Memory
 from ...llpy.preserve import PRESERVE_WRAPPERS
 from ...llpy.preserve import assemble_preserve_wrapper
-from ...qbe import util as qbe_util
 from ...qbe.amd64 import targ as amd64_targ
 from ...qbe.arm64 import targ as arm64_targ
 from ...qbe.driver import Driver
+from ...qbe.ir.options import CompileOptions
 from ...qbe.rv64 import targ as rv64_targ
 from ...targets import Target
 from ...targets import get_native_target
@@ -190,12 +190,9 @@ def test_adversarial_clobber_execution_and_via_text_parity(n_gargs: int, void_re
             assert 'preserve_' not in il_text
 
         for t_fn in (amd64_targ.t_amd64_sysv, arm64_targ.t_arm64, rv64_targ.t_rv64):
-            ctx = qbe_util.Context()
-            qbe_util.set_target(ctx, t_fn())
-            ctx.options['fast'] = fast
-            ctx.options['verify_analyses'] = True
+            opts = CompileOptions(fast=fast, verify_analyses=True)
             out = io.StringIO()
-            Driver(ctx, out).parse(io.StringIO(il_text), '<preserve-test>')
+            Driver(t_fn(), out, options=opts).parse(io.StringIO(il_text), '<preserve-test>')
             assert out.getvalue()
 
         cm = _rt.CodeMemory(len(code_dir))

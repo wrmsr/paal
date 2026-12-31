@@ -12,12 +12,12 @@ from ...asm.arches import Arch
 from ...asm.dialects import AsmDialect
 from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
-from .. import util
 from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
-from ..asmemit import AsmOut
 from ..driver import Driver
-from ..rega import _Rega
+from ..emit.asm import AsmOut
+from ..ir.options import CompileOptions
+from ..regalloc.rega.state import _Rega
 from . import fuzz
 
 
@@ -25,11 +25,9 @@ from . import fuzz
 
 
 def _compile_asm(il: str, arch: str, *, textonly: bool = True) -> str:
-    ctx = util.Context()
-    util.set_target(ctx, amd64_targ.t_amd64_sysv() if arch == 'amd64' else arm64_targ.t_arm64())
-    ctx.options['textonly'] = textonly
+    target = amd64_targ.t_amd64_sysv() if arch == 'amd64' else arm64_targ.t_arm64()
     buf = io.StringIO()
-    Driver(ctx, buf).parse(io.StringIO(il), '<test>')
+    Driver(target, buf, options=CompileOptions(textonly=textonly)).parse(io.StringIO(il), '<test>')
     return buf.getvalue()
 
 
@@ -37,13 +35,13 @@ def _compile_both_and_check_parity(il: str, arch: str, *, textonly: bool = True)
     """Compile via both text emitter and direct AsmOut emitter and assert byte-identical .text."""
 
     asm_text = _compile_asm(il, arch, textonly=textonly)
-    ctx = util.Context()
-    util.set_target(ctx, amd64_targ.t_amd64_sysv() if arch == 'amd64' else arm64_targ.t_arm64())
-    ctx.options['textonly'] = textonly
+    target = amd64_targ.t_amd64_sysv() if arch == 'amd64' else arm64_targ.t_arm64()
+    opts = CompileOptions(textonly=textonly)
     asm_arch = Arch.AMD64 if arch == 'amd64' else Arch.ARM64
     out = AsmOut(asm_arch)
-    Driver(ctx, None, asm=out).parse(io.StringIO(il), '<test>')
-    mod_direct = out.finish(ctx)
+    drv = Driver(target, None, asm=out, options=opts)
+    drv.parse(io.StringIO(il), '<test>')
+    mod_direct = out.finish(target, drv.emit_state, options=opts)
     mod_text = assemble_text(asm_text, asm_arch, dialect=AsmDialect.ELF)
     b_direct = next(s.data for s in mod_direct.sections if s.kind == SectionKind.TEXT)
     b_text = next(s.data for s in mod_text.sections if s.kind == SectionKind.TEXT)
@@ -319,29 +317,24 @@ def test_arm64_lse_casb_and_flag_fusion():
     il_zero = _atomic_il(256)  # exp=0, des=1 (ob_mutex try-lock shape!)
     for src_il in (il, il_zero):
         # 1. Explicit lse=False emits LL/SC
-        ctx_llsc = util.Context()
-        util.set_target(ctx_llsc, arm64_targ.t_arm64(lse=False))
-        ctx_llsc.options['textonly'] = True
+        opts_txt = CompileOptions(textonly=True)
         buf_llsc = io.StringIO()
-        Driver(ctx_llsc, buf_llsc).parse(io.StringIO(src_il), '-')
+        Driver(arm64_targ.t_arm64(lse=False), buf_llsc, options=opts_txt).parse(io.StringIO(src_il), '-')
         asm_llsc = buf_llsc.getvalue()
         assert 'ldaxrb' in asm_llsc and 'stlxrb' in asm_llsc and 'casalb' not in asm_llsc and 'cset' not in asm_llsc
 
         # 2. Explicit lse=True emits single-instruction LSE `casalb` and matches text-parsed bytes identically
-        ctx_lse = util.Context()
-        util.set_target(ctx_lse, arm64_targ.t_arm64(lse=True))
-        ctx_lse.options['textonly'] = True
         buf_lse = io.StringIO()
-        Driver(ctx_lse, buf_lse).parse(io.StringIO(src_il), '-')
+        Driver(arm64_targ.t_arm64(lse=True), buf_lse, options=opts_txt).parse(io.StringIO(src_il), '-')
         asm_lse = buf_lse.getvalue()
         assert 'casalb' in asm_lse and 'ldaxrb' not in asm_lse and 'stlxrb' not in asm_lse and 'cset' not in asm_lse
 
-        ctx_dir = util.Context()
-        util.set_target(ctx_dir, arm64_targ.t_arm64(lse=True))
-        ctx_dir.options.update(ssa_input=True, textonly=True)
+        target_dir = arm64_targ.t_arm64(lse=True)
+        opts_dir = CompileOptions(ssa_input=True, textonly=True)
         out = AsmOut(Arch.ARM64)
-        Driver(ctx_dir, None, asm=out).parse(io.StringIO(src_il), '-')
-        mod_direct = out.finish(ctx_dir)
+        drv_dir = Driver(target_dir, None, asm=out, options=opts_dir)
+        drv_dir.parse(io.StringIO(src_il), '-')
+        mod_direct = out.finish(target_dir, drv_dir.emit_state, options=opts_dir)
         mod_text = assemble_text(asm_lse, Arch.ARM64, dialect=AsmDialect.ELF)
         b_direct = next(s.data for s in mod_direct.sections if s.kind == SectionKind.TEXT)
         b_text = next(s.data for s in mod_text.sections if s.kind == SectionKind.TEXT)
@@ -368,12 +361,12 @@ export function w $cas_branch(l %p, l %packed) {
     ret 200
 }
 """
-    ctx_exec = util.Context()
-    util.set_target(ctx_exec, arm64_targ.t_arm64(lse=True))
-    ctx_exec.options.update(ssa_input=True, textonly=True)
+    target_exec = arm64_targ.t_arm64(lse=True)
+    opts_exec = CompileOptions(ssa_input=True, textonly=True)
     out_exec = AsmOut(Arch.ARM64)
-    Driver(ctx_exec, None, asm=out_exec).parse(io.StringIO(exec_il), '-')
-    obj = ElfWriter(Arch.ARM64).write(out_exec.finish(ctx_exec))
+    drv_exec = Driver(target_exec, None, asm=out_exec, options=opts_exec)
+    drv_exec.parse(io.StringIO(exec_il), '-')
+    obj = ElfWriter(Arch.ARM64).write(out_exec.finish(target_exec, drv_exec.emit_state, options=opts_exec))
     drv = """
 #include <stdint.h>
 extern int try_lock(uint8_t *p);
@@ -432,7 +425,7 @@ export function l $sum_ret(l %n) {
 @pytest.mark.parametrize('arch', ['amd64', 'arm64'])
 def test_rega_skips_temporaries_seeded_by_successors(arch, monkeypatch):
     # The loop has live-outs to allocate, but its predecessor can inherit its assignments.
-    original = _Rega._ralloctry
+    original = _Rega.ralloctry
     attempts = 0
 
     def observe(self, m, t, try_):
@@ -442,7 +435,7 @@ def test_rega_skips_temporaries_seeded_by_successors(arch, monkeypatch):
             attempts += 1
         return original(self, m, t, try_)
 
-    monkeypatch.setattr(_Rega, '_ralloctry', observe)
+    monkeypatch.setattr(_Rega, 'ralloctry', observe)
     il = """
 export function l $count(l %n, l %a, l %b) {
 @start
@@ -975,7 +968,7 @@ def test_check_abort_safepoints_mid_pass_and_parity(arch):
     import lzma
 
     from ...mir import backend
-    from .. import parse
+    from ..frontend import parse
 
     case_path = os.path.join(
         os.path.dirname(__file__),
@@ -1163,8 +1156,8 @@ export function w $out_of_neg_range(w %x) {
 def test_emit_branch_targets_hot_polarity():
     """When neither successor is the fallthrough block, `branch_targets` picks the hotter target for the jcc."""
 
-    from .. import emit as qbe_emit
-    from ..types import Blk
+    from ..emit import text as qbe_emit
+    from ..ir.types import Blk
 
     hdr = Blk(name='hdr', loop=10)
     exit_b = Blk(name='exit', loop=1)
@@ -1423,18 +1416,16 @@ export function l $idiom_var(l %x, w %s) {
     assert 'roll $11,' in asm_base and 'rolq %cl,' in asm_base, asm_base
 
     # Also verify amd64 hardware `popcnt` path (text + AsmOut parity).
-    ctx_t = util.Context()
-    util.set_target(ctx_t, amd64_targ.t_amd64_sysv(popcnt=True))
     buf_t = io.StringIO()
-    Driver(ctx_t, buf_t).parse(io.StringIO(il), '<test>')
+    Driver(amd64_targ.t_amd64_sysv(popcnt=True), buf_t).parse(io.StringIO(il), '<test>')
     asm_hw = buf_t.getvalue()
     assert 'popcntl' in asm_hw and 'popcntq' in asm_hw, asm_hw
 
-    ctx_a = util.Context()
-    util.set_target(ctx_a, amd64_targ.t_amd64_sysv(popcnt=True))
+    target_a = amd64_targ.t_amd64_sysv(popcnt=True)
     out_a = AsmOut(Arch.AMD64)
-    Driver(ctx_a, None, asm=out_a).parse(io.StringIO(il), '<test>')
-    mod_a = out_a.finish(ctx_a)
+    drv_a = Driver(target_a, None, asm=out_a)
+    drv_a.parse(io.StringIO(il), '<test>')
+    mod_a = out_a.finish(target_a, drv_a.emit_state)
     assert any(s.data for s in mod_a.sections)
 
     asm_arm = _compile_both_and_check_parity(il, 'arm64')
@@ -1595,8 +1586,8 @@ export function $big_blit(l %src, l %dst) {
 def test_unlikely_layout_polarity_and_ifconvert_veto():
     """Verify `.unlikely` orders after normal and before `.cold`, biases `branch_targets`, and vetoes `ifconvert`."""
 
-    from .. import emit as qbe_emit
-    from ..types import Blk
+    from ..emit import text as qbe_emit
+    from ..ir.types import Blk
 
     norm = Blk(name='norm', loop=1)
     unl = Blk(name='slow.unlikely', loop=1)
@@ -1809,11 +1800,11 @@ export function w $threaded_vm(l %ops, w %n) {
     assert er_a.count('\tret\n') >= 2, er_a
 
     def _compile_asmemit(src_il: str, arch: str):
-        ctx = util.Context()
-        util.set_target(ctx, amd64_targ.t_amd64_sysv() if arch == 'amd64' else arm64_targ.t_arm64())
+        target = amd64_targ.t_amd64_sysv() if arch == 'amd64' else arm64_targ.t_arm64()
         out_mod = AsmOut(Arch.AMD64 if arch == 'amd64' else Arch.ARM64)
-        Driver(ctx, None, asm=out_mod).parse(io.StringIO(src_il), '<test>')
-        return out_mod.finish(ctx)
+        drv = Driver(target, None, asm=out_mod)
+        drv.parse(io.StringIO(src_il), '<test>')
+        return out_mod.finish(target, drv.emit_state)
 
     # Verify shared `jmptab` tail duplication on both amd64 and arm64 (text + AsmOut).
     vm_x = _compile_asm(vm_il, 'amd64')

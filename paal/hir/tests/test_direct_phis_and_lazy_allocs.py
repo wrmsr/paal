@@ -9,7 +9,6 @@ from ...mir import backend as mir_backend
 from ...mir.nodes import Alloc
 from ...mir.nodes import Phi as MirPhi
 from ...mir.peephole import inst_uses
-from ...qbe import util as qbe_util
 from ..lowering.inputs import LowerOptions
 from ..lowering.inputs import LowerTarget
 from ..lowering.mirlowering import Lowerer
@@ -114,24 +113,26 @@ def test_direct_phis_differential_ssacheck_and_via_text_parity(arch: str) -> Non
 
     leg_direct = legalize(mir_direct, helpers)
     # Run full QBE `ssacheck` (`trusted_ir=False`) + `verify_analyses=True` + `via_text=True` byte identity!
-    orig_ctx = mir_backend._context
-
-    def _checked_ctx(*a: ta.Any, **kw: ta.Any) -> qbe_util.Context:
-        c = orig_ctx(*a, **kw)
-        c.options['trusted_ir'] = False
-        c.options['verify_analyses'] = True
-        return c
-
-    mir_backend._context = _checked_ctx
-    try:
-        sm_d: dict = {}
-        sm_t: dict = {}
-        c_d = mir_backend.assemble(leg_direct, arch, via_text=False, stackmaps_out=sm_d)
-        c_t = mir_backend.assemble(leg_direct, arch, via_text=True, stackmaps_out=sm_t)
-        assert c_d == c_t
-        assert sm_d == sm_t
-    finally:
-        mir_backend._context = orig_ctx
+    sm_d: dict = {}
+    sm_t: dict = {}
+    c_d = mir_backend.assemble(
+        leg_direct,
+        arch,
+        via_text=False,
+        stackmaps_out=sm_d,
+        trusted_ir=False,
+        verify_analyses=True,
+    )
+    c_t = mir_backend.assemble(
+        leg_direct,
+        arch,
+        via_text=True,
+        stackmaps_out=sm_t,
+        trusted_ir=False,
+        verify_analyses=True,
+    )
+    assert c_d == c_t
+    assert sm_d == sm_t
 
 
 def test_direct_phis_semantic_swaps_deopts_handlers_and_generators() -> None:

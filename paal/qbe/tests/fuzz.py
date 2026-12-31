@@ -40,14 +40,13 @@ import typing as ta
 from ...asm.arches import Arch
 from ...asm.objfmts.elf.writing import ElfWriter
 from ...utils import dataclasses as dc
-from .. import util
 from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
-from ..asmemit import AsmOut
-from ..check import nn
 from ..driver import Driver
+from ..emit.asm import AsmOut
+from ..ir.check import nn
+from ..ir.options import CompileOptions
 from ..rv64 import targ as rv64_targ
-from ..util import Context
 from . import harness
 
 
@@ -551,22 +550,22 @@ _DIRECT_ARCHES = frozendict({'amd64': Arch.AMD64, 'arm64': Arch.ARM64})
 
 
 def compile_text(il: str, target: str) -> str:
-    ctx = Context()
-    util.set_target(ctx, _TARGETS[target]())
+    targ = _TARGETS[target]()
     out = io.StringIO()
-    Driver(ctx, out).parse(io.StringIO(il), '-')
-    nn(ctx.T.emitfin)(ctx, out)
+    drv = Driver(targ, out)
+    drv.parse(io.StringIO(il), '-')
+    nn(targ.emitfin)(targ, drv.emit_state, out)
     return out.getvalue()
 
 
 def compile_object(il: str, target: str, *, fast: bool = False) -> bytes:
-    ctx = Context()
-    util.set_target(ctx, _TARGETS[target]())
-    ctx.options.update(ssa_input=True, textonly=True, fast=fast)
+    targ = _TARGETS[target]()
+    opts = CompileOptions(ssa_input=True, textonly=True, fast=fast)
     arch = _DIRECT_ARCHES[target]
     out = AsmOut(arch)
-    Driver(ctx, None, asm=out).parse(io.StringIO(il), '-')
-    return ElfWriter(arch).write(out.finish(ctx))
+    drv = Driver(targ, None, asm=out, options=opts)
+    drv.parse(io.StringIO(il), '-')
+    return ElfWriter(arch).write(out.finish(targ, drv.emit_state, options=opts))
 
 
 def runner(target: str) -> tuple[list[str], list[str]] | None:
