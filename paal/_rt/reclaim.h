@@ -78,6 +78,7 @@ tcs_fast_get(PyThreadState *tstate)
     if (__builtin_expect(tcs != NULL && _Py_atomic_load_ptr_relaxed(&tcs->tstate) == tstate, 1)) {
         return tcs;
     }
+
     return tcs_get_or_init_slow(tstate);
 }
 
@@ -97,9 +98,11 @@ active_code_guard_enter(PyThreadState *tstate, void *entry)
     ThreadCodeState *tcs = tcs_fast_get(tstate);
     uint64_t d = _Py_atomic_load_uint64_relaxed(&tcs->depth);
     void **slots = (void **)_Py_atomic_load_ptr_relaxed(&tcs->slots);
+
     if (__builtin_expect(d >= _Py_atomic_load_uint64_relaxed(&tcs->cap), 0)) {
         slots = tcs_grow_slots(tcs);
     }
+
     _Py_atomic_store_ptr_relaxed(&slots[d], entry);
     _Py_atomic_store_uint64_release(&tcs->depth, d + 1);
     return (ActiveCodeGuard){tcs, d, true};

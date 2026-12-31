@@ -152,12 +152,14 @@ typedef struct RtState {
     PyTypeObject *code_memory_type;
     PyTypeObject *raw_words_type;
     PyTypeObject *profile_store_type;
+
     // Hookless vectorcall mode (docs/74)
     int hookless;
     PyObject *monitoring_disable;
     PyMutex swap_mutex;
     PyObject *swap_pending;
     void *self_swap_pending;        // PyObjVec* of self-accel funcs awaiting vectorcall swap (swap_mutex)
+
     // Synchronous single-thread debug mode (invoked on the calling thread instead of background workers)
     PyObject *sync_callback;
     int sync_pending;
@@ -172,6 +174,7 @@ get_state(PyObject *module);
 // LOAD_ATTR sites taking the generic path, counted per (code, byte offset) while diagnostics ask for it (docs/50).
 extern int diag_attr_misses;
 extern uint64_t own_monitors;
+
 void
 count_attr_miss(PyCodeObject *code, Py_ssize_t offset);
 
@@ -319,6 +322,7 @@ frame_bytecode(_PyInterpreterFrame *frame, PyCodeObject *code)
     if (frame->tlbc_index == 0) {
         return _PyCode_CODE(code);
     }
+
     return (_Py_CODEUNIT *)(_PyCode_GetTLBCArray(code)->entries[frame->tlbc_index]);
 }
 
@@ -350,15 +354,18 @@ frame_push(
 ) {
     _PyInterpreterFrame *frame = (_PyInterpreterFrame *)tstate->datastack_top;
     tstate->datastack_top += framesize;
+
     frame->previous = previous;
     frame->f_funcobj = func;
     frame->f_executable = PyStackRef_FromPyObjectNew((PyObject *)code);
+
     PyFunctionObject *func_obj = (PyFunctionObject *)PyStackRef_AsPyObjectBorrow(func);
     frame->f_builtins = func_obj->func_builtins;
     frame->f_globals = func_obj->func_globals;
     frame->f_locals = NULL;
     frame->stackpointer = frame->localsplus + nlocalsplus;
     frame->frame_obj = NULL;
+
     if (((_PyThreadStateImpl *)tstate)->tlbc_index == 0) {
         frame->instr_ptr = _PyCode_CODE(code);
         frame->tlbc_index = 0;
@@ -366,14 +373,18 @@ frame_push(
     else {
         _PyFrame_InitializeTLBC(tstate, frame, code);
     }
+
     frame->return_offset = 0;
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+
 #ifdef Py_DEBUG
     frame->lltrace = 0;
 #endif
+
     for (int i = null_locals_from; i < nlocalsplus; i++) {
         frame->localsplus[i] = PyStackRef_NULL;
     }
+
     return frame;
 }

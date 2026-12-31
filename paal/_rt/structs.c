@@ -43,6 +43,7 @@ struct_meta_destroy(PyObject *cap)
         PyErr_Clear();
         return;
     }
+
     PyMem_RawFree(p);
 }
 
@@ -197,6 +198,7 @@ get_struct_meta(PyTypeObject *tp)
     if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0 || !is_struct_dealloc(tp->tp_dealloc)) {
         return NULL;
     }
+
     const StructMeta *meta = (const StructMeta *)(((PyHeapTypeObject *)tp)->ht_token);
     return (meta != NULL && meta->magic == STRUCT_META_MAGIC) ? meta : NULL;
 }
@@ -209,6 +211,7 @@ struct_clear_slots_slow(PyObject *self, PyTypeObject *base)
         if (m == NULL) {
             continue;
         }
+
         for (; m->name != NULL; ++m) {
             if (m->type == Py_T_OBJECT_EX) {
                 PyObject **slot = (PyObject **)((char *)self + m->offset);
@@ -222,26 +225,32 @@ static void
 struct_dealloc_slow(PyObject *self)
 {
     PyTypeObject *tp = Py_TYPE(self);
+
     if (is_struct_dealloc(tp->tp_dealloc) && tp->tp_finalize != NULL) {
         if (PyObject_CallFinalizerFromDealloc(self) < 0) {
             return;
         }
     }
+
     if (PyType_IS_GC(tp)) {
         PyObject_GC_UnTrack(self);
     }
+
     if (tp->tp_weaklistoffset != 0) {
         PyObject_ClearWeakRefs(self);
     }
+
     PyTypeObject *base = tp;
     while (base != NULL && !is_struct_dealloc(base->tp_dealloc)) {
         base = base->tp_base;
     }
+
     if (base != NULL) {
         const StructMeta *meta = get_struct_meta(base);
         if (meta != NULL) {
             char *pbase = (char *)self;
             const uint16_t *offs = meta->obj_offsets;
+
             for (uint16_t i = 0, n = meta->n_obj; i < n; ++i) {
                 PyObject **slot = (PyObject **)(pbase + offs[i]);
                 Py_CLEAR(*slot);
@@ -250,6 +259,7 @@ struct_dealloc_slow(PyObject *self)
             struct_clear_slots_slow(self, base);
         }
     }
+
     tp->tp_free(self);
     _Py_DECREF_TYPE(tp);
 }
@@ -264,10 +274,12 @@ struct_dealloc_pod(PyObject *self)
                 return;
             }
         }
+
         PyObject_Free(self);
         _Py_DECREF_TYPE(tp);
         return;
     }
+
     tp->tp_free(self);
     _Py_DECREF_TYPE(tp);
 }
@@ -282,13 +294,16 @@ struct_dealloc_nogc(PyObject *self)
                 return;
             }
         }
+
         if (__builtin_expect(tp->tp_weaklistoffset != 0, 0)) {
             PyObject_ClearWeakRefs(self);
         }
+
         const StructMeta *meta = (const StructMeta *)(((PyHeapTypeObject *)tp)->ht_token);
         if (__builtin_expect(meta != NULL, 1)) {
             char *pbase = (char *)self;
             const uint16_t *offs = meta->obj_offsets;
+
             for (uint16_t i = 0, n = meta->n_obj; i < n; ++i) {
                 PyObject **slot = (PyObject **)(pbase + offs[i]);
                 PyObject *val = *slot;
@@ -300,10 +315,12 @@ struct_dealloc_nogc(PyObject *self)
         } else {
             struct_clear_slots_slow(self, tp);
         }
+
         PyObject_Free(self);
         _Py_DECREF_TYPE(tp);
         return;
     }
+
     struct_dealloc_slow(self);
 }
 
@@ -317,14 +334,18 @@ struct_dealloc_gc(PyObject *self)
                 return;
             }
         }
+
         PyObject_GC_UnTrack(self);
+
         if (__builtin_expect(tp->tp_weaklistoffset != 0, 0)) {
             PyObject_ClearWeakRefs(self);
         }
+
         const StructMeta *meta = (const StructMeta *)(((PyHeapTypeObject *)tp)->ht_token);
         if (__builtin_expect(meta != NULL, 1)) {
             char *pbase = (char *)self;
             const uint16_t *offs = meta->obj_offsets;
+
             for (uint16_t i = 0, n = meta->n_obj; i < n; ++i) {
                 PyObject **slot = (PyObject **)(pbase + offs[i]);
                 PyObject *val = *slot;
@@ -336,10 +357,12 @@ struct_dealloc_gc(PyObject *self)
         } else {
             struct_clear_slots_slow(self, tp);
         }
+
         tp->tp_free(self);
         _Py_DECREF_TYPE(tp);
         return;
     }
+
     struct_dealloc_slow(self);
 }
 
@@ -348,27 +371,33 @@ struct_traverse(PyObject *self, visitproc visit, void *arg)
 {
     PyTypeObject *tp = Py_TYPE(self);
     Py_VISIT(tp);
+
     PyTypeObject *base = tp;
     while (base != NULL && base->tp_traverse != struct_traverse) {
         base = base->tp_base;
     }
+
     if (base != NULL) {
         const StructMeta *meta = get_struct_meta(base);
         if (meta != NULL) {
             char *pbase = (char *)self;
             const uint16_t *offs = meta->obj_offsets;
+
             for (uint16_t i = 0, n = meta->n_obj; i < n; ++i) {
                 PyObject *val = *(PyObject **)(pbase + offs[i]);
                 Py_VISIT(val);
             }
+
             return 0;
         }
     }
+
     for (PyTypeObject *cur = base; cur != NULL && cur != &PyBaseObject_Type; cur = cur->tp_base) {
         const PyMemberDef *m = cur->tp_members;
         if (m == NULL) {
             continue;
         }
+
         for (; m->name != NULL; ++m) {
             if (m->type == Py_T_OBJECT_EX) {
                 PyObject *val = *(PyObject **)((char *)self + m->offset);
@@ -376,6 +405,7 @@ struct_traverse(PyObject *self, visitproc visit, void *arg)
             }
         }
     }
+
     return 0;
 }
 
@@ -386,19 +416,24 @@ struct_clear(PyObject *self)
     while (base != NULL && base->tp_clear != struct_clear) {
         base = base->tp_base;
     }
+
     if (base != NULL) {
         const StructMeta *meta = get_struct_meta(base);
         if (meta != NULL) {
             char *pbase = (char *)self;
             const uint16_t *offs = meta->obj_offsets;
+
             for (uint16_t i = 0, n = meta->n_obj; i < n; ++i) {
                 PyObject **slot = (PyObject **)(pbase + offs[i]);
                 Py_CLEAR(*slot);
             }
+
             return 0;
         }
+
         struct_clear_slots_slow(self, base);
     }
+
     return 0;
 }
 
@@ -408,36 +443,44 @@ is_supported_base(PyTypeObject *b, bool no_gc)
     if (b == &PyBaseObject_Type) {
         return true;
     }
+
     if (b->tp_itemsize != 0) {
         PyErr_Format(PyExc_TypeError, "struct type cannot inherit from variable-size base '%s'", b->tp_name);
         return false;
     }
+
     if (b->tp_dictoffset != 0 || (b->tp_flags & (Py_TPFLAGS_MANAGED_DICT | Py_TPFLAGS_INLINE_VALUES)) != 0) {
         PyErr_Format(PyExc_TypeError, "struct type cannot inherit from __dict__ base '%s'", b->tp_name);
         return false;
     }
+
     if (b->tp_new != PyBaseObject_Type.tp_new || b->tp_alloc != PyType_GenericAlloc) {
         PyErr_Format(PyExc_TypeError, "struct type cannot inherit from custom-allocator base '%s'", b->tp_name);
         return false;
     }
+
     if (no_gc && PyType_IS_GC(b)) {
         PyErr_Format(PyExc_TypeError, "no_gc struct type cannot inherit from GC-tracked base '%s'", b->tp_name);
         return false;
     }
+
     if (b->tp_basicsize > (Py_ssize_t)(sizeof(PyObject))) {
         if ((b->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0) {
             PyErr_Format(PyExc_TypeError, "struct type cannot inherit from non-heap base '%s'", b->tp_name);
             return false;
         }
+
         if (get_struct_meta(b) == NULL && !is_struct_dealloc(b->tp_dealloc)) {
             for (PyTypeObject *cur = b; cur != NULL && cur != &PyBaseObject_Type; cur = cur->tp_base) {
                 if ((cur->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0) {
                     PyErr_Format(PyExc_TypeError, "struct type cannot inherit from non-heap base '%s'", cur->tp_name);
                     return false;
                 }
+
                 if (is_struct_dealloc(cur->tp_dealloc)) {
                     break;
                 }
+
                 if (cur->tp_basicsize > (Py_ssize_t)(sizeof(PyObject)) && cur->tp_members == NULL) {
                     PyErr_Format(PyExc_TypeError, "struct type cannot inherit from opaque base '%s'", cur->tp_name);
                     return false;
@@ -445,6 +488,7 @@ is_supported_base(PyTypeObject *b, bool no_gc)
             }
         }
     }
+
     return true;
 }
 
@@ -463,6 +507,7 @@ py_is_pod_struct_type(PyObject *module, PyObject *arg)
     if (!PyType_Check(arg)) {
         Py_RETURN_FALSE;
     }
+
     PyTypeObject *tp = (PyTypeObject *)arg;
     if (
         (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0 &&
@@ -474,6 +519,7 @@ py_is_pod_struct_type(PyObject *module, PyObject *arg)
     ) {
         Py_RETURN_TRUE;
     }
+
     Py_RETURN_FALSE;
 }
 RT_METHOD(
@@ -496,12 +542,14 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         (char *)("weakref"),
         NULL,
     };
+
     const char *name = NULL;
     PyObject *bases_obj = NULL;
     PyObject *meta_obj = Py_None;
     PyObject *members_obj = NULL;
     int no_gc = 0;
     int weakref = 0;
+
     if (!PyArg_ParseTupleAndKeywords(
         args,
         kwargs,
@@ -531,6 +579,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
             PyErr_SetString(PyExc_TypeError, "metaclass must be a subtype of type or None");
             return NULL;
         }
+
         meta = (PyTypeObject *)meta_obj;
     }
 
@@ -538,24 +587,29 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     PyTypeObject *solid_base = NULL;
     bool base_has_weakref = false;
     Py_ssize_t n_bases = PyTuple_GET_SIZE(bases_obj);
+
     for (Py_ssize_t i = 0; i < n_bases; ++i) {
         PyObject *item = PyTuple_GET_ITEM(bases_obj, i);
         if (!PyType_Check(item)) {
             PyErr_SetString(PyExc_TypeError, "bases must contain only types");
             return NULL;
         }
+
         PyTypeObject *b = (PyTypeObject *)item;
         if (!is_supported_base(b, no_gc != 0)) {
             return NULL;
         }
+
         if (b->tp_weaklistoffset != 0) {
             base_has_weakref = true;
         }
+
         if (b->tp_basicsize > (Py_ssize_t)(sizeof(PyObject))) {
             if (solid_base != NULL && !PyType_IsSubtype(b, solid_base) && !PyType_IsSubtype(solid_base, b)) {
                 PyErr_SetString(PyExc_TypeError, "multiple bases have incompatible instance layouts");
                 return NULL;
             }
+
             if (solid_base == NULL || b->tp_basicsize > base_size) {
                 solid_base = b;
                 base_size = b->tp_basicsize;
@@ -567,6 +621,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     if (members_seq == NULL) {
         return NULL;
     }
+
     Py_ssize_t n_members = PySequence_Fast_GET_SIZE(members_seq);
     PyObject *names_tuple = n_members > 0 ? PyTuple_New(n_members) : NULL;
     if (n_members > 0 && names_tuple == NULL) {
@@ -590,6 +645,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
                 Py_DECREF(members_seq);
                 return PyErr_NoMemory();
             }
+
             for (uint16_t i = 0; i < bmeta->n_obj; ++i) {
                 if (!ssize_vec_push(&all_obj_offsets, bmeta->obj_offsets[i])) {
                     Py_XDECREF(names_tuple);
@@ -603,6 +659,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
                 if (m == NULL) {
                     continue;
                 }
+
                 for (; m->name != NULL; ++m) {
                     if (m->type == Py_T_OBJECT_EX) {
                         if (!ssize_vec_push(&all_obj_offsets, m->offset)) {
@@ -626,6 +683,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
             Py_DECREF(members_seq);
             return NULL;
         }
+
         PyObject *fname_obj = PyTuple_GET_ITEM(pair, 0);
         PyObject *kind_obj = PyTuple_GET_ITEM(pair, 1);
         if (!PyUnicode_CheckExact(fname_obj) || !PyUnicode_CheckExact(kind_obj)) {
@@ -634,6 +692,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
             Py_DECREF(members_seq);
             return NULL;
         }
+
         const char *cname = PyUnicode_AsUTF8(fname_obj);
         const char *ckind = PyUnicode_AsUTF8(kind_obj);
         if (cname == NULL || ckind == NULL) {
@@ -641,6 +700,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
             Py_DECREF(members_seq);
             return NULL;
         }
+
         MemberKindInfo info = {0};
         if (!parse_member_kind(ckind, &info)) {
             PyErr_Format(PyExc_ValueError, "unknown struct member kind: %R", kind_obj);
@@ -648,6 +708,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
             Py_DECREF(members_seq);
             return NULL;
         }
+
         off = align_up(off, info.align);
         PyTuple_SET_ITEM(names_tuple, i, Py_NewRef(fname_obj));
         if (!member_def_vec_push(&defs, (PyMemberDef){cname, info.py_type, off, 0, NULL})) {
@@ -655,6 +716,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
             Py_DECREF(members_seq);
             return PyErr_NoMemory();
         }
+
         if (info.py_type == Py_T_OBJECT_EX) {
             if (!ssize_vec_push(&all_obj_offsets, off)) {
                 Py_XDECREF(names_tuple);
@@ -662,8 +724,10 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
                 return PyErr_NoMemory();
             }
         }
+
         off += info.size;
     }
+
     Py_DECREF(members_seq);
 
     bool has_weakref = base_has_weakref || (weakref != 0);
@@ -673,6 +737,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
             Py_XDECREF(names_tuple);
             return PyErr_NoMemory();
         }
+
         off += (Py_ssize_t)(sizeof(PyObject *));
     }
 
@@ -682,6 +747,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         PyErr_SetString(PyExc_OverflowError, "struct basicsize exceeds INT_MAX");
         return NULL;
     }
+
     if (!member_def_vec_push(&defs, (PyMemberDef){NULL, 0, 0, 0, NULL})) {
         Py_XDECREF(names_tuple);
         return PyErr_NoMemory();
@@ -690,6 +756,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     bool can_fast_meta = all_obj_offsets.len <= UINT16_MAX && off <= UINT16_MAX;
     StructMeta *smeta = NULL;
     PyObject *meta_cap = NULL;
+
     if (can_fast_meta) {
         size_t n_obj = all_obj_offsets.len;
         size_t alloc_sz = sizeof(StructMeta) + (n_obj > 1 ? (n_obj - 1) * sizeof(uint16_t) : 0);
@@ -698,8 +765,10 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
             Py_XDECREF(names_tuple);
             return PyErr_NoMemory();
         }
+
         smeta->magic = STRUCT_META_MAGIC;
         smeta->n_obj = (uint16_t)n_obj;
+
         uint8_t mflags = 0;
         if (no_gc) {
             mflags |= META_NO_GC;
@@ -709,6 +778,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         }
         smeta->flags = mflags;
         smeta->_pad = 0;
+
         if (n_obj == 0) {
             smeta->obj_offsets[0] = 0;
         } else {
@@ -716,6 +786,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
                 smeta->obj_offsets[i] = (uint16_t)(all_obj_offsets.data[i]);
             }
         }
+
         meta_cap = PyCapsule_New(smeta, STRUCT_META_CAP_NAME, struct_meta_destroy);
         if (meta_cap == NULL) {
             PyMem_RawFree(smeta);
@@ -733,16 +804,20 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     int s = 0;
     slots[s++] = (PyType_Slot){Py_tp_dealloc, (void *)dealloc_fn};
     slots[s++] = (PyType_Slot){Py_tp_free, (void *)(no_gc ? PyObject_Free : PyObject_GC_Del)};
+
     if (smeta != NULL) {
         slots[s++] = (PyType_Slot){Py_tp_token, smeta};
     }
+
     if (!no_gc) {
         slots[s++] = (PyType_Slot){Py_tp_traverse, (void *)struct_traverse};
         slots[s++] = (PyType_Slot){Py_tp_clear, (void *)struct_clear};
     }
+
     if (defs.len > 1) {
         slots[s++] = (PyType_Slot){Py_tp_members, defs.data};
     }
+
     slots[s++] = (PyType_Slot){0, NULL};
 
     unsigned int flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE;
@@ -774,6 +849,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
             PyErr_SetString(PyExc_RuntimeError, "unexpected pre-populated ht_slots on struct type");
             return NULL;
         }
+
         if (names_tuple != NULL && meta_cap != NULL) {
             PyObject *pair = PyTuple_New(2);
             if (pair == NULL) {
@@ -782,6 +858,7 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
                 Py_DECREF(res);
                 return NULL;
             }
+
             PyTuple_SET_ITEM(pair, 0, names_tuple);
             PyTuple_SET_ITEM(pair, 1, meta_cap);
             ht->ht_slots = pair;

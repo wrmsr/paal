@@ -29,10 +29,12 @@ raw_words_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "n:RawWords", kwlist, &nwords)) {
         return NULL;
     }
+
     if (nwords < 0) {
         PyErr_SetString(PyExc_ValueError, "nwords must be >= 0");
         return NULL;
     }
+
     uint64_t *buf = NULL;
     if (nwords > 0) {
         buf = (uint64_t *)(calloc((size_t)nwords, sizeof(uint64_t)));
@@ -40,11 +42,13 @@ raw_words_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
             return PyErr_NoMemory();
         }
     }
+
     RawWords *self = (RawWords *)(type->tp_alloc(type, 0));
     if (self == NULL) {
         free(buf);
         return NULL;
     }
+
     self->buf = buf;
     self->nwords = nwords;
     return (PyObject *)self;
@@ -58,6 +62,7 @@ raw_words_dealloc(PyObject *obj)
     free(self->buf);
     self->buf = NULL;
     self->nwords = 0;
+
     PyTypeObject *tp = Py_TYPE(obj);
     tp->tp_free(obj);
     Py_DECREF(tp);
@@ -87,19 +92,23 @@ raw_words_write_u64(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_TypeError, "write_u64() takes exactly 2 arguments (index, value)");
         return NULL;
     }
+
     RawWords *self = (RawWords *)obj;
     Py_ssize_t idx = PyLong_AsSsize_t(args[0]);
     if (idx == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     if (idx < 0 || idx >= self->nwords || self->buf == NULL) {
         PyErr_SetString(PyExc_IndexError, "RawWords index out of range");
         return NULL;
     }
+
     unsigned long long val = PyLong_AsUnsignedLongLongMask(args[1]);
     if (val == (unsigned long long)(-1) && PyErr_Occurred()) {
         return NULL;
     }
+
     __atomic_store_n(&self->buf[idx], (uint64_t)val, __ATOMIC_RELAXED);
     Py_RETURN_NONE;
 }
@@ -113,10 +122,12 @@ raw_words_read_u64(PyObject *obj, PyObject *arg)
     if (idx == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     if (idx < 0 || idx >= self->nwords || self->buf == NULL) {
         PyErr_SetString(PyExc_IndexError, "RawWords index out of range");
         return NULL;
     }
+
     return PyLong_FromUnsignedLongLong(__atomic_load_n(&self->buf[idx], __ATOMIC_RELAXED));
 }
 
@@ -128,6 +139,7 @@ py_atomic_read_u64(PyObject *Py_UNUSED(module), PyObject *arg)
     if (addr == (unsigned long long)(-1) && PyErr_Occurred()) {
         return NULL;
     }
+
     const uint64_t *p = (const uint64_t *)((uintptr_t)addr);
     return PyLong_FromUnsignedLongLong(__atomic_load_n(p, __ATOMIC_RELAXED));
 }
@@ -146,14 +158,17 @@ py_atomic_write_u64(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize
         PyErr_SetString(PyExc_TypeError, "atomic_write_u64() takes exactly 2 arguments (addr, value)");
         return NULL;
     }
+
     unsigned long long addr = PyLong_AsUnsignedLongLong(args[0]);
     if (addr == (unsigned long long)(-1) && PyErr_Occurred()) {
         return NULL;
     }
+
     unsigned long long val = PyLong_AsUnsignedLongLongMask(args[1]);
     if (val == (unsigned long long)(-1) && PyErr_Occurred()) {
         return NULL;
     }
+
     uint64_t *p = (uint64_t *)((uintptr_t)addr);
     __atomic_store_n(p, (uint64_t)val, __ATOMIC_RELAXED);
     Py_RETURN_NONE;
@@ -173,15 +188,18 @@ raw_words_write_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_TypeError, "write_bytes() takes exactly 2 arguments (offset, data)");
         return NULL;
     }
+
     RawWords *self = (RawWords *)obj;
     Py_ssize_t offset = PyLong_AsSsize_t(args[0]);
     if (offset == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     Py_buffer view;
     if (PyObject_GetBuffer(args[1], &view, PyBUF_SIMPLE) < 0) {
         return NULL;
     }
+
     Py_ssize_t total_bytes = self->nwords * (Py_ssize_t)(sizeof(uint64_t));
     if (
         offset < 0 ||
@@ -194,9 +212,11 @@ raw_words_write_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_IndexError, "RawWords byte range out of bounds");
         return NULL;
     }
+
     if (view.len > 0) {
         memcpy((uint8_t *)(self->buf) + offset, view.buf, (size_t)(view.len));
     }
+
     PyBuffer_Release(&view);
     Py_RETURN_NONE;
 }
@@ -209,15 +229,18 @@ raw_words_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_TypeError, "read_bytes() takes exactly 2 arguments (offset, length)");
         return NULL;
     }
+
     RawWords *self = (RawWords *)obj;
     Py_ssize_t offset = PyLong_AsSsize_t(args[0]);
     if (offset == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     Py_ssize_t length = PyLong_AsSsize_t(args[1]);
     if (length == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     Py_ssize_t total_bytes = self->nwords * (Py_ssize_t)(sizeof(uint64_t));
     if (
         offset < 0 ||
@@ -229,9 +252,11 @@ raw_words_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_IndexError, "RawWords byte range out of bounds");
         return NULL;
     }
+
     if (length == 0) {
         return PyBytes_FromStringAndSize("", 0);
     }
+
     return PyBytes_FromStringAndSize((const char *)(self->buf) + offset, length);
 }
 
@@ -245,6 +270,7 @@ raw_words_adopt_clean(PyObject *obj, PyObject *Py_UNUSED(ignored))
     if (out == NULL) {
         return NULL;
     }
+
     out->buf = self->buf;
     out->nwords = self->nwords;
     self->buf = NULL;
@@ -347,20 +373,25 @@ probe_name_to_id(const char *name, Py_ssize_t len, bool create)
     if (len == 9 && memcmp(name, "receivers", 9) == 0) {
         return 0;
     }
+
     if (len == 13 && memcmp(name, "operand_types", 13) == 0) {
         return 1;
     }
+
     if (len == 7 && memcmp(name, "callees", 7) == 0) {
         return 2;
     }
+
     if (len == 10 && memcmp(name, "executions", 10) == 0) {
         return 3;
     }
+
     if (len == 8 && memcmp(name, "branches", 8) == 0) {
         return 4;
     }
 
     PyMutex_Lock(&g_probe_id_mutex);
+
     for (size_t i = 0; i < g_extra_probes.len; i++) {
         const ProbeName *s = &g_extra_probes.data[i];
         if ((Py_ssize_t)s->len == len && memcmp(s->data, name, (size_t)len) == 0) {
@@ -368,27 +399,33 @@ probe_name_to_id(const char *name, Py_ssize_t len, bool create)
             return (int)(5 + i);
         }
     }
+
     if (!create) {
         PyMutex_Unlock(&g_probe_id_mutex);
         return -1;
     }
+
     if (g_extra_probes.len >= 250) {
         PyMutex_Unlock(&g_probe_id_mutex);
         return -2;
     }
+
     char *copy = (char *)malloc((size_t)len + 1);
     if (copy == NULL) {
         PyMutex_Unlock(&g_probe_id_mutex);
         return -2;
     }
+
     memcpy(copy, name, (size_t)len);
     copy[len] = '\0';
+
     int pid = (int)(5 + g_extra_probes.len);
     if (!probe_name_vec_push(&g_extra_probes, (ProbeName){copy, (size_t)len})) {
         free(copy);
         PyMutex_Unlock(&g_probe_id_mutex);
         return -2;
     }
+
     PyMutex_Unlock(&g_probe_id_mutex);
     return pid;
 }
@@ -431,16 +468,20 @@ profile_find_locked(ProfileStore *self, uint64_t key)
     if (self->table_cap == 0) {
         return NULL;
     }
+
     uint32_t mask = self->table_cap - 1;
     uint32_t idx = (uint32_t)((key * PROFILE_HASH_MULT) >> 32) & mask;
+
     for (;;) {
         ProfileEntry *e = &self->table[idx];
         if (e->ptr == NULL) {
             return NULL;
         }
+
         if (e->key == key) {
             return e;
         }
+
         idx = (idx + 1) & mask;
     }
 }
@@ -453,18 +494,23 @@ profile_grow_table_locked(ProfileStore *self, uint32_t new_cap)
     if (ntab == NULL) {
         return false;
     }
+
     uint32_t mask = new_cap - 1;
+
     for (uint32_t i = 0; i < self->table_cap; i++) {
         ProfileEntry old = self->table[i];
         if (old.ptr == NULL) {
             continue;
         }
+
         uint32_t idx = (uint32_t)((old.key * PROFILE_HASH_MULT) >> 32) & mask;
         while (ntab[idx].ptr != NULL) {
             idx = (idx + 1) & mask;
         }
+
         ntab[idx] = old;
     }
+
     free(self->table);
     self->table = ntab;
     self->table_cap = new_cap;
@@ -483,6 +529,7 @@ profile_words_locked(
 ) {
     *mismatch_out = 0;
     *oom_out = false;
+
     uint64_t key = (offset << 8) | (uint64_t)pid;
     ProfileEntry *have = profile_find_locked(self, key);
     if (have != NULL) {
@@ -490,6 +537,7 @@ profile_words_locked(
             *mismatch_out = have->count;
             return NULL;
         }
+
         return have->ptr;
     }
 
@@ -503,6 +551,7 @@ profile_words_locked(
 
     if (count > self->free_words) {
         size_t sz = count > PROFILE_CHUNK_WORDS ? (size_t)count : PROFILE_CHUNK_WORDS;
+
         if (self->chunk_len == self->chunk_cap) {
             uint32_t ncap = self->chunk_cap == 0 ? 2 : self->chunk_cap * 2;
             uint64_t **nchunks = (uint64_t **)(realloc(self->chunks, ncap * sizeof(uint64_t *)));
@@ -510,14 +559,17 @@ profile_words_locked(
                 *oom_out = true;
                 return NULL;
             }
+
             self->chunks = nchunks;
             self->chunk_cap = ncap;
         }
+
         uint64_t *block = (uint64_t *)(calloc(sz, sizeof(uint64_t)));
         if (block == NULL) {
             *oom_out = true;
             return NULL;
         }
+
         self->chunks[self->chunk_len++] = block;
         self->next_ptr = block;
         self->free_words = (uint32_t)sz;
@@ -532,6 +584,7 @@ profile_words_locked(
     while (self->table[idx].ptr != NULL) {
         idx = (idx + 1) & mask;
     }
+
     self->table[idx].key = key;
     self->table[idx].ptr = addr;
     self->table[idx].count = count;
@@ -548,23 +601,29 @@ profile_store_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
         PyErr_SetString(PyExc_TypeError, "ProfileStore() takes no arguments");
         return NULL;
     }
+
     ProfileStore *self = (ProfileStore *)(type->tp_alloc(type, 0));
     if (self == NULL) {
         return NULL;
     }
+
     memset(&self->lock, 0, sizeof(self->lock));
+
     self->table = NULL;
     self->table_cap = 0;
     self->entry_count = 0;
+
     self->chunks = NULL;
     self->chunk_len = 0;
     self->chunk_cap = 0;
     self->next_ptr = NULL;
     self->free_words = 0;
     self->total_words = 0;
+
     self->pins = NULL;
     self->pins_len = 0;
     self->pins_cap = 0;
+
     return (PyObject *)self;
 }
 
@@ -573,13 +632,16 @@ static void
 profile_store_dealloc(PyObject *obj)
 {
     ProfileStore *self = (ProfileStore *)obj;
+
     free(self->table);
     self->table = NULL;
+
     for (uint32_t i = 0; i < self->chunk_len; i++) {
         free(self->chunks[i]);
     }
     free(self->chunks);
     self->chunks = NULL;
+
     for (Py_ssize_t i = 0; i < self->pins_len; i++) {
         Py_XDECREF(self->pins[i]);
     }
@@ -587,6 +649,7 @@ profile_store_dealloc(PyObject *obj)
     self->pins = NULL;
     self->pins_len = 0;
     self->pins_cap = 0;
+
     PyTypeObject *tp = Py_TYPE(obj);
     tp->tp_free(obj);
     Py_DECREF(tp);
@@ -622,27 +685,33 @@ profile_store_words(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_TypeError, "words() takes exactly 3 arguments (probe, offset, count)");
         return NULL;
     }
+
     if (!PyUnicode_Check(args[0])) {
         PyErr_SetString(PyExc_TypeError, "probe must be str");
         return NULL;
     }
+
     Py_ssize_t plen = 0;
     const char *pname = PyUnicode_AsUTF8AndSize(args[0], &plen);
     if (pname == NULL) {
         return NULL;
     }
+
     long long offset = PyLong_AsLongLong(args[1]);
     if (offset == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     long count = PyLong_AsLong(args[2]);
     if (count == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     if (offset < 0 || count <= 0 || count > 0xFFFF) {
         PyErr_SetString(PyExc_ValueError, "invalid offset or count");
         return NULL;
     }
+
     int pid = probe_name_to_id(pname, plen, true);
     if (pid < 0) {
         PyErr_SetString(PyExc_RuntimeError, "too many distinct probe names");
@@ -652,6 +721,7 @@ profile_store_words(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
     ProfileStore *self = (ProfileStore *)obj;
     uint32_t mismatch = 0;
     bool oom = false;
+
     PyMutex_Lock(&self->lock);
     uint64_t *ptr = profile_words_locked(
         self,
@@ -667,6 +737,7 @@ profile_store_words(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         if (oom) {
             return PyErr_NoMemory();
         }
+
         PyErr_Format(
             PyExc_ValueError,
             "%s at %lld has %u words, not %ld",
@@ -677,6 +748,7 @@ profile_store_words(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         );
         return NULL;
     }
+
     return PyLong_FromUnsignedLongLong((uintptr_t)ptr);
 }
 
@@ -688,22 +760,27 @@ profile_store_read(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_TypeError, "read() takes exactly 2 arguments (probe, offset)");
         return NULL;
     }
+
     if (!PyUnicode_Check(args[0])) {
         PyErr_SetString(PyExc_TypeError, "probe must be str");
         return NULL;
     }
+
     Py_ssize_t plen = 0;
     const char *pname = PyUnicode_AsUTF8AndSize(args[0], &plen);
     if (pname == NULL) {
         return NULL;
     }
+
     long long offset = PyLong_AsLongLong(args[1]);
     if (offset == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     if (offset < 0) {
         Py_RETURN_NONE;
     }
+
     int pid = probe_name_to_id(pname, plen, false);
     if (pid < 0) {
         Py_RETURN_NONE;
@@ -712,6 +789,7 @@ profile_store_read(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
     ProfileStore *self = (ProfileStore *)obj;
     uint64_t *ptr = NULL;
     uint32_t n = 0;
+
     PyMutex_Lock(&self->lock);
     ProfileEntry *have = profile_find_locked(self, ((uint64_t)offset << 8) | (uint64_t)pid);
     if (have != NULL) {
@@ -723,10 +801,12 @@ profile_store_read(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
     if (ptr == NULL) {
         Py_RETURN_NONE;
     }
+
     PyObject *tup = PyTuple_New((Py_ssize_t)n);
     if (tup == NULL) {
         return NULL;
     }
+
     for (uint32_t i = 0; i < n; i++) {
         uint64_t w = __atomic_load_n(&ptr[i], __ATOMIC_RELAXED);
         PyObject *item = PyLong_FromUnsignedLongLong(w);
@@ -734,8 +814,10 @@ profile_store_read(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
             Py_DECREF(tup);
             return NULL;
         }
+
         PyTuple_SET_ITEM(tup, (Py_ssize_t)i, item);
     }
+
     return tup;
 }
 
@@ -747,22 +829,27 @@ profile_store_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_TypeError, "read_bytes() takes exactly 2 arguments (probe, offset)");
         return NULL;
     }
+
     if (!PyUnicode_Check(args[0])) {
         PyErr_SetString(PyExc_TypeError, "probe must be str");
         return NULL;
     }
+
     Py_ssize_t plen = 0;
     const char *pname = PyUnicode_AsUTF8AndSize(args[0], &plen);
     if (pname == NULL) {
         return NULL;
     }
+
     long long offset = PyLong_AsLongLong(args[1]);
     if (offset == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     if (offset < 0) {
         Py_RETURN_NONE;
     }
+
     int pid = probe_name_to_id(pname, plen, false);
     if (pid < 0) {
         Py_RETURN_NONE;
@@ -771,6 +858,7 @@ profile_store_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
     ProfileStore *self = (ProfileStore *)obj;
     uint64_t *ptr = NULL;
     uint32_t n = 0;
+
     PyMutex_Lock(&self->lock);
     ProfileEntry *have = profile_find_locked(self, ((uint64_t)offset << 8) | (uint64_t)pid);
     if (have != NULL) {
@@ -782,14 +870,17 @@ profile_store_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
     if (ptr == NULL) {
         Py_RETURN_NONE;
     }
+
     PyObject *b = PyBytes_FromStringAndSize(NULL, (Py_ssize_t)n * 8);
     if (b == NULL) {
         return NULL;
     }
+
     uint64_t *dst = (uint64_t *)(PyBytes_AS_STRING(b));
     for (uint32_t i = 0; i < n; i++) {
         dst[i] = __atomic_load_n(&ptr[i], __ATOMIC_RELAXED);
     }
+
     return b;
 }
 
@@ -801,22 +892,27 @@ profile_store_address_and_count(PyObject *obj, PyObject *const *args, Py_ssize_t
         PyErr_SetString(PyExc_TypeError, "address_and_count() takes exactly 2 arguments (probe, offset)");
         return NULL;
     }
+
     if (!PyUnicode_Check(args[0])) {
         PyErr_SetString(PyExc_TypeError, "probe must be str");
         return NULL;
     }
+
     Py_ssize_t plen = 0;
     const char *pname = PyUnicode_AsUTF8AndSize(args[0], &plen);
     if (pname == NULL) {
         return NULL;
     }
+
     long long offset = PyLong_AsLongLong(args[1]);
     if (offset == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     if (offset < 0) {
         return Py_BuildValue("(KK)", 0ULL, 0ULL);
     }
+
     int pid = probe_name_to_id(pname, plen, false);
     if (pid < 0) {
         return Py_BuildValue("(KK)", 0ULL, 0ULL);
@@ -825,6 +921,7 @@ profile_store_address_and_count(PyObject *obj, PyObject *const *args, Py_ssize_t
     ProfileStore *self = (ProfileStore *)obj;
     uint64_t addr = 0;
     uint32_t n = 0;
+
     PyMutex_Lock(&self->lock);
     ProfileEntry *have = profile_find_locked(self, ((uint64_t)offset << 8) | (uint64_t)pid);
     if (have != NULL) {
@@ -832,6 +929,7 @@ profile_store_address_and_count(PyObject *obj, PyObject *const *args, Py_ssize_t
         n = have->count;
     }
     PyMutex_Unlock(&self->lock);
+
     return Py_BuildValue("(KK)", (unsigned long long)addr, (unsigned long long)n);
 }
 
@@ -850,22 +948,27 @@ profile_add_poly_callee(uint64_t dst_arr[16], uint64_t entry)
     if (entry == 0) {
         return;
     }
+
     if (entry == 1) {
         dst_arr[6] = 1;
         return;
     }
+
     for (uint32_t i = 3; i < 7; i++) {
         if (dst_arr[i] == entry) {
             return;
         }
+
         if (dst_arr[i] == 0) {
             dst_arr[i] = entry;
             return;
         }
+
         if (dst_arr[i] == 1) {
             return;
         }
     }
+
     dst_arr[6] = 1;
 }
 
@@ -876,11 +979,13 @@ profile_store_offsets(PyObject *obj, PyObject *arg)
         PyErr_SetString(PyExc_TypeError, "probe must be str");
         return NULL;
     }
+
     Py_ssize_t plen = 0;
     const char *pname = PyUnicode_AsUTF8AndSize(arg, &plen);
     if (pname == NULL) {
         return NULL;
     }
+
     int pid = probe_name_to_id(pname, plen, false);
     if (pid < 0) {
         return PyList_New(0);
@@ -889,6 +994,7 @@ profile_store_offsets(PyObject *obj, PyObject *arg)
     ProfileStore *self = (ProfileStore *)obj;
     AUTO_VEC(U64Vec, u64_vec) offs = {0};
     bool oom = false;
+
     PyMutex_Lock(&self->lock);
     for (uint32_t i = 0; i < self->table_cap; i++) {
         const ProfileEntry *e = &self->table[i];
@@ -900,6 +1006,7 @@ profile_store_offsets(PyObject *obj, PyObject *arg)
         }
     }
     PyMutex_Unlock(&self->lock);
+
     if (oom) {
         return PyErr_NoMemory();
     }
@@ -907,18 +1014,22 @@ profile_store_offsets(PyObject *obj, PyObject *arg)
     if (offs.len > 1) {
         qsort(offs.data, offs.len, sizeof(uint64_t), cmp_u64_asc);
     }
+
     PyObject *out = PyList_New((Py_ssize_t)offs.len);
     if (out == NULL) {
         return NULL;
     }
+
     for (size_t i = 0; i < offs.len; i++) {
         PyObject *item = PyLong_FromUnsignedLongLong(offs.data[i]);
         if (item == NULL) {
             Py_DECREF(out);
             return NULL;
         }
+
         PyList_SET_ITEM(out, (Py_ssize_t)i, item);
     }
+
     return out;
 }
 
@@ -930,26 +1041,32 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_TypeError, "merge_miss() takes exactly 3 arguments (miss_store, probe, offset)");
         return NULL;
     }
+
     if (Py_TYPE(args[0]) != Py_TYPE(obj)) {
         PyErr_SetString(PyExc_TypeError, "miss_store must be ProfileStore");
         return NULL;
     }
+
     if (!PyUnicode_Check(args[1])) {
         PyErr_SetString(PyExc_TypeError, "probe must be str");
         return NULL;
     }
+
     Py_ssize_t plen = 0;
     const char *pname = PyUnicode_AsUTF8AndSize(args[1], &plen);
     if (pname == NULL) {
         return NULL;
     }
+
     long long offset = PyLong_AsLongLong(args[2]);
     if (offset == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     if (offset < 0) {
         Py_RETURN_FALSE;
     }
+
     int pid = probe_name_to_id(pname, plen, false);
     if (pid != 0 && pid != 1 && pid != 2) {  // 'receivers' (0), 'operand_types' (1), 'callees' (2)
         Py_RETURN_FALSE;
@@ -959,6 +1076,7 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
     uint64_t *mptr = NULL;
     uint32_t mn = 0;
     uint64_t key = ((uint64_t)offset << 8) | (uint64_t)pid;
+
     PyMutex_Lock(&miss->lock);
     ProfileEntry *mhave = profile_find_locked(miss, key);
     if (mhave != NULL) {
@@ -970,6 +1088,7 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
     if (mptr == NULL || mn == 0 || mn > 16) {
         Py_RETURN_FALSE;
     }
+
     uint64_t missed[16];
     bool any_nonzero = false;
     for (uint32_t i = 0; i < mn; i++) {
@@ -978,6 +1097,7 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
             any_nonzero = true;
         }
     }
+
     if (!any_nonzero) {
         Py_RETURN_FALSE;
     }
@@ -985,13 +1105,16 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
     ProfileStore *self = (ProfileStore *)obj;
     uint32_t mismatch = 0;
     bool oom = false;
+
     PyMutex_Lock(&self->lock);
     uint64_t *dst = profile_words_locked(self, pid, (uint64_t)offset, mn, &mismatch, &oom);
     PyMutex_Unlock(&self->lock);
+
     if (dst == NULL) {
         if (oom) {
             return PyErr_NoMemory();
         }
+
         PyErr_Format(PyExc_ValueError, "%s at %lld has %u words, not %u", pname, offset, mismatch, mn);
         return NULL;
     }
@@ -1009,10 +1132,12 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
             if (w == 0) {
                 continue;
             }
+
             if (w == 1) {  // SEVERAL
                 cur[5] = 1;
                 break;
             }
+
             bool present = false;
             for (uint32_t i = 0; i < 6; i++) {
                 if (cur[i] == w) {
@@ -1023,6 +1148,7 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
             if (present) {
                 continue;
             }
+
             bool placed = false;
             for (uint32_t i = 0; i < 6; i++) {
                 if (cur[i] == 0) {
@@ -1030,6 +1156,7 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
                     placed = true;
                     break;
                 }
+
                 if (cur[i] == 1) {
                     placed = true;
                     break;
@@ -1039,17 +1166,18 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
                 cur[5] = 1;
             }
         }
-
     } else if (pid == 1) {  // 'operand_types'
         const uint64_t int_addr = (uintptr_t)(&PyLong_Type);
         const uint64_t float_addr = (uintptr_t)(&PyFloat_Type);
         const uint64_t tuple_addr = (uintptr_t)(&PyTuple_Type);
+
         for (uint32_t i = 0; i < mn; i++) {
             uint64_t m = missed[i];
             uint64_t c = cur[i];
             if (m == 0 || m == c || c == 1) {
                 continue;
             }
+
             if (c == 0) {
                 cur[i] = m;
             } else if (c == 5) {
@@ -1070,7 +1198,6 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
                 cur[i] = 1;
             }
         }
-
     } else if (pid == 2 && mn == 7) {  // 'callees': [0]=mono, [1]=func, [2]=arg0_cls, [3..6]=poly
         if (missed[0] != 0) {
             if (cur[0] == 0) {
@@ -1096,8 +1223,10 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
                     } else {
                         cur[6] = 1;
                     }
+
                     cur[0] = 1;
                 }
+
                 if (missed[0] == 1) {
                     for (uint32_t i = 3; i < 7; i++) {
                         if (missed[i] != 0) {
@@ -1115,10 +1244,12 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
                 }
             }
         }
+
         if (missed[2] != 0 && cur[2] != 1 && missed[2] != cur[2]) {
             const uint64_t tuple_addr = (uintptr_t)(&PyTuple_Type);
             uint64_t c2 = cur[2];
             uint64_t m2 = missed[2];
+
             if (c2 == 0) {
                 cur[2] = m2;
             } else if (c2 == 11) {
@@ -1129,10 +1260,8 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
                 cur[2] = 1;
             }
         }
-
     } else {
         Py_RETURN_FALSE;
-
     }
 
     bool changed = false;
@@ -1142,6 +1271,7 @@ profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
             __atomic_store_n(&dst[i], cur[i], __ATOMIC_RELAXED);
         }
     }
+
     return PyBool_FromLong(changed ? 1 : 0);
 }
 
@@ -1151,6 +1281,7 @@ profile_store_pin(PyObject *obj, PyObject *arg)
 {
     ProfileStore *self = (ProfileStore *)obj;
     PyMutex_Lock(&self->lock);
+
     if (self->pins_len == self->pins_cap) {
         Py_ssize_t ncap = self->pins_cap ? self->pins_cap * 2 : 8;
         PyObject **np = (PyObject **)(realloc(self->pins, (size_t)ncap * sizeof(PyObject *)));
@@ -1158,9 +1289,11 @@ profile_store_pin(PyObject *obj, PyObject *arg)
             PyMutex_Unlock(&self->lock);
             return PyErr_NoMemory();
         }
+
         self->pins = np;
         self->pins_cap = ncap;
     }
+
     self->pins[self->pins_len++] = Py_NewRef(arg);
     PyMutex_Unlock(&self->lock);
     Py_RETURN_NONE;

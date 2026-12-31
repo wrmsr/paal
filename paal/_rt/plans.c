@@ -30,6 +30,7 @@ assign_type_version(PyTypeObject *tp)
     if (!PyUnstable_Type_AssignVersionTag(tp)) {
         return 0;
     }
+
     return FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag);
 }
 
@@ -66,6 +67,7 @@ init_plans(void)
     ) {
         return;
     }
+
     PyObject *obj_ga = _PyType_LookupRef(&PyBaseObject_Type, &_Py_ID(__getattribute__));
     if (obj_ga != NULL) {
         // Immortal `wrapper_descriptor` owned by `object.__dict__` for the lifetime of the interpreter.
@@ -75,11 +77,13 @@ init_plans(void)
     else {
         PyErr_Clear();
     }
+
     PyObject *ns = PyDict_New();
     if (ns == NULL) {
         PyErr_Clear();
         return;
     }
+
     PyObject *dummy = _PyType_LookupRef(&PyBaseObject_Type, &_Py_ID(__repr__));
     if (dummy == NULL || PyDict_SetItemString(ns, "__getattr__", dummy) < 0) {
         Py_XDECREF(dummy);
@@ -88,13 +92,21 @@ init_plans(void)
         return;
     }
     Py_DECREF(dummy);
+
     PyObject *probe = PyObject_CallFunction(
-        (PyObject *)(&PyType_Type), "s(O)O", "_rt_ga_probe", &PyBaseObject_Type, ns);
+        (PyObject *)(&PyType_Type),
+        "s(O)O",
+        "_rt_ga_probe",
+        &PyBaseObject_Type,
+        ns
+    );
+
     Py_DECREF(ns);
     if (probe == NULL) {
         PyErr_Clear();
         return;
     }
+
     getattrofunc fn = ((PyTypeObject *)probe)->tp_getattro;
     Py_DECREF(probe);
     if (fn != NULL && fn != PyObject_GenericGetAttr) {
@@ -113,16 +125,19 @@ is_generic_or_getattr_hook(PyTypeObject *tp)
     if (tp->tp_getattro == PyObject_GenericGetAttr) {
         return true;
     }
+
     getattrofunc hook = atomic_load_explicit(&getattr_hook_fn, memory_order_acquire);
     PyObject *obj_ga = atomic_load_explicit(&object_getattribute_descr, memory_order_acquire);
     if (hook == NULL || obj_ga == NULL || tp->tp_getattro != hook || tp->tp_getattr != NULL) {
         return false;
     }
+
     PyObject *ga = _PyType_LookupRef(tp, &_Py_ID(__getattribute__));
     if (ga == NULL) {
         PyErr_Clear();
         return false;
     }
+
     bool ok = (ga == obj_ga);
     Py_DECREF(ga);
     return ok;
@@ -150,12 +165,14 @@ static uint32_t
 next_dict_keys_version(PyInterpreterState *interp)
 {
     uint32_t v;
+
     do {
         v = _Py_atomic_load_uint32_relaxed(&interp->dict_state.next_keys_version);
         if (v == 0) {
             return 0;
         }
     } while (!_Py_atomic_compare_exchange_uint32(&interp->dict_state.next_keys_version, &v, v + 1));
+
     return v;
 }
 
@@ -168,7 +185,9 @@ find_split_key_index(PyTypeObject *type, PyObject *name)
     if (keys == NULL || keys->dk_kind != DICT_KEYS_SPLIT) {
         return -1;
     }
+
     Py_ssize_t index = -1;
+
     PyMutex_Lock(&keys->dk_mutex);
     PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
     for (Py_ssize_t i = 0; i < keys->dk_nentries; i++) {
@@ -178,6 +197,7 @@ find_split_key_index(PyTypeObject *type, PyObject *name)
         }
     }
     PyMutex_Unlock(&keys->dk_mutex);
+
     return index;
 }
 
@@ -191,8 +211,10 @@ split_keys_absent_version(PyTypeObject *type, PyObject *name)
     if (keys == NULL || keys->dk_kind != DICT_KEYS_SPLIT) {
         return 0;
     }
+
     bool present = false;
     uint32_t keys_version = 0;
+
     PyMutex_Lock(&keys->dk_mutex);
     PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
     for (Py_ssize_t i = 0; i < keys->dk_nentries; i++) {
@@ -202,6 +224,7 @@ split_keys_absent_version(PyTypeObject *type, PyObject *name)
             break;
         }
     }
+
     if (!present) {
         // _PyDictKeys_GetVersionForCurrentState, under the keys lock so no insertion can slip between the scan and it.
         keys_version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
@@ -211,6 +234,7 @@ split_keys_absent_version(PyTypeObject *type, PyObject *name)
         }
     }
     PyMutex_Unlock(&keys->dk_mutex);
+
     PyErr_Clear();  // PyUnicode_Compare cannot fail on two str, but never leak an error from the scan
     return present ? 0 : keys_version;
 }
@@ -228,6 +252,7 @@ member_slot_offset(
     if (Py_TYPE(descr) != &PyMemberDescr_Type) {
         return -1;
     }
+
     PyMemberDescrObject *member = (PyMemberDescrObject *)descr;
     PyMemberDef *dmem = member->d_member;
     bool type_ok = dmem->type == Py_T_OBJECT_EX || (allow_t_object && dmem->type == _Py_T_OBJECT);
@@ -241,6 +266,7 @@ member_slot_offset(
     ) {
         return -1;
     }
+
     return dmem->offset;
 }
 
@@ -258,6 +284,7 @@ primitive_member_info(
     if (Py_TYPE(descr) != &PyMemberDescr_Type) {
         return -1;
     }
+
     PyMemberDescrObject *member = (PyMemberDescrObject *)descr;
     PyMemberDef *dmem = member->d_member;
     if (
@@ -269,6 +296,7 @@ primitive_member_info(
     ) {
         return -1;
     }
+
     _Static_assert(sizeof(short) == 2, "short must be 2 bytes");
     _Static_assert(sizeof(unsigned short) == 2, "unsigned short must be 2 bytes");
     _Static_assert(sizeof(int) == 4, "int must be 4 bytes");
@@ -326,9 +354,11 @@ primitive_member_info(
         default:
             return -1;
     }
+
     if (kind == NULL) {
         return -1;
     }
+
     *kind_out = kind;
     return dmem->offset;
 }
@@ -345,10 +375,12 @@ py_has_generic_getattr(PyObject *module, PyObject *arg)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     if (!PyType_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a type");
         return NULL;
     }
+
     return PyBool_FromLong(((PyTypeObject *)arg)->tp_getattro == PyObject_GenericGetAttr);
 }
 RT_METHOD(
@@ -367,10 +399,12 @@ py_type_version(PyObject *module, PyObject *arg)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     if (!PyType_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "type_version expects a type");
         return NULL;
     }
+
     return PyLong_FromUnsignedLong(assign_type_version((PyTypeObject *)arg));
 }
 RT_METHOD(
@@ -390,14 +424,17 @@ py_type_keys_overflowed(PyObject *module, PyObject *arg)
         PyErr_SetString(PyExc_TypeError, "type_keys_overflowed expects a type");
         return NULL;
     }
+
     PyTypeObject *type = (PyTypeObject *)arg;
     if (!is_inline_managed_heap(type)) {
         Py_RETURN_FALSE;
     }
+
     PyDictKeysObject *keys = ((PyHeapTypeObject *)type)->ht_cached_keys;
     if (keys == NULL || keys->dk_kind != DICT_KEYS_SPLIT) {
         Py_RETURN_FALSE;
     }
+
     Py_ssize_t usable = FT_ATOMIC_LOAD_SSIZE_ACQUIRE(keys->dk_usable);
     Py_ssize_t nentries = FT_ATOMIC_LOAD_SSIZE_ACQUIRE(keys->dk_nentries);
     return PyBool_FromLong(usable == 0 && nentries >= 20);
@@ -419,18 +456,22 @@ py_type_inline_keys(PyObject *module, PyObject *arg)
         PyErr_SetString(PyExc_TypeError, "type_inline_keys expects a type");
         return NULL;
     }
+
     PyTypeObject *type = (PyTypeObject *)arg;
     if (!is_inline_managed_heap(type)) {
         Py_RETURN_NONE;
     }
+
     PyDictKeysObject *keys = ((PyHeapTypeObject *)type)->ht_cached_keys;
     if (keys == NULL || keys->dk_kind != DICT_KEYS_SPLIT) {
         Py_RETURN_NONE;
     }
+
     enum { MAX_INLINE = 64 };
     PyObject *buf[MAX_INLINE];
     Py_ssize_t count = 0;
     bool ok = true;
+
     PyMutex_Lock(&keys->dk_mutex);
     Py_ssize_t nentries = keys->dk_nentries;
     if (nentries > 0 && nentries <= MAX_INLINE) {
@@ -448,12 +489,14 @@ py_type_inline_keys(PyObject *module, PyObject *arg)
         ok = false;
     }
     PyMutex_Unlock(&keys->dk_mutex);
+
     if (!ok || count == 0) {
         for (Py_ssize_t i = 0; i < count; i++) {
             Py_DECREF(buf[i]);
         }
         Py_RETURN_NONE;
     }
+
     PyObject *tup = PyTuple_New(count);
     if (tup == NULL) {
         for (Py_ssize_t i = 0; i < count; i++) {
@@ -461,9 +504,11 @@ py_type_inline_keys(PyObject *module, PyObject *arg)
         }
         return NULL;
     }
+
     for (Py_ssize_t i = 0; i < count; i++) {
         PyTuple_SET_ITEM(tup, i, buf[i]);
     }
+
     return tup;
 }
 RT_METHOD(
@@ -484,6 +529,7 @@ py_code_version(PyObject *module, PyObject *arg)
         PyErr_SetString(PyExc_TypeError, "code_version expects a code object");
         return NULL;
     }
+
     uint32_t version = ((PyCodeObject *)arg)->co_version;
     return PyLong_FromUnsignedLong(version >= 2 ? version : 0);  // (pycore_function.h: FUNC_VERSION_FIRST_VALID)
 }
@@ -507,11 +553,13 @@ py_plan_instance_attr(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     if (!PyArg_ParseTuple(args, "O!U:plan_instance_attr", &PyType_Type, &type_obj, &name)) {
         return NULL;
     }
+
     PyTypeObject *type = (PyTypeObject *)type_obj;
     if (
         !PyUnicode_CheckExact(name) ||
@@ -519,10 +567,12 @@ py_plan_instance_attr(PyObject *module, PyObject *args)
     ) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(type);
     if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
+
     PyObject *cls_attr = _PyType_LookupRef(type, name);
     if (cls_attr != NULL) {
         // CPython's classify_descriptor (specialize.c): a data descriptor wins over an instance value. Anything else
@@ -537,21 +587,26 @@ py_plan_instance_attr(PyObject *module, PyObject *args)
             Py_RETURN_NONE;
         }
     }
+
     if (PyErr_Occurred()) {
         Py_XDECREF(cls_attr);
         return NULL;
     }
+
     if (!type_version_matches(type, version)) {
         Py_XDECREF(cls_attr);
         Py_RETURN_NONE;
     }
+
     Py_ssize_t index = find_split_key_index(type, name);
     if (index < 0) {
         Py_XDECREF(cls_attr);
         Py_RETURN_NONE;
     }
+
     Py_ssize_t value_offset = inline_value_offset(type, index);
     Py_ssize_t valid_offset = inline_valid_offset(type);
+
     if (cls_attr != NULL) {
         PyTypeObject *dt = Py_TYPE(cls_attr);
         unsigned int dversion = (dt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE)
@@ -561,6 +616,7 @@ py_plan_instance_attr(PyObject *module, PyObject *args)
             Py_DECREF(cls_attr);
             Py_RETURN_NONE;
         }
+
         int fallback = dt->tp_descr_get == NULL;
         return Py_BuildValue(
             "(InnNIi)",
@@ -572,6 +628,7 @@ py_plan_instance_attr(PyObject *module, PyObject *args)
             fallback
         );
     }
+
     return Py_BuildValue("(Inn)", version, value_offset, valid_offset);
 }
 RT_METHOD(
@@ -590,21 +647,25 @@ py_plan_class_attr(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *cls_obj;
     PyObject *name;
     if (!PyArg_ParseTuple(args, "O!U:plan_class_attr", &PyType_Type, &cls_obj, &name)) {
         return NULL;
     }
+
     PyTypeObject *cls = (PyTypeObject *)cls_obj;
     PyTypeObject *meta = Py_TYPE(cls);
     if (!PyUnicode_CheckExact(name) || meta->tp_getattro != PyType_Type.tp_getattro) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(cls);
     unsigned int meta_version = assign_type_version(meta);
     if (version == 0 || meta_version == 0) {
         Py_RETURN_NONE;
     }
+
     PyObject *metadescr = _PyType_LookupRef(meta, name);
     if (metadescr != NULL) {
         PyTypeObject *mt = Py_TYPE(metadescr);
@@ -617,6 +678,7 @@ py_plan_class_attr(PyObject *module, PyObject *args)
     else if (PyErr_Occurred()) {
         return NULL;
     }
+
     PyObject *value = _PyType_LookupRef(cls, name);
     if (value == NULL) {
         if (PyErr_Occurred()) {
@@ -624,6 +686,7 @@ py_plan_class_attr(PyObject *module, PyObject *args)
         }
         Py_RETURN_NONE;
     }
+
     PyTypeObject *vt = Py_TYPE(value);
     bool plain = vt->tp_descr_get == NULL && vt->tp_descr_set == NULL;
     bool function = vt == &PyFunction_Type;
@@ -635,6 +698,7 @@ py_plan_class_attr(PyObject *module, PyObject *args)
         Py_DECREF(value);
         Py_RETURN_NONE;
     }
+
     unsigned int vversion = 0;
     if (!(vt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE)) {
         vversion = assign_type_version(vt);
@@ -643,9 +707,11 @@ py_plan_class_attr(PyObject *module, PyObject *args)
             Py_RETURN_NONE;
         }
     }
+
     if (meta->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
         meta_version = 0;  // `type` itself: nothing to re-check
     }
+
     return Py_BuildValue("(IINI)", version, meta_version, value, vversion);
 }
 RT_METHOD(
@@ -664,6 +730,7 @@ py_plan_class_value(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     int allow_mutable = 0;
@@ -677,6 +744,7 @@ py_plan_class_value(PyObject *module, PyObject *args)
     )) {
         return NULL;
     }
+
     PyTypeObject *type = (PyTypeObject *)type_obj;
     bool no_dict = (
         (type->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0 &&
@@ -688,10 +756,12 @@ py_plan_class_value(PyObject *module, PyObject *args)
     ) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(type);
     if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
+
     PyObject *value = _PyType_LookupRef(type, name);
     if (value == NULL) {
         if (PyErr_Occurred()) {
@@ -699,6 +769,7 @@ py_plan_class_value(PyObject *module, PyObject *args)
         }
         Py_RETURN_NONE;
     }
+
     PyTypeObject *vt = Py_TYPE(value);
     unsigned int value_version = 0;
     bool imm = (vt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0;
@@ -711,6 +782,7 @@ py_plan_class_value(PyObject *module, PyObject *args)
         Py_DECREF(value);
         Py_RETURN_NONE;
     }
+
     if (!imm) {
         value_version = assign_type_version(vt);
         if (
@@ -722,6 +794,7 @@ py_plan_class_value(PyObject *module, PyObject *args)
             Py_RETURN_NONE;
         }
     }
+
     uint32_t keys_version = 0;
     Py_ssize_t valid_offset = 0;
     if (!no_dict) {
@@ -732,6 +805,7 @@ py_plan_class_value(PyObject *module, PyObject *args)
         }
         valid_offset = inline_valid_offset(type);
     }
+
     if (allow_mutable) {
         return Py_BuildValue(
             "(IInNI)",
@@ -742,6 +816,7 @@ py_plan_class_value(PyObject *module, PyObject *args)
             value_version
         );
     }
+
     return Py_BuildValue("(IInN)", version, keys_version, valid_offset, value);
 }
 RT_METHOD(
@@ -760,6 +835,7 @@ py_plan_instance_method(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     int allow_classmethod = 0;
@@ -773,6 +849,7 @@ py_plan_instance_method(PyObject *module, PyObject *args)
     )) {
         return NULL;
     }
+
     PyTypeObject *type = (PyTypeObject *)type_obj;
     if (
         !PyUnicode_CheckExact(name) ||
@@ -780,10 +857,12 @@ py_plan_instance_method(PyObject *module, PyObject *args)
     ) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(type);
     if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
+
     PyObject *func = _PyType_LookupRef(type, name);
     if (func == NULL) {
         if (PyErr_Occurred()) {
@@ -791,6 +870,7 @@ py_plan_instance_method(PyObject *module, PyObject *args)
         }
         Py_RETURN_NONE;
     }
+
     bool is_classmethod = false;
     if (allow_classmethod && Py_IS_TYPE(func, &PyClassMethod_Type)) {
         PyObject *inner = PyObject_GetAttrString(func, "__func__");
@@ -802,6 +882,7 @@ py_plan_instance_method(PyObject *module, PyObject *args)
         func = inner;
         is_classmethod = true;
     }
+
     if (
         (
             !PyFunction_Check(func) &&
@@ -813,11 +894,13 @@ py_plan_instance_method(PyObject *module, PyObject *args)
         Py_DECREF(func);
         Py_RETURN_NONE;
     }
+
     uint32_t keys_version = split_keys_absent_version(type, name);
     if (keys_version == 0) {
         Py_DECREF(func);
         Py_RETURN_NONE;
     }
+
     Py_ssize_t valid_offset = inline_valid_offset(type);
     if (allow_classmethod) {
         return Py_BuildValue(
@@ -829,6 +912,7 @@ py_plan_instance_method(PyObject *module, PyObject *args)
             is_classmethod ? Py_True : Py_False
         );
     }
+
     return Py_BuildValue("(NIIn)", func, version, keys_version, valid_offset);
 }
 RT_METHOD(
@@ -846,19 +930,23 @@ py_plan_slot_attr(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     if (!PyArg_ParseTuple(args, "O!U:plan_slot_attr", &PyType_Type, &type_obj, &name)) {
         return NULL;
     }
+
     PyTypeObject *type = (PyTypeObject *)type_obj;
     if (!PyUnicode_CheckExact(name)) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(type);
     if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
+
     PyObject *descr = _PyType_LookupRef(type, name);
     if (descr == NULL) {
         if (PyErr_Occurred()) {
@@ -866,6 +954,7 @@ py_plan_slot_attr(PyObject *module, PyObject *args)
         }
         Py_RETURN_NONE;
     }
+
     Py_ssize_t offset = member_slot_offset(
         type,
         descr,
@@ -873,10 +962,12 @@ py_plan_slot_attr(PyObject *module, PyObject *args)
         /*allow_t_object=*/true,
         /*disallow_audit=*/true
     );
+
     Py_DECREF(descr);
     if (offset < 0 || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
+
     return Py_BuildValue("(In)", version, offset);
 }
 RT_METHOD(
@@ -894,19 +985,23 @@ py_plan_member_attr(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     if (!PyArg_ParseTuple(args, "O!U:plan_member_attr", &PyType_Type, &type_obj, &name)) {
         return NULL;
     }
+
     PyTypeObject *type = (PyTypeObject *)type_obj;
     if (!PyUnicode_CheckExact(name)) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(type);
     if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
+
     PyObject *descr = _PyType_LookupRef(type, name);
     if (descr == NULL) {
         if (PyErr_Occurred()) {
@@ -914,6 +1009,7 @@ py_plan_member_attr(PyObject *module, PyObject *args)
         }
         Py_RETURN_NONE;
     }
+
     const char *kind = NULL;
     Py_ssize_t offset = primitive_member_info(
         type,
@@ -922,10 +1018,12 @@ py_plan_member_attr(PyObject *module, PyObject *args)
         /*disallow_audit=*/true,
         &kind
     );
+
     Py_DECREF(descr);
     if (offset < 0 || kind == NULL || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
+
     return Py_BuildValue("(Ins)", version, offset, kind);
 }
 RT_METHOD(
@@ -943,19 +1041,23 @@ py_plan_getset_attr(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     if (!PyArg_ParseTuple(args, "O!U:plan_getset_attr", &PyType_Type, &type_obj, &name)) {
         return NULL;
     }
+
     PyTypeObject *type = (PyTypeObject *)type_obj;
     if (!PyUnicode_CheckExact(name) || type->tp_getattro != PyObject_GenericGetAttr) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
+
     PyObject *descr = _PyType_LookupRef(type, name);
     if (descr == NULL) {
         if (PyErr_Occurred()) {
@@ -963,6 +1065,7 @@ py_plan_getset_attr(PyObject *module, PyObject *args)
         }
         Py_RETURN_NONE;
     }
+
     uintptr_t getter_addr = 0;
     uintptr_t closure_addr = 0;
     if (Py_TYPE(descr) == &PyGetSetDescr_Type) {
@@ -977,11 +1080,14 @@ py_plan_getset_attr(PyObject *module, PyObject *args)
         }
     }
     Py_DECREF(descr);
+
     if (getter_addr == 0 || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
+
     return Py_BuildValue(
-        "(IKK)", version,
+        "(IKK)",
+        version,
         (unsigned long long)getter_addr,
         (unsigned long long)closure_addr
     );
@@ -1002,29 +1108,39 @@ py_plan_tuple_field(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     if (!PyArg_ParseTuple(args, "O!U:plan_tuple_field", &PyType_Type, &type_obj, &name)) {
         return NULL;
     }
+
     PyTypeObject *type = (PyTypeObject *)type_obj;
-    if (!PyUnicode_CheckExact(name) || type == &PyTuple_Type || !PyType_IsSubtype(type, &PyTuple_Type) ||
-            type->tp_getattro != PyObject_GenericGetAttr) {
+    if (
+        !PyUnicode_CheckExact(name) ||
+        type == &PyTuple_Type ||
+        !PyType_IsSubtype(type, &PyTuple_Type) ||
+        type->tp_getattro != PyObject_GenericGetAttr
+    ) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
+
     PyObject *collections = PyImport_ImportModule("_collections");
     if (collections == NULL) {
         return NULL;
     }
+
     PyObject *getter_type = PyObject_GetAttrString(collections, "_tuplegetter");
     Py_DECREF(collections);
     if (getter_type == NULL) {
         return NULL;
     }
+
     PyObject *descr = _PyType_LookupRef(type, name);
     Py_ssize_t index = -1;
     if (descr != NULL && (PyObject *)(Py_TYPE(descr)) == getter_type) {
@@ -1034,6 +1150,7 @@ py_plan_tuple_field(PyObject *module, PyObject *args)
             Py_DECREF(getter_type);
             return NULL;
         }
+
         if (
             PyTuple_Check(red) &&
             PyTuple_GET_SIZE(red) == 2 &&
@@ -1047,12 +1164,15 @@ py_plan_tuple_field(PyObject *module, PyObject *args)
     }
     Py_XDECREF(descr);
     Py_DECREF(getter_type);
+
     if (PyErr_Occurred()) {
         return NULL;
     }
+
     if (index < 0 || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
+
     return Py_BuildValue("(In)", version, index);
 }
 RT_METHOD(
@@ -1072,11 +1192,18 @@ find_instance_dict_getter(void)
     if (atomic_load_explicit(&instance_dict_getter, memory_order_acquire) != NULL) {
         return 0;
     }
+
     PyObject *probe = PyObject_CallFunction(
-        (PyObject *)(&PyType_Type), "s(O){}", "_rt_dict_probe", &PyBaseObject_Type);
+        (PyObject *)(&PyType_Type),
+        "s(O){}",
+        "_rt_dict_probe",
+        &PyBaseObject_Type
+    );
+
     if (probe == NULL) {
         return -1;
     }
+
     PyObject *descr = _PyType_LookupRef((PyTypeObject *)probe, &_Py_ID(__dict__));
     if (descr != NULL && Py_TYPE(descr) == &PyGetSetDescr_Type) {
         atomic_store_explicit(
@@ -1085,6 +1212,7 @@ find_instance_dict_getter(void)
             memory_order_release
         );
     }
+
     Py_XDECREF(descr);
     Py_DECREF(probe);
     return PyErr_Occurred() ? -1 : 0;
@@ -1098,14 +1226,17 @@ py_plan_own_value(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     if (!PyArg_ParseTuple(args, "O!U:plan_own_value", &PyType_Type, &type_obj, &name)) {
         return NULL;
     }
+
     if (find_instance_dict_getter() < 0) {
         return NULL;
     }
+
     getter dict_getter = atomic_load_explicit(&instance_dict_getter, memory_order_acquire);
     PyTypeObject *type = (PyTypeObject *)type_obj;
     if (
@@ -1115,24 +1246,29 @@ py_plan_own_value(PyObject *module, PyObject *args)
     ) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(type);
     if (version == 0 || !is_generic_or_getattr_hook(type)) {
         Py_RETURN_NONE;
     }
+
     PyObject *descr = _PyType_LookupRef(type, &_Py_ID(__dict__));
     if (descr == NULL && PyErr_Occurred()) {
         return NULL;
     }
+
     bool own_dict = descr != NULL && Py_TYPE(descr) == &PyGetSetDescr_Type &&
         ((PyGetSetDescrObject *)descr)->d_getset->get == dict_getter;
     Py_XDECREF(descr);
     if (!own_dict) {
         Py_RETURN_NONE;
     }
+
     Py_ssize_t index = find_split_key_index(type, name);
     if (index < 0 || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
+
     return Py_BuildValue("(Inn)", version, inline_value_offset(type, index), inline_valid_offset(type));
 }
 RT_METHOD(
@@ -1163,14 +1299,17 @@ plan_attr_store_impl(
     ) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
+
     PyObject *descr = _PyType_LookupRef(type, name);
     if (descr == NULL && PyErr_Occurred()) {
         return NULL;
     }
+
     const char *kind = NULL;
     Py_ssize_t offset = -1;
     if (descr != NULL && Py_TYPE(descr) == &PyMemberDescr_Type) {
@@ -1181,6 +1320,7 @@ plan_attr_store_impl(
             allow_t_object,
             disallow_audit
         );
+
         if (offset >= 0) {
             kind = "slot";
         }
@@ -1193,9 +1333,11 @@ plan_attr_store_impl(
         }
     }
     Py_XDECREF(descr);
+
     if (kind == NULL || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
+
     return Py_BuildValue("(sIn)", kind, version, offset);
 }
 
@@ -1207,14 +1349,20 @@ py_plan_store_attr(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     if (!PyArg_ParseTuple(args, "O!U:plan_store_attr", &PyType_Type, &type_obj, &name)) {
         return NULL;
     }
+
     return plan_attr_store_impl(
-        (PyTypeObject *)type_obj, name,
-        /*via_object_setattr=*/false, /*allow_t_object=*/false, /*disallow_audit=*/false);
+        (PyTypeObject *)type_obj,
+        name,
+        /*via_object_setattr=*/false,
+        /*allow_t_object=*/false,
+        /*disallow_audit=*/false
+    );
 }
 RT_METHOD(
     plan_store_attr,
@@ -1231,6 +1379,7 @@ py_plan_field_store(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     int via_object_setattr;
@@ -1244,9 +1393,14 @@ py_plan_field_store(PyObject *module, PyObject *args)
     )) {
         return NULL;
     }
+
     return plan_attr_store_impl(
-        (PyTypeObject *)type_obj, name,
-        /*via_object_setattr=*/via_object_setattr != 0, /*allow_t_object=*/true, /*disallow_audit=*/true);
+        (PyTypeObject *)type_obj,
+        name,
+        /*via_object_setattr=*/via_object_setattr != 0,
+        /*allow_t_object=*/true,
+        /*disallow_audit=*/true
+    );
 }
 RT_METHOD(
     plan_field_store,
@@ -1263,6 +1417,7 @@ py_plan_member_store(PyObject *module, PyObject *args)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PyObject *type_obj;
     PyObject *name;
     int via_object_setattr;
@@ -1276,6 +1431,7 @@ py_plan_member_store(PyObject *module, PyObject *args)
     )) {
         return NULL;
     }
+
     PyTypeObject *type = (PyTypeObject *)type_obj;
     if (
         !PyUnicode_CheckExact(name) ||
@@ -1283,10 +1439,12 @@ py_plan_member_store(PyObject *module, PyObject *args)
     ) {
         Py_RETURN_NONE;
     }
+
     unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
+
     PyObject *descr = _PyType_LookupRef(type, name);
     if (descr == NULL) {
         if (PyErr_Occurred()) {
@@ -1294,6 +1452,7 @@ py_plan_member_store(PyObject *module, PyObject *args)
         }
         Py_RETURN_NONE;
     }
+
     const char *kind = NULL;
     Py_ssize_t offset = primitive_member_info(
         type,
@@ -1302,10 +1461,12 @@ py_plan_member_store(PyObject *module, PyObject *args)
         /*disallow_audit=*/false,
         &kind
     );
+
     Py_DECREF(descr);
     if (offset < 0 || kind == NULL || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
+
     return Py_BuildValue("(Ins)", version, offset, kind);
 }
 RT_METHOD(
@@ -1324,6 +1485,7 @@ py_plan_ctor_alloc(PyObject *module, PyObject *arg)
     if (!PyType_Check(arg)) {
         Py_RETURN_FALSE;
     }
+
     PyTypeObject *tp = (PyTypeObject *)arg;
     if (
         (Py_TYPE(tp) != &PyType_Type && Py_TYPE(tp)->tp_call != PyType_Type.tp_call) ||
@@ -1335,6 +1497,7 @@ py_plan_ctor_alloc(PyObject *module, PyObject *arg)
     ) {
         Py_RETURN_FALSE;
     }
+
     Py_RETURN_TRUE;
 }
 RT_METHOD(
@@ -1351,6 +1514,7 @@ py_plan_list_subclass_alloc(PyObject *module, PyObject *arg)
     if (!PyType_Check(arg)) {
         Py_RETURN_FALSE;
     }
+
     PyTypeObject *tp = (PyTypeObject *)arg;
     if (
         (Py_TYPE(tp) != &PyType_Type && Py_TYPE(tp)->tp_call != PyType_Type.tp_call) ||
@@ -1366,6 +1530,7 @@ py_plan_list_subclass_alloc(PyObject *module, PyObject *arg)
     ) {
         Py_RETURN_FALSE;
     }
+
     Py_RETURN_TRUE;
 }
 RT_METHOD(
@@ -1384,6 +1549,7 @@ can_cache_class_val(PyObject *descr, bool *is_immortal)
     if (descr == NULL) {
         return false;
     }
+
     PyTypeObject *vt = Py_TYPE(descr);
     if (
         vt->tp_descr_get != NULL ||
@@ -1392,6 +1558,7 @@ can_cache_class_val(PyObject *descr, bool *is_immortal)
     ) {
         return false;
     }
+
     *is_immortal = _Py_IsImmortal(descr);
     return *is_immortal || _PyObject_HasDeferredRefcount(descr);
 }
@@ -1413,26 +1580,32 @@ plan_attr_site_ex(
 ) {
     *out_w1 = 0;
     *out_w2 = 0;
+
     if (!PyUnicode_CheckExact(name)) {
         return 0;
     }
+
     if ((flags & PLAN_ATTR_REQUIRE_IMMORTAL_NAME) != 0 && !_Py_IsImmortal(name)) {
         return 0;
     }
+
     unsigned int ver = assign_type_version(tp);
     if (ver == 0) {
         return 0;
     }
+
     bool direct_generic = (flags & PLAN_ATTR_DIRECT_GENERIC) != 0;
     if (!direct_generic && !is_generic_or_getattr_hook(tp)) {
         return 0;
     }
+
     PyObject *descr = _PyType_LookupRef(tp, name);
     if (PyErr_Occurred()) {
         PyErr_Clear();
         Py_XDECREF(descr);
         return 0;
     }
+
     if (descr != NULL) {
         Py_ssize_t slot_off = member_slot_offset(
             tp,
@@ -1441,15 +1614,18 @@ plan_attr_site_ex(
             /*allow_t_object=*/false,
             /*disallow_audit=*/true
         );
+
         if (slot_off > 0 && slot_off <= 0xffff && type_version_matches(tp, ver)) {
             Py_DECREF(descr);
             return ((uint64_t)ver << 32) | ((uint64_t)slot_off << 16) | ATTR_SLOT;
         }
     }
+
     bool inline_heap = is_inline_managed_heap(tp);
     bool no_data_descr = (descr == NULL || Py_TYPE(descr)->tp_descr_set == NULL);
     bool is_imm = false;
     bool cacheable_class = can_cache_class_val(descr, &is_imm);
+
     if (inline_heap && no_data_descr) {
         Py_ssize_t index = find_split_key_index(tp, name);
         if (index >= 0) {
@@ -1474,10 +1650,12 @@ plan_attr_site_ex(
             }
         }
     }
+
     bool no_dict = (
         (tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0 &&
         tp->tp_dictoffset == 0
     );
+
     if (cacheable_class) {
         if (no_dict) {
             if (type_version_matches(tp, ver)) {
@@ -1507,6 +1685,7 @@ plan_attr_site_ex(
             }
         }
     }
+
     if (
         (flags & PLAN_ATTR_ALLOW_ABSENT) != 0 &&
         descr == NULL &&
@@ -1543,6 +1722,7 @@ plan_attr_site_ex(
                 ATTR_ABSENT;
         }
     }
+
     if (inline_heap && no_data_descr) {
         Py_ssize_t valid_off = inline_valid_offset(tp);
         if (valid_off > 0 && valid_off <= 0xfff && type_version_matches(tp, ver)) {
@@ -1552,6 +1732,7 @@ plan_attr_site_ex(
                 ATTR_DICT;
         }
     }
+
     Py_XDECREF(descr);
     return 0;
 }
@@ -1570,12 +1751,14 @@ py_immutable_vectorcall(PyObject *module, PyObject *arg)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     if (Py_TYPE(arg) == &PyType_Type) {
         PyTypeObject *tp = (PyTypeObject *)arg;
         if ((tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 && tp->tp_vectorcall != NULL) {
             return PyLong_FromUnsignedLongLong((uintptr_t)(tp->tp_vectorcall));
         }
     }
+
     return PyLong_FromUnsignedLongLong(0);
 }
 RT_METHOD(

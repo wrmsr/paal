@@ -118,6 +118,7 @@ enter_recursive_py(PyThreadState *tstate)
     if (tstate->py_recursion_remaining-- > 0) {
         return 0;
     }
+
     if (tstate->recursion_headroom) {
         // already raising a RecursionError (formatting it can recurse a little): allow it some slack, like ceval
         if (tstate->py_recursion_remaining < -50) {
@@ -125,6 +126,7 @@ enter_recursive_py(PyThreadState *tstate)
         }
         return 0;
     }
+
     tstate->recursion_headroom++;
     PyErr_SetString(PyExc_RecursionError, "maximum recursion depth exceeded");
     tstate->recursion_headroom--;
@@ -145,6 +147,7 @@ frame_on_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
     if (frame->tlbc_index == ((_PyThreadStateImpl *)tstate)->tlbc_index) {
         return true;
     }
+
     return frame_to_thread_bytecode(tstate, frame);
 }
 
@@ -158,7 +161,9 @@ clear_and_pop_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
         _PyEval_FrameClearAndPop(tstate, frame);
         return;
     }
+
     _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
+
     _PyStackRef *sp = frame->stackpointer;
     _PyStackRef *locals = frame->localsplus;
     frame->stackpointer = locals;
@@ -166,11 +171,14 @@ clear_and_pop_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
         sp--;
         PyStackRef_XCLOSE(*sp);
     }
+
     if (__builtin_expect(frame->f_locals != NULL, 0)) {
         Py_CLEAR(frame->f_locals);
     }
+
     PyStackRef_CLEAR(frame->f_funcobj);
     PyStackRef_CLEAR(frame->f_executable);
+
     // _PyThreadState_PopFrame: the frame at the base of its chunk frees the chunk (CPython's own); else the top drops
     PyObject **base = (PyObject **)frame;
     if (__builtin_expect(base == &tstate->datastack_chunk->data[0], 0)) {
@@ -186,15 +194,18 @@ __attribute__((always_inline)) static inline PyObject *
 finish_yield_of(PyThreadState *tstate, PyGenObject *gen, _PyInterpreterFrame *frame, PyObject *tagged)
 {
     uintptr_t bits = (uintptr_t)tagged;
+
     tstate->exc_info = gen->gi_exc_state.previous_item;
     gen->gi_exc_state.previous_item = NULL;
     _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
     frame->previous = NULL;
     ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+
     FT_ATOMIC_STORE_INT8_RELEASE(
         gen->gi_frame_state,
         (bits & YIELD_FROM_TAG) ? FRAME_SUSPENDED_YIELD_FROM : FRAME_SUSPENDED
     );
+
     return (PyObject *)(bits & ~(YIELD_TAG | YIELD_FROM_TAG));
 }
 
@@ -203,14 +214,15 @@ static inline bool
 local_monitors_active_tstate(PyThreadState *tstate, PyCodeObject *code, _PyCoMonitoringData *m)
 {
     uintptr_t civ = _Py_atomic_load_uintptr_acquire(&code->_co_instrumentation_version);
-    uintptr_t tv = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) &
-        ~(uintptr_t)_PY_EVAL_EVENTS_MASK;
+    uintptr_t tv = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & ~(uintptr_t)_PY_EVAL_EVENTS_MASK;
+
     if (__builtin_expect(civ != 0 && civ == tv, 1)) {
         _Static_assert(sizeof(m->local_monitors.tools) == 16, "_Py_LocalMonitors layout changed");
         uint64_t tools[2];
         memcpy(tools, m->local_monitors.tools, sizeof tools);
         return (tools[0] | tools[1]) != 0;
     }
+
     return local_monitors_active_locked(code);
 }
 
@@ -225,6 +237,7 @@ monitoring_active(PyInterpreterState *interp, PyCodeObject *code)
     if ((g[0] | g[1]) != 0) {
         return true;
     }
+
     _PyCoMonitoringData *m = (_PyCoMonitoringData *)_Py_atomic_load_ptr_acquire(&code->_co_monitoring);
     return m != NULL && local_monitors_active_locked(code);
 }
@@ -237,10 +250,12 @@ global_monitors_clean(PyThreadState *tstate)
     if (__builtin_expect(eb == _Py_atomic_load_uintptr_relaxed(&clean_ivers), 1)) {
         return true;
     }
+
     uintptr_t iv = eb & ~(uintptr_t)_PY_EVAL_EVENTS_MASK;
     if (iv == _Py_atomic_load_uintptr_relaxed(&monitored_ivers)) {
         return false;
     }
+
     return global_monitors_clean_slow(tstate);
 }
 
@@ -251,6 +266,7 @@ monitoring_active_tstate(PyThreadState *tstate, PyCodeObject *code)
     if (!global_monitors_clean(tstate)) {
         return true;
     }
+
     _PyCoMonitoringData *m = (_PyCoMonitoringData *)_Py_atomic_load_ptr_acquire(&code->_co_monitoring);
     return m != NULL && local_monitors_active_tstate(tstate, code, m);
 }
@@ -265,12 +281,15 @@ hot_code_state(PyThreadState *tstate, PyCodeObject *code, RtState **state_out)
     if (state == NULL || _Py_atomic_load_ptr_relaxed(&state->interp) != tstate->interp) {
         return NULL;
     }
+
     CodeState *code_state = find_code_state(state, code);
-    if (code_state == NULL ||
-            _Py_atomic_load_uint64_relaxed(&code_state->generation) !=
-                _Py_atomic_load_uint64_relaxed(&state->generation)) {
+    if (
+        code_state == NULL ||
+        _Py_atomic_load_uint64_relaxed(&code_state->generation) != _Py_atomic_load_uint64_relaxed(&state->generation)
+    ) {
         return NULL;
     }
+
     *state_out = state;
     return code_state;
 }
@@ -294,6 +313,7 @@ run_native(
         if (frame->owner != FRAME_OWNED_BY_GENERATOR) {
             return make_generator(tstate, frame);
         }
+
         // A resume. ceval's RESUME after a yield looks at the eval breaker before the generator's next instruction -
         // so a signal that came in while it was suspended is raised inside it, where its own `except` can see it
         // (test_generators' test_raise_and_yield_from: SIGINT, then send) - and after a `yield from` or an await does
@@ -330,6 +350,7 @@ run_native(
         _PyEval_FrameClearAndPop(tstate, frame);
         return NULL;
     }
+
     if (enter_recursive_py(tstate)) {
         leave_recursive_py(tstate);
         _PyEval_FrameClearAndPop(tstate, frame);
@@ -369,9 +390,11 @@ run_native(
     // Restore the caller as current, then tear our frame down (clear locals/stack, decref code, pop the data
     // stack) like the default's RETURN path - without this every local, arguments included, leaks.
     tstate->current_frame = frame->previous;
+
     if ((uintptr_t)result & YIELD_TAG) {
         return finish_yield(tstate, frame, result);
     }
+
     clear_and_pop_frame(tstate, frame);
     return result;
 }
@@ -393,18 +416,23 @@ enter_ready(
             _PyEval_FrameClearAndPop(tstate, frame);
             return NULL;
         }
+
         entry = (JitEntry)_Py_atomic_load_ptr_acquire(&code_state->entry);
         if (entry == NULL) {
             return _PyEval_EvalFrameDefault(tstate, frame, 0);
         }
     }
+
     if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&code_state->cold_probe_state) == 1, 0)) {
         reclaim_touch_code_state(code_state);
     }
+
     uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
     bool do_tier_up = (at != 0 && !tls_self_no_enqueue && count_tier_up);
+
     if (do_tier_up || _Py_atomic_load_int_relaxed(&state->call_stats)) {
         uint64_t calls = cs_bump(&code_state->native_calls);
+
         if (
             do_tier_up &&
             calls >= at &&
@@ -412,11 +440,25 @@ enter_ready(
             _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)
         ) {
             bool is_self = tls_self || (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
+
             if (!enqueue_claimed(
-                state, code_state, code, -1, true, frame, true, false, NULL, false, is_self, true)) {
+                state,
+                code_state,
+                code,
+                -1,
+                true,
+                frame,
+                true,
+                false,
+                NULL,
+                false,
+                is_self,
+                true
+            )) {
                 _PyEval_FrameClearAndPop(tstate, frame);
                 return NULL;
             }
+
             // enqueue_claimed may detach (PyWeakref_NewRef / rt_lock), during which a background compile +
             // reclaim_sweep can replace and reap the prior entry; always reload before entering native code.
             entry = (JitEntry)_Py_atomic_load_ptr_acquire(&code_state->entry);
@@ -425,6 +467,7 @@ enter_ready(
             }
         }
     }
+
     return run_native(tstate, frame, entry, code_state);
 }
 
@@ -444,19 +487,22 @@ invoke_frameless_raw(
     if (total_args > 7) {
         return false;
     }
+
     void *fl = _Py_atomic_load_ptr_acquire(&code_state->fast_frameless_entry);
     if (fl == NULL) {
         return false;
     }
-    if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) !=
-            _Py_atomic_load_uintptr_relaxed(&clean_ivers)) {
+
+    if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) != _Py_atomic_load_uintptr_relaxed(&clean_ivers)) {
         return false;
     }
 
     uintptr_t tid = _Py_ThreadId();
     PyObject *res = NULL;
+
     {
         FRAMELESS_GUARD(tstate);
+
         switch (total_args) {
             case 0:
                 res = ((PyObject *(*)(
@@ -519,6 +565,7 @@ invoke_frameless_raw(
         *result_out = res;
         return true;
     }
+
     if (rv == 2u) {
         return false;  // FRAMELESS_DEOPT: fall through to framed path
     }

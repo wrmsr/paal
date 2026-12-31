@@ -72,6 +72,7 @@ frame_to_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
     if (bytecode == NULL) {
         return false;
     }
+
     ptrdiff_t off = frame->instr_ptr - _PyFrame_GetBytecode(frame);
     frame->tlbc_index = ((_PyThreadStateImpl *)tstate)->tlbc_index;
     frame->instr_ptr = bytecode + off;
@@ -88,10 +89,12 @@ __attribute__((noinline)) bool
 frame_ensure_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
+
     if (!(code->co_flags & CO_NO_MONITORING_EVENTS)) {
         uintptr_t global_ver =
             _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & ~(uintptr_t)_PY_EVAL_EVENTS_MASK;
         uintptr_t code_ver = _Py_atomic_load_uintptr_acquire(&code->_co_instrumentation_version);
+
         if (__builtin_expect(code_ver != global_ver, 0)) {
             PyObject *saved_exc = PyErr_GetRaisedException();
             int err = _Py_Instrument(code, tstate->interp);
@@ -99,17 +102,21 @@ frame_ensure_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
                 Py_XDECREF(saved_exc);
                 return false;
             }
+
             if (saved_exc != NULL) {
                 PyErr_SetRaisedException(saved_exc);
             }
         }
     }
+
     if (frame->tlbc_index == ((_PyThreadStateImpl *)tstate)->tlbc_index) {
         return true;
     }
+
     if (frame_to_thread_bytecode(tstate, frame)) {
         return true;
     }
+
     ptrdiff_t off = frame->instr_ptr - frame_bytecode(frame, code);
     PyObject *saved_exc = PyErr_GetRaisedException();
     _Py_CODEUNIT *bytecode = _PyCode_GetTLBC(code);
@@ -119,9 +126,11 @@ frame_ensure_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
         }
         return false;
     }
+
     if (saved_exc != NULL) {
         PyErr_SetRaisedException(saved_exc);
     }
+
     frame->tlbc_index = ((_PyThreadStateImpl *)tstate)->tlbc_index;
     frame->instr_ptr = bytecode + off;
     return true;
@@ -147,6 +156,7 @@ __attribute__((noinline)) PyObject *
 make_generator(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
+
     if (
         _PyCode_CODE(code)[0].op.code == RETURN_GENERATOR &&
         frame->instr_ptr == _PyFrame_GetBytecode(frame) &&
@@ -159,6 +169,7 @@ make_generator(PyThreadState *tstate, _PyInterpreterFrame *frame)
         tstate->current_frame = frame;
         PyGenObject *gen = (PyGenObject *)(_Py_MakeCoro((PyFunctionObject *)(PyStackRef_AsPyObjectBorrow(frame->f_funcobj))));
         tstate->current_frame = frame->previous;
+
         if (gen != NULL) {
             _PyInterpreterFrame *gen_frame = &gen->gi_iframe;
             frame->instr_ptr++;
@@ -169,8 +180,10 @@ make_generator(PyThreadState *tstate, _PyInterpreterFrame *frame)
             _PyThreadState_PopFrame(tstate, frame);
             return (PyObject *)gen;
         }
+
         PyErr_Clear();
     }
+
     return _PyEval_EvalFrameDefault(tstate, frame, 0);
 }
 
@@ -189,22 +202,27 @@ is_periodic_handover(
     if (frame == NULL || code_state == NULL || frame->frame_obj != NULL) {
         return false;
     }
+
     uint64_t *dep_valid = (uint64_t *)(_Py_atomic_load_ptr_acquire(&code_state->active_dep_valid));
     if (dep_valid != NULL && _Py_atomic_load_uint64_relaxed(dep_valid) == 0) {
         return false;
     }
+
     if (
         monitoring_active_tstate(tstate, code) &&
         _Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) == 0
     ) {
         return true;
     }
+
     if ((_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) == 0) {
         return false;
     }
+
     _Py_CODEUNIT *base = frame_bytecode(frame, code);
     _Py_CODEUNIT *end = base + Py_SIZE(code);
     _Py_CODEUNIT *ip = frame->instr_ptr;
+
     while (ip >= base && ip < end) {
         uint8_t op = _Py_atomic_load_uint8_relaxed(&ip->op.code);
         uint8_t base_op = _PyOpcode_Deopt[op];
@@ -212,12 +230,14 @@ is_periodic_handover(
             ip++;
             continue;
         }
+
         return (
             base_op == JUMP_BACKWARD ||
             base_op == JUMP_BACKWARD_NO_INTERRUPT ||
             op == INSTRUMENTED_JUMP_BACKWARD
         );
     }
+
     return false;
 }
 
@@ -230,6 +250,7 @@ resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeSta
     PyCodeObject *code = _PyFrame_GetCode(frame);
     // the site (docs/53): the frame's instr_ptr is the instruction the interpreter resumes at - the one that deopted
     uint32_t offset = (uint32_t)((frame->instr_ptr - frame_bytecode(frame, code)) * sizeof(_Py_CODEUNIT));
+
     if (
         !is_periodic_handover(tstate, entry_code_state, code, frame) &&
         !note_deopt(tstate, NULL, entry_code_state, code, frame, offset, true)
@@ -238,6 +259,7 @@ resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeSta
         clear_and_pop_frame(tstate, frame);
         return NULL;
     }
+
     // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
     // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
     // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
@@ -260,6 +282,7 @@ __attribute__((noinline)) bool
 local_monitors_active_locked(PyCodeObject *code)
 {
     bool active = false;
+
     Py_BEGIN_CRITICAL_SECTION(code);
     _PyCoMonitoringData *m = (_PyCoMonitoringData *)(_Py_atomic_load_ptr_acquire(&code->_co_monitoring));
     if (m != NULL) {
@@ -271,6 +294,7 @@ local_monitors_active_locked(PyCodeObject *code)
         }
     }
     Py_END_CRITICAL_SECTION();
+
     return active;
 }
 
@@ -279,15 +303,18 @@ __attribute__((noinline)) bool
 global_monitors_clean_slow(PyThreadState *tstate)
 {
     _Static_assert(sizeof(tstate->interp->monitors) == 16, "_Py_GlobalMonitors layout changed");
+
     uintptr_t eb1 = _Py_atomic_load_uintptr_acquire(&tstate->eval_breaker);
     uint64_t g[2];
     memcpy(g, &tstate->interp->monitors, sizeof g);
     g[0] &= ~_Py_atomic_load_uint64_relaxed(&own_monitors);
     bool clean = (g[0] | g[1]) == 0;
+
     uintptr_t eb2 = _Py_atomic_load_uintptr_acquire(&tstate->eval_breaker);
     uintptr_t iv1 = eb1 & ~(uintptr_t)_PY_EVAL_EVENTS_MASK;
     uintptr_t iv2 = eb2 & ~(uintptr_t)_PY_EVAL_EVENTS_MASK;
     RtState *hot = (RtState *)(_Py_atomic_load_ptr_acquire(&hot_state));
+
     if (iv1 == iv2 && hot != NULL && _Py_atomic_load_ptr_relaxed(&hot->interp) == tstate->interp) {
         if (clean) {
             _Py_atomic_store_uintptr_release(&clean_ivers, iv1);
@@ -296,6 +323,7 @@ global_monitors_clean_slow(PyThreadState *tstate)
             _Py_atomic_store_uintptr_release(&monitored_ivers, iv1);
         }
     }
+
     return clean;
 }
 
@@ -314,6 +342,7 @@ frame_wants_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame)
     if (!monitoring_active_tstate(tstate, code)) {
         return 0;
     }
+
     CodeState *code_state = find_code_state(NULL, code);
     return code_state == NULL || !_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring);
 }
@@ -332,10 +361,12 @@ effective_threshold_for(RtState *state, PyCodeObject *code)
     if (eff <= 1 || _Py_atomic_load_int_relaxed(&sync_mode) != 0) {
         return eff;
     }
+
     uint64_t bc_bytes = (uint64_t)(Py_SIZE(code)) * sizeof(_Py_CODEUNIT);
     if (bc_bytes <= 2048) {
         return eff;
     }
+
     uint64_t mult = 8;
     if (bc_bytes > 8192) {
         mult = 64;
@@ -343,6 +374,7 @@ effective_threshold_for(RtState *state, PyCodeObject *code)
     else if (bc_bytes > 4096) {
         mult = 32;
     }
+
     return eff <= (UINT64_MAX / mult) ? (eff * mult) : UINT64_MAX;
 }
 
@@ -376,9 +408,11 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
             if (code_state == NULL) {
                 PyErr_Clear();
             }
+
             if (resumed_with != NULL) {
                 PyErr_SetRaisedException(resumed_with);
             }
+
             if (code_state == NULL) {
                 oom_fallback = true;
             }
@@ -398,6 +432,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
                         if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&code_state->cold_probe_state) == 1, 0)) {
                             reclaim_touch_code_state(code_state);
                         }
+
                         // Tier-up: a feedback-compiled function that has now run hot is re-queued for a specialized
                         // recompile. We keep running the (correct) baseline native code meanwhile.
                         uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
@@ -461,25 +496,53 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
     if (enqueue_tier_up) {
         bool is_self = tls_self || (_Py_atomic_load_uint8_relaxed(&entry_code_state->self_code) == 1);
         if (!enqueue_claimed(
-            state, entry_code_state, code, -1, true, frame, true, false, NULL, false, is_self, true)) {
+            state,
+            entry_code_state,
+            code,
+            -1,
+            true,
+            frame,
+            true,
+            false,
+            NULL,
+            false,
+            is_self,
+            true
+        )) {
             _PyEval_FrameClearAndPop(tstate, frame);
             return NULL;
         }
+
         entry = (JitEntry)(_Py_atomic_load_ptr_acquire(&entry_code_state->entry));
     }
+
     if (enqueue_first) {
         bool is_self = tls_self;
         if (!enqueue_claimed(
-            state, entry_code_state, code, CODE_COUNTING, false, frame, false, false, NULL, false, is_self, true)) {
+            state,
+            entry_code_state,
+            code,
+            CODE_COUNTING,
+            false,
+            frame,
+            false,
+            false,
+            NULL,
+            false,
+            is_self,
+            true
+        )) {
             _PyEval_FrameClearAndPop(tstate, frame);
             return NULL;
         }
     }
+
     if (state != NULL && __builtin_expect(_Py_atomic_load_int_relaxed(&state->sync_pending) != 0, 0)) {
         if (!drain_sync_pending(state)) {
             _PyEval_FrameClearAndPop(tstate, frame);
             return NULL;
         }
+
         if (entry != NULL && entry_code_state != NULL) {
             entry = (JitEntry)(_Py_atomic_load_ptr_acquire(&entry_code_state->entry));
         }
@@ -488,6 +551,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
     if (entry != NULL) {
         return run_native(tstate, frame, entry, entry_code_state);
     }
+
     return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
 }
 
@@ -505,6 +569,7 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 
     PyCodeObject *code = _PyFrame_GetCode(frame);
     bool monitored = false;
+
     if (__builtin_expect(throwflag == 0, 1)) {
         monitored = monitoring_active_tstate(tstate, code);
         if (__builtin_expect(monitored, 0)) {
@@ -538,9 +603,12 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
     if (__builtin_expect(throwflag == 0 && !monitored, 1)) {
         JitEntry fast = (JitEntry)(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
         if (
-            __builtin_expect(fast != NULL &&
-            !_Py_atomic_load_int_relaxed(&state->call_stats) &&
-            _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) == 0, 1)
+            __builtin_expect(
+                fast != NULL &&
+                !_Py_atomic_load_int_relaxed(&state->call_stats) &&
+                _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) == 0,
+                1
+            )
         ) {
             return run_native(tstate, frame, fast, code_state);
         }
@@ -560,6 +628,7 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
             if (entry != NULL) {
                 return enter_ready(tstate, frame, state, code, code_state, entry, true);
             }
+
             if (_Py_atomic_load_ptr_relaxed(&code_state->saved_entry) != NULL) {
                 cs_bump(&code_state->detached_calls);
             }
@@ -575,8 +644,19 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
                     cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
                 ) {
                     if (!enqueue_claimed(
-                        state, code_state, code, CODE_COUNTING, false, frame,
-                        false, false, NULL, false, true, true)) {
+                        state,
+                        code_state,
+                        code,
+                        CODE_COUNTING,
+                        false,
+                        frame,
+                        false,
+                        false,
+                        NULL,
+                        false,
+                        true,
+                        true
+                    )) {
                         _PyEval_FrameClearAndPop(tstate, frame);
                         return NULL;
                     }
@@ -590,7 +670,20 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
                 !budget_compile_paused() &&
                 cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
             ) {
-                if (!enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame, false, false, NULL, false, false, true)) {
+                if (!enqueue_claimed(
+                    state,
+                    code_state,
+                    code,
+                    CODE_COUNTING,
+                    false,
+                    frame,
+                    false,
+                    false,
+                    NULL,
+                    false,
+                    false,
+                    true
+                )) {
                     _PyEval_FrameClearAndPop(tstate, frame);
                     return NULL;
                 }
@@ -618,9 +711,11 @@ vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject 
 {
     PyFunctionObject *f = (PyFunctionObject *)func;
     PyThreadState *tstate = _PyThreadState_GET();
+
     if (__builtin_expect(tls_disabled, 0)) {
         return default_function_vectorcall(func, args, nargsf, kwnames);
     }
+
     if (
         __builtin_expect(
             _Py_atomic_load_ptr_acquire(&hot_state) == NULL &&
@@ -630,19 +725,27 @@ vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject 
     ) {
         return default_function_vectorcall(func, args, nargsf, kwnames);
     }
+
     if (__builtin_expect(!global_monitors_clean(tstate), 0)) {
         if (__builtin_expect(_Py_atomic_load_int_relaxed(&any_monitoring_mark) == 0, 1)) {
             return default_function_vectorcall(func, args, nargsf, kwnames);
         }
+
         RtState *state = NULL;
         CodeState *cs = hot_code_state(
-            tstate, (PyCodeObject *)(f->func_code), &state);
+            tstate,
+            (PyCodeObject *)(f->func_code),
+            &state
+        );
+
         if (cs == NULL || !_Py_atomic_load_int_relaxed(&cs->run_under_monitoring)) {
             return default_function_vectorcall(func, args, nargsf, kwnames);
         }
     }
+
     size_t nargs = (size_t)(PyVectorcall_NARGS(nargsf));
     PyCodeObject *code = (PyCodeObject *)(f->func_code);
+
     if (
         __builtin_expect(
             kwnames == NULL &&
@@ -662,6 +765,7 @@ vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject 
         RtState *vstate = NULL;
         CodeState *vcs = hot_code_state(tstate, code, &vstate);
         _PyCoMonitoringData *cm = (_PyCoMonitoringData *)(_Py_atomic_load_ptr_acquire(&code->_co_monitoring));
+
         if (
             vcs != NULL &&
             vstate != NULL &&
@@ -672,37 +776,58 @@ vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject 
             if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&vcs->cold_probe_state) == 1, 0)) {
                 reclaim_touch_code_state(vcs);
             }
+
             PyObject *fl_res = NULL;
             if (invoke_frameless_raw(
-                tstate, tstate->current_frame, func, vcs, args, (int)nargs, &fl_res
+                tstate,
+                tstate->current_frame,
+                func,
+                vcs,
+                args,
+                (int)nargs,
+                &fl_res
             )) {
                 return fl_res;
             }
         }
     }
+
     PyObject *locals = (code->co_flags & CO_OPTIMIZED) ? NULL : f->func_globals;
     size_t total_args = nargs + (kwnames != NULL ? (size_t)(PyTuple_GET_SIZE(kwnames)) : 0);
     _PyStackRef stack_array[8];
     _PyStackRef *arguments = stack_array;
+
     if (total_args > 8) {
         arguments = (_PyStackRef *)(PyMem_Malloc(sizeof(_PyStackRef) * total_args));
         if (arguments == NULL) {
             return PyErr_NoMemory();
         }
     }
+
     // (_PyEvalFramePushAndInit consumes the references to the function, the locals and every argument)
     Py_XINCREF(locals);
     for (size_t i = 0; i < total_args; i++) {
         arguments[i] = PyStackRef_FromPyObjectNew(args[i]);
     }
+
     _PyInterpreterFrame *frame = _PyEvalFramePushAndInit(
-        tstate, PyStackRef_FromPyObjectNew(func), locals, arguments, nargs, kwnames, NULL);
+        tstate,
+        PyStackRef_FromPyObjectNew(func),
+        locals,
+        arguments,
+        nargs,
+        kwnames,
+        NULL
+    );
+
     if (total_args > 8) {
         PyMem_Free(arguments);
     }
+
     if (frame == NULL) {
         return NULL;
     }
+
     return eval_frame(tstate, frame, 0);
 }
 
@@ -718,6 +843,7 @@ alloc_self_swap_pending(void)
         PyErr_NoMemory();
         return NULL;
     }
+
     return vec;
 }
 
@@ -729,9 +855,11 @@ free_self_swap_pending(void *vec)
     if (items == NULL) {
         return;
     }
+
     for (size_t i = 0; i < items->len; i++) {
         Py_XDECREF(items->data[i]);
     }
+
     pyobj_vec_free(items);
     free(items);
 }
@@ -744,9 +872,11 @@ traverse_self_swap_pending(void *vec, visitproc visit, void *arg)
     if (items == NULL) {
         return 0;
     }
+
     for (size_t i = 0; i < items->len; i++) {
         Py_VISIT(items->data[i]);
     }
+
     return 0;
 }
 
@@ -757,25 +887,30 @@ hookless_queue_self_func(RtState *state, CodeState *code_state, PyObject *func)
     if (func == NULL || _Py_atomic_load_uint32_relaxed(&code_state->hookless_queued) >= 64) {
         return false;
     }
+
     uint8_t expected = 0;
     if (!_Py_atomic_compare_exchange_uint8(&code_state->hookless_self_queued, &expected, 1)) {
         return false;
     }
+
     bool added = false;
     {
         PY_MUTEX_GUARD(&state->swap_mutex);
+
         SelfSwapVec *items = (SelfSwapVec *)(state->self_swap_pending);
         if (items != NULL && pyobj_vec_push(items, func)) {
             Py_INCREF(func);
             added = true;
         }
     }
+
     if (added) {
         _Py_atomic_add_uint32(&code_state->hookless_queued, 1);
     }
     else {
         _Py_atomic_store_uint8_release(&code_state->hookless_self_queued, 0);
     }
+
     return added;
 }
 
@@ -786,9 +921,11 @@ hookless_queue_func_wref(RtState *state, CodeState *code_state, PyObject *wref)
     if (wref == NULL || _Py_atomic_load_uint32_relaxed(&code_state->hookless_queued) >= 64) {
         return false;
     }
+
     bool added = false;
     {
         PY_MUTEX_GUARD(&state->swap_mutex);
+
         if (state->swap_pending != NULL) {
             Py_ssize_t before = PySet_GET_SIZE(state->swap_pending);
             if (PySet_Add(state->swap_pending, wref) < 0) {
@@ -799,9 +936,11 @@ hookless_queue_func_wref(RtState *state, CodeState *code_state, PyObject *wref)
             }
         }
     }
+
     if (added) {
         _Py_atomic_add_uint32(&code_state->hookless_queued, 1);
     }
+
     return added;
 }
 
@@ -814,10 +953,12 @@ hookless_eligible_func(PyCodeObject *code, _PyInterpreterFrame *frame)
     if ((code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0) {
         return NULL;
     }
+
     PyObject *func = PyStackRef_AsPyObjectBorrow(frame->f_funcobj);
     if (func == NULL || !PyFunction_Check(func)) {
         return NULL;
     }
+
     return func;
 }
 
@@ -840,12 +981,14 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
     ) {
         Py_RETURN_NONE;
     }
+
     PyCodeObject *code = (PyCodeObject *)(args[0]);
     RtState *state = NULL;
     CodeState *code_state = hot_code_state(tstate, code, &state);
     if (code_state == NULL) {
         // first sight of the code object, or a state from an earlier session: the locked path, as the hook's
         RUNTIME_LOCK_GUARD();
+
         state = find_active_state(tstate->interp);
         if (state != NULL) {
             code_state = get_or_create_code_state(state, code);
@@ -853,10 +996,12 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
                 PyErr_Clear();
             }
         }
+
         if (code_state == NULL) {
             Py_RETURN_NONE;
         }
     }
+
     if (!_Py_atomic_load_int_relaxed(&state->hookless)) {
         Py_RETURN_NONE;
     }
@@ -874,10 +1019,22 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
                     // Skip allocating a GC-tracked PyWeakref_NewRef on `paal-scratch`; the first call after
                     // attach_code will queue `func` via the raw-pointer `self_swap_pending` vector.
                     if (!enqueue_claimed(
-                        state, code_state, code, CODE_COUNTING, false, frame,
-                        false, false, NULL, false, true, true)) {
+                        state,
+                        code_state,
+                        code,
+                        CODE_COUNTING,
+                        false,
+                        frame,
+                        false,
+                        false,
+                        NULL,
+                        false,
+                        true,
+                        true
+                    )) {
                         return NULL;
                     }
+
                     status = cs_status(code_state);
                 }
             }
@@ -911,9 +1068,24 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
                         Py_XSETREF(code_state->hookless_func_wref, pyref_take(&wref));
                     }
                 }
-                if (!enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame, false, false, NULL, false, false, true)) {
+
+                if (!enqueue_claimed(
+                    state,
+                    code_state,
+                    code,
+                    CODE_COUNTING,
+                    false,
+                    frame,
+                    false,
+                    false,
+                    NULL,
+                    false,
+                    false,
+                    true
+                )) {
                     return NULL;
                 }
+
                 status = cs_status(code_state);
             }
         }
@@ -928,6 +1100,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
         if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&code_state->cold_probe_state) == 1, 0)) {
             reclaim_touch_code_state(code_state);
         }
+
         PyObject *func = hookless_eligible_func(code, frame);
         if (func == NULL) {
             if (!tls_self && state->monitoring_disable != NULL) {
@@ -935,6 +1108,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
             }
             Py_RETURN_NONE;
         }
+
         if (((PyFunctionObject *)func)->vectorcall == default_function_vectorcall) {
             // Ephemeral closure factories allocate a fresh PyFunctionObject per call; stop queueing weakrefs and
             // triggering stop-the-world swaps once a single code object has already queued 64 distinct functions.
@@ -944,6 +1118,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
                 }
                 Py_RETURN_NONE;
             }
+
             bool queued = false;
             if (__builtin_expect(tls_self, 0)) {
                 queued = hookless_queue_self_func(state, code_state, func);
@@ -959,6 +1134,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
                     queued = hookless_queue_func_wref(state, code_state, ref);
                 }
             }
+
             if (queued && __builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
                 if (sync_eval_event_pending()) {
                     _Py_atomic_store_int_release(&state->sync_pending, 1);
@@ -971,6 +1147,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
                             sync_cb = Py_NewRef(state->sync_callback);
                         }
                     }
+
                     if (sync_cb != NULL && !invoke_sync_callback(sync_cb)) {
                         return NULL;
                     }
@@ -981,6 +1158,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
     else if (status != CODE_COUNTING && status != CODE_QUEUED && !tls_self && state->monitoring_disable != NULL) {
         return Py_NewRef(state->monitoring_disable);
     }
+
     Py_RETURN_NONE;
 }
 RT_METHOD(
@@ -1001,7 +1179,9 @@ reset_self_swap_flags(RtState *state, SelfSwapVec *taken_self)
     if (taken_self == NULL || taken_self->len == 0) {
         return;
     }
+
     RUNTIME_LOCK_GUARD();
+
     for (size_t i = 0; i < taken_self->len; i++) {
         PyObject *fn_obj = taken_self->data[i];
         if (fn_obj != NULL && PyFunction_Check(fn_obj)) {
@@ -1016,6 +1196,7 @@ reset_self_swap_flags(RtState *state, SelfSwapVec *taken_self)
     }
 }
 
+
 static PyObject *
 py_swap_vectorcalls(PyObject *module, PyObject *Py_UNUSED(args))
 {
@@ -1023,27 +1204,34 @@ py_swap_vectorcalls(PyObject *module, PyObject *Py_UNUSED(args))
     if (state == NULL) {
         return NULL;
     }
+
     PYREF fresh = PySet_New(NULL);
     if (!fresh) {
         return NULL;
     }
+
     void *fresh_self = alloc_self_swap_pending();
     if (fresh_self == NULL) {
         return NULL;
     }
+
     PYREF taken = NULL;
     SelfSwapVec *taken_self = NULL;
     {
         PY_MUTEX_GUARD(&state->swap_mutex);
+
         taken = state->swap_pending;
         state->swap_pending = taken ? pyref_take(&fresh) : NULL;
+
         taken_self = (SelfSwapVec *)(state->self_swap_pending);
         if (taken_self != NULL) {
             state->self_swap_pending = fresh_self;
             fresh_self = NULL;
         }
     }
+
     free_self_swap_pending(fresh_self);
+
     if (!taken && (taken_self == NULL || taken_self->len == 0)) {
         free_self_swap_pending(taken_self);
         return PyLong_FromLong(0);
@@ -1056,6 +1244,7 @@ py_swap_vectorcalls(PyObject *module, PyObject *Py_UNUSED(args))
         free_self_swap_pending(taken_self);
         return NULL;
     }
+
     if (taken) {
         PYREF refs = PySequence_List(taken);
         pyref_reset(&taken, NULL);
@@ -1064,6 +1253,7 @@ py_swap_vectorcalls(PyObject *module, PyObject *Py_UNUSED(args))
             free_self_swap_pending(taken_self);
             return NULL;
         }
+
         for (Py_ssize_t i = 0; i < PyList_GET_SIZE(refs); i++) {
             PyObject *func = NULL;
             if (PyWeakref_GetRef(PyList_GET_ITEM(refs, i), &func) == 1) {
@@ -1077,6 +1267,7 @@ py_swap_vectorcalls(PyObject *module, PyObject *Py_UNUSED(args))
             }
         }
     }
+
     if (taken_self != NULL) {
         for (size_t i = 0; i < taken_self->len; i++) {
             PyObject *func = taken_self->data[i];
@@ -1091,19 +1282,24 @@ py_swap_vectorcalls(PyObject *module, PyObject *Py_UNUSED(args))
     if (n > 0) {
         PyInterpreterState *interp = PyInterpreterState_Get();
         _PyEval_StopTheWorld(interp);
+
         for (Py_ssize_t i = 0; i < n; i++) {
             PyFunctionObject *f = (PyFunctionObject *)(PyList_GET_ITEM(funcs, i));
             if (f->vectorcall != default_function_vectorcall) {
                 continue;  // (given one meanwhile - by a program's own PyFunction_SetVectorcall: left as it is)
             }
+
             if (f->func_version >= FUNC_VERSION_FIRST_VALID) {
                 f->func_version = FUNC_VERSION_CLEARED;
             }
+
             f->vectorcall = vectorcall_entry;
             swapped++;
         }
+
         _PyEval_StartTheWorld(interp);
     }
+
     reset_self_swap_flags(state, taken_self);
     free_self_swap_pending(taken_self);
     return PyLong_FromLong(swapped);
@@ -1123,6 +1319,7 @@ py_pending_swaps(PyObject *module, PyObject *args, PyObject *kwargs)
     if (state == NULL) {
         return NULL;
     }
+
     static char *kwlist[] = {
         (char *)("user_only"),
         NULL,
@@ -1131,7 +1328,9 @@ py_pending_swaps(PyObject *module, PyObject *args, PyObject *kwargs)
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|$p:pending_swaps", kwlist, &user_only)) {
         return NULL;
     }
+
     PY_MUTEX_GUARD(&state->swap_mutex);
+
     Py_ssize_t n = state->swap_pending != NULL ? PySet_GET_SIZE(state->swap_pending) : 0;
     if (!user_only) {
         SelfSwapVec *self_vec = (SelfSwapVec *)(state->self_swap_pending);
@@ -1139,6 +1338,7 @@ py_pending_swaps(PyObject *module, PyObject *args, PyObject *kwargs)
             n += (Py_ssize_t)(self_vec->len);
         }
     }
+
     return PyLong_FromSsize_t(n);
 }
 RT_METHOD(
@@ -1163,6 +1363,7 @@ eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
         PyCodeObject *code = _PyFrame_GetCode(frame);
         RtState *state = NULL;
         CodeState *code_state = hot_code_state(tstate, code, &state);
+
         if (
             code_state != NULL &&
             cs_status(code_state) == CODE_READY &&
@@ -1177,6 +1378,7 @@ eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
             }
         }
     }
+
     return _PyEval_EvalFrame(tstate, frame, 0);
 }
 
@@ -1186,13 +1388,20 @@ eval_pushed_frame_known(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeS
 {
     if (!tls_disabled) {
         RtState *state = (RtState *)(_Py_atomic_load_ptr_acquire(&hot_state));
-        if (state != NULL && _Py_atomic_load_ptr_relaxed(&state->interp) == tstate->interp &&
-                _Py_atomic_load_uint64_relaxed(&code_state->generation) ==
-                    _Py_atomic_load_uint64_relaxed(&state->generation) &&
-                cs_status(code_state) == CODE_READY) {
+
+        if (
+            state != NULL &&
+            _Py_atomic_load_ptr_relaxed(&state->interp) == tstate->interp &&
+            _Py_atomic_load_uint64_relaxed(&code_state->generation) ==
+                _Py_atomic_load_uint64_relaxed(&state->generation) &&
+            cs_status(code_state) == CODE_READY
+        ) {
             PyCodeObject *code = code_state->code;
-            if (_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) ||
-                    !monitoring_active_tstate(tstate, code)) {
+
+            if (
+                _Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) ||
+                !monitoring_active_tstate(tstate, code)
+            ) {
                 JitEntry entry = (JitEntry)(_Py_atomic_load_ptr_acquire(&code_state->entry));
                 if (entry != NULL) {
                     return enter_ready(tstate, frame, state, code, code_state, entry, true);
@@ -1200,6 +1409,7 @@ eval_pushed_frame_known(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeS
             }
         }
     }
+
     return _PyEval_EvalFrame(tstate, frame, 0);
 }
 

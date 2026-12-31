@@ -63,6 +63,7 @@ void
 noted_types_after_fork_child(void)
 {
     memset(&noted_types_once, 0, sizeof(noted_types_once));
+
     NotedTypes *n = (NotedTypes *)_Py_atomic_load_ptr_relaxed(&noted_types);
     if (n != NULL) {
         memset(&n->mutex, 0, sizeof(n->mutex));
@@ -77,6 +78,7 @@ noted_types_get(void)
     if (n != NULL) {
         return n;
     }
+
     PyMutex_LockFlags(&noted_types_once, _Py_LOCK_DONT_DETACH);
     n = (NotedTypes *)_Py_atomic_load_ptr_acquire(&noted_types);
     if (n == NULL) {
@@ -87,6 +89,7 @@ noted_types_get(void)
         }
     }
     PyMutex_Unlock(&noted_types_once);
+
     return n;
 }
 
@@ -100,7 +103,9 @@ feedback_note_type_raw(PyObject *tagged)
     if (n == NULL || type == NULL) {
         return;
     }
+
     PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
+
     bool fresh = false;
     NotedType *e = noted_type_map_get_or_insert(&n->types, type, &fresh);
     if (e != NULL) {
@@ -125,6 +130,7 @@ feedback_note_type_raw(PyObject *tagged)
                 }
             }
         }
+
         if (note) {
             if (_Py_IsImmortal(type)) {
                 e->immortal = true;
@@ -133,6 +139,7 @@ feedback_note_type_raw(PyObject *tagged)
             }
         }
     }
+
     PyMutex_Unlock(&n->mutex);
 }
 
@@ -161,8 +168,10 @@ noted_types_settle(void)
     if (n == NULL) {
         return;
     }
+
     AUTO_VEC(PyObjVec, pyobj_vec) todo = {0};
     AUTO_VEC(PyObjVec, pyobj_vec) garbage = {0};
+
     PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
     todo = n->unsettled;
     n->unsettled = (PyObjVec){0};
@@ -178,6 +187,7 @@ noted_types_settle(void)
         if (weak == NULL) {
             PyErr_Clear();  // (the entry is left empty: unresolved, and noted again when a word next first sees it)
         }
+
         PyObject *strong = NULL;
         PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
         NotedType *e = noted_type_map_find(&n->types, type);
@@ -188,9 +198,11 @@ noted_types_settle(void)
             weak = NULL;
         }
         PyMutex_Unlock(&n->mutex);
+
         Py_XDECREF(weak);
         Py_XDECREF(strong);
     }
+
     for (size_t i = 0; i < garbage.len; i++) {
         Py_DECREF(garbage.data[i]);
     }
@@ -198,12 +210,14 @@ noted_types_settle(void)
     if (sweep) {
         // (no reference is taken to look, and the dead weak references are let go of after the mutex)
         AUTO_VEC(PyObjVec, pyobj_vec) release = {0};
+
         PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
         if (pyobj_vec_reserve(&release, n->types.len)) {
             for (size_t i = 0; i < n->types.cap; i++) {
                 if (n->types.states[i] != HTAB_OCCUPIED) {
                     continue;
                 }
+
                 NotedType *e = &n->types.vals[i];
                 bool dead = !e->immortal && e->strong == NULL;
                 if (dead && e->weak != NULL) {
@@ -213,14 +227,17 @@ noted_types_settle(void)
                         (void)pyobj_vec_push(&release, e->weak);  // (reserved above: cannot fail)
                     }
                 }
+
                 if (dead) {
                     noted_type_map_erase_at(&n->types, i);
                 }
             }
         }
+
         size_t twice = n->types.len * 2;
         n->sweep_at = twice > NOTED_TYPES_SWEEP_MIN ? twice : NOTED_TYPES_SWEEP_MIN;
         PyMutex_Unlock(&n->mutex);
+
         for (size_t i = 0; i < release.len; i++) {
             Py_DECREF(release.data[i]);
         }
@@ -236,8 +253,10 @@ noted_type(uintptr_t addr)
     if (n == NULL) {
         return NULL;
     }
+
     PyObject *key = (PyObject *)addr;
     PyObject *result = NULL;
+
     PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
     NotedType *e = noted_type_map_find(&n->types, key);
     if (e != NULL) {
@@ -251,6 +270,7 @@ noted_type(uintptr_t addr)
         }
     }
     PyMutex_Unlock(&n->mutex);
+
     return result;
 }
 
@@ -263,9 +283,11 @@ noted_types_count(void)
     if (n == NULL) {
         return 0;
     }
+
     PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
     size_t count = n->types.len;
     PyMutex_Unlock(&n->mutex);
+
     return count;
 }
 
@@ -276,14 +298,17 @@ py_noted_type(PyObject *module, PyObject *arg)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     void *addr = PyLong_AsVoidPtr(arg);
     if (addr == NULL && PyErr_Occurred()) {
         return NULL;
     }
+
     PyObject *type = noted_type((uintptr_t)addr);
     if (type == NULL) {
         Py_RETURN_NONE;
     }
+
     return type;
 }
 RT_METHOD(noted_type, py_noted_type, METH_O, NULL);
@@ -295,10 +320,12 @@ py_note_type(PyObject *module, PyObject *arg)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     if (!PyType_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a type");
         return NULL;
     }
+
     feedback_note_type_raw(arg);
     Py_RETURN_NONE;
 }
@@ -311,6 +338,7 @@ py_settle_noted_types(PyObject *module, PyObject *Py_UNUSED(args))
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     noted_types_settle();
     Py_RETURN_NONE;
 }

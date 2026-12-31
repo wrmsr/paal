@@ -24,9 +24,11 @@ virt_pool_destroy(PyObject *cap)
         PyErr_Clear();
         return;
     }
+
     if (tls_virt_pool == pool) {
         tls_virt_pool = NULL;
     }
+
     for (int i = 0; i < pool->n_dicts; i++) {
         Py_DECREF(pool->empty_dicts[i]);
     }
@@ -42,6 +44,7 @@ virt_pool_destroy(PyObject *cap)
     for (size_t i = 0; i < pool->active_overflow.len; i++) {
         Py_DECREF(pool->active_overflow.data[i].obj);
     }
+
     active_virt_vec_free(&pool->active_overflow);
     free(pool);
 }
@@ -55,16 +58,19 @@ virt_pool_get_slow(PyThreadState *tstate)
         PyErr_Clear();
         return NULL;
     }
+
     PyObject *cap = PyDict_GetItemString(tdict, "_rt_virt_pool");
     if (cap != NULL && PyCapsule_IsValid(cap, VIRT_POOL_CAP_NAME)) {
         VirtPool *pool = (VirtPool *)PyCapsule_GetPointer(cap, VIRT_POOL_CAP_NAME);
         tls_virt_pool = pool;
         return pool;
     }
+
     VirtPool *pool = (VirtPool *)calloc(1, sizeof(VirtPool));
     if (pool == NULL) {
         return NULL;
     }
+
     pool->tstate = tstate;
     PYREF cap_ref = PyCapsule_New(pool, VIRT_POOL_CAP_NAME, virt_pool_destroy);
     if (!cap_ref) {
@@ -72,10 +78,12 @@ virt_pool_get_slow(PyThreadState *tstate)
         PyErr_Clear();
         return NULL;
     }
+
     if (PyDict_SetItemString(tdict, "_rt_virt_pool", cap_ref) < 0) {
         PyErr_Clear();
         return NULL;
     }
+
     tls_virt_pool = pool;
     return pool;
 }
@@ -87,6 +95,7 @@ virt_rollback(VirtPool *pool, int pushed_active)
     if (pool == NULL) {
         return;
     }
+
     while (pushed_active-- > 0 && !virt_pool_active_empty(pool)) {
         PyObject *obj = virt_pool_active_back(pool).obj;
         virt_pool_active_pop(pool);

@@ -352,58 +352,64 @@ def test_deep_recursion_grows_tcs_slots_under_poison() -> None:
     old_limit = sys.getrecursionlimit()
     try:
         sys.setrecursionlimit(max(old_limit, 2000))
-        ns: dict[str, ta.Any] = {'SCALE': 1, 'TRIGGER': False}
+        ns: dict[str, ta.Any] = {}
         exec(
-            'def rec_sum(n):\n'
-            '    s = SCALE\n'
+            'def get_scale():\n'
+            '    return 1\n'
+            '\n'
+            # 8 positional parameters exceed `FRAMELESS_MAX_ARGS` (7) so `rec_wait` stays framed with a direct
+            # entry (`_emit_tcs_push_code` -> `tcs_grow_slots`), rather than bypassing `tcs->slots` via frameless.
+            'def rec_wait(n, ev_in, ev_go, a, b, c, d, e):\n'
+            '    s = get_scale()\n'
             '    if n <= 0:\n'
-            '        if TRIGGER:\n'
-            '            return 0\n'
+            '        if ev_in is not None:\n'
+            '            ev_in.set()\n'
+            f'            ev_go.wait({_WAIT_S})\n'
             '        return 0\n'
-            '    return s + rec_sum(n - 1)\n',
+            '    return s + rec_wait(n - 1, ev_in, ev_go, a, b, c, d, e)\n',
             ns,
         )
-        fn = ns['rec_sum']
+        rw = ns['rec_wait']
         with jit_session(threshold=2, engine='hir'):
-            md = drive_to_optimized(fn, 5)
+            drive_to_optimized(ns['get_scale'])
+            ev_warm = threading.Event()
+            ev_warm.set()
+            # Warm both branches so `if ev_in is not None:` compiles natively without a cold Leave or self-splicing.
+            drive_to_optimized(rw, 5, ev_warm, ev_warm, 0, 0, 0, 0, 0)
+            md = drive_to_optimized(rw, 5, None, None, 0, 0, 0, 0, 0)
             assert md.get('kind') == 'hir'
-            # Recurse 320 levels deep (> 256 inline cap) through direct-entry stubs.
-            assert fn(320) == 320
+            assert md.get('frameless_offset') is None
+            assert api.get_code_state(rw)['direct'] is True
+            deopts_before = api.get_code_state(rw)['deopts']
 
-            # Now trigger a recompile via dep invalidation while 300 frames of v1 are active on stack!
+            # Recurse 320 levels deep (> 256 inline cap) through framed direct-entry stubs on the main thread.
+            assert rw(320, None, None, 0, 0, 0, 0, 0) == 320
+            assert rw(5, ev_warm, ev_warm, 0, 0, 0, 0, 0) == 5
+            assert api.get_code_state(rw)['deopts'] == deopts_before
+            assert _drain_reclaim()['pending'] == 0
+
+            # Now trigger a recompile via dep invalidation while > 256 framed v1 entries are active on stack!
             ev_in = threading.Event()
             ev_go = threading.Event()
-            ns['ev_in'] = ev_in
-            ns['ev_go'] = ev_go
-            exec(
-                'def rec_wait(n):\n'
-                '    s = SCALE\n'
-                '    if n <= 0:\n'
-                '        if TRIGGER:\n'
-                '            ev_in.set()\n'
-                f'            ev_go.wait({_WAIT_S})\n'
-                '        return 0\n'
-                '    return s + rec_wait(n - 1)\n',
-                ns,
-            )
-            rw = ns['rec_wait']
-            md2 = drive_to_optimized(rw, 5)
-            assert md2.get('kind') == 'hir'
-            api.reclaim_code_memory(force_poll=True)
-
-            ns['TRIGGER'] = True
             res_box: list[int] = []
-            t = threading.Thread(target=lambda: res_box.append(rw(300)))
+
+            def _runner() -> None:
+                # Warm this worker thread's TLBC for `rec_wait` so the 300-deep recursion executes v1 natively.
+                rw(1, None, None, 0, 0, 0, 0, 0)
+                res_box.append(rw(300, ev_in, ev_go, 0, 0, 0, 0, 0))
+
+            t = threading.Thread(target=_runner)
             t.start()
             try:
                 assert ev_in.wait(_WAIT_S)
                 time.sleep(0.05)
+                assert api.code_arena_stats()['reclamation']['active_frames'] > 256
 
+                # Replace `get_scale` AFTER `t` is blocked on 300+ v1 frames so v1's DepSet invalidates mid-stack.
                 retired_before = api.get_code_state(rw)['retired']
-                ns['TRIGGER'] = False
-                ns['SCALE'] = 2
+                exec('def get_scale():\n    return 2\n', ns)
                 for _ in range(40):
-                    assert rw(3) == 6
+                    assert rw(3, None, None, 0, 0, 0, 0, 0) == 6
                     wait_jit_idle()
                     st = api.get_code_state(rw)
                     if st['retired'] > retired_before and st['state'] == 'READY':
@@ -411,13 +417,19 @@ def test_deep_recursion_grows_tcs_slots_under_poison() -> None:
                 st = api.get_code_state(rw)
                 assert st['retired'] > retired_before and st['state'] == 'READY'
                 assert t.is_alive(), 'worker thread exited before rec_wait v2 finished compiling'
-                assert api.reclaim_code_memory(force_poll=True)['pending'] >= 1
+
+                # Multiple aggressive sweeps MUST NOT reap v1 while `t`'s grown `tcs->slots` pins it!
+                for _ in range(5):
+                    rec = api.reclaim_code_memory(force_poll=True)
+                    assert rec['pending'] >= 1, 'v1 was prematurely reaped while active on grown TCS stack!'
+                reaped_while_active = api.code_arena_stats()['reclamation']['total_reaped']
             finally:
                 ev_go.set()
                 t.join(timeout=_WAIT_S)
             assert not t.is_alive()
             assert res_box == [300]
             assert _drain_reclaim()['pending'] == 0
+            assert api.code_arena_stats()['reclamation']['total_reaped'] > reaped_while_active
     finally:
         sys.setrecursionlimit(old_limit)
         _rt.set_poison_freed_code(prev_poison)

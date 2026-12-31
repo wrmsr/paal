@@ -672,55 +672,71 @@ exec_direct_frame_var(
     PyObject *result = entry(tstate, frame, code_state, _Py_ThreadId(), bytecode);
     active_code_guard_release(&active_guard);
     leave_recursive_py(tstate);
+
     if (__builtin_expect(result == deopt_sentinel(), 0)) {
         return resume_in_interpreter(tstate, frame, code_state);
     }
+
     PyObject *drop0 = NULL;
     PyObject *drop1 = NULL;
+
     if (
         __builtin_expect(
-        frame->owner == FRAME_OWNED_BY_THREAD &&
-        frame->frame_obj == NULL &&
-        pool != NULL, 1)
+            frame->owner == FRAME_OWNED_BY_THREAD &&
+            frame->frame_obj == NULL &&
+            pool != NULL,
+            1
+        )
     ) {
         if (
             kwdict != NULL &&
             frame->localsplus[kwdict_slot].bits == (uintptr_t)kwdict &&
-            _Py_IsOwnedByCurrentThread(kwdict) && kwdict->ob_ref_local == 1 &&
+            _Py_IsOwnedByCurrentThread(kwdict) &&
+            kwdict->ob_ref_local == 1 &&
             _Py_atomic_load_ssize_relaxed(&kwdict->ob_ref_shared) == 0 &&
-            PyDict_GET_SIZE(kwdict) == 0 && pool->n_dicts < VIRT_POOL_CAP
+            PyDict_GET_SIZE(kwdict) == 0 &&
+            pool->n_dicts < VIRT_POOL_CAP
         ) {
             frame->localsplus[kwdict_slot] = PyStackRef_NULL;
             pool->empty_dicts[pool->n_dicts++] = kwdict;
         }
+
         if (
-            vargs != NULL && (n_vargs == 1 || n_vargs == 2) &&
+            vargs != NULL &&
+            (n_vargs == 1 || n_vargs == 2) &&
             frame->localsplus[vargs_slot].bits == (uintptr_t)vargs &&
-            _Py_IsOwnedByCurrentThread(vargs) && vargs->ob_ref_local == 1 &&
+            _Py_IsOwnedByCurrentThread(vargs) &&
+            vargs->ob_ref_local == 1 &&
             _Py_atomic_load_ssize_relaxed(&vargs->ob_ref_shared) == 0
         ) {
             int *cnt = (n_vargs == 1) ? &pool->n_tuples1 : &pool->n_tuples2;
             PyObject **arr = (n_vargs == 1) ? pool->tuples1 : pool->tuples2;
+
             if (*cnt < VIRT_POOL_CAP) {
                 frame->localsplus[vargs_slot] = PyStackRef_NULL;
                 drop0 = PyTuple_GET_ITEM(vargs, 0);
                 PyTuple_SET_ITEM(vargs, 0, Py_None);
+
                 if (n_vargs == 2) {
                     drop1 = PyTuple_GET_ITEM(vargs, 1);
                     PyTuple_SET_ITEM(vargs, 1, Py_None);
                 }
+
                 arr[(*cnt)++] = vargs;
             }
         }
     }
+
     tstate->current_frame = frame->previous;
     clear_and_pop_frame(tstate, frame);
+
     if (drop0 != NULL) {
         Py_DECREF(drop0);
         if (drop1 != NULL) {
             Py_DECREF(drop1);
         }
     }
+
     return result;
 }
 
@@ -736,11 +752,13 @@ exec_direct_frame(
     if (__builtin_expect((code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0, 0)) {
         return make_generator(tstate, frame);
     }
+
     if (__builtin_expect(frame->tlbc_index != ((_PyThreadStateImpl *)tstate)->tlbc_index, 0)) {
         if (!frame_to_thread_bytecode(tstate, frame)) {
             return _PyEval_EvalFrameDefault(tstate, frame, 0);  // frame has not started: ceval takes it whole
         }
     }
+
     _Py_CODEUNIT *bytecode = frame->instr_ptr;
     ACTIVE_CODE_GUARD(active_guard, tstate, (void *)entry);
     tstate->py_recursion_remaining--;
@@ -749,9 +767,11 @@ exec_direct_frame(
     PyObject *result = entry(tstate, frame, code_state, _Py_ThreadId(), bytecode);
     active_code_guard_release(&active_guard);
     leave_recursive_py(tstate);
+
     if (__builtin_expect(result == deopt_sentinel(), 0)) {
         return resume_in_interpreter(tstate, frame, code_state);
     }
+
     tstate->current_frame = frame->previous;
     clear_and_pop_frame(tstate, frame);
     return result;
@@ -805,6 +825,7 @@ call_py(
             }
 
             _PyStackRef *args = window + 2 - has_self;
+
             if (
                 !plan.fast_varargs &&
                 !plan.fast_varkw &&
@@ -819,7 +840,9 @@ call_py(
                     plan.defaults,
                     plan.missing,
                     code,
-                    plan.code_state->nlocalsplus);
+                    plan.code_state->nlocalsplus
+                );
+
                 if (gen != NULL) {
                     return gen;
                 }
@@ -869,9 +892,11 @@ call_py(
                 for (int i = 0; i < pos_n; i++) {
                     frame->localsplus[i] = args[i];
                 }
+
                 if (plan.missing > 0) {
                     fill_defaults(frame, plan.defaults, total_args, plan.missing);
                 }
+
                 int slot = argcount;
                 int vargs_slot = -1;
                 int kwdict_slot = -1;
@@ -935,6 +960,7 @@ call_py(
                     if (dunder_ref != NULL) {
                         window[1] = window[0];
                     }
+
                     _PyStackRef *args = window + 2 - has_self;
                     int pos_bind = total_args < argcount ? total_args : argcount;
 
@@ -1059,19 +1085,27 @@ call_py(
                 for (int i = 0; i < oparg; i++) {
                     args_o[i + 1] = PyStackRef_AsPyObjectBorrow(window[2 + i]);
                 }
+
                 PyObject *res = vc(
-                    callable, args_o + 1, (size_t)oparg | PY_VECTORCALL_ARGUMENTS_OFFSET, NULL);
+                    callable,
+                    args_o + 1,
+                    (size_t)oparg | PY_VECTORCALL_ARGUMENTS_OFFSET,
+                    NULL
+                );
                 res = _Py_CheckFunctionResult(tstate, callable, res, NULL);
+
                 for (int i = 2 + oparg - 1; i >= 0; i--) {
                     _PyStackRef tmp = window[i];
                     window[i] = PyStackRef_NULL;
                     PyStackRef_XCLOSE(tmp);
                 }
+
                 caller->stackpointer = window;
                 return res;
             }
         }
     }
+
     Py_XDECREF(dunder_ref);
     return helpers_call_py(tstate, caller, window, oparg);
 }
@@ -1085,12 +1119,14 @@ finish_ctor_init_result(PyObject *self, PyObject *init_res)
         Py_DECREF(self);
         return NULL;
     }
+
     if (__builtin_expect(init_res != Py_None, 0)) {
         PyErr_Format(PyExc_TypeError, "__init__() should return None, not '%.200s'", Py_TYPE(init_res)->tp_name);
         Py_DECREF(init_res);
         Py_DECREF(self);
         return NULL;
     }
+
     Py_DECREF(init_res);
     return self;
 }
@@ -1110,6 +1146,7 @@ call_kw_ctor(
     if (init == NULL) {
         return false;
     }
+
     PyCodeObject *code = (PyCodeObject *)(((PyFunctionObject *)init)->func_code);
     if (
         (code->co_flags & (CO_OPTIMIZED | CO_VARARGS | CO_VARKEYWORDS)) == CO_OPTIMIZED &&
@@ -1117,11 +1154,13 @@ call_kw_ctor(
     ) {
         CodeState *code_state = NULL;
         JitEntry entry = NULL;
+
         if (try_direct_call_ready(tstate, code, &code_state, &entry)) {
             PyObject *kwnames = PyStackRef_AsPyObjectBorrow(window[2 + oparg]);
             int nkw = (int)(PyTuple_GET_SIZE(kwnames));
             _PyStackRef bound[MAX_BOUND];
             bool from_default[MAX_BOUND];
+
             window[1] = PyStackRef_None;
             bool ok = bind_args(
                 (PyFunctionObject *)init,
@@ -1133,8 +1172,10 @@ call_kw_ctor(
                 from_default
             );
             window[1] = PyStackRef_NULL;
+
             if (ok) {
                 int nparams = code->co_argcount + code->co_kwonlyargcount;
+
                 PyObject *self = PyType_GenericAlloc(tp, 0);
                 if (self == NULL) {
                     for (int j = 1; j < nparams; j++) {
@@ -1142,22 +1183,27 @@ call_kw_ctor(
                             PyStackRef_CLOSE(bound[j]);
                         }
                     }
+
                     Py_DECREF(init);
+
                     for (int i = 2 + oparg; i >= 0; i--) {
                         _PyStackRef tmp = window[i];
                         window[i] = PyStackRef_NULL;
                         PyStackRef_XCLOSE(tmp);
                     }
+
                     caller->stackpointer = window;
                     *out_res = NULL;
                     return true;
                 }
+
                 if (nparams <= 7) {
                     PyObject *a[7];
                     a[0] = self;
                     for (int j = 1; j < nparams; j++) {
                         a[j] = PyStackRef_AsPyObjectBorrow(bound[j]);
                     }
+
                     PyObject *fl_res = NULL;
                     if (invoke_frameless_raw(tstate, caller, init, code_state, a, nparams, &fl_res)) {
                         for (int j = 1; j < nparams; j++) {
@@ -1165,17 +1211,21 @@ call_kw_ctor(
                                 PyStackRef_CLOSE(bound[j]);
                             }
                         }
+
                         Py_DECREF(init);
+
                         for (int i = 2 + oparg; i >= 0; i--) {
                             _PyStackRef tmp = window[i];
                             window[i] = PyStackRef_NULL;
                             PyStackRef_XCLOSE(tmp);
                         }
+
                         caller->stackpointer = window;
                         *out_res = finish_ctor_init_result(self, fl_res);
                         return true;
                     }
                 }
+
                 _PyInterpreterFrame *frame = frame_push(
                     tstate,
                     PyStackRef_FromPyObjectSteal(init),
@@ -1185,21 +1235,25 @@ call_kw_ctor(
                     nparams,
                     caller
                 );
+
                 frame->localsplus[0] = PyStackRef_FromPyObjectNew(self);
                 for (int j = 1; j < nparams; j++) {
                     frame->localsplus[j] = bound[j];
                 }
+
                 _PyStackRef cls_ref = window[0];
                 _PyStackRef kwn_ref = window[2 + oparg];
                 caller->stackpointer = window;
                 PyStackRef_CLOSE(cls_ref);
                 PyStackRef_XCLOSE(kwn_ref);
+
                 PyObject *init_res = exec_direct_frame(tstate, frame, code, code_state, entry);
                 *out_res = finish_ctor_init_result(self, init_res);
                 return true;
             }
         }
     }
+
     Py_DECREF(init);
     return false;
 }
@@ -1213,6 +1267,7 @@ call_kw_py(
     int oparg
 ) {
     PyObject *callable = PyStackRef_AsPyObjectBorrow(window[0]);
+
     if (Py_TYPE(callable) == &PyMethod_Type && PyStackRef_IsNull(window[1])) {
         PyObject *func = ((PyMethodObject *)callable)->im_func;
         if (Py_TYPE(func) == &PyFunction_Type) {
@@ -1260,7 +1315,8 @@ call_kw_py(
                 _PyStackRef bound[MAX_BOUND];
                 bool from_default[MAX_BOUND];
 
-                if (bind_args(
+                if (
+                    bind_args(
                         (PyFunctionObject *)callable,
                         code,
                         args,
@@ -1268,8 +1324,10 @@ call_kw_py(
                         kwnames,
                         bound,
                         from_default
-                )) {
+                    )
+                ) {
                     int nparams = code->co_argcount + code->co_kwonlyargcount;
+
                     if (
                         nparams <= 7 &&
                         (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) == 0
@@ -1278,22 +1336,27 @@ call_kw_py(
                         for (int j = 0; j < nparams; j++) {
                             a[j] = PyStackRef_AsPyObjectBorrow(bound[j]);
                         }
+
                         PyObject *fl_res = NULL;
                         if (invoke_frameless_raw(tstate, caller, callable, code_state, a, nparams, &fl_res)) {
                             if (dunder_ref != NULL) {
                                 window[1] = PyStackRef_NULL;
                             }
+
                             for (int j = 0; j < nparams; j++) {
                                 if (from_default[j]) {
                                     PyStackRef_CLOSE(bound[j]);
                                 }
                             }
+
                             Py_XDECREF(dunder_ref);
+
                             for (int i = 2 + oparg; i >= 0; i--) {
                                 _PyStackRef tmp = window[i];
                                 window[i] = PyStackRef_NULL;
                                 PyStackRef_XCLOSE(tmp);
                             }
+
                             caller->stackpointer = window;
                             return fl_res;
                         }
@@ -1303,11 +1366,21 @@ call_kw_py(
                         window[0] = PyStackRef_FromPyObjectSteal(dunder_ref);
                         dunder_ref = NULL;
                     }
+
                     _PyInterpreterFrame *frame = frame_push(
-                        tstate, window[0], code, code_state->framesize, code_state->nlocalsplus, nparams, caller);
+                        tstate,
+                        window[0],
+                        code,
+                        code_state->framesize,
+                        code_state->nlocalsplus,
+                        nparams,
+                        caller
+                    );
+
                     for (int i = 0; i < nparams; i++) {
                         frame->localsplus[i] = bound[i];
                     }
+
                     caller->stackpointer = window;
                     PyStackRef_XCLOSE(window[2 + oparg]);
                     return exec_direct_frame(tstate, frame, code, code_state, entry);
@@ -1383,6 +1456,7 @@ fill_borrowed_args(
         if (!reuse_vargs) {
             int dst = 0;
             int vdst = 0;
+
             if (self != NULL) {
                 if (dst < argcount) {
                     frame->localsplus[dst++] = PyStackRef_FromPyObjectNew(self);
@@ -1409,9 +1483,11 @@ fill_borrowed_args(
         }
 
         int slot = argcount;
+
         if (plan->fast_varargs) {
             frame->localsplus[slot++] = PyStackRef_FromPyObjectSteal(vargs);
         }
+
         if (plan->fast_varkw) {
             frame->localsplus[slot] = PyStackRef_FromPyObjectSteal(kwdict);
         }
@@ -1435,7 +1511,8 @@ fill_borrowed_args(
 // Fast direct-entry call for an unpacked virtual *args buffer `vec = [callable, arg0..arg{nargs-1}]` of borrowed
 // stackrefs on the C stack (`caller->stackpointer` is already popped below the call window). Does NOT consume `vec`.
 PyObject *
-call_vec(PyThreadState *tstate,
+call_vec(
+    PyThreadState *tstate,
     _PyInterpreterFrame *caller,
     _PyStackRef *vec,
     int nargs
@@ -1461,6 +1538,7 @@ call_vec(PyThreadState *tstate,
     }
 
     int total_args = nargs + (self != NULL ? 1 : 0);
+
     if (Py_TYPE(callable) == &PyFunction_Type && function_is_plain(callable)) {
         PyCodeObject *code = (PyCodeObject *)(((PyFunctionObject *)callable)->func_code);
 
@@ -1470,18 +1548,22 @@ call_vec(PyThreadState *tstate,
             for (int i = 0; i < nargs; i++) {
                 items[i] = PyStackRef_AsPyObjectBorrow(vec[i + 1]);
             }
+
             PyObject *fl_res = NULL;
-            if (try_call_frameless(tstate,
-                caller,
-                callable,
-                code,
-                &plan,
-                self,
-                items,
-                nargs,
-                total_args,
-                &fl_res
-            )) {
+            if (
+                try_call_frameless(
+                    tstate,
+                    caller,
+                    callable,
+                    code,
+                    &plan,
+                    self,
+                    items,
+                    nargs,
+                    total_args,
+                    &fl_res
+                )
+            ) {
                 Py_XDECREF(dunder_ref);
                 return fl_res;
             }
@@ -1489,8 +1571,17 @@ call_vec(PyThreadState *tstate,
             bool is_gen = (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
             if (!plan.fast_varargs && !plan.fast_varkw && __builtin_expect(is_gen, 0)) {
                 PyObject *gen = make_gen_in_place_borrowed(
-                    tstate, callable, self, items, nargs, plan.defaults, plan.missing, code,
-                    plan.code_state->nlocalsplus);
+                    tstate,
+                    callable,
+                    self,
+                    items,
+                    nargs,
+                    plan.defaults,
+                    plan.missing,
+                    code,
+                    plan.code_state->nlocalsplus
+                );
+
                 if (gen != NULL) {
                     Py_XDECREF(dunder_ref);
                     return gen;
@@ -1512,6 +1603,7 @@ call_vec(PyThreadState *tstate,
                     alloc_ok = false;
                 }
             }
+
             if (alloc_ok && plan.fast_varkw) {
                 kwdict = is_gen ? PyDict_New() : virt_take_empty_dict(tstate, &pool);
                 if (kwdict == NULL) {
@@ -1529,9 +1621,16 @@ call_vec(PyThreadState *tstate,
                 _PyStackRef fn_ref = dunder_ref != NULL
                     ? PyStackRef_FromPyObjectSteal(dunder_ref)
                     : PyStackRef_FromPyObjectNew(callable);
+
                 _PyInterpreterFrame *frame = frame_push(
-                    tstate, fn_ref, code, plan.code_state->framesize,
-                    plan.code_state->nlocalsplus, init_locals, caller);
+                    tstate,
+                    fn_ref,
+                    code,
+                    plan.code_state->framesize,
+                    plan.code_state->nlocalsplus,
+                    init_locals,
+                    caller
+                );
 
                 fill_borrowed_args(
                     frame,
@@ -1549,6 +1648,7 @@ call_vec(PyThreadState *tstate,
                 if (plan.fast_varargs || plan.fast_varkw) {
                     int vargs_slot = plan.fast_varargs ? argcount : -1;
                     int kwdict_slot = plan.fast_varkw ? (argcount + (plan.fast_varargs ? 1 : 0)) : -1;
+
                     return exec_direct_frame_var(
                         tstate,
                         frame,
@@ -1579,6 +1679,7 @@ call_vec(PyThreadState *tstate,
     PyObject *args_o_buf[12];
     PyObject *strong_callable = Py_NewRef(callable);
     int dst = 0;
+
     if (self != NULL) {
         args_o_buf[1 + dst++] = Py_NewRef(self);
     }
@@ -1611,23 +1712,29 @@ extract_kwargs_dict(PyObject *kwargs, PyObject **out_k, PyObject **out_v, bool *
         *owned_out = false;
         return 0;
     }
+
     if (!PyDict_CheckExact(kwargs)) {
         return -1;
     }
-    bool priv = _Py_IsOwnedByCurrentThread(kwargs) &&
+
+    bool priv =
+        _Py_IsOwnedByCurrentThread(kwargs) &&
         kwargs->ob_ref_local == 1 &&
         _Py_atomic_load_ssize_relaxed(&kwargs->ob_ref_shared) == 0 &&
         !PyMutex_IsLocked(&kwargs->ob_mutex);
     int n = 0;
+
     if (priv) {
         Py_ssize_t sz = PyDict_GET_SIZE(kwargs);
         if (sz > 8) {
             return -1;
         }
+
         if (sz == 0) {
             *owned_out = false;
             return 0;
         }
+
         Py_ssize_t pos = 0;
         PyObject *k = NULL;
         PyObject *v = NULL;
@@ -1639,11 +1746,13 @@ extract_kwargs_dict(PyObject *kwargs, PyObject **out_k, PyObject **out_v, bool *
             out_v[n] = v;
             n++;
         }
+
         *owned_out = false;
         return n;
     }
 
     bool ok = true;
+
     Py_BEGIN_CRITICAL_SECTION(kwargs);
     Py_ssize_t sz = PyDict_GET_SIZE(kwargs);
     if (sz > 8) {
@@ -1664,6 +1773,7 @@ extract_kwargs_dict(PyObject *kwargs, PyObject **out_k, PyObject **out_v, bool *
         }
     }
     Py_END_CRITICAL_SECTION();
+
     if (!ok) {
         for (int i = 0; i < n; i++) {
             Py_DECREF(out_k[i]);
@@ -1671,6 +1781,7 @@ extract_kwargs_dict(PyObject *kwargs, PyObject **out_k, PyObject **out_v, bool *
         }
         return -1;
     }
+
     *owned_out = (n > 0);
     return n;
 }
@@ -1699,6 +1810,7 @@ bind_borrowed_dict_args(
     if ((flags & CO_OPTIMIZED) == 0) {
         return false;
     }
+
     bool has_va = (flags & CO_VARARGS) != 0;
     bool has_vk = (flags & CO_VARKEYWORDS) != 0;
     int argcount = code->co_argcount;
@@ -1706,11 +1818,13 @@ bind_borrowed_dict_args(
     if (nparams > MAX_BOUND) {
         return false;
     }
+
     int has_self = (self != NULL || reserve_self_slot) ? 1 : 0;
     int npos = has_self + nargs;
     if (!has_va && npos > argcount) {
         return false;
     }
+
     if (reserve_self_slot && argcount < 1) {
         return false;
     }
@@ -1718,6 +1832,7 @@ bind_borrowed_dict_args(
     for (int j = 0; j < nparams; j++) {
         bound[j] = PyStackRef_NULL;
     }
+
     int dst = 0;
     if (reserve_self_slot) {
         bound[dst++] = PyStackRef_None;  // sentinel placeholder so kwarg 'self' triggers duplicate check
@@ -1725,6 +1840,7 @@ bind_borrowed_dict_args(
     else if (self != NULL && dst < argcount) {
         bound[dst++] = PyStackRef_FromPyObjectNew(self);
     }
+
     for (int i = 0; i < nargs && dst < argcount; i++) {
         bound[dst++] = PyStackRef_FromPyObjectNew(items[i]);
     }
@@ -1732,19 +1848,23 @@ bind_borrowed_dict_args(
     PyObject **varnames = ((PyTupleObject *)(code->co_localsplusnames))->ob_item;
     int posonly = code->co_posonlyargcount;
     int n_extra = 0;
+
     for (int i = 0; i < nkw; i++) {
         PyObject *keyword = kw_k[i];
         int found = -1;
+
         for (int j = posonly; j < nparams; j++) {
             if (varnames[j] == keyword) {
                 found = j;
                 break;
             }
         }
+
         if (found < 0) {
             bool kw_str = PyUnicode_CheckExact(keyword);
             bool kw_interned = kw_str && PyUnicode_CHECK_INTERNED(keyword) != 0;
             Py_ssize_t kw_len = kw_str ? PyUnicode_GET_LENGTH(keyword) : -1;
+
             for (int j = posonly; j < nparams; j++) {
                 PyObject *vn = varnames[j];
                 if (!PyUnicode_CheckExact(vn)) {
@@ -1761,8 +1881,10 @@ bind_borrowed_dict_args(
                     break;
                 }
             }
+
             PyErr_Clear();
         }
+
         if (found >= 0) {
             if (!PyStackRef_IsNull(bound[found])) {
                 goto fail;
@@ -1781,6 +1903,7 @@ bind_borrowed_dict_args(
         PyObject *defaults = func->func_defaults;
         Py_ssize_t ndefaults = defaults != NULL ? PyTuple_GET_SIZE(defaults) : 0;
         Py_ssize_t first_default = argcount - ndefaults;
+
         for (int j = npos; j < argcount; j++) {
             if (!PyStackRef_IsNull(bound[j])) {
                 continue;
@@ -1791,21 +1914,25 @@ bind_borrowed_dict_args(
             bound[j] = PyStackRef_FromPyObjectNew(PyTuple_GET_ITEM(defaults, j - first_default));
         }
     }
+
     for (int j = argcount; j < nparams; j++) {
         if (!PyStackRef_IsNull(bound[j])) {
             continue;
         }
+
         PyObject *def = NULL;
         if (func->func_kwdefaults == NULL || PyDict_GetItemRef(func->func_kwdefaults, varnames[j], &def) <= 0) {
             PyErr_Clear();
             goto fail;
         }
+
         bound[j] = PyStackRef_FromPyObjectSteal(def);
     }
 
     if (reserve_self_slot) {
         bound[0] = PyStackRef_NULL;
     }
+
     *n_extra_out = n_extra;
     return true;
 
@@ -1831,6 +1958,7 @@ release_kw_refs_opt(PyObject *const *kw_k, PyObject *const *kw_v, int nkw, bool 
     }
 }
 
+
 __attribute__((noinline)) static bool
 call_ex_ctor(
     PyThreadState *tstate,
@@ -1848,6 +1976,7 @@ call_ex_ctor(
     if (init == NULL) {
         return false;
     }
+
     PyCodeObject *code = (PyCodeObject *)(((PyFunctionObject *)init)->func_code);
     if (
         (code->co_flags & (CO_OPTIMIZED | CO_VARARGS | CO_VARKEYWORDS)) == CO_OPTIMIZED &&
@@ -1855,11 +1984,14 @@ call_ex_ctor(
     ) {
         CodeState *code_state = NULL;
         JitEntry entry = NULL;
+
         if (try_direct_call_ready(tstate, code, &code_state, &entry)) {
             _PyStackRef bound[MAX_BOUND];
             int extra_idx[8];
             int n_extra = 0;
-            if (bind_borrowed_dict_args(
+
+            if (
+                bind_borrowed_dict_args(
                     (PyFunctionObject *)init,
                     code,
                     NULL,
@@ -1872,9 +2004,11 @@ call_ex_ctor(
                     bound,
                     extra_idx,
                     &n_extra
-            )) {
+                )
+            ) {
                 int nparams = code->co_argcount + code->co_kwonlyargcount;
                 release_kw_refs_opt(kw_k, kw_v, nkw, kw_owned_io);
+
                 PyObject *self = PyType_GenericAlloc(tp, 0);
                 if (self == NULL) {
                     for (int j = 1; j < nparams; j++) {
@@ -1884,12 +2018,14 @@ call_ex_ctor(
                     *out_res = NULL;
                     return true;
                 }
+
                 if (nparams <= 7) {
                     PyObject *a[7];
                     a[0] = self;
                     for (int j = 1; j < nparams; j++) {
                         a[j] = PyStackRef_AsPyObjectBorrow(bound[j]);
                     }
+
                     PyObject *fl_res = NULL;
                     if (invoke_frameless_raw(tstate, caller, init, code_state, a, nparams, &fl_res)) {
                         for (int j = 1; j < nparams; j++) {
@@ -1900,6 +2036,7 @@ call_ex_ctor(
                         return true;
                     }
                 }
+
                 _PyInterpreterFrame *frame = frame_push(
                     tstate,
                     PyStackRef_FromPyObjectSteal(init),
@@ -1909,16 +2046,19 @@ call_ex_ctor(
                     nparams,
                     caller
                 );
+
                 frame->localsplus[0] = PyStackRef_FromPyObjectNew(self);
                 for (int j = 1; j < nparams; j++) {
                     frame->localsplus[j] = bound[j];
                 }
+
                 PyObject *init_res = exec_direct_frame(tstate, frame, code, code_state, entry);
                 *out_res = finish_ctor_init_result(self, init_res);
                 return true;
             }
         }
     }
+
     Py_DECREF(init);
     return false;
 }
@@ -1937,6 +2077,7 @@ call_ex_c_vectorcall(
     if (vc == NULL) {
         return false;
     }
+
     PyObject *res = NULL;
     if (is_exact_tuple) {
         res = vc(func, items, (size_t)nargs, NULL);
@@ -1946,11 +2087,14 @@ call_ex_c_vectorcall(
         for (int i = 0; i < nargs; i++) {
             strong_args[i] = Py_NewRef(items[i]);
         }
+
         res = vc(func, strong_args, (size_t)nargs, NULL);
+
         for (int i = nargs - 1; i >= 0; i--) {
             Py_DECREF(strong_args[i]);
         }
     }
+
     *out_res = _Py_CheckFunctionResult(tstate, func, res, NULL);
     return true;
 }
@@ -1977,10 +2121,13 @@ call_ex_dict_fn(
     if (!try_direct_call_ready(tstate, code, &code_state, &entry)) {
         return false;
     }
+
     _PyStackRef bound[MAX_BOUND];
     int extra_idx[8];
     int n_extra = 0;
-    if (!bind_borrowed_dict_args(
+
+    if (
+        !bind_borrowed_dict_args(
             (PyFunctionObject *)target,
             code,
             self,
@@ -1993,9 +2140,11 @@ call_ex_dict_fn(
             bound,
             extra_idx,
             &n_extra
-    )) {
+        )
+    ) {
         return false;
     }
+
     int argcount = code->co_argcount;
     int nparams = argcount + code->co_kwonlyargcount;
     int total_args = nargs + (self != NULL ? 1 : 0);
@@ -2005,15 +2154,18 @@ call_ex_dict_fn(
 
     if (!has_va && !has_vk && !is_gen && nparams <= 7) {
         release_kw_refs_opt(kw_k, kw_v, nkw, kw_owned_io);
+
         PyObject *a[7];
         for (int j = 0; j < nparams; j++) {
             a[j] = PyStackRef_AsPyObjectBorrow(bound[j]);
         }
+
         PyObject *fl_res = NULL;
         if (invoke_frameless_raw(tstate, caller, target, code_state, a, nparams, &fl_res)) {
             for (int j = 0; j < nparams; j++) {
                 PyStackRef_CLOSE(bound[j]);
             }
+
             Py_XDECREF(*dunder_ref_io);
             *dunder_ref_io = NULL;
             *out_res = fl_res;
@@ -2035,6 +2187,7 @@ call_ex_dict_fn(
             alloc_ok = false;
         }
     }
+
     if (alloc_ok && has_vk) {
         if (n_extra == 0) {
             kwdict = is_gen ? PyDict_New() : virt_take_empty_dict(tstate, &pool);
@@ -2051,6 +2204,7 @@ call_ex_dict_fn(
                 }
             }
         }
+
         if (kwdict == NULL) {
             Py_XDECREF(vargs);
             PyErr_Clear();
@@ -2065,6 +2219,7 @@ call_ex_dict_fn(
         _PyStackRef fn_ref = dunder_ref != NULL
             ? PyStackRef_FromPyObjectSteal(dunder_ref)
             : PyStackRef_FromPyObjectNew(target);
+
         _PyInterpreterFrame *frame = frame_push(
             tstate,
             fn_ref,
@@ -2074,30 +2229,38 @@ call_ex_dict_fn(
             init_locals,
             caller
         );
+
         for (int j = 0; j < nparams; j++) {
             frame->localsplus[j] = bound[j];
         }
+
         int slot = nparams;
         int vargs_slot = -1;
         int kwdict_slot = -1;
+
         if (has_va) {
             int vdst = 0;
             int pos_skip = (self != NULL) ? 1 : 0;
             if (self != NULL && argcount == 0) {
                 PyTuple_SET_ITEM(vargs, vdst++, Py_NewRef(self));
             }
+
             int start_i = argcount > pos_skip ? (argcount - pos_skip) : 0;
             for (int i = start_i; i < nargs; i++) {
                 PyTuple_SET_ITEM(vargs, vdst++, Py_NewRef(items[i]));
             }
+
             vargs_slot = slot;
             frame->localsplus[slot++] = PyStackRef_FromPyObjectSteal(vargs);
         }
+
         if (has_vk) {
             kwdict_slot = slot;
             frame->localsplus[slot] = PyStackRef_FromPyObjectSteal(kwdict);
         }
+
         release_kw_refs_opt(kw_k, kw_v, nkw, kw_owned_io);
+
         if (has_va || has_vk) {
             *out_res = exec_direct_frame_var(
                 tstate,
@@ -2116,6 +2279,7 @@ call_ex_dict_fn(
         else {
             *out_res = exec_direct_frame(tstate, frame, code, code_state, entry);
         }
+
         return true;
     }
 
@@ -2177,6 +2341,7 @@ call_ex_with_kwargs(
     PyObject *target = func;
     PyObject *self = bound_self;
     PyObject *dunder_ref = NULL;
+
     if (self == NULL && Py_TYPE(func) == &PyMethod_Type) {
         target = ((PyMethodObject *)func)->im_func;
         self = ((PyMethodObject *)func)->im_self;
@@ -2208,6 +2373,7 @@ call_ex_with_kwargs(
             out_res
         );
     }
+
     Py_XDECREF(dunder_ref);
     release_kw_refs_opt(kw_k, kw_v, nkw, &kw_owned);
     return ok;
@@ -2229,6 +2395,7 @@ calls_list_copy_clear(CallsListCopyGuard *g)
     }
 }
 
+
 // Fast direct-entry CALL_FUNCTION_EX on lent frame window [func, self_or_null, callargs, kwargs_or_null].
 // Accepts both exact tuple and critical-section-snapshotted exact list `callargs` (e.g. `f(a, *rest)`), optional
 // `window[1]` bound self from `VirtualBoundMethod` (`CallEx(bound=True)`) without allocating a `PyMethodObject`,
@@ -2248,6 +2415,7 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
 
     bool kwargs_ok = kwargs == NULL || PyDict_CheckExact(kwargs);
     bool is_exact_tuple = PyTuple_CheckExact(callargs);
+
     if (kwargs_ok) {
         if (is_exact_tuple) {
             Py_ssize_t sz = PyTuple_GET_SIZE(callargs);
@@ -2275,9 +2443,19 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
     if (nargs >= 0) {
         if (__builtin_expect(kwargs != NULL, 0)) {
             PyObject *kw_res = NULL;
-            if (call_ex_with_kwargs(
-                    tstate, caller, func, bound_self, items, nargs, is_exact_tuple, kwargs, &kw_res
-            )) {
+            if (
+                call_ex_with_kwargs(
+                    tstate,
+                    caller,
+                    func,
+                    bound_self,
+                    items,
+                    nargs,
+                    is_exact_tuple,
+                    kwargs,
+                    &kw_res
+                )
+            ) {
                 return kw_res;
             }
         }
@@ -2293,10 +2471,20 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
                 }
                 else if (PyType_Check(func)) {
                     PyObject *ctor_res = NULL;
-                    if (call_ex_ctor(
-                            tstate, caller, (PyTypeObject *)func, items, nargs,
-                            NULL, NULL, 0, NULL, &ctor_res
-                    )) {
+                    if (
+                        call_ex_ctor(
+                            tstate,
+                            caller,
+                            (PyTypeObject *)func,
+                            items,
+                            nargs,
+                            NULL,
+                            NULL,
+                            0,
+                            NULL,
+                            &ctor_res
+                        )
+                    ) {
                         return ctor_res;
                     }
                 }
@@ -2305,6 +2493,7 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
                     if (call_ex_c_vectorcall(tstate, func, items, nargs, is_exact_tuple, &vc_res)) {
                         return vc_res;
                     }
+
                     dunder_ref = resolve_dunder_call(func);
                     if (dunder_ref != NULL) {
                         self = func;
@@ -2321,7 +2510,8 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
                 if (try_direct_call_plan(tstate, target, code, total_args, &plan)) {
                     if (is_exact_tuple) {
                         PyObject *fl_res = NULL;
-                        if (try_call_frameless(
+                        if (
+                            try_call_frameless(
                                 tstate,
                                 caller,
                                 target,
@@ -2332,7 +2522,8 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
                                 nargs,
                                 total_args,
                                 &fl_res
-                        )) {
+                            )
+                        ) {
                             Py_XDECREF(dunder_ref);
                             return fl_res;
                         }
@@ -2351,6 +2542,7 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
                             code,
                             plan.code_state->nlocalsplus
                         );
+
                         if (gen != NULL) {
                             Py_XDECREF(dunder_ref);
                             return gen;
@@ -2393,6 +2585,7 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
                         int init_locals = (plan.fast_varargs || plan.fast_varkw)
                             ? (argcount + (plan.fast_varargs ? 1 : 0) + (plan.fast_varkw ? 1 : 0))
                             : (total_args + (int)(plan.missing));
+
                         _PyStackRef fn_ref = dunder_ref != NULL
                             ? PyStackRef_FromPyObjectSteal(dunder_ref)
                             : PyStackRef_FromPyObjectNew(target);
@@ -2419,11 +2612,13 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
                             total_args,
                             reuse_callargs
                         );
+
                         calls_list_copy_clear(&list_guard);
 
                         if (plan.fast_varargs || plan.fast_varkw) {
                             int vargs_slot = (plan.fast_varargs && !reuse_callargs) ? argcount : -1;
                             int kwdict_slot = plan.fast_varkw ? (argcount + (plan.fast_varargs ? 1 : 0)) : -1;
+
                             return exec_direct_frame_var(
                                 tstate,
                                 frame,
@@ -2450,14 +2645,28 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
                 }
                 else if (code->co_kwonlyargcount > 0) {
                     PyObject *kwo_res = NULL;
-                    if (call_ex_dict_fn(
-                            tstate, caller, target, code, self, &dunder_ref,
-                            items, nargs, NULL, NULL, 0, NULL, &kwo_res
-                    )) {
+                    if (
+                        call_ex_dict_fn(
+                            tstate,
+                            caller,
+                            target,
+                            code,
+                            self,
+                            &dunder_ref,
+                            items,
+                            nargs,
+                            NULL,
+                            NULL,
+                            0,
+                            NULL,
+                            &kwo_res
+                        )
+                    ) {
                         return kwo_res;
                     }
                 }
             }
+
             Py_XDECREF(dunder_ref);
         }
     }
@@ -2469,12 +2678,14 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
         if (!method) {
             return NULL;
         }
+
         _PyStackRef tmp[4] = {
             PyStackRef_FromPyObjectBorrow(method),
             PyStackRef_NULL,
             window[2],
             window[3],
         };
+
         return helpers_call_ex(tstate, caller, tmp);
     }
 
@@ -2532,15 +2743,18 @@ partial_setup(PyTypeObject *type)
     if (type == NULL) {
         return false;
     }
+
     if (_Py_atomic_load_ptr_acquire(&partial_type) == type) {
         return true;
     }
+
     Py_ssize_t f_off = member_obj_offset(type, "func");
     Py_ssize_t a_off = member_obj_offset(type, "args");
     Py_ssize_t k_off = member_obj_offset(type, "keywords");
     if (f_off <= 0 || a_off <= 0 || k_off <= 0) {
         return false;
     }
+
     RUNTIME_LOCK_GUARD();
     if (partial_type == NULL) {
         partial_func_off = f_off;
@@ -2549,6 +2763,7 @@ partial_setup(PyTypeObject *type)
         Py_INCREF(type);
         _Py_atomic_store_ptr_release(&partial_type, type);
     }
+
     return partial_type == type;
 }
 
@@ -2560,6 +2775,7 @@ py_partial_setup(PyObject *Py_UNUSED(module), PyObject *arg)
         PyErr_SetString(PyExc_TypeError, "partial_setup expects a type");
         return NULL;
     }
+
     return PyBool_FromLong(partial_setup((PyTypeObject *)arg));
 }
 RT_METHOD(
@@ -2581,16 +2797,19 @@ maybe_untrack_fresh_tuple(PyObject *op)
     if (op == NULL || !PyTuple_CheckExact(op) || !_PyObject_GC_IS_TRACKED(op)) {
         return;
     }
+
     Py_ssize_t n = PyTuple_GET_SIZE(op);
     if (n == 0) {
         return;
     }
+
     for (Py_ssize_t i = 0; i < n; i++) {
         PyObject *el = PyTuple_GET_ITEM(op, i);
         if (el == NULL || _PyObject_GC_MAY_BE_TRACKED(el)) {
             return;
         }
     }
+
     _PyObject_GC_UNTRACK(op);
 }
 
@@ -2616,21 +2835,25 @@ map_ctor_direct_still_ok(MapCtorDirectCtx *c)
     if (!c->direct_ok) {
         return false;
     }
+
     if (
         _Py_atomic_load_ptr_relaxed(&c->plan->code_state->fast_direct_entry) != c->plan->entry ||
         ((PyFunctionObject *)c->target)->func_code != c->orig_code ||
         ((PyFunctionObject *)c->target)->func_defaults != c->orig_defaults ||
         !function_is_plain(c->target) ||
         _Py_atomic_load_uintptr_relaxed(&c->tstate->eval_breaker) != c->expected_ivers ||
-        _Py_MakeRecCheck(c->tstate) || c->tstate->py_recursion_remaining <= 0
+        _Py_MakeRecCheck(c->tstate) ||
+        c->tstate->py_recursion_remaining <= 0
     ) {
         c->direct_ok = false;
         return false;
     }
+
     if (c->is_partial) {
         PyObject *pf = *(PyObject **)((char *)c->fn_obj + partial_func_off);
         PyObject *pa = *(PyObject **)((char *)c->fn_obj + partial_args_off);
         PyObject *pk = *(PyObject **)((char *)c->fn_obj + partial_kw_off);
+
         if (
             pf != c->orig_p_func ||
             pa != c->p_args ||
@@ -2641,8 +2864,10 @@ map_ctor_direct_still_ok(MapCtorDirectCtx *c)
             return false;
         }
     }
+
     return true;
 }
+
 
 PyObject *
 call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *args_buf)
@@ -2670,6 +2895,7 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
             PyObject *pf = *(PyObject **)((char *)fn_obj + partial_func_off);
             PyObject *pa = *(PyObject **)((char *)fn_obj + partial_args_off);
             PyObject *pk = *(PyObject **)((char *)fn_obj + partial_kw_off);
+
             if (
                 pf != NULL &&
                 pa != NULL &&
@@ -2690,6 +2916,7 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
         PyObject *target = inner;
         PyObject *self_obj = NULL;
         PYREF dunder_ref = NULL;
+
         if (Py_TYPE(inner) == &PyMethod_Type) {
             target = ((PyMethodObject *)inner)->im_func;
             self_obj = ((PyMethodObject *)inner)->im_self;
@@ -2707,6 +2934,7 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
             int has_self = self_obj != NULL ? 1 : 0;
             int total_args = has_self + n_prefix + 1;
             DirectCallPlan plan = {0};
+
             if (
                 try_direct_call_plan(tstate, target, code, total_args, &plan) &&
                 !plan.fast_varargs &&
@@ -2717,6 +2945,7 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                 PYREF self_ref = Py_XNewRef(self_obj);
                 (void)target_ref;
                 (void)self_ref;
+
                 int init_locals = total_args + (int)(plan.missing);
                 MapCtorDirectCtx dctx = {
                     .tstate = tstate,
@@ -2735,6 +2964,7 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
 
                 PyObject *result = NULL;
                 bool can_fl = (total_args <= 7 && plan.missing == 0);
+
                 // Buffer mapped values outside any GC-tracked container while user callbacks run. Pre-allocating a
                 // GC-tracked list/tuple before running `fn_obj` exposes NULL slots or an unlocked list to
                 // `gc.get_objects()` (and violates CPython 3.15t's `ensure_shared_on_resize` invariant on resize).
@@ -2762,12 +2992,15 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                             }
                         }
                     }
+
                     if (ok) {
                         for (Py_ssize_t i = 0; i < n; i++) {
                             PyObject *item = PyTuple_GET_ITEM(seq_obj, i);
                             PyObject *val = NULL;
+
                             if (i == 0 || map_ctor_direct_still_ok(&dctx)) {
                                 bool ran_fl = false;
+
                                 if (can_fl) {
                                     PyObject *a[7];
                                     int k = 0;
@@ -2778,9 +3011,18 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                                         a[k++] = prefix_items[j];
                                     }
                                     a[k++] = item;
+
                                     ran_fl = invoke_frameless_raw(
-                                        tstate, caller, target, plan.code_state, a, k, &val);
+                                        tstate,
+                                        caller,
+                                        target,
+                                        plan.code_state,
+                                        a,
+                                        k,
+                                        &val
+                                    );
                                 }
+
                                 if (!ran_fl) {
                                     _PyInterpreterFrame *frame = frame_push(
                                         tstate,
@@ -2791,6 +3033,7 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                                         init_locals,
                                         caller
                                     );
+
                                     int slot = 0;
                                     if (has_self) {
                                         frame->localsplus[slot++] = PyStackRef_FromPyObjectNew(self_obj);
@@ -2799,9 +3042,11 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                                         frame->localsplus[slot++] = PyStackRef_FromPyObjectNew(prefix_items[j]);
                                     }
                                     frame->localsplus[slot] = PyStackRef_FromPyObjectNew(item);
+
                                     if (plan.missing > 0) {
                                         fill_defaults(frame, plan.defaults, total_args, plan.missing);
                                     }
+
                                     val = exec_direct_frame(
                                         tstate,
                                         frame,
@@ -2814,24 +3059,28 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                             else {
                                 val = PyObject_Vectorcall(fn_obj, &item, 1, NULL);
                             }
+
                             if (val == NULL) {
                                 ok = false;
                                 break;
                             }
+
                             vals[count++] = val;
                         }
                     }
                 }
                 else {
                     for (Py_ssize_t i = 0; ; i++) {
-                        PyObject *item = _PyList_GetItemRef(
-                            (PyListObject *)seq_obj, i);
+                        PyObject *item = _PyList_GetItemRef((PyListObject *)seq_obj, i);
                         if (item == NULL) {
                             break;
                         }
+
                         PyObject *val = NULL;
+
                         if (i == 0 || map_ctor_direct_still_ok(&dctx)) {
                             bool ran_fl = false;
+
                             if (can_fl) {
                                 PyObject *a[7];
                                 int k = 0;
@@ -2842,12 +3091,22 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                                     a[k++] = prefix_items[j];
                                 }
                                 a[k++] = item;
+
                                 ran_fl = invoke_frameless_raw(
-                                    tstate, caller, target, plan.code_state, a, k, &val);
+                                    tstate,
+                                    caller,
+                                    target,
+                                    plan.code_state,
+                                    a,
+                                    k,
+                                    &val
+                                );
+
                                 if (ran_fl) {
                                     Py_DECREF(item);
                                 }
                             }
+
                             if (!ran_fl) {
                                 _PyInterpreterFrame *frame = frame_push(
                                     tstate,
@@ -2858,6 +3117,7 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                                     init_locals,
                                     caller
                                 );
+
                                 int slot = 0;
                                 if (has_self) {
                                     frame->localsplus[slot++] = PyStackRef_FromPyObjectNew(self_obj);
@@ -2866,9 +3126,11 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                                     frame->localsplus[slot++] = PyStackRef_FromPyObjectNew(prefix_items[j]);
                                 }
                                 frame->localsplus[slot] = PyStackRef_FromPyObjectSteal(item);
+
                                 if (plan.missing > 0) {
                                     fill_defaults(frame, plan.defaults, total_args, plan.missing);
                                 }
+
                                 val = exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
                             }
                         }
@@ -2876,19 +3138,24 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                             val = PyObject_Vectorcall(fn_obj, &item, 1, NULL);
                             Py_DECREF(item);
                         }
+
                         if (val == NULL) {
                             ok = false;
                             break;
                         }
+
                         if (count == cap) {
                             Py_ssize_t grow = cap < 128 ? cap : (cap >> 1);
-                            if (cap > PY_SSIZE_T_MAX - grow ||
-                                (size_t)(cap + grow) > (size_t)PY_SSIZE_T_MAX / sizeof(PyObject *)) {
+                            if (
+                                cap > PY_SSIZE_T_MAX - grow ||
+                                (size_t)(cap + grow) > (size_t)PY_SSIZE_T_MAX / sizeof(PyObject *)
+                            ) {
                                 Py_DECREF(val);
                                 PyErr_NoMemory();
                                 ok = false;
                                 break;
                             }
+
                             Py_ssize_t new_cap = cap + grow;
                             PyObject **new_vals;
                             if (vals == stack_buf) {
@@ -2900,18 +3167,22 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                             else {
                                 new_vals = (PyObject **)PyMem_Realloc(vals, (size_t)new_cap * sizeof(PyObject *));
                             }
+
                             if (new_vals == NULL) {
                                 Py_DECREF(val);
                                 PyErr_NoMemory();
                                 ok = false;
                                 break;
                             }
+
                             vals = new_vals;
                             cap = new_cap;
                         }
+
                         vals[count++] = val;
                     }
                 }
+
                 if (ok) {
                     result = is_list_ctor ? PyList_New(count) : PyTuple_New(count);
                     if (result != NULL) {
@@ -2928,15 +3199,19 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                         count = 0;
                     }
                 }
+
                 for (Py_ssize_t j = 0; j < count; j++) {
                     Py_DECREF(vals[j]);
                 }
+
                 if (vals != stack_buf) {
                     PyMem_Free(vals);
                 }
+
                 if (is_tuple_ctor) {
                     maybe_untrack_fresh_tuple(result);
                 }
+
                 return result;
             }
         }
@@ -2948,13 +3223,16 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
         seq_obj,
         NULL
     );
+
     if (!m) {
         return NULL;
     }
+
     PyObject *fallback_res = PyObject_CallOneArg(ctor, m);
     if (is_tuple_ctor) {
         maybe_untrack_fresh_tuple(fallback_res);
     }
+
     return fallback_res;
 }
 RT_HELPER("rt_call_map_ctor", call_map_ctor);
@@ -2979,15 +3257,18 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
     ) {
         return GEN_NOT_TAKEN;
     }
+
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     PyCodeObject *code = _PyFrame_GetCode(frame);
     if (tls_disabled) {
         return GEN_NOT_TAKEN;
     }
+
     CodeState *code_state = find_code_state(NULL, code);
     if (code_state == NULL) {
         return GEN_NOT_TAKEN;
     }
+
     JitEntry entry = (JitEntry)(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
     uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&live_generation);
     if (
@@ -2998,7 +3279,8 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
             !_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
             monitoring_active_tstate(tstate, code)
         ) ||
-        _Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0
+        _Py_MakeRecCheck(tstate) ||
+        tstate->py_recursion_remaining <= 0
     ) {
         return GEN_NOT_TAKEN;
     }
@@ -3014,29 +3296,43 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
         ) {
             return GEN_NOT_TAKEN;
         }
+
         JitEntry ready_entry = (JitEntry)(_Py_atomic_load_ptr_acquire(&code_state->entry));
         if (ready_entry == NULL) {
             return GEN_NOT_TAKEN;
         }
+
         int8_t orig_state = frame_state;
         if (!_Py_atomic_compare_exchange_int8(&gen->gi_frame_state, &frame_state, FRAME_EXECUTING)) {
             return GEN_NOT_TAKEN;
         }
+
         if (!frame_on_thread_bytecode(tstate, frame)) {
             FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, orig_state);
             return GEN_NOT_TAKEN;
         }
+
         _PyFrame_StackPush(frame, PyStackRef_FromPyObjectNew(arg != NULL ? arg : Py_None));
         gen->gi_exc_state.previous_item = tstate->exc_info;
         tstate->exc_info = &gen->gi_exc_state;
+
         // Count toward Tier-2 tier-up once per generator/coroutine lifecycle (on FRAME_CREATED), not on every
         // intermediate yield resume, so multi-yield generators profile all yield sites before tiering up.
         PyObject *result = enter_ready(
-            tstate, frame, state, code, code_state, ready_entry, orig_state == FRAME_CREATED);
+            tstate,
+            frame,
+            state,
+            code,
+            code_state,
+            ready_entry,
+            orig_state == FRAME_CREATED
+        );
+
         *out = result;
         if (result == NULL) {
             return -1;
         }
+
         return ((_PyThreadStateImpl *)tstate)->generator_return_kind == GENERATOR_YIELD
             ? 0 : 1;
     }
@@ -3073,6 +3369,7 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
     );
     active_code_guard_release(&active_guard);
     leave_recursive_py(tstate);
+
     if (result == deopt_sentinel()) {
         result = resume_in_interpreter(tstate, frame, code_state);
     }
@@ -3090,7 +3387,8 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
     if (result == NULL) {
         return -1;
     }
-    return ((_PyThreadStateImpl *)tstate)->generator_return_kind ==GENERATOR_YIELD
+
+    return ((_PyThreadStateImpl *)tstate)->generator_return_kind == GENERATOR_YIELD
         ? 0 : 1;
 }
 

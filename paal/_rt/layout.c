@@ -122,17 +122,25 @@ probe_subtype_dealloc_addr(void)
     if (addr != 0) {
         return addr;
     }
+
     PYREF ns = PyDict_New();
     if (!ns) {
         PyErr_Clear();
         return 0;
     }
+
     PYREF cls = PyObject_CallFunction(
-        (PyObject *)(&PyType_Type), "s()O", "_paal_sub_probe", ns);
+        (PyObject *)(&PyType_Type),
+        "s()O",
+        "_paal_sub_probe",
+        ns
+    );
+
     if (!cls) {
         PyErr_Clear();
         return 0;
     }
+
     addr = (uintptr_t)(((PyTypeObject *)cls)->tp_dealloc);
     atomic_store_explicit(&cached, addr, memory_order_release);
     return addr;
@@ -147,16 +155,19 @@ probe_unicode_ascii_iter_type_addr(void)
     if (addr != 0) {
         return addr;
     }
+
     PYREF s = PyUnicode_FromString("a");
     if (!s) {
         PyErr_Clear();
         return 0;
     }
+
     PYREF it = PyObject_GetIter(s);
     if (!it) {
         PyErr_Clear();
         return 0;
     }
+
     addr = (uintptr_t)(Py_TYPE(it));
     atomic_store_explicit(&cached, addr, memory_order_release);
     return addr;
@@ -262,25 +273,32 @@ py_get_tsan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         {"atomic64_store", "__tsan_atomic64_store"},
         {"atomic8_cas_val", "__tsan_atomic8_compare_exchange_val"},
     };
+
     PyObject *dict = PyDict_New();
     if (dict == NULL) {
         return NULL;
     }
+
     for (size_t i = 0; i < sizeof(kSyms) / sizeof(kSyms[0]); i++) {
         const char *key = kSyms[i].key;
         const char *sym = kSyms[i].sym;
+
         void *addr = dlsym(RTLD_DEFAULT, sym);
         if (addr == NULL) {
             Py_DECREF(dict);
             PyErr_Format(PyExc_RuntimeError, "TSan runtime symbol not found: %s", sym);
             return NULL;
         }
+
         PyObject *v = PyLong_FromUnsignedLongLong(
-            (unsigned long long)((uintptr_t)addr));
+            (unsigned long long)((uintptr_t)addr)
+        );
+
         if (v == NULL) {
             Py_DECREF(dict);
             return NULL;
         }
+
         int rc = PyDict_SetItemString(dict, key, v);
         Py_DECREF(v);
         if (rc < 0) {
@@ -288,6 +306,7 @@ py_get_tsan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             return NULL;
         }
     }
+
     return dict;
 #endif
 }
@@ -320,25 +339,32 @@ py_get_asan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         {"poison", "__asan_poison_memory_region"},
         {"unpoison", "__asan_unpoison_memory_region"},
     };
+
     PyObject *dict = PyDict_New();
     if (dict == NULL) {
         return NULL;
     }
+
     for (size_t i = 0; i < sizeof(kSyms) / sizeof(kSyms[0]); i++) {
         const char *key = kSyms[i].key;
         const char *sym = kSyms[i].sym;
+
         void *addr = dlsym(RTLD_DEFAULT, sym);
         if (addr == NULL) {
             Py_DECREF(dict);
             PyErr_Format(PyExc_RuntimeError, "ASan runtime symbol not found: %s", sym);
             return NULL;
         }
+
         PyObject *v = PyLong_FromUnsignedLongLong(
-            (unsigned long long)((uintptr_t)addr));
+            (unsigned long long)((uintptr_t)addr)
+        );
+
         if (v == NULL) {
             Py_DECREF(dict);
             return NULL;
         }
+
         int rc = PyDict_SetItemString(dict, key, v);
         Py_DECREF(v);
         if (rc < 0) {
@@ -346,6 +372,7 @@ py_get_asan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
             return NULL;
         }
     }
+
     return dict;
 #endif
 }
@@ -369,6 +396,7 @@ py_get_long_layout(PyObject *module, PyObject *Py_UNUSED(args))
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     return Py_BuildValue(
         "{s:n,s:n,s:i,s:i,s:n,s:n}",
         "tag_offset", (Py_ssize_t)(offsetof(PyLongObject, long_value.lv_tag)),
@@ -395,6 +423,7 @@ py_get_float_layout(PyObject *module, PyObject *Py_UNUSED(args))
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     return Py_BuildValue(
         "{s:n,s:n}",
         "fval_offset", (Py_ssize_t)(offsetof(PyFloatObject, ob_fval)),
@@ -415,11 +444,12 @@ static PyObject *
 py_get_yield_tags(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
 {
     _Static_assert(alignof(PyObject) >= 8, "the yield tags are bits 1 and 2 of an object's address");
+
     return Py_BuildValue(
         "(KK)",
-         (unsigned long long)YIELD_TAG,
-         (unsigned long long)YIELD_FROM_TAG
-     );
+        (unsigned long long)YIELD_TAG,
+        (unsigned long long)YIELD_FROM_TAG
+    );
 }
 RT_METHOD(
     get_yield_tags,
@@ -437,6 +467,7 @@ py_get_deopt_sentinel(PyObject *module, PyObject *Py_UNUSED(args))
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     return PyLong_FromVoidPtr(deopt_sentinel());
 }
 RT_METHOD(
@@ -456,20 +487,25 @@ py_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     return Py_BuildValue(
         "{s:n,s:k,s:k,s:n,s:n,s:k,s:n,s:n,s:n,s:k,s:k}",
         "version_offset", (Py_ssize_t)(offsetof(PyTypeObject, tp_version_tag)),
         "managed_dict_flag", (unsigned long)Py_TPFLAGS_MANAGED_DICT,
         "inline_values_flag", (unsigned long)Py_TPFLAGS_INLINE_VALUES,
         "managed_dict_offset", (Py_ssize_t)MANAGED_DICT_OFFSET,
+
         // tp_flags and the bit that says an object is itself a type (docs/52: a class receiver's guards)
         "flags_offset", (Py_ssize_t)(offsetof(PyTypeObject, tp_flags)),
         "type_subclass_flag", (unsigned long)Py_TPFLAGS_TYPE_SUBCLASS,
+
         // Py_TYPE(o) is o->ob_type - a plain load at this offset (never hard-coded; the free-threaded PyObject_HEAD
         // puts ob_type after the split refcount fields, not at offset 0). Lets the type guard inline the shim call.
         "ob_type_offset", (Py_ssize_t)(offsetof(PyObject, ob_type)),
+
         // The _PyStackRef tag bits: PyStackRef_AsPyObjectBorrow(ref) is (PyObject *)(ref.bits & ~Py_TAG_BITS).
         "stackref_tag_bits", (Py_ssize_t)Py_TAG_BITS,
+
         // Heap-type subclass dict pointer + flags for zero-subclass leaf `isinstance` fast paths.
         "subclasses_offset", (Py_ssize_t)(offsetof(PyTypeObject, tp_subclasses)),
         "heaptype_flag", (unsigned long)Py_TPFLAGS_HEAPTYPE,
@@ -497,16 +533,19 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PYREF d = (PyDict_New());
     if (!d) {
         return NULL;
     }
+
 #define RT_LAYOUT(name, value) \
     do { \
         if (!dict_set_u64(d, name, (unsigned long long)value)) { \
             return NULL; \
         } \
     } while (0)
+
     // PyObject header (free-threaded): ob_tid is the owning thread's _Py_ThreadId(); ob_ref_local is the owner's
     // non-atomic count (UINT32_MAX = immortal); ob_ref_shared is everyone else's (atomic, shifted).
     RT_LAYOUT("ob_tid_offset", offsetof(PyObject, ob_tid));
@@ -516,6 +555,7 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("ob_type_offset", offsetof(PyObject, ob_type));
     RT_LAYOUT("immortal_refcnt_local", _Py_IMMORTAL_REFCNT_LOCAL);
     RT_LAYOUT("gc_bits_deferred", _PyGC_BITS_DEFERRED);
+
     // _PyStackRef: bit 0 set (Py_TAG_REFCNT) = borrowed/deferred/immortal/NULL/tagged-int (closing is a no-op).
     _Static_assert(sizeof(_Py_LocalMonitors) == 16, "_Py_LocalMonitors layout changed");
     _Static_assert(offsetof(PyFrozenDictObject, ob_base) == 0, "PyFrozenDictObject must begin with PyDictObject");
@@ -524,9 +564,11 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("stackref_null", PyStackRef_NULL.bits);
     RT_LAYOUT("stackref_error", PyStackRef_ERROR.bits);
     RT_LAYOUT("stackref_size", sizeof(_PyStackRef));
+
     // tagged ints (PyStackRef_TagInt: the exception unwinder's `lasti`): i encodes as int_tag + i * int_scale
     RT_LAYOUT("stackref_int_tag", PyStackRef_TagInt(0).bits);
     RT_LAYOUT("stackref_int_scale", PyStackRef_TagInt(1).bits - PyStackRef_TagInt(0).bits);
+
     // _PyInterpreterFrame
     RT_LAYOUT("frame_localsplus_offset", offsetof(_PyInterpreterFrame, localsplus));
     RT_LAYOUT("frame_stackpointer_offset", offsetof(_PyInterpreterFrame, stackpointer));
@@ -535,12 +577,15 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("cell_ref_offset", offsetof(PyCellObject, ob_ref));
     RT_LAYOUT("frame_frame_obj_offset", offsetof(_PyInterpreterFrame, frame_obj));
     RT_LAYOUT("codeunit_size", sizeof(_Py_CODEUNIT));
+
     // the eval breaker (the back-edge check reads it inline; any of these bits set means pending work)
     RT_LAYOUT("tstate_eval_breaker_offset", offsetof(PyThreadState, eval_breaker));
     RT_LAYOUT("eval_events_mask", _PY_EVAL_EVENTS_MASK);
+
     // heap types' shared instance-dict keys, and their version (the method cache's shadowing guard)
     RT_LAYOUT("heaptype_cached_keys_offset", offsetof(PyHeapTypeObject, ht_cached_keys));
     RT_LAYOUT("dictkeys_version_offset", offsetof(PyDictKeysObject, dk_version));
+
     // LOAD_GLOBAL's inline cache (docs/42): the frame's globals/builtins, a dict's keys, the exact dict type, and the
     // GC bit that makes a dict free its old keys through QSBR (so a lock-free reader may hold them)
     RT_LAYOUT("frame_globals_offset", offsetof(_PyInterpreterFrame, f_globals));
@@ -555,6 +600,7 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("dict_used_offset", offsetof(PyDictObject, ma_used));
     RT_LAYOUT("set_used_offset", offsetof(PySetObject, used));
     RT_LAYOUT("gc_bits_shared", _PyGC_BITS_SHARED);
+
     // a plain function's code (CALL-site callee feedback and the inlined-call guard, docs/43)
     RT_LAYOUT("function_type_addr", (uintptr_t)(&PyFunction_Type));
     RT_LAYOUT("weakref_type_addr", (uintptr_t)(&_PyWeakref_RefType));  // weakref.ref exactly (docs/53)
@@ -562,6 +608,7 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("method_type_addr", (uintptr_t)(&PyMethod_Type));
     RT_LAYOUT("method_func_offset", offsetof(PyMethodObject, im_func));
     RT_LAYOUT("method_self_offset", offsetof(PyMethodObject, im_self));
+
     // C callables called directly from generated code (docs/54): a builtin function or bound builtin method
     // (PyCFunctionObject), a method descriptor (PyMethodDescrObject), their PyMethodDef's function and flags, and the
     // C-stack soft limit the METH_O / METH_NOARGS shapes check as CPython's CALL_BUILTIN_O does
@@ -580,6 +627,7 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("meth_fastcall", METH_FASTCALL);
     RT_LAYOUT("meth_keywords", METH_KEYWORDS);
     RT_LAYOUT("meth_method", METH_METHOD);
+
     RT_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
     RT_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
     RT_LAYOUT("function_defaults_offset", offsetof(PyFunctionObject, func_defaults));
@@ -587,6 +635,7 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("function_closure_offset", offsetof(PyFunctionObject, func_closure));
     RT_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
     RT_LAYOUT("function_version_offset", offsetof(PyFunctionObject, func_version));
+
     // a code object's own monitoring - sys.monitoring.set_local_events - which a body spliced into a caller must
     // step aside for, as a frame of its own would (docs/74): the data, its instrumentation version, and in it the
     // tools by local event
@@ -597,10 +646,12 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("tstate_interp_offset", offsetof(PyThreadState, interp));
     RT_LAYOUT("interp_monitoring_tool_names_offset", offsetof(PyInterpreterState, monitoring_tool_names));
     RT_LAYOUT("own_monitors_addr", (uintptr_t)(&own_monitors));
+
     RT_LAYOUT("type_type_addr", (uintptr_t)(&PyType_Type));
     RT_LAYOUT("super_type_addr", (uintptr_t)(&PySuper_Type));  // LOAD_SUPER_ATTR's guard (docs/54)
     RT_LAYOUT("module_type_addr", (uintptr_t)(&PyModule_Type));
     RT_LAYOUT("module_dict_offset", offsetof(PyModuleObject, md_dict));
+
     // FOR_ITER over a list, tuple or range iterator, inline (docs/43)
     RT_LAYOUT("listiter_type_addr", (uintptr_t)(&PyListIter_Type));
     RT_LAYOUT("tupleiter_type_addr", (uintptr_t)(&PyTupleIter_Type));
@@ -616,6 +667,7 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("list_items_offset", offsetof(PyListObject, ob_item));
     RT_LAYOUT("tuple_items_offset", offsetof(PyTupleObject, ob_item));
     RT_LAYOUT("tuple_type_addr", (uintptr_t)(&PyTuple_Type));
+
     // TO_BOOL's specializations (docs/43)
     RT_LAYOUT("bool_type_addr", (uintptr_t)(&PyBool_Type));
     RT_LAYOUT("none_type_addr", (uintptr_t)(Py_TYPE(Py_None)));
@@ -624,20 +676,24 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("tp_richcompare_offset", offsetof(PyTypeObject, tp_richcompare));
     RT_LAYOUT("object_richcompare_addr", (uintptr_t)(PyBaseObject_Type.tp_richcompare));
     RT_LAYOUT("unicode_length_offset", offsetof(PyASCIIObject, length));
+
     {
         PyASCIIObject ascii_val = {0};
         ascii_val.state.kind = PyUnicode_1BYTE_KIND;
         ascii_val.state.compact = 1;
         ascii_val.state.ascii = 1;
+
         PyASCIIObject ascii_mask = {0};
         ascii_mask.state.kind = 7;
         ascii_mask.state.compact = 1;
         ascii_mask.state.ascii = 1;
+
         uint32_t compact_ascii_val = 0;
         uint32_t compact_ascii_mask = 0;
         _Static_assert(sizeof(ascii_val.state) == sizeof(uint32_t), "unexpected PyASCIIObject.state size");
         memcpy(&compact_ascii_val, &ascii_val.state, sizeof(uint32_t));
         memcpy(&compact_ascii_mask, &ascii_mask.state, sizeof(uint32_t));
+
         RT_LAYOUT("unicode_state_offset", offsetof(PyASCIIObject, state));
         RT_LAYOUT("unicode_compact_ascii_mask", compact_ascii_mask);
         RT_LAYOUT("unicode_compact_ascii_value", compact_ascii_val);
@@ -645,14 +701,18 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
         RT_LAYOUT("ascii_strings_addr", (uintptr_t)(&_Py_SINGLETON(strings).ascii[0]));
         RT_LAYOUT("ascii_strings_stride", sizeof(_Py_SINGLETON(strings).ascii[0]));
     }
+
     RT_LAYOUT("long_sign_mask", _PyLong_SIGN_MASK);
     RT_LAYOUT("long_sign_zero", 1);  // pycore_long.h's SIGN_ZERO (lv_tag's low bits: 0 positive, 1 zero, 2 negative)
+
     // the statically allocated small ints: LOAD_SMALL_INT's value is a compile-time constant address
     RT_LAYOUT("small_int_zero_addr", (uintptr_t)(&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS]));
     RT_LAYOUT("small_int_stride", sizeof(_PyLong_SMALL_INTS[0]));
     RT_LAYOUT("small_int_neg_count", _PY_NSMALLNEGINTS);
     RT_LAYOUT("small_int_pos_count", _PY_NSMALLPOSINTS);
+
 #undef RT_LAYOUT
+
     return pyref_take(&d);
 }
 RT_METHOD(
@@ -672,6 +732,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     if (!d) {
         return NULL;
     }
+
 #define RT_LL(name, value) \
     do { \
         if (!dict_set_u64(d, name, (unsigned long long)value)) { \
@@ -684,6 +745,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
             return NULL; \
         } \
     } while (0)
+
     // PyObject / mutex / critical sections
     RT_LL("ob_mutex_offset", offsetof(PyObject, ob_mutex));
     RT_LL("critical_section_size", sizeof(PyCriticalSection));
@@ -691,6 +753,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("true_addr", (uintptr_t)Py_True);
     RT_LL("false_addr", (uintptr_t)Py_False);
     RT_LL("not_implemented_addr", (uintptr_t)Py_NotImplemented);
+
     // Builtin types
     RT_LL("set_type_addr", (uintptr_t)(&PySet_Type));
     RT_LL("frozenset_type_addr", (uintptr_t)(&PyFrozenSet_Type));
@@ -701,6 +764,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("list_reviter_type_addr", (uintptr_t)(&PyListRevIter_Type));
     RT_LL("calliter_type_addr", (uintptr_t)(&PyCallIter_Type));
     RT_LL("memoryview_type_addr", (uintptr_t)(&PyMemoryView_Type));
+
     // PyTypeObject / slot tables
     RT_LL("object_size", sizeof(PyObject));
     RT_LL("tuple_basicsize", (size_t)(PyTuple_Type.tp_basicsize));
@@ -710,6 +774,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("bytes_basicsize", (size_t)(PyBytes_Type.tp_basicsize));
     RT_LL("int_basicsize", (size_t)(PyLong_Type.tp_basicsize));
     RT_LL("float_basicsize", (size_t)(PyFloat_Type.tp_basicsize));
+
     RT_LL("type_flags_offset", offsetof(PyTypeObject, tp_flags));
     RT_LL("type_as_number_offset", offsetof(PyTypeObject, tp_as_number));
     RT_LL("type_as_sequence_offset", offsetof(PyTypeObject, tp_as_sequence));
@@ -732,10 +797,12 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("type_richcompare_offset", offsetof(PyTypeObject, tp_richcompare));
     RT_LL("type_descr_get_offset", offsetof(PyTypeObject, tp_descr_get));
     RT_LL("type_name_offset", offsetof(PyTypeObject, tp_name));
+
     RT_LL("tpflags_long_subclass", Py_TPFLAGS_LONG_SUBCLASS);
     RT_LL("tpflags_type_subclass", Py_TPFLAGS_TYPE_SUBCLASS);
     RT_LL("tpflags_have_gc", Py_TPFLAGS_HAVE_GC);
     RT_LL("tpflags_items_at_end", Py_TPFLAGS_ITEMS_AT_END);
+
     _Static_assert(RT_FIELD_SIZE(PyMemberDef, type) == sizeof(int32_t), "unexpected PyMemberDef::type size");
     _Static_assert(RT_FIELD_SIZE(PyMemberDef, flags) == sizeof(int32_t), "unexpected PyMemberDef::flags size");
     RT_LL("memberdef_size", sizeof(PyMemberDef));
@@ -746,6 +813,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("py_readonly", Py_READONLY);
     RT_LL("py_relative_offset", Py_RELATIVE_OFFSET);
     RT_LL("py_after_items", _Py_AFTER_ITEMS);
+
     RT_LL("nb_add_offset", offsetof(PyNumberMethods, nb_add));
     RT_LL("nb_subtract_offset", offsetof(PyNumberMethods, nb_subtract));
     RT_LL("nb_bool_offset", offsetof(PyNumberMethods, nb_bool));
@@ -764,6 +832,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("sq_length_offset", offsetof(PySequenceMethods, sq_length));
     RT_LL("mp_length_offset", offsetof(PyMappingMethods, mp_length));
     RT_LL("sq_repeat_offset", offsetof(PySequenceMethods, sq_repeat));
+
     RT_LL("long_tp_as_number_addr", (uintptr_t)(PyLong_Type.tp_as_number));
     RT_LL("long_tp_richcompare_addr", (uintptr_t)(PyLong_Type.tp_richcompare));
     RT_LL("long_tp_hash_addr", (uintptr_t)(PyLong_Type.tp_hash));
@@ -776,14 +845,17 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("list_sq_repeat_addr", (uintptr_t)(PyList_Type.tp_as_sequence->sq_repeat));
     RT_LL("set_nb_xor_addr", (uintptr_t)(PySet_Type.tp_as_number->nb_xor));
     RT_LL("set_nb_inplace_xor_addr", (uintptr_t)(PySet_Type.tp_as_number->nb_inplace_xor));
+
     // PyLongObject
     RT_LL("long_shift", PyLong_SHIFT);
     RT_LL("long_non_size_bits", _PyLong_NON_SIZE_BITS);
+
     // PyBytesObject & PyUnicodeObject
     RT_LL("bytes_sval_offset", offsetof(PyBytesObject, ob_sval));
     RT_LL("unicode_hash_offset", offsetof(PyASCIIObject, hash));
     RT_LL("unicode_compact_size", sizeof(PyCompactUnicodeObject));
     RT_LL("unicode_data_offset", offsetof(PyUnicodeObject, data.any));
+
     {
         PyASCIIObject kind_mask_o = {0};
         kind_mask_o.state.kind = 7;
@@ -797,6 +869,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
         compact_o.state.compact = 1;
         PyASCIIObject ascii_o = {0};
         ascii_o.state.ascii = 1;
+
         uint32_t km = 0, k1 = 0, k2 = 0, k4 = 0, cb = 0, ab = 0;
         memcpy(&km, &kind_mask_o.state, sizeof km);
         memcpy(&k1, &kind_1_o.state, sizeof k1);
@@ -804,6 +877,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
         memcpy(&k4, &kind_4_o.state, sizeof k4);
         memcpy(&cb, &compact_o.state, sizeof cb);
         memcpy(&ab, &ascii_o.state, sizeof ab);
+
         RT_LL("unicode_kind_mask", km);
         RT_LL("unicode_kind_1byte", k1);
         RT_LL("unicode_kind_2byte", k2);
@@ -811,6 +885,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
         RT_LL("unicode_compact_bit", cb);
         RT_LL("unicode_ascii_bit", ab);
     }
+
     // PyDictObject / PyDictKeysObject / PyDictValues / entries
     RT_LL("dict_values_offset", offsetof(PyDictObject, ma_values));
     RT_LL("dict_watcher_tag_offset", offsetof(PyDictObject, _ma_watcher_tag));
@@ -827,6 +902,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("dict_keys_split", DICT_KEYS_SPLIT);
     RT_LL_S("dkix_empty", DKIX_EMPTY);
     RT_LL_S("dkix_dummy", DKIX_DUMMY);
+
     RT_LL("dict_key_entry_size", sizeof(PyDictKeyEntry));
     RT_LL("dict_key_entry_hash_offset", offsetof(PyDictKeyEntry, me_hash));
     RT_LL("dict_key_entry_key_offset", offsetof(PyDictKeyEntry, me_key));
@@ -834,12 +910,14 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("dict_unicode_entry_size", sizeof(PyDictUnicodeEntry));
     RT_LL("dict_unicode_entry_key_offset", offsetof(PyDictUnicodeEntry, me_key));
     RT_LL("dict_unicode_entry_value_offset", offsetof(PyDictUnicodeEntry, me_value));
+
     RT_LL("dictvalues_capacity_offset", offsetof(PyDictValues, capacity));
     RT_LL("dictvalues_size_offset", offsetof(PyDictValues, size));
     RT_LL("dictvalues_embedded_offset", offsetof(PyDictValues, embedded));
     RT_LL("dictvalues_valid_offset", offsetof(PyDictValues, valid));
     RT_LL("dictvalues_values_offset", offsetof(PyDictValues, values));
     RT_LL_S("managed_dict_offset", MANAGED_DICT_OFFSET);
+
     RT_LL("dictview_dict_offset", offsetof(_PyDictViewObject, dv_dict));
     RT_LL("dict_keys_type_addr", (uintptr_t)(&PyDictKeys_Type));
     RT_LL("dict_items_type_addr", (uintptr_t)(&PyDictItems_Type));
@@ -849,11 +927,13 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("dict_itemiter_type_addr", (uintptr_t)(&PyDictIterItem_Type));
     RT_LL("unicodeiter_type_addr", (uintptr_t)(&PyUnicodeIter_Type));
     RT_LL("unicode_ascii_iter_type_addr", probe_unicode_ascii_iter_type_addr());
+
     // PySetObject / setentry
     RT_LL("set_fill_offset", offsetof(PySetObject, fill));
     RT_LL("set_mask_offset", offsetof(PySetObject, mask));
     RT_LL("set_table_offset", offsetof(PySetObject, table));
     RT_LL("set_weakreflist_offset", offsetof(PySetObject, weakreflist));
+
     // PyMethodObject / PyCFunctionObject / PyWeakReference / PySliceObject / PyGenObject
     RT_LL("method_weakreflist_offset", offsetof(PyMethodObject, im_weakreflist));
     RT_LL("cfunction_module_offset", offsetof(PyCFunctionObject, m_module));
@@ -863,6 +943,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("slice_start_offset", offsetof(PySliceObject, start));
     RT_LL("slice_stop_offset", offsetof(PySliceObject, stop));
     RT_LL("slice_step_offset", offsetof(PySliceObject, step));
+
     RT_LL("gen_weakreflist_offset", offsetof(PyGenObject, gi_weakreflist));
     RT_LL("gen_name_offset", offsetof(PyGenObject, gi_name));
     RT_LL("gen_qualname_offset", offsetof(PyGenObject, gi_qualname));
@@ -870,11 +951,13 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("gen_frame_state_offset", offsetof(PyGenObject, gi_frame_state));
     RT_LL("gen_iframe_offset", offsetof(PyGenObject, gi_iframe));
     RT_LL("gen_exc_state_offset", offsetof(PyGenObject, gi_exc_state));
+
     RT_LL("cell_type_addr", (uintptr_t)(&PyCell_Type));
     RT_LL("context_token_type_addr", (uintptr_t)(&PyContextToken_Type));
     RT_LL("token_ctx_offset", offsetof(struct _pycontexttokenobject, tok_ctx));
     RT_LL("token_var_offset", offsetof(struct _pycontexttokenobject, tok_var));
     RT_LL("token_oldval_offset", offsetof(struct _pycontexttokenobject, tok_oldval));
+
     RT_LL("function_name_offset", offsetof(PyFunctionObject, func_name));
     RT_LL("function_doc_offset", offsetof(PyFunctionObject, func_doc));
     RT_LL("function_dict_offset", offsetof(PyFunctionObject, func_dict));
@@ -886,10 +969,12 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("interp_active_func_watchers_offset", offsetof(PyInterpreterState, active_func_watchers));
     RT_LL("paal_func_watcher_mask_addr", paal_func_watcher_mask_addr());
     RT_LL("frame_cleared", (uint8_t)FRAME_CLEARED);
+
     RT_LL("setentry_size", sizeof(setentry));
     RT_LL("setentry_key_offset", offsetof(setentry, key));
     RT_LL("setentry_hash_offset", offsetof(setentry, hash));
     RT_LL("set_dummy_addr", (uintptr_t)_PySet_Dummy);
+
     // Py_buffer & PyMemoryViewObject
     RT_LL("pybuffer_size", sizeof(Py_buffer));
     RT_LL("pybuffer_buf_offset", offsetof(Py_buffer, buf));
@@ -904,8 +989,10 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("memoryview_released_flag", _Py_MEMORYVIEW_RELEASED);
     RT_LL("memoryview_ndim_offset", offsetof(PyMemoryViewObject, view.ndim));
     RT_LL("memoryview_shape_offset", offsetof(PyMemoryViewObject, view.shape));
+
     RT_LL("list_allocated_offset", offsetof(PyListObject, allocated));
     RT_LL("tuple_hash_offset", offsetof(PyTupleObject, ob_hash));
+
     // Frames, codes, functions, thread/exception state, descriptors & runtime tables (Wave 5A)
     RT_LL("frame_executable_offset", offsetof(_PyInterpreterFrame, f_executable));
     RT_LL("frame_locals_offset", offsetof(_PyInterpreterFrame, f_locals));
@@ -916,6 +1003,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("code_flags_offset", offsetof(PyCodeObject, co_flags));
     RT_LL("code_version_offset", offsetof(PyCodeObject, co_version));
     RT_LL("function_qualname_offset", offsetof(PyFunctionObject, func_qualname));
+
     RT_LL("tstate_exc_info_offset", offsetof(PyThreadState, exc_info));
     RT_LL("exc_item_value_offset", offsetof(_PyErr_StackItem, exc_value));
     RT_LL("exc_item_prev_offset", offsetof(_PyErr_StackItem, previous_item));
@@ -928,6 +1016,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("lazy_import_type_addr", (uintptr_t)(&PyLazyImport_Type));
     RT_LL("sentinel_type_addr", (uintptr_t)(&PySentinel_Type));
     RT_LL("num_common_consts", NUM_COMMON_CONSTANTS);
+
     RT_LL("monitoring_local_size", sizeof(_Py_LocalMonitors));
     RT_LL("tstate_generator_return_kind_offset", offsetof(_PyThreadStateImpl, generator_return_kind));
     RT_LL("generator_return", GENERATOR_RETURN);
@@ -936,6 +1025,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("tstate_last_profiled_frame_seq_offset", offsetof(PyThreadState, last_profiled_frame_seq));
     RT_LL("async_aiter_offset", offsetof(PyAsyncMethods, am_aiter));
     RT_LL("async_anext_offset", offsetof(PyAsyncMethods, am_anext));
+
     RT_LL("wrapper_descr_type_addr", (uintptr_t)(&PyWrapperDescr_Type));
     RT_LL("wrapper_descr_owner_offset", offsetof(PyWrapperDescrObject, d_common.d_type));
     RT_LL("baseobject_type_addr", (uintptr_t)(&PyBaseObject_Type));
@@ -946,6 +1036,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("tpflags_base_exc_subclass", Py_TPFLAGS_BASE_EXC_SUBCLASS);
     RT_LL("make_function_annotate", MAKE_FUNCTION_ANNOTATE);
     RT_LL("co_coro_mask", CO_COROUTINE | CO_ITERABLE_COROUTINE);
+
     RT_LL("intrinsic_func1_info_size", sizeof(intrinsic_func1_info));
     RT_LL("intrinsic_func1_func_offset", offsetof(intrinsic_func1_info, func));
     RT_LL("conversion_funcs_addr", (uintptr_t)_PyEval_ConversionFuncs);
@@ -959,6 +1050,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL_S("int_max", INT_MAX);
     RT_LL_S("long_min", LONG_MIN);
     RT_LL_S("long_max", LONG_MAX);
+
     // Per-thread freelists + ref_tracer
     PyInterpreterState *interp_ll = PyInterpreterState_Get();
     RT_LL("tstate_interp_offset", offsetof(PyThreadState, interp));
@@ -976,19 +1068,23 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("tuple_maxsavesize", PyTuple_MAXSAVESIZE);
     RT_LL("lists_maxfreelist", Py_lists_MAXFREELIST);
     RT_LL("dicts_maxfreelist", Py_dicts_MAXFREELIST);
+
     {
         PYREF empty_d = (PyDict_New());
         if (empty_d) {
             RT_LL("dict_empty_keys_addr", (uintptr_t)(((PyDictObject *)empty_d)->ma_keys));
         }
     }
+
 #if !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS) && !defined(Py_STATS)
     RT_LL("freelist_fast_ok", 1);
 #else
     RT_LL("freelist_fast_ok", 0);
 #endif
+
     RT_LL("ref_tracer_func_addr", (uintptr_t)(&interp_ll->runtime->ref_tracer.tracer_func));
     RT_LL("gc_bits_tracked", _PyGC_BITS_TRACKED);
+
     // Wave 5: direct calls, frame push, periodic/QSBR, attrs, special methods, for_iter/send, ABC/SGA state
     RT_LL("tstate_current_frame_offset", offsetof(PyThreadState, current_frame));
     RT_LL("tstate_datastack_top_offset", offsetof(PyThreadState, datastack_top));
@@ -1003,6 +1099,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("qsbr_shared_offset", offsetof(struct _qsbr_thread_state, shared));
     RT_LL("qsbr_shared_wr_seq_offset", offsetof(struct _qsbr_shared, wr_seq));
     RT_LL("eval_events_mask", _PY_EVAL_EVENTS_MASK);
+
     RT_LL("frame_previous_offset", offsetof(_PyInterpreterFrame, previous));
     RT_LL("frame_frame_obj_offset", offsetof(_PyInterpreterFrame, frame_obj));
     RT_LL("frame_instr_ptr_offset", offsetof(_PyInterpreterFrame, instr_ptr));
@@ -1011,6 +1108,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("frame_owner_offset", offsetof(_PyInterpreterFrame, owner));
     RT_LL("frame_visited_offset", offsetof(_PyInterpreterFrame, visited));
     RT_LL("frame_owned_by_thread", FRAME_OWNED_BY_THREAD);
+
     RT_LL("code_argcount_offset", offsetof(PyCodeObject, co_argcount));
     RT_LL("code_kwonlyargcount_offset", offsetof(PyCodeObject, co_kwonlyargcount));
     RT_LL("code_framesize_offset", offsetof(PyCodeObject, co_framesize));
@@ -1023,6 +1121,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("codestate_code_offset", offsetof(CodeState, code));
     RT_LL("codestate_framesize_offset", offsetof(CodeState, framesize));
     RT_LL("codestate_nlocalsplus_offset", offsetof(CodeState, nlocalsplus));
+
     RT_LL("async_send_offset", offsetof(PyAsyncMethods, am_send));
     RT_LL("pygen_next", PYGEN_NEXT);
     RT_LL("pygen_return", PYGEN_RETURN);
@@ -1032,6 +1131,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("special_method_name_offset", offsetof(_Py_SpecialMethod, name));
     RT_LL("special_method_error_offset", offsetof(_Py_SpecialMethod, error));
     RT_LL("special_method_suggestion_offset", offsetof(_Py_SpecialMethod, error_suggestion));
+
     RT_LL("attr_inline", ATTR_INLINE);
     RT_LL("attr_slot", ATTR_SLOT);
     RT_LL("attr_dict", ATTR_DICT);
@@ -1042,6 +1142,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("plan_attr_require_immortal_name", PLAN_ATTR_REQUIRE_IMMORTAL_NAME);
     RT_LL("max_bound", MAX_BOUND);
     RT_LL("object_generic_getattr_addr", (uintptr_t)PyObject_GenericGetAttr);
+
     RT_LL("abc_sga_state_addr", abc_sga_state_addr());
     RT_LL("abc_sga_meta_offset", offsetof(AbcSgaState, abc_meta));
     RT_LL("abc_sga_meta_ver_offset", offsetof(AbcSgaState, abc_meta_version));
@@ -1052,6 +1153,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("abc_sga_counter_offset", offsetof(AbcSgaState, abc_counter));
     RT_LL("abc_sga_sga_type_offset", offsetof(AbcSgaState, sga_type));
     RT_LL("abc_sga_origin_idx_offset", offsetof(AbcSgaState, sga_origin_idx));
+
     RT_LL("rt_eval_pushed_frame_known_addr", (uintptr_t)eval_pushed_frame_known);
     RT_LL("rt_make_gen_direct_window_addr", (uintptr_t)make_gen_direct_window);
     RT_LL("rt_make_gen_direct_borrowed_addr", (uintptr_t)make_gen_direct_borrowed);
@@ -1061,6 +1163,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("rt_count_attr_miss_addr", (uintptr_t)count_attr_miss);
     RT_LL("rt_plan_attr_site_addr", (uintptr_t)plan_attr_site);
     RT_LL("rt_plan_attr_site_ex_addr", (uintptr_t)plan_attr_site_ex);
+
     // Design A per-thread active-code & frameless tracking (reclaim.hh)
     RT_LL("tcs_fast_table_addr", (uintptr_t)(tcs_fast_table_addr()));
     RT_LL("tcs_fast_slots", TCS_FAST_SLOTS);
@@ -1073,8 +1176,10 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("tcs_fl_state_offset", offsetof(ThreadCodeState, fl_state));
     RT_LL("tcs_fl_depth_mask", TCS_FL_DEPTH_MASK);
     RT_LL("tcs_fl_epoch_shift", TCS_FL_DEPTH_BITS);
+
 #undef RT_LL_S
 #undef RT_LL
+
     return pyref_take(&d);
 }
 RT_METHOD(
@@ -1094,16 +1199,19 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PYREF d = (PyDict_New());
     if (!d) {
         return NULL;
     }
+
 #define RT_LAYOUT(name, value) \
     do { \
         if (!dict_set_i64(d, name, (long long)value)) { \
             return NULL; \
         } \
     } while (0)
+
     // PyTypeObject
     RT_LAYOUT("type_basicsize_offset", offsetof(PyTypeObject, tp_basicsize));
     RT_LAYOUT("type_dictoffset_offset", offsetof(PyTypeObject, tp_dictoffset));
@@ -1121,11 +1229,13 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("tpflags_inline_values", Py_TPFLAGS_INLINE_VALUES);
     RT_LAYOUT("tpflags_heaptype", Py_TPFLAGS_HEAPTYPE);
     RT_LAYOUT("tpflags_method_descriptor", Py_TPFLAGS_METHOD_DESCRIPTOR);
+
     // an instance's inline values (PyDictValues, placed after the object: _PyObject_InlineValues) and its managed
     // dict pointer (before it: _PyObject_ManagedDictPointer)
     RT_LAYOUT("dictvalues_valid_offset", offsetof(PyDictValues, valid));
     RT_LAYOUT("dictvalues_values_offset", offsetof(PyDictValues, values));
     RT_LAYOUT("managed_dict_offset", MANAGED_DICT_OFFSET);
+
     // PyDictObject, PyDictKeysObject and its unicode entries (DK_UNICODE_ENTRIES: after dk_indices, which is
     // 1 << dk_log2_index_bytes bytes long)
     RT_LAYOUT("dict_keys_offset", offsetof(PyDictObject, ma_keys));
@@ -1142,8 +1252,10 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("unicode_entry_key_offset", offsetof(PyDictUnicodeEntry, me_key));
     RT_LAYOUT("unicode_entry_value_offset", offsetof(PyDictUnicodeEntry, me_value));
     RT_LAYOUT("heaptype_cached_keys_offset", offsetof(PyHeapTypeObject, ht_cached_keys));
+
     // PyFunctionObject, PyCodeObject
     RT_LAYOUT("function_version_offset", offsetof(PyFunctionObject, func_version));
+
     // a code object's own monitoring - sys.monitoring.set_local_events - which a body spliced into a caller must
     // step aside for, as a frame of its own would (docs/74): the data, its instrumentation version, and in it the
     // tools by local event
@@ -1151,12 +1263,14 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("code_instrumentation_version_offset", offsetof(PyCodeObject, _co_instrumentation_version));
     RT_LAYOUT("monitoring_local_tools_offset", offsetof(_PyCoMonitoringData, local_monitors));
     RT_LAYOUT("monitoring_local_size", sizeof(_Py_LocalMonitors));
+
     RT_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
     RT_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
     RT_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
     RT_LAYOUT("code_argcount_offset", offsetof(PyCodeObject, co_argcount));
     RT_LAYOUT("code_flags_offset", offsetof(PyCodeObject, co_flags));
     RT_LAYOUT("code_framesize_offset", offsetof(PyCodeObject, co_framesize));
+
     // PyListObject, PyTupleObject, the sequence iterators, PyMemberDescr-style slots
     RT_LAYOUT("list_items_offset", offsetof(PyListObject, ob_item));
     RT_LAYOUT("list_allocated_offset", offsetof(PyListObject, allocated));
@@ -1169,6 +1283,7 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("rangeiter_start_offset", offsetof(_PyRangeIterObject, start));
     RT_LAYOUT("rangeiter_step_offset", offsetof(_PyRangeIterObject, step));
     RT_LAYOUT("rangeiter_len_offset", offsetof(_PyRangeIterObject, len));
+
     // the module object's dict; a builtin's and a method descriptor's PyMethodDef
     RT_LAYOUT("module_dict_offset", offsetof(PyModuleObject, md_dict));
     RT_LAYOUT("cfunction_ml_offset", offsetof(PyCFunctionObject, m_ml));
@@ -1178,6 +1293,7 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("methoddef_meth_offset", offsetof(PyMethodDef, ml_meth));
     RT_LAYOUT("methoddef_flags_offset", offsetof(PyMethodDef, ml_flags));
     RT_LAYOUT("member_descr_member_offset", offsetof(PyMemberDescrObject, d_member));
+
     // the thread state and the frame
     RT_LAYOUT("tstate_interp_offset", offsetof(PyThreadState, interp));
     RT_LAYOUT("tstate_py_recursion_remaining_offset", offsetof(PyThreadState, py_recursion_remaining));
@@ -1185,6 +1301,7 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("frame_funcobj_offset", offsetof(_PyInterpreterFrame, f_funcobj));
     RT_LAYOUT("frame_globals_offset", offsetof(_PyInterpreterFrame, f_globals));
     RT_LAYOUT("frame_builtins_offset", offsetof(_PyInterpreterFrame, f_builtins));
+
     // the adaptive counter (pycore_backoff.h): value in the high bits, backoff in the low BACKOFF_BITS; a counter
     // below UNREACHABLE_BACKOFF has run out, one equal to it never does
     RT_LAYOUT("backoff_bits", BACKOFF_BITS);
@@ -1195,12 +1312,15 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
         "longest_backoff",
         restart_backoff_counter(make_backoff_counter(0, MAX_BACKOFF)).value_and_backoff
     );
+
     // the code state's recompile fuse (rt.hh): the generated code arms it where it hands a frame to the interpreter
     RT_LAYOUT("code_state_native_calls_offset", offsetof(CodeState, native_calls));
     RT_LAYOUT("code_state_tier_up_at_offset", offsetof(CodeState, tier_up_at));
+
     // unicode: the state byte(s) a compact-ASCII check reads, and the latin-1 singletons
     RT_LAYOUT("unicode_length_offset", offsetof(PyASCIIObject, length));
     RT_LAYOUT("ascii_object_size", sizeof(PyASCIIObject));
+
     // calls
     RT_LAYOUT("type_vectorcall_offset", offsetof(PyTypeObject, tp_vectorcall));
     RT_LAYOUT("tpflags_type_subclass", Py_TPFLAGS_TYPE_SUBCLASS);
@@ -1208,29 +1328,36 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("interp_callable_len_offset", offsetof(PyInterpreterState, callable_cache.len));
     RT_LAYOUT("interp_callable_isinstance_offset", offsetof(PyInterpreterState, callable_cache.isinstance));
     RT_LAYOUT("interp_callable_list_append_offset", offsetof(PyInterpreterState, callable_cache.list_append));
+
     // attributes and globals: the frame's code object (a stackref: _PyFrame_GetCode) and its names (FRAME_CO_NAMES).
     RT_LAYOUT("frame_executable_offset", offsetof(_PyInterpreterFrame, f_executable));
     RT_LAYOUT("code_names_offset", offsetof(PyCodeObject, co_names));
+
     // data operations
     // an int's tag (pycore_long.h): _PyLong_IsNonNegativeCompact looks past the immortality bit
     RT_LAYOUT("long_immortality_bit_mask", IMMORTALITY_BIT_MASK);
     RT_LAYOUT("long_non_size_bits", NON_SIZE_BITS);
+
     // a list's item array (listobject.c's _PyListArray, in no header): its capacity is the word before the items
     RT_LAYOUT("list_array_allocated_offset", -(long long)(sizeof(Py_ssize_t)));
     RT_LAYOUT("set_type_addr", (uintptr_t)(&PySet_Type));
     RT_LAYOUT("frozenset_type_addr", (uintptr_t)(&PyFrozenSet_Type));
     RT_LAYOUT("slice_type_addr", (uintptr_t)(&PySlice_Type));
+
     // the empty str, and the one-character strs of the ASCII range (_Py_SINGLETON(strings).ascii)
     RT_LAYOUT("empty_str_addr", (uintptr_t)(&_Py_STR(empty)));
     RT_LAYOUT("ascii_strings_addr", (uintptr_t)(&_Py_SINGLETON(strings).ascii[0]));
     RT_LAYOUT("ascii_strings_stride", sizeof(_Py_SINGLETON(strings).ascii[0]));
     RT_LAYOUT("ascii_strings_count", Py_ARRAY_LENGTH(_Py_SINGLETON(strings).ascii));
+
     // BINARY_OP_EXTEND's descriptor (pycore_code.h): the guard, action, and operand types its cache entry points to
     RT_LAYOUT("binaryop_descr_guard_offset", offsetof(_PyBinaryOpSpecializationDescr, guard));
     RT_LAYOUT("binaryop_descr_action_offset", offsetof(_PyBinaryOpSpecializationDescr, action));
     RT_LAYOUT("binaryop_descr_lhs_type_offset", offsetof(_PyBinaryOpSpecializationDescr, lhs_type));
     RT_LAYOUT("binaryop_descr_rhs_type_offset", offsetof(_PyBinaryOpSpecializationDescr, rhs_type));
+
 #undef RT_LAYOUT
+
     return pyref_take(&d);
 }
 RT_METHOD(
@@ -1250,25 +1377,30 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     PYREF d = (PyDict_New());
     if (!d) {
         return NULL;
     }
+
 #define RT_LAYOUT(name, value) \
     do { \
         if (!dict_set_u64(d, name, (unsigned long long)value)) { \
             return NULL; \
         } \
     } while (0)
+
     _Static_assert(FRAME_OWNED_BY_THREAD == 0, "a thread's frame is owner 0: the entry stores it with return_offset");
     _Static_assert(
         FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1,
-        "branchless yield state calculation assumes FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1");
+        "branchless yield state calculation assumes FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1"
+    );
     _Static_assert(
         offsetof(_PyInterpreterFrame, return_offset) == offsetof(_PyInterpreterFrame, tlbc_index) + 4 &&
         offsetof(_PyInterpreterFrame, localsplus) == offsetof(_PyInterpreterFrame, tlbc_index) + 8,
         "tlbc_index, return_offset, owner and visited are the eight bytes before localsplus"
     );
+
     RT_LAYOUT("tstate_datastack_top_offset", offsetof(PyThreadState, datastack_top));
     RT_LAYOUT("tstate_datastack_limit_offset", offsetof(PyThreadState, datastack_limit));
     RT_LAYOUT("tstate_py_recursion_remaining_offset", offsetof(PyThreadState, py_recursion_remaining));
@@ -1276,6 +1408,7 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("tstate_current_frame_offset", offsetof(PyThreadState, current_frame));
     RT_LAYOUT("tstate_tlbc_index_offset", offsetof(_PyThreadStateImpl, tlbc_index));
     RT_LAYOUT("tstate_eval_breaker_offset", offsetof(PyThreadState, eval_breaker));
+
     RT_LAYOUT("frame_executable_offset", offsetof(_PyInterpreterFrame, f_executable));
     RT_LAYOUT("frame_previous_offset", offsetof(_PyInterpreterFrame, previous));
     RT_LAYOUT("frame_funcobj_offset", offsetof(_PyInterpreterFrame, f_funcobj));
@@ -1287,13 +1420,16 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("frame_stackpointer_offset", offsetof(_PyInterpreterFrame, stackpointer));
     RT_LAYOUT("frame_tlbc_index_offset", offsetof(_PyInterpreterFrame, tlbc_index));
     RT_LAYOUT("frame_localsplus_offset", offsetof(_PyInterpreterFrame, localsplus));
+
     RT_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
     RT_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
     RT_LAYOUT("function_vectorcall_offset", offsetof(PyFunctionObject, vectorcall));
     RT_LAYOUT("function_default_vectorcall_addr", (uintptr_t)default_function_vectorcall);
     RT_LAYOUT("function_rt_vectorcall_addr", (uintptr_t)vectorcall_entry);
+
     RT_LAYOUT("tlbc_size_offset", offsetof(_PyCodeArray, size));
     RT_LAYOUT("tlbc_entries_offset", offsetof(_PyCodeArray, entries));
+
     RT_LAYOUT("code_state_status_offset", offsetof(CodeState, status));
     RT_LAYOUT("code_state_tier_up_at_offset", offsetof(CodeState, tier_up_at));
     RT_LAYOUT("code_state_direct_offset", offsetof(CodeState, direct));
@@ -1310,6 +1446,7 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("code_state_code_offset", offsetof(CodeState, code));
     RT_LAYOUT("code_state_framesize_offset", offsetof(CodeState, framesize));
     RT_LAYOUT("code_state_nlocalsplus_offset", offsetof(CodeState, nlocalsplus));
+
     // (the stubs - lowering.entries - find a code's state as paal_rt_find_code_state does; the index is reserved
     // at the first install: -1 before it, as a great unsigned number here, which no table is long enough for)
     RT_LAYOUT("code_extra_offset", offsetof(PyCodeObject, co_extra));
@@ -1319,12 +1456,14 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("code_extra_entries_offset", offsetof(CodeObjectExtra, ce_extras));
     RT_LAYOUT("code_bytecode_offset", offsetof(PyCodeObject, co_code_adaptive));
     RT_LAYOUT("code_tlbc_offset", offsetof(PyCodeObject, co_tlbc));
+
     RT_LAYOUT("tstate_interp_offset", offsetof(PyThreadState, interp));
     RT_LAYOUT("tstate_exc_info_offset", offsetof(PyThreadState, exc_info));
     RT_LAYOUT("tstate_tid_offset", offsetof(_PyThreadStateImpl, brc) + offsetof(struct _brc_thread_state, tid));
     RT_LAYOUT("interp_monitors_offset", offsetof(PyInterpreterState, monitors));
     RT_LAYOUT("own_monitors_addr", (uintptr_t)(&own_monitors));
     RT_LAYOUT("clean_ivers_addr", (uintptr_t)(&clean_ivers));
+
     RT_LAYOUT("gen_type_addr", (uintptr_t)(&PyGen_Type));
     RT_LAYOUT("coro_type_addr", (uintptr_t)(&PyCoro_Type));
     RT_LAYOUT("gen_frame_state_offset", offsetof(PyGenObject, gi_frame_state));
@@ -1334,6 +1473,7 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("stackref_none", PyStackRef_None.bits);
     RT_LAYOUT("yield_tag", YIELD_TAG);
     RT_LAYOUT("yield_from_tag", YIELD_FROM_TAG);
+
     // (a generator's states as the byte holds them: 0..2 are resumable; 3 is yield-from locked; 4 executing; 5 cleared)
     RT_LAYOUT("frame_created", (uint8_t)FRAME_CREATED);
     RT_LAYOUT("frame_suspended", (uint8_t)FRAME_SUSPENDED);
@@ -1347,6 +1487,7 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("tstate_last_profiled_frame_offset", offsetof(PyThreadState, last_profiled_frame));
     RT_LAYOUT("tstate_last_profiled_frame_seq_offset", offsetof(PyThreadState, last_profiled_frame_seq));
     RT_LAYOUT("monitoring_local_size", sizeof(_Py_LocalMonitors));
+
     RT_LAYOUT("tstate_datastack_chunk_offset", offsetof(PyThreadState, datastack_chunk));
     RT_LAYOUT("stack_chunk_data_offset", offsetof(_PyStackChunk, data));
     RT_LAYOUT("code_optimized_flags", CO_OPTIMIZED | CO_NEWLOCALS);
@@ -1358,6 +1499,7 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("stackref_tag_refcnt", Py_TAG_REFCNT);
     RT_LAYOUT("stackref_tag_bits", Py_TAG_BITS);
     RT_LAYOUT("generator_flags", CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR);
+
     // Design A per-thread active-code & frameless tracking (reclaim.hh)
     RT_LAYOUT("tcs_fast_table_addr", (uintptr_t)(tcs_fast_table_addr()));
     RT_LAYOUT("tcs_fast_slots", TCS_FAST_SLOTS);
@@ -1370,7 +1512,9 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("tcs_fl_state_offset", offsetof(ThreadCodeState, fl_state));
     RT_LAYOUT("tcs_fl_depth_mask", TCS_FL_DEPTH_MASK);
     RT_LAYOUT("tcs_fl_epoch_shift", TCS_FL_DEPTH_BITS);
+
 #undef RT_LAYOUT
+
     return pyref_take(&d);
 }
 RT_METHOD(
@@ -1398,6 +1542,7 @@ safe_base_code_unit(PyCodeObject *co, Py_ssize_t i)
     _Py_CODEUNIT raw;
     raw.cache = _Py_atomic_load_uint16_relaxed((const uint16_t *)src);
     uint8_t op = raw.op.code;
+
     if (op < MIN_INSTRUMENTED_OPCODE) {
         uint8_t deopt = _PyOpcode_Deopt[op];
         if (deopt < MIN_SPECIALIZED_OPCODE) {
@@ -1405,6 +1550,7 @@ safe_base_code_unit(PyCodeObject *co, Py_ssize_t i)
         }
         return raw;
     }
+
     if (op == ENTER_EXECUTOR) {
         _PyExecutorArray *execs = (_PyExecutorArray *)(_Py_atomic_load_ptr_acquire(&co->co_executors));
         if (execs == NULL || raw.op.arg >= execs->size || execs->executors[raw.op.arg] == NULL) {
@@ -1412,19 +1558,24 @@ safe_base_code_unit(PyCodeObject *co, Py_ssize_t i)
         }
         return _Py_GetBaseCodeUnit(co, (int)i);
     }
+
     if (op > INSTRUMENTED_LINE) {
         return raw;
     }
+
     _PyCoMonitoringData *mon = (_PyCoMonitoringData *)(_Py_atomic_load_ptr_acquire(&co->_co_monitoring));
     if (mon == NULL) {
         return raw;
     }
+
     if (op == INSTRUMENTED_LINE && mon->lines == NULL) {
         return raw;
     }
+
     if (op == INSTRUMENTED_INSTRUCTION && mon->per_instruction_opcodes == NULL) {
         return raw;
     }
+
     return _Py_GetBaseCodeUnit(co, (int)i);
 }
 
@@ -1437,15 +1588,19 @@ copy_opcodes_atomic(PyCodeObject *co, char *dst, const char *src, Py_ssize_t len
     // thread mutates non-atomically via ADVANCE_ADAPTIVE_COUNTER in thread-local bytecode).
     const _Py_CODEUNIT *s = (const _Py_CODEUNIT *)src;
     _Py_CODEUNIT *d = (_Py_CODEUNIT *)dst;
+
     for (Py_ssize_t i = 0; i < len; i++) {
         uint8_t op = _Py_atomic_load_uint8_relaxed(&s[i].op.code);
         uint8_t base = safe_base_code_unit(co, i).op.code;
         int caches = _PyOpcode_Caches[base];
+
         d[i].op.code = op;
         d[i].op.arg = s[i].op.arg;
+
         for (int j = 1; j <= caches && i + j < len; j++) {
             d[i + j].cache = 0;
         }
+
         i += caches;
     }
 }
@@ -1456,6 +1611,7 @@ copy_codeunits_relaxed(char *dst, const char *src, Py_ssize_t nbytes)
 {
     const uint16_t *s = (const uint16_t *)src;
     Py_ssize_t nunits = nbytes / (Py_ssize_t)(sizeof(uint16_t));
+
     for (Py_ssize_t i = 0; i < nunits; i++) {
         uint16_t v = _Py_atomic_load_uint16_relaxed(&s[i]);
         memcpy(dst + i * (Py_ssize_t)(sizeof(uint16_t)), &v, sizeof(uint16_t));
@@ -1476,22 +1632,29 @@ code_get_code_atomic(PyCodeObject *co)
             return Py_NewRef(code);
         }
     }
+
     Py_ssize_t len = Py_SIZE(co);
     Py_ssize_t nbytes = len * (Py_ssize_t)(sizeof(_Py_CODEUNIT));
+
     PYREF b = (PyBytes_FromStringAndSize(NULL, nbytes));
     if (!b) {
         return NULL;
     }
+
     _Py_CODEUNIT *dst = (_Py_CODEUNIT *)(PyBytes_AS_STRING(b));
+
     for (Py_ssize_t i = 0; i < len; i++) {
         _Py_CODEUNIT inst = safe_base_code_unit(co, i);
         int caches = _PyOpcode_Caches[inst.op.code];
         dst[i] = inst;
+
         for (int j = 1; j <= caches && i + j < len; j++) {
             dst[i + j].cache = 0;
         }
+
         i += caches;
     }
+
     return pyref_take(&b);
 }
 
@@ -1502,10 +1665,12 @@ py_get_code_bytes(PyObject *module, PyObject *arg)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
     }
+
     return code_get_code_atomic((PyCodeObject *)arg);
 }
 RT_METHOD(
@@ -1522,15 +1687,18 @@ py_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     if (nargs < 1 || nargs > 2) {
         PyErr_SetString(PyExc_TypeError, "get_bytecode_copies() takes 1 or 2 arguments");
         return NULL;
     }
+
     PyObject *arg = args[0];
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
     }
+
     bool include_caches = false;
     if (nargs == 2) {
         int v = PyObject_IsTrue(args[1]);
@@ -1539,15 +1707,19 @@ py_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs
         }
         include_caches = (v != 0);
     }
+
     PyCodeObject *co = (PyCodeObject *)arg;
     Py_ssize_t len = Py_SIZE(co);
     Py_ssize_t nbytes = len * (Py_ssize_t)(sizeof(_Py_CODEUNIT));
+
     PYREF copies = (PyList_New(0));
     if (!copies) {
         return NULL;
     }
+
     // (sized before anything is read of them: no allocation, so no pause, between loading the array and its entries)
     Py_ssize_t n = 1;
+
 #ifdef Py_GIL_DISABLED
     Py_BEGIN_CRITICAL_SECTION(co);
     _PyCodeArray *tlbc = co->co_tlbc;
@@ -1556,12 +1728,14 @@ py_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs
     }
     Py_END_CRITICAL_SECTION();
 #endif
+
     for (Py_ssize_t i = 0; i < n; i++) {
         PYREF b = (PyBytes_FromStringAndSize(NULL, nbytes));
         if (!b || PyList_Append(copies, b) < 0) {
             return NULL;
         }
     }
+
     Py_ssize_t filled = 0;
     char *dst0 = PyBytes_AS_STRING(PyList_GET_ITEM(copies, filled++));
     if (include_caches) {
@@ -1569,6 +1743,7 @@ py_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs
     } else {
         copy_opcodes_atomic(co, dst0, co->co_code_adaptive, len);
     }
+
 #ifdef Py_GIL_DISABLED
     // CPython's `create_tlbc_lock_held` publishes `tlbc->entries[idx] = bc` non-atomically while holding `co`'s
     // critical section (`Objects/codeobject.c`); acquire `Py_BEGIN_CRITICAL_SECTION(co)` here (all output `bytes`
@@ -1589,9 +1764,11 @@ py_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs
     }
     Py_END_CRITICAL_SECTION();
 #endif
+
     if (PyList_SetSlice(copies, filled, n, NULL) < 0) {  // (the copies not there, or not there any more)
         return NULL;
     }
+
     return pyref_take(&copies);
 }
 RT_METHOD(
@@ -1608,6 +1785,7 @@ py_get_code_info(PyObject *module, PyObject *arg)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
@@ -1619,14 +1797,17 @@ py_get_code_info(PyObject *module, PyObject *arg)
     if (!bytecode) {
         return NULL;
     }
+
     PYREF varnames = (PyCode_GetVarnames(code));
     if (!varnames) {
         return NULL;
     }
+
     PYREF cellvars = (PyCode_GetCellvars(code));
     if (!cellvars) {
         return NULL;
     }
+
     PYREF freevars = (PyCode_GetFreevars(code));
     if (!freevars) {
         return NULL;
@@ -1688,20 +1869,24 @@ py_get_frame_stack(PyObject *module, PyObject *arg)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     if (!PyFrame_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a frame object");
         return NULL;
     }
+
     _PyInterpreterFrame *f = ((PyFrameObject *)arg)->f_frame;
     _PyStackRef *sp = f->stackpointer;
     if (sp == NULL) {
         return PyTuple_New(0);
     }
+
     Py_ssize_t n = sp - f->localsplus;
     PYREF out = (PyTuple_New(n));
     if (!out) {
         return NULL;
     }
+
     for (Py_ssize_t i = 0; i < n; i++) {
         PyObject *v = PyLong_FromUnsignedLongLong((unsigned long long)(f->localsplus[i].bits));
         if (v == NULL) {
@@ -1709,6 +1894,7 @@ py_get_frame_stack(PyObject *module, PyObject *arg)
         }
         PyTuple_SET_ITEM(out, i, v);
     }
+
     return pyref_take(&out);
 }
 RT_METHOD(

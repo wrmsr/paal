@@ -46,6 +46,7 @@ current_qsbr(PyThreadState *ts)
     if (ts == NULL) {
         return NULL;
     }
+
     return ((_PyThreadStateImpl *)ts)->qsbr;
 }
 
@@ -56,6 +57,7 @@ qsbr_goal_reached_fast(struct _qsbr_thread_state *qsbr, uint64_t goal)
     if (goal == 0 || qsbr == NULL || qsbr->shared == NULL) {
         return true;
     }
+
     uint64_t rd = _Py_atomic_load_uint64_acquire(&qsbr->shared->rd_seq);
     return QSBR_LEQ(goal, rd);
 }
@@ -67,16 +69,19 @@ qsbr_goal_reached_poll(struct _qsbr_thread_state *qsbr, uint64_t goal)
     if (goal == 0 || qsbr == NULL || qsbr->shared == NULL) {
         return true;
     }
+
     struct _qsbr_shared *shared = qsbr->shared;
     _Py_qsbr_quiescent_state(qsbr);
     uint64_t rd = _Py_atomic_load_uint64_acquire(&shared->rd_seq);
     if (QSBR_LEQ(goal, rd)) {
         return true;
     }
+
     PyMutex_Lock(&shared->mutex);
     uint64_t min_seq = _Py_atomic_load_uint64_acquire(&shared->wr_seq);
     Py_ssize_t sz = shared->size;
     struct _qsbr_pad *arr = shared->array;
+
     for (Py_ssize_t k = 0; k < sz; ++k) {
         uint64_t s = _Py_atomic_load_uint64_acquire(&arr[k].qsbr.seq);
         if (s != QSBR_OFFLINE && QSBR_LT(s, min_seq)) {
@@ -84,8 +89,10 @@ qsbr_goal_reached_poll(struct _qsbr_thread_state *qsbr, uint64_t goal)
         }
     }
     PyMutex_Unlock(&shared->mutex);
+
     while (QSBR_LT(rd, min_seq) && !_Py_atomic_compare_exchange_uint64(&shared->rd_seq, &rd, min_seq)) {
     }
+
     return QSBR_LEQ(goal, min_seq);
 }
 
@@ -97,6 +104,7 @@ qsbr_advance_goal_raw(PyThreadState *ts)
     if (qsbr == NULL || qsbr->shared == NULL) {
         return 0;
     }
+
     return _Py_atomic_add_uint64(&qsbr->shared->wr_seq, QSBR_INCR) + QSBR_INCR;
 }
 
@@ -137,6 +145,7 @@ tcs_detach_on_thread_exit(ThreadCodeState *tcs)
     if (tcs == NULL) {
         return;
     }
+
     // Never call Python C-API here: PyThreadState may already be torn down at pthread_exit / _Py_Finalize.
     // Stamp UINT64_MAX sentinel so the next live attached thread's sweep assigns a real QSBR goal before recycling.
     PyMutex_LockFlags(&g_tcs_mutex, _Py_LOCK_DONT_DETACH);
@@ -145,6 +154,7 @@ tcs_detach_on_thread_exit(ThreadCodeState *tcs)
         _Py_atomic_store_ptr_release(&tcs->tstate, NULL);
         _Py_atomic_store_uint64_release(&tcs->depth, 0);
         _Py_atomic_store_uint64_release(&tcs->fl_state, 0);
+
         int32_t slot = tcs->fast_slot;
         if (slot >= 0 && (size_t)slot < TCS_FAST_SLOTS) {
             if (_Py_atomic_load_ptr_relaxed(&g_tcs_fast[slot]) == tcs) {
@@ -152,20 +162,25 @@ tcs_detach_on_thread_exit(ThreadCodeState *tcs)
             }
         }
         tcs->fast_slot = -1;
+
         if (tcs->prev != NULL) {
             tcs->prev->next = tcs->next;
         }
         else if (g_tcs_head == tcs) {
             g_tcs_head = tcs->next;
         }
+
         if (tcs->next != NULL) {
             tcs->next->prev = tcs->prev;
         }
+
         tcs->prev = NULL;
         tcs->next = NULL;
+
         if (g_live_tcs_count > 0) {
             g_live_tcs_count--;
         }
+
         // Best-effort at thread teardown; leaving tcs leaked on OOM is safe.
         (void)dead_tcs_vec_push(&g_dead_tcs, (DeadTcs){tcs, UINT64_MAX});
     }
@@ -183,6 +198,7 @@ tcs_tls_destructor(void *ptr)
     if (tls_tcs == tcs) {
         tls_tcs = NULL;
     }
+
     if (tcs != NULL) {
         tcs_detach_on_thread_exit(tcs);
     }
@@ -202,6 +218,7 @@ tcs_alloc(void)
     if (posix_memalign(&ptr, 64, sizeof(ThreadCodeState)) != 0 || ptr == NULL) {
         abort();
     }
+
     memset(ptr, 0, sizeof(ThreadCodeState));
     return (ThreadCodeState *)ptr;
 }
@@ -218,6 +235,7 @@ tcs_reap_dead(PyThreadState *ts)
     PyMutex_LockFlags(&g_tcs_mutex, _Py_LOCK_DONT_DETACH);
     if (g_dead_tcs.len > 0) {
         uint64_t stamped = 0;
+
         for (size_t i = 0; i < g_dead_tcs.len; i++) {
             DeadTcs *d = &g_dead_tcs.data[i];
             if (d->qsbr_goal == UINT64_MAX) {
@@ -226,6 +244,7 @@ tcs_reap_dead(PyThreadState *ts)
                 }
                 d->qsbr_goal = stamped;
             }
+
             if (d->qsbr_goal != 0 && !qsbr_goal_reached_fast(qsbr, d->qsbr_goal)) {
                 if (!need_poll || QSBR_LT(need_poll_goal, d->qsbr_goal)) {
                     need_poll_goal = d->qsbr_goal;
@@ -243,6 +262,7 @@ tcs_reap_dead(PyThreadState *ts)
     PyMutex_LockFlags(&g_tcs_mutex, _Py_LOCK_DONT_DETACH);
     if (g_dead_tcs.len > 0) {
         size_t keep = 0;
+
         for (size_t i = 0; i < g_dead_tcs.len; i++) {
             DeadTcs d = g_dead_tcs.data[i];
             if (d.qsbr_goal != UINT64_MAX && qsbr_goal_reached_fast(qsbr, d.qsbr_goal)) {
@@ -251,10 +271,12 @@ tcs_reap_dead(PyThreadState *ts)
                 if (cur_slots != NULL && cur_slots != tcs->inline_slots) {
                     (void)ptr_arr_vec_push(&to_free_arrays, cur_slots);
                 }
+
                 for (size_t ri = 0; ri < tcs->retired_arrays.len; ri++) {
                     (void)ptr_arr_vec_push(&to_free_arrays, tcs->retired_arrays.data[ri]);
                 }
                 ptr_arr_vec_free(&tcs->retired_arrays);
+
                 if (g_tcs_freelist.len < 64 && tcs_vec_push(&g_tcs_freelist, tcs)) {
                     // recycled
                 }
@@ -266,6 +288,7 @@ tcs_reap_dead(PyThreadState *ts)
                 g_dead_tcs.data[keep++] = d;
             }
         }
+
         g_dead_tcs.len = keep;
     }
     PyMutex_Unlock(&g_tcs_mutex);
@@ -287,20 +310,27 @@ tcs_get_or_init_slow(PyThreadState *tstate)
         if (_Py_atomic_load_ptr_relaxed(&tcs->tstate) != tstate) {
             _Py_atomic_store_ptr_release(&tcs->tstate, tstate);
         }
+
         if (tlbc_idx >= 0 && (size_t)tlbc_idx < TCS_FAST_SLOTS) {
             if (tcs->fast_slot != tlbc_idx) {
-                if (tcs->fast_slot >= 0 && (size_t)(tcs->fast_slot) < TCS_FAST_SLOTS &&
-                        _Py_atomic_load_ptr_relaxed(&g_tcs_fast[tcs->fast_slot]) == tcs) {
+                if (
+                    tcs->fast_slot >= 0 &&
+                    (size_t)(tcs->fast_slot) < TCS_FAST_SLOTS &&
+                    _Py_atomic_load_ptr_relaxed(&g_tcs_fast[tcs->fast_slot]) == tcs
+                ) {
                     _Py_atomic_store_ptr_release(&g_tcs_fast[tcs->fast_slot], NULL);
                 }
+
                 ThreadCodeState *prev_owner = (ThreadCodeState *)(_Py_atomic_load_ptr_relaxed(&g_tcs_fast[tlbc_idx]));
                 if (prev_owner != NULL && prev_owner != tcs) {
                     prev_owner->fast_slot = -1;
                 }
+
                 tcs->fast_slot = tlbc_idx;
                 _Py_atomic_store_ptr_release(&g_tcs_fast[tlbc_idx], tcs);
             }
         }
+
         PyMutex_Unlock(&g_tcs_mutex);
         return tcs;
     }
@@ -312,6 +342,7 @@ tcs_get_or_init_slow(PyThreadState *tstate)
     else {
         tcs = tcs_alloc();
     }
+
     _Py_atomic_store_ptr_relaxed(&tcs->tstate, tstate);
     _Py_atomic_store_ptr_relaxed(&tcs->slots, tcs->inline_slots);
     _Py_atomic_store_uint64_relaxed(&tcs->depth, 0);
@@ -335,6 +366,7 @@ tcs_get_or_init_slow(PyThreadState *tstate)
         if (prev_owner != NULL) {
             prev_owner->fast_slot = -1;
         }
+
         tcs->fast_slot = tlbc_idx;
         _Py_atomic_store_ptr_release(&g_tcs_fast[tlbc_idx], tcs);
     }
@@ -359,6 +391,7 @@ tcs_grow_slots(ThreadCodeState *tcs)
     if (new_slots == NULL) {
         abort();
     }
+
     for (uint64_t i = 0; i < cur_depth; i++) {
         void *v = _Py_atomic_load_ptr_relaxed(&old_slots[i]);
         _Py_atomic_store_ptr_relaxed(&new_slots[i], v);
@@ -368,6 +401,7 @@ tcs_grow_slots(ThreadCodeState *tcs)
     if (old_slots != tcs->inline_slots) {
         (void)ptr_arr_vec_push(&tcs->retired_arrays, old_slots);
     }
+
     _Py_atomic_store_ptr_release(&tcs->slots, new_slots);
     _Py_atomic_store_uint64_release(&tcs->cap, new_cap);
     PyMutex_Unlock(&g_tcs_mutex);
@@ -424,6 +458,7 @@ reclaim_enqueue(RetiredCompile item)
     if (item.code_mem == NULL && item.metadata == NULL && item.unboxed_target == NULL) {
         return;
     }
+
     PyThreadState *ts = PyThreadState_GetUnchecked();
     uint64_t goal = qsbr_advance_goal_raw(ts);
 
@@ -461,12 +496,14 @@ pc_in_range(const UptrVec *active_pcs, uintptr_t start, uintptr_t end)
     if (start >= end) {
         return false;
     }
+
     for (size_t i = 0; i < active_pcs->len; i++) {
         uintptr_t pc = active_pcs->data[i];
         if (pc >= start && pc < end) {
             return true;
         }
     }
+
     return false;
 }
 
@@ -479,6 +516,7 @@ find_fl_snap(const FlSnapVec *fl_snaps, uint64_t tid)
             return &fl_snaps->data[i];
         }
     }
+
     return NULL;
 }
 
@@ -490,6 +528,7 @@ reclaim_sweep(bool force_poll)
     if (ts == NULL) {
         return 0;
     }
+
     struct _qsbr_thread_state *qsbr = current_qsbr(ts);
 
     // Step 0: Recycle dead ThreadCodeState records whose QSBR grace period has elapsed.
@@ -507,6 +546,7 @@ reclaim_sweep(bool force_poll)
     //   unlink CodeState -> qsbr_advance_goal(G) -> qsbr_goal_reached(G) -> snapshot TLS stacks/fl_depth.
     uint64_t max_goal = 0;
     bool any_unpassed = false;
+
     PyMutex_LockFlags(&g_reclaim_mutex, _Py_LOCK_DONT_DETACH);
     for (size_t i = 0; i < g_retired_queue.len; i++) {
         const RetiredEntry *e = &g_retired_queue.data[i];
@@ -542,6 +582,7 @@ reclaim_sweep(bool force_poll)
             void **slots = (void **)(_Py_atomic_load_ptr_acquire(&tcs->slots));
             uint64_t cap = _Py_atomic_load_uint64_acquire(&tcs->cap);
             uint64_t n = d < cap ? d : cap;
+
             for (uint64_t i = 0; i < n; i++) {
                 uintptr_t pc = (uintptr_t)(_Py_atomic_load_ptr_relaxed(&slots[i]));
                 if (pc != 0 && !uptr_vec_push(&active_pcs, pc)) {
@@ -549,6 +590,7 @@ reclaim_sweep(bool force_poll)
                 }
             }
         }
+
         uint64_t fls = _Py_atomic_load_uint64_acquire(&tcs->fl_state);
         if ((fls & TCS_FL_DEPTH_MASK) > 0) {
             if (!fl_snap_vec_push(&fl_snaps, (FlSnap){tcs->thread_id, fls >> TCS_FL_DEPTH_BITS})) {
@@ -571,6 +613,7 @@ reclaim_sweep(bool force_poll)
     PyMutex_LockFlags(&g_reclaim_mutex, _Py_LOCK_DONT_DETACH);
     if (g_retired_queue.len > 0) {
         size_t keep = 0;
+
         for (size_t i = 0; i < g_retired_queue.len; i++) {
             RetiredEntry *e = &g_retired_queue.data[i];
 
@@ -583,6 +626,7 @@ reclaim_sweep(bool force_poll)
                     keep++;
                     continue;
                 }
+
                 e->qsbr_passed = true;
             }
 
@@ -607,12 +651,14 @@ reclaim_sweep(bool force_poll)
                         }
                         e->has_fl_waiters = true;
                     }
+
                     if (keep != i) {
                         g_retired_queue.data[keep] = *e;
                     }
                     keep++;
                     continue;
                 }
+
                 size_t wkeep = 0;
                 for (size_t wi = 0; wi < e->fl_waiters.len; wi++) {
                     FlWaiter w = e->fl_waiters.data[wi];
@@ -624,6 +670,7 @@ reclaim_sweep(bool force_poll)
                     }
                 }
                 e->fl_waiters.len = wkeep;
+
                 if (e->fl_waiters.len > 0) {
                     if (keep != i) {
                         g_retired_queue.data[keep] = *e;
@@ -641,10 +688,12 @@ reclaim_sweep(bool force_poll)
                 keep++;
                 continue;
             }
+
             reaped_cbytes += e->item.code_bytes;
             reaped_dbytes += e->item.deopt_bytes;
             fl_waiter_vec_free(&e->fl_waiters);
         }
+
         g_retired_queue.len = keep;
         atomic_store_explicit(&g_retired_count, keep, memory_order_relaxed);
         atomic_fetch_sub_explicit(&g_retired_code_bytes, reaped_cbytes, memory_order_relaxed);
@@ -701,9 +750,11 @@ budget_update_pause_flag(void)
         atomic_store_explicit(&g_compile_paused, 0, memory_order_relaxed);
         return;
     }
+
     size_t active =
         atomic_load_explicit(&g_active_code_bytes, memory_order_relaxed) +
         atomic_load_explicit(&g_active_deopt_bytes, memory_order_relaxed);
+
     if (active >= max_b) {
         atomic_store_explicit(&g_compile_paused, 1, memory_order_relaxed);
     }
@@ -722,6 +773,7 @@ void
 live_list_update(CodeState *cs, size_t new_code_bytes, size_t new_deopt_bytes)
 {
     PY_MUTEX_NO_DETACH_GUARD(&g_live_list_mutex);
+
     size_t old_c = cs->active_code_bytes;
     size_t old_d = cs->active_deopt_bytes;
     cs->active_code_bytes = new_code_bytes;
@@ -733,6 +785,7 @@ live_list_update(CodeState *cs, size_t new_code_bytes, size_t new_deopt_bytes)
     else {
         atomic_fetch_sub_explicit(&g_active_code_bytes, old_c - new_code_bytes, memory_order_relaxed);
     }
+
     if (new_deopt_bytes >= old_d) {
         atomic_fetch_add_explicit(&g_active_deopt_bytes, new_deopt_bytes - old_d, memory_order_relaxed);
     }
@@ -750,6 +803,7 @@ live_list_update(CodeState *cs, size_t new_code_bytes, size_t new_deopt_bytes)
         cs->live_linked = 1;
         atomic_fetch_add_explicit(&g_live_count, 1, memory_order_relaxed);
     }
+
     budget_update_pause_flag();
 }
 
@@ -758,34 +812,42 @@ void
 live_list_unlink(CodeState *cs)
 {
     PY_MUTEX_NO_DETACH_GUARD(&g_live_list_mutex);
+
     size_t old_c = cs->active_code_bytes;
     size_t old_d = cs->active_deopt_bytes;
     cs->active_code_bytes = 0;
     cs->active_deopt_bytes = 0;
+
     if (old_c > 0) {
         atomic_fetch_sub_explicit(&g_active_code_bytes, old_c, memory_order_relaxed);
     }
+
     if (old_d > 0) {
         atomic_fetch_sub_explicit(&g_active_deopt_bytes, old_d, memory_order_relaxed);
     }
+
     if (cs->live_linked) {
         if (g_clock_hand == cs) {
             g_clock_hand = cs->live_next;
         }
+
         if (cs->live_prev != NULL) {
             cs->live_prev->live_next = cs->live_next;
         }
         else if (g_live_head == cs) {
             g_live_head = cs->live_next;
         }
+
         if (cs->live_next != NULL) {
             cs->live_next->live_prev = cs->live_prev;
         }
+
         cs->live_prev = NULL;
         cs->live_next = NULL;
         cs->live_linked = 0;
         atomic_fetch_sub_explicit(&g_live_count, 1, memory_order_relaxed);
     }
+
     budget_update_pause_flag();
 }
 
@@ -816,15 +878,18 @@ budget_configure(
         atomic_store_explicit(&g_compile_paused, 0, memory_order_release);
         return;
     }
+
     if (high_watermark_bytes == 0 || high_watermark_bytes > max_code_bytes) {
         high_watermark_bytes = (max_code_bytes * 85) / 100;
         if (high_watermark_bytes == 0) {
             high_watermark_bytes = max_code_bytes;
         }
     }
+
     if (low_watermark_bytes == 0 || low_watermark_bytes > high_watermark_bytes) {
         low_watermark_bytes = (max_code_bytes * 70) / 100;
     }
+
     atomic_store_explicit(&g_max_code_bytes, max_code_bytes, memory_order_release);
     atomic_store_explicit(&g_high_watermark_bytes, high_watermark_bytes, memory_order_release);
     atomic_store_explicit(&g_low_watermark_bytes, low_watermark_bytes, memory_order_release);
@@ -833,6 +898,7 @@ budget_configure(
         evict_idle_ns > 0 ? evict_idle_ns : UINT64_C(30000000000),
         memory_order_release
     );
+
     budget_update_pause_flag();
 }
 
@@ -844,6 +910,7 @@ budget_sweep_needed(void)
     if (max_b == 0) {
         return false;
     }
+
     size_t active =
         atomic_load_explicit(&g_active_code_bytes, memory_order_relaxed) +
         atomic_load_explicit(&g_active_deopt_bytes, memory_order_relaxed);
@@ -879,6 +946,7 @@ sweep_code_cache_impl(RtState *state, bool force)
         if (active <= low_b) {
             atomic_store_explicit(&g_compile_paused, 0, memory_order_relaxed);
         }
+
         return evicted_list;
     }
 
@@ -891,11 +959,14 @@ sweep_code_cache_impl(RtState *state, bool force)
     //    across many 1-second sweep intervals.
     AUTO_VEC(CodePtrVec, code_ptr_vec) candidates = {0};
     PyCodeObject *oom_drop = NULL;
+
     {
         PY_MUTEX_NO_DETACH_GUARD(&g_live_list_mutex);
+
         size_t total_live = atomic_load_explicit(&g_live_count, memory_order_relaxed);
         size_t budget_scan = (force || active >= max_b) ? total_live : (total_live < 512 ? total_live : 512);
         CodeState *cur = (g_clock_hand != NULL) ? g_clock_hand : g_live_head;
+
         for (size_t scanned = 0; scanned < budget_scan && cur != NULL; scanned++) {
             PyCodeObject *co = cur->code;
             if (co != NULL && _Py_TryIncref((PyObject *)co)) {
@@ -906,11 +977,13 @@ sweep_code_cache_impl(RtState *state, bool force)
                     break;
                 }
             }
+
             cur = cur->live_next;
             if (cur == NULL) {
                 cur = g_live_head;
             }
         }
+
         g_clock_hand = cur;
     }
     Py_XDECREF(oom_drop);
@@ -937,17 +1010,21 @@ sweep_code_cache_impl(RtState *state, bool force)
 
             RetiredCompile retired = {0};
             bool did_evict = false;
+
             {
                 RUNTIME_LOCK_GUARD();
+
                 CodeState *cs = find_code_state(state, co);
                 if (cs == NULL || cs->code_mem == NULL) {
                     continue;
                 }
+
                 int status = cs_status(cs);
                 bool is_dead = (
                     status != CODE_READY ||
                     (state->installed && _Py_atomic_load_uint64_relaxed(&cs->generation) < state->reuse_from)
                 );
+
                 if (pass == 0) {
                     if (!is_dead) {
                         continue;
@@ -958,10 +1035,12 @@ sweep_code_cache_impl(RtState *state, bool force)
                     if (is_dead) {
                         continue;
                     }
+
                     bool is_transient = (_Py_atomic_load_uint8_relaxed(&cs->active_pool) == CODE_POOL_TRANSIENT);
                     if ((pass == 1) != is_transient) {
                         continue;
                     }
+
                     if (is_transient && _Py_atomic_load_int_acquire(&cs->tier_up_queued) != TIER_UP_IDLE) {
                         continue;
                     }
@@ -977,16 +1056,19 @@ sweep_code_cache_impl(RtState *state, bool force)
                         cs_refresh_fast(cs);
                         continue;
                     }
+
                     if (pstate == 2) {
                         // Function was called since arming: it is hot; give it a second chance.
                         _Py_atomic_store_uint8_release(&cs->cold_probe_state, 0);
                         cs_refresh_fast(cs);
                         continue;
                     }
+
                     if (pstate == 1) {
                         if (!aged_out) {
                             continue;
                         }
+
                         // Still untouched after idle_ns: claim eviction via CAS 1 -> 0 so concurrent touch cannot race.
                         uint8_t expected = 1;
                         if (!_Py_atomic_compare_exchange_uint8(&cs->cold_probe_state, &expected, 0)) {
@@ -995,6 +1077,7 @@ sweep_code_cache_impl(RtState *state, bool force)
                             cs_refresh_fast(cs);
                             continue;
                         }
+
                         did_evict = true;
                     }
                 }
@@ -1027,12 +1110,14 @@ sweep_code_cache_impl(RtState *state, bool force)
                     _Py_atomic_store_ptr_release(&cs->frameless, NULL);
                     _Py_atomic_store_ptr_release(&cs->unboxed_target, NULL);
                     _Py_atomic_store_ptr_release(&cs->entry, NULL);
+
                     if (status == CODE_READY) {
                         _Py_atomic_store_uint64_relaxed(&cs->counter, 0);
                         _Py_atomic_store_uint64_relaxed(&cs->tier_up_at, 0);
                         _Py_atomic_store_int_release(&cs->tier_up_queued, TIER_UP_IDLE);
                         cs_set_status(cs, CODE_COUNTING);
                     }
+
                     cs_refresh_fast(cs);
                     live_list_unlink(cs);
                     atomic_fetch_add_explicit(&g_total_evictions, 1, memory_order_relaxed);
@@ -1044,6 +1129,7 @@ sweep_code_cache_impl(RtState *state, bool force)
                     // Best-effort under OOM: enqueue immediately outside rt_lock.
                     reclaim_enqueue(retired);
                 }
+
                 if (PyList_Append(evicted_list, (PyObject *)co) < 0) {
                     PyErr_Clear();
                 }
@@ -1067,6 +1153,7 @@ sweep_code_cache_impl(RtState *state, bool force)
     active =
         atomic_load_explicit(&g_active_code_bytes, memory_order_relaxed) +
         atomic_load_explicit(&g_active_deopt_bytes, memory_order_relaxed);
+
     if (active >= max_b) {
         atomic_store_explicit(&g_compile_paused, 1, memory_order_release);
     }
@@ -1099,11 +1186,13 @@ atfork_child(void)
     for (size_t i = 0; i < TCS_FAST_SLOTS; i++) {
         g_tcs_fast[i] = NULL;
     }
+
     if (mine != NULL) {
         mine->prev = NULL;
         mine->next = NULL;
         g_tcs_head = mine;
         g_live_tcs_count = 1;
+
         if (mine->fast_slot >= 0 && (size_t)(mine->fast_slot) < TCS_FAST_SLOTS) {
             g_tcs_fast[mine->fast_slot] = mine;
         }
@@ -1137,8 +1226,10 @@ reclaim_build_stats_dict(uint64_t sync_core_count, uint64_t poisoned_count, bool
     size_t live_threads = 0;
     size_t active_frames = 0;
     size_t active_frameless = 0;
+
     PyMutex_LockFlags(&g_tcs_mutex, _Py_LOCK_DONT_DETACH);
     live_threads = g_live_tcs_count;
+
     for (ThreadCodeState *tcs = g_tcs_head; tcs != NULL; tcs = tcs->next) {
         active_frames += (size_t)(_Py_atomic_load_uint64_acquire(&tcs->depth));
         active_frameless += (size_t)(_Py_atomic_load_uint64_acquire(&tcs->fl_state) & TCS_FL_DEPTH_MASK);
@@ -1196,11 +1287,13 @@ py_reclaim_code_memory(PyObject *Py_UNUSED(module), PyObject *args, PyObject *kw
         (char *)("release_reserve"),
         NULL,
     };
+
     int force_poll = 1;
     int release_reserve = 0;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|pp:reclaim_code_memory", kwlist, &force_poll, &release_reserve)) {
         return NULL;
     }
+
     size_t reaped = reclaim_sweep(force_poll != 0);
     size_t unmapped = code_arena_reclaim_empty_chunks(release_reserve != 0);
     return Py_BuildValue(
@@ -1228,21 +1321,31 @@ py_set_code_budget(PyObject *Py_UNUSED(module), PyObject *args, PyObject *kwargs
         (char *)("evict_idle_ns"),
         NULL,
     };
+
     unsigned long long max_b = 0;
     unsigned long long high_b = 0;
     unsigned long long low_b = 0;
     unsigned long long idle_ns = 0;
     if (!PyArg_ParseTupleAndKeywords(
-        args, kwargs, "|KKKK:set_code_budget", kwlist, &max_b, &high_b, &low_b, &idle_ns
+        args,
+        kwargs,
+        "|KKKK:set_code_budget",
+        kwlist,
+        &max_b,
+        &high_b,
+        &low_b,
+        &idle_ns
     )) {
         return NULL;
     }
+
     budget_configure(
         (uint64_t)max_b,
         (uint64_t)high_b,
         (uint64_t)low_b,
         (uint64_t)idle_ns
     );
+
     return budget_build_stats_dict();
 }
 RT_METHOD(
@@ -1260,14 +1363,17 @@ py_sweep_code_cache(PyObject *module, PyObject *args, PyObject *kwargs)
     if (state == NULL) {
         return NULL;
     }
+
     static char *kwlist[] = {
         (char *)("force"),
         NULL,
     };
+
     int force = 0;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|p:sweep_code_cache", kwlist, &force)) {
         return NULL;
     }
+
     return sweep_code_cache_impl(state, force != 0);
 }
 RT_METHOD(

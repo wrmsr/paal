@@ -29,16 +29,23 @@ unicode_keys_index(PyDictKeysObject *keys, PyObject *name)
 {
     PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
     Py_hash_t hash = PyObject_Hash(name);
+
     for (Py_ssize_t i = 0; i < keys->dk_nentries; i++) {
         PyObject *key = entries[i].me_key;
         if (key == name) {
             return i;
         }
-        if (key != NULL && PyUnicode_CheckExact(key) && PyObject_Hash(key) == hash &&
-                PyUnicode_Compare(key, name) == 0) {
+
+        if (
+            key != NULL &&
+            PyUnicode_CheckExact(key) &&
+            PyObject_Hash(key) == hash &&
+            PyUnicode_Compare(key, name) == 0
+        ) {
             return i;
         }
     }
+
     return -1;
 }
 
@@ -118,6 +125,7 @@ watched_dict_free(WatchedDict *wd)
             watched_name_vec_free(vec);
         }
     }
+
     hash_names_map_free(&wd->names);
 }
 
@@ -152,8 +160,10 @@ watch_bloom_set(GlobalWatch *w, PyObject *dict, Py_hash_t hash)
     size_t b1 = 0;
     size_t b2 = 0;
     watch_bloom_bits(dict, hash, &b1, &b2);
+
     uint64_t w1 = _Py_atomic_load_uint64_relaxed(&w->bloom[b1 >> 6]) | (UINT64_C(1) << (b1 & 63));
     _Py_atomic_store_uint64_release(&w->bloom[b1 >> 6], w1);
+
     uint64_t w2 = _Py_atomic_load_uint64_relaxed(&w->bloom[b2 >> 6]) | (UINT64_C(1) << (b2 & 63));
     _Py_atomic_store_uint64_release(&w->bloom[b2 >> 6], w2);
 }
@@ -164,6 +174,7 @@ watch_bloom_may_contain(const GlobalWatch *w, PyObject *dict, Py_hash_t hash)
     size_t b1 = 0;
     size_t b2 = 0;
     watch_bloom_bits(dict, hash, &b1, &b2);
+
     return (
         ((_Py_atomic_load_uint64_acquire(&w->bloom[b1 >> 6]) & (UINT64_C(1) << (b1 & 63))) != 0) &&
         ((_Py_atomic_load_uint64_acquire(&w->bloom[b2 >> 6]) & (UINT64_C(1) << (b2 & 63))) != 0)
@@ -176,18 +187,23 @@ watch_bloom_rebuild(GlobalWatch *w)
     // Caller holds w->mutex. Build new mask on stack and publish word-by-word so any bit that stays 1 is never
     // transiently cleared for concurrent lockless readers.
     uint64_t tmp[WATCH_BLOOM_WORDS] = {0};
+
     for (size_t di = 0; di < w->dicts.cap; di++) {
         if (w->dicts.states[di] != HTAB_OCCUPIED) {
             continue;
         }
+
         PyObject *dict = w->dicts.keys[di];
         const HashNamesMap *names = &w->dicts.vals[di].names;
+
         for (size_t ni = 0; ni < names->cap; ni++) {
             if (names->states[ni] != HTAB_OCCUPIED) {
                 continue;
             }
+
             Py_hash_t hash = names->keys[ni];
             const WatchedNameVec *vec = &names->vals[ni];
+
             for (size_t wi = 0; wi < vec->len; wi++) {
                 if (vec->data[wi].refs.len > 0 || vec->data[wi].live_refs.len > 0) {
                     size_t b1 = 0;
@@ -200,6 +216,7 @@ watch_bloom_rebuild(GlobalWatch *w)
             }
         }
     }
+
     for (size_t i = 0; i < WATCH_BLOOM_WORDS; i++) {
         _Py_atomic_store_uint64_release(&w->bloom[i], tmp[i]);
     }
@@ -221,6 +238,7 @@ encode_global_ref(PyObject *value)
     if (value == NULL || PyLazyImport_CheckExact(value)) {
         return 0;
     }
+
     uint64_t bits = (uintptr_t)value;
     if (_Py_IsImmortal(value)) {
         bits |= GLOBAL_REF_IMMORTAL;
@@ -232,6 +250,7 @@ encode_global_ref(PyObject *value)
         // Enable lock-free `_Py_TryIncrefCompare` from non-owner threads reading this watched global cell.
         _PyObject_SetMaybeWeakref(value);
     }
+
     return bits;
 }
 
@@ -254,11 +273,13 @@ watched_name_clear_live(WatchedName *wn)
     if (wn->live_refs.len == 0) {
         return false;
     }
+
     for (size_t i = 0; i < wn->live_refs.cap; i++) {
         if (wn->live_refs.states[i] == HTAB_OCCUPIED) {
             _Py_atomic_store_uint64(wn->live_refs.keys[i], 0);
         }
     }
+
     u64ptr_set_clear(&wn->live_refs);
     return true;
 }
@@ -275,13 +296,16 @@ global_watcher(
     if (w == NULL) {
         return 0;
     }
+
     bool keyed = (event == PyDict_EVENT_ADDED || event == PyDict_EVENT_MODIFIED || event == PyDict_EVENT_DELETED) &&
         key != NULL && PyUnicode_CheckExact(key);
     Py_hash_t hash = keyed ? PyObject_Hash(key) : 0;  // (an exact str's: cached or computed, never Python)
     if (keyed && !watch_bloom_may_contain(w, dict, hash)) {
         return 0;
     }
+
     PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
+
     WatchedDict *wd = dict_watch_map_find(&w->dicts, dict);
     bool rebuild = false;
     if (wd != NULL) {
@@ -293,14 +317,17 @@ global_watcher(
                     if (wn->name == key || PyUnicode_Equal(wn->name, key) == 1) {
                         if (wn->refs.len > 0) {
                             watched_name_clear(wn);
+
                             if (wn->mutations < GLOBAL_WATCH_MAX_MUTATIONS) {
                                 wn->mutations++;
                             }
+
                             if (wn->mutations >= GLOBAL_WATCH_MAX_MUTATIONS) {
                                 u64ptr_set_clear(&wn->refs);
                                 rebuild = true;
                             }
                         }
+
                         if (wn->live_refs.len > 0) {
                             if (event == PyDict_EVENT_MODIFIED && new_value != NULL) {
                                 uint64_t bits = encode_global_ref(new_value);
@@ -328,6 +355,7 @@ global_watcher(
                 if (wd->names.states[ni] != HTAB_OCCUPIED) {
                     continue;
                 }
+
                 WatchedNameVec *vec = &wd->names.vals[ni];
                 for (size_t wi = 0; wi < vec->len; wi++) {
                     watched_name_clear(&vec->data[wi]);
@@ -336,6 +364,7 @@ global_watcher(
                     }
                 }
             }
+
             if (event == PyDict_EVENT_DEALLOCATED) {
                 watched_dict_free(wd);
                 dict_watch_map_erase(&w->dicts, dict);
@@ -343,9 +372,11 @@ global_watcher(
             }
         }
     }
+
     if (rebuild) {
         watch_bloom_rebuild(w);
     }
+
     PyMutex_Unlock(&w->mutex);
     return 0;
 }
@@ -368,15 +399,18 @@ global_watch_register(
     if (wd == NULL) {
         return false;
     }
+
     if (fresh && PyDict_Watch(_Py_atomic_load_int_relaxed(&global_watcher_id), dict) < 0) {
         PyErr_Clear();
         dict_watch_map_erase(&w->dicts, dict);
         return false;
     }
+
     WatchedNameVec *names = hash_names_map_get_or_insert(&wd->names, hash, NULL);
     if (names == NULL) {
         return false;
     }
+
     for (size_t i = 0; i < names->len; i++) {
         WatchedName *wn = &names->data[i];
         if (wn->name == name) {
@@ -391,14 +425,17 @@ global_watch_register(
                 if (wn->mutations >= GLOBAL_WATCH_MAX_MUTATIONS) {
                     return false;
                 }
+
                 if (!u64ptr_set_insert(&wn->refs, ref, NULL)) {
                     return false;
                 }
             }
+
             watch_bloom_set(w, dict, hash);
             return true;
         }
     }
+
     WatchedName wn = {0};
     wn.name = name;
     bool inserted_ref = live
@@ -408,6 +445,7 @@ global_watch_register(
         watched_name_free(&wn);
         return false;
     }
+
     watch_bloom_set(w, dict, hash);
     return true;
 }
@@ -432,11 +470,14 @@ global_watch_fill(
     ) {
         return;
     }
+
     Py_hash_t hash = PyObject_Hash(name);
+
     Py_BEGIN_CRITICAL_SECTION2((PyObject *)globals, (PyObject *)builtins);
     PyObject *value = NULL;
     bool from_builtins = false;
     PyDictKeysObject *gk = globals->ma_keys;
+
     if (gk->dk_kind == DICT_KEYS_UNICODE) {
         Py_ssize_t ix = unicode_keys_index(gk, name);
         if (ix >= 0) {
@@ -451,6 +492,7 @@ global_watch_fill(
             }
         }
     }
+
     uint64_t bits = encode_global_ref(value);
     if (bits != 0) {
         PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
@@ -463,12 +505,14 @@ global_watch_fill(
                 global_watch_register(w, (PyObject *)builtins, name, hash, &cell->ref, false)
             );
         PyMutex_Unlock(&w->mutex);
+
         if (ok) {
             // still under the critical sections: no change to either dict - so no watcher event - since the lookup
             _Py_atomic_store_uint64(&cell->ref, bits);
         }
     }
     Py_END_CRITICAL_SECTION2();
+
     PyErr_Clear();  // (as paal_global_cell_fill: the scan cannot fail, but never leak an error from it)
 }
 
@@ -484,13 +528,16 @@ global_watch_refill_in(PyObject *globals, PyObject *builtins, PyObject *name, Gl
         _Py_atomic_store_uint64_relaxed(&cell->watch_throttle, t - 256);
         return;
     }
+
     if (PyDict_CheckExact(globals) && PyDict_CheckExact(builtins) && PyUnicode_CheckExact(name)) {
         global_watch_fill((PyDictObject *)globals, (PyDictObject *)builtins, name, cell);
     }
+
     uint64_t exp = t & 0xff;
     if (exp < 12) {
         exp++;
     }
+
     _Py_atomic_store_uint64_relaxed(&cell->watch_throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
 }
 RT_HELPER("rt_global_watch_refill_in", global_watch_refill_in);
@@ -522,18 +569,22 @@ global_cells_release(uintptr_t addr, size_t nbytes)
 {
     uint64_t *lo = (uint64_t *)addr;
     uint64_t *hi = (uint64_t *)(addr + nbytes);
+
     GlobalWatch *w = (GlobalWatch *)(_Py_atomic_load_ptr_acquire(&global_watch));
     if (w != NULL) {
         PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
+
         for (size_t di = 0; di < w->dicts.cap; di++) {
             if (w->dicts.states[di] != HTAB_OCCUPIED) {
                 continue;
             }
+
             HashNamesMap *names = &w->dicts.vals[di].names;
             for (size_t ni = 0; ni < names->cap; ni++) {
                 if (names->states[ni] != HTAB_OCCUPIED) {
                     continue;
                 }
+
                 WatchedNameVec *vec = &names->vals[ni];
                 for (size_t wi = 0; wi < vec->len; wi++) {
                     u64ptr_set_erase_range(&vec->data[wi].refs, lo, hi);
@@ -541,9 +592,11 @@ global_cells_release(uintptr_t addr, size_t nbytes)
                 }
             }
         }
+
         watch_bloom_rebuild(w);
         PyMutex_Unlock(&w->mutex);
     }
+
     PyMem_RawFree((void *)addr);
 }
 
@@ -558,20 +611,24 @@ global_watch_available(void)
     if (_Py_atomic_load_int_acquire(&global_watch_init) != 0) {
         return _Py_atomic_load_int_relaxed(&global_watcher_id) >= 0;
     }
+
     PyMutex_LockFlags(&global_watch_once, _Py_LOCK_DONT_DETACH);
     if (_Py_atomic_load_int_relaxed(&global_watch_init) == 0) {
         GlobalWatch *w = (GlobalWatch *)calloc(1, sizeof(GlobalWatch));
         if (w != NULL) {
             _Py_atomic_store_ptr_release(&global_watch, w);
+
             int id = PyDict_AddWatcher(global_watcher);
             if (id < 0) {
                 PyErr_Clear();
             }
+
             _Py_atomic_store_int_release(&global_watcher_id, id);
             _Py_atomic_store_int_release(&global_watch_init, 1);
         }
     }
     PyMutex_Unlock(&global_watch_once);
+
     return _Py_atomic_load_int_acquire(&global_watch_init) != 0 &&
         _Py_atomic_load_int_relaxed(&global_watcher_id) >= 0;
 }
@@ -627,7 +684,9 @@ type_watcher(PyTypeObject *type)
     if (tw == NULL) {
         return 0;
     }
+
     PyMutex_LockFlags(&tw->mutex, _Py_LOCK_DONT_DETACH);
+
     U64PtrSet *refs = type_watch_map_find(&tw->types, type);
     if (refs != NULL) {
         for (size_t i = 0; i < refs->cap; i++) {
@@ -635,9 +694,11 @@ type_watcher(PyTypeObject *type)
                 _Py_atomic_store_uint64(refs->keys[i], 0);
             }
         }
+
         u64ptr_set_free(refs);
         type_watch_map_erase(&tw->types, type);
     }
+
     PyMutex_Unlock(&tw->mutex);
     return 0;
 }
@@ -649,17 +710,21 @@ type_watch_available(void)
     if (_Py_atomic_load_int_acquire(&type_watch_init) != 0) {
         return _Py_atomic_load_int_relaxed(&type_watcher_id) >= 0;
     }
+
     PyInterpreterState *interp = PyInterpreterState_Get();
     TypeWatch *tw = (TypeWatch *)calloc(1, sizeof(TypeWatch));
     if (tw == NULL) {
         return false;
     }
+
     bool need_free = false;
+
     // PyType_AddWatcher writes interp->type_watchers[] non-atomically without a lock (Objects/typeobject.c); stop
     // the world for this one-time registration so concurrent PyType_Modified calls never race with it.
     _PyEval_StopTheWorld(interp);
     if (_Py_atomic_load_int_relaxed(&type_watch_init) == 0) {
         _Py_atomic_store_ptr_release(&type_watch, tw);
+
         int id = -1;
         for (int i = 1; i < TYPE_MAX_WATCHERS; i++) {
             if (interp->type_watchers[i] == NULL) {
@@ -667,6 +732,7 @@ type_watch_available(void)
                 break;
             }
         }
+
         _Py_atomic_store_int_release(&type_watcher_id, id);
         _Py_atomic_store_int_release(&type_watch_init, 1);
     }
@@ -674,9 +740,11 @@ type_watch_available(void)
         need_free = true;
     }
     _PyEval_StartTheWorld(interp);
+
     if (need_free) {
         free(tw);
     }
+
     return _Py_atomic_load_int_acquire(&type_watcher_id) >= 0;
 }
 
@@ -688,17 +756,21 @@ func_watcher(PyFunction_WatchEvent event, PyFunctionObject *func, PyObject *new_
     if (__builtin_expect(event < PyFunction_EVENT_MODIFY_CODE, 1)) {
         return 0;
     }
+
     FuncWatch *fw = (FuncWatch *)(_Py_atomic_load_ptr_acquire(&func_watch));
     if (fw == NULL) {
         return 0;
     }
+
     PyMutex_LockFlags(&fw->mutex, _Py_LOCK_DONT_DETACH);
+
     // CPython's func_set_code/defaults/kwdefaults fires func_watcher BEFORE stop_the_world() updates the field.
     // Record the in-flight transition so a concurrent deps_watch_func cannot observe the old field value and leave
     // valid == 1 after the subsequent STW store completes.
     PyObject *cur_val = NULL;
     PyObject *want_new = NULL;
     bool track_inflight = false;
+
     if (event == PyFunction_EVENT_MODIFY_CODE) {
         cur_val = func->func_code;
         want_new = new_value;
@@ -714,6 +786,7 @@ func_watcher(PyFunction_WatchEvent event, PyFunctionObject *func, PyObject *new_
         want_new = (new_value == Py_None) ? NULL : new_value;
         track_inflight = (cur_val != want_new);
     }
+
     if (track_inflight) {
         size_t slot = FUNC_WATCH_INFLIGHT_CAP;
         for (size_t i = 0; i < FUNC_WATCH_INFLIGHT_CAP; i++) {
@@ -722,9 +795,11 @@ func_watcher(PyFunction_WatchEvent event, PyFunctionObject *func, PyObject *new_
                 break;
             }
         }
+
         if (slot == FUNC_WATCH_INFLIGHT_CAP) {
             slot = fw->inflight_next++ & (FUNC_WATCH_INFLIGHT_CAP - 1);
         }
+
         fw->inflight[slot] = (FuncInflightMod){func, (int)event, cur_val, want_new};
     }
 
@@ -735,9 +810,11 @@ func_watcher(PyFunction_WatchEvent event, PyFunctionObject *func, PyObject *new_
                 _Py_atomic_store_uint64(refs->keys[i], 0);
             }
         }
+
         u64ptr_set_free(refs);
         func_watch_map_erase(&fw->funcs, func);
     }
+
     PyMutex_Unlock(&fw->mutex);
     return 0;
 }
@@ -749,25 +826,31 @@ func_watch_available(void)
     if (_Py_atomic_load_int_acquire(&func_watch_init) != 0) {
         return _Py_atomic_load_int_relaxed(&func_watcher_id) >= 0;
     }
+
     PyInterpreterState *interp = PyInterpreterState_Get();
     FuncWatch *fw = (FuncWatch *)calloc(1, sizeof(FuncWatch));
     if (fw == NULL) {
         return false;
     }
+
     bool need_free = false;
+
     // PyFunction_AddWatcher writes interp->func_watchers[] and active_func_watchers non-atomically without a lock
     // (Objects/funcobject.c); stop the world for this one-time registration so concurrent PyFunction_New/func_dealloc
     // calls on other threads never race with it.
     _PyEval_StopTheWorld(interp);
     if (_Py_atomic_load_int_relaxed(&func_watch_init) == 0) {
         _Py_atomic_store_ptr_release(&func_watch, fw);
+
         int id = -1;
         if (interp->active_func_watchers != 0xFF) {
             id = PyFunction_AddWatcher(func_watcher);
         }
+
         if (id >= 0 && id < 8) {
             _Py_atomic_store_uint8_release(&paal_func_watcher_mask, (uint8_t)(1U << id));
         }
+
         _Py_atomic_store_int_release(&func_watcher_id, id);
         _Py_atomic_store_int_release(&func_watch_init, 1);
     }
@@ -775,9 +858,11 @@ func_watch_available(void)
         need_free = true;
     }
     _PyEval_StartTheWorld(interp);
+
     if (need_free) {
         free(fw);
     }
+
     return _Py_atomic_load_int_acquire(&func_watcher_id) >= 0;
 }
 
@@ -814,6 +899,7 @@ deps_alloc(void)
     if (b == NULL) {
         return 0;
     }
+
     b->valid = 1;
     return (uintptr_t)b;
 }
@@ -826,32 +912,40 @@ deps_release(uintptr_t addr)
     if (b == NULL) {
         return;
     }
+
     uint64_t *ref = &b->valid;
+
     GlobalWatch *gw = (GlobalWatch *)(_Py_atomic_load_ptr_acquire(&global_watch));
     if (b->dict_keys.len > 0 && gw != NULL) {
         PyMutex_LockFlags(&gw->mutex, _Py_LOCK_DONT_DETACH);
+
         for (size_t i = 0; i < b->dict_keys.len; i++) {
             const DepDictKey *dk = &b->dict_keys.data[i];
             WatchedDict *wd = dict_watch_map_find(&gw->dicts, dk->dict);
             if (wd == NULL) {
                 continue;
             }
+
             WatchedNameVec *vec = hash_names_map_find(&wd->names, dk->hash);
             if (vec == NULL) {
                 continue;
             }
+
             for (size_t wi = 0; wi < vec->len; wi++) {
                 if (vec->data[wi].name == dk->name) {
                     u64ptr_set_erase(&vec->data[wi].refs, ref);
                 }
             }
         }
+
         watch_bloom_rebuild(gw);
         PyMutex_Unlock(&gw->mutex);
     }
+
     TypeWatch *tw = (TypeWatch *)(_Py_atomic_load_ptr_acquire(&type_watch));
     if (b->types.len > 0 && tw != NULL) {
         PyMutex_LockFlags(&tw->mutex, _Py_LOCK_DONT_DETACH);
+
         for (size_t i = 0; i < b->types.len; i++) {
             PyTypeObject *cls = b->types.data[i];
             U64PtrSet *refs = type_watch_map_find(&tw->types, cls);
@@ -863,11 +957,14 @@ deps_release(uintptr_t addr)
                 }
             }
         }
+
         PyMutex_Unlock(&tw->mutex);
     }
+
     FuncWatch *fw = (FuncWatch *)(_Py_atomic_load_ptr_acquire(&func_watch));
     if (b->funcs.len > 0 && fw != NULL) {
         PyMutex_LockFlags(&fw->mutex, _Py_LOCK_DONT_DETACH);
+
         for (size_t i = 0; i < b->funcs.len; i++) {
             PyFunctionObject *fn = b->funcs.data[i];
             U64PtrSet *refs = func_watch_map_find(&fw->funcs, fn);
@@ -879,8 +976,10 @@ deps_release(uintptr_t addr)
                 }
             }
         }
+
         PyMutex_Unlock(&fw->mutex);
     }
+
     dep_dict_key_vec_free(&b->dict_keys);
     type_ptr_vec_free(&b->types);
     func_ptr_vec_free(&b->funcs);
@@ -900,10 +999,12 @@ global_watch_unregister(
     if (wd == NULL) {
         return;
     }
+
     WatchedNameVec *vec = hash_names_map_find(&wd->names, hash);
     if (vec == NULL) {
         return;
     }
+
     for (size_t i = 0; i < vec->len; i++) {
         if (vec->data[i].name == name) {
             u64ptr_set_erase(&vec->data[i].refs, ref);
@@ -934,13 +1035,16 @@ deps_watch_global(
     ) {
         return 0;
     }
+
     // Pre-reserve b->dict_keys before touching GlobalWatch so recording tracked keys cannot fail after registration.
     if (!dep_dict_key_vec_reserve(&b->dict_keys, b->dict_keys.len + 2)) {
         return 0;
     }
+
     GlobalWatch *w = (GlobalWatch *)(_Py_atomic_load_ptr_acquire(&global_watch));
     Py_hash_t hash = PyObject_Hash(name);
     bool globals_already_tracked = false;
+
     for (size_t i = 0; i < b->dict_keys.len; i++) {
         const DepDictKey *dk = &b->dict_keys.data[i];
         if (dk->dict == globals && dk->hash == hash && dk->name == name) {
@@ -948,12 +1052,15 @@ deps_watch_global(
             break;
         }
     }
+
     bool ok = false;
     bool from_builtins = false;
+
     Py_BEGIN_CRITICAL_SECTION2(globals, builtins);
     PyObject *value = NULL;
     PyDictObject *gd = (PyDictObject *)globals;
     PyDictObject *bd = (PyDictObject *)builtins;
+
     if (gd->ma_keys->dk_kind == DICT_KEYS_UNICODE) {
         Py_ssize_t ix = unicode_keys_index(gd->ma_keys, name);
         if (ix >= 0) {
@@ -967,6 +1074,7 @@ deps_watch_global(
             }
         }
     }
+
     if (value != NULL && value == expected && !PyLazyImport_CheckExact(value)) {
         PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
         bool reg_globals = global_watch_register(w, globals, name, hash, &b->valid, false);
@@ -982,13 +1090,16 @@ deps_watch_global(
         PyMutex_Unlock(&w->mutex);
     }
     Py_END_CRITICAL_SECTION2();
+
     PyErr_Clear();
+
     if (ok) {
         (void)dep_dict_key_vec_push(&b->dict_keys, (DepDictKey){globals, hash, name});
         if (from_builtins) {
             (void)dep_dict_key_vec_push(&b->dict_keys, (DepDictKey){builtins, hash, name});
         }
     }
+
     return ok ? 1 : 0;
 }
 
@@ -1000,14 +1111,18 @@ deps_watch_type(uintptr_t addr, PyObject *cls_obj, uint32_t expected_version)
     if (b == NULL || expected_version == 0 || !PyType_Check(cls_obj) || !type_watch_available()) {
         return 0;
     }
+
     PyTypeObject *cls = (PyTypeObject *)cls_obj;
+
     // Watch BEFORE locking tw->mutex to match CPython's lock order (PyType_Modified -> types.mutex -> tw->mutex).
     if (PyType_Watch(_Py_atomic_load_int_relaxed(&type_watcher_id), cls_obj) < 0) {
         PyErr_Clear();
         return 0;
     }
+
     TypeWatch *tw = (TypeWatch *)(_Py_atomic_load_ptr_acquire(&type_watch));
     bool ok = false;
+
     PyMutex_LockFlags(&tw->mutex, _Py_LOCK_DONT_DETACH);
     if (type_ptr_vec_reserve(&b->types, b->types.len + 1)) {
         bool fresh = false;
@@ -1036,6 +1151,7 @@ deps_watch_type(uintptr_t addr, PyObject *cls_obj, uint32_t expected_version)
         }
     }
     PyMutex_Unlock(&tw->mutex);
+
     return ok ? 1 : 0;
 }
 
@@ -1053,18 +1169,22 @@ deps_watch_func(
     if (b == NULL || !PyFunction_Check(func_obj) || !func_watch_available()) {
         return 0;
     }
+
     PyFunctionObject *fn = (PyFunctionObject *)func_obj;
     PyObject *want_defs = expected_defaults == Py_None ? NULL : expected_defaults;
     PyObject *want_kwdefs = expected_kwdefaults == Py_None ? NULL : expected_kwdefaults;
     FuncWatch *fw = (FuncWatch *)(_Py_atomic_load_ptr_acquire(&func_watch));
     bool ok = false;
+
     PyMutex_LockFlags(&fw->mutex, _Py_LOCK_DONT_DETACH);
+
     bool inflight_conflict = false;
     for (size_t i = 0; i < FUNC_WATCH_INFLIGHT_CAP; i++) {
         FuncInflightMod *im = &fw->inflight[i];
         if (im->func != fn) {
             continue;
         }
+
         PyObject *cur = NULL;
         if (im->event == PyFunction_EVENT_MODIFY_CODE) {
             cur = fn->func_code;
@@ -1075,12 +1195,15 @@ deps_watch_func(
         else if (im->event == PyFunction_EVENT_MODIFY_KWDEFAULTS) {
             cur = fn->func_kwdefaults;
         }
+
         if (cur == im->old_val && cur != im->new_val) {
             inflight_conflict = true;
             break;
         }
+
         im->func = NULL;
     }
+
     if (!inflight_conflict && func_ptr_vec_reserve(&b->funcs, b->funcs.len + 1)) {
         bool fresh = false;
         U64PtrSet *refs = func_watch_map_get_or_insert(&fw->funcs, fn, &fresh);
@@ -1113,6 +1236,7 @@ deps_watch_func(
             }
         }
     }
+
     PyMutex_Unlock(&fw->mutex);
     return ok ? 1 : 0;
 }
@@ -1148,14 +1272,17 @@ watches_after_fork_child(void)
 {
     memset(&global_watch_once, 0, sizeof(global_watch_once));
     memset(&abc_setup_mutex, 0, sizeof(abc_setup_mutex));
+
     GlobalWatch *w = (GlobalWatch *)_Py_atomic_load_ptr_relaxed(&global_watch);
     if (w != NULL) {
         memset(&w->mutex, 0, sizeof(w->mutex));
     }
+
     TypeWatch *tw = (TypeWatch *)_Py_atomic_load_ptr_relaxed(&type_watch);
     if (tw != NULL) {
         memset(&tw->mutex, 0, sizeof(tw->mutex));
     }
+
     FuncWatch *fw = (FuncWatch *)_Py_atomic_load_ptr_relaxed(&func_watch);
     if (fw != NULL) {
         memset(&fw->mutex, 0, sizeof(fw->mutex));
@@ -1180,6 +1307,7 @@ abc_setup(
     uint64_t token
 ) {
     PyMutex_Lock(&abc_setup_mutex);
+
     if (abc_sga_state.abc_meta == NULL) {
         AbcModuleState *state = PyModule_Check(abc_module) ?
             (AbcModuleState *)(PyModule_GetState(abc_module)) : NULL;
@@ -1191,8 +1319,10 @@ abc_setup(
             Py_INCREF(abc_module);  // (the state is the module's: kept for good)
             abc_sga_state.abc_counter = &state->abc_invalidation_counter;
         }
+
         abc_sga_state.abc_meta_version = version;
         abc_sga_state.abc_check = Py_NewRef(check);
+
         PyObject *ni = PyUnicode_InternFromString("__instancecheck__");
         PyObject *ns = PyUnicode_InternFromString("__subclasscheck__");
         if (ni != NULL && ns != NULL) {
@@ -1204,15 +1334,18 @@ abc_setup(
         }
         Py_XDECREF(ni);
         Py_XDECREF(ns);
+
         Py_INCREF(meta);
         _Py_atomic_store_ptr_release(&abc_sga_state.abc_meta, meta);
     }
+
     bool remembering = (
         abc_sga_state.abc_counter != NULL &&
         abc_sga_state.abc_meta == meta &&
         abc_sga_state.abc_meta_version == version &&
         abc_sga_state.abc_check == check
     );
+
     PyMutex_Unlock(&abc_setup_mutex);
     return remembering;
 }
@@ -1238,7 +1371,9 @@ sga_setup(PyTypeObject *sga_type, unsigned int version)
     if (sga_type == NULL || version == 0) {
         return false;
     }
+
     PyMutex_Lock(&abc_setup_mutex);
+
     if (abc_sga_state.sga_type == NULL) {
         PyObject *oname = PyUnicode_InternFromString("__origin__");
         if (oname != NULL) {
@@ -1260,7 +1395,9 @@ sga_setup(PyTypeObject *sga_type, unsigned int version)
                     PyMutex_Unlock(&keys->dk_mutex);
                 }
             }
+
             Py_DECREF(oname);
+
             abc_sga_state.sga_version = version;
             abc_sga_state.sga_origin_idx = idx;
             Py_INCREF(sga_type);
@@ -1270,6 +1407,7 @@ sga_setup(PyTypeObject *sga_type, unsigned int version)
             PyErr_Clear();
         }
     }
+
     bool ok = abc_sga_state.sga_type == sga_type && abc_sga_state.sga_version == version;
     PyMutex_Unlock(&abc_setup_mutex);
     return ok;
@@ -1283,9 +1421,11 @@ sga_origin_layout(unsigned int *version_out, Py_ssize_t *value_off_out, Py_ssize
     if (sga == NULL || abc_sga_state.sga_origin_idx < 0 || abc_sga_state.sga_version == 0) {
         return false;
     }
+
     if (_Py_atomic_load_uint_relaxed(&sga->tp_version_tag) != abc_sga_state.sga_version) {
         return false;
     }
+
     *version_out = abc_sga_state.sga_version;
     *value_off_out = (
         sga->tp_basicsize +
@@ -1307,10 +1447,12 @@ py_global_cells_alloc(PyObject *Py_UNUSED(module), PyObject *arg)
     if (nbytes == (size_t)(-1) && PyErr_Occurred()) {
         return NULL;
     }
+
     uintptr_t addr = global_cells_alloc(nbytes);
     if (addr == 0) {
         return PyErr_NoMemory();
     }
+
     return PyLong_FromUnsignedLongLong((unsigned long long)addr);
 }
 RT_METHOD(
@@ -1329,6 +1471,7 @@ py_global_cells_release(PyObject *Py_UNUSED(module), PyObject *args)
     if (!PyArg_ParseTuple(args, "Kn:global_cells_release", &addr, &nbytes)) {
         return NULL;
     }
+
     global_cells_release((uintptr_t)addr, (size_t)nbytes);
     Py_RETURN_NONE;
 }
@@ -1360,6 +1503,7 @@ py_deps_alloc(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     if (addr == 0) {
         return PyErr_NoMemory();
     }
+
     return PyLong_FromUnsignedLongLong((unsigned long long)addr);
 }
 RT_METHOD(
@@ -1377,6 +1521,7 @@ py_deps_release(PyObject *Py_UNUSED(module), PyObject *arg)
     if (addr == (unsigned long long)(-1) && PyErr_Occurred()) {
         return NULL;
     }
+
     deps_release((uintptr_t)addr);
     Py_RETURN_NONE;
 }
@@ -1396,6 +1541,7 @@ py_deps_watch_global(PyObject *Py_UNUSED(module), PyObject *args)
     PyObject *builtins = NULL;
     PyObject *name = NULL;
     PyObject *expected = NULL;
+
     if (!PyArg_ParseTuple(
         args,
         "KOOOO:deps_watch_global",
@@ -1407,6 +1553,7 @@ py_deps_watch_global(PyObject *Py_UNUSED(module), PyObject *args)
     )) {
         return NULL;
     }
+
     return PyBool_FromLong(deps_watch_global(
         (uintptr_t)addr,
         globals,
@@ -1432,6 +1579,7 @@ py_deps_watch_type(PyObject *Py_UNUSED(module), PyObject *args)
     if (!PyArg_ParseTuple(args, "KOI:deps_watch_type", &addr, &cls, &version)) {
         return NULL;
     }
+
     return PyBool_FromLong(deps_watch_type((uintptr_t)addr, cls, (uint32_t)version));
 }
 RT_METHOD(
@@ -1451,6 +1599,7 @@ py_deps_watch_func(PyObject *Py_UNUSED(module), PyObject *args)
     PyObject *defaults = NULL;
     PyObject *kwdefaults = NULL;
     unsigned int version = 0;
+
     if (!PyArg_ParseTuple(
         args,
         "KOOOOI:deps_watch_func",
@@ -1463,6 +1612,7 @@ py_deps_watch_func(PyObject *Py_UNUSED(module), PyObject *args)
     )) {
         return NULL;
     }
+
     return PyBool_FromLong(deps_watch_func(
         (uintptr_t)addr,
         func,
@@ -1487,6 +1637,7 @@ py_deps_is_valid(PyObject *Py_UNUSED(module), PyObject *arg)
     if (addr == (unsigned long long)(-1) && PyErr_Occurred()) {
         return NULL;
     }
+
     return PyBool_FromLong(deps_is_valid((uintptr_t)addr));
 }
 RT_METHOD(
@@ -1506,6 +1657,7 @@ py_abc_setup(PyObject *Py_UNUSED(module), PyObject *args)
     PyObject *abc_module = NULL;
     PyObject *data_type = NULL;
     unsigned long long token = 0;
+
     if (!PyArg_ParseTuple(
         args,
         "O!IOOO!K:abc_setup",
@@ -1520,10 +1672,15 @@ py_abc_setup(PyObject *Py_UNUSED(module), PyObject *args)
     )) {
         return NULL;
     }
+
     return PyBool_FromLong(abc_setup(
-        (PyTypeObject *)meta, version, check, abc_module,
-        (PyTypeObject *)data_type, token)
-    );
+        (PyTypeObject *)meta,
+        version,
+        check,
+        abc_module,
+        (PyTypeObject *)data_type,
+        token
+    ));
 }
 RT_METHOD(
     abc_setup,
@@ -1554,6 +1711,7 @@ py_sga_setup(PyObject *Py_UNUSED(module), PyObject *args)
     if (!PyArg_ParseTuple(args, "O!I:sga_setup", &PyType_Type, &sga_type, &version)) {
         return NULL;
     }
+
     return PyBool_FromLong(sga_setup((PyTypeObject *)sga_type, version));
 }
 RT_METHOD(
@@ -1573,6 +1731,7 @@ py_sga_origin_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     if (!sga_origin_layout(&ver, &val_off, &valid_off)) {
         Py_RETURN_NONE;
     }
+
     return Py_BuildValue("(Inn)", ver, val_off, valid_off);
 }
 RT_METHOD(

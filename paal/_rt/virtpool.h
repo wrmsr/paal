@@ -69,6 +69,7 @@ virt_pool_active_push(VirtPool *pool, ActiveVirt av)
         pool->active_buf[pool->n_active++] = av;
         return true;
     }
+
     return active_virt_vec_push(&pool->active_overflow, av);
 }
 
@@ -100,6 +101,7 @@ virt_pool_get(PyThreadState *tstate)
     if (pool != NULL && pool->tstate == tstate) {
         return pool;
     }
+
     return virt_pool_get_slow(tstate);
 }
 
@@ -112,9 +114,11 @@ virt_take_empty_dict(PyThreadState *tstate, VirtPool **pool_p)
         pool = virt_pool_get(tstate);
         *pool_p = pool;
     }
+
     if (pool != NULL && pool->n_dicts > 0) {
         return pool->empty_dicts[--pool->n_dicts];
     }
+
     return PyDict_New();
 }
 
@@ -128,6 +132,7 @@ virt_take_tuple(PyThreadState *tstate, VirtPool **pool_p, Py_ssize_t n)
             pool = virt_pool_get(tstate);
             *pool_p = pool;
         }
+
         if (pool != NULL) {
             int *cnt = (n == 1) ? &pool->n_tuples1 : &pool->n_tuples2;
             PyObject **arr = (n == 1) ? pool->tuples1 : pool->tuples2;
@@ -140,6 +145,7 @@ virt_take_tuple(PyThreadState *tstate, VirtPool **pool_p, Py_ssize_t n)
             }
         }
     }
+
     return PyTuple_New(n);
 }
 
@@ -174,8 +180,10 @@ virt_alloc(
             return NULL;
         }
     }
+
     PyObject *obj = NULL;
     uint8_t kind = VIRT_KIND_DICT;
+
     if (tag == VIRT_EMPTY_DICT) {
         if (borrowed && pool->n_dicts > 0) {
             obj = pool->empty_dicts[--pool->n_dicts];
@@ -186,11 +194,13 @@ virt_alloc(
                 return NULL;
             }
         }
+
         kind = VIRT_KIND_DICT;
     }
     else {
         int k = (tag == VIRT_TUPLE1) ? 1 : 2;
         kind = (k == 1) ? VIRT_KIND_TUPLE1 : VIRT_KIND_TUPLE2;
+
         if (borrowed) {
             int *cnt = (k == 1) ? &pool->n_tuples1 : &pool->n_tuples2;
             PyObject **arr = (k == 1) ? pool->tuples1 : pool->tuples2;
@@ -201,25 +211,30 @@ virt_alloc(
                 }
             }
         }
+
         if (obj == NULL) {
             obj = PyTuple_New(k);
             if (obj == NULL) {
                 return NULL;
             }
         }
+
         for (int j = 0; j < k; j++) {
             PyObject *elem = PyStackRef_AsPyObjectBorrow(values[(*extra_idx_p)++]);
             PyTuple_SET_ITEM(obj, j, Py_NewRef(elem));
         }
     }
+
     if (borrowed) {
         if (!virt_pool_active_push(pool, (ActiveVirt){frame, obj, kind})) {
             Py_DECREF(obj);
             PyErr_NoMemory();
             return NULL;
         }
+
         (*pushed_active_p)++;
     }
+
     return obj;
 }
 
@@ -230,10 +245,12 @@ virt_recycle_frame(VirtPool *pool, _PyInterpreterFrame *f)
     if (pool == NULL || virt_pool_active_empty(pool)) {
         return;
     }
+
     while (!virt_pool_active_empty(pool) && virt_pool_active_back(pool).frame == f) {
         ActiveVirt av = virt_pool_active_back(pool);
         virt_pool_active_pop(pool);
         PyObject *obj = av.obj;
+
         if (
             _Py_IsOwnedByCurrentThread(obj) &&
             obj->ob_ref_local == 1 &&
@@ -249,6 +266,7 @@ virt_recycle_frame(VirtPool *pool, _PyInterpreterFrame *f)
                 int k = (av.kind == VIRT_KIND_TUPLE1) ? 1 : 2;
                 int *cnt = (k == 1) ? &pool->n_tuples1 : &pool->n_tuples2;
                 PyObject **arr = (k == 1) ? pool->tuples1 : pool->tuples2;
+
                 if (*cnt < VIRT_POOL_CAP) {
                     PyObject *old0 = PyTuple_GET_ITEM(obj, 0);
                     PyTuple_SET_ITEM(obj, 0, Py_None);
@@ -257,6 +275,7 @@ virt_recycle_frame(VirtPool *pool, _PyInterpreterFrame *f)
                         old1 = PyTuple_GET_ITEM(obj, 1);
                         PyTuple_SET_ITEM(obj, 1, Py_None);
                     }
+
                     arr[(*cnt)++] = obj;
                     Py_DECREF(old0);
                     if (old1 != NULL) {
@@ -266,6 +285,7 @@ virt_recycle_frame(VirtPool *pool, _PyInterpreterFrame *f)
                 }
             }
         }
+
         Py_DECREF(obj);
     }
 }

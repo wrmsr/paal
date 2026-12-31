@@ -87,6 +87,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         (char *)("monitoring_override"),
         NULL,
     };
+
     unsigned long long threshold = 10;
     int call_stats = 0;
     int fresh = 0;
@@ -103,6 +104,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
     unsigned long long evict_idle_ns = 0;
     PyObject *sync_callback = NULL;
     int monitoring_override = 0;
+
     if (!PyArg_ParseTupleAndKeywords(
         args,
         kwargs,
@@ -127,6 +129,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
     )) {
         return NULL;
     }
+
     if (sync_callback == Py_None) {
         sync_callback = NULL;
     }
@@ -134,6 +137,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         PyErr_SetString(PyExc_TypeError, "sync_callback must be callable or None");
         return NULL;
     }
+
     if (threshold == 0) {
         threshold = 1;
     }
@@ -155,6 +159,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
             PyErr_SetString(PyExc_RuntimeError, "paal eval-frame hook state is inconsistent");
             return NULL;
         }
+
         Py_RETURN_NONE;
     }
 
@@ -162,6 +167,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         PyErr_SetString(PyExc_RuntimeError, "another eval-frame hook is already installed");
         return NULL;
     }
+
     PYREF pending = NULL;
     if (hookless) {
         pyref_reset(&pending, PySet_New(NULL));
@@ -190,6 +196,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
 
     state->previous_eval_frame = current;
     Py_XSETREF(state->monitoring_disable, hookless ? Py_XNewRef(monitoring_disable) : NULL);
+
     PyObject *old_swap_pending = NULL;
     void *old_self_swap_pending = NULL;
     {
@@ -201,6 +208,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
     }
     Py_XDECREF(old_swap_pending);
     free_self_swap_pending(old_self_swap_pending);
+
     _Py_atomic_store_uintptr_release(&clean_ivers, UINTPTR_MAX);
     _Py_atomic_store_uintptr_release(&monitored_ivers, UINTPTR_MAX);
     _Py_atomic_store_uint64_relaxed(&own_monitors, hookless ? OWN_MONITORS : 0);
@@ -210,6 +218,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
     PyObject *old_sync_cb = NULL;
     {
         RUNTIME_LOCK_GUARD();
+
         _Py_atomic_store_ptr_relaxed(&state->interp, interp);
         state->threshold = (uint64_t)threshold;
         _Py_atomic_store_uint64_relaxed(&state->effective_threshold, state->threshold);
@@ -219,25 +228,30 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         state->self_tier_up_streak = 0;
         state->self_user_streak = 0;
         old_self_prefixes = swap_self_prefixes_locked(state, parsed_self_prefixes);
+
         old_sync_cb = state->sync_callback;
         state->sync_callback = Py_XNewRef(sync_callback);
         _Py_atomic_store_int_release(&state->sync_pending, 0);
         _Py_atomic_store_int_release(&sync_mode, sync_callback != NULL ? 1 : 0);
+
         _Py_atomic_store_int_relaxed(&state->monitoring_override, monitoring_override != 0 ? 1 : 0);
         _Py_atomic_store_int64_relaxed(&state->storm_window_ns, (int64_t)storm_window_ns);
         _Py_atomic_store_int_relaxed(&state->call_stats, call_stats);
         _Py_atomic_store_int_relaxed(&state->hookless, hookless);
+
         gen = ++generation_counter;  // a fresh session: prior states are stale and re-count
         _Py_atomic_store_uint64_relaxed(&state->generation, gen);
         if (fresh) {
             state->reuse_from = gen;  // ... and what they compiled is another engine's
         }
+
         _Py_atomic_store_int_release(&state->installed, 1);
         state->next_active = active_states;
         _Py_atomic_store_ptr_release(&active_states, state);
     }
     Py_XDECREF(old_sync_cb);
     free_self_prefixes(old_self_prefixes);
+
     budget_configure(
         (uint64_t)max_code_bytes,
         (uint64_t)high_watermark_bytes,
@@ -315,11 +329,13 @@ uninstall_state_cleanup(RtState *state, PyInterpreterState *interp, bool is_tear
     PyObject *old_sync_cb = NULL;
     {
         RUNTIME_LOCK_GUARD();
+
         if (was_installed) {
             _Py_atomic_store_int_release(&state->installed, 0);
             _Py_atomic_store_int_relaxed(&state->monitoring_override, 0);
             _Py_atomic_store_ptr_relaxed(&state->interp, NULL);
             fast_list_clear_all();
+
             RtState **link = &active_states;
             while (*link != NULL) {
                 if (*link == state) {
@@ -334,13 +350,16 @@ uninstall_state_cleanup(RtState *state, PyInterpreterState *interp, bool is_tear
                 }
                 link = &(*link)->next_active;
             }
+
             state->next_active = NULL;
         }
+
         old_self_prefixes = swap_self_prefixes_locked(state, NULL);
         old_sync_cb = state->sync_callback;
         state->sync_callback = NULL;
         _Py_atomic_store_int_release(&state->sync_pending, 0);
         _Py_atomic_store_int_release(&sync_mode, 0);
+
         detach_compile_queues(state, detached);
         // States (including any left QUEUED with the now-released queue) are no longer enumerable - they live on their
         // code objects' co_extra. A future re-install bumps the generation, so each resets to COUNTING on next access.
@@ -348,6 +367,7 @@ uninstall_state_cleanup(RtState *state, PyInterpreterState *interp, bool is_tear
     Py_XDECREF(old_sync_cb);
     free_self_prefixes(old_self_prefixes);
     release_detached_queues(detached);
+
     if (was_installed) {
         budget_configure(0, 0, 0, 0);
         noted_types_settle();  // (docs/63: no compile thread is left to; the registry must not keep a type)
@@ -396,19 +416,23 @@ py_is_installed(PyObject *module, PyObject *Py_UNUSED(args))
     if (state == NULL) {
         return NULL;
     }
+
     if (!_Py_atomic_load_int_acquire(&state->installed)) {
         Py_RETURN_FALSE;
     }
+
     PyInterpreterState *interp = PyInterpreterState_Get();
     if (_Py_atomic_load_ptr_relaxed(&state->interp) != interp) {
         Py_RETURN_FALSE;
     }
+
     if (
         _Py_atomic_load_int_relaxed(&state->hookless) ||
         _PyInterpreterState_GetEvalFrameFunc(interp) == eval_frame
     ) {
         Py_RETURN_TRUE;
     }
+
     Py_RETURN_FALSE;
 }
 RT_METHOD(
@@ -428,13 +452,16 @@ py_entry_mode(PyObject *module, PyObject *Py_UNUSED(args))
     if (state == NULL) {
         return NULL;
     }
+
     if (!_Py_atomic_load_int_acquire(&state->installed)) {
         Py_RETURN_NONE;
     }
+
     PyInterpreterState *interp = (PyInterpreterState *)(_Py_atomic_load_ptr_relaxed(&state->interp));
     if (interp != NULL && _PyInterpreterState_GetEvalFrameFunc(interp) == eval_frame) {
         return PyUnicode_FromString("hook");
     }
+
     return PyUnicode_FromString(_Py_atomic_load_int_relaxed(&state->hookless) ? "vectorcall" : "none");
 }
 RT_METHOD(
@@ -452,6 +479,7 @@ py_has_vectorcall_entry(PyObject *Py_UNUSED(module), PyObject *func)
         PyErr_SetString(PyExc_TypeError, "expected a function");
         return NULL;
     }
+
     void *vc = _Py_atomic_load_ptr_relaxed(&((PyFunctionObject *)func)->vectorcall);
     return PyBool_FromLong(vc == (void *)vectorcall_entry);
 }
@@ -483,10 +511,12 @@ py_set_thread_disabled(PyObject *module, PyObject *arg)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     int disabled = PyObject_IsTrue(arg);
     if (disabled < 0) {
         return NULL;
     }
+
     tls_disabled = disabled != 0;
     Py_RETURN_NONE;
 }
@@ -520,16 +550,19 @@ py_set_thread_self_accel(PyObject *module, PyObject *args, PyObject *kwargs)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     static char *kwlist[] = {
         (char *)("enabled"),
         (char *)("enqueue"),
         NULL,
     };
+
     int enabled = 0;
     int enqueue = 1;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "p|$p:set_thread_self_accel", kwlist, &enabled, &enqueue)) {
         return NULL;
     }
+
     tls_self = enabled != 0;
     tls_self_no_enqueue = (enabled != 0) && (enqueue == 0);
     Py_RETURN_NONE;
@@ -560,6 +593,7 @@ attr_miss_dict()
         if (made == NULL) {
             return NULL;
         }
+
         PyObject *expected = NULL;
         if (_Py_atomic_compare_exchange_ptr(&attr_miss_counts, &expected, made)) {
             counts = made;
@@ -569,6 +603,7 @@ attr_miss_dict()
             counts = expected;
         }
     }
+
     return counts;
 }
 
@@ -577,6 +612,7 @@ void
 count_attr_miss(PyCodeObject *code, Py_ssize_t offset)
 {
     PyObject *exc = PyErr_GetRaisedException();  // (called after a failed getattr too)
+
     PyObject *counts = attr_miss_dict();
     if (counts != NULL) {
         PYREF key = (Py_BuildValue("(On)", code, offset));
@@ -591,6 +627,7 @@ count_attr_miss(PyCodeObject *code, Py_ssize_t offset)
             Py_END_CRITICAL_SECTION();
         }
     }
+
     PyErr_Clear();
     PyErr_SetRaisedException(exc);
 }
@@ -603,10 +640,12 @@ py_set_diagnostics(PyObject *Py_UNUSED(module), PyObject *args, PyObject *kwargs
         (char *)("attr_misses"),
         NULL,
     };
+
     int attr_misses = 0;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|p:set_diagnostics", kwlist, &attr_misses)) {
         return NULL;
     }
+
     _Py_atomic_store_int_relaxed(&diag_attr_misses, attr_misses);
     Py_RETURN_NONE;
 }
@@ -625,14 +664,17 @@ py_get_attr_misses(PyObject *Py_UNUSED(module), PyObject *args)
     if (!PyArg_ParseTuple(args, "|p:get_attr_misses", &reset)) {
         return NULL;
     }
+
     PyObject *counts = (PyObject *)(_Py_atomic_load_ptr(&attr_miss_counts));
     if (counts == NULL) {
         return PyDict_New();
     }
+
     PyObject *copy = PyDict_Copy(counts);
     if (copy != NULL && reset) {
         PyDict_Clear(counts);
     }
+
     return copy;
 }
 RT_METHOD(
@@ -653,6 +695,7 @@ py_get_code_state(PyObject *module, PyObject *arg)
     if (state == NULL) {
         return NULL;
     }
+
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
@@ -677,6 +720,7 @@ py_get_code_state(PyObject *module, PyObject *arg)
     {
         RUNTIME_LOCK_GUARD();
         CodeState *code_state = find_code_state(state, code);
+
         counter = code_state != NULL ? _Py_atomic_load_uint64_relaxed(&code_state->counter) : 0;
         native_calls = code_state != NULL ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) : 0;
         tier_up_at = code_state != NULL ? _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) : 0;
@@ -686,12 +730,17 @@ py_get_code_state(PyObject *module, PyObject *arg)
         entry_addr = code_state != NULL
             ? (uintptr_t)(_Py_atomic_load_ptr_acquire(&code_state->entry)) : 0;
         has_direct = code_state != NULL && _Py_atomic_load_ptr_relaxed(&code_state->direct) != NULL;
-        pyref_reset(&failure_reason, Py_NewRef(
-            code_state != NULL && code_state->failure_reason != NULL ? code_state->failure_reason : Py_None));
+        pyref_reset(
+            &failure_reason,
+            Py_NewRef(
+                code_state != NULL && code_state->failure_reason != NULL ? code_state->failure_reason : Py_None
+            )
+        );
         retired = code_state != NULL ? code_state->retired_count : 0;
         has_code = (code_state != NULL && code_state->code_mem != NULL) ? 1 : 0;
         code_bytes = code_state != NULL ? (Py_ssize_t)(code_state->active_code_bytes) : 0;
         deopt_bytes = code_state != NULL ? (Py_ssize_t)(code_state->active_deopt_bytes) : 0;
+
         for (int i = 0; i < DEOPT_SITES; i++) {
             site_off[i] = code_state != NULL
                 ? _Py_atomic_load_uint32_relaxed(&code_state->deopt_site_off[i]) : UINT32_MAX;
@@ -703,16 +752,19 @@ py_get_code_state(PyObject *module, PyObject *arg)
     if (!sites) {
         return NULL;
     }
+
     for (int i = 0; i < DEOPT_SITES; i++) {
         if (site_off[i] == UINT32_MAX) {
             continue;
         }
+
         PYREF k = (PyLong_FromUnsignedLong(site_off[i]));
         PYREF v = (PyLong_FromUnsignedLong(site_n[i]));
         if (!k || !v || PyDict_SetItem(sites, k, v) < 0) {
             return NULL;
         }
     }
+
     return Py_BuildValue(
         "{s:K,s:K,s:K,s:K,s:K,s:O,s:O,s:s,s:O,s:n,s:O,s:O,s:n,s:n}",
         "counter", (unsigned long long)counter,
@@ -748,10 +800,12 @@ py_code_state_addr(PyObject *module, PyObject *arg)
     if (state == NULL) {
         return NULL;
     }
+
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
     }
+
     CodeState *code_state = NULL;
     {
         RUNTIME_LOCK_GUARD();
@@ -760,6 +814,7 @@ py_code_state_addr(PyObject *module, PyObject *arg)
     if (code_state == NULL) {
         return NULL;
     }
+
     return PyLong_FromUnsignedLongLong((uintptr_t)code_state);
 }
 RT_METHOD(
@@ -779,16 +834,19 @@ py_set_direct_entry(PyObject *module, PyObject *args)
     if (state == NULL) {
         return NULL;
     }
+
     PyObject *code_obj = NULL;
     unsigned long long addr = 0;
     if (!PyArg_ParseTuple(args, "O!K:set_direct_entry", &PyCode_Type, &code_obj, &addr)) {
         return NULL;
     }
+
     RUNTIME_LOCK_GUARD();
     CodeState *code_state = find_code_state(state, (PyCodeObject *)code_obj);
     if (code_state == NULL || !state->installed || cs_status(code_state) != CODE_READY) {
         Py_RETURN_FALSE;
     }
+
     void *ptr = (void *)((uintptr_t)addr);
     if (
         _Py_atomic_load_ptr_acquire(&code_state->entry) == NULL &&
@@ -800,6 +858,7 @@ py_set_direct_entry(PyObject *module, PyObject *args)
         _Py_atomic_store_ptr_release(&code_state->direct, ptr);
         cs_refresh_fast(code_state);
     }
+
     Py_RETURN_TRUE;
 }
 RT_METHOD(
@@ -817,28 +876,35 @@ py_set_frameless_entry(PyObject *module, PyObject *args)
     if (state == NULL) {
         return NULL;
     }
+
     PyObject *code_obj = NULL;
     unsigned long long addr = 0;
     if (!PyArg_ParseTuple(args, "O!K:set_frameless_entry", &PyCode_Type, &code_obj, &addr)) {
         return NULL;
     }
+
     RUNTIME_LOCK_GUARD();
     CodeState *code_state = find_code_state(state, (PyCodeObject *)code_obj);
     if (code_state == NULL || !state->installed || cs_status(code_state) != CODE_READY) {
         Py_RETURN_FALSE;
     }
+
     void *ptr = (void *)((uintptr_t)addr);
     if (ptr != NULL) {
         code_state->had_frameless = 1;
     }
-    if (_Py_atomic_load_ptr_acquire(&code_state->entry) == NULL &&
-            _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != NULL) {
+
+    if (
+        _Py_atomic_load_ptr_acquire(&code_state->entry) == NULL &&
+        _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != NULL
+    ) {
         code_state->saved_frameless = ptr;
     }
     else {
         _Py_atomic_store_ptr_release(&code_state->frameless, ptr);
         cs_refresh_fast(code_state);
     }
+
     Py_RETURN_TRUE;
 }
 RT_METHOD(
@@ -860,21 +926,26 @@ py_state_frameless_status(PyObject *Py_UNUSED(module), PyObject *arg)
     if (addr == (unsigned long long)(-1) && PyErr_Occurred()) {
         return NULL;
     }
+
     if (addr == 0) {
         return PyLong_FromLong(0);
     }
+
     CodeState *cs = (CodeState *)((uintptr_t)addr);
     if (_Py_atomic_load_ptr_acquire(&cs->fast_frameless_entry) != NULL) {
         return PyLong_FromLong(1);
     }
+
     if (_Py_atomic_load_int_acquire(&cs->tier_up_queued) != TIER_UP_IDLE) {
         return PyLong_FromLong(0);
     }
+
     // Re-check after acquiring `tier_up_queued == TIER_UP_IDLE` so we synchronize with `finish_compile_request`
     // releasing any `set_frameless_entry` installed just before clearing `TIER_UP_IN_FLIGHT`.
     if (_Py_atomic_load_ptr_acquire(&cs->fast_frameless_entry) != NULL) {
         return PyLong_FromLong(1);
     }
+
     int status = _Py_atomic_load_int_acquire(&cs->status);
     uint64_t tier_up_at = _Py_atomic_load_uint64_relaxed(&cs->tier_up_at);
     uint8_t pool = _Py_atomic_load_uint8_relaxed(&cs->active_pool);
@@ -886,6 +957,7 @@ py_state_frameless_status(PyObject *Py_UNUSED(module), PyObject *arg)
     ) {
         return PyLong_FromLong(-1);
     }
+
     return PyLong_FromLong(0);
 }
 RT_METHOD(
@@ -903,12 +975,14 @@ py_set_unboxed_entry(PyObject *module, PyObject *args)
     if (state == NULL) {
         return NULL;
     }
+
     PyObject *code_obj = NULL;
     unsigned long long addr = 0;
     unsigned long long sig = 0;
     if (!PyArg_ParseTuple(args, "O!KK:set_unboxed_entry", &PyCode_Type, &code_obj, &addr, &sig)) {
         return NULL;
     }
+
     UnboxedTarget *old_ub = NULL;
     bool ok = false;
     {
@@ -921,24 +995,31 @@ py_set_unboxed_entry(PyObject *module, PyObject *args)
                 if (tgt == NULL) {
                     return PyErr_NoMemory();
                 }
+
                 tgt->entry = (void *)((uintptr_t)addr);
                 tgt->sig = (uint64_t)sig;
                 code_state->had_frameless = 1;
                 code_state->had_unboxed = 1;
             }
+
             old_ub = code_state->owned_unboxed_target;
             code_state->owned_unboxed_target = tgt;
-            if (_Py_atomic_load_ptr_acquire(&code_state->entry) == NULL &&
-                    _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != NULL) {
+
+            if (
+                _Py_atomic_load_ptr_acquire(&code_state->entry) == NULL &&
+                _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != NULL
+            ) {
                 code_state->saved_unboxed_target = tgt;
             }
             else {
                 _Py_atomic_store_ptr_release(&code_state->unboxed_target, tgt);
                 cs_refresh_fast(code_state);
             }
+
             ok = true;
         }
     }
+
     if (old_ub != NULL) {
         RetiredCompile retired = {0};
         retired.unboxed_target = old_ub;
@@ -946,9 +1027,11 @@ py_set_unboxed_entry(PyObject *module, PyObject *args)
         retired.has_unboxed = true;
         reclaim_enqueue(retired);
     }
+
     if (!ok) {
         Py_RETURN_FALSE;
     }
+
     Py_RETURN_TRUE;
 }
 RT_METHOD(
@@ -970,22 +1053,27 @@ py_state_unboxed_sig(PyObject *Py_UNUSED(module), PyObject *arg)
     if (addr == (unsigned long long)(-1) && PyErr_Occurred()) {
         return NULL;
     }
+
     if (addr == 0) {
         return PyLong_FromLong(0);
     }
+
     CodeState *cs = (CodeState *)((uintptr_t)addr);
     UnboxedTarget *ub =
         (UnboxedTarget *)(_Py_atomic_load_ptr_acquire(&cs->fast_unboxed_target));
     if (ub != NULL) {
         return PyLong_FromUnsignedLongLong((unsigned long long)(ub->sig));
     }
+
     if (_Py_atomic_load_int_acquire(&cs->tier_up_queued) != TIER_UP_IDLE) {
         return PyLong_FromLong(0);
     }
+
     ub = (UnboxedTarget *)(_Py_atomic_load_ptr_acquire(&cs->fast_unboxed_target));
     if (ub != NULL) {
         return PyLong_FromUnsignedLongLong((unsigned long long)(ub->sig));
     }
+
     int status = _Py_atomic_load_int_acquire(&cs->status);
     uint64_t tier_up_at = _Py_atomic_load_uint64_relaxed(&cs->tier_up_at);
     uint8_t pool = _Py_atomic_load_uint8_relaxed(&cs->active_pool);
@@ -997,6 +1085,7 @@ py_state_unboxed_sig(PyObject *Py_UNUSED(module), PyObject *arg)
     ) {
         return PyLong_FromLong(-1);
     }
+
     return PyLong_FromLong(0);
 }
 RT_METHOD(
@@ -1017,10 +1106,12 @@ py_direct_entry_facts(PyObject *module, PyObject *arg)
     if (state == NULL) {
         return NULL;
     }
+
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
     }
+
     PyCodeObject *code = (PyCodeObject *)arg;
     CodeState *code_state = NULL;
     {
@@ -1030,6 +1121,7 @@ py_direct_entry_facts(PyObject *module, PyObject *arg)
     if (code_state == NULL) {
         return NULL;
     }
+
     return Py_BuildValue(
         "{s:i,s:i,s:i,s:i,s:i,s:i,s:K,s:K,s:K,s:K,s:K,s:O,s:K}",
         "framesize", code->co_framesize,
@@ -1062,10 +1154,12 @@ py_disable_code(PyObject *module, PyObject *arg)
     if (state == NULL) {
         return NULL;
     }
+
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
     }
+
     PyCodeObject *code = (PyCodeObject *)arg;
 
     RetiredCompile retired = {0};
@@ -1076,7 +1170,9 @@ py_disable_code(PyObject *module, PyObject *arg)
         if (code_state == NULL) {
             return NULL;
         }
+
         Py_CLEAR(code_state->hookless_func_wref);
+
         if (code_state->code_mem != NULL) {
             CodeMemory *old_cm = (CodeMemory *)(code_state->code_mem);
             retired.code_mem = code_state->code_mem;
@@ -1088,6 +1184,7 @@ py_disable_code(PyObject *module, PyObject *arg)
             retired.deopt_bytes = code_state->active_deopt_bytes;
             retired.has_frameless = (code_state->had_frameless != 0);
             retired.has_unboxed = (code_state->had_unboxed != 0);
+
             code_state->code_mem = NULL;
             code_state->metadata = NULL;
             code_state->owned_unboxed_target = NULL;
@@ -1097,6 +1194,7 @@ py_disable_code(PyObject *module, PyObject *arg)
             live_list_unlink(code_state);
             has_retired = true;
         }
+
         cs_set_status(code_state, CODE_DISABLED);
         _Py_atomic_store_uint8_release(&code_state->cold_probe_state, 0);
         _Py_atomic_store_ptr_release(&code_state->saved_entry, NULL);
@@ -1104,6 +1202,7 @@ py_disable_code(PyObject *module, PyObject *arg)
         code_state->saved_frameless = NULL;
         code_state->saved_unboxed_target = NULL;
         _Py_atomic_store_ptr_release(&code_state->active_dep_valid, NULL);
+
         _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
         _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
         _Py_atomic_store_uint64_relaxed(
@@ -1113,15 +1212,18 @@ py_disable_code(PyObject *module, PyObject *arg)
         _Py_atomic_store_int64_relaxed(&code_state->last_storm_ns, 0);
         _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
         code_state->detached_for_storm = 0;
+
         _Py_atomic_store_ptr_release(&code_state->direct, NULL);
         _Py_atomic_store_ptr_release(&code_state->frameless, NULL);
         _Py_atomic_store_ptr_release(&code_state->unboxed_target, NULL);
         _Py_atomic_store_ptr_release(&code_state->entry, NULL);
         cs_refresh_fast(code_state);
     }
+
     if (has_retired) {
         reclaim_enqueue(retired);
     }
+
     Py_RETURN_NONE;
 }
 RT_METHOD(
@@ -1139,10 +1241,12 @@ py_enqueue_compile_request(PyObject *module, PyObject *arg)
     if (state == NULL) {
         return NULL;
     }
+
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
     }
+
     PyCodeObject *code = (PyCodeObject *)arg;
 
     PyObject *sync_cb = NULL;
@@ -1152,19 +1256,24 @@ py_enqueue_compile_request(PyObject *module, PyObject *arg)
         if (code_state == NULL) {
             return NULL;
         }
+
         if (!cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)) {
             Py_RETURN_FALSE;
         }
+
         if (enqueue_code_locked(state, NULL, code, false, NULL, false, false) < 0) {
             return NULL;
         }
+
         if (state->installed && state->sync_callback != NULL && !tls_disabled) {
             sync_cb = Py_NewRef(state->sync_callback);
         }
     }
+
     if (sync_cb != NULL && !invoke_sync_callback(sync_cb)) {
         return NULL;
     }
+
     Py_RETURN_TRUE;
 }
 RT_METHOD(
@@ -1183,14 +1292,17 @@ py_get_compile_queue_length(PyObject *module, PyObject *args, PyObject *kwargs)
     if (state == NULL) {
         return NULL;
     }
+
     static char *kwlist[] = {
         (char *)("user_only"),
         NULL,
     };
+
     int user_only = 0;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|$p:get_compile_queue_length", kwlist, &user_only)) {
         return NULL;
     }
+
     Py_ssize_t n = 0;
     {
         RUNTIME_LOCK_GUARD();
@@ -1199,6 +1311,7 @@ py_get_compile_queue_length(PyObject *module, PyObject *args, PyObject *kwargs)
             n += state->self_compile_queue.len + state->self_tier_up_queue.len;
         }
     }
+
     return PyLong_FromSsize_t(n);
 }
 RT_METHOD(
@@ -1216,6 +1329,7 @@ py_get_queue_stats(PyObject *module, PyObject *Py_UNUSED(args))
     if (state == NULL) {
         return NULL;
     }
+
     Py_ssize_t uc = 0;
     Py_ssize_t ut = 0;
     Py_ssize_t sc = 0;
@@ -1227,6 +1341,7 @@ py_get_queue_stats(PyObject *module, PyObject *Py_UNUSED(args))
         sc = state->self_compile_queue.len;
         st = state->self_tier_up_queue.len;
     }
+
     return Py_BuildValue(
         "{s:n,s:n,s:n,s:n}",
         "user_compile", uc,
@@ -1252,10 +1367,12 @@ py_request_tier_up(PyObject *module, PyObject *arg)
     if (state == NULL) {
         return NULL;
     }
+
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
     }
+
     PyCodeObject *code = (PyCodeObject *)arg;
     PyObject *sync_cb = NULL;
     {
@@ -1264,19 +1381,24 @@ py_request_tier_up(PyObject *module, PyObject *arg)
         if (code_state == NULL || !state->installed || cs_status(code_state) != CODE_READY) {
             Py_RETURN_FALSE;
         }
+
         _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
         cs_refresh_fast(code_state);
+
         bool is_self = (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
         if (enqueue_code_locked(state, code_state, code, true, NULL, true, is_self) < 0) {
             return NULL;
         }
+
         if (state->sync_callback != NULL && !tls_disabled) {
             sync_cb = Py_NewRef(state->sync_callback);
         }
     }
+
     if (sync_cb != NULL && !invoke_sync_callback(sync_cb)) {
         return NULL;
     }
+
     Py_RETURN_TRUE;
 }
 RT_METHOD(
@@ -1297,22 +1419,26 @@ py_arm_tier_up(PyObject *module, PyObject *args)
     if (state == NULL) {
         return NULL;
     }
+
     PyObject *code_obj = NULL;
     unsigned long long threshold = 0;
     if (!PyArg_ParseTuple(args, "O!K:arm_tier_up", &PyCode_Type, &code_obj, &threshold)) {
         return NULL;
     }
+
     PyCodeObject *code = (PyCodeObject *)code_obj;
     RUNTIME_LOCK_GUARD();
     CodeState *code_state = find_code_state(state, code);
     if (code_state == NULL || !state->installed || cs_status(code_state) != CODE_READY) {
         Py_RETURN_FALSE;
     }
+
     _Py_atomic_store_uint64_relaxed(
         &code_state->tier_up_at,
         threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + threshold : 0
     );
     cs_refresh_fast(code_state);
+
     Py_RETURN_TRUE;
 }
 RT_METHOD(
@@ -1335,6 +1461,7 @@ py_take_compile_request(PyObject *module, PyObject *args, PyObject *kwargs)
         (char *)("timeout"),
         NULL,
     };
+
     PyObject *timeout = Py_None;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|O:take_compile_request", kwlist, &timeout)) {
         return NULL;
@@ -1351,6 +1478,7 @@ py_take_compile_request(PyObject *module, PyObject *args, PyObject *kwargs)
     if (request.code == NULL) {
         Py_RETURN_NONE;
     }
+
     return (PyObject *)(request.code);
 }
 RT_METHOD(
@@ -1397,15 +1525,18 @@ py_take_compile_request_with_origin(PyObject *module, PyObject *Py_UNUSED(args))
         Py_CLEAR(builtins_addr);
         origin_clear(&request.origin);
     }
+
     PyObject *items[4] = {
         (PyObject *)(request.code),
         request.origin.function_ref,
         globals_addr != NULL ? globals_addr : PyLong_FromLong(0),
         builtins_addr != NULL ? builtins_addr : PyLong_FromLong(0),
     };
+
     for (Py_ssize_t i = 0; i < 4; i++) {
         PyTuple_SET_ITEM(result, i, items[i] != NULL ? items[i] : Py_NewRef(Py_None));
     }
+
     return pyref_take(&result);
 }
 RT_METHOD(
@@ -1449,6 +1580,7 @@ py_take_compile_request_for_worker(PyObject *module, PyObject *Py_UNUSED(args))
         Py_CLEAR(builtins_addr);
         origin_clear(&request.origin);
     }
+
     PyObject *items[6] = {
         (PyObject *)(request.code),
         request.origin.function_ref,
@@ -1457,9 +1589,11 @@ py_take_compile_request_for_worker(PyObject *module, PyObject *Py_UNUSED(args))
         Py_NewRef(was_tier_up ? Py_True : Py_False),
         Py_NewRef(was_self ? Py_True : Py_False),
     };
+
     for (Py_ssize_t i = 0; i < 6; i++) {
         PyTuple_SET_ITEM(result, i, items[i] != NULL ? items[i] : Py_NewRef(Py_None));
     }
+
     return pyref_take(&result);
 }
 RT_METHOD(
@@ -1479,17 +1613,22 @@ py_finish_compile_request(PyObject *module, PyObject *arg)
     if (state == NULL) {
         return NULL;
     }
+
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
     }
+
     PyCodeObject *code = (PyCodeObject *)arg;
     RUNTIME_LOCK_GUARD();
     CodeState *code_state = find_code_state(state, code);
     if (code_state != NULL) {
         int cur_q = _Py_atomic_load_int_acquire(&code_state->tier_up_queued);
-        if (cur_q == TIER_UP_REQUEUE &&
-                state->installed && cs_status(code_state) == CODE_READY) {
+        if (
+            cur_q == TIER_UP_REQUEUE &&
+            state->installed &&
+            cs_status(code_state) == CODE_READY
+        ) {
             _Py_atomic_store_int_release(&code_state->tier_up_queued, TIER_UP_IDLE);
             bool is_self = (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
             if (enqueue_code_locked(state, code_state, code, true, NULL, false, is_self) < 0) {
@@ -1502,6 +1641,7 @@ py_finish_compile_request(PyObject *module, PyObject *arg)
             cs_restore_detached_locked(code_state);
         }
     }
+
     Py_RETURN_NONE;
 }
 RT_METHOD(
@@ -1524,18 +1664,22 @@ py_requeue_compile_request(PyObject *module, PyObject *const *args, Py_ssize_t n
         );
         return NULL;
     }
+
     RtState *state = get_state(module);
     if (state == NULL) {
         return NULL;
     }
+
     if (!PyCode_Check(args[0])) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
     }
+
     int is_tier_up_i = PyObject_IsTrue(args[1]);
     if (is_tier_up_i < 0) {
         return NULL;
     }
+
     int is_self_i = PyObject_IsTrue(args[2]);
     if (is_self_i < 0) {
         return NULL;
@@ -1544,6 +1688,7 @@ py_requeue_compile_request(PyObject *module, PyObject *const *args, Py_ssize_t n
     PyObject *func_ref = (nargs >= 4 && args[3] != Py_None) ? args[3] : NULL;
     uintptr_t globals_addr = 0;
     uintptr_t builtins_addr = 0;
+
     if (nargs >= 5 && args[4] != Py_None) {
         void *p = PyLong_AsVoidPtr(args[4]);
         if (p == NULL && PyErr_Occurred()) {
@@ -1551,6 +1696,7 @@ py_requeue_compile_request(PyObject *module, PyObject *const *args, Py_ssize_t n
         }
         globals_addr = (uintptr_t)p;
     }
+
     if (nargs >= 6 && args[5] != Py_None) {
         void *p = PyLong_AsVoidPtr(args[5]);
         if (p == NULL && PyErr_Occurred()) {
@@ -1599,6 +1745,7 @@ py_requeue_compile_request(PyObject *module, PyObject *const *args, Py_ssize_t n
             }
         }
     }
+
     origin_clear(&origin);
     return PyBool_FromLong(requeued ? 1 : 0);
 }
@@ -1623,6 +1770,7 @@ py_mark_failed(PyObject *module, PyObject *args)
     if (!PyArg_ParseTuple(args, "O|O:mark_failed", &code_obj, &reason)) {
         return NULL;
     }
+
     if (!PyCode_Check(code_obj)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
@@ -1650,6 +1798,7 @@ py_mark_failed(PyObject *module, PyObject *args)
             retired.deopt_bytes = code_state->active_deopt_bytes;
             retired.has_frameless = (code_state->had_frameless != 0);
             retired.has_unboxed = (code_state->had_unboxed != 0);
+
             code_state->code_mem = NULL;
             code_state->metadata = NULL;
             code_state->owned_unboxed_target = NULL;
@@ -1670,6 +1819,7 @@ py_mark_failed(PyObject *module, PyObject *args)
         code_state->saved_frameless = NULL;
         code_state->saved_unboxed_target = NULL;
         _Py_atomic_store_ptr_release(&code_state->active_dep_valid, NULL);
+
         _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
         _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
         _Py_atomic_store_uint64_relaxed(
@@ -1679,15 +1829,18 @@ py_mark_failed(PyObject *module, PyObject *args)
         _Py_atomic_store_int64_relaxed(&code_state->last_storm_ns, 0);
         _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
         code_state->detached_for_storm = 0;
+
         _Py_atomic_store_ptr_release(&code_state->direct, NULL);
         _Py_atomic_store_ptr_release(&code_state->frameless, NULL);
         _Py_atomic_store_ptr_release(&code_state->unboxed_target, NULL);
         _Py_atomic_store_ptr_release(&code_state->entry, NULL);
         cs_refresh_fast(code_state);
     }
+
     if (has_retired) {
         reclaim_enqueue(retired);
     }
+
     Py_RETURN_NONE;
 }
 RT_METHOD(
@@ -1714,6 +1867,7 @@ py_attach_code(PyObject *module, PyObject *args)
     int run_under_monitoring = 0;
     unsigned long long dep_valid_addr = 0;
     unsigned long long deopt_bytes = 0;
+
     if (!PyArg_ParseTuple(
         args,
         "OOK|OKpKK:attach_code",
@@ -1728,10 +1882,12 @@ py_attach_code(PyObject *module, PyObject *args)
     )) {
         return NULL;
     }
+
     if (!PyCode_Check(code_obj)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return NULL;
     }
+
     if (!PyObject_TypeCheck(mem_obj, state->code_memory_type)) {
         PyErr_SetString(PyExc_TypeError, "expected a CodeMemory object");
         return NULL;
@@ -1742,6 +1898,7 @@ py_attach_code(PyObject *module, PyObject *args)
         PyErr_SetString(PyExc_RuntimeError, "CodeMemory must be executable before attach");
         return NULL;
     }
+
     if (entry_offset >= mem->size) {
         PyErr_SetString(PyExc_ValueError, "entry offset exceeds CodeMemory bounds");
         return NULL;
@@ -1760,9 +1917,11 @@ py_attach_code(PyObject *module, PyObject *args)
         if (code_state == NULL) {
             return NULL;
         }
+
         attached_code_state = code_state;
         pyref_reset(&stashed_hookless_wref, code_state->hookless_func_wref);
         code_state->hookless_func_wref = NULL;
+
         if (code_state->code_mem != NULL) {
             // A re-attach (tier-up, bounded re-tier, storm, dep invalidation, or fresh session): move the superseded
             // (code_mem, metadata, owned_unboxed_target) bundle to Design A deferred reclamation once rt_lock drops.
@@ -1776,6 +1935,7 @@ py_attach_code(PyObject *module, PyObject *args)
             retired.deopt_bytes = code_state->active_deopt_bytes;
             retired.has_frameless = (code_state->had_frameless != 0);
             retired.has_unboxed = (code_state->had_unboxed != 0);
+
             code_state->code_mem = NULL;
             code_state->metadata = NULL;
             code_state->owned_unboxed_target = NULL;
@@ -1793,6 +1953,7 @@ py_attach_code(PyObject *module, PyObject *args)
         _Py_atomic_store_uint8_release(&code_state->cold_probe_state, 0);
         _Py_atomic_store_uint64_relaxed(&code_state->last_used_ns, reclaim_now_ns());
         Py_CLEAR(code_state->failure_reason);
+
         // arm tier-up: recompile-with-specialization once native_calls climbs by `tier_up_threshold` from here
         // (0 = never, e.g. the specialized recompile itself, which must not re-tier).
         _Py_atomic_store_uint64_relaxed(
@@ -1803,6 +1964,7 @@ py_attach_code(PyObject *module, PyObject *args)
         if (run_under_monitoring != 0) {
             _Py_atomic_store_int_release(&any_monitoring_mark, 1);
         }
+
         // (the direct entry was the replaced code's own: the engine gives this code its own, if it makes one)
         bool was_storm_detached =
             (_Py_atomic_load_ptr_acquire(&code_state->saved_entry) != NULL && code_state->detached_for_storm != 0);
@@ -1812,22 +1974,27 @@ py_attach_code(PyObject *module, PyObject *args)
         code_state->saved_unboxed_target = NULL;
         code_state->detached_for_storm = 0;
         _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
+
         uint64_t cur_deopts = _Py_atomic_load_uint64_relaxed(&code_state->deopts);
         _Py_atomic_store_uint64_relaxed(&code_state->deopts_at_attach, cur_deopts);
         _Py_atomic_store_uint64_relaxed(&code_state->deopt_window_base, cur_deopts);
         _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
+
         if (was_storm_detached) {
             uint32_t sr = _Py_atomic_load_uint32_relaxed(&code_state->storm_recompiles);
             if (sr < 16) {
                 _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, sr + 1);
             }
         }
+
         _Py_atomic_store_ptr_release(
             &code_state->active_dep_valid,
-            (uint64_t *)((uintptr_t)dep_valid_addr));
+            (uint64_t *)((uintptr_t)dep_valid_addr)
+        );
         _Py_atomic_store_ptr_release(&code_state->direct, NULL);
         _Py_atomic_store_ptr_release(&code_state->frameless, NULL);
         _Py_atomic_store_ptr_release(&code_state->unboxed_target, NULL);
+
         // publish: entry before status (release), so a lock-free reader that sees READY sees this entry or a newer one
         _Py_atomic_store_ptr_release(&code_state->entry, entry);
         if (!_Py_atomic_load_int_acquire(&state->installed)) {
@@ -1869,14 +2036,17 @@ py_call_u64_func(PyObject *module, PyObject *arg)
     if (get_state(module) == NULL) {
         return NULL;
     }
+
     unsigned long long addr = PyLong_AsUnsignedLongLong(arg);
     if (addr == (unsigned long long)(-1) && PyErr_Occurred()) {
         return NULL;
     }
+
     if (addr == 0) {
         PyErr_SetString(PyExc_ValueError, "function address must be nonzero");
         return NULL;
     }
+
     typedef uint64_t (*u64_func_t)();
     u64_func_t func = (u64_func_t)((uintptr_t)addr);
     uint64_t result = func();
@@ -1902,6 +2072,7 @@ clear_pyobj_freelist(struct _Py_freelist *fl, bool disable)
         fl->size--;
         Py_TYPE(op)->tp_free(op);
     }
+
     if (disable) {
         fl->size = -1;
     }
@@ -1915,8 +2086,10 @@ py_drain_thread_freelists(PyObject *module, PyObject *const *args, Py_ssize_t na
         PyErr_SetString(PyExc_TypeError, "drain_thread_freelists() takes at most 2 arguments (disable, max_wait_ms)");
         return NULL;
     }
+
     bool disable = false;
     long max_wait_ms = 0;
+
     if (nargs >= 1) {
         int d = PyObject_IsTrue(args[0]);
         if (d < 0) {
@@ -1924,11 +2097,13 @@ py_drain_thread_freelists(PyObject *module, PyObject *const *args, Py_ssize_t na
         }
         disable = (d != 0);
     }
+
     if (nargs >= 2) {
         max_wait_ms = PyLong_AsLong(args[1]);
         if (max_wait_ms == -1 && PyErr_Occurred()) {
             return NULL;
         }
+
         if (max_wait_ms < 0) {
             max_wait_ms = 0;
         }
@@ -1936,9 +2111,11 @@ py_drain_thread_freelists(PyObject *module, PyObject *const *args, Py_ssize_t na
 
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)(PyThreadState_Get());
     struct _Py_freelists *fls = &tstate->freelists;
+
     for (int i = 0; i < PyTuple_MAXSAVESIZE; i++) {
         clear_pyobj_freelist(&fls->tuples[i], disable);
     }
+
     clear_pyobj_freelist(&fls->lists, disable);
     clear_pyobj_freelist(&fls->dicts, disable);
     clear_pyobj_freelist(&fls->list_iters, disable);
@@ -1961,9 +2138,11 @@ py_drain_thread_freelists(PyObject *module, PyObject *const *args, Py_ssize_t na
         struct _qsbr_shared *shared = tstate->qsbr->shared;
         // Bump wr_seq by 2 so even the final <80 KiB tail of freed pages has qsbr_goal <= wr_seq.
         uint64_t goal = _Py_atomic_add_uint64(&shared->wr_seq, 2) + 2;
+
         Py_BEGIN_ALLOW_THREADS
         for (long waited = 0; waited < max_wait_ms; waited++) {
             bool all_ok = true;
+
             PyMutex_Lock(&shared->mutex);
             Py_ssize_t sz = shared->size;
             struct _qsbr_pad *arr = shared->array;
@@ -1975,16 +2154,20 @@ py_drain_thread_freelists(PyObject *module, PyObject *const *args, Py_ssize_t na
                 }
             }
             PyMutex_Unlock(&shared->mutex);
+
             if (all_ok) {
                 // Publish the verified safe read sequence so `_Py_qsbr_poll()` succeeds immediately via its fast path
                 // `goal <= shared->rd_seq` during `_mi_heap_destroy_pages()`, even if another thread re-attaches
                 // between this call returning and thread teardown.
                 uint64_t rd = _Py_atomic_load_uint64_relaxed(&shared->rd_seq);
-                while ((int64_t)(goal - rd) > 0 &&
-                       !_Py_atomic_compare_exchange_uint64(&shared->rd_seq, &rd, goal)) {
+                while (
+                    (int64_t)(goal - rd) > 0 &&
+                    !_Py_atomic_compare_exchange_uint64(&shared->rd_seq, &rd, goal)
+                ) {
                 }
                 break;
             }
+
             usleep(1000);
         }
         Py_END_ALLOW_THREADS
@@ -2010,9 +2193,11 @@ init_module_methods(void)
     if (arr == NULL) {
         return;
     }
+
     for (size_t i = 0; i < rt_method_count; i++) {
         arr[i] = *rt_method_regs[i];
     }
+
     g_methods = arr;
 }
 
@@ -2025,6 +2210,7 @@ collect_module_methods(void)
         PyErr_NoMemory();
         return NULL;
     }
+
     return g_methods;
 }
 
@@ -2062,6 +2248,7 @@ rt_exec(PyObject *module)
     _Py_atomic_store_ptr_relaxed(&state->interp, NULL);
     state->previous_eval_frame = NULL;
     state->generation = 0;
+
     state->compile_queue = (CodeQueue){0};
     state->tier_up_queue = (CodeQueue){0};
     state->self_compile_queue = (CodeQueue){0};
@@ -2069,6 +2256,7 @@ rt_exec(PyObject *module)
     state->tier_up_streak = 0;
     state->self_tier_up_streak = 0;
     state->self_user_streak = 0;
+
     state->threshold = 10;
     state->effective_threshold = 10;
     state->self_threshold = 200;
@@ -2077,6 +2265,7 @@ rt_exec(PyObject *module)
     state->self_prefixes = NULL;
     state->storm_window_ns = DEOPT_WINDOW_DEFAULT_NS;
     state->call_stats = 0;
+
     state->code_memory_type = NULL;
     state->raw_words_type = NULL;
     state->profile_store_type = NULL;
@@ -2091,6 +2280,7 @@ rt_exec(PyObject *module)
         &code_memory_spec,
         NULL
     ));
+
     if (state->code_memory_type == NULL) {
         return -1;
     }
@@ -2104,6 +2294,7 @@ rt_exec(PyObject *module)
         &raw_words_spec,
         NULL
     ));
+
     if (state->raw_words_type == NULL) {
         return -1;
     }
@@ -2117,6 +2308,7 @@ rt_exec(PyObject *module)
         &profile_store_spec,
         NULL
     ));
+
     if (state->profile_store_type == NULL) {
         return -1;
     }
@@ -2155,9 +2347,11 @@ rt_traverse(PyObject *module, visitproc visit, void *arg)
     Py_VISIT(state->profile_store_type);
     Py_VISIT(state->monitoring_disable);
     Py_VISIT(state->swap_pending);
+
     if (traverse_self_swap_pending(state->self_swap_pending, visit, arg) < 0) {
         return -1;
     }
+
     Py_VISIT(state->sync_callback);
 
     return 0;
@@ -2221,7 +2415,6 @@ static PyModuleDef rt_module = {
     .m_clear = rt_clear,
     .m_free = rt_free,
 };
-
 
 
 PyMODINIT_FUNC

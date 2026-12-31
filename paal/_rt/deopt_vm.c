@@ -338,6 +338,7 @@ read_loc(DeoptLoc loc, const uint8_t *fp, const uint64_t *reg_save, const uint64
                 memcpy(&w, addr, sizeof(w));
                 return (uint64_t)w;
             }
+
             uint64_t q = 0;
             memcpy(&q, addr, sizeof(q));
             return q;
@@ -375,10 +376,12 @@ flush_slot_int(_PyStackRef *slot, int64_t val)
             }
         }
     }
+
     PyObject *boxed = PyLong_FromSsize_t((Py_ssize_t)val);
     if (boxed == NULL) {
         deopt_oom();
     }
+
     *slot = PyStackRef_FromPyObjectSteal(boxed);
     PyStackRef_XCLOSE(cur);
 }
@@ -399,12 +402,14 @@ flush_slot_float(_PyStackRef *slot, uint64_t f64_bits)
             }
         }
     }
+
     double d = 0.0;
     memcpy(&d, &f64_bits, sizeof(d));
     PyObject *boxed = PyFloat_FromDouble(d);
     if (boxed == NULL) {
         deopt_oom();
     }
+
     *slot = PyStackRef_FromPyObjectSteal(boxed);
     PyStackRef_XCLOSE(cur);
 }
@@ -419,33 +424,40 @@ call_helper_raw(uintptr_t fn_addr, uint8_t nargs, const uint64_t *a)
             uint64_t (*fn)(void) = (uint64_t (*)(void))fn_addr;
             return fn();
         }
+
         case 1: {
             uint64_t (*fn)(uint64_t) = (uint64_t (*)(uint64_t))fn_addr;
             return fn(a[0]);
         }
+
         case 2: {
             uint64_t (*fn)(uint64_t, uint64_t) = (uint64_t (*)(uint64_t, uint64_t))fn_addr;
             return fn(a[0], a[1]);
         }
+
         case 3: {
             uint64_t (*fn)(uint64_t, uint64_t, uint64_t) = (uint64_t (*)(uint64_t, uint64_t, uint64_t))fn_addr;
             return fn(a[0], a[1], a[2]);
         }
+
         case 4: {
             uint64_t (*fn)(uint64_t, uint64_t, uint64_t, uint64_t) =
                 (uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t))fn_addr;
             return fn(a[0], a[1], a[2], a[3]);
         }
+
         case 5: {
             uint64_t (*fn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) =
                 (uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))fn_addr;
             return fn(a[0], a[1], a[2], a[3], a[4]);
         }
+
         case 6: {
             uint64_t (*fn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) =
                 (uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))fn_addr;
             return fn(a[0], a[1], a[2], a[3], a[4], a[5]);
         }
+
         default:
             Py_FatalError("paal: deopt VM OP_CALL_HELPER nargs > 6");
     }
@@ -466,6 +478,7 @@ call_mat_record_ctor(
     ) = (PyObject *(*)(
         PyThreadState *, PyObject *, _PyStackRef *, int64_t, uintptr_t
     ))fn_addr;
+
     return fn(tstate, callee, fbuf, n_fields, stores_addr);
 }
 
@@ -492,6 +505,7 @@ call_rerun_attr_getter(
     ) = (PyObject *(*)(
         PyThreadState *, _PyInterpreterFrame *, _PyStackRef *, PyObject *, void *
     ))fn_addr;
+
     return fn(tstate, frame, win, e1, e2);
 }
 
@@ -509,6 +523,7 @@ call_rerun_attr_generic(
     ) = (PyObject *(*)(
         PyThreadState *, _PyInterpreterFrame *, PyObject *, uint32_t
     ))fn_addr;
+
     return fn(tstate, frame, owner, oparg);
 }
 
@@ -626,9 +641,11 @@ deopt_get_sr_buf(_PyStackRef *sr_small, StackRefVec *sr_heap, size_t n)
     if (n <= 64) {
         return sr_small;
     }
+
     if (!stackref_vec_resize(sr_heap, n)) {
         deopt_oom();
     }
+
     return sr_heap->data;
 }
 
@@ -680,6 +697,7 @@ hir_deopt_vm(
         .tstate = NULL,
         .frame = NULL,
     };
+
     _Py_CODEUNIT *bytecode = NULL;
     int32_t nlp = 0;
 
@@ -700,6 +718,7 @@ hir_deopt_vm(
                 uint16_t v_fr = rd_u16(&pc);
                 uint16_t v_bc = rd_u16(&pc);
                 uint16_t n_lp = rd_u16(&pc);
+
                 tstate = (PyThreadState *)((uintptr_t)(eval_val(v_ts)));
                 frame = (_PyInterpreterFrame *)((uintptr_t)(eval_val(v_fr)));
                 bytecode = (_Py_CODEUNIT *)((uintptr_t)(eval_val(v_bc)));
@@ -775,11 +794,13 @@ hir_deopt_vm(
                 uint16_t dst = rd_u16(&pc);
                 uint16_t v_raw = rd_u16(&pc);
                 uint8_t flags = rd_u8(&pc);
+
                 int64_t raw = (int64_t)(eval_val(v_raw));
                 PyObject *obj = PyLong_FromSsize_t((Py_ssize_t)raw);
                 if (obj == NULL) {
                     deopt_oom();
                 }
+
                 temps[dst] = (flags & 1U)
                     ? PyStackRef_FromPyObjectSteal(obj).bits
                     : (uintptr_t)obj;
@@ -790,6 +811,7 @@ hir_deopt_vm(
                 uint16_t dst = rd_u16(&pc);
                 uint16_t v_raw = rd_u16(&pc);
                 uint8_t flags = rd_u8(&pc);
+
                 uint64_t bits = eval_val(v_raw);
                 double d = 0.0;
                 memcpy(&d, &bits, sizeof(d));
@@ -797,6 +819,7 @@ hir_deopt_vm(
                 if (obj == NULL) {
                     deopt_oom();
                 }
+
                 temps[dst] = (flags & 1U)
                     ? PyStackRef_FromPyObjectSteal(obj).bits
                     : (uintptr_t)obj;
@@ -807,6 +830,7 @@ hir_deopt_vm(
                 uint16_t dst = rd_u16(&pc);
                 uint16_t v_flag = rd_u16(&pc);
                 uint8_t flags = rd_u8(&pc);
+
                 bool truth = eval_val(v_flag) != 0ULL;
                 if (flags & 1U) {
                     temps[dst] = truth ? PyStackRef_True.bits : PyStackRef_False.bits;
@@ -881,6 +905,7 @@ hir_deopt_vm(
                 uint16_t lidx = rd_u16(&pc);
                 uint16_t v_raw = rd_u16(&pc);
                 uint16_t v_live = rd_u16(&pc);
+
                 if (v_live == VREF_NONE || eval_val(v_live) != 0ULL) {
                     flush_slot_int(&frame->localsplus[lidx], (int64_t)(eval_val(v_raw)));
                 }
@@ -891,6 +916,7 @@ hir_deopt_vm(
                 uint16_t lidx = rd_u16(&pc);
                 uint16_t v_raw = rd_u16(&pc);
                 uint16_t v_live = rd_u16(&pc);
+
                 if (v_live == VREF_NONE || eval_val(v_live) != 0ULL) {
                     flush_slot_float(&frame->localsplus[lidx], eval_val(v_raw));
                 }
@@ -930,7 +956,8 @@ hir_deopt_vm(
                         frame->localsplus[slot_idx] = raw == 0ULL
                             ? PyStackRef_NULL
                             : PyStackRef_FromPyObjectSteal(
-                                  (PyObject *)((uintptr_t)raw));
+                                (PyObject *)((uintptr_t)raw)
+                            );
                         break;
 
                     case STORE_MODE_NEW_NULLABLE:
@@ -948,9 +975,11 @@ hir_deopt_vm(
                 uint16_t depth = rd_u16(&pc);
                 uint32_t ip_off = rd_u32(&pc);
                 uint8_t flags = rd_u8(&pc);
+
                 if (flags & 1U) {
                     frame->stackpointer = frame->localsplus + nlp + depth;
                 }
+
                 if (flags & 2U) {
                     frame->instr_ptr = bytecode + (ip_off / (uint32_t)(sizeof(_Py_CODEUNIT)));
                 }
@@ -960,10 +989,12 @@ hir_deopt_vm(
             case OP_MAT_TUPLE: {
                 uint16_t dst = rd_u16(&pc);
                 uint16_t n = rd_u16(&pc);
+
                 PyObject *tup = PyTuple_New((Py_ssize_t)n);
                 if (tup == NULL) {
                     deopt_oom();
                 }
+
                 bool track = false;
                 for (uint16_t i = 0; i < n; i++) {
                     uint16_t va = rd_u16(&pc);
@@ -974,9 +1005,11 @@ hir_deopt_vm(
                     }
                     PyTuple_SET_ITEM(tup, (Py_ssize_t)i, item);
                 }
+
                 if (!track && n != 0) {
                     PyObject_GC_UnTrack(tup);
                 }
+
                 temps[dst] = PyStackRef_FromPyObjectSteal(tup).bits;
                 break;
             }
@@ -984,16 +1017,19 @@ hir_deopt_vm(
             case OP_MAT_LIST: {
                 uint16_t dst = rd_u16(&pc);
                 uint16_t n = rd_u16(&pc);
+
                 PyObject *lst = PyList_New((Py_ssize_t)n);
                 if (lst == NULL) {
                     deopt_oom();
                 }
+
                 for (uint16_t i = 0; i < n; i++) {
                     uint16_t va = rd_u16(&pc);
                     _PyStackRef sr = {(uintptr_t)(eval_val(va))};
                     PyObject *item = Py_NewRef(PyStackRef_AsPyObjectBorrow(sr));
                     PyList_SET_ITEM(lst, (Py_ssize_t)i, item);
                 }
+
                 temps[dst] = PyStackRef_FromPyObjectSteal(lst).bits;
                 break;
             }
@@ -1001,10 +1037,12 @@ hir_deopt_vm(
             case OP_MAT_DICT: {
                 uint16_t dst = rd_u16(&pc);
                 uint16_t n_pairs = rd_u16(&pc);
+
                 PyObject *d = n_pairs == 0 ? PyDict_New() : _PyDict_NewPresized((Py_ssize_t)n_pairs);
                 if (d == NULL) {
                     deopt_oom();
                 }
+
                 for (uint16_t i = 0; i < n_pairs; i++) {
                     uint16_t vk = rd_u16(&pc);
                     uint16_t vv = rd_u16(&pc);
@@ -1014,6 +1052,7 @@ hir_deopt_vm(
                         deopt_oom();
                     }
                 }
+
                 temps[dst] = PyStackRef_FromPyObjectSteal(d).bits;
                 break;
             }
@@ -1022,12 +1061,14 @@ hir_deopt_vm(
                 uint16_t dst = rd_u16(&pc);
                 uint16_t v_fn = rd_u16(&pc);
                 uint16_t v_self = rd_u16(&pc);
+
                 PyObject *fn = PyStackRef_AsPyObjectBorrow((_PyStackRef){(uintptr_t)(eval_val(v_fn))});
                 PyObject *self = PyStackRef_AsPyObjectBorrow((_PyStackRef){(uintptr_t)(eval_val(v_self))});
                 PyObject *m = PyMethod_New(fn, self);
                 if (m == NULL) {
                     deopt_oom();
                 }
+
                 temps[dst] = PyStackRef_FromPyObjectSteal(m).bits;
                 break;
             }
@@ -1037,9 +1078,12 @@ hir_deopt_vm(
                 uint16_t v_code = rd_u16(&pc);
                 uint16_t v_fobj = rd_u16(&pc);
                 uint16_t n_cells = rd_u16(&pc);
+
                 PyObject *code_obj = PyStackRef_AsPyObjectBorrow(
-                    (_PyStackRef){(uintptr_t)(eval_val(v_code))});
+                    (_PyStackRef){(uintptr_t)(eval_val(v_code))}
+                );
                 PyObject *globals = NULL;
+
                 if (v_fobj != VREF_NONE) {
                     PyObject *fobj = (PyObject *)((uintptr_t)(eval_val(v_fobj)));
                     globals = PyFunction_GET_GLOBALS(fobj);
@@ -1050,26 +1094,33 @@ hir_deopt_vm(
                 else {
                     globals = PyFunction_GET_GLOBALS(PyStackRef_AsPyObjectBorrow(frame->f_funcobj));
                 }
+
                 PyObject *fn = PyFunction_New(code_obj, globals);
                 if (fn == NULL) {
                     deopt_oom();
                 }
+
                 if (n_cells > 0) {
                     PyObject *closure = PyTuple_New((Py_ssize_t)n_cells);
                     if (closure == NULL) {
                         deopt_oom();
                     }
+
                     for (uint16_t i = 0; i < n_cells; i++) {
                         uint16_t vc = rd_u16(&pc);
                         PyObject *cell = Py_NewRef(
-                            PyStackRef_AsPyObjectBorrow((_PyStackRef){(uintptr_t)(eval_val(vc))}));
+                            PyStackRef_AsPyObjectBorrow((_PyStackRef){(uintptr_t)(eval_val(vc))})
+                        );
                         PyTuple_SET_ITEM(closure, (Py_ssize_t)i, cell);
                     }
+
                     if (PyFunction_SetClosure(fn, closure) < 0) {
                         deopt_oom();
                     }
+
                     Py_DECREF(closure);
                 }
+
                 temps[dst] = PyStackRef_FromPyObjectSteal(fn).bits;
                 break;
             }
@@ -1078,13 +1129,14 @@ hir_deopt_vm(
                 uint16_t dst = rd_u16(&pc);
                 uint16_t v_cls = rd_u16(&pc);
                 uint16_t n_fields = rd_u16(&pc);
+
                 PyTypeObject *cls = (PyTypeObject *)((uintptr_t)(eval_val(v_cls)));
                 PyObject *made = cls->tp_alloc(cls, 0);
                 if (made == NULL) {
                     deopt_oom();
                 }
-                uint8_t *obj_bytes = (uint8_t *)made;
 
+                uint8_t *obj_bytes = (uint8_t *)made;
                 for (uint16_t i = 0; i < n_fields; i++) {
                     uint16_t off = rd_u16(&pc);
                     uint8_t kind = rd_u8(&pc);
@@ -1094,14 +1146,16 @@ hir_deopt_vm(
                     switch (kind) {
                         case REC_FIELD_OBJ: {
                             PyObject *fobj = Py_NewRef(
-                                PyStackRef_AsPyObjectBorrow((_PyStackRef){(uintptr_t)raw}));
+                                PyStackRef_AsPyObjectBorrow((_PyStackRef){(uintptr_t)raw})
+                            );
                             memcpy(obj_bytes + off, &fobj, sizeof(fobj));
                             break;
                         }
 
                         case REC_FIELD_INLINE_OBJ: {
                             PyObject *fobj = Py_NewRef(
-                                PyStackRef_AsPyObjectBorrow((_PyStackRef){(uintptr_t)raw}));
+                                PyStackRef_AsPyObjectBorrow((_PyStackRef){(uintptr_t)raw})
+                            );
                             PyObject **slot = (PyObject **)(obj_bytes + off);
                             _Py_atomic_store_ptr_release(slot, fobj);
                             PyDictValues *values = _PyObject_InlineValues(made);
@@ -1156,14 +1210,18 @@ hir_deopt_vm(
                 uint16_t v_callee = rd_u16(&pc);
                 uint16_t v_stores = rd_u16(&pc);
                 uint16_t n_fields = rd_u16(&pc);
+
                 _PyStackRef *fbuf = get_sr_buf(n_fields);
                 for (uint16_t i = 0; i < n_fields; i++) {
                     uint16_t va = rd_u16(&pc);
                     fbuf[i] = sr_borrow_safe((_PyStackRef){(uintptr_t)(eval_val(va))});
                 }
+
                 PyObject *callee = PyStackRef_AsPyObjectBorrow(
-                    (_PyStackRef){(uintptr_t)(eval_val(v_callee))});
+                    (_PyStackRef){(uintptr_t)(eval_val(v_callee))}
+                );
                 uintptr_t stores_addr = (uintptr_t)(eval_val(v_stores));
+
                 PyObject *made = call_mat_record_ctor(
                     (uintptr_t)(eval_val(v_helper)),
                     tstate,
@@ -1172,9 +1230,11 @@ hir_deopt_vm(
                     (int64_t)n_fields,
                     stores_addr
                 );
+
                 if (made == NULL) {
                     deopt_oom();
                 }
+
                 temps[dst] = PyStackRef_FromPyObjectSteal(made).bits;
                 break;
             }
@@ -1209,6 +1269,7 @@ hir_deopt_vm(
                 uint16_t v_cache_buf = rd_u16(&pc);
                 uint16_t n_caches = rd_u16(&pc);
                 uint16_t v_clear_fn = rd_u16(&pc);
+
                 if (n_locks > 0) {
                     PyObject **lbuf = (PyObject **)((uintptr_t)(eval_val(v_lock_buf)));
                     for (int i = (int)n_locks - 1; i >= 0; i--) {
@@ -1219,6 +1280,7 @@ hir_deopt_vm(
                         }
                     }
                 }
+
                 if (n_caches > 0) {
                     uint64_t *cbuf = (uint64_t *)((uintptr_t)(eval_val(v_cache_buf)));
                     if (cbuf[0] != 0ULL) {
@@ -1239,6 +1301,7 @@ hir_deopt_vm(
                 uint16_t v_b = rd_u16(&pc);
                 uint16_t v_nm = rd_u16(&pc);
                 uint16_t v_cell = rd_u16(&pc);
+
                 global_watch_refill_in(
                     (PyObject *)((uintptr_t)(eval_val(v_g))),
                     (PyObject *)((uintptr_t)(eval_val(v_b))),
@@ -1252,16 +1315,19 @@ hir_deopt_vm(
                 uint16_t dst = rd_u16(&pc);
                 uint16_t v_dep = rd_u16(&pc);
                 uint8_t flags = rd_u8(&pc);
+
                 bool bad = false;
                 if ((flags & 1U) && frame->frame_obj != NULL) {
                     bad = true;
                 }
+
                 if (!bad && (flags & 2U)) {
                     const uint64_t *dp = (const uint64_t *)((uintptr_t)(eval_val(v_dep)));
                     if (__atomic_load_n(dp, __ATOMIC_ACQUIRE) == 0ULL) {
                         bad = true;
                     }
                 }
+
                 temps[dst] = bad ? 1ULL : 0ULL;
                 break;
             }
@@ -1285,14 +1351,17 @@ hir_deopt_vm(
                 uint16_t v_fn = rd_u16(&pc);
                 uint8_t flags_nargs = rd_u8(&pc);
                 uint8_t nargs = flags_nargs & 0x0FU;
+
                 uint64_t args[6] = {};
                 for (uint8_t i = 0; i < nargs; i++) {
                     args[i] = eval_val(rd_u16(&pc));
                 }
+
                 uint64_t r = call_helper_raw((uintptr_t)(eval_val(v_fn)), nargs, args);
                 if ((flags_nargs & CALL_FLAG_OOM_FATAL) && r == 0ULL) {
                     deopt_oom();
                 }
+
                 if (dst != VREF_NONE) {
                     if (flags_nargs & CALL_FLAG_WRAP_SR_STEAL) {
                         temps[dst] = r == 0ULL
@@ -1310,6 +1379,7 @@ hir_deopt_vm(
             case OP_NOTE_RESUME: {
                 uint16_t v_cs = rd_u16(&pc);
                 uint32_t callee_off = rd_u32(&pc);
+
                 hir_note_resume(
                     tstate,
                     frame,
@@ -1353,6 +1423,7 @@ hir_deopt_vm(
                             (PyObject *)((uintptr_t)(eval_val(v_e0))),
                             PyStackRef_AsPyObjectBorrow(win[0])
                         );
+
                         close_frame_slots(win, (Py_ssize_t)window);
                         frame->stackpointer = win;
                         res = (rc == 0) ? Py_NewRef(Py_None) : NULL;
@@ -1365,6 +1436,7 @@ hir_deopt_vm(
                             PyStackRef_AsPyObjectBorrow(win[2]),
                             PyStackRef_AsPyObjectBorrow(win[0])
                         );
+
                         close_frame_slots(win, (Py_ssize_t)window);
                         frame->stackpointer = win;
                         res = (rc == 0) ? Py_NewRef(Py_None) : NULL;
@@ -1373,35 +1445,45 @@ hir_deopt_vm(
 
                     case RERUN_BINOP_ADD:
                         res = PyNumber_Add(
-                            PyStackRef_AsPyObjectBorrow(win[0]), PyStackRef_AsPyObjectBorrow(win[1]));
+                            PyStackRef_AsPyObjectBorrow(win[0]),
+                            PyStackRef_AsPyObjectBorrow(win[1])
+                        );
                         close_frame_slots(win, (Py_ssize_t)window);
                         frame->stackpointer = win;
                         break;
 
                     case RERUN_BINOP_MUL:
                         res = PyNumber_Multiply(
-                            PyStackRef_AsPyObjectBorrow(win[0]), PyStackRef_AsPyObjectBorrow(win[1]));
+                            PyStackRef_AsPyObjectBorrow(win[0]),
+                            PyStackRef_AsPyObjectBorrow(win[1])
+                        );
                         close_frame_slots(win, (Py_ssize_t)window);
                         frame->stackpointer = win;
                         break;
 
                     case RERUN_BINOP_SUB:
                         res = PyNumber_Subtract(
-                            PyStackRef_AsPyObjectBorrow(win[0]), PyStackRef_AsPyObjectBorrow(win[1]));
+                            PyStackRef_AsPyObjectBorrow(win[0]),
+                            PyStackRef_AsPyObjectBorrow(win[1])
+                        );
                         close_frame_slots(win, (Py_ssize_t)window);
                         frame->stackpointer = win;
                         break;
 
                     case RERUN_BINOP_TRUEDIV:
                         res = PyNumber_TrueDivide(
-                            PyStackRef_AsPyObjectBorrow(win[0]), PyStackRef_AsPyObjectBorrow(win[1]));
+                            PyStackRef_AsPyObjectBorrow(win[0]),
+                            PyStackRef_AsPyObjectBorrow(win[1])
+                        );
                         close_frame_slots(win, (Py_ssize_t)window);
                         frame->stackpointer = win;
                         break;
 
                     case RERUN_BINOP_GETITEM:
                         res = PyObject_GetItem(
-                            PyStackRef_AsPyObjectBorrow(win[0]), PyStackRef_AsPyObjectBorrow(win[1]));
+                            PyStackRef_AsPyObjectBorrow(win[0]),
+                            PyStackRef_AsPyObjectBorrow(win[1])
+                        );
                         close_frame_slots(win, (Py_ssize_t)window);
                         frame->stackpointer = win;
                         break;
@@ -1414,6 +1496,7 @@ hir_deopt_vm(
                         );
                         close_frame_slots(win, (Py_ssize_t)window);
                         frame->stackpointer = win;
+
                         if ((oparg & 16U) && cmp_res != NULL) {
                             int truth = PyObject_IsTrue(cmp_res);
                             Py_DECREF(cmp_res);
@@ -1437,6 +1520,7 @@ hir_deopt_vm(
                         );
                         close_frame_slots(win, (Py_ssize_t)window);
                         frame->stackpointer = win;
+
                         if (present < 0) {
                             res = NULL;
                         }
@@ -1454,6 +1538,7 @@ hir_deopt_vm(
                             win[0] = win[2];
                             win[2] = PyStackRef_NULL;
                         }
+
                         res = call_rerun_attr_getter(
                             (uintptr_t)(eval_val(v_e0)),
                             tstate,
@@ -1467,7 +1552,9 @@ hir_deopt_vm(
 
                     case RERUN_LOAD_ATTR_GENERIC: {
                         PyObject *owner = PyStackRef_AsPyObjectBorrow(
-                            (_PyStackRef){(uintptr_t)(eval_val(v_e1))});
+                            (_PyStackRef){(uintptr_t)(eval_val(v_e1))}
+                        );
+
                         res = call_rerun_attr_generic(
                             (uintptr_t)(eval_val(v_e0)),
                             tstate,
@@ -1475,6 +1562,7 @@ hir_deopt_vm(
                             owner,
                             oparg
                         );
+
                         _PyStackRef saved = win[0];
                         win[0] = PyStackRef_NULL;
                         frame->stackpointer = win;
@@ -1496,10 +1584,12 @@ hir_deopt_vm(
                 uint16_t v_func = rd_u16(&pc);
                 uint16_t v_shape = rd_u16(&pc);
                 uint16_t n_vals = rd_u16(&pc);
+
                 _PyStackRef *vbuf = get_sr_buf(n_vals);
                 for (uint16_t i = 0; i < n_vals; i++) {
                     vbuf[i] = (_PyStackRef){(uintptr_t)(eval_val(rd_u16(&pc)))};
                 }
+
                 _PyInterpreterFrame *pushed = hir_push_callee(
                     tstate,
                     (_PyInterpreterFrame *)((uintptr_t)(eval_val(v_prev))),
@@ -1575,6 +1665,7 @@ hir_deopt_vm(
                 uint16_t v_ck = rd_u16(&pc);
                 uint16_t v_brk = rd_u16(&pc);
                 uint8_t flags = rd_u8(&pc);
+
                 int rc = hir_leave_callee(
                     tstate,
                     frame,
@@ -1592,10 +1683,12 @@ hir_deopt_vm(
                 uint16_t v_next_off = rd_u16(&pc);
                 uint16_t v_pdrop = rd_u16(&pc);
                 uint16_t n_vals = rd_u16(&pc);
+
                 _PyStackRef *vbuf = get_sr_buf(n_vals);
                 for (uint16_t i = 0; i < n_vals; i++) {
                     vbuf[i] = (_PyStackRef){(uintptr_t)(eval_val(rd_u16(&pc)))};
                 }
+
                 hir_frameless_push_deopt(
                     tstate,
                     (PyObject *)((uintptr_t)(eval_val(v_func))),
@@ -1613,6 +1706,7 @@ hir_deopt_vm(
     }
 
     Py_FatalError("paal: deopt VM fell off end of bytecode without OP_RETURN");
+
 #undef tstate
 #undef frame
 #undef eval_val

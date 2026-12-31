@@ -78,6 +78,7 @@ size_vec_vec_free_deep(SizeVecVec *vv)
     for (size_t i = 0; i < vv->len; i++) {
         size_vec_free(&vv->data[i]);
     }
+
     size_vec_vec_free(vv);
 }
 
@@ -90,6 +91,7 @@ page_blocks_map_clear_deep(PageBlocksMap *m)
             block_vec_free(&m->vals[i]);
         }
     }
+
     page_blocks_map_clear(m);
 }
 
@@ -102,6 +104,7 @@ page_blocks_map_free_deep(PageBlocksMap *m)
             block_vec_free(&m->vals[i]);
         }
     }
+
     page_blocks_map_free(m);
 }
 
@@ -114,6 +117,7 @@ foreign_map_free_deep(ForeignMap *m)
             free(m->keys[i]);
         }
     }
+
     foreign_map_free(m);
 }
 
@@ -125,17 +129,21 @@ foreign_map_get_or_insert_name(ForeignMap *m, const char *name)
     if (existing != NULL) {
         return existing;
     }
+
     size_t n = strlen(name) + 1;
     char *copy = (char *)malloc(n);
     if (copy == NULL) {
         return NULL;
     }
+
     memcpy(copy, name, n);
+
     bool inserted = false;
     ForeignSummary *val = foreign_map_get_or_insert(m, copy, &inserted);
     if (val == NULL || !inserted) {
         free(copy);
     }
+
     return val;
 }
 
@@ -159,10 +167,12 @@ stackref_to_obj_or_null(_PyStackRef sr)
     if (bits <= Py_TAG_BITS) {
         return NULL;
     }
+
     uintptr_t tag = bits & Py_TAG_BITS;
     if (tag == Py_INT_TAG || tag == Py_TAG_INVALID) {
         return NULL;
     }
+
     return (PyObject *)(bits & ~(uintptr_t)Py_TAG_REFCNT);
 }
 
@@ -181,6 +191,7 @@ dict_set_i64(PyObject *d, const char *key, int64_t val)
     if (v == NULL) {
         return -1;
     }
+
     int rc = PyDict_SetItemString(d, key, v);
     Py_DECREF(v);
     return rc;
@@ -194,6 +205,7 @@ dict_set_u64(PyObject *d, const char *key, uint64_t val)
     if (v == NULL) {
         return -1;
     }
+
     int rc = PyDict_SetItemString(d, key, v);
     Py_DECREF(v);
     return rc;
@@ -206,6 +218,7 @@ dict_set_steal(PyObject *d, const char *key, PyObject *val)
     if (val == NULL) {
         return -1;
     }
+
     int rc = PyDict_SetItemString(d, key, val);
     Py_DECREF(val);
     return rc;
@@ -260,6 +273,7 @@ init_known_types(PyObject *sample_user_type, PyObject *deque_type_obj)
     if (sample_user_type != NULL && PyType_Check(sample_user_type)) {
         kt.subtype_trav = ((PyTypeObject *)sample_user_type)->tp_traverse;
     }
+
     kt.list_trav = PyList_Type.tp_traverse;
     kt.set_trav = PySet_Type.tp_traverse;
     kt.dict_trav = PyDict_Type.tp_traverse;
@@ -273,10 +287,12 @@ init_known_types(PyObject *sample_user_type, PyObject *deque_type_obj)
     kt.gen_trav = PyGen_Type.tp_traverse;
     kt.coro_trav = PyCoro_Type.tp_traverse;
     kt.agen_trav = PyAsyncGen_Type.tp_traverse;
+
     if (deque_type_obj != NULL && PyType_Check(deque_type_obj)) {
         kt.deque_type = (PyTypeObject *)deque_type_obj;
         kt.deque_trav = kt.deque_type->tp_traverse;
     }
+
     return kt;
 }
 
@@ -294,9 +310,11 @@ classify_type(PyTypeObject *tp, const KnownTypes *kt)
     ) {
         return TC_IMMUTABLE_SAFE;
     }
+
     if (tp == &PyList_Type || tp == &PySet_Type || (tp->tp_flags & Py_TPFLAGS_LIST_SUBCLASS) != 0) {
         return TC_PRIV_WRITER;
     }
+
     if (
         tp == &PyDict_Type ||
         tp == &PyCell_Type ||
@@ -311,6 +329,7 @@ classify_type(PyTypeObject *tp, const KnownTypes *kt)
     ) {
         return TC_LOCKED_SAFE;
     }
+
     if (
         tp == &PyFrame_Type ||
         tp == &PyGen_Type ||
@@ -324,6 +343,7 @@ classify_type(PyTypeObject *tp, const KnownTypes *kt)
     if (tr == NULL) {
         return TC_IMMUTABLE_SAFE;
     }
+
     if (kt->subtype_trav != NULL && tr == kt->subtype_trav) {
         // Check if this heap subtype inherits from a known unsafe base (list/set/gen) vs object/dict/tuple.
         if (PyType_IsSubtype(tp, &PyList_Type) || PyType_IsSubtype(tp, &PySet_Type)) {
@@ -331,12 +351,15 @@ classify_type(PyTypeObject *tp, const KnownTypes *kt)
         }
         return TC_LOCKED_SAFE;
     }
+
     if (tr == kt->tuple_trav || tr == kt->method_trav) {
         return TC_IMMUTABLE_SAFE;
     }
+
     if (tr == kt->list_trav || tr == kt->set_trav) {
         return TC_PRIV_WRITER;
     }
+
     if (
         tr == kt->dict_trav ||
         tr == kt->cell_trav ||
@@ -347,9 +370,11 @@ classify_type(PyTypeObject *tp, const KnownTypes *kt)
     ) {
         return TC_LOCKED_SAFE;
     }
+
     if (tr == kt->frame_trav || tr == kt->gen_trav || tr == kt->coro_trav || tr == kt->agen_trav) {
         return TC_FRAME_GEN;
     }
+
     return TC_FOREIGN;
 }
 
@@ -398,12 +423,15 @@ mark_freelist_chain(
     int64_t *marked_free
 ) {
     const uintptr_t *keys = NULL;
+
 #if (MI_ENCODE_FREELIST || MI_PADDING)
     keys = page->keys;
 #endif
+
     mi_block_t *blk = head;
     while (blk != NULL) {
         (*steps)++;
+
         const uint8_t *bp = (const uint8_t *)blk;
         if (bp >= start) {
             size_t diff = (size_t)(bp - start);
@@ -416,6 +444,7 @@ mark_freelist_chain(
                 }
             }
         }
+
         blk = mi_block_nextx(page, blk, keys);
     }
 }
@@ -429,12 +458,14 @@ walk_record_live_block(
     HeapWalkStats *st
 ) {
     st->total_live_blocks++;
+
     PyObject *op = (PyObject *)((uint8_t *)(blk_ptr + obj_offset));
     uint8_t gc_bits = _Py_atomic_load_uint8_relaxed(&op->ob_gc_bits);
     if ((gc_bits & _PyGC_BITS_TRACKED) == 0) {
         st->untracked_in_gc_heaps++;
         return;
     }
+
     st->tracked_active++;
     if (gc_bits & _PyGC_BITS_FROZEN) {
         st->frozen_count++;
@@ -448,6 +479,7 @@ walk_record_live_block(
     if (_Py_IsImmortal(op)) {
         st->immortal_tracked++;
     }
+
     Py_ssize_t sh = _Py_atomic_load_ssize_relaxed(&op->ob_ref_shared);
     if (sh == 0) {
         st->shared_zero++;
@@ -467,6 +499,7 @@ walk_record_live_block(
             st->shared_merged++;
         }
     }
+
     (void)pyobj_vec_push(tracked_out, op);
 }
 
@@ -485,6 +518,7 @@ walk_active_gc_heaps_stw(
     __attribute__((cleanup(page_blocks_map_free_deep))) PageBlocksMap delayed_by_page = {0};
 
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
         if (!ts->mimalloc.initialized) {
@@ -499,9 +533,11 @@ walk_active_gc_heaps_stw(
             page_blocks_map_clear_deep(&delayed_by_page);
             int64_t t_dl0 = now_ns();
             mi_block_t *dblk = mi_atomic_load_relaxed(&heap->thread_delayed_free);
+
             while (dblk != NULL) {
                 st->delayed_free_blocks++;
                 st->free_list_steps++;
+
                 mi_page_t *dp = _mi_ptr_page(dblk);
                 if (dp != NULL) {
                     BlockVec *bv = page_blocks_map_get_or_insert(&delayed_by_page, dp, NULL);
@@ -509,8 +545,10 @@ walk_active_gc_heaps_stw(
                         (void)block_vec_push(bv, dblk);
                     }
                 }
+
                 dblk = mi_block_nextx(heap, dblk, heap->keys);
             }
+
             st->freelist_walk_ns += (now_ns() - t_dl0);
 
             for (size_t bin = 0; bin <= MI_BIN_FULL; bin++) {
@@ -519,6 +557,7 @@ walk_active_gc_heaps_stw(
                     if (cap == 0 || page->page_start == NULL || page->block_size == 0) {
                         continue;
                     }
+
                     if (hid == _Py_MIMALLOC_HEAP_GC) {
                         st->pages_gc++;
                     }
@@ -547,11 +586,13 @@ walk_active_gc_heaps_stw(
                         !has_delayed
                     ) {
                         st->pages_all_live_fast++;
+
                         int64_t t_s0 = now_ns();
                         for (uint16_t i = 0; i < cap; i++) {
                             walk_record_live_block(start + (size_t)i * bsize, obj_offset, tracked_out, st);
                         }
                         st->block_scan_ns += (now_ns() - t_s0);
+
                         continue;
                     }
 
@@ -561,20 +602,44 @@ walk_active_gc_heaps_stw(
                     if (!u64_vec_resize(&free_bits, nwords)) {
                         continue;
                     }
+
                     memset(free_bits.data, 0, nwords * sizeof(uint64_t));
                     if ((cap & 63) != 0) {
                         free_bits.data[nwords - 1] = ~UINT64_C(0) << (cap & 63);
                     }
+
                     int64_t marked_free = 0;
                     mark_freelist_chain(
-                        page, page->free, start, bsize, cap, &free_bits, &st->free_list_steps, &marked_free
+                        page,
+                        page->free,
+                        start,
+                        bsize,
+                        cap,
+                        &free_bits,
+                        &st->free_list_steps,
+                        &marked_free
                     );
                     mark_freelist_chain(
-                        page, page->local_free, start, bsize, cap, &free_bits, &st->free_list_steps, &marked_free
+                        page,
+                        page->local_free,
+                        start,
+                        bsize,
+                        cap,
+                        &free_bits,
+                        &st->free_list_steps,
+                        &marked_free
                     );
                     mark_freelist_chain(
-                        page, tf, start, bsize, cap, &free_bits, &st->free_list_steps, &marked_free
+                        page,
+                        tf,
+                        start,
+                        bsize,
+                        cap,
+                        &free_bits,
+                        &st->free_list_steps,
+                        &marked_free
                     );
+
                     if (has_delayed) {
                         for (size_t di = 0; di < dl_vec->len; di++) {
                             const uint8_t *bp = (const uint8_t *)(dl_vec->data[di]);
@@ -590,11 +655,13 @@ walk_active_gc_heaps_stw(
                             }
                         }
                     }
+
                     st->total_free_blocks += marked_free;
                     st->freelist_walk_ns += (now_ns() - t_f0);
 
                     int64_t t_s0 = now_ns();
                     int64_t page_live = 0;
+
                     for (size_t w = 0; w < nwords; w++) {
                         uint64_t live_mask = ~free_bits.data[w];
                         while (live_mask != 0) {
@@ -605,14 +672,17 @@ walk_active_gc_heaps_stw(
                             page_live++;
                         }
                     }
+
                     if (page_live + marked_free != (int64_t)cap) {
                         st->bitmap_mismatch_pages++;
                     }
+
                     st->block_scan_ns += (now_ns() - t_s0);
                 }
             }
         }
     }
+
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 }
 
@@ -633,16 +703,20 @@ mark_visit_cb(PyObject *op, void *arg)
     if (op == NULL) {
         return 0;
     }
+
     MarkWork *mw = (MarkWork *)arg;
     mw->edges++;
+
     uint8_t bits = _Py_atomic_load_uint8_relaxed(&op->ob_gc_bits);
     if ((bits & _PyGC_BITS_TRACKED) == 0) {
         return 0;
     }
+
     bool inserted = false;
     if (pyobj_set_insert(mw->visited, op, &inserted) && inserted) {
         (void)pyobj_vec_push(mw->queue, op);
     }
+
     return 0;
 }
 
@@ -658,6 +732,7 @@ drain_mark_queue(MarkWork *mw)
             trav(op, mark_visit_cb, mw);
         }
     }
+
     pyobj_vec_clear(mw->queue);
 }
 
@@ -697,6 +772,7 @@ stack_roots_note_sr(
     if (obj == NULL) {
         return;
     }
+
     uint8_t bits = _Py_atomic_load_uint8_relaxed(&obj->ob_gc_bits);
     if (stackref_is_deferred(sr) && (bits & _PyGC_BITS_DEFERRED) != 0) {
         sst->deferred_refs++;
@@ -707,6 +783,7 @@ stack_roots_note_sr(
             }
         }
     }
+
     if ((bits & _PyGC_BITS_TRACKED) != 0) {
         (void)pyobj_vec_push(stack_roots, obj);
     }
@@ -721,29 +798,36 @@ collect_thread_stack_roots_stw(
     StackScanStats *sst
 ) {
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
+
         for (_PyInterpreterFrame *f = t->current_frame; f != NULL; f = f->previous) {
             if (f->owner > FRAME_OWNED_BY_FRAME_OBJECT) {
                 continue;
             }
+
             sst->frames++;
             if (f->stackpointer == NULL) {
                 sst->null_sp_frames++;
                 continue;
             }
+
             stack_roots_note_sr(f->f_funcobj, stack_roots, deferred_counts, sst);
             stack_roots_note_sr(f->f_executable, stack_roots, deferred_counts, sst);
+
             for (_PyStackRef *p = f->localsplus; p < f->stackpointer; p++) {
                 sst->stack_slots++;
                 stack_roots_note_sr(*p, stack_roots, deferred_counts, sst);
             }
         }
+
         for (_PyCStackRef *cr = ts->c_stack_refs; cr != NULL; cr = cr->next) {
             sst->c_stack_refs++;
             stack_roots_note_sr(cr->ref, stack_roots, deferred_counts, sst);
         }
     }
+
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 }
 
@@ -773,11 +857,13 @@ subtract_ref_cb(PyObject *op, void *arg)
     if (op == NULL) {
         return 0;
     }
+
     SubtractArg *sa = (SubtractArg *)arg;
     Py_ssize_t *rc = pyobj_ssize_map_find(sa->gc_refs, op);
     if (rc != NULL) {
         (*rc) -= 1;
     }
+
     return 0;
 }
 
@@ -795,6 +881,7 @@ reach_cb(PyObject *op, void *arg)
     if (op == NULL) {
         return 0;
     }
+
     ReachArg *ra = (ReachArg *)arg;
     if (pyobj_ssize_map_find(ra->gc_refs, op) != NULL) {
         bool inserted = false;
@@ -802,6 +889,7 @@ reach_cb(PyObject *op, void *arg)
             (void)pyobj_vec_push(ra->queue, op);
         }
     }
+
     return 0;
 }
 
@@ -819,12 +907,14 @@ comp_edge_cb(PyObject *op, void *arg)
     if (op == NULL) {
         return 0;
     }
+
     CompEdgeArg *ca = (CompEdgeArg *)arg;
     const size_t *dst = pyobj_size_map_find(ca->unreach_idx, op);
     if (dst != NULL && *dst != ca->src_idx) {
         (void)size_vec_push(&ca->adj->data[ca->src_idx], *dst);
         (void)size_vec_push(&ca->adj->data[*dst], ca->src_idx);
     }
+
     return 0;
 }
 
@@ -847,21 +937,25 @@ analyze_residue_cycles_stw(
 
     AUTO_HMAP(PyObjSsizeMap, pyobj_ssize_map) gc_refs = {0};
     (void)pyobj_ssize_map_reserve(&gc_refs, residue->len * 2);
+
     for (size_t i = 0; i < residue->len; i++) {
         PyObject *op = residue->data[i];
         if (_Py_IsImmortal(op)) {
             continue;
         }
+
         uint8_t bits = _Py_atomic_load_uint8_relaxed(&op->ob_gc_bits);
         if (has_null_sp && (bits & _PyGC_BITS_DEFERRED) != 0) {
             continue;
         }
+
         uint32_t local = _Py_atomic_load_uint32_relaxed(&op->ob_ref_local);
         Py_ssize_t shared = _Py_atomic_load_ssize_relaxed(&op->ob_ref_shared);
         Py_ssize_t rc = (Py_ssize_t)local + (shared >> _Py_REF_SHARED_SHIFT);
         if ((bits & _PyGC_BITS_DEFERRED) != 0) {
             rc -= _Py_REF_DEFERRED;
         }
+
         bool inserted = false;
         Py_ssize_t *slot = pyobj_ssize_map_get_or_insert(&gc_refs, op, &inserted);
         if (slot != NULL && inserted) {
@@ -871,6 +965,7 @@ analyze_residue_cycles_stw(
 
     // Account for pending per-thread refcount deltas and BRC merge queues (read-only).
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
 
@@ -878,12 +973,14 @@ analyze_residue_cycles_stw(
         Py_ssize_t rsz = ts->refcounts.size;
         Py_ssize_t tsz = interp->unique_ids.size;
         Py_ssize_t lim = (rsz < tsz) ? rsz : tsz;
+
         if (ts->refcounts.values != NULL && interp->unique_ids.table != NULL) {
             for (Py_ssize_t i = 0; i < lim; i++) {
                 Py_ssize_t delta = ts->refcounts.values[i];
                 if (delta == 0) {
                     continue;
                 }
+
                 PyObject *obj = interp->unique_ids.table[i].obj;
                 // Free-list entries point back into `table`; only real objects sit outside `table`.
                 uintptr_t p = (uintptr_t)obj;
@@ -892,6 +989,7 @@ analyze_residue_cycles_stw(
                 if (obj == NULL || (p >= tbeg && p < tend)) {
                     continue;
                 }
+
                 Py_ssize_t *slot = pyobj_ssize_map_find(&gc_refs, obj);
                 if (slot != NULL) {
                     *slot += delta;
@@ -902,6 +1000,7 @@ analyze_residue_cycles_stw(
         // BRC queued objects already have their decrements reflected in `ob_ref_shared`; queueing only requests that
         // the owning thread merge `ob_ref_local` and `ob_ref_shared` (and dealloc if the sum reaches 0).
     }
+
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 
     // Add deferred stack references.
@@ -909,6 +1008,7 @@ analyze_residue_cycles_stw(
         if (deferred_stack_counts->states[i] != HTAB_OCCUPIED) {
             continue;
         }
+
         Py_ssize_t *slot = pyobj_ssize_map_find(&gc_refs, deferred_stack_counts->keys[i]);
         if (slot != NULL) {
             *slot += deferred_stack_counts->vals[i];
@@ -921,6 +1021,7 @@ analyze_residue_cycles_stw(
         if (gc_refs.states[i] != HTAB_OCCUPIED) {
             continue;
         }
+
         PyObject *op = gc_refs.keys[i];
         traverseproc trav = Py_TYPE(op)->tp_traverse;
         if (trav != NULL) {
@@ -931,6 +1032,7 @@ analyze_residue_cycles_stw(
     // Propagate reachability from externally referenced residue objects (gc_refs > 0).
     AUTO_HSET(PyObjSet, pyobj_set) reachable = {0};
     AUTO_VEC(PyObjVec, pyobj_vec) queue = {0};
+
     for (size_t i = 0; i < gc_refs.cap; i++) {
         if (gc_refs.states[i] == HTAB_OCCUPIED && gc_refs.vals[i] > 0) {
             bool inserted = false;
@@ -939,6 +1041,7 @@ analyze_residue_cycles_stw(
             }
         }
     }
+
     ReachArg ra = {&gc_refs, &reachable, &queue};
     size_t head = 0;
     while (head < queue.len) {
@@ -956,6 +1059,7 @@ analyze_residue_cycles_stw(
             (void)pyobj_vec_push(&unreach, gc_refs.keys[i]);
         }
     }
+
     res.verify_residue_ns = now_ns() - t0;
     res.unreachable_total = (int64_t)(unreach.len);
 
@@ -965,15 +1069,18 @@ analyze_residue_cycles_stw(
 
     AUTO_HMAP(PyObjSizeMap, pyobj_size_map) unreach_idx = {0};
     (void)pyobj_size_map_reserve(&unreach_idx, unreach.len * 2);
+
     AUTO_VEC(U8Vec, u8_vec) unreach_tc = {0};
     if (!u8_vec_resize(&unreach_tc, unreach.len)) {
         return res;
     }
+
     for (size_t i = 0; i < unreach.len; i++) {
         size_t *slot = pyobj_size_map_get_or_insert(&unreach_idx, unreach.data[i], NULL);
         if (slot != NULL) {
             *slot = i;
         }
+
         TypeClass tc = classify_type(Py_TYPE(unreach.data[i]), kt);
         unreach_tc.data[i] = (uint8_t)tc;
         res.unreachable_by_class[tc]++;
@@ -984,6 +1091,7 @@ analyze_residue_cycles_stw(
     if (!size_vec_vec_resize(&adj, unreach.len)) {
         return res;
     }
+
     for (size_t i = 0; i < unreach.len; i++) {
         CompEdgeArg ca = {&unreach_idx, &adj, i};
         traverseproc trav = Py_TYPE(unreach.data[i])->tp_traverse;
@@ -991,21 +1099,26 @@ analyze_residue_cycles_stw(
             trav(unreach.data[i], comp_edge_cb, &ca);
         }
     }
+
     AUTO_VEC(U8Vec, u8_vec) seen = {0};
     if (!u8_vec_resize(&seen, unreach.len)) {
         return res;
     }
+
     AUTO_VEC(SizeVec, size_vec) comp_q = {0};
+
     for (size_t i = 0; i < unreach.len; i++) {
         if (seen.data[i]) {
             continue;
         }
+
         res.components_total++;
         bool all_priv = true;
         int64_t comp_size = 0;
         seen.data[i] = 1;
         size_vec_clear(&comp_q);
         (void)size_vec_push(&comp_q, i);
+
         size_t ch = 0;
         while (ch < comp_q.len) {
             size_t u = comp_q.data[ch++];
@@ -1013,6 +1126,7 @@ analyze_residue_cycles_stw(
             if (unreach_tc.data[u] != TC_PRIV_WRITER) {
                 all_priv = false;
             }
+
             const SizeVec *nbrs = &adj.data[u];
             for (size_t ni = 0; ni < nbrs->len; ni++) {
                 size_t v = nbrs->data[ni];
@@ -1022,6 +1136,7 @@ analyze_residue_cycles_stw(
                 }
             }
         }
+
         if (all_priv) {
             res.components_pure_priv++;
             res.objects_in_pure_priv_components += comp_size;
@@ -1048,11 +1163,13 @@ static int64_t
 count_interp_threads(PyInterpreterState *interp)
 {
     int64_t n = 0;
+
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         n++;
     }
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
+
     return n;
 }
 
@@ -1064,6 +1181,7 @@ i64_vec_to_py_list(const I64Vec *v)
     if (lst == NULL) {
         return NULL;
     }
+
     for (size_t i = 0; i < v->len; i++) {
         PyObject *x = PyLong_FromLongLong((long long)(v->data[i]));
         if (x == NULL) {
@@ -1072,6 +1190,7 @@ i64_vec_to_py_list(const I64Vec *v)
         }
         PyList_SET_ITEM(lst, (Py_ssize_t)i, x);
     }
+
     return lst;
 }
 
@@ -1084,12 +1203,14 @@ py_gc_measure_stw(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_TypeError, "gc_measure_stw() takes at most 1 argument (iters)");
         return NULL;
     }
+
     long iters = 20;
     if (nargs == 1) {
         iters = PyLong_AsLong(args[0]);
         if (iters == -1 && PyErr_Occurred()) {
             return NULL;
         }
+
         if (iters < 1) {
             iters = 1;
         }
@@ -1106,6 +1227,7 @@ py_gc_measure_stw(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     ) {
         return PyErr_NoMemory();
     }
+
     int64_t thread_count = 0;
 
     for (long i = 0; i < iters; i++) {
@@ -1115,6 +1237,7 @@ py_gc_measure_stw(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         thread_count = count_interp_threads(interp);
         _PyEval_StartTheWorld(interp);
         int64_t t2 = now_ns();
+
         (void)i64_vec_push(&stop_ns, t1 - t0);
         (void)i64_vec_push(&start_ns, t2 - t1);
         (void)i64_vec_push(&total_ns, t2 - t0);
@@ -1124,6 +1247,7 @@ py_gc_measure_stw(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     if (out == NULL) {
         return NULL;
     }
+
     if (
         dict_set_i64(out, "iters", iters) < 0 ||
         dict_set_i64(out, "thread_count", thread_count) < 0 ||
@@ -1134,6 +1258,7 @@ py_gc_measure_stw(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         Py_DECREF(out);
         return NULL;
     }
+
     return out;
 }
 RT_METHOD(
@@ -1151,12 +1276,14 @@ type_class_counts_to_dict(const int64_t counts[TC_COUNT])
     if (d == NULL) {
         return NULL;
     }
+
     for (int i = 0; i < TC_COUNT; i++) {
         if (dict_set_i64(d, TYPE_CLASS_NAMES[i], counts[i]) < 0) {
             Py_DECREF(d);
             return NULL;
         }
     }
+
     return d;
 }
 
@@ -1169,6 +1296,7 @@ cmp_foreign_item(const void *pa, const void *pb)
     if (a->summary.count != b->summary.count) {
         return (a->summary.count > b->summary.count) ? -1 : 1;
     }
+
     return strcmp(a->name, b->name);
 }
 
@@ -1180,19 +1308,23 @@ foreign_map_to_top_list(const ForeignMap *m, long max_foreign)
     if (!foreign_item_vec_reserve(&items, m->len)) {
         return PyErr_NoMemory();
     }
+
     for (size_t i = 0; i < m->cap; i++) {
         if (m->states[i] == HTAB_OCCUPIED) {
             (void)foreign_item_vec_push(&items, (ForeignItem){m->keys[i], m->vals[i]});
         }
     }
+
     if (items.len > 1) {
         qsort(items.data, items.len, sizeof(ForeignItem), cmp_foreign_item);
     }
+
     size_t limit = items.len < (size_t)max_foreign ? items.len : (size_t)max_foreign;
     PyObject *lst = PyList_New((Py_ssize_t)limit);
     if (lst == NULL) {
         return NULL;
     }
+
     for (size_t i = 0; i < limit; i++) {
         PyObject *tup = Py_BuildValue(
             "(sLL)",
@@ -1200,12 +1332,15 @@ foreign_map_to_top_list(const ForeignMap *m, long max_foreign)
             (long long)(items.data[i].summary.count),
             (long long)(items.data[i].summary.edges)
         );
+
         if (tup == NULL) {
             Py_DECREF(lst);
             return NULL;
         }
+
         PyList_SET_ITEM(lst, (Py_ssize_t)i, tup);
     }
+
     return lst;
 }
 
@@ -1221,8 +1356,10 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         );
         return NULL;
     }
+
     PyObject *sample_user_type = (nargs >= 1 && args[0] != Py_None) ? args[0] : NULL;
     PyObject *deque_type = (nargs >= 2 && args[1] != Py_None) ? args[1] : NULL;
+
     bool include_cycles = true;
     if (nargs >= 3) {
         int b = PyObject_IsTrue(args[2]);
@@ -1231,12 +1368,14 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         }
         include_cycles = (b != 0);
     }
+
     long max_foreign = 20;
     if (nargs >= 4) {
         max_foreign = PyLong_AsLong(args[3]);
         if (max_foreign == -1 && PyErr_Occurred()) {
             return NULL;
         }
+
         if (max_foreign < 0) {
             max_foreign = 0;
         }
@@ -1317,6 +1456,7 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     if (interp->dict != NULL) {
         mark_visit_cb(interp->dict, &mw);
     }
+
     for (size_t i = 0; i < interp->types.builtins.num_initialized; i++) {
         managed_static_type_state *ts = &interp->types.builtins.initialized[i];
         if (ts->tp_dict != NULL) {
@@ -1326,6 +1466,7 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             mark_visit_cb(ts->tp_subclasses, &mw);
         }
     }
+
     for (size_t i = 0; i < interp->types.for_extensions.num_initialized; i++) {
         managed_static_type_state *ts = &interp->types.for_extensions.initialized[i];
         if (ts->tp_dict != NULL) {
@@ -1335,6 +1476,7 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             mark_visit_cb(ts->tp_subclasses, &mw);
         }
     }
+
     drain_mark_queue(&mw);
     mark_global_roots_ns = now_ns() - t_mg0;
     marked_global_roots = (int64_t)(visited.len);
@@ -1356,16 +1498,19 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (pyobj_set_contains(&visited, sr_obj)) {
             continue;
         }
+
         TypeClass tc = classify_type(Py_TYPE(sr_obj), &kt);
         if (tc == TC_PRIV_WRITER) {
             (void)pyobj_vec_push(&deferred_priv_candidates, sr_obj);
             continue;
         }
+
         bool inserted = false;
         if (pyobj_set_insert(&visited, sr_obj, &inserted) && inserted) {
             (void)pyobj_vec_push(&queue, sr_obj);
         }
     }
+
     drain_mark_queue(&mw);
 
     // Any remaining candidate still not in `visited` is reachable ONLY directly from a stack slot (not globals or any
@@ -1383,6 +1528,7 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             }
         }
     }
+
     mark_stack_rule91_ns = now_ns() - t_ms0;
     marked_with_stacks_rule91 = (int64_t)(visited.len);
 
@@ -1395,6 +1541,7 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             trav(pr, mark_visit_cb, &mw);
         }
     }
+
     drain_mark_queue(&mw);
     mark_stack_priv_ns = now_ns() - t_mp0;
     marked_total = (int64_t)(visited.len);
@@ -1408,6 +1555,7 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         PyTypeObject *tp = Py_TYPE(op);
         TypeClass tc = classify_type(tp, &kt);
         all_by_class[tc]++;
+
         bool is_marked = pyobj_set_contains(&visited, op);
         if (is_marked) {
             marked_by_class[tc]++;
@@ -1422,6 +1570,7 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
                 }
             }
         }
+
         if (tc == TC_FOREIGN) {
             const char *tname = (tp->tp_name != NULL) ? tp->tp_name : "<unknown>";
             ForeignSummary *fs = foreign_map_get_or_insert_name(&foreign_all_map, tname);
@@ -1430,6 +1579,7 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             }
         }
     }
+
     residue_total = (int64_t)(residue.len);
 
     // 5. Time tp_traverse on all unmarked residue (update_refs traversal cost) and on foreign residue only (Phase 3).
@@ -1454,6 +1604,7 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             trav(op, count_edge_cb, &ec);
         }
         residue_edges_foreign += ec.edges;
+
         const char *tname = (tp->tp_name != NULL) ? tp->tp_name : "<unknown>";
         ForeignSummary *fs = foreign_map_get_or_insert_name(&foreign_res_map, tname);
         if (fs != NULL) {
@@ -1586,6 +1737,7 @@ py_gc_snapshot(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         Py_DECREF(out);
         return NULL;
     }
+
     return out;
 }
 RT_METHOD(
@@ -1637,28 +1789,35 @@ pin_handle_child_locked(PinTraverseCtx *ctx, PyObject *child)
     if (child == NULL) {
         return;
     }
+
     ctx->st->edges_seen++;
+
     uint8_t bits = _Py_atomic_load_uint8_relaxed(&child->ob_gc_bits);
     if ((bits & _PyGC_BITS_TRACKED) == 0 || (bits & _PyGC_BITS_FROZEN) != 0) {
         ctx->st->skipped_untracked++;
         return;
     }
+
     if (pyobj_set_contains(ctx->visited, child)) {
         ctx->st->skipped_seen++;
         return;
     }
+
     if (!pyobj_vec_reserve(ctx->worklist, ctx->worklist->len + 1)) {
         return;
     }
+
     if (!pyobj_set_insert(ctx->visited, child, NULL)) {
         return;
     }
+
     if (ctx->mode == PIN_LOCK_PLAIN_INCREF) {
         Py_INCREF(child);
     }
     else {
         _Py_NewRefWithLock(child);
     }
+
     ctx->st->pins++;
     (void)pyobj_vec_push(ctx->worklist, child);
 }
@@ -1671,19 +1830,24 @@ pin_handle_child_try_incref(PinTraverseCtx *ctx, PyObject **slot)
     if (child == NULL) {
         return;
     }
+
     ctx->st->edges_seen++;
+
     uint8_t bits = _Py_atomic_load_uint8_relaxed(&child->ob_gc_bits);
     if ((bits & _PyGC_BITS_TRACKED) == 0 || (bits & _PyGC_BITS_FROZEN) != 0) {
         ctx->st->skipped_untracked++;
         return;
     }
+
     if (pyobj_set_contains(ctx->visited, child)) {
         ctx->st->skipped_seen++;
         return;
     }
+
     if (!pyobj_vec_reserve(ctx->worklist, ctx->worklist->len + 1)) {
         return;
     }
+
     if (!_Py_TryIncrefCompare(slot, child)) {
         Py_ssize_t sh = _Py_atomic_load_ssize_relaxed(&child->ob_ref_shared);
         if (sh == 0) {
@@ -1694,10 +1858,12 @@ pin_handle_child_try_incref(PinTraverseCtx *ctx, PyObject **slot)
         }
         return;
     }
+
     if (!pyobj_set_insert(ctx->visited, child, NULL)) {
         Py_DECREF(child);
         return;
     }
+
     ctx->st->pins++;
     (void)pyobj_vec_push(ctx->worklist, child);
 }
@@ -1722,6 +1888,7 @@ pin_walk_dict(PinTraverseCtx *ctx, PyObject *parent)
     PyDictKeysObject *dk = mp->ma_keys;
     PyDictValues *vals = mp->ma_values;
     Py_ssize_t n = dk->dk_nentries;
+
     if (vals != NULL) {
         for (Py_ssize_t i = 0; i < n; i++) {
             pin_visit_slot(ctx, &vals->values[i]);
@@ -1748,6 +1915,7 @@ pin_walk_list(PinTraverseCtx *ctx, PyObject *parent)
 {
     Py_ssize_t n = Py_SIZE(parent);
     PyObject **items = _PyList_ITEMS(parent);
+
     if (items != NULL) {
         for (Py_ssize_t i = 0; i < n; i++) {
             pin_visit_slot(ctx, &items[i]);
@@ -1762,6 +1930,7 @@ pin_walk_set(PinTraverseCtx *ctx, PyObject *parent)
     PySetObject *so = (PySetObject *)parent;
     Py_ssize_t mask = so->mask;
     setentry *tbl = so->table;
+
     for (Py_ssize_t i = 0; i <= mask; i++) {
         PyObject *key = tbl[i].key;
         if (key != NULL && key != _PySet_Dummy) {
@@ -1795,6 +1964,7 @@ pin_walk_instance(PinTraverseCtx *ctx, PyObject *parent, PyTypeObject *tp)
             }
         }
     }
+
     // Walk __slots__ along MRO (Py_T_OBJECT_EX / Py_T_OBJECT).
     PyObject *mro = tp->tp_mro;
     if (mro != NULL && PyTuple_Check(mro)) {
@@ -1805,6 +1975,7 @@ pin_walk_instance(PinTraverseCtx *ctx, PyObject *parent, PyTypeObject *tp)
             if (mp == NULL) {
                 continue;
             }
+
             for (; mp->name != NULL; mp++) {
                 if (
                     (mp->type == Py_T_OBJECT_EX || mp->type == _Py_T_OBJECT) &&
@@ -1828,9 +1999,11 @@ traverse_safe_children_pin(PyObject *parent, PinTraverseCtx *ctx)
     if (tp == &PyTuple_Type) {
         Py_ssize_t n = PyTuple_GET_SIZE(parent);
         PyObject **items = _PyTuple_ITEMS(parent);
+
         for (Py_ssize_t i = 0; i < n; i++) {
             pin_visit_slot(ctx, &items[i]);
         }
+
         return;
     }
 
@@ -1839,6 +2012,7 @@ traverse_safe_children_pin(PyObject *parent, PinTraverseCtx *ctx)
         PyDictObject *mp = (PyDictObject *)parent;
         PyDictKeysObject *dk = mp->ma_keys;
         Py_ssize_t n = dk->dk_nentries;
+
         if (DK_IS_UNICODE(dk)) {
             PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(dk);
             for (Py_ssize_t i = 0; i < n; i++) {
@@ -1852,6 +2026,7 @@ traverse_safe_children_pin(PyObject *parent, PinTraverseCtx *ctx)
                 pin_visit_slot(ctx, &ep[i].me_value);
             }
         }
+
         return;
     }
 
@@ -1866,6 +2041,7 @@ traverse_safe_children_pin(PyObject *parent, PinTraverseCtx *ctx)
             pin_walk_dict(ctx, parent);
             Py_END_CRITICAL_SECTION();
         }
+
         return;
     }
 
@@ -1880,6 +2056,7 @@ traverse_safe_children_pin(PyObject *parent, PinTraverseCtx *ctx)
             pin_walk_list(ctx, parent);
             Py_END_CRITICAL_SECTION();
         }
+
         return;
     }
 
@@ -1894,6 +2071,7 @@ traverse_safe_children_pin(PyObject *parent, PinTraverseCtx *ctx)
             pin_walk_set(ctx, parent);
             Py_END_CRITICAL_SECTION();
         }
+
         return;
     }
 
@@ -1908,6 +2086,7 @@ traverse_safe_children_pin(PyObject *parent, PinTraverseCtx *ctx)
             pin_walk_instance(ctx, parent, tp);
             Py_END_CRITICAL_SECTION();
         }
+
         return;
     }
 
@@ -1926,11 +2105,13 @@ py_gc_bench_pin(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         );
         return NULL;
     }
+
     PyObject *root = args[0];
     const char *mode_s = PyUnicode_AsUTF8(args[1]);
     if (mode_s == NULL) {
         return NULL;
     }
+
     PinMode mode = PIN_STW;
     if (strcmp(mode_s, "stw") == 0) {
         mode = PIN_STW;
@@ -1956,6 +2137,7 @@ py_gc_bench_pin(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (batch_qsbr == -1 && PyErr_Occurred()) {
             return NULL;
         }
+
         if (batch_qsbr < 1) {
             batch_qsbr = 1;
         }
@@ -1973,11 +2155,13 @@ py_gc_bench_pin(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     if (mode == PIN_STW) {
         PyInterpreterState *interp = PyInterpreterState_Get();
         MarkWork mw = {&visited, &worklist, 0};
+
         int64_t t0 = now_ns();
         _PyEval_StopTheWorld(interp);
         mark_visit_cb(root, &mw);
         drain_mark_queue(&mw);
         _PyEval_StartTheWorld(interp);
+
         st.elapsed_ns = now_ns() - t0;
         st.visited = (int64_t)(visited.len);
         st.edges_seen = mw.edges;
@@ -1985,6 +2169,7 @@ py_gc_bench_pin(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     else {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)(PyThreadState_Get());
         PinTraverseCtx ctx = {&kt, mode, &visited, &worklist, &st};
+
         int64_t t0 = now_ns();
         if (pyobj_set_insert(&visited, root, NULL) && pyobj_vec_push(&worklist, root)) {
             Py_INCREF(root);
@@ -1998,6 +2183,7 @@ py_gc_bench_pin(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             st.visited++;
             traverse_safe_children_pin(cur, &ctx);
             Py_DECREF(cur);
+
             since_qsbr++;
             if (since_qsbr >= batch_qsbr) {
                 since_qsbr = 0;
@@ -2007,10 +2193,12 @@ py_gc_bench_pin(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
                 }
             }
         }
+
         if (ts->qsbr != NULL) {
             _Py_qsbr_quiescent_state(ts->qsbr);
             st.qsbr_reports++;
         }
+
         st.elapsed_ns = now_ns() - t0;
     }
 
@@ -2018,6 +2206,7 @@ py_gc_bench_pin(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     if (out == NULL) {
         return NULL;
     }
+
     bool ok = true;
     ok = ok && dict_set_i64(out, "visited", st.visited) == 0;
     ok = ok && dict_set_i64(out, "edges_seen", st.edges_seen) == 0;
@@ -2030,10 +2219,12 @@ py_gc_bench_pin(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     ok = ok && dict_set_i64(out, "qsbr_reports", st.qsbr_reports) == 0;
     ok = ok && dict_set_i64(out, "unsupported_nodes", st.unsupported_nodes) == 0;
     ok = ok && dict_set_i64(out, "elapsed_ns", st.elapsed_ns) == 0;
+
     if (!ok) {
         Py_DECREF(out);
         return NULL;
     }
+
     return out;
 }
 RT_METHOD(
@@ -2052,6 +2243,7 @@ py_gc_inspect_refstate(PyObject *module, PyObject *arg)
         PyErr_SetString(PyExc_TypeError, "gc_inspect_refstate expects a list");
         return NULL;
     }
+
     int64_t total = PyList_GET_SIZE(arg);
     int64_t owned_by_me = 0;
     int64_t unowned_tid0 = 0;
@@ -2071,12 +2263,14 @@ py_gc_inspect_refstate(PyObject *module, PyObject *arg)
         else if (_Py_atomic_load_uintptr_relaxed(&op->ob_tid) == _Py_UNOWNED_TID) {
             unowned_tid0++;
         }
+
         if (_PyObject_IsUniquelyReferenced(op)) {
             uniquely_ref++;
         }
         if (_PyObject_GC_IS_SHARED(op)) {
             gc_shared_bit++;
         }
+
         Py_ssize_t sh = _Py_atomic_load_ssize_relaxed(&op->ob_ref_shared);
         if (sh == 0) {
             shared_zero++;
@@ -2102,6 +2296,7 @@ py_gc_inspect_refstate(PyObject *module, PyObject *arg)
     if (out == NULL) {
         return NULL;
     }
+
     bool ok = true;
     ok = ok && dict_set_i64(out, "total", total) == 0;
     ok = ok && dict_set_i64(out, "owned_by_me", owned_by_me) == 0;
@@ -2113,10 +2308,12 @@ py_gc_inspect_refstate(PyObject *module, PyObject *arg)
     ok = ok && dict_set_i64(out, "shared_maybe_weakref", shared_maybe_wr) == 0;
     ok = ok && dict_set_i64(out, "shared_queued", shared_queued) == 0;
     ok = ok && dict_set_i64(out, "shared_merged", shared_merged) == 0;
+
     if (!ok) {
         Py_DECREF(out);
         return NULL;
     }
+
     return out;
 }
 RT_METHOD(
@@ -2135,10 +2332,12 @@ py_gc_bench_mutator_refops(PyObject *module, PyObject *const *args, Py_ssize_t n
         PyErr_SetString(PyExc_TypeError, "gc_bench_mutator_refops(objs_list, rounds)");
         return NULL;
     }
+
     long rounds = PyLong_AsLong(args[1]);
     if (rounds == -1 && PyErr_Occurred()) {
         return NULL;
     }
+
     if (rounds < 1) {
         rounds = 1;
     }
@@ -2146,6 +2345,7 @@ py_gc_bench_mutator_refops(PyObject *module, PyObject *const *args, Py_ssize_t n
     Py_ssize_t n = PyList_GET_SIZE(args[0]);
     PyObject **items = _PyList_ITEMS(args[0]);
     int64_t unique_hits = 0;
+
     int64_t t0 = now_ns();
     for (long r = 0; r < rounds; r++) {
         for (Py_ssize_t i = 0; i < n; i++) {
@@ -2163,6 +2363,7 @@ py_gc_bench_mutator_refops(PyObject *module, PyObject *const *args, Py_ssize_t n
     if (out == NULL) {
         return NULL;
     }
+
     if (
         dict_set_i64(out, "elapsed_ns", elapsed_ns) < 0 ||
         dict_set_i64(out, "ops", (int64_t)n * rounds) < 0 ||
@@ -2171,6 +2372,7 @@ py_gc_bench_mutator_refops(PyObject *module, PyObject *const *args, Py_ssize_t n
         Py_DECREF(out);
         return NULL;
     }
+
     return out;
 }
 RT_METHOD(
@@ -2210,9 +2412,11 @@ sample_qsbr_state(PyInterpreterState *interp, bool world_stopped)
     qs.thread_free_chunks = world_stopped ? 0 : -1;
 
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
         qs.thread_count++;
+
         if (ts->qsbr != NULL) {
             uint64_t seq = _Py_atomic_load_uint64_relaxed(&ts->qsbr->seq);
             if (seq == QSBR_OFFLINE) {
@@ -2227,10 +2431,12 @@ sample_qsbr_state(PyInterpreterState *interp, bool world_stopped)
                     }
                 }
             }
+
             qs.deferred_count += __atomic_load_n(&ts->qsbr->deferred_count, __ATOMIC_RELAXED);
             qs.deferred_memory += (uint64_t)(__atomic_load_n(&ts->qsbr->deferred_memory, __ATOMIC_RELAXED));
             qs.deferred_page_memory += (uint64_t)(__atomic_load_n(&ts->qsbr->deferred_page_memory, __ATOMIC_RELAXED));
         }
+
         if (world_stopped) {
             if (ts->mimalloc.initialized) {
                 struct llist_node *node = NULL;
@@ -2238,12 +2444,14 @@ sample_qsbr_state(PyInterpreterState *interp, bool world_stopped)
                     qs.delayed_pages++;
                 }
             }
+
             struct llist_node *fnode = NULL;
             llist_for_each(fnode, &ts->mem_free_queue) {
                 qs.thread_free_chunks++;
             }
         }
     }
+
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 
     PyMutex_Lock(&interp->mem_free_queue.mutex);
@@ -2266,6 +2474,7 @@ qsbr_snapshot_to_dict(const QsbrSnapshot *qs)
     if (out == NULL) {
         return NULL;
     }
+
     bool ok = true;
     ok = ok && dict_set_u64(out, "wr_seq", qs->wr_seq) == 0;
     ok = ok && dict_set_u64(out, "rd_seq", qs->rd_seq) == 0;
@@ -2279,10 +2488,12 @@ qsbr_snapshot_to_dict(const QsbrSnapshot *qs)
     ok = ok && dict_set_i64(out, "delayed_pages", qs->delayed_pages) == 0;
     ok = ok && dict_set_i64(out, "thread_free_chunks", qs->thread_free_chunks) == 0;
     ok = ok && dict_set_i64(out, "interp_free_chunks", qs->interp_free_chunks) == 0;
+
     if (!ok) {
         Py_DECREF(out);
         return NULL;
     }
+
     return out;
 }
 
@@ -2295,6 +2506,7 @@ py_gc_qsbr_stats(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_TypeError, "gc_qsbr_stats() takes at most 1 argument (stw)");
         return NULL;
     }
+
     bool use_stw = false;
     if (nargs == 1) {
         int b = PyObject_IsTrue(args[0]);
@@ -2314,6 +2526,7 @@ py_gc_qsbr_stats(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     else {
         qs = sample_qsbr_state(interp, false);
     }
+
     return qsbr_snapshot_to_dict(&qs);
 }
 RT_METHOD(
@@ -2332,26 +2545,31 @@ py_gc_qsbr_hold(PyObject *module, PyObject *arg)
     if (hold_ms == -1.0 && PyErr_Occurred()) {
         return NULL;
     }
+
     if (hold_ms < 0.0) {
         hold_ms = 0.0;
     }
+
     if (hold_ms > 500.0) {
         hold_ms = 500.0;
     }
 
     PyInterpreterState *interp = PyInterpreterState_Get();
     _PyThreadStateImpl *ts = (_PyThreadStateImpl *)(PyThreadState_Get());
+
     int64_t t0 = now_ns();
     uint64_t start_seq = 0;
     if (ts->qsbr != NULL) {
         _Py_qsbr_quiescent_state(ts->qsbr);
         start_seq = _Py_atomic_load_uint64_relaxed(&ts->qsbr->seq);
     }
+
     if (hold_ms > 0.0) {
         int64_t total_ns = (int64_t)(hold_ms * 1000000.0);
         struct timespec req = {total_ns / INT64_C(1000000000), total_ns % INT64_C(1000000000)};
         (void)nanosleep(&req, NULL);
     }
+
     int64_t hold_ns = now_ns() - t0;
 
     // Sample exact peak QSBR backlog across all threads BEFORE releasing our held sequence!
@@ -2368,6 +2586,7 @@ py_gc_qsbr_hold(PyObject *module, PyObject *arg)
     if (out == NULL) {
         return NULL;
     }
+
     if (
         dict_set_i64(out, "hold_ns", hold_ns) < 0 ||
         dict_set_u64(out, "start_seq", start_seq) < 0
@@ -2375,6 +2594,7 @@ py_gc_qsbr_hold(PyObject *module, PyObject *arg)
         Py_DECREF(out);
         return NULL;
     }
+
     return out;
 }
 RT_METHOD(
@@ -2418,6 +2638,7 @@ py_gc_symbol_recon(PyObject *module, PyObject *Py_UNUSED(ignored))
     if (out == NULL) {
         return NULL;
     }
+
     for (size_t i = 0; i < sizeof(symbols) / sizeof(symbols[0]); i++) {
         void *addr = dlsym(RTLD_DEFAULT, symbols[i]);
         if (dict_set_u64(out, symbols[i], (uintptr_t)addr) < 0) {
@@ -2425,6 +2646,7 @@ py_gc_symbol_recon(PyObject *module, PyObject *Py_UNUSED(ignored))
             return NULL;
         }
     }
+
     return out;
 }
 RT_METHOD(
@@ -2480,8 +2702,10 @@ mark_bitmap_free(MarkBitmap *bm)
     for (size_t i = 0; i < bm->chunks.len; i++) {
         free(bm->chunks.data[i]);
     }
+
     u64ptr_vec_free(&bm->chunks);
     free(bm->entries);
+
     bm->entries = NULL;
     bm->entries_cap = 0;
     bm->last_key = MB_EMPTY_KEY;
@@ -2506,16 +2730,20 @@ mark_bitmap_find_chunk(const MarkBitmap *bm, uint64_t key)
     if (bm->entries_cap == 0) {
         return NULL;
     }
+
     const size_t mask = bm->entries_cap - 1;
     size_t idx = mark_bitmap_hash_key(key, mask);
+
     for (;;) {
         const MarkDirEntry *e = &bm->entries[idx];
         if (e->key == key) {
             return e->words;
         }
+
         if (e->key == MB_EMPTY_KEY) {
             return NULL;
         }
+
         idx = (idx + 1) & mask;
     }
 }
@@ -2535,9 +2763,11 @@ mark_bitmap_test_cached(
         *cache_key = key;
         *cache_words = words;
     }
+
     if (words == NULL) {
         return false;
     }
+
     uint64_t bit_idx = (uint64_t)(addr >> MB_ADDR_SHIFT) & MB_CHUNK_BIT_MASK;
     return (words[bit_idx >> 6] & (UINT64_C(1) << (bit_idx & 63))) != 0;
 }
@@ -2551,22 +2781,26 @@ mark_bitmap_grow_directory(MarkBitmap *bm, size_t new_cap)
         bm->oom = true;
         return false;
     }
+
     for (size_t i = 0; i < new_cap; i++) {
         next[i].key = MB_EMPTY_KEY;
         next[i].words = NULL;
     }
+
     const size_t mask = new_cap - 1;
     for (size_t i = 0; i < bm->entries_cap; i++) {
         const MarkDirEntry *e = &bm->entries[i];
         if (e->key == MB_EMPTY_KEY) {
             continue;
         }
+
         size_t idx = mark_bitmap_hash_key(e->key, mask);
         while (next[idx].key != MB_EMPTY_KEY) {
             idx = (idx + 1) & mask;
         }
         next[idx] = *e;
     }
+
     free(bm->entries);
     bm->entries = next;
     bm->entries_cap = new_cap;
@@ -2580,6 +2814,7 @@ mark_bitmap_get_or_alloc_chunk(MarkBitmap *bm, uint64_t key)
     if (key == bm->last_key && bm->last_words != NULL) {
         return bm->last_words;
     }
+
     if (bm->entries_cap == 0) {
         if (!mark_bitmap_grow_directory(bm, 256)) {
             return NULL;
@@ -2590,8 +2825,10 @@ mark_bitmap_get_or_alloc_chunk(MarkBitmap *bm, uint64_t key)
             return NULL;
         }
     }
+
     const size_t mask = bm->entries_cap - 1;
     size_t idx = mark_bitmap_hash_key(key, mask);
+
     for (;;) {
         MarkDirEntry *e = &bm->entries[idx];
         if (e->key == key) {
@@ -2599,23 +2836,27 @@ mark_bitmap_get_or_alloc_chunk(MarkBitmap *bm, uint64_t key)
             bm->last_words = e->words;
             return e->words;
         }
+
         if (e->key == MB_EMPTY_KEY) {
             uint64_t *words = (uint64_t *)calloc(MB_CHUNK_WORDS, sizeof(uint64_t));
             if (words == NULL) {
                 bm->oom = true;
                 return NULL;
             }
+
             if (!u64ptr_vec_push(&bm->chunks, words)) {
                 free(words);
                 bm->oom = true;
                 return NULL;
             }
+
             e->key = key;
             e->words = words;
             bm->last_key = key;
             bm->last_words = words;
             return words;
         }
+
         idx = (idx + 1) & mask;
     }
 }
@@ -2630,12 +2871,14 @@ mark_bitmap_test_and_set(MarkBitmap *bm, const void *p)
     if (words == NULL) {
         return false;
     }
+
     uint64_t bit_idx = (uint64_t)(addr >> MB_ADDR_SHIFT) & MB_CHUNK_BIT_MASK;
     uint64_t *w = &words[bit_idx >> 6];
     uint64_t mask = UINT64_C(1) << (bit_idx & 63);
     if ((*w & mask) != 0) {
         return false;
     }
+
     *w |= mask;
     bm->bits_set++;
     return true;
@@ -2656,13 +2899,16 @@ computed_dict_ptr(PyObject *obj, PyTypeObject *tp)
     if (dictoff == 0) {
         return NULL;
     }
+
     if (dictoff > 0) {
         return (PyObject **)((char *)obj + dictoff);
     }
+
     Py_ssize_t sz = Py_SIZE(obj);
     if (sz < 0) {
         sz = -sz;
     }
+
     Py_ssize_t size = (tp->tp_basicsize + sz * tp->tp_itemsize + 7) & ~(Py_ssize_t)7;
     return (PyObject **)((char *)obj + size + dictoff);
 }
@@ -2677,6 +2923,7 @@ member_slot_ptr(PyObject *obj, const PyMemberDef *mp)
         extra = (extra + 7) & ~(Py_ssize_t)7;
         addr += extra;
     }
+
     return addr;
 }
 
@@ -2697,6 +2944,7 @@ sweep_page_unmarked_stw(
     if (cap == 0 || page->page_start == NULL || page->block_size == 0) {
         return;
     }
+
     const uint8_t *start = page->page_start;
     const size_t bsize = page->block_size;
     mi_block_t *tf = mi_page_thread_free(page);
@@ -2705,6 +2953,7 @@ sweep_page_unmarked_stw(
     if (page->used == 0 && tf == NULL && !has_delayed) {
         return;
     }
+
     if (
         page->used == cap &&
         page->free == NULL &&
@@ -2715,6 +2964,7 @@ sweep_page_unmarked_stw(
         for (uint16_t i = 0; i < cap; i++) {
             inspect_block(start + (size_t)i * bsize, obj_offset, ctx);
         }
+
         return;
     }
 
@@ -2722,15 +2972,18 @@ sweep_page_unmarked_stw(
     if (!u64_vec_resize(free_bits, nwords)) {
         return;
     }
+
     memset(free_bits->data, 0, nwords * sizeof(uint64_t));
     if ((cap & 63) != 0) {
         free_bits->data[nwords - 1] = ~UINT64_C(0) << (cap & 63);
     }
+
     int64_t steps = 0;
     int64_t mfree = 0;
     mark_freelist_chain(page, page->free, start, bsize, cap, free_bits, &steps, &mfree);
     mark_freelist_chain(page, page->local_free, start, bsize, cap, free_bits, &steps, &mfree);
     mark_freelist_chain(page, tf, start, bsize, cap, free_bits, &steps, &mfree);
+
     if (has_delayed) {
         for (size_t di = 0; di < delayed_blocks->len; di++) {
             const uint8_t *bp = (const uint8_t *)(delayed_blocks->data[di]);
@@ -2810,10 +3063,12 @@ marker_init(ConcurrentMarker *m, PyInterpreterState *interp, const KnownTypes *k
     m->interp = interp;
     m->kt = *kt;
     mark_bitmap_init(&m->bitmap);
+
     if (!pyobj_vec_reserve(&m->worklist, 65536)) {
         m->oom = true;
         return false;
     }
+
     return true;
 }
 
@@ -2825,6 +3080,7 @@ marker_free(ConcurrentMarker *m)
     for (size_t i = 0; i < m->worklist.len; i++) {
         Py_DECREF(m->worklist.data[i]);
     }
+
     pyobj_vec_free(&m->worklist);
     mark_bitmap_free(&m->bitmap);
 }
@@ -2844,22 +3100,27 @@ marker_visit_child(ConcurrentMarker *m, PyObject *child)
     if (child == NULL || marker_failed(m)) {
         return;
     }
+
     m->st.edges_seen++;
+
     uint8_t bits = _Py_atomic_load_uint8_relaxed(&child->ob_gc_bits);
     if ((bits & _PyGC_BITS_TRACKED) == 0) {
         m->st.skipped_untracked++;
         return;
     }
+
     if (!pyobj_vec_reserve(&m->worklist, m->worklist.len + 1)) {
         m->oom = true;
         return;
     }
+
     if (!mark_bitmap_test_and_set(&m->bitmap, child)) {
         if (!m->bitmap.oom) {
             m->st.skipped_marked++;
         }
         return;
     }
+
     Py_INCREF(child);
     m->st.pins++;
     (void)pyobj_vec_push(&m->worklist, child);
@@ -2872,17 +3133,21 @@ marker_enqueue_root_stw(ConcurrentMarker *m, PyObject *obj)
     if (obj == NULL || marker_failed(m)) {
         return false;
     }
+
     uint8_t bits = _Py_atomic_load_uint8_relaxed(&obj->ob_gc_bits);
     if ((bits & _PyGC_BITS_TRACKED) == 0) {
         return false;
     }
+
     if (!pyobj_vec_reserve(&m->worklist, m->worklist.len + 1)) {
         m->oom = true;
         return false;
     }
+
     if (!mark_bitmap_test_and_set(&m->bitmap, obj)) {
         return false;
     }
+
     Py_INCREF(obj);
     m->st.pins++;
     (void)pyobj_vec_push(&m->worklist, obj);
@@ -2906,16 +3171,19 @@ marker_pin_stackref(ConcurrentMarker *m, _PyStackRef sr)
     if (obj == NULL) {
         return;
     }
+
     uint8_t bits = _Py_atomic_load_uint8_relaxed(&obj->ob_gc_bits);
     if ((bits & _PyGC_BITS_TRACKED) == 0) {
         return;
     }
+
     if (classify_type(Py_TYPE(obj), &m->kt) == TC_PRIV_WRITER) {
         // Leave unmarked during STW #1: if reachable via any heap edge it will be discovered and safely
         // traversed during concurrent mark; if strictly stack-only it stays untouched until STW #2.
         m->st.stack_priv_roots_skipped++;
         return;
     }
+
     if (marker_enqueue_root_stw(m, obj)) {
         m->st.stack_roots_pinned++;
     }
@@ -2926,6 +3194,7 @@ static void
 marker_snapshot_roots_stw(ConcurrentMarker *m)
 {
     PyInterpreterState *interp = m->interp;
+
     int64_t t0 = now_ns();
     _PyEval_StopTheWorld(interp);
     int64_t t1 = now_ns();
@@ -2940,6 +3209,7 @@ marker_snapshot_roots_stw(ConcurrentMarker *m)
         marker_pin_global(m, mts->tp_dict);
         marker_pin_global(m, mts->tp_subclasses);
     }
+
     for (size_t i = 0; i < interp->types.for_extensions.num_initialized; i++) {
         managed_static_type_state *mts = &interp->types.for_extensions.initialized[i];
         marker_pin_global(m, mts->tp_dict);
@@ -2948,22 +3218,28 @@ marker_snapshot_roots_stw(ConcurrentMarker *m)
 
     // Pin live thread stack roots, skipping direct stack-only list/set containers per §9.1.
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
+
         for (_PyInterpreterFrame *f = t->current_frame; f != NULL; f = f->previous) {
             if (f->owner > FRAME_OWNED_BY_FRAME_OBJECT || f->stackpointer == NULL) {
                 continue;
             }
+
             marker_pin_stackref(m, f->f_funcobj);
             marker_pin_stackref(m, f->f_executable);
+
             for (_PyStackRef *p = f->localsplus; p < f->stackpointer; p++) {
                 marker_pin_stackref(m, *p);
             }
         }
+
         for (_PyCStackRef *cr = ts->c_stack_refs; cr != NULL; cr = cr->next) {
             marker_pin_stackref(m, cr->ref);
         }
     }
+
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 
     int64_t t2 = now_ns();
@@ -2978,6 +3254,7 @@ marker_walk_tuple_items(ConcurrentMarker *m, PyObject *parent)
 {
     Py_ssize_t n = PyTuple_GET_SIZE(parent);
     PyObject **items = _PyTuple_ITEMS(parent);
+
     for (Py_ssize_t i = 0; i < n; i++) {
         if (i + 4 < n && items[i + 4] != NULL) {
             __builtin_prefetch(items[i + 4], 0, 1);
@@ -2994,6 +3271,7 @@ marker_walk_dict_contents(ConcurrentMarker *m, PyObject *parent)
     PyDictKeysObject *dk = mp->ma_keys;
     PyDictValues *vals = mp->ma_values;
     Py_ssize_t n = dk->dk_nentries;
+
     if (vals != NULL) {
         for (Py_ssize_t i = 0; i < n; i++) {
             if (i + 4 < n && vals->values[i + 4] != NULL) {
@@ -3029,6 +3307,7 @@ marker_walk_list_contents(ConcurrentMarker *m, PyObject *parent)
     if (items == NULL) {
         return;
     }
+
     for (Py_ssize_t i = 0; i < n; i++) {
         if (i + 4 < n && items[i + 4] != NULL) {
             __builtin_prefetch(items[i + 4], 0, 1);
@@ -3044,6 +3323,7 @@ marker_walk_set_contents(ConcurrentMarker *m, PyObject *parent)
     PySetObject *so = (PySetObject *)parent;
     Py_ssize_t mask = so->mask;
     setentry *tbl = so->table;
+
     for (Py_ssize_t i = 0; i <= mask; i++) {
         PyObject *key = tbl[i].key;
         if (key != NULL && key != _PySet_Dummy) {
@@ -3100,6 +3380,7 @@ marker_walk_subtype_unlocked(ConcurrentMarker *m, PyObject *parent, PyTypeObject
                 }
             }
         }
+
         base = base->tp_base;
     }
 
@@ -3113,6 +3394,7 @@ marker_walk_subtype_unlocked(ConcurrentMarker *m, PyObject *parent, PyTypeObject
     if (base == NULL || base->tp_traverse == NULL) {
         return;
     }
+
     if ((base->tp_flags & Py_TPFLAGS_DICT_SUBCLASS) != 0 || base == &PyFrozenDict_Type) {
         marker_walk_dict_contents(m, parent);
     }
@@ -3151,16 +3433,19 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         marker_walk_tuple_items(m, parent);
         return;
     }
+
     if (tp == &PyFrozenDict_Type) {
         m->st.lockfree_nodes++;
         marker_walk_dict_contents(m, parent);
         return;
     }
+
     if (tp == &PyFrozenSet_Type) {
         m->st.lockfree_nodes++;
         marker_walk_set_contents(m, parent);
         return;
     }
+
     if (tp == &PyMethod_Type) {
         m->st.lockfree_nodes++;
         PyMethodObject *mo = (PyMethodObject *)parent;
@@ -3168,12 +3453,14 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         marker_visit_child(m, mo->im_self);
         return;
     }
+
     if (tp == &PyCode_Type) {
         m->st.lockfree_nodes++;
         PyCodeObject *co = (PyCodeObject *)parent;
         marker_visit_child(m, co->co_consts);
         return;
     }
+
     if (tp == &PySlice_Type) {
         m->st.lockfree_nodes++;
         PySliceObject *sl = (PySliceObject *)parent;
@@ -3182,17 +3469,21 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         marker_visit_child(m, sl->step);
         return;
     }
+
     if (tp == &PyCFunction_Type || tp == &PyCMethod_Type) {
         m->st.lockfree_nodes++;
         PyCFunctionObject *cf = (PyCFunctionObject *)parent;
         marker_visit_child(m, cf->m_self);
         marker_visit_child(m, cf->m_module);
+
         if (tp == &PyCMethod_Type) {
             PyCMethodObject *cm = (PyCMethodObject *)parent;
             marker_visit_child(m, (PyObject *)(cm->mm_class));
         }
+
         return;
     }
+
     if (
         tp == &PyMethodDescr_Type ||
         tp == &PyMemberDescr_Type ||
@@ -3205,6 +3496,7 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         marker_visit_child(m, (PyObject *)(d->d_type));
         return;
     }
+
     if (tp == &PyDictProxy_Type) {
         // `mappingproxy` has no setters or lazy fields; its underlying mapping is immutable after `tp_new`.
         m->st.lockfree_nodes++;
@@ -3221,6 +3513,7 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         Py_END_CRITICAL_SECTION();
         return;
     }
+
     if (tp == &PyList_Type) {
         m->st.locks_taken++;
         Py_BEGIN_CRITICAL_SECTION(parent);
@@ -3228,6 +3521,7 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         Py_END_CRITICAL_SECTION();
         return;
     }
+
     if (tp == &PySet_Type) {
         // CPython 3.15t PEP 649 (`__conditional_annotations__`, `Python/codegen.c:5734`) stores an exact `set`
         // into a published module/class dict and mutates it via unlocked `SET_ADD` -> `_PySet_AddTakeRef` ->
@@ -3238,6 +3532,7 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         m->st.skipped_set++;
         return;
     }
+
     if (tp == &PyCell_Type) {
         m->st.locks_taken++;
         Py_BEGIN_CRITICAL_SECTION(parent);
@@ -3247,6 +3542,7 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         Py_END_CRITICAL_SECTION();
         return;
     }
+
     if (tp == &PyFunction_Type) {
         // `func_defaults`/`func_kwdefaults`/`func_code` mutate under STW (cannot run while we are attached);
         // `func_dict`/`func_doc`/`func_module`/`func_annotations`/`func_annotate`/`func_typeparams` lock ob_mutex.
@@ -3268,6 +3564,7 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         Py_END_CRITICAL_SECTION();
         return;
     }
+
     if (tp == &PyModule_Type) {
         m->st.locks_taken++;
         Py_BEGIN_CRITICAL_SECTION(parent);
@@ -3279,6 +3576,7 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         Py_END_CRITICAL_SECTION();
         return;
     }
+
     if (PyType_Check(parent)) {
         PyTypeObject *type_obj = (PyTypeObject *)parent;
         if ((type_obj->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0) {
@@ -3303,8 +3601,10 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         else {
             m->st.lockfree_nodes++;
         }
+
         return;
     }
+
     if (m->kt.subtype_trav != NULL && tp->tp_traverse == m->kt.subtype_trav) {
         m->st.locks_taken++;
         Py_BEGIN_CRITICAL_SECTION(parent);
@@ -3312,13 +3612,16 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
         Py_END_CRITICAL_SECTION();
         return;
     }
+
     // NamedTuple and other pure tuple subclasses sharing `tuple_traverse`.
     if (tp->tp_traverse == m->kt.tuple_trav) {
         m->st.lockfree_nodes++;
         marker_walk_tuple_items(m, parent);
+
         if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0) {
             marker_visit_child(m, (PyObject *)tp);
         }
+
         return;
     }
 
@@ -3339,27 +3642,35 @@ marker_traverse_concurrent(ConcurrentMarker *m, PyObject *parent)
     const bool has_std_dict = ((tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) != 0 || tp->tp_dictoffset != 0);
     const bool is_dict_sub = ((tp->tp_flags & Py_TPFLAGS_DICT_SUBCLASS) != 0);
     const bool is_tuple_sub = ((tp->tp_flags & Py_TPFLAGS_TUPLE_SUBCLASS) != 0);
+
     if (has_std_dict || is_dict_sub) {
         m->st.locks_taken++;
         Py_BEGIN_CRITICAL_SECTION(parent);
+
         if (has_std_dict) {
             marker_walk_object_dict_locked(m, parent, tp);
         }
+
         if (is_dict_sub) {
             marker_walk_dict_contents(m, parent);
         }
+
         if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0) {
             marker_visit_child(m, (PyObject *)tp);
         }
+
         Py_END_CRITICAL_SECTION();
         return;
     }
+
     if (is_tuple_sub) {
         m->st.lockfree_nodes++;
         marker_walk_tuple_items(m, parent);
+
         if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0) {
             marker_visit_child(m, (PyObject *)tp);
         }
+
         return;
     }
 
@@ -3380,6 +3691,7 @@ marker_drain_concurrent(ConcurrentMarker *m, long batch_qsbr)
         if ((int64_t)frontier > m->st.max_frontier) {
             m->st.max_frontier = (int64_t)frontier;
         }
+
         if (frontier > 8) {
             __builtin_prefetch(m->worklist.data[frontier - 8], 0, 1);
         }
@@ -3398,6 +3710,7 @@ marker_drain_concurrent(ConcurrentMarker *m, long batch_qsbr)
                 _Py_qsbr_quiescent_state(ts->qsbr);
                 m->st.qsbr_reports++;
             }
+
             if (_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_PLEASE_STOP_BIT)) {
                 Py_BEGIN_ALLOW_THREADS
                 Py_END_ALLOW_THREADS
@@ -3405,10 +3718,12 @@ marker_drain_concurrent(ConcurrentMarker *m, long batch_qsbr)
             }
         }
     }
+
     if (ts->qsbr != NULL) {
         _Py_qsbr_quiescent_state(ts->qsbr);
         m->st.qsbr_reports++;
     }
+
     m->st.mark_ns = now_ns() - t0;
 }
 
@@ -3430,15 +3745,18 @@ verify_sweep_inspect_cb(const uint8_t *blk_ptr, size_t obj_offset, void *ctx_ptr
     if ((gc_bits & _PyGC_BITS_TRACKED) == 0) {
         return;
     }
+
     m->st.sweep_tracked++;
     if (mark_bitmap_test_cached(&m->bitmap, op, &ctx->cache_key, &ctx->cache_words)) {
         m->st.sweep_marked++;
         return;
     }
+
     if ((gc_bits & _PyGC_BITS_FROZEN) != 0) {
         m->st.sweep_frozen++;
         return;
     }
+
     m->st.sweep_residue++;
     TypeClass tc = classify_type(Py_TYPE(op), &m->kt);
     m->st.sweep_residue_by_class[tc]++;
@@ -3464,17 +3782,20 @@ marker_verify_sweep_stw(ConcurrentMarker *m)
     VerifySweepCtx ctx = {m, MB_EMPTY_KEY, NULL};
 
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
         if (!ts->mimalloc.initialized) {
             continue;
         }
+
         for (int hid = _Py_MIMALLOC_HEAP_GC; hid <= _Py_MIMALLOC_HEAP_GC_PRE; hid++) {
             mi_heap_t *heap = &ts->mimalloc.heaps[hid];
             const size_t obj_offset = (hid == _Py_MIMALLOC_HEAP_GC_PRE) ? (2 * sizeof(PyObject *)) : 0;
 
             page_blocks_map_clear_deep(&delayed_by_page);
             mi_block_t *dblk = mi_atomic_load_relaxed(&heap->thread_delayed_free);
+
             while (dblk != NULL) {
                 mi_page_t *dp = _mi_ptr_page(dblk);
                 if (dp != NULL) {
@@ -3483,6 +3804,7 @@ marker_verify_sweep_stw(ConcurrentMarker *m)
                         (void)block_vec_push(bv, dblk);
                     }
                 }
+
                 dblk = mi_block_nextx(heap, dblk, heap->keys);
             }
 
@@ -3491,6 +3813,7 @@ marker_verify_sweep_stw(ConcurrentMarker *m)
                     if (page->capacity == 0 || page->page_start == NULL || page->block_size == 0) {
                         continue;
                     }
+
                     m->st.sweep_pages++;
                     const BlockVec *delayed = page_blocks_map_find(&delayed_by_page, page);
                     sweep_page_unmarked_stw(page, obj_offset, delayed, &free_bits, verify_sweep_inspect_cb, &ctx);
@@ -3498,6 +3821,7 @@ marker_verify_sweep_stw(ConcurrentMarker *m)
             }
         }
     }
+
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 
     int64_t t2 = now_ns();
@@ -3522,16 +3846,19 @@ py_gc_concurrent_mark(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     PyObject *root = (nargs >= 1 && args[0] != Py_None) ? args[0] : NULL;
     PyObject *sample_user_type = (nargs >= 2 && args[1] != Py_None) ? args[1] : NULL;
     PyObject *deque_type = (nargs >= 3 && args[2] != Py_None) ? args[2] : NULL;
+
     long batch_qsbr = 64;
     if (nargs >= 4) {
         batch_qsbr = PyLong_AsLong(args[3]);
         if (batch_qsbr == -1 && PyErr_Occurred()) {
             return NULL;
         }
+
         if (batch_qsbr < 1) {
             batch_qsbr = 1;
         }
     }
+
     bool verify_stw = false;
     if (nargs >= 5) {
         int b = PyObject_IsTrue(args[4]);
@@ -3548,6 +3875,7 @@ py_gc_concurrent_mark(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     if (!marker_init(&marker, interp, &kt)) {
         return PyErr_NoMemory();
     }
+
     if (root != NULL) {
         if (marker_enqueue_root_stw(&marker, root)) {
             marker.st.global_roots_pinned++;
@@ -3556,10 +3884,12 @@ py_gc_concurrent_mark(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     else {
         marker_snapshot_roots_stw(&marker);
     }
+
     marker_drain_concurrent(&marker, batch_qsbr);
     if (marker_failed(&marker)) {
         return PyErr_NoMemory();
     }
+
     if (verify_stw) {
         marker_verify_sweep_stw(&marker);
     }
@@ -3621,9 +3951,11 @@ py_gc_concurrent_mark(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             Py_DECREF(out);
             return NULL;
         }
+
         for (int i = 0; i < TC_COUNT; i++) {
             ok = ok && dict_set_i64(sw_cls, TYPE_CLASS_NAMES[i], st->sweep_residue_by_class[i]) == 0;
         }
+
         ok = ok && dict_set_i64(sw, "pages", st->sweep_pages) == 0;
         ok = ok && dict_set_i64(sw, "tracked", st->sweep_tracked) == 0;
         ok = ok && dict_set_i64(sw, "marked", st->sweep_marked) == 0;
@@ -3638,6 +3970,7 @@ py_gc_concurrent_mark(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         Py_DECREF(out);
         return NULL;
     }
+
     return out;
 }
 RT_METHOD(
@@ -3692,6 +4025,7 @@ ptr_index_table_init(PtrIndexTable *t, const PyObjVec *objs)
 {
     t->slots = NULL;
     t->mask = 0;
+
     size_t cap = 64;
     size_t target = objs->len * 2 + 16;
     while (cap < target) {
@@ -3700,14 +4034,17 @@ ptr_index_table_init(PtrIndexTable *t, const PyObjVec *objs)
         }
         cap <<= 1;
     }
+
     t->slots = (PtrIndexSlot *)malloc(cap * sizeof(PtrIndexSlot));
     if (t->slots == NULL) {
         return false;
     }
+
     for (size_t i = 0; i < cap; i++) {
         t->slots[i].key = NULL;
         t->slots[i].idx = PTR_INDEX_NOT_FOUND;
     }
+
     t->mask = cap - 1;
     for (size_t i = 0; i < objs->len; i++) {
         PyObject *key = objs->data[i];
@@ -3718,6 +4055,7 @@ ptr_index_table_init(PtrIndexTable *t, const PyObjVec *objs)
         t->slots[idx].key = key;
         t->slots[idx].idx = (uint32_t)i;
     }
+
     return true;
 }
 
@@ -3728,15 +4066,18 @@ ptr_index_table_find(const PtrIndexTable *t, PyObject *key)
     if (t->slots == NULL || key == NULL) {
         return PTR_INDEX_NOT_FOUND;
     }
+
     size_t idx = ptr_index_hash(key) & t->mask;
     for (;;) {
         const PtrIndexSlot *s = &t->slots[idx];
         if (s->key == key) {
             return s->idx;
         }
+
         if (s->key == NULL) {
             return PTR_INDEX_NOT_FOUND;
         }
+
         idx = (idx + 1) & t->mask;
     }
 }
@@ -3790,14 +4131,17 @@ flat_subtract_cb(PyObject *op, void *arg)
     if (op == NULL) {
         return 0;
     }
+
     if ((_Py_atomic_load_uint8_relaxed(&op->ob_gc_bits) & GC_BIT_CANDIDATE) == 0) {
         return 0;
     }
+
     FlatSubtractArg *fa = (FlatSubtractArg *)arg;
     uint32_t idx = ptr_index_table_find(fa->table, op);
     if (idx != PTR_INDEX_NOT_FOUND) {
         fa->gc_refs->data[idx] -= 1;
     }
+
     return 0;
 }
 
@@ -3817,19 +4161,23 @@ flat_propagate_cb(PyObject *op, void *arg)
     if (op == NULL) {
         return 0;
     }
+
     if ((_Py_atomic_load_uint8_relaxed(&op->ob_gc_bits) & GC_BIT_CANDIDATE) == 0) {
         return 0;
     }
+
     FlatMarkArg *ma = (FlatMarkArg *)arg;
     uint32_t idx = ptr_index_table_find(ma->table, op);
     if (idx == PTR_INDEX_NOT_FOUND) {
         return 0;
     }
+
     uint8_t f = ma->flags->data[idx];
     if ((f & ma->target_mask) == ma->target_mask && (f & ma->set_bit) == 0) {
         ma->flags->data[idx] = (uint8_t)(f | ma->set_bit);
         (void)u32_vec_push(ma->queue, idx);
     }
+
     return 0;
 }
 
@@ -3847,16 +4195,19 @@ stw_mark_bitmap_cb(PyObject *op, void *arg)
     if (op == NULL) {
         return 0;
     }
+
     uint8_t bits = _Py_atomic_load_uint8_relaxed(&op->ob_gc_bits);
     if ((bits & _PyGC_BITS_TRACKED) == 0) {
         return 0;
     }
+
     StwMarkBitmapArg *ma = (StwMarkBitmapArg *)arg;
     if (mark_bitmap_test_and_set(ma->bitmap, op)) {
         if (!pyobj_vec_push(ma->stack, op)) {
             ma->oom = true;
         }
     }
+
     return 0;
 }
 
@@ -3868,10 +4219,12 @@ finish_stack_priv_check_sr(_PyStackRef sr, MarkBitmap *bitmap, const KnownTypes 
     if (obj == NULL) {
         return;
     }
+
     uint8_t bits = _Py_atomic_load_uint8_relaxed(&obj->ob_gc_bits);
     if ((bits & _PyGC_BITS_TRACKED) == 0) {
         return;
     }
+
     if (classify_type(Py_TYPE(obj), kt) == TC_PRIV_WRITER && mark_bitmap_test_and_set(bitmap, obj)) {
         if (!pyobj_vec_push(stack, obj)) {
             *oom = true;
@@ -3889,23 +4242,29 @@ finish_stack_priv_roots_stw(PyInterpreterState *interp, MarkBitmap *bitmap, cons
     if (!pyobj_vec_reserve(&stack, 4096)) {
         return false;
     }
+
     bool oom = false;
 
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
+
         for (_PyInterpreterFrame *f = t->current_frame; f != NULL; f = f->previous) {
             if (f->owner > FRAME_OWNED_BY_FRAME_OBJECT || f->stackpointer == NULL) {
                 continue;
             }
+
             for (_PyStackRef *p = f->localsplus; p < f->stackpointer; p++) {
                 finish_stack_priv_check_sr(*p, bitmap, kt, &stack, &oom);
             }
         }
+
         for (_PyCStackRef *cr = ts->c_stack_refs; cr != NULL; cr = cr->next) {
             finish_stack_priv_check_sr(cr->ref, bitmap, kt, &stack, &oom);
         }
     }
+
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 
     StwMarkBitmapArg ma = {bitmap, &stack, oom};
@@ -3913,12 +4272,14 @@ finish_stack_priv_roots_stw(PyInterpreterState *interp, MarkBitmap *bitmap, cons
         if (stack.len > 8) {
             __builtin_prefetch(stack.data[stack.len - 8], 0, 1);
         }
+
         PyObject *cur = pyobj_vec_pop(&stack);
         traverseproc trav = Py_TYPE(cur)->tp_traverse;
         if (trav != NULL) {
             trav(cur, stw_mark_bitmap_cb, &ma);
         }
     }
+
     return !ma.oom && !bitmap->oom;
 }
 
@@ -3940,14 +4301,17 @@ deferred_stack_note_sr(_PyStackRef sr, const PtrIndexTable *table, SsizeVec *def
     if (!stackref_is_deferred(sr)) {
         return;
     }
+
     PyObject *obj = stackref_to_obj_or_null(sr);
     if (obj == NULL) {
         return;
     }
+
     uint8_t bits = _Py_atomic_load_uint8_relaxed(&obj->ob_gc_bits);
     if ((bits & _PyGC_BITS_DEFERRED) == 0) {
         return;
     }
+
     uint32_t idx = ptr_index_table_find(table, obj);
     if (idx != PTR_INDEX_NOT_FOUND) {
         deferred_counts->data[idx] += 1;
@@ -3963,27 +4327,35 @@ add_deferred_stack_refs_to_candidates_stw(
     bool *has_null_sp
 ) {
     *has_null_sp = false;
+
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
+
         for (_PyInterpreterFrame *f = t->current_frame; f != NULL; f = f->previous) {
             if (f->owner > FRAME_OWNED_BY_FRAME_OBJECT) {
                 continue;
             }
+
             if (f->stackpointer == NULL) {
                 *has_null_sp = true;
                 continue;
             }
+
             deferred_stack_note_sr(f->f_funcobj, table, deferred_counts);
             deferred_stack_note_sr(f->f_executable, table, deferred_counts);
+
             for (_PyStackRef *p = f->localsplus; p < f->stackpointer; p++) {
                 deferred_stack_note_sr(*p, table, deferred_counts);
             }
         }
+
         for (_PyCStackRef *cr = ts->c_stack_refs; cr != NULL; cr = cr->next) {
             deferred_stack_note_sr(cr->ref, table, deferred_counts);
         }
     }
+
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 }
 
@@ -4000,18 +4372,23 @@ clear_weakrefs_for_object_stw(
     if (tp->tp_weaklistoffset == 0) {
         return;
     }
+
     if (PyType_Check(op) && (((PyTypeObject *)op)->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0) {
         return;
     }
+
     PyWeakReference **listptr = _PyObject_GET_WEAKREFS_LISTPTR_FROM_OFFSET(op);
     PyWeakReference *wr = *listptr;
+
     while (wr != NULL) {
         PyWeakReference *next = wr->wr_next;
         PyObject *cb = wr->wr_callback;
+
         if (cb != NULL) {
             uint32_t wr_idx = ptr_index_table_find(table, (PyObject *)wr);
             bool wr_unreach = (wr_idx != PTR_INDEX_NOT_FOUND && (flags->data[wr_idx] & CF_UNREACH) != 0);
             _PyWeakref_ClearRef(wr);
+
             if (!wr_unreach && wrcb_vec_reserve(wr_cbs, wr_cbs->len + 1)) {
                 // Live weakref with callback: steal `wr->wr_callback`, pin `wr`, and invoke outside STW.
                 wr->wr_callback = NULL;
@@ -4022,6 +4399,7 @@ clear_weakrefs_for_object_stw(
         else if (clear_no_callback) {
             _PyWeakref_ClearRef(wr);
         }
+
         wr = next;
     }
 }
@@ -4039,14 +4417,17 @@ clear_object_unique_id_stw(PyObject *op)
             ht->unique_id = _Py_INVALID_UNIQUE_ID;
             return uid;
         }
+
         return _Py_INVALID_UNIQUE_ID;
     }
+
     if (PyCode_Check(op)) {
         PyCodeObject *co = (PyCodeObject *)op;
         Py_ssize_t uid = co->_co_unique_id;
         co->_co_unique_id = _Py_INVALID_UNIQUE_ID;
         return uid;
     }
+
     if (PyDict_Check(op)) {
         PyDictObject *mp = (PyDictObject *)op;
         uint64_t tag = _Py_atomic_load_uint64_relaxed(&mp->_ma_watcher_tag);
@@ -4057,8 +4438,10 @@ clear_object_unique_id_stw(PyObject *op)
                 tag & ((UINT64_C(1) << DICT_UNIQUE_ID_SHIFT) - 1)
             );
         }
+
         return uid;
     }
+
     return _Py_INVALID_UNIQUE_ID;
 }
 
@@ -4075,6 +4458,7 @@ clear_candidate_bit_guard_cleanup(ClearCandidateBitGuard *g)
     if (g->cands == NULL || g->fl == NULL) {
         return;
     }
+
     size_t n = g->cands->len < g->fl->len ? g->cands->len : g->fl->len;
     for (size_t i = 0; i < n; i++) {
         if ((g->fl->data[i] & CF_INCLUDED) != 0) {
@@ -4139,32 +4523,38 @@ verify_candidates_stw(
 
     // Fold pending per-thread refcount deltas for any candidate that holds a unique_id.
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
     Py_ssize_t tsz = interp->unique_ids.size;
     _Py_unique_id_entry *utbl = interp->unique_ids.table;
     uintptr_t tbeg = (uintptr_t)utbl;
     uintptr_t tend = tbeg + (uintptr_t)tsz * sizeof(_Py_unique_id_entry);
+
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
         if (ts->refcounts.values == NULL || utbl == NULL) {
             continue;
         }
+
         Py_ssize_t lim = (ts->refcounts.size < tsz) ? ts->refcounts.size : tsz;
         for (Py_ssize_t tidx = 0; tidx < lim; tidx++) {
             Py_ssize_t delta = ts->refcounts.values[tidx];
             if (delta == 0) {
                 continue;
             }
+
             PyObject *obj = utbl[tidx].obj;
             uintptr_t p = (uintptr_t)obj;
             if (obj == NULL || (p >= tbeg && p < tend)) {
                 continue;
             }
+
             uint32_t idx = ptr_index_table_find(&table, obj);
             if (idx != PTR_INDEX_NOT_FOUND) {
                 per_thread_delta.data[idx] += delta;
             }
         }
     }
+
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 
     // Cleanup guard ensures `GC_BIT_CANDIDATE` is always cleared on every candidate before leaving STW.
@@ -4177,16 +4567,19 @@ verify_candidates_stw(
         if (_Py_IsImmortal(op)) {
             continue;
         }
+
         uint8_t bits = _Py_atomic_load_uint8_relaxed(&op->ob_gc_bits);
         if (has_null_sp && (bits & _PyGC_BITS_DEFERRED) != 0) {
             continue;
         }
+
         Py_ssize_t shared = _Py_atomic_load_ssize_relaxed(&op->ob_ref_shared);
         if ((shared & _Py_REF_SHARED_FLAG_MASK) == _Py_REF_QUEUED) {
             // Queued in a thread's BRC merge stack: conservatively treat as externally alive until BRC merges.
             out.brc_queued_skipped++;
             continue;
         }
+
         const bool is_def = (bits & _PyGC_BITS_DEFERRED) != 0;
         uint32_t local = _Py_atomic_load_uint32_relaxed(&op->ob_ref_local);
         Py_ssize_t rc = (Py_ssize_t)local + (shared >> _Py_REF_SHARED_SHIFT) - pin_offset;
@@ -4209,6 +4602,7 @@ verify_candidates_stw(
                 continue;
             }
         }
+
         gc_refs.data[i] = rc;
         flags.data[i] = CF_INCLUDED;
         _Py_atomic_store_uint8_relaxed(&op->ob_gc_bits, (uint8_t)(bits | GC_BIT_CANDIDATE));
@@ -4220,6 +4614,7 @@ verify_candidates_stw(
         if ((flags.data[i] & CF_INCLUDED) == 0) {
             continue;
         }
+
         traverseproc trav = Py_TYPE(candidates->data[i])->tp_traverse;
         if (trav != NULL) {
             trav(candidates->data[i], flat_subtract_cb, &sa);
@@ -4233,6 +4628,7 @@ verify_candidates_stw(
             (void)u32_vec_push(&queue, (uint32_t)i);
         }
     }
+
     FlatMarkArg ra = {&table, &flags, &queue, CF_INCLUDED, CF_REACHABLE};
     for (size_t head = 0; head < queue.len; head++) {
         traverseproc trav = Py_TYPE(candidates->data[queue.data[head]])->tp_traverse;
@@ -4263,6 +4659,7 @@ verify_candidates_stw(
                 (void)u32_vec_push(&queue, idx);
             }
         }
+
         if (queue.len > 0) {
             FlatMarkArg ua = {&table, &flags, &queue, CF_UNREACH, CF_UNCOLLECTABLE};
             for (size_t head = 0; head < queue.len; head++) {
@@ -4281,6 +4678,7 @@ verify_candidates_stw(
                 if ((flags.data[idx] & CF_UNCOLLECTABLE) != 0) {
                     continue;
                 }
+
                 PyObject *op = candidates->data[idx];
                 PyTypeObject *tp = Py_TYPE(op);
                 if (tp->tp_finalize != NULL && !_PyObject_HAS_GC_BITS(op, _PyGC_BITS_FINALIZED)) {
@@ -4289,6 +4687,7 @@ verify_candidates_stw(
                     (void)u32_vec_push(&queue, idx);
                 }
             }
+
             if (queue.len > 0) {
                 FlatMarkArg fa = {&table, &flags, &queue, CF_UNREACH, CF_FINALIZED_SET};
                 for (size_t head = 0; head < queue.len; head++) {
@@ -4327,6 +4726,7 @@ verify_candidates_stw(
                 &out.wr_cbs
             );
         }
+
         for (size_t fi = 0; fi < fin_indices.len; fi++) {
             clear_weakrefs_for_object_stw(
                 candidates->data[fin_indices.data[fi]],
@@ -4345,6 +4745,7 @@ verify_candidates_stw(
             uint8_t bits = _Py_atomic_load_uint8_relaxed(&op->ob_gc_bits);
             const bool is_def = (bits & _PyGC_BITS_DEFERRED) != 0;
             const Py_ssize_t ptd = per_thread_delta.data[idx];
+
             Py_ssize_t uid = clear_object_unique_id_stw(op);
             if (uid != _Py_INVALID_UNIQUE_ID) {
                 (void)ssize_vec_push(&uids_to_release, uid);
@@ -4354,6 +4755,7 @@ verify_candidates_stw(
                 uint32_t local = _Py_atomic_load_uint32_relaxed(&op->ob_ref_local);
                 Py_ssize_t shared = _Py_atomic_load_ssize_relaxed(&op->ob_ref_shared);
                 Py_ssize_t total_rc = (Py_ssize_t)local + (shared >> _Py_REF_SHARED_SHIFT) + ptd;
+
                 if (is_def) {
                     total_rc -= _Py_REF_DEFERRED;
                     _Py_atomic_store_uint8_relaxed(
@@ -4362,9 +4764,11 @@ verify_candidates_stw(
                     );
                     out.deferred_stripped++;
                 }
+
                 if (pin_offset == 0) {
                     total_rc += 1;  // add our +1 pin
                 }
+
                 _Py_atomic_store_uintptr_relaxed(&op->ob_tid, 0);
                 _Py_atomic_store_uint32_relaxed(&op->ob_ref_local, 0);
                 _Py_atomic_store_ssize_relaxed(&op->ob_ref_shared, _Py_REF_SHARED(total_rc, _Py_REF_MERGED));
@@ -4376,11 +4780,13 @@ verify_candidates_stw(
 
         if (uids_to_release.len > 0) {
             PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
             for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
                 _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
                 if (ts->refcounts.values == NULL) {
                     continue;
                 }
+
                 for (size_t ui = 0; ui < uids_to_release.len; ui++) {
                     Py_ssize_t tidx = uids_to_release.data[ui] - 1;
                     if (tidx >= 0 && tidx < ts->refcounts.size) {
@@ -4388,6 +4794,7 @@ verify_candidates_stw(
                     }
                 }
             }
+
             PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 
             if (interp->unique_ids.table != NULL) {
@@ -4408,6 +4815,7 @@ verify_candidates_stw(
         for (size_t fi = 0; fi < out.to_finalize.len; fi++) {
             _PyObject_SET_GC_BITS(out.to_finalize.data[fi], _PyGC_BITS_FINALIZED);
         }
+
         if (pin_offset == 0) {
             for (size_t fi = 0; fi < out.finalized_set.len; fi++) {
                 Py_INCREF(out.finalized_set.data[fi]);
@@ -4441,9 +4849,11 @@ run_weakref_callbacks_concurrent(WrCbVec *wr_cbs)
         else {
             Py_DECREF(res);
         }
+
         Py_DECREF(item->cb);
         Py_DECREF(item->wr);
     }
+
     wrcb_vec_clear(wr_cbs);
 }
 
@@ -4462,10 +4872,12 @@ delete_garbage_concurrent(PyObjVec *objs)
             }
         }
     }
+
     // Pass 2: drop our +1 pins so objects deallocate cleanly via refcounting.
     for (size_t i = 0; i < objs->len; i++) {
         Py_DECREF(objs->data[i]);
     }
+
     pyobj_vec_clear(objs);
 }
 
@@ -4491,15 +4903,18 @@ sweep_active_inspect_cb(const uint8_t *blk_ptr, size_t obj_offset, void *ctx_ptr
     if ((gc_bits & _PyGC_BITS_TRACKED) == 0) {
         return;
     }
+
     (*ctx->tracked_out)++;
     if (mark_bitmap_test_cached(ctx->bitmap, op, &ctx->cache_key, &ctx->cache_words)) {
         (*ctx->marked_out)++;
         return;
     }
+
     if ((gc_bits & _PyGC_BITS_FROZEN) != 0) {
         (*ctx->frozen_out)++;
         return;
     }
+
     if (!pyobj_vec_push(ctx->residue_out, op)) {
         ctx->oom = true;
     }
@@ -4530,17 +4945,20 @@ sweep_unmarked_active_heaps_stw(
     };
 
     PyMutex_Lock(&interp->runtime->interpreters.mutex);
+
     for (PyThreadState *t = interp->threads.head; t != NULL; t = t->next) {
         _PyThreadStateImpl *ts = (_PyThreadStateImpl *)t;
         if (!ts->mimalloc.initialized) {
             continue;
         }
+
         for (int hid = _Py_MIMALLOC_HEAP_GC; hid <= _Py_MIMALLOC_HEAP_GC_PRE; hid++) {
             mi_heap_t *heap = &ts->mimalloc.heaps[hid];
             const size_t obj_offset = (hid == _Py_MIMALLOC_HEAP_GC_PRE) ? (2 * sizeof(PyObject *)) : 0;
 
             page_blocks_map_clear_deep(&delayed_by_page);
             mi_block_t *dblk = mi_atomic_load_relaxed(&heap->thread_delayed_free);
+
             while (dblk != NULL) {
                 mi_page_t *dp = _mi_ptr_page(dblk);
                 if (dp != NULL) {
@@ -4549,6 +4967,7 @@ sweep_unmarked_active_heaps_stw(
                         ctx.oom = true;
                     }
                 }
+
                 dblk = mi_block_nextx(heap, dblk, heap->keys);
             }
 
@@ -4560,6 +4979,7 @@ sweep_unmarked_active_heaps_stw(
             }
         }
     }
+
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
 
     // Walk OS-allocated abandoned segments directly inside STW #2 (public fields on `mi_subproc_t`, zero hidden
@@ -4570,12 +4990,15 @@ sweep_unmarked_active_heaps_stw(
             if (seg->slice_entries == 0) {
                 continue;
             }
+
             mi_slice_t *slice = &seg->slices[0];
             const mi_slice_t *end = &seg->slices[seg->slice_entries];
             if (slice->slice_count == 0) {
                 continue;
             }
+
             slice += slice->slice_count;  // skip segment-info slices (matches `mi_slices_start_iterate`)
+
             while (slice < end) {
                 if (slice->block_size > 0) {
                     mi_page_t *page = mi_slice_to_page(slice);
@@ -4588,13 +5011,16 @@ sweep_unmarked_active_heaps_stw(
                         sweep_page_unmarked_stw(page, obj_offset, NULL, &free_bits, sweep_active_inspect_cb, &ctx);
                     }
                 }
+
                 if (slice->slice_count == 0) {
                     break;
                 }
+
                 slice += slice->slice_count;
             }
         }
     }
+
     return !ctx.oom;
 }
 
@@ -4603,20 +5029,24 @@ static bool
 run_stock_gc_collect_fallback(int64_t *collected_out, int64_t *elapsed_ns_out)
 {
     int64_t t0 = now_ns();
+
     PyObject *gc_mod = PyImport_ImportModule("gc");
     if (gc_mod == NULL) {
         return false;
     }
+
     PyObject *res = PyObject_CallMethod(gc_mod, "collect", "i", 2);
     Py_DECREF(gc_mod);
     if (res == NULL) {
         return false;
     }
+
     long long n = PyLong_AsLongLong(res);
     Py_DECREF(res);
     if (n == -1 && PyErr_Occurred()) {
         return false;
     }
+
     *collected_out = (int64_t)n;
     *elapsed_ns_out = now_ns() - t0;
     return true;
@@ -4649,6 +5079,7 @@ collect_guard_enter(void)
         memory_order_acq_rel,
         memory_order_acquire
     );
+
     return (CollectGuard){ok};
 }
 
@@ -4695,22 +5126,26 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
 
     PyObject *sample_user_type = (nargs >= 1 && args[0] != Py_None) ? args[0] : NULL;
     PyObject *deque_type = (nargs >= 2 && args[1] != Py_None) ? args[1] : NULL;
+
     long batch_qsbr = 64;
     if (nargs >= 3) {
         batch_qsbr = PyLong_AsLong(args[2]);
         if (batch_qsbr == -1 && PyErr_Occurred()) {
             return NULL;
         }
+
         if (batch_qsbr < 1) {
             batch_qsbr = 1;
         }
     }
+
     long abandoned_mode = ABANDONED_FALLBACK;
     if (nargs >= 4) {
         abandoned_mode = PyLong_AsLong(args[3]);
         if (abandoned_mode == -1 && PyErr_Occurred()) {
             return NULL;
         }
+
         if (abandoned_mode < ABANDONED_FALLBACK || abandoned_mode > ABANDONED_FORCE_FALLBACK) {
             PyErr_SetString(
                 PyExc_ValueError,
@@ -4731,6 +5166,7 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             Py_XDECREF(stats);
             return NULL;
         }
+
         bool ok = true;
         ok = ok && dict_set_i64(out, "collected", 0) == 0;
         ok = ok && dict_set_i64(out, "uncollectable", 0) == 0;
@@ -4741,10 +5177,12 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         ok = ok && dict_set_i64(out, "reentrant_skipped", 1) == 0;
         ok = ok && dict_set_steal(out, "timings", timings) == 0;
         ok = ok && dict_set_steal(out, "stats", stats) == 0;
+
         if (!ok) {
             Py_DECREF(out);
             return NULL;
         }
+
         return out;
     }
 
@@ -4793,6 +5231,7 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         // stock `gc.collect(2)` without paying for Phase 1 concurrent marking.
         used_abandoned_path = 1;
         used_stock_fallback = 1;
+
         if (!run_stock_gc_collect_fallback(&collected, &stw2_sweep_ns)) {
             return NULL;
         }
@@ -4805,11 +5244,13 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (!marker_init(&marker, interp, &kt)) {
             return PyErr_NoMemory();
         }
+
         marker_snapshot_roots_stw(&marker);
         marker_drain_concurrent(&marker, batch_qsbr);
         if (marker_failed(&marker)) {
             return PyErr_NoMemory();
         }
+
         mst = marker.st;
         bitmap_bytes = (int64_t)(mark_bitmap_bytes_used(&marker.bitmap));
 
@@ -4819,6 +5260,7 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (!pyobj_vec_reserve(&residue, 16384)) {
             return PyErr_NoMemory();
         }
+
         bool late_fallback = false;
         bool stw2_oom = false;
 
@@ -4846,26 +5288,33 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
                     stw2_oom = true;
                 }
             }
+
             bool walk_os_list = (abandoned_os_list_segments > 0);
             if (walk_os_list) {
                 used_abandoned_path = 1;
             }
+
             if (arena_abandoned > 0) {
                 // `ABANDONED_ACTIVE_ONLY`: conservatively skip arena-backed abandoned segments. Any active-heap
                 // object referenced from an unvisited abandoned segment keeps `gc_refs >= 1` and is spared.
                 abandoned_arena_skipped = arena_abandoned;
             }
-            if (!stw2_oom && !sweep_unmarked_active_heaps_stw(
-                interp,
-                &marker.bitmap,
-                &residue,
-                &sweep_tracked,
-                &sweep_marked,
-                &sweep_frozen,
-                walk_os_list
-            )) {
+
+            if (
+                !stw2_oom &&
+                !sweep_unmarked_active_heaps_stw(
+                    interp,
+                    &marker.bitmap,
+                    &residue,
+                    &sweep_tracked,
+                    &sweep_marked,
+                    &sweep_frozen,
+                    walk_os_list
+                )
+            ) {
                 stw2_oom = true;
             }
+
             sweep_residue = (int64_t)(residue.len);
             int64_t t2 = now_ns();
             stw2_sweep_ns = t2 - t1;
@@ -4876,6 +5325,7 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
                     stw2_oom = true;
                 }
             }
+
             int64_t t3 = now_ns();
             stw2_verify_ns = t3 - t2;
 
@@ -4890,10 +5340,12 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (late_fallback) {
             used_abandoned_path = 1;
             used_stock_fallback = 1;
+
             int64_t stock_ns = 0;
             if (!run_stock_gc_collect_fallback(&collected, &stock_ns)) {
                 return NULL;
             }
+
             stw2_sweep_ns += stock_ns;
         }
         else {
@@ -4931,6 +5383,7 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
                         finalizers_run++;
                     }
                 }
+
                 pyobj_vec_clear(&vo.to_finalize);
                 finalize_ns = now_ns() - tf0;
 
@@ -4940,8 +5393,13 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
                 stw3_enter_ns = t3_1 - t3_0;
 
                 __attribute__((cleanup(verify_outcome_free))) VerifyOutcome vo3 = verify_candidates_stw(
-                    interp, &vo.finalized_set, 1, false, true
+                    interp,
+                    &vo.finalized_set,
+                    1,
+                    false,
+                    true
                 );
+
                 int64_t t3_2 = now_ns();
                 stw3_verify_ns = t3_2 - t3_1;
 
@@ -5038,6 +5496,7 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         Py_DECREF(out);
         return NULL;
     }
+
     return out;
 }
 RT_METHOD(

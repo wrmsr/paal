@@ -60,6 +60,7 @@ flush_icache(void *addr, size_t size)
     char *end = start + size;
     __builtin___clear_cache(start, end);
 #endif
+
     return 0;
 }
 
@@ -86,6 +87,7 @@ code_arena_sync_core(void)
         st = (rc == 0) ? 1 : -1;
         atomic_store_explicit(&membarrier_sync_core_state, st, memory_order_release);
     }
+
     if (st == 1) {
         if (syscall(__NR_membarrier, RT_MEMBARRIER_PRIVATE_EXPEDITED_SYNC_CORE, 0, 0) == 0) {
             atomic_fetch_add_explicit(&sync_core_barriers, 1, memory_order_relaxed);
@@ -140,30 +142,38 @@ parse_code_pool(PyObject *obj)
     if (obj == NULL || obj == Py_None) {
         return CODE_POOL_OPTIMIZED;
     }
+
     if (PyUnicode_Check(obj)) {
         if (PyUnicode_CompareWithASCIIString(obj, "optimized") == 0) {
             return CODE_POOL_OPTIMIZED;
         }
+
         if (PyUnicode_CompareWithASCIIString(obj, "transient") == 0) {
             return CODE_POOL_TRANSIENT;
         }
+
         if (PyUnicode_CompareWithASCIIString(obj, "stubs") == 0) {
             return CODE_POOL_STUBS;
         }
+
         PyErr_SetString(PyExc_ValueError, "pool must be 'stubs', 'transient', or 'optimized'");
         return -1;
     }
+
     if (PyLong_Check(obj)) {
         long v = PyLong_AsLong(obj);
         if (v == -1 && PyErr_Occurred()) {
             return -1;
         }
+
         if (v >= 0 && v < CODE_POOL_COUNT) {
             return (int)v;
         }
+
         PyErr_SetString(PyExc_ValueError, "pool integer out of range (0..2)");
         return -1;
     }
+
     PyErr_SetString(PyExc_TypeError, "pool must be a str ('stubs', 'transient', 'optimized') or int");
     return -1;
 }
@@ -175,6 +185,7 @@ run_size_class(size_t units)
     if (units <= 1) {
         return 0;
     }
+
     size_t cls = (sizeof(unsigned long long) * 8 - 1) - (size_t)__builtin_clzll((unsigned long long)units);
     return cls < CODE_BINS ? cls : CODE_BINS - 1;
 }
@@ -250,6 +261,7 @@ code_arena_get_or_init_locked(void)
             code_arena->rng_state = UINT64_C(0x9E3779B97F4A7C15);
         }
     }
+
     return code_arena;
 }
 
@@ -276,6 +288,7 @@ treap_split(FreeRun *root, size_t key, FreeRun **lo_out, FreeRun **hi_out)
     FreeRun *hi = NULL;
     FreeRun **lo_tail = &lo;
     FreeRun **hi_tail = &hi;
+
     while (root != NULL) {
         if (root->offset < key) {
             *lo_tail = root;
@@ -288,6 +301,7 @@ treap_split(FreeRun *root, size_t key, FreeRun **lo_out, FreeRun **hi_out)
             root = root->left;
         }
     }
+
     *lo_tail = NULL;
     *hi_tail = NULL;
     *lo_out = lo;
@@ -300,6 +314,7 @@ treap_merge(FreeRun *a, FreeRun *b)
 {
     FreeRun *head = NULL;
     FreeRun **tail = &head;
+
     while (a != NULL && b != NULL) {
         if (a->prio > b->prio) {
             *tail = a;
@@ -312,6 +327,7 @@ treap_merge(FreeRun *a, FreeRun *b)
             b = b->left;
         }
     }
+
     *tail = (a != NULL) ? a : b;
     return head;
 }
@@ -322,6 +338,7 @@ treap_insert(FreeRun **root, FreeRun *node)
 {
     node->left = NULL;
     node->right = NULL;
+
     FreeRun *lo = NULL;
     FreeRun *hi = NULL;
     treap_split(*root, node->offset, &lo, &hi);
@@ -333,6 +350,7 @@ static FreeRun *
 treap_remove(FreeRun **root, size_t offset)
 {
     FreeRun **pp = root;
+
     while (*pp != NULL) {
         FreeRun *cur = *pp;
         if (offset < cur->offset) {
@@ -348,6 +366,7 @@ treap_remove(FreeRun **root, size_t offset)
             return cur;
         }
     }
+
     return NULL;
 }
 
@@ -358,6 +377,7 @@ treap_find_neighbors(FreeRun *root, size_t offset, FreeRun **left_out, FreeRun *
     FreeRun *left = NULL;
     FreeRun *right = NULL;
     FreeRun *cur = root;
+
     while (cur != NULL) {
         if (offset < cur->offset) {
             right = cur;
@@ -368,6 +388,7 @@ treap_find_neighbors(FreeRun *root, size_t offset, FreeRun **left_out, FreeRun *
             cur = cur->right;
         }
     }
+
     *left_out = left;
     *right_out = right;
 }
@@ -380,9 +401,11 @@ bin_insert(CodePoolState *ps, FreeRun *run)
     run->bin_cls = cls;
     run->bin_prev = NULL;
     run->bin_next = ps->bins[cls];
+
     if (ps->bins[cls] != NULL) {
         ps->bins[cls]->bin_prev = run;
     }
+
     ps->bins[cls] = run;
 }
 
@@ -396,9 +419,11 @@ bin_remove(CodePoolState *ps, FreeRun *run)
     else {
         ps->bins[run->bin_cls] = run->bin_next;
     }
+
     if (run->bin_next != NULL) {
         run->bin_next->bin_prev = run->bin_prev;
     }
+
     run->bin_prev = NULL;
     run->bin_next = NULL;
 }
@@ -410,6 +435,7 @@ chunks_upper_bound(const CodeChunkVec *v, uintptr_t addr)
 {
     size_t lo = 0;
     size_t hi = v->len;
+
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
         if ((uintptr_t)(v->data[mid]->base) <= addr) {
@@ -419,6 +445,7 @@ chunks_upper_bound(const CodeChunkVec *v, uintptr_t addr)
             hi = mid;
         }
     }
+
     return lo;
 }
 
@@ -429,10 +456,12 @@ chunks_insert_sorted(CodeChunkVec *v, CodeChunk *chunk)
     if (!code_chunk_vec_reserve(v, v->len + 1)) {
         return false;
     }
+
     size_t pos = chunks_upper_bound(v, (uintptr_t)(chunk->base));
     if (pos < v->len) {
         memmove(&v->data[pos + 1], &v->data[pos], (v->len - pos) * sizeof(CodeChunk *));
     }
+
     v->data[pos] = chunk;
     v->len++;
     return true;
@@ -446,10 +475,12 @@ chunks_erase_sorted(CodeChunkVec *v, CodeChunk *chunk)
     if (ub == 0 || v->data[ub - 1] != chunk) {
         return;
     }
+
     size_t pos = ub - 1;
     if (pos + 1 < v->len) {
         memmove(&v->data[pos], &v->data[pos + 1], (v->len - pos - 1) * sizeof(CodeChunk *));
     }
+
     v->len--;
 }
 
@@ -513,9 +544,11 @@ fill_trap_bytes(char *dst, size_t len)
 #if defined(__aarch64__)
     uint32_t brk = 0xD4200000u;  // brk #0
     size_t i = 0;
+
     for (; i + 4 <= len; i += 4) {
         memcpy(dst + i, &brk, 4);
     }
+
     if (i < len) {
         memset(dst + i, 0, len - i);
     }
@@ -531,6 +564,7 @@ code_forced_write(void *addr, const void *data, size_t len)
     if (len == 0) {
         return true;
     }
+
     int fd;
     do {
         fd = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
@@ -538,10 +572,12 @@ code_forced_write(void *addr, const void *data, size_t len)
     if (fd < 0) {
         return false;
     }
+
     const char *src = (const char *)data;
     off_t at = (off_t)((uintptr_t)addr);
     size_t left = len;
     bool ok = true;
+
     while (left > 0) {
         ssize_t n = pwrite(fd, src, left, at);
         if (n <= 0) {
@@ -551,10 +587,12 @@ code_forced_write(void *addr, const void *data, size_t len)
             ok = false;
             break;
         }
+
         src += n;
         at += n;
         left -= (size_t)n;
     }
+
     (void)close(fd);
     return ok && memcmp(addr, data, len) == 0;
 }
@@ -566,6 +604,7 @@ poison_code_range(void *addr, size_t len, bool is_map_jit, bool is_forced)
     if (addr == NULL || len == 0) {
         return;
     }
+
     if (is_map_jit) {
         jit_write_protect(0);
         fill_trap_bytes((char *)addr, len);
@@ -574,23 +613,29 @@ poison_code_range(void *addr, size_t len, bool is_map_jit, bool is_forced)
         atomic_fetch_add_explicit(&poisoned_frees, 1, memory_order_relaxed);
         return;
     }
+
     if (is_forced) {
         char buf[4096];
         fill_trap_bytes(buf, sizeof(buf));
+
         char *dst = (char *)addr;
         size_t left = len;
+
         while (left > 0) {
             size_t step = left < sizeof(buf) ? left : sizeof(buf);
             if (!code_forced_write(dst, buf, step)) {
                 break;
             }
+
             dst += step;
             left -= step;
         }
+
         flush_icache(addr, len);
         atomic_fetch_add_explicit(&poisoned_frees, 1, memory_order_relaxed);
         return;
     }
+
     if (mprotect(addr, len, PROT_READ | PROT_WRITE) == 0) {
         fill_trap_bytes((char *)addr, len);
         (void)mprotect(addr, len, PROT_READ | PROT_EXEC);
@@ -610,9 +655,11 @@ code_probe_call(char *at, uint32_t value)
 #else
     uint32_t code[2] = {0x52800000u | ((value & 0xffffu) << 5), 0xd65f03c0u};    // mov w0, #value; ret
 #endif
+
     if (!code_forced_write(at, code, sizeof code)) {
         return false;
     }
+
     flush_icache(at, sizeof code);
     return ((uint32_t (*)(void))((uintptr_t)at))() == value;
 }
@@ -627,6 +674,7 @@ code_forced_probe(char *base, const unsigned char *nonce, size_t nonce_len)
     if (nonce_len > sizeof seen) {
         return false;
     }
+
     int fd;
     do {
         fd = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
@@ -634,11 +682,13 @@ code_forced_probe(char *base, const unsigned char *nonce, size_t nonce_len)
     if (fd < 0) {
         return false;
     }
+
     ssize_t got;
     do {
         got = pread(fd, seen, nonce_len, (off_t)((uintptr_t)base));
     } while (got < 0 && errno == EINTR);
     (void)close(fd);
+
     if (
         got != (ssize_t)nonce_len ||
         memcmp(seen, nonce, nonce_len) != 0 ||
@@ -646,6 +696,7 @@ code_forced_probe(char *base, const unsigned char *nonce, size_t nonce_len)
     ) {
         return false;
     }
+
     char *other = base + CODE_UNIT;
     return (
         code_probe_call(base, 1) &&
@@ -669,6 +720,7 @@ code_map_jit_probe_chunk(char *base)
 {
     uint32_t val1 = 17;
     uint32_t val2 = 42;
+
 #if defined(__aarch64__)
     uint32_t code1[2] = {0x52800000u | ((val1 & 0xffffu) << 5), 0xd65f03c0u};
     uint32_t code2[2] = {0x52800000u | ((val2 & 0xffffu) << 5), 0xd65f03c0u};
@@ -678,6 +730,7 @@ code_map_jit_probe_chunk(char *base)
     memcpy(code1 + 1, &val1, sizeof val1);
     memcpy(code2 + 1, &val2, sizeof val2);
 #endif
+
     jit_write_protect(0);
     memcpy(base, code1, sizeof code1);
     jit_write_protect(1);
@@ -685,6 +738,7 @@ code_map_jit_probe_chunk(char *base)
     if (((uint32_t (*)(void))((uintptr_t)base))() != val1) {
         return false;
     }
+
     jit_write_protect(0);
     memcpy(base + CODE_UNIT, code2, sizeof code2);
     jit_write_protect(1);
@@ -692,6 +746,7 @@ code_map_jit_probe_chunk(char *base)
     if (((uint32_t (*)(void))((uintptr_t)(base + CODE_UNIT)))() != val2) {
         return false;
     }
+
     jit_write_protect(0);
     memset(base, 0, 2 * CODE_UNIT);
     jit_write_protect(1);
@@ -719,6 +774,7 @@ code_chunk_map(bool *is_map_jit_out)
             -1,
             0
         );
+
         if (raw != MAP_FAILED) {
             char *base = (char *)raw;
             if (atomic_load_explicit(&code_map_jit, memory_order_relaxed) < 0) {
@@ -728,6 +784,7 @@ code_chunk_map(bool *is_map_jit_out)
                     *is_map_jit_out = true;
                     return base;
                 }
+
                 munmap(base, CODE_CHUNK);
                 atomic_store_explicit(&code_map_jit, 0, memory_order_release);
             }
@@ -750,24 +807,31 @@ code_chunk_map(bool *is_map_jit_out)
     if (raw == MAP_FAILED) {
         return NULL;
     }
+
     uintptr_t start = (uintptr_t)raw;
     uintptr_t aligned = (start + CODE_CHUNK - 1) & ~((uintptr_t)CODE_CHUNK - 1);
     if (aligned > start) {
         munmap(raw, aligned - start);
     }
+
     uintptr_t end = start + 2 * CODE_CHUNK;
     if (end > aligned + CODE_CHUNK) {
         munmap((void *)(aligned + CODE_CHUNK), end - (aligned + CODE_CHUNK));
     }
+
     char *base = (char *)aligned;
+
 #ifdef MADV_HUGEPAGE
     (void)madvise(base, CODE_CHUNK, MADV_HUGEPAGE);
 #endif
+
     base[0] = 0;
+
     unsigned char nonce[32];
     if (atomic_load_explicit(&code_forced, memory_order_relaxed) < 0) {
         struct timespec now = {0, 0};
         (void)clock_gettime(CLOCK_MONOTONIC, &now);
+
         uint64_t words[4] = {
             (uintptr_t)base ^ UINT64_C(0x9E3779B97F4A7C15),
             (uint64_t)(now.tv_nsec) * UINT64_C(0xBF58476D1CE4E5B9) + (uint64_t)(now.tv_sec),
@@ -777,15 +841,20 @@ code_chunk_map(bool *is_map_jit_out)
         memcpy(nonce, words, sizeof nonce);
         memcpy(base, nonce, sizeof nonce);
     }
+
     if (mprotect(base, CODE_CHUNK, PROT_READ | PROT_EXEC) != 0) {
         munmap(base, CODE_CHUNK);
         return NULL;
     }
+
     if (atomic_load_explicit(&code_forced, memory_order_relaxed) < 0) {
         atomic_store_explicit(
-            &code_forced, code_forced_probe(base, nonce, sizeof nonce) ? 1 : 0, memory_order_release
+            &code_forced,
+            code_forced_probe(base, nonce, sizeof nonce) ? 1 : 0,
+            memory_order_release
         );
     }
+
     return base;
 }
 
@@ -811,6 +880,7 @@ pool_add_chunk_locked(CodePoolState *ps, int pool, size_t page_size)
     if (base == NULL) {
         return NULL;
     }
+
     size_t unit = active_arena_unit(page_size);
     size_t chunk_units = CODE_CHUNK / unit;
 
@@ -842,6 +912,7 @@ pool_add_chunk_locked(CodePoolState *ps, int pool, size_t page_size)
     run->offset = 0;
     run->len = chunk_units;
     run->prio = arena_next_prio_locked();
+
     treap_insert(&chunk->free_root, run);
     bin_insert(ps, run);
     ps->empty_chunks++;
@@ -859,6 +930,7 @@ pool_unmap_chunk_locked(CodePoolState *ps, CodeChunk *chunk)
         free(sole);
         chunk->free_root = NULL;
     }
+
     chunks_erase_sorted(&ps->chunks_by_base, chunk);
     ps->empty_chunks--;
     ps->unmapped_chunks++;
@@ -885,6 +957,7 @@ code_arena_alloc(
     if (size == 0 || size > CODE_CHUNK || atomic_load_explicit(&code_arena_off, memory_order_relaxed)) {
         return NULL;
     }
+
     if (pool < 0 || pool >= CODE_POOL_COUNT) {
         pool = CODE_POOL_OPTIMIZED;
     }
@@ -894,6 +967,7 @@ code_arena_alloc(
         PyMutex_Unlock(&code_arena_mutex);
         return NULL;
     }
+
     CodePoolState *ps = &code_arena->pools[pool];
 
     // Probe platform install mode on the very first chunk in this process.
@@ -916,6 +990,7 @@ code_arena_alloc(
 
     if (n <= CODE_CHUNK / unit) {
         size_t cls0 = run_size_class(n);
+
         for (int pass = 0; pass < 2 && out == NULL; pass++) {
             FreeRun *chosen_run = NULL;
 
@@ -962,16 +1037,19 @@ code_arena_alloc(
                 if (was_empty) {
                     ps->empty_chunks--;
                 }
+
                 chosen->free_units -= n;
                 int reused = (chosen_off < chosen->high_water_units) ? 1 : 0;
                 if (chosen_off + n > chosen->high_water_units) {
                     chosen->high_water_units = chosen_off + n;
                 }
+
                 ps->used_bytes += n * unit;
                 ps->alloc_count++;
                 if (reused) {
                     ps->reuse_count++;
                 }
+
                 *reused_out = reused;
                 *is_map_jit_out = chosen->is_map_jit ? 1 : 0;
                 *chunk_base_out = (uintptr_t)(chosen->base);
@@ -984,6 +1062,7 @@ code_arena_alloc(
             }
         }
     }
+
     PyMutex_Unlock(&code_arena_mutex);
     return out;
 }
@@ -993,13 +1072,16 @@ static void
 code_arena_free(void *addr, size_t rounded, int pool)
 {
     uintptr_t p = (uintptr_t)addr;
+
     PyMutex_LockFlags(&code_arena_mutex, _Py_LOCK_DONT_DETACH);
     if (code_arena != NULL && pool >= 0 && pool < CODE_POOL_COUNT) {
         CodePoolState *ps = &code_arena->pools[pool];
         size_t ub = chunks_upper_bound(&ps->chunks_by_base, p);
+
         if (ub > 0) {
             CodeChunk *chunk = ps->chunks_by_base.data[ub - 1];
             uintptr_t base_u = (uintptr_t)(chunk->base);
+
             if (p >= base_u && p < base_u + CODE_CHUNK) {
                 size_t first = (size_t)(p - base_u) / chunk->unit;
                 size_t n = rounded / chunk->unit;
@@ -1020,12 +1102,14 @@ code_arena_free(void *addr, size_t rounded, int pool)
                         (void)treap_remove(&chunk->free_root, right->offset);
                         merged_len += right->len;
                     }
+
                     if (merge_left) {
                         bin_remove(ps, left);
                         (void)treap_remove(&chunk->free_root, left->offset);
                         merged_off = left->offset;
                         merged_len += left->len;
                     }
+
                     if (merge_left && merge_right) {
                         free(right);
                         node = left;
@@ -1047,6 +1131,7 @@ code_arena_free(void *addr, size_t rounded, int pool)
                     bin_insert(ps, node);
                     chunk->free_units += n;
                 }
+
                 ps->used_bytes -= rounded;
                 ps->free_count++;
 
@@ -1059,6 +1144,7 @@ code_arena_free(void *addr, size_t rounded, int pool)
             }
         }
     }
+
     PyMutex_Unlock(&code_arena_mutex);
 }
 
@@ -1067,17 +1153,21 @@ size_t
 code_arena_reclaim_empty_chunks(bool release_reserve)
 {
     size_t unmapped = 0;
+
     PyMutex_LockFlags(&code_arena_mutex, _Py_LOCK_DONT_DETACH);
     if (code_arena != NULL) {
         size_t keep = release_reserve ? 0 : WARM_RESERVE_EMPTY_CHUNKS;
+
         for (int pool = 0; pool < CODE_POOL_COUNT; pool++) {
             if (pool == CODE_POOL_STUBS) {
                 continue;
             }
+
             CodePoolState *ps = &code_arena->pools[pool];
             if (ps->empty_chunks <= keep) {
                 continue;
             }
+
             // Walk backwards so removing from chunks_by_base doesn't disturb unvisited indices.
             for (size_t i = ps->chunks_by_base.len; i > 0 && ps->empty_chunks > keep; i--) {
                 CodeChunk *c = ps->chunks_by_base.data[i - 1];
@@ -1088,6 +1178,7 @@ code_arena_reclaim_empty_chunks(bool release_reserve)
             }
         }
     }
+
     PyMutex_Unlock(&code_arena_mutex);
     return unmapped;
 }
@@ -1125,9 +1216,11 @@ py_code_arena_stats(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     if (forced == 1 || map_jit == 1) {
         unit_bytes = CODE_UNIT;
     }
+
     if (code_arena != NULL) {
         standalone_bytes = code_arena->standalone_bytes;
         standalone_count = code_arena->standalone_count;
+
         for (int i = 0; i < CODE_POOL_COUNT; i++) {
             const CodePoolState *ps = &code_arena->pools[i];
             snaps[i].chunks = ps->chunks_by_base.len;
@@ -1149,6 +1242,7 @@ py_code_arena_stats(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     if (pools_dict == NULL) {
         return NULL;
     }
+
     for (int i = 0; i < CODE_POOL_COUNT; i++) {
         PyObject *pd = Py_BuildValue(
             "{s:n,s:n,s:n,s:n,s:n,s:K,s:K,s:K}",
@@ -1161,11 +1255,13 @@ py_code_arena_stats(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
             "frees", (unsigned long long)(snaps[i].frees),
             "reuses", (unsigned long long)(snaps[i].reuses)
         );
+
         if (pd == NULL || PyDict_SetItemString(pools_dict, code_pool_name(i), pd) < 0) {
             Py_XDECREF(pd);
             Py_DECREF(pools_dict);
             return NULL;
         }
+
         Py_DECREF(pd);
     }
 
@@ -1174,6 +1270,7 @@ py_code_arena_stats(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
         atomic_load_explicit(&poisoned_frees, memory_order_relaxed),
         atomic_load_explicit(&poison_freed_code, memory_order_relaxed)
     );
+
     if (reclaim_dict == NULL) {
         Py_DECREF(pools_dict);
         return NULL;
@@ -1219,6 +1316,7 @@ py_set_poison_freed_code(PyObject *Py_UNUSED(module), PyObject *arg)
     if (val < 0) {
         return NULL;
     }
+
     bool prev = code_arena_get_poison();
     code_arena_set_poison(val != 0);
     return PyBool_FromLong(prev ? 1 : 0);
@@ -1242,15 +1340,18 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
         (char *)("pool"),
         NULL,
     };
+
     unsigned long long requested_size = 0;
     PyObject *pool_obj = Py_None;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "K|O:CodeMemory", kwlist, &requested_size, &pool_obj)) {
         return NULL;
     }
+
     if (requested_size == 0) {
         PyErr_SetString(PyExc_ValueError, "CodeMemory size must be positive");
         return NULL;
     }
+
     int pool = parse_code_pool(pool_obj);
     if (pool < 0) {
         return NULL;
@@ -1261,6 +1362,7 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
         PyErr_SetString(PyExc_OverflowError, "CodeMemory size is too large");
         return NULL;
     }
+
     size_t size = (size_t)requested_size;
     size_t map_size = (size + page_size - 1) & ~(page_size - 1);
 
@@ -1269,12 +1371,14 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
     int reused = 0;
     int is_map_jit = 0;
     uintptr_t chunk_base = 0;
+
     if (map_size <= CODE_CHUNK && CODE_CHUNK % page_size == 0) {
         size_t rounded = 0;
         addr = code_arena_alloc(size, page_size, pool, &rounded, &reused, &is_map_jit, &chunk_base);
         if (addr != NULL) {
             in_arena = 1;
             map_size = rounded;
+
             int forced_now = atomic_load_explicit(&code_forced, memory_order_acquire);
             if (!forced_now && !is_map_jit && mprotect(addr, map_size, PROT_READ | PROT_WRITE) != 0) {
                 code_arena_free(addr, map_size, pool);
@@ -1282,6 +1386,7 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
             }
         }
     }
+
     if (addr == NULL) {
 #if RT_CODE_MAP_JIT
         if (atomic_load_explicit(&code_map_jit, memory_order_acquire) == 1) {
@@ -1293,6 +1398,7 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
                 -1,
                 0
             );
+
             if (addr != MAP_FAILED) {
                 is_map_jit = 1;
             }
@@ -1301,6 +1407,7 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
             }
         }
 #endif
+
         if (addr == NULL) {
             addr = mmap(
                 NULL,
@@ -1310,10 +1417,12 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
                 -1,
                 0
             );
+
             if (addr == MAP_FAILED) {
                 return PyErr_SetFromErrno(PyExc_OSError);
             }
         }
+
         PyMutex_LockFlags(&code_arena_mutex, _Py_LOCK_DONT_DETACH);
         if (code_arena_get_or_init_locked() != NULL) {
             code_arena->standalone_bytes += map_size;
@@ -1329,6 +1438,7 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
             if (!forced_now && !is_map_jit) {
                 (void)mprotect(addr, map_size, PROT_READ | PROT_EXEC);
             }
+
             code_arena_free(addr, map_size, pool);
         }
         else {
@@ -1338,8 +1448,10 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
                 code_arena->standalone_count--;
             }
             PyMutex_Unlock(&code_arena_mutex);
+
             munmap(addr, map_size);
         }
+
         return NULL;
     }
 
@@ -1360,6 +1472,7 @@ static void
 code_memory_dealloc(PyObject *obj)
 {
     CodeMemory *self = (CodeMemory *)obj;
+
     if (self->addr != NULL) {
         if (self->in_arena) {
             int forced_now = atomic_load_explicit(&code_forced, memory_order_acquire);
@@ -1369,6 +1482,7 @@ code_memory_dealloc(PyObject *obj)
             else if (!forced_now && !self->is_map_jit) {
                 (void)mprotect(self->addr, self->map_size, PROT_READ | PROT_EXEC);
             }
+
             code_arena_free(self->addr, self->map_size, self->pool);
         }
         else {
@@ -1378,8 +1492,10 @@ code_memory_dealloc(PyObject *obj)
                 code_arena->standalone_count--;
             }
             PyMutex_Unlock(&code_arena_mutex);
+
             munmap(self->addr, self->map_size);
         }
+
         self->addr = NULL;
     }
 
@@ -1393,6 +1509,7 @@ static PyObject *
 code_memory_write(PyObject *obj, PyObject *args)
 {
     CodeMemory *self = (CodeMemory *)obj;
+
     Py_ssize_t offset = 0;
     Py_buffer data;
     if (!PyArg_ParseTuple(args, "ny*:write", &offset, &data)) {
@@ -1404,6 +1521,7 @@ code_memory_write(PyObject *obj, PyObject *args)
         PyErr_SetString(PyExc_RuntimeError, "cannot write to executable CodeMemory");
         return NULL;
     }
+
     if (
         offset < 0 ||
         data.len < 0 ||
@@ -1414,6 +1532,7 @@ code_memory_write(PyObject *obj, PyObject *args)
         PyErr_SetString(PyExc_ValueError, "write exceeds CodeMemory bounds");
         return NULL;
     }
+
     if (data.len == 0) {
         PyBuffer_Release(&data);
         Py_RETURN_NONE;
@@ -1433,6 +1552,7 @@ code_memory_write(PyObject *obj, PyObject *args)
             PyBuffer_Release(&data);
             Py_RETURN_NONE;
         }
+
         atomic_store_explicit(&code_arena_off, 1, memory_order_relaxed);
         size_t page_size = (size_t)(os_page_size());
         size_t own_size = (self->size + page_size - 1) & ~(page_size - 1);
@@ -1441,6 +1561,7 @@ code_memory_write(PyObject *obj, PyObject *args)
             PyBuffer_Release(&data);
             return PyErr_SetFromErrno(PyExc_OSError);
         }
+
         memcpy(own, self->addr, self->size);
         code_arena_free(self->addr, self->map_size, self->pool);
         self->addr = own;
@@ -1448,6 +1569,7 @@ code_memory_write(PyObject *obj, PyObject *args)
         self->in_arena = 0;
         self->reused = 0;
         self->chunk_base = 0;
+
         PyMutex_LockFlags(&code_arena_mutex, _Py_LOCK_DONT_DETACH);
         if (code_arena_get_or_init_locked() != NULL) {
             code_arena->standalone_bytes += own_size;
@@ -1455,6 +1577,7 @@ code_memory_write(PyObject *obj, PyObject *args)
         }
         PyMutex_Unlock(&code_arena_mutex);
     }
+
     memcpy((char *)(self->addr) + offset, data.buf, (size_t)(data.len));
     PyBuffer_Release(&data);
     Py_RETURN_NONE;
@@ -1465,6 +1588,7 @@ static PyObject *
 code_memory_make_executable(PyObject *obj, PyObject *Py_UNUSED(args))
 {
     CodeMemory *self = (CodeMemory *)obj;
+
     if (!self->executable) {
         if (
             !(self->in_arena && atomic_load_explicit(&code_forced, memory_order_acquire) == 1) &&
@@ -1473,12 +1597,15 @@ code_memory_make_executable(PyObject *obj, PyObject *Py_UNUSED(args))
         ) {
             return PyErr_SetFromErrno(PyExc_OSError);
         }
+
         if (flush_icache(self->addr, self->size) < 0) {
             return NULL;
         }
+
         if (self->reused) {
             code_arena_sync_core();
         }
+
         self->executable = 1;
     }
 

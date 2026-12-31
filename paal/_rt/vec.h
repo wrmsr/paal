@@ -15,6 +15,7 @@ vec_grow_raw(void **data, size_t *cap, size_t elem_size, size_t min_cap)
     if (min_cap <= *cap) {
         return true;
     }
+
     size_t next_cap = (*cap == 0) ? 8 : *cap;
     while (next_cap < min_cap) {
         if (next_cap > SIZE_MAX / 2) {
@@ -23,13 +24,16 @@ vec_grow_raw(void **data, size_t *cap, size_t elem_size, size_t min_cap)
         }
         next_cap *= 2;
     }
+
     if (next_cap > SIZE_MAX / elem_size) {
         return false;
     }
+
     void *next = realloc(*data, next_cap * elem_size);
     if (next == NULL) {
         return false;
     }
+
     *data = next;
     *cap = next_cap;
     return true;

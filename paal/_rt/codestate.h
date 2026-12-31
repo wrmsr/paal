@@ -115,10 +115,12 @@ find_code_state(RtState *Py_UNUSED(state), PyCodeObject *code)
     if (index < 0) {
         return NULL;
     }
+
     CodeObjectExtra *extra = (CodeObjectExtra *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->co_extra);
     if (extra == NULL || index >= extra->ce_size) {
         return NULL;
     }
+
     return (CodeState *)FT_ATOMIC_LOAD_PTR_ACQUIRE(extra->ce_extras[index]);
 }
 
@@ -146,10 +148,12 @@ is_deopt_storm(uint64_t delta, uint32_t backoff_shift)
     if (delta == 0) {
         return false;
     }
+
     if (backoff_shift > 0) {
         uint64_t stride = DEOPT_STORM << backoff_shift;
         return (delta % stride) == 0;
     }
+
     return (
         (delta % DEOPT_STORM == 0) ||
         delta == 24 ||
