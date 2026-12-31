@@ -29,7 +29,6 @@ from ..mirstate import MirEmitter
 from ..rules import lowers
 from .common import LL_MTYPES
 from .common import OBJ
-from .common import emit_ll
 from .common import exact
 from .common import is_compact_ascii
 
@@ -119,8 +118,7 @@ class StringLowering:
     def str_ord_item(self, op: StrOrdItem) -> MirValue | None:
         mir = self._mir
         b = mir.b
-        ch = check.not_none(emit_ll(
-            mir,
+        ch = check.not_none(mir.emit_ll(
             _ll_str_ord_item_inline,
             [(mir.obj(op.args[0]), LL_MTYPES['ptr']), (mir.val(op.args[1]), LL_MTYPES['i64'])],
         ))
@@ -220,8 +218,7 @@ class StringLowering:
     def ord_(self, op: Ord) -> MirValue | None:
         mir = self._mir
         b = mir.b
-        ch = check.not_none(emit_ll(
-            mir,
+        ch = check.not_none(mir.emit_ll(
             _ll_ord_fast_inline,
             [(mir.obj(op.args[0]), LL_MTYPES['ptr'])],
             exact=exact(obj=op.kind),

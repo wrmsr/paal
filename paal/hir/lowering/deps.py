@@ -5,7 +5,7 @@ guard in a compiled artifact, zeroed atomically by CPython's dict/type/function 
 import types
 
 from ... import _rt
-from ...clean import is_scratch_thread
+from ...workers.threads import is_scratch_thread
 
 
 ##

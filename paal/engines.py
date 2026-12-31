@@ -8,21 +8,145 @@ runtime's counters asked for - and what to do about it is the engine's business.
 
 Engines are imported lazily when first asked for, so an engine nobody installs costs nothing and is not even loaded.
 """
+import abc
 import types
 import typing as ta
 lazy import importlib
 
+from .utils.abstract import Abstract
+from .workers.store import ScopedStore
 lazy from . import _rt
 
 
 if ta.TYPE_CHECKING:
+    from .mir.stage import Stage
     from .runtime import JitRuntime
+
+
+R = ta.TypeVar('R')
+T = ta.TypeVar('T')
 
 
 ##
 
 
 DEFAULT_ENGINE = 'hir'
+
+
+class CompileJob(ta.NamedTuple):
+    """Per-request compile dispatch inputs handed to `Engine.compile_one`."""
+
+    code: types.CodeType
+    dicts: tuple[dict, dict] | None = None
+    is_self: bool = False
+    vault_checked: bool = False
+
+
+class CompileWorker(Abstract):
+    """Per-slot execution capabilities handed to an engine for one compile dispatch."""
+
+    @property
+    @abc.abstractmethod
+    def stage(self) -> Stage | None:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def is_stopping(self) -> bool:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def run_clean(self, fn: ta.Callable[[], T]) -> T:
+        raise NotImplementedError
+
+    @ta.overload
+    def run_scratch(self, fn: ta.Callable[[], R], commit: None = None) -> R: ...
+
+    @ta.overload
+    def run_scratch(self, fn: ta.Callable[[], R], commit: ta.Callable[[R], T]) -> T: ...
+
+    @abc.abstractmethod
+    def run_scratch(
+            self,
+            fn: ta.Callable[[], R],
+            commit: ta.Callable[[R], T] | None = None,
+    ) -> R | T:
+        raise NotImplementedError
+
+    @ta.overload
+    def run_scratch_scoped(self, fn: ta.Callable[[ScopedStore], R], commit: None = None) -> R: ...
+
+    @ta.overload
+    def run_scratch_scoped(self, fn: ta.Callable[[ScopedStore], R], commit: ta.Callable[[R], T]) -> T: ...
+
+    @abc.abstractmethod
+    def run_scratch_scoped(
+            self,
+            fn: ta.Callable[[ScopedStore], R],
+            commit: ta.Callable[[R], T] | None = None,
+    ) -> R | T:
+        raise NotImplementedError
+
+
+class InlineCompileWorker(CompileWorker):
+    """Synchronous in-thread `CompileWorker` used by tests, `DebugConfig(sync=True)`, and offline bundle builds."""
+
+    __slots__ = ('_stage', '_stop_check')
+
+    def __init__(
+            self,
+            *,
+            stage: Stage | None = None,
+            stop_check: ta.Callable[[], bool] | None = None,
+    ) -> None:
+        super().__init__()
+
+        self._stage = stage
+        self._stop_check = stop_check
+
+    @property
+    def stage(self) -> Stage | None:
+        return self._stage
+
+    def is_stopping(self) -> bool:
+        return bool(self._stop_check()) if self._stop_check is not None else False
+
+    def run_clean(self, fn: ta.Callable[[], T]) -> T:
+        return fn()
+
+    @ta.overload
+    def run_scratch(self, fn: ta.Callable[[], R], commit: None = None) -> R: ...
+
+    @ta.overload
+    def run_scratch(self, fn: ta.Callable[[], R], commit: ta.Callable[[R], T]) -> T: ...
+
+    def run_scratch(
+            self,
+            fn: ta.Callable[[], R],
+            commit: ta.Callable[[R], T] | None = None,
+    ) -> R | T:
+        res = fn()
+        return commit(res) if commit is not None else res
+
+    @ta.overload
+    def run_scratch_scoped(self, fn: ta.Callable[[ScopedStore], R], commit: None = None) -> R: ...
+
+    @ta.overload
+    def run_scratch_scoped(self, fn: ta.Callable[[ScopedStore], R], commit: ta.Callable[[R], T]) -> T: ...
+
+    def run_scratch_scoped(
+            self,
+            fn: ta.Callable[[ScopedStore], R],
+            commit: ta.Callable[[R], T] | None = None,
+    ) -> R | T:
+        store = ScopedStore()
+        try:
+            res = fn(store)
+            return commit(res) if commit is not None else res
+        finally:
+            store.clear()
+
+
+INLINE_COMPILE_WORKER = InlineCompileWorker()
 
 
 class Engine(ta.Protocol):
@@ -34,14 +158,14 @@ class Engine(ta.Protocol):
     def compile_one(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
     ) -> None:
         """
-        Serve one compile request for `code`: compile it and attach the result (`_rt.attach_code`), or mark it failed
-        (`runtime.engine_failed`), or decide there is nothing to do. `dicts` are the globals and builtins the request's
-        frame ran in, when the runtime found exactly one such pair (docs/63). Called on a compile thread; an exception
-        out of it is recorded as an internal failure of this code and the thread goes on.
+        Serve one compile request (`job`): compile `job.code` and attach the result (`_rt.attach_code`), or mark it
+        failed (`runtime.engine_failed`), or decide there is nothing to do. `job.dicts` are the globals and builtins
+        the request's frame ran in, when the runtime found exactly one such pair (docs/63). Called on a compile
+        thread; an exception out of it is recorded as an internal failure of this code and the thread goes on.
         """
 
         ...

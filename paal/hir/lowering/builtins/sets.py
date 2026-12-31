@@ -22,7 +22,6 @@ from ..rules import lowers
 from .common import LL_MTYPES
 from .common import call_keyed_helper
 from .common import const_key_hash
-from .common import emit_ll
 
 
 if ta.TYPE_CHECKING:
@@ -56,8 +55,7 @@ class SetLowering:
             s_o = mir.obj(op.args[0])
             k = mir.val(op.args[1])
             if mir.inline_fast:
-                hit_rc = check.not_none(emit_ll(
-                    mir,
+                hit_rc = check.not_none(mir.emit_ll(
                     _ll_set_probe0_i64_inline,
                     [
                         (s_o, LL_MTYPES['ptr']),

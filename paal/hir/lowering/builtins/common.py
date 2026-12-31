@@ -1,14 +1,11 @@
 """Shared layouts, type-specialization helpers, dict-hashing utilities, and array guards for builtin lowering."""
 import array
 import collections
-import sys
-import typing as ta
 
 from .... import _rt
 from ....cpy.layout import array_layout
 from ....cpy.layout import bytearray_layout
 from ....cpy.layout import object_layout
-from ....llpy import emit_inline
 from ....llpy.lib.mappings import dict_probe0_contains_gen_inline as _ll_dict_probe0_contains_gen_inline
 from ....llpy.lib.mappings import dict_probe0_contains_str_inline as _ll_dict_probe0_contains_str_inline
 from ....llpy.lib.mappings import int_hash_inline as _ll_int_hash_inline
@@ -61,30 +58,6 @@ def exact(**types: type | None) -> dict[str, type] | None:
     """
 
     return {name: cls for name, cls in types.items() if cls is not None} or None
-
-
-def emit_ll(
-        mir: MirEmitter,
-        fn: ta.Callable[..., ta.Any],
-        args: ta.Sequence[tuple[MirValue, ta.Any]],
-        *,
-        syms: ta.Mapping[str, int] | None = None,
-        spec: ta.Mapping[str, int | bool | float] | None = None,
-        exact: ta.Mapping[str, type] | None = None,
-) -> MirValue | None:
-    """Emit an inline `llpy` helper via `builtins.emit_inline` so tests can observe `exact`."""
-
-    emit = getattr(sys.modules[__package__ or __name__], 'emit_inline', emit_inline)
-    return emit(
-        fn,
-        mir.b,
-        {} if syms is None else syms,
-        args,
-        spec=spec,
-        arch=mir.arch,
-        label_prefix=mir.cont(),
-        exact=exact,
-    )
 
 
 def deque_len_call(mir: MirEmitter, obj: MirValue) -> MirValue:
@@ -180,15 +153,15 @@ def inline_dict_hash(
         ktp = key_type or getattr(key_v, 'type', None)
 
     if ktp is str:
-        h = check.not_none(emit_ll(mir, _ll_str_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
+        h = check.not_none(mir.emit_ll(_ll_str_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
         return h, True, False
 
     if ktp is int:
-        h = check.not_none(emit_ll(mir, _ll_int_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
+        h = check.not_none(mir.emit_ll(_ll_int_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
         return h, False, True
 
     if ktp in (type, sentinel):
-        h = check.not_none(emit_ll(mir, _ll_ptr_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
+        h = check.not_none(mir.emit_ll(_ll_ptr_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
         return h, False, False
 
     return None
@@ -206,8 +179,7 @@ def emit_dict_probe0_contains(
     """`dict_cls`: what `dict_obj` is exactly - `dict` or `frozendict`, by the instruction's guard."""
 
     if is_str:
-        return check.not_none(emit_ll(
-            mir,
+        return check.not_none(mir.emit_ll(
             _ll_dict_probe0_contains_str_inline,
             [
                 (dict_obj, LL_MTYPES['ptr']),
@@ -218,8 +190,7 @@ def emit_dict_probe0_contains(
             exact=exact(dict_obj=dict_cls),
         ))
 
-    return check.not_none(emit_ll(
-        mir,
+    return check.not_none(mir.emit_ll(
         _ll_dict_probe0_contains_gen_inline,
         [
             (dict_obj, LL_MTYPES['ptr']),

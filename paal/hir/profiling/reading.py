@@ -9,11 +9,11 @@ import typing as ta
 
 from ... import _rt
 from ...bytecode.decoding import DecodedCode
-from ...clean import defer_clean_warm
-from ...clean import is_scratch_thread
 from ...feedback import KNOWN_BUILTINS
 from ...feedback import SiteFeedback
 from ...feedback import TypeFeedback
+from ...workers.threads import defer_clean_warm
+from ...workers.threads import is_scratch_thread
 from .kinds.callees import Callee
 from .kinds.callees import Callees
 from .kinds.operand_types import OperandTypes

@@ -8,7 +8,7 @@ import pytest
 
 from ....bytecode.decoding import DecodedInstr
 from ....bytecode.decoding import decode
-from ....clean import ScratchRunner
+from ....workers.threads import ScratchRunner
 from ...ir import ops as ir_ops
 from ...ir.graphs import Block
 from ...ir.graphs import Graph

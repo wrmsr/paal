@@ -9,7 +9,7 @@ import typing as ta
 
 import pytest
 
-from ....clean import ScratchRunner
+from ....workers.threads import ScratchRunner
 from ...ir.ops import BoxInt
 from ...ir.ops import BuildList
 from ...ir.ops import Const

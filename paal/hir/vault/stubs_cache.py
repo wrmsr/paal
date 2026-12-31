@@ -574,14 +574,14 @@ def _build_ll_stub_part(
     mir_fn = compile_ast(fn, helpers, name=name, spec=spec, arch=arch, stub_resolver=stub_resolver)
     try:
         addr_map = _build_runtime_addr_map(dict(helpers.items()))
-        ll_comp = sys.modules.get(f'{__name__.partition(".")[0]}.llpy.compiler')
-        if ll_comp is not None:
-            for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
+        ll_ac = sys.modules.get(f'{__name__.partition(".")[0]}.llpy.astcache')
+        if ll_ac is not None:
+            for cname, caddr in list(getattr(ll_ac, '_RESOLVED_C_SYMS', {}).items()):
                 addr_map.setdefault(caddr, HelperSlot(cname))
-            for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
+            for bits, fobj in list(getattr(ll_ac, '_PINNED_FLOATS', {}).items()):
                 addr_map.setdefault(id(fobj) + _FLOAT_FVAL_OFF, FloatBitsSlot(bits))
             bytes_sval_off = _rt.get_ll_layout()['bytes_sval_offset']
-            for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
+            for text, cbuf in list(getattr(ll_ac, '_PINNED_CSTRS', {}).items()):
                 cstr_addr = id(cbuf) + bytes_sval_off if isinstance(cbuf, bytes) else ct.addressof(cbuf)
                 addr_map.setdefault(cstr_addr, CStrSlot(text))
 

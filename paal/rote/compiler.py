@@ -20,8 +20,10 @@ from ..compiler import CompileFailure
 from ..compiler import CompileResult
 from ..compiler import format_instructions
 from ..cpy.pipeline import legalize
+from ..mir.backend import InsMemos
 from ..mir.backend import assemble
 from ..mir.backend import comments_enabled
+from ..mir.stage import Stage
 from ..symbols import SymbolTable
 from ..targets import Target
 from ..targets import get_native_target
@@ -87,6 +89,8 @@ def generate(
         target: Target | None = None,
         prev: Cells | None = None,
         allow_instrumented: bool = False,
+        stage: Stage | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). `snapshot`: the
@@ -123,7 +127,7 @@ def generate(
     if comments:
         mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
     return Generated(
-        assemble(mir, tgt.arch),
+        assemble(mir, tgt.arch, stage=stage, ins_memos=ins_memos),
         tuple(instr.opinfo.name for instr in decoded.instrs),
         {st.offset: st for st in hook.sites},
         cells,
@@ -137,6 +141,8 @@ def compile_code(
         prev: Cells | None = None,
         metadata: ta.Mapping[str, ta.Any] | None = None,
         allow_instrumented: bool = False,
+        stage: Stage | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> CompileResult:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
@@ -146,6 +152,8 @@ def compile_code(
             snapshot,
             prev=prev,
             allow_instrumented=allow_instrumented,
+            stage=stage,
+            ins_memos=ins_memos,
         )
     except UnsupportedError as e:
         return CompileFailure(reason=e.reason, detail=e.detail, instructions=format_instructions(code))

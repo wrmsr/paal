@@ -37,6 +37,8 @@ from .. import install_from_config
 from .. import is_installed
 from .. import shutdown
 from .. import uninstall
+from ..engines import INLINE_COMPILE_WORKER
+from ..engines import CompileJob
 from ..testing import native_backend
 from . import test_clean
 
@@ -385,8 +387,12 @@ def test_rt_self_accel_no_enqueue_and_user_only_idle(hookless: bool) -> None:
                 assert req_r is not None and req_r[0] is ready_self.__code__ and req_r[5] is True
                 eng.compile_one(
                     rt_probe,
-                    ready_self.__code__,
-                    (ready_self.__globals__, __import__('builtins').__dict__),
+                    INLINE_COMPILE_WORKER,
+                    CompileJob(
+                        ready_self.__code__,
+                        (ready_self.__globals__, __import__('builtins').__dict__),
+                        is_self=True,
+                    ),
                 )
                 assert _rt.get_code_state(ready_self.__code__)['state'] == 'READY'
                 assert _rt.arm_tier_up(ready_self.__code__, 2) is True
@@ -1294,9 +1300,9 @@ try:
     eng = prt._RUNTIME._engine
     self_jobs = []
 
-    def trace(kind, code, payload):
-        if kind in ('compiled', 'failed') and prt._RUNTIME.compiling_self:
-            self_jobs.append(code.co_qualname)
+    def trace(ev):
+        if ev.kind in ('compiled', 'failed') and ev.is_self:
+            self_jobs.append(ev.code.co_qualname)
 
     prt.add_runtime_trace_listener(trace)
 
@@ -1379,9 +1385,9 @@ try:
     eng = prt._RUNTIME._engine
     self_jobs = []
 
-    def trace(kind, code, payload):
-        if kind in ('compiled', 'failed') and prt._RUNTIME.compiling_self:
-            self_jobs.append(code.co_qualname)
+    def trace(ev):
+        if ev.kind in ('compiled', 'failed') and ev.is_self:
+            self_jobs.append(ev.code.co_qualname)
 
     prt.add_runtime_trace_listener(trace)
     default_snap = {

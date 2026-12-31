@@ -312,26 +312,37 @@ def _collect_when_asked() -> None:
     """
 
     real = gc.collect
-    mine = threading.local()
+    collecting_tids: set[int] = set()
+    waiting_tids: set[int] = set()
+    started_tids: set[int] = set()
 
     def on_gc(phase: str, info: ta.Mapping[str, int]) -> None:
+        tid = threading.get_ident()
         if phase == 'start':
-            mine.started = mine.collecting = True
+            collecting_tids.add(tid)
+            if tid in waiting_tids:
+                started_tids.add(tid)
         else:
-            mine.collecting = False
+            collecting_tids.discard(tid)
 
     def collect(*args: ta.Any, **kwargs: ta.Any) -> int:
-        if getattr(mine, 'collecting', False) or on_gc not in gc.callbacks:
+        tid = threading.get_ident()
+        if tid in collecting_tids or on_gc not in gc.callbacks:
             # asked from inside this thread's own collection (a finalizer's): there is nothing to wait for; and a
             # test that emptied gc.callbacks has taken away the means to tell
             return real(*args, **kwargs)
         deadline = time.monotonic() + COLLECT_WAIT_S
-        while True:
-            mine.started = False
-            n = real(*args, **kwargs)
-            if mine.started or time.monotonic() > deadline or on_gc not in gc.callbacks:
-                return n
-            time.sleep(0.0005)
+        try:
+            while True:
+                started_tids.discard(tid)
+                waiting_tids.add(tid)
+                n = real(*args, **kwargs)
+                if tid in started_tids or time.monotonic() > deadline or on_gc not in gc.callbacks:
+                    return n
+                time.sleep(0.0005)
+        finally:
+            waiting_tids.discard(tid)
+            started_tids.discard(tid)
 
     gc.callbacks.append(on_gc)
     gc.collect = collect

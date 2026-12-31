@@ -179,7 +179,7 @@ def test_is_runtime_idle_waits_for_engine_on_idle() -> None:
     class _IdleGateEngine:
         name = '_test_idle_gate_engine'
 
-        def compile_one(self, runtime, code, dicts) -> None:
+        def compile_one(self, runtime, worker, job) -> None:
             runtime.engine_compiled_nothing()
 
         def on_idle(self) -> None:

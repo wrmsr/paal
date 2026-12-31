@@ -13,9 +13,8 @@ import struct
 import threading
 import typing as ta
 
-from ...clean import defer_clean_warm
-from ...clean import get_scratch_cache
-from ...clean import is_scratch_thread
+from ...workers.threads import defer_clean_warm
+from ...workers.threads import is_scratch_thread
 from ..errors import EncodingError
 from ..errors import UnsupportedFeatureError
 from ..relocations import Relocation
@@ -505,16 +504,11 @@ def _ensure_index(mnemonic: str) -> _Index | None:
     if (idx := _INDEXES.get(mnemonic)) is not None:
         return idx
     if is_scratch_thread():
-        sc = get_scratch_cache('arm64_enc_idx')
-        if sc is not None:
-            if mnemonic in sc:
-                return sc[mnemonic]
-            specs = ARM64_SPECS_BY_MNEMONIC.get(mnemonic)
-            idx = _build_index_for(specs) if specs is not None else None
-            sc[mnemonic] = idx
-            if idx is not None:
-                defer_clean_warm(_warm_index, mnemonic)
-            return idx
+        specs = ARM64_SPECS_BY_MNEMONIC.get(mnemonic)
+        idx = _build_index_for(specs) if specs is not None else None
+        if idx is not None:
+            defer_clean_warm(_warm_index, mnemonic)
+        return idx
     _warm_index(mnemonic)
     return _INDEXES.get(mnemonic)
 
@@ -548,14 +542,9 @@ def _ensure_forms(mnemonic: str) -> tuple[tuple[_Form, ...], ...]:
     if (by_count := _FORMS.get(mnemonic)) is not None:
         return by_count
     if is_scratch_thread():
-        sc = get_scratch_cache('arm64_enc_forms')
-        if sc is not None:
-            if mnemonic in sc:
-                return sc[mnemonic]
-            by_count = _build_forms_for(mnemonic)
-            sc[mnemonic] = by_count
-            defer_clean_warm(_warm_forms, mnemonic)
-            return by_count
+        by_count = _build_forms_for(mnemonic)
+        defer_clean_warm(_warm_forms, mnemonic)
+        return by_count
     _warm_forms(mnemonic)
     return _FORMS[mnemonic]
 

@@ -12,11 +12,10 @@ import types
 import typing as ta
 
 from .. import _rt
-from ..clean import defer_clean_warm
-from ..clean import get_scratch_cache
-from ..clean import is_scratch_thread
 from ..cpy.layout import object_layout
 from ..utils import check
+from ..workers.threads import defer_clean_warm
+from ..workers.threads import is_scratch_thread
 from .types import MType
 
 
@@ -90,76 +89,65 @@ def _parse_src(src: str, fn: types.FunctionType) -> ast.FunctionDef:
     return mod.body[0]
 
 
-def _parse_fn(fn: types.FunctionType) -> ast.FunctionDef:
-    src = textwrap.dedent(_read_fn_source(fn))
-    return _parse_src(src, fn)
-
-
-# Cache ONLY the dedented source `str` (non-GC) globally; parsed ASTs live strictly in an ephemeral per-scratch-thread
-# cache (on `paal-scratch`) or an explicit compile-scoped thread-local cache (outside `paal-scratch`) that clears when
-# the scope exits (eliminating ~10,600 permanent AST/dict/list GC objects while avoiding repeated `ast.parse` calls).
+# Cache ONLY the dedented source `str` (non-GC) globally; parsed ASTs live strictly in caller-owned `AstCache`
+# instances cleared at the end of a compile (eliminating ~10,600 permanent AST/dict/list GC objects while avoiding
+# repeated `ast.parse` calls).
 _INLINE_SRC_CACHE: dict[types.FunctionType, str] = {}
 _INLINE_SRC_LOCK = threading.Lock()
-_SCOPED_AST_TLS = threading.local()
-
-
-def push_inline_ast_cache() -> dict[types.FunctionType, ast.FunctionDef] | None:
-    """Activate an ephemeral thread-local AST cache outside `paal-scratch`; returns the previous cache (if any)."""
-
-    if is_scratch_thread():
-        return None
-    prev: dict[types.FunctionType, ast.FunctionDef] | None = getattr(_SCOPED_AST_TLS, 'cache', None)
-    if prev is None:
-        _SCOPED_AST_TLS.cache = {}
-    return prev
-
-
-def pop_inline_ast_cache(prev: dict[types.FunctionType, ast.FunctionDef] | None) -> None:
-    """Restore/clear the ephemeral thread-local AST cache pushed by `push_inline_ast_cache()`."""
-
-    if is_scratch_thread():
-        return
-    if prev is None:
-        cur: dict[types.FunctionType, ast.FunctionDef] | None = getattr(_SCOPED_AST_TLS, 'cache', None)
-        if cur is not None:
-            cur.clear()
-        _SCOPED_AST_TLS.cache = None
-    else:
-        _SCOPED_AST_TLS.cache = prev
 
 
 def _warm_inline_src(fn: types.FunctionType) -> None:
     if fn in _INLINE_SRC_CACHE:
         return
+
     src = textwrap.dedent(_read_fn_source(fn))
     with _INLINE_SRC_LOCK:
         _INLINE_SRC_CACHE.setdefault(fn, src)
 
 
-def _parse_inline_fn(fn: types.FunctionType) -> ast.FunctionDef:
-    """Parse `@mir_inline` helper from cached source `str`, reusing AST within the active scratch/compile scope."""
-
-    ast_cache = get_scratch_cache('llpy_inline_ast')
-    if ast_cache is None:
-        ast_cache = getattr(_SCOPED_AST_TLS, 'cache', None)
-    if ast_cache is not None:
-        cached_ast = ast_cache.get(fn)
-        if cached_ast is not None:
-            return cached_ast
-
+def _get_inline_src(fn: types.FunctionType) -> str:
     src = _INLINE_SRC_CACHE.get(fn)
-    if src is None:
-        src = textwrap.dedent(_read_fn_source(fn))
-        if is_scratch_thread():
-            defer_clean_warm(_warm_inline_src, fn)
-        else:
-            with _INLINE_SRC_LOCK:
-                src = _INLINE_SRC_CACHE.setdefault(fn, src)
+    if src is not None:
+        return src
 
-    parsed = _parse_src(src, fn)
+    src = textwrap.dedent(_read_fn_source(fn))
+    if is_scratch_thread():
+        defer_clean_warm(_warm_inline_src, fn)
+    else:
+        with _INLINE_SRC_LOCK:
+            src = _INLINE_SRC_CACHE.setdefault(fn, src)
+
+    return src
+
+
+class AstCache:
+    """Ephemeral, caller-owned cache of parsed `ast.FunctionDef` trees for `llpy` helpers."""
+
+    __slots__ = ('_defs',)
+
+    def __init__(self) -> None:
+        super().__init__()
+
+        self._defs: dict[types.FunctionType, ast.FunctionDef] = {}
+
+    def get(self, fn: types.FunctionType) -> ast.FunctionDef:
+        cached = self._defs.get(fn)
+        if cached is not None:
+            return cached
+
+        parsed = _parse_src(_get_inline_src(fn), fn)
+        self._defs[fn] = parsed
+        return parsed
+
+    def clear(self) -> None:
+        self._defs.clear()
+
+
+def _parse_fn(fn: types.FunctionType, ast_cache: AstCache | None = None) -> ast.FunctionDef:
     if ast_cache is not None:
-        ast_cache[fn] = parsed
-    return parsed
+        return ast_cache.get(fn)
+
+    return _parse_src(_get_inline_src(fn), fn)
 
 
 def _assigned_names(stmts: list[ast.stmt]) -> list[str]:

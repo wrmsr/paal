@@ -19,17 +19,8 @@ from ..mir.nodes import Value
 from ..targets import get_native_target
 from ..utils import check
 from ..utils import dataclasses as dc
-from .astcache import _PINNED_CSTRS  # noqa: F401
-from .astcache import _PINNED_FLOATS  # noqa: F401
-from .astcache import _POOL_LOCK  # noqa: F401
-from .astcache import _RESOLVED_C_SYMS  # noqa: F401
+from .astcache import AstCache
 from .astcache import _parse_fn
-from .astcache import _parse_inline_fn
-from .astcache import _pin_cstr  # noqa: F401
-from .astcache import _pin_float  # noqa: F401
-from .astcache import exact_type_addr  # noqa: F401
-from .astcache import pop_inline_ast_cache  # noqa: F401
-from .astcache import push_inline_ast_cache  # noqa: F401
 from .intrinsics import _ty
 from .lowering import _Compiler
 from .types import MType
@@ -37,6 +28,131 @@ from .types import MType
 
 ##
 # Public entry points
+
+
+class LlpyCompiler:
+    """Reusable `llpy` AST -> MIR compiler holding target arch, ephemeral `AstCache`, and optional stub resolver."""
+
+    __slots__ = (
+        '_arch',
+        '_ast_cache',
+        '_stub_resolver',
+    )
+
+    def __init__(
+            self,
+            *,
+            arch: str | None = None,
+            ast_cache: AstCache | None = None,
+            stub_resolver: ta.Callable[[types.FunctionType], int] | None = None,
+    ) -> None:
+        super().__init__()
+
+        self._arch = arch or get_native_target().arch
+        self._ast_cache = ast_cache if ast_cache is not None else AstCache()
+        self._stub_resolver = stub_resolver
+
+    @property
+    def arch(self) -> str:
+        return self._arch
+
+    @property
+    def ast_cache(self) -> AstCache:
+        return self._ast_cache
+
+    def compile_ast(
+            self,
+            fn: ta.Callable[..., ta.Any],
+            syms: ta.Mapping[str, int],
+            *,
+            name: str | None = None,
+            spec: ta.Mapping[str, int | bool | float] | None = None,
+            inline_refcounts: bool | ta.Literal['loops', 'hot'] = 'hot',
+            stub_resolver: ta.Callable[[types.FunctionType], int] | None = None,
+    ) -> Function:
+        """Compile a `@mir_fn` Python function's AST into a legalized, renderable MIR `Function`."""
+
+        fn_obj = check.isinstance(fn, types.FunctionType)
+        fdef = _parse_fn(fn_obj, self._ast_cache)
+        ns = dict(fn_obj.__globals__)
+        spec_map = dict(spec) if spec else {}
+        eff_resolver = self._stub_resolver if stub_resolver is None else stub_resolver
+
+        probe = _Compiler(
+            FunctionBuilder('_tmp', ret=None, params=[]),
+            syms,
+            arch=self._arch,
+            ast_cache=self._ast_cache,
+        )
+        ret_mt = probe.resolve_mtype(fdef.returns, ns)
+
+        params: list[tuple[Ty, str]] = []
+        param_mts: list[tuple[str, MType]] = []
+        for p in fdef.args.args:
+            if p.arg in spec_map:
+                ns[p.arg] = spec_map[p.arg]
+                continue
+
+            pmt = probe.resolve_mtype(p.annotation, ns)
+            params.append((_ty(pmt), p.arg))
+            param_mts.append((p.arg, pmt))
+
+        fn_name = name or fn.__name__
+        b = FunctionBuilder(fn_name, ret=ret_mt.ty, params=params)
+        entry = b.block('entry')
+        cc = _Compiler(
+            b,
+            syms,
+            arch=self._arch,
+            label_prefix='m',
+            alloc_block=entry,
+            stub_resolver=eff_resolver,
+            ast_cache=self._ast_cache,
+        )
+        cc.lower_top(fdef, ns, ret_mt, param_mts, fn_name)
+        return legalize(b.fn, syms, inline_refcounts=inline_refcounts)
+
+    def emit_inline(
+            self,
+            fn: ta.Callable[..., ta.Any],
+            b: FunctionBuilder,
+            syms: ta.Mapping[str, int],
+            args: ta.Sequence[tuple[Value, MType]],
+            *,
+            spec: ta.Mapping[str, int | bool | float] | None = None,
+            label_prefix: str = 'inl',
+            stub_resolver: ta.Callable[[types.FunctionType], int] | None = None,
+            exact: ta.Mapping[str, type] | None = None,
+    ) -> Value | None:
+        """
+        Emit a `@mir_inline` / `@mir_fn` function inline directly into an active `FunctionBuilder`.
+
+        What the site knows and the function would otherwise find out as it runs is said here, and the function is
+        compiled for it - tests on it decided, the arms not taken never lowered:
+
+         - `spec`: a parameter's value, a constant (the parameter is not passed). A `Const` among `args` does the same.
+         - `exact`: a parameter's object is exactly of a type - `{'dict_obj': frozendict}` - where the code around the
+           site has seen to it (a guard, how the object was made). Every read of that object's `ob_type` is then the
+           type's address, in the function and in what it inlines. Only for the types `exact_type_addr` takes.
+        """
+
+        fn_obj = check.isinstance(fn, types.FunctionType)
+        fdef = self._ast_cache.get(fn_obj)
+        ns = dict(fn_obj.__globals__)
+        if spec:
+            ns.update(spec)
+
+        eff_resolver = self._stub_resolver if stub_resolver is None else stub_resolver
+        cc = _Compiler(
+            b,
+            syms,
+            arch=self._arch,
+            label_prefix=label_prefix,
+            alloc_block=b.fn.blocks[0],
+            stub_resolver=eff_resolver,
+            ast_cache=self._ast_cache,
+        )
+        return cc.lower_inline_entry(fn_obj, fdef, ns, args, set(spec) if spec else set(), exact)
 
 
 def compile_ast(
@@ -48,34 +164,27 @@ def compile_ast(
         arch: str | None = None,
         inline_refcounts: bool | ta.Literal['loops', 'hot'] = 'hot',
         stub_resolver: ta.Callable[[types.FunctionType], int] | None = None,
+        ast_cache: AstCache | None = None,
 ) -> Function:
     """Compile a `@mir_fn` Python function's AST into a legalized, renderable MIR `Function`."""
 
-    fn_obj = check.isinstance(fn, types.FunctionType)
-    fdef = _parse_fn(fn_obj)
-    ns = dict(fn_obj.__globals__)
-    spec_map = dict(spec) if spec else {}
-    a = arch or get_native_target().arch
-    probe = _Compiler(FunctionBuilder('_tmp', ret=None, params=[]), syms, arch=a)
-    ret_mt = probe.resolve_mtype(fdef.returns, ns)
-
-    params: list[tuple[Ty, str]] = []
-    param_mts: list[tuple[str, MType]] = []
-    for p in fdef.args.args:
-        if p.arg in spec_map:
-            ns[p.arg] = spec_map[p.arg]
-            continue
-
-        pmt = probe.resolve_mtype(p.annotation, ns)
-        params.append((_ty(pmt), p.arg))
-        param_mts.append((p.arg, pmt))
-
-    fn_name = name or fn.__name__
-    b = FunctionBuilder(fn_name, ret=ret_mt.ty, params=params)
-    entry = b.block('entry')
-    cc = _Compiler(b, syms, arch=a, label_prefix='m', alloc_block=entry, stub_resolver=stub_resolver)
-    cc.lower_top(fdef, ns, ret_mt, param_mts, fn_name)
-    return legalize(b.fn, syms, inline_refcounts=inline_refcounts)
+    owned = ast_cache is None
+    cache = AstCache() if ast_cache is None else ast_cache
+    try:
+        return LlpyCompiler(
+            arch=arch,
+            ast_cache=cache,
+            stub_resolver=stub_resolver,
+        ).compile_ast(
+            fn,
+            syms,
+            name=name,
+            spec=spec,
+            inline_refcounts=inline_refcounts,
+        )
+    finally:
+        if owned:
+            cache.clear()
 
 
 def emit_inline(
@@ -89,27 +198,29 @@ def emit_inline(
         label_prefix: str = 'inl',
         stub_resolver: ta.Callable[[types.FunctionType], int] | None = None,
         exact: ta.Mapping[str, type] | None = None,
+        ast_cache: AstCache | None = None,
 ) -> Value | None:
-    """
-    Emit a `@mir_inline` / `@mir_fn` function inline directly into an active `FunctionBuilder`.
+    """Emit a `@mir_inline` / `@mir_fn` function inline directly into an active `FunctionBuilder`."""
 
-    What the site knows and the function would otherwise find out as it runs is said here, and the function is
-    compiled for it - tests on it decided, the arms not taken never lowered:
-
-     - `spec`: a parameter's value, a constant (the parameter is not passed). A `Const` among `args` does the same.
-     - `exact`: a parameter's object is exactly of a type - `{'dict_obj': frozendict}` - where the code around the
-       site has seen to it (a guard, how the object was made). Every read of that object's `ob_type` is then the
-       type's address, in the function and in what it inlines. Only for the types `exact_type_addr` takes.
-    """
-
-    fn_obj = check.isinstance(fn, types.FunctionType)
-    fdef = _parse_inline_fn(fn_obj)
-    ns = dict(fn_obj.__globals__)
-    if spec:
-        ns.update(spec)
-    a = arch or get_native_target().arch
-    cc = _Compiler(b, syms, arch=a, label_prefix=label_prefix, alloc_block=b.fn.blocks[0], stub_resolver=stub_resolver)
-    return cc.lower_inline_entry(fn_obj, fdef, ns, args, set(spec) if spec else set(), exact)
+    owned = ast_cache is None
+    cache = AstCache() if ast_cache is None else ast_cache
+    try:
+        return LlpyCompiler(
+            arch=arch,
+            ast_cache=cache,
+            stub_resolver=stub_resolver,
+        ).emit_inline(
+            fn,
+            b,
+            syms,
+            args,
+            spec=spec,
+            label_prefix=label_prefix,
+            exact=exact,
+        )
+    finally:
+        if owned:
+            cache.clear()
 
 
 @dc.dataclass(frozen=True, slots=True)

@@ -117,6 +117,13 @@ class LowerHooks(Abstract):
     def after_op(self, op: Op, b: FrameFunctionBuilder, graph: Graph, token: ta.Any) -> None:
         pass
 
+    def on_emit_inline(
+            self,
+            fn: ta.Callable[..., ta.Any],
+            exact: ta.Mapping[str, type] | None,
+    ) -> None:
+        pass
+
 
 class NoOpLowerHooks(LowerHooks):
     """Default no-op `LowerHooks` implementation."""

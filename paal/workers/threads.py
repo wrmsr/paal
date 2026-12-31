@@ -21,6 +21,7 @@ from .base import WorkerAbortedError
 from .base import WorkerClosedError
 from .base import WorkerCrashedError
 from .base import WorkerTimeoutError
+from .store import ScopedStore
 
 
 R = ta.TypeVar('R')
@@ -125,47 +126,7 @@ def exit_scratch_thread(*, wait_ms: int = 50) -> None:
 
     _SCRATCH_TLS.active = False
     _SCRATCH_TLS.deferred = None
-    _SCRATCH_TLS.caches = None
-    _SCRATCH_TLS.burst_caches = None
     _rt.drain_thread_freelists(True, wait_ms)
-
-
-def get_scratch_cache(name: str) -> dict[ta.Any, ta.Any] | None:
-    """
-    Return a thread-local ephemeral cache dict scoped to the current `paal-scratch` compile request (cleared after
-    each request and on `retire()`), or `None` when called outside a scratch thread.
-    """
-
-    if not getattr(_SCRATCH_TLS, 'active', False):
-        return None
-    caches: dict[str, dict[ta.Any, ta.Any]] | None = getattr(_SCRATCH_TLS, 'caches', None)
-    if caches is None:
-        caches = {}
-        _SCRATCH_TLS.caches = caches
-    cache = caches.get(name)
-    if cache is None:
-        cache = {}
-        caches[name] = cache
-    return cache
-
-
-def get_scratch_burst_cache(name: str) -> dict[ta.Any, ta.Any] | None:
-    """
-    Return a thread-local cache dict scoped to the current `paal-scratch` thread's burst lifetime (persisting across
-    compiles within one burst and freed on `paal-scratch` when the runner retires), or `None` outside a scratch thread.
-    """
-
-    if not getattr(_SCRATCH_TLS, 'active', False):
-        return None
-    caches: dict[str, dict[ta.Any, ta.Any]] | None = getattr(_SCRATCH_TLS, 'burst_caches', None)
-    if caches is None:
-        caches = {}
-        _SCRATCH_TLS.burst_caches = caches
-    cache = caches.get(name)
-    if cache is None:
-        cache = {}
-        caches[name] = cache
-    return cache
 
 
 def defer_clean_warm(fn: ta.Callable[..., None], *args: ta.Any) -> None:
@@ -529,6 +490,7 @@ class ScratchRunner:
         '_deferred',
         '_run_clean',
         '_needs_drop',
+        '_burst_store',
     )
 
     def __init__(
@@ -554,6 +516,7 @@ class ScratchRunner:
         self._deferred: list[tuple[ta.Callable[..., None], tuple[ta.Any, ...]]] | None = None
         self._run_clean = run_clean
         self._needs_drop = False
+        self._burst_store: ScopedStore | None = None
 
     @property
     def alive(self) -> bool:
@@ -571,11 +534,14 @@ class ScratchRunner:
                 # `paal-scratch`'s own CPython freelists (destroyed on `retire()`), never contaminating `paal-jit`'s
                 # freelists with blocks residing inside `paal-scratch`'s mimalloc segments.
                 hold = None
-                _SCRATCH_TLS.caches = None
                 if self._stop:
-                    # Drop burst-scoped caches (e.g. QBE instruction memos) on `paal-scratch` before draining freelists
-                    # so zero scratch-heap objects survive thread retirement.
-                    _SCRATCH_TLS.burst_caches = None
+                    # Drop burst-scoped resources (e.g. QBE instruction memos) on `paal-scratch` before draining
+                    # freelists so zero scratch-heap objects survive thread retirement.
+                    burst = self._burst_store
+                    self._burst_store = None
+                    if burst is not None:
+                        burst.clear()
+                        burst = None
                     # Drain & disable CPython freelists and await one QSBR epoch before exiting.
                     _rt.drain_thread_freelists(True, 50)
                     break
@@ -600,7 +566,6 @@ class ScratchRunner:
                     _SCRATCH_TLS.active = False
                     _SCRATCH_TLS.deferred = None
                     if res is None and self._err is None and not deferred:
-                        _SCRATCH_TLS.caches = None
                         self._deferred = None
                         hold = None
                         self._needs_drop = False
@@ -614,8 +579,11 @@ class ScratchRunner:
                     self._done_lock.release()
         finally:
             hold = None  # noqa: F841
-            _SCRATCH_TLS.caches = None
-            _SCRATCH_TLS.burst_caches = None
+            burst = self._burst_store
+            self._burst_store = None
+            if burst is not None:
+                burst.clear()
+                burst = None
             self._alive = False
             if self._done_lock.locked():
                 try:
@@ -706,6 +674,36 @@ class ScratchRunner:
                 self._req_lock.release()
                 self._wait_done()
 
+    def get_burst_store(self) -> ScopedStore:
+        """
+        Return the burst-scoped `ScopedStore` owned by this scratch thread (lazily created on `paal-scratch`,
+        persisting across compiles in one burst and cleared/freed on `paal-scratch` when the runner retires).
+        """
+
+        store = self._burst_store
+        if store is None:
+            store = ScopedStore()
+            self._burst_store = store
+        return store
+
+    @ta.overload
+    def run_with_store(self, fn: ta.Callable[[ScopedStore], R], commit: None = None) -> R: ...
+
+    @ta.overload
+    def run_with_store(self, fn: ta.Callable[[ScopedStore], R], commit: ta.Callable[[R], T]) -> T: ...
+
+    def run_with_store(
+            self,
+            fn: ta.Callable[[ScopedStore], R],
+            commit: ta.Callable[[R], T] | None = None,
+    ) -> R | T:
+        """Execute `fn(burst_store)` on the scratch thread and optionally commit its result on the clean thread."""
+
+        def _run_scoped() -> R:
+            return fn(self.get_burst_store())
+
+        return self.run(_run_scoped, commit) if commit is not None else self.run(_run_scoped)
+
     def retire(self, *, timeout: float = 5.0, raise_on_timeout: bool = False) -> bool:
         """Stop and join the scratch OS thread (returning True if one was running) to release all scratch segments."""
 
@@ -729,6 +727,7 @@ class ScratchRunner:
         self._err = None
         self._deferred = None
         self._needs_drop = False
+        self._burst_store = None
         if joined:
             # Scratch thread exited cleanly and cannot touch `_req_lock`/`_done_lock` again; re-lock in place with
             # zero heap allocations so `retire()` cannot raise `MemoryError` under OOM.
@@ -758,6 +757,7 @@ class ScratchRunner:
         self._err = None
         self._deferred = None
         self._needs_drop = False
+        self._burst_store = None
         self._req_lock = _thread.allocate_lock()
         self._req_lock.acquire()
         self._done_lock = _thread.allocate_lock()

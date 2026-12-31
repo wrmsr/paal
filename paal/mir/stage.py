@@ -12,14 +12,13 @@ Either way qbe assembles the code itself with asm (its asm emitters, docs/57) un
 or when asked for (`via_text`, the `asm_text` diagnostic) - when the compile goes through the asm text and asm's text
 frontend instead. Every route gives the same code.
 
-The stage in use is per thread (`set_stage`): the default is in-process, which every test runs; a compile thread with
-a worker sets it for itself. A worker that dies answers with its exception once, is closed, and the next request starts
-a fresh one; a request the worker cannot serve falls back to the in-process stage, so a compile never fails for want
-of a worker.
+The stage in use is passed explicitly (`stage=` to `mir.backend.assemble`): `None` runs in-process, which every test
+runs; a compile worker slot with a subprocess worker passes its `WorkerStage` (or `RelocPoolStage`). A worker that
+dies answers with its exception once, is closed, and the next request starts a fresh one; a request the worker cannot
+serve falls back to the in-process stage, so a compile never fails for want of a worker.
 """
 import io
 import subprocess
-import threading
 import typing as ta
 
 from ..utils import dataclasses as dc
@@ -34,6 +33,7 @@ from ..workers.subproc import write_framed_message as write_message
 if ta.TYPE_CHECKING:
     from ..asm.modules import Module
     from ..qbe import il as _qbe_il
+    from .backend import InsMemos
 
 
 ##
@@ -77,6 +77,7 @@ def run_stage_in_process(
         want_asm: bool,
         fast: bool = False,
         cpu_caps: int | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> StageResult:
     """
     QBE IL records in, machine code out. With `want_asm` the compile goes through the asm text, which comes back with
@@ -89,13 +90,29 @@ def run_stage_in_process(
     smaps: dict[int, ta.Any] = {}
     if want_asm:
         res = assemble_asm(
-            records_to_asm(records, arch, comments=comments, fast=fast, cpu_caps=cpu_caps, stackmaps_out=smaps),
+            records_to_asm(
+                records,
+                arch,
+                comments=comments,
+                fast=fast,
+                cpu_caps=cpu_caps,
+                stackmaps_out=smaps,
+                ins_memos=ins_memos,
+            ),
             arch,
             want_asm=True,
         )
         packed = {sid: tuple((l.kind, l.val, l.cls) for l in locs) for sid, locs in smaps.items()} if smaps else None
         return StageResult(res.data, res.asm, packed)
-    data = records_to_code(records, arch, fast=fast, cpu_caps=cpu_caps, stackmaps_out=smaps)
+
+    data = records_to_code(
+        records,
+        arch,
+        fast=fast,
+        cpu_caps=cpu_caps,
+        stackmaps_out=smaps,
+        ins_memos=ins_memos,
+    )
     packed = {sid: tuple((l.kind, l.val, l.cls) for l in locs) for sid, locs in smaps.items()} if smaps else None
     return StageResult(data, None, packed)
 
@@ -232,20 +249,11 @@ class WorkerStage:
         return self._client.alive
 
 
-_tls = threading.local()
-
-
-def set_stage(stage: Stage | None) -> None:
-    """The backend stage this thread's compiles use (None: in-process)."""
-
-    _tls.stage = stage
-
-
-def current_stage() -> Stage | None:
-    return getattr(_tls, 'stage', None)
-
-
-def handle_worker_request(req: object) -> tuple[ta.Any, ...]:
+def handle_worker_request(
+        req: object,
+        *,
+        ins_memos: InsMemos | None = None,
+) -> tuple[ta.Any, ...]:
     """Process one MIR backend worker request tuple and return the reply tuple."""
 
     records, arch, comments, want_asm, fast, cpu_caps = ta.cast(
@@ -254,7 +262,13 @@ def handle_worker_request(req: object) -> tuple[ta.Any, ...]:
     )
     try:
         res = run_stage_in_process(
-            records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
+            records,
+            arch,
+            comments=comments,
+            want_asm=want_asm,
+            fast=fast,
+            cpu_caps=cpu_caps,
+            ins_memos=ins_memos,
         )
         return ('ok', res.data, res.asm, res.stackmaps) if res.stackmaps else ('ok', res.data, res.asm)
     except Exception as e:  # noqa: BLE001
@@ -268,14 +282,20 @@ def worker_main(inp: ta.BinaryIO, out: ta.BinaryIO) -> None:
 
     import sys  # noqa: PLC0415
 
+    from .backend import InsMemoCache  # noqa: PLC0415
+
     sys.setrecursionlimit(max(100_000, sys.getrecursionlimit()))
-    while True:
-        try:
-            req = read_message(inp)
-        except (EOFError, BrokenPipeError, ConnectionResetError, OSError):
-            return
-        reply = handle_worker_request(req)
-        try:
-            write_message(out, reply)
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            return
+    worker_memos = InsMemoCache()
+    try:
+        while True:
+            try:
+                req = read_message(inp)
+            except (EOFError, BrokenPipeError, ConnectionResetError, OSError):
+                return
+            reply = handle_worker_request(req, ins_memos=worker_memos)
+            try:
+                write_message(out, reply)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return
+    finally:
+        worker_memos.clear()

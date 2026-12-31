@@ -19,8 +19,8 @@ from ..targets import get_native_target
 from ..utils import check
 from ..utils import dataclasses as dc
 from .astcache import _OB_TYPE_OFFSET
+from .astcache import AstCache
 from .astcache import _assigned_names
-from .astcache import _parse_inline_fn
 from .astcache import _pin_float
 from .astcache import _resolve_c_symbol
 from .astcache import _scan_declared_types
@@ -91,7 +91,10 @@ class _Compiler:
             label_prefix: str = 'm',
             alloc_block: Block | None = None,
             stub_resolver: ta.Callable[[types.FunctionType], int] | None = None,
+            ast_cache: AstCache | None = None,
     ) -> None:
+        super().__init__()
+
         self.b = b
         self.syms = syms
         self.arch = arch or get_native_target().arch
@@ -103,18 +106,13 @@ class _Compiler:
         self._loops: list[_LoopCtx] = []
         self._fns: list[_FnCtx] = []
         self._cold_depth = 0
-        self._ast_cache: dict[types.FunctionType, ast.FunctionDef] = {}
+        self._ast_cache: AstCache = ast_cache if ast_cache is not None else AstCache()
         # the objects the inline site vouched for: the MIR value that points at one -> its type's address. By the
         # value, not the name: it is the same object under a cast, another name, a helper's parameter.
         self._exact: dict[Value, int] = {}
 
     def _fdef(self, fn: types.FunctionType) -> ast.FunctionDef:
-        fd = self._ast_cache.get(fn)
-        if fd is None:
-            fd = _parse_inline_fn(fn)
-            self._ast_cache[fn] = fd
-
-        return fd
+        return self._ast_cache.get(fn)
 
     @property
     def cur(self) -> Block:

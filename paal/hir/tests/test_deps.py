@@ -282,11 +282,11 @@ def caller(x):
     entered = threading.Event()
     release = threading.Event()
 
-    def gated_compile_one(self, runtime, code, dicts):  # noqa: ANN001, ANN202
-        if code is caller.__code__ and gate_armed.is_set():
+    def gated_compile_one(self, runtime, worker, job):  # noqa: ANN001, ANN202
+        if job.code is caller.__code__ and gate_armed.is_set():
             entered.set()
             release.wait(timeout=10.0)
-        return orig_compile_one(self, runtime, code, dicts)
+        return orig_compile_one(self, runtime, worker, job)
 
     monkeypatch.setattr(engine_module.HirEngine, 'compile_one', gated_compile_one)
     with hir_session():

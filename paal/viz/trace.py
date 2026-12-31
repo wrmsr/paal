@@ -15,6 +15,7 @@ import typing as ta
 import weakref
 
 from .. import _rt
+from ..runtime import RuntimeTraceEvent
 from ..runtime import add_runtime_trace_listener
 from ..runtime import get_runtime_compiled_codes
 from ..runtime import remove_runtime_trace_listener
@@ -187,7 +188,10 @@ class JitTrace:
         if cid not in self._codes:
             self._codes[cid] = weakref.ref(code)
 
-    def _on_event(self, kind: str, code: types.CodeType, payload: ta.Any) -> None:
+    def _on_event(self, event: RuntimeTraceEvent) -> None:
+        kind = event.kind
+        code = event.code
+        payload = event.payload
         t_rel = (time.perf_counter() - self._t0) * 1000.0
         state = _rt.get_code_state(code)
         if kind == 'compiled' and isinstance(payload, ta.Mapping):

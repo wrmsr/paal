@@ -9,7 +9,6 @@ Mirrors `paal.mir.stage.WorkerStage`:
   `paal.qbe` and `paal.asm` from disk at startup (with `threshold=10**9`, zero background compiles), running QBE+ASM
   at full cached JIT speed inside the isolated worker!
 """
-import contextlib
 import os
 import subprocess
 import sys
@@ -194,32 +193,31 @@ def assemble_mir_plain(
 
     from ...mir.backend import function_to_asm  # noqa: PLC0415
     from ...mir.backend import function_to_code  # noqa: PLC0415
-    from ...mir.backend import reuse_ins_memos  # noqa: PLC0415
     from ...mir.stage import assemble_asm  # noqa: PLC0415
 
     smaps: dict[int, tuple[StackMapLoc, ...]] = {}
-    cm = reuse_ins_memos(ins_memos) if ins_memos is not None else contextlib.nullcontext()
-    with cm:
-        if want_asm:
-            asm_text = function_to_asm(
-                fn,
-                arch,
-                comments=comments,
-                fast=fast,
-                cpu_caps=cpu_caps,
-                stackmaps_out=smaps,
-            )
-            res = assemble_asm(asm_text, arch, want_asm=True)
-            return res.data, res.asm, _pack_stackmaps(smaps)
-
-        data = function_to_code(
+    if want_asm:
+        asm_text = function_to_asm(
             fn,
             arch,
+            comments=comments,
             fast=fast,
             cpu_caps=cpu_caps,
             stackmaps_out=smaps,
+            ins_memos=ins_memos,
         )
-        return data, None, _pack_stackmaps(smaps)
+        res = assemble_asm(asm_text, arch, want_asm=True)
+        return res.data, res.asm, _pack_stackmaps(smaps)
+
+    data = function_to_code(
+        fn,
+        arch,
+        fast=fast,
+        cpu_caps=cpu_caps,
+        stackmaps_out=smaps,
+        ins_memos=ins_memos,
+    )
+    return data, None, _pack_stackmaps(smaps)
 
 
 class RelocWorkerClient:
@@ -688,7 +686,6 @@ def _handle_reloc_request(
                 mir_fn.dispose()
             return ('ok_plain', data, asm_text, smaps)
         if isinstance(req, tuple) and req and req[0] == 'plain_records':
-            from ...mir.backend import reuse_ins_memos  # noqa: PLC0415
             from ...mir.stage import run_stage_in_process  # noqa: PLC0415
 
             records = ta.cast('ta.Sequence[_qbe_il.Record]', req[1])
@@ -697,10 +694,15 @@ def _handle_reloc_request(
             want_asm = bool(req[4])
             fast = bool(req[5])
             cpu_caps = ta.cast('int | None', req[6]) if len(req) >= 7 else None
-            with reuse_ins_memos(worker_memos):
-                res = run_stage_in_process(
-                    records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
-                )
+            res = run_stage_in_process(
+                records,
+                arch,
+                comments=comments,
+                want_asm=want_asm,
+                fast=fast,
+                cpu_caps=cpu_caps,
+                ins_memos=worker_memos,
+            )
             smaps_t: _SmapTuple = tuple(res.stackmaps.items()) if res.stackmaps else ()
             return ('ok_plain', res.data, res.asm, smaps_t)
         if isinstance(req, tuple) and req and req[0] == 'preserve':

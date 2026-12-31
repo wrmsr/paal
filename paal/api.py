@@ -5,7 +5,6 @@ import typing as ta
 
 from . import __about__ as _about
 from . import _rt
-from .clean import disable_scratch_runner_code
 from .engines import DEFAULT_ENGINE
 from .runtime import _RUNTIME
 from .runtime import configure_runtime
@@ -15,6 +14,7 @@ from .runtime import get_runtime_compile_failure
 from .runtime import get_runtime_compiled_metadata
 from .runtime import shutdown_runtime
 from .runtime import start_runtime
+from .workers.threads import disable_scratch_runner_code
 lazy from . import diag
 lazy from .codeinfo import CodeInfo
 lazy from .compiler import CompileFailure

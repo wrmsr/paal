@@ -31,7 +31,6 @@ from ..guardsink import GuardDeoptSink
 from ..mirstate import MirEmitter
 from ..rules import lowers
 from .common import LL_MTYPES
-from .common import emit_ll
 
 
 if ta.TYPE_CHECKING:
@@ -155,8 +154,7 @@ class BytesLowering:
     def bytes_to_int(self, op: BytesToInt) -> MirValue | None:
         mir = self._mir
         b = mir.b
-        val = check.not_none(emit_ll(
-            mir,
+        val = check.not_none(mir.emit_ll(
             _ll_bytes_to_int_inline,
             [(mir.obj(op.args[0]), LL_MTYPES['ptr'])],
             spec={'big_endian': op.big_endian},
@@ -167,8 +165,7 @@ class BytesLowering:
     def bytes_slice_to_int(self, op: BytesSliceToInt) -> MirValue | None:
         mir = self._mir
         b = mir.b
-        val = check.not_none(emit_ll(
-            mir,
+        val = check.not_none(mir.emit_ll(
             _ll_bytes_slice_to_int_inline,
             [
                 (mir.obj(op.args[0]), LL_MTYPES['ptr']),
@@ -194,8 +191,7 @@ class BytesLowering:
         mir = self._mir
         b = mir.b
         state = check.not_none(op.state)
-        val = check.not_none(emit_ll(
-            mir,
+        val = check.not_none(mir.emit_ll(
             _ll_bytes_item_inline,
             [(mir.obj(op.args[0]), LL_MTYPES['ptr']), (mir.val(op.args[1]), LL_MTYPES['i64'])],
         ))
@@ -229,8 +225,7 @@ class BytesLowering:
                 guards.must(b.cmp('csgel', val, 0, ty=Ty.W), state)
             return val
 
-        fast = check.not_none(emit_ll(
-            mir,
+        fast = check.not_none(mir.emit_ll(
             _ll_bytearray_item_inline,
             [(ba, LL_MTYPES['ptr']), (idx, LL_MTYPES['i64']), (mir.tid, LL_MTYPES['u64'])],
             syms={'PyMutex_Unlock': assets.address('PyMutex_Unlock')},
@@ -277,8 +272,7 @@ class BytesLowering:
             guards.must(ok, state)
             return None
 
-        rc = check.not_none(emit_ll(
-            mir,
+        rc = check.not_none(mir.emit_ll(
             _ll_bytearray_store_inline,
             [
                 (ba, LL_MTYPES['ptr']),

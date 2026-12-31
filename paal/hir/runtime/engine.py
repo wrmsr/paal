@@ -26,10 +26,11 @@ from ...clean import EMPTY_DICT
 from ...clean import clone_clean
 from ...clean import clone_clean_metadata
 from ...clean import format_exc_clean
-from ...clean import is_scratch_thread
 from ...compiler import CompiledCode
 from ...compiler import CompileFailure
 from ...compiler import format_instructions
+from ...engines import CompileJob
+from ...engines import CompileWorker
 from ...runtime import CodeMap
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
@@ -37,6 +38,8 @@ from ...targets import Target
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
 from ...workers.base import check_compile_cancelled
+from ...workers.store import ScopedStore
+from ...workers.threads import is_scratch_thread
 from ..lifting.errors import HirUnsupportedError
 from ..lowering.entrymeta import has_direct_entry
 from ..profiling.store import ProfileStore
@@ -70,6 +73,8 @@ from .tiers import Tier
 
 
 if ta.TYPE_CHECKING:
+    from ...mir.stage import Stage
+    from ..lowering.inputs import LowerHooks
     from ..profiling.profile import Profile
     from ..profiling.recording import Recording
     from .compiling import CompileReport
@@ -79,10 +84,12 @@ _COMPILING_IMPORT_LOCK = threading.Lock()
 _COMPILING_IMPORTED = threading.Event()
 
 
-def ensure_compiling_imported(runtime: JitRuntime | None = None) -> None:
+def ensure_compiling_imported(
+        run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
+) -> None:
     """
-    Import HIR compiler modules on the clean coordinator thread (`runtime.run_clean`) once before any `jit-worker`
-    or `jit-scratch` thread touches them, preventing module/type/global allocations from landing in scratch segments.
+    Import HIR compiler modules on the clean coordinator thread (`run_clean`) once before any `jit-worker` or
+    `jit-scratch` thread touches them, preventing module/type/global allocations from landing in scratch segments.
     """
 
     if _COMPILING_IMPORTED.is_set():
@@ -99,8 +106,8 @@ def ensure_compiling_imported(runtime: JitRuntime | None = None) -> None:
             from ..profiling import recording as _recording  # noqa: F401, PLC0415
             from . import compiling as _compiling  # noqa: F401, PLC0415
 
-        if runtime is not None:
-            runtime.run_clean(_do_import)
+        if run_clean is not None:
+            run_clean(_do_import)
         else:
             _do_import()
         _COMPILING_IMPORTED.set()
@@ -450,8 +457,9 @@ class HirEngine:
         self.refused: dict[str, int] = {}  # reason -> how many compiles
         self.errors: list[HirError] = []  # the last compiles that failed as none should
 
-        # Explicit opt-in instrumentation hook invoked with `(code, CompileReport)` after each real compile.
+        # Explicit opt-in instrumentation hooks invoked during real compiles (tests / diagnostics).
         self.on_compile: ta.Callable[[types.CodeType, CompileReport], None] | None = None
+        self.lower_hooks: LowerHooks | None = None
 
         # callees whose missing profile held back a caller's splice -> callers to wake when that callee optimizes
         # (stored in clean-heap `CodeMap` + clean-heap weakref lists instead of `WeakKeyDictionary`/`WeakSet` so
@@ -479,9 +487,10 @@ class HirEngine:
     def compile_one(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
     ) -> None:
+        code = job.code
         prev = runtime.get_compiled_metadata(code)
         if prev is not None and not _rt.get_code_state(code)['has_code']:
             prev = None
@@ -494,10 +503,10 @@ class HirEngine:
                 bc_len = len(code_bytes(code))
                 if bc_len > max_bc:
                     detail = f'bytecode {bc_len}B exceeds max_bytecode_bytes={max_bc}'
-                    runtime.run_clean(
+                    worker.run_clean(
                         lambda: self.refused.__setitem__('too_large', self.refused.get('too_large', 0) + 1),
                     )
-                    self._cannot(runtime, code, None, None, Plan(ENTRY), False, 'too_large', detail)
+                    self._cannot(runtime, worker, job, None, Plan(ENTRY), False, 'too_large', detail)
                     return
             plan = Plan(ENTRY)  # (nothing of this engine's is attached: the function begins)
 
@@ -535,7 +544,7 @@ class HirEngine:
             runtime.engine_compiled_nothing()
             return
 
-        self._compile(runtime, code, dicts, prev, plan)
+        self._compile(runtime, worker, job, prev, plan)
 
     @staticmethod
     def _left(code: types.CodeType, prev: ta.Mapping[str, ta.Any]) -> bool:
@@ -559,32 +568,31 @@ class HirEngine:
 
         return True
 
-    def _scratch_stage(self, runtime: JitRuntime) -> ta.Any:
-        """Optional thread-local `mir.stage` override active while `_run_scratch_compile` executes."""
+    def _scratch_stage(self, runtime: JitRuntime, worker: CompileWorker) -> Stage | None:
+        """Optional explicit `mir.stage` override passed to `compile_code` during `_run_scratch_compile`."""
 
         return None
 
     def _prepare_compile(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
             prev: ta.Mapping[str, ta.Any] | None,
             plan: Plan,
     ) -> _CompilePrep | None:
+        code = job.code
+        dicts = job.dicts
         tier = plan.tier
         # the code object's profile: made with its first compile, kept with every one after
         store_raw = prev.get('profile') if prev is not None else None
         need_store = not isinstance(store_raw, ProfileStore)
         need_miss = tier.speculates and not plan.settled and not plan.reprofile
 
-        def _stopping() -> bool:
-            return runtime.is_stopping
-
         check_compile_cancelled()
-        if _stopping():
+        if worker.is_stopping():
             return None
-        ensure_compiling_imported(runtime)
+        ensure_compiling_imported(run_clean=worker.run_clean)
         from ..lifting.tracking import SplicedSites  # noqa: PLC0415
         from ..profiling.profile import EmptyProfile  # noqa: PLC0415
         from .compiling import Inputs  # noqa: PLC0415
@@ -592,13 +600,13 @@ class HirEngine:
 
         warm_compiler(
             direct_entries=self.direct_entries and tier.speculates,
-            run_scratch=runtime.run_scratch,
-            run_clean=runtime.run_clean,
-            check_stop=_stopping,
+            run_scratch=worker.run_scratch,
+            run_clean=worker.run_clean,
+            check_stop=worker.is_stopping,
             include_backend=self._want_inproc_backend(),
         )
         check_compile_cancelled()
-        if _stopping():
+        if worker.is_stopping():
             return None
 
         def _prep_clean() -> tuple[ProfileStore, ProfileStore | None]:
@@ -607,7 +615,7 @@ class HirEngine:
             ms = new_profile_store() if need_miss else None
             return st, ms
 
-        store, miss_store = runtime.run_clean(_prep_clean)
+        store, miss_store = worker.run_clean(_prep_clean)
 
         recording = _build_recording(plan, tier, store)
 
@@ -665,16 +673,18 @@ class HirEngine:
     def _run_scratch_compile(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
             tier: Tier,
             prep: _CompilePrep,
-            *,
-            is_self: bool = False,
+            burst: ScopedStore,
     ) -> tuple[str, ta.Any]:
         # Keep `s_profile` (`RecordedProfile._answers`), `cur_made`, `callee_state`, and any caught
         # exceptions/tracebacks strictly local to `jit-scratch` so zero scratch objects ever drop to refcount 0
         # on the JIT thread (preventing CPython 3.15t cross-thread freelist contamination).
+        code = job.code
+        dicts = job.dicts if tier.speculates else None
+        is_self = job.is_self
         callee_state = _ScratchCalleeState()
         if tier.speculates:
             from ..profiling.reading import RecordedProfile  # noqa: PLC0415
@@ -702,16 +712,15 @@ class HirEngine:
             if enable_self:
                 _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
                 _rt.set_thread_disabled(False)
-            stage_override = self._scratch_stage(runtime)
-            prev_stage: ta.Any = None
-            set_stage_fn: ta.Callable[[ta.Any], None] | None = None
-            if stage_override is not None:
-                from ...mir.stage import current_stage as _cur_stage  # noqa: PLC0415
-                from ...mir.stage import set_stage as _set_stage  # noqa: PLC0415
+            stage = self._scratch_stage(runtime, worker)
+            if stage is None:
+                stage = worker.stage
+            if stage is None:
+                from ...mir.backend import InsMemoCache  # noqa: PLC0415
 
-                prev_stage = _cur_stage()
-                _set_stage(stage_override)
-                set_stage_fn = _set_stage
+                ins_memos: InsMemoCache | None = burst[InsMemoCache]
+            else:
+                ins_memos = None
             try:
                 from .compiling import plan_sites  # noqa: PLC0415
 
@@ -737,9 +746,12 @@ class HirEngine:
                             cur_made,
                             direct_entries=self.direct_entries and tier.speculates,
                             strict_heap=(self.memory_model == 'strict'),
-                            check_stop=lambda: runtime.is_stopping,
+                            check_stop=worker.is_stopping,
                             report_out=rep_out,
                             helpers=helpers,
+                            hooks=self.lower_hooks,
+                            stage=stage,
+                            ins_memos=ins_memos,
                         )
                         s_report = rep_out[0] if rep_out else None
                         return 'ok', _ScratchCompileData(
@@ -760,8 +772,6 @@ class HirEngine:
                             return 'unsupported', (e.reason, e.detail)
                         cur_made = dc.replace(cur_made, despecialize=frozenset(given_up) | {e.site})
             finally:
-                if set_stage_fn is not None:
-                    set_stage_fn(prev_stage)
                 if enable_self:
                     _rt.set_thread_disabled(True)
                     _rt.set_thread_self_accel(False)
@@ -775,18 +785,17 @@ class HirEngine:
     def _compile(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
             prev: ta.Mapping[str, ta.Any] | None,
             plan: Plan,
     ) -> None:
+        code = job.code
         tier = plan.tier
-        prep = self._prepare_compile(runtime, code, dicts, prev, plan)
+        prep = self._prepare_compile(runtime, worker, job, prev, plan)
         if prep is None:
             return
-        eff_dicts = dicts if tier.speculates else None
-
-        is_self = runtime.compiling_self
+        eff_job = job if tier.speculates else job._replace(dicts=None)
 
         def _commit_and_finish(raw: tuple[str, ta.Any]) -> tuple[str, ta.Any]:
             st, pl = _commit_compile_result(raw)
@@ -809,7 +818,7 @@ class HirEngine:
             if tier.speculates:
                 self.compiled += 1
 
-            runtime.engine_compiled(code, clean.md, optimizing=tier.speculates)
+            runtime.engine_compiled(code, clean.md, optimizing=tier.speculates, is_self=job.is_self)
             hook = self.on_compile
             if hook is not None and clean.report is not None:
                 hook(code, clean.report)
@@ -820,23 +829,23 @@ class HirEngine:
                 return 'ok', (False, [])
             return 'ok', self._update_wait_queues(code, clean.md, prev, plan, tier, clean, runtime)
 
-        status, payload = runtime.run_scratch(
-            lambda: self._run_scratch_compile(runtime, code, eff_dicts, tier, prep, is_self=is_self),
+        status, payload = worker.run_scratch_scoped(
+            lambda burst: self._run_scratch_compile(runtime, worker, eff_job, tier, prep, burst),
             commit=_commit_and_finish,
         )
         if status == 'unsupported':
             u_reason, u_detail = payload
             if u_reason == 'shutdown':
                 return
-            self._cannot(runtime, code, eff_dicts, prev, plan, prep.hinted, u_reason, u_detail)
+            self._cannot(runtime, worker, eff_job, prev, plan, prep.hinted, u_reason, u_detail)
             return
 
         if status == 'error':
             _exc_name, tb_str = payload
             self._cannot(
                 runtime,
-                code,
-                eff_dicts,
+                worker,
+                eff_job,
                 prev,
                 plan,
                 prep.hinted,
@@ -1173,8 +1182,8 @@ class HirEngine:
     def _cannot(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
             prev: ta.Mapping[str, ta.Any] | None,
             plan: Plan,
             hinted: bool,
@@ -1189,7 +1198,7 @@ class HirEngine:
             # plain code does not: seventy locals held as machine numbers round one loop are more values across
             # an edge than its parallel move takes - docs/84.)
             self.hints['failed'] = self.hints.get('failed', 0) + 1
-            self._compile(runtime, code, dicts, prev, dc.replace(plan, hinted=False))
+            self._compile(runtime, worker, job, prev, dc.replace(plan, hinted=False))
             return
 
         was = BY_KIND.get(str(prev.get('kind'))) if prev is not None else None
@@ -1197,17 +1206,19 @@ class HirEngine:
             # optimized code that could not be made again: back to the first tier, for good
             self._compile(
                 runtime,
-                code,
-                dicts,
+                worker,
+                job,
                 prev,
                 Plan(ENTRY, settled=True, observed=plan.observed, storms=plan.storms),
             )
             return
 
+        code = job.code
+
         def _commit_failure() -> None:
             failure = CompileFailure(reason=str(reason), detail=str(detail), instructions=format_instructions(code))
             # this engine's code is attached and still right - the first tier's, which goes on running: kept. With
             # nothing attached the function is the interpreter's from here on.
-            runtime.engine_failed(code, failure, keep_code=was is not None)
+            runtime.engine_failed(code, failure, keep_code=was is not None, is_self=job.is_self)
 
-        runtime.run_clean(_commit_failure)
+        worker.run_clean(_commit_failure)

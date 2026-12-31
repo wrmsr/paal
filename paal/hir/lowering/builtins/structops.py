@@ -29,7 +29,6 @@ from .common import LL
 from .common import LL_MTYPES
 from .common import OBJ
 from .common import emit_array_slow_guard
-from .common import emit_ll
 from .common import exact
 
 
@@ -169,8 +168,7 @@ class StructLowering:
             val_slot = b.add(buf, 64)
             if mir.inline_fast and nfields == 1:
                 inline_fn = _ll_unbox_i64_exact_inline if kind == 'i64' else _ll_unbox_u64_exact_inline
-                ok = check.not_none(emit_ll(
-                    mir,
+                ok = check.not_none(mir.emit_ll(
                     inline_fn,
                     [(mir.obj(arg_op), LL_MTYPES['ptr']), (val_slot, LL_MTYPES['ptr'])],
                     exact=exact(obj=int) if arg_op.type is int else None,
@@ -442,8 +440,7 @@ class StructLowering:
             guards.must(ok, state)
             return None
 
-        rc = check.not_none(emit_ll(
-            mir,
+        rc = check.not_none(mir.emit_ll(
             _ll_bytearray_write_buf_inline,
             [
                 (ba, LL_MTYPES['ptr']),
@@ -553,8 +550,7 @@ class StructLowering:
         if not mir.inline_fast:
             self._call_bytearray_read_scalar(op, ba, off, out_slot, width, state)
         else:
-            rc = check.not_none(emit_ll(
-                mir,
+            rc = check.not_none(mir.emit_ll(
                 _ll_bytearray_read_scalar_inline,
                 [
                     (ba, LL_MTYPES['ptr']),

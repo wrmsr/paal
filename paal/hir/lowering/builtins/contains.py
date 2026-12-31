@@ -29,7 +29,6 @@ from .common import SCALAR_PURE_KEYS
 from .common import call_keyed_helper
 from .common import const_key_hash
 from .common import emit_dict_probe0_contains
-from .common import emit_ll
 from .common import exact
 from .common import i64
 from .common import inline_dict_hash
@@ -301,8 +300,7 @@ class ContainsLowering:
         ):
             h_v, is_str_s, _ = ih_s
             probe_fn = _ll_set_probe0_str_inline if is_str_s else _ll_set_probe0_int_inline
-            fast_rc = check.not_none(emit_ll(
-                mir,
+            fast_rc = check.not_none(mir.emit_ll(
                 probe_fn,
                 [
                     (haystack, LL_MTYPES['ptr']),
@@ -482,8 +480,7 @@ class ContainsLowering:
         haystack = mir.obj(op.args[1])
         k = mir.val(op.args[0])
         if mir.inline_fast:
-            fast_rc = check.not_none(emit_ll(
-                mir,
+            fast_rc = check.not_none(mir.emit_ll(
                 _ll_set_probe0_i64_inline,
                 [
                     (haystack, LL_MTYPES['ptr']),
@@ -527,8 +524,7 @@ class ContainsLowering:
         k = mir.val(op.args[0])
         dict_cls: type = frozendict if op.frozen else dict
         if mir.inline_fast:
-            fast_rc = check.not_none(emit_ll(
-                mir,
+            fast_rc = check.not_none(mir.emit_ll(
                 _ll_dict_probe0_i64_contains_inline,
                 [(haystack, LL_MTYPES['ptr']), (k, LL_MTYPES['i64']), (mir.tid, LL_MTYPES['u64'])],
                 exact=exact(dict_obj=dict_cls),

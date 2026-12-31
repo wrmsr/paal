@@ -36,8 +36,6 @@ from .threads import disable_scratch_runner_code
 from .threads import drain_deferred
 from .threads import enter_scratch_thread
 from .threads import exit_scratch_thread
-from .threads import get_scratch_burst_cache
-from .threads import get_scratch_cache
 from .threads import is_scratch_thread
 from .threads import restore_signal_mask
 from .threads import start_joinable_thread
@@ -73,8 +71,6 @@ __all__ = (
     'ensure_fork_hook_installed',
     'enter_scratch_thread',
     'exit_scratch_thread',
-    'get_scratch_burst_cache',
-    'get_scratch_cache',
     'is_compile_cancelled',
     'is_scratch_thread',
     'read_framed_message',

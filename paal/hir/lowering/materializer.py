@@ -8,7 +8,6 @@ import abc
 import typing as ta
 
 from ...cpy.layout import object_layout
-from ...llpy import emit_inline
 from ...llpy.lib.containers import box_float_freelist_inline as _ll_box_float_freelist_inline
 from ...llpy.lib.containers import box_int_freelist_inline as _ll_box_int_freelist_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
@@ -201,17 +200,13 @@ class StandardValueMaterializer(ValueMaterializer):
                     ty=Ty.L,
                 ))
 
-            fast = check.not_none(emit_inline(
+            fast = check.not_none(mir.emit_ll(
                 _ll_box_float_freelist_inline,
-                b,
-                {},
                 [
                     (raw, _LL_MTYPES['f64']),
                     (mir.tstate, _LL_MTYPES['ptr']),
                     (b.tid, _LL_MTYPES['u64']),
                 ],
-                arch=mir.arch,
-                label_prefix=mir.cont(),
             ))
             fast_blk = check.not_none(b.cur_block).label
             done, slow = mir.cont(), mir.cont(cold=True)
@@ -265,16 +260,13 @@ class StandardValueMaterializer(ValueMaterializer):
             return out
 
         if not cold:
-            fl_obj = check.not_none(emit_inline(
+            fl_obj = check.not_none(mir.emit_ll(
                 _ll_box_int_freelist_inline,
-                b,
-                {},
                 [
                     (raw, _LL_MTYPES['i64']),
                     (mir.tstate, _LL_MTYPES['ptr']),
                     (b.tid, _LL_MTYPES['u64']),
                 ],
-                arch=mir.arch,
                 label_prefix=mir.cont(cold=True),
             ))
             fl_sr = b.sr_steal(fl_obj)

@@ -17,9 +17,9 @@ from ...bytecode.codeattrs import code_bytes
 from ...bytecode.codeattrs import code_cellvars
 from ...bytecode.codeattrs import code_freevars
 from ...bytecode.codeattrs import code_varnames
-from ...clean import defer_clean_warm
-from ...clean import is_scratch_thread
 from ...utils import dataclasses as dc
+from ...workers.threads import defer_clean_warm
+from ...workers.threads import is_scratch_thread
 
 
 ##

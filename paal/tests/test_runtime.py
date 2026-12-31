@@ -9,7 +9,6 @@ CompileFailure) must never kill the JIT thread. Instead the runtime records the 
 These tests drive the real JitRuntime thread and the real C-side queue/state machine using custom Engine subclasses.
 """
 import time
-import types
 import typing as ta
 
 import pytest
@@ -18,6 +17,9 @@ from .. import _rt
 from .. import compile_under_instrumentation
 from .. import enqueue_compile_request
 from .. import get_code_state
+from ..engines import INLINE_COMPILE_WORKER
+from ..engines import CompileJob
+from ..engines import CompileWorker
 from ..hir.runtime.engine import HirEngine
 from ..runtime import JitRuntime
 from ..testing import native_backend as _native
@@ -33,12 +35,12 @@ class _BoomFreshEngine(HirEngine):
     def compile_one(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
     ) -> None:
-        if code.co_name == '_boom_fresh':
+        if job.code.co_name == '_boom_fresh':
             raise RuntimeError('injected fresh compiler bug')
-        super().compile_one(runtime, code, dicts)
+        super().compile_one(runtime, worker, job)
 
 
 class _BoomTierUpEngine(HirEngine):
@@ -47,12 +49,12 @@ class _BoomTierUpEngine(HirEngine):
     def compile_one(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
     ) -> None:
-        if runtime.get_compiled_metadata(code) is not None:
+        if runtime.get_compiled_metadata(job.code) is not None:
             raise RuntimeError('injected tier-up compiler bug')
-        super().compile_one(runtime, code, dicts)
+        super().compile_one(runtime, worker, job)
 
 
 def _wait_for(cond: ta.Callable[[], ta.Any], *, timeout: float = 60.0) -> ta.Any:
@@ -191,7 +193,7 @@ def test_a_tier_up_dropped_with_its_sessions_queue_is_made_again() -> None:
         try:
             while (code := _rt.take_compile_request()) is not None:
                 if code is f.__code__:
-                    _RUNTIME._compile_one(code)  # noqa: SLF001
+                    _RUNTIME._compile_one(INLINE_COMPILE_WORKER, CompileJob(code))  # noqa: SLF001
         finally:
             _rt.set_thread_disabled(False)
         assert get_code_state(f)['state'] == 'READY'
@@ -226,7 +228,7 @@ def test_in_flight_tier_up_deduplicates_and_preserves_explicit_requeue() -> None
             while (taken := _rt.take_compile_request_for_worker()) is not None:
                 if taken[0] is g.__code__:
                     assert taken[4] is False  # first compile, not tier-up
-                    _RUNTIME._compile_one(taken[0])  # noqa: SLF001
+                    _RUNTIME._compile_one(INLINE_COMPILE_WORKER, CompileJob(taken[0]))  # noqa: SLF001
             assert get_code_state(g)['state'] == 'READY'
 
             # Enqueue one tier-up and take it as a worker (marks PAAL_TIER_UP_IN_FLIGHT).

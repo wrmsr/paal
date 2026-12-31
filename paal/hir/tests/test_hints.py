@@ -8,6 +8,8 @@ import typing as ta
 
 from ... import get_compiled_metadata
 from ...bytecode.decoding import decode
+from ...engines import INLINE_COMPILE_WORKER
+from ...engines import CompileJob
 from ...engines import get_engine
 from ...runtime import _RUNTIME
 from ...testing import wait_jit_idle
@@ -102,7 +104,8 @@ def test_a_hint_is_taken_until_it_is_wrong_and_no_tier_is_made_from_what_it_left
     mul = _offsets(work, 'BINARY_OP')[0]  # `x * k`, after the guard at `compare`
     with hir_session(threshold=10**9):
         engine = get_engine('hir')
-        engine.compile_one(_RUNTIME, work.__code__, None)  # the function's first compile
+        # the function's first compile
+        engine.compile_one(_RUNTIME, INLINE_COMPILE_WORKER, CompileJob(work.__code__, None))
         md = get_compiled_metadata(work)
         assert md is not None and md['kind'] == 'hir_first' and md['typed'] > 0, md
         assert md['hints'][compare] == (int, int)
@@ -119,7 +122,7 @@ def test_a_hint_is_taken_until_it_is_wrong_and_no_tier_is_made_from_what_it_left
 
         # asked about again - its count has run out - it is not made in the next tier from that: the first tier
         # again, from nothing
-        engine.compile_one(_RUNTIME, work.__code__, None)
+        engine.compile_one(_RUNTIME, INLINE_COMPILE_WORKER, CompileJob(work.__code__, None))
         again = get_compiled_metadata(work)
         assert again is not None and again['kind'] == 'hir_first' and again['hints'] is None, again
         assert again['profile'] is store and not again['settled']
@@ -129,7 +132,7 @@ def test_a_hint_is_taken_until_it_is_wrong_and_no_tier_is_made_from_what_it_left
             Seen(2, number=True), Seen(2, number=True))
 
         # ... and then the next tier, from all of it
-        engine.compile_one(_RUNTIME, work.__code__, None)
+        engine.compile_one(_RUNTIME, INLINE_COMPILE_WORKER, CompileJob(work.__code__, None))
         last = get_compiled_metadata(work)
         assert last is not None and last['kind'] == 'hir', last
         assert [work(*floats) for _ in range(5)] == [want_floats] * 5
@@ -144,11 +147,11 @@ def test_a_hint_that_held_goes_on_to_the_next_tier() -> None:
     _warm(work, *ints)
     with hir_session(threshold=10**9):
         engine = get_engine('hir')
-        engine.compile_one(_RUNTIME, work.__code__, None)
+        engine.compile_one(_RUNTIME, INLINE_COMPILE_WORKER, CompileJob(work.__code__, None))
         md = get_compiled_metadata(work)
         assert md is not None and md['kind'] == 'hir_first' and md['hints'], md
         assert [work(*ints) for _ in range(10)] == [want] * 10
-        engine.compile_one(_RUNTIME, work.__code__, None)
+        engine.compile_one(_RUNTIME, INLINE_COMPILE_WORKER, CompileJob(work.__code__, None))
         md = get_compiled_metadata(work)
         assert md is not None and md['kind'] == 'hir', md
         assert [work(*ints) for _ in range(10)] == [want] * 10
@@ -160,7 +163,12 @@ def test_a_function_sent_back_to_the_first_tier_for_good_takes_no_hint() -> None
     with hir_session(threshold=10**9):
         engine = get_engine('hir')
         engine._compile(  # type: ignore[attr-defined]  # noqa: SLF001
-            _RUNTIME, work.__code__, None, None, Plan(FIRST, settled=True, observed=True))
+            _RUNTIME,
+            INLINE_COMPILE_WORKER,
+            CompileJob(work.__code__, None),
+            None,
+            Plan(FIRST, settled=True, observed=True),
+        )
         md = get_compiled_metadata(work)
         assert md is not None and md['kind'] == 'hir_first' and md['settled'] and md['hints'] is None, md
         assert work([1, 2, 3], 5, {'k': 1}) == 1 * 5 + 2 * 5 + 3 * 5 + 3 * 1 + 1
@@ -184,7 +192,7 @@ def test_a_hinted_compile_that_cannot_be_made_is_made_from_nothing(monkeypatch) 
     with hir_session(threshold=10**9):
         engine = get_engine('hir')
         failed = engine.hints.get('failed', 0)  # type: ignore[attr-defined]
-        engine.compile_one(_RUNTIME, work.__code__, None)
+        engine.compile_one(_RUNTIME, INLINE_COMPILE_WORKER, CompileJob(work.__code__, None))
         md = get_compiled_metadata(work)
         assert md is not None and md['kind'] == 'hir_first' and md['hints'] is None, md
         assert engine.hints.get('failed', 0) == failed + 1  # type: ignore[attr-defined]

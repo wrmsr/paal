@@ -20,7 +20,7 @@ from ...llpy.lib.mappings import dict_probe0_contains_gen_inline
 from ...llpy.lib.mappings import dict_probe0_contains_str_inline
 from ...llpy.lib.mappings import dict_probe0_gen_inline
 from ...llpy.lib.mappings import dict_probe0_str_inline
-from ..lowering import builtins as lowering_builtins
+from ..lowering.inputs import LowerHooks
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
@@ -76,23 +76,25 @@ def _fresh(src: str) -> dict[str, ta.Any]:
     return ns
 
 
-def _told(monkeypatch: pytest.MonkeyPatch) -> list[tuple[ta.Any, ta.Any]]:
-    """Every `emit_inline` of the lowering's from here on, as (helper, `exact`)."""
+class _RecordingLowerHooks(LowerHooks):
+    """Records every `(helper_fn, exact)` pair passed to `MirEmitter.emit_ll`."""
 
-    seen: list[tuple[ta.Any, ta.Any]] = []
-    emit = lowering_builtins.emit_inline
+    def __init__(self) -> None:
+        super().__init__()
 
-    def recording(fn, *args, **kwargs):
-        seen.append((fn, kwargs.get('exact')))
-        return emit(fn, *args, **kwargs)
+        self.seen: list[tuple[ta.Any, ta.Any]] = []
 
-    monkeypatch.setattr(lowering_builtins, 'emit_inline', recording)
-    return seen
+    def on_emit_inline(
+            self,
+            fn: ta.Callable[..., ta.Any],
+            exact: ta.Mapping[str, type] | None,
+    ) -> None:
+        self.seen.append((fn, dict(exact) if exact is not None else None))
 
 
 @pytest.mark.parametrize('cls', [dict, frozendict])
 @pytest.mark.parametrize('key', ['str', 'int'])
-def test_a_dict_lookup_inlined_is_compiled_for_the_dict_it_is(cls, key, monkeypatch) -> None:
+def test_a_dict_lookup_inlined_is_compiled_for_the_dict_it_is(cls, key) -> None:
     keys: list[ta.Any] = ['alpha', 'beta', 'gamma'] if key == 'str' else [1, 20, 300]
     absent: ta.Any = 'zeta' if key == 'str' else 77
     plain = {k: [k] for k in keys}
@@ -110,21 +112,20 @@ def test_a_dict_lookup_inlined_is_compiled_for_the_dict_it_is(cls, key, monkeypa
     ]
 
     # what the helpers are told, at the lowering
-    seen = _told(monkeypatch)
+    hooks = _RecordingLowerHooks()
     ns = _fresh(_DICT_SRC)
-    with hir_session():
+    with hir_session(lower_hooks=hooks):
         for name in ('item', 'item_or', 'get', 'has', 'has_not'):
             drive(ns[name], typical)
             ops = [ln for ln in graph_of(ns[name]).splitlines() if 'Dict' in ln or 'Contains' in ln]
             assert len(ops) == 1 and (('frozen' in ops[0]) == (cls is frozendict)), (name, ops)
 
-    probes = [(fn.__name__, exact) for fn, exact in seen if fn in _PROBES]
+    probes = [(fn.__name__, exact) for fn, exact in hooks.seen if fn in _PROBES]
     assert {exact['dict_obj'] for _, exact in probes if exact} >= {cls}
     assert all(exact is not None and exact['dict_obj'] in (dict, frozendict) for _, exact in probes), probes
     want_fns = {'dict_probe0_str_inline', 'dict_probe0_contains_str_inline'} if key == 'str' else \
         {'dict_probe0_gen_inline', 'dict_probe0_contains_gen_inline'}
     assert {name for name, exact in probes if exact == {'dict_obj': cls}} >= want_fns, probes
-    monkeypatch.undo()
 
     # ... and what the code so made does
     ns = _fresh(_DICT_SRC)
@@ -148,19 +149,18 @@ def unknown(c):
 """
 
 
-def test_ord_is_compiled_for_the_type_the_graph_has(monkeypatch) -> None:
-    seen = _told(monkeypatch)
+def test_ord_is_compiled_for_the_type_the_graph_has() -> None:
+    hooks = _RecordingLowerHooks()
     ns = _fresh(_ORD_SRC)
-    with hir_session():
+    with hir_session(lower_hooks=hooks):
         drive(ns['of_item'], [('hello', 1), ('world', 2)])
         drive(ns['after_guard'], [('b',), ('c',)])
         drive(ns['unknown'], [('b',), ('c',)])
         for name, kind in (('of_item', 'Ord str'), ('after_guard', 'Ord str'), ('unknown', 'Ord v')):
             assert [ln for ln in graph_of(ns[name]).splitlines() if kind in ln], (name, graph_of(ns[name]))
 
-    ords = [exact for fn, exact in seen if fn is ord_fast_inline]
+    ords = [exact for fn, exact in hooks.seen if fn is ord_fast_inline]
     assert ords.count({'obj': str}) >= 2 and None in ords, ords  # (told twice; not told where nothing says)
-    monkeypatch.undo()
 
     ns = _fresh(_ORD_SRC)
     check(ns['of_item'], [('hello', 1), ('world', 2)], [('héllo', 1), ('世界', 0), ('', 0), (b'ab', 0)])

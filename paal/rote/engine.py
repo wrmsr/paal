@@ -20,11 +20,12 @@ function is compiled again MAX_RECOMPILES times, and then stays as it is: its si
 find among the forms they have.
 """
 import time
-import types
 import typing as ta
 
 from .. import _rt
 from ..compiler import CompileFailure
+from ..engines import CompileJob
+from ..engines import CompileWorker
 from ..runtime import JitRuntime
 from . import dsl
 from . import snapshot
@@ -82,9 +83,10 @@ class RoteEngine:
     def compile_one(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
     ) -> None:
+        code = job.code
         prev = runtime.get_compiled_metadata(code)
         if prev is not None and prev.get('kind') != KIND:
             prev = None  # (another engine's, of an earlier session of this process)
@@ -112,13 +114,14 @@ class RoteEngine:
             prev=cells,
             metadata={'recompiles': recompiles, 'looks': looks},
             allow_instrumented=runtime.compiles_under_monitoring(code),
+            stage=worker.stage,
         )
         if isinstance(compiled, CompileFailure):
-            runtime.engine_failed(code, compiled, keep_code=prev is not None)
+            runtime.engine_failed(code, compiled, keep_code=prev is not None, is_self=job.is_self)
             return
 
         ta.cast('dict[str, ta.Any]', compiled.metadata)['seconds'] = time.perf_counter() - began
-        runtime.engine_compiled(code, compiled.metadata)
+        runtime.engine_compiled(code, compiled.metadata, is_self=job.is_self)
         # (the recompile counter not armed: the code arms it)
         _rt.attach_code(
             code,

@@ -132,7 +132,8 @@ def test_storm_detaches_entry_while_recompile_is_in_flight(monkeypatch) -> None:
     storm_entered = threading.Event()
     release_storm = threading.Event()
 
-    def gated_compile_one(self, runtime, code, dicts):  # noqa: ANN001, ANN202
+    def gated_compile_one(self, runtime, worker, job):  # noqa: ANN001, ANN202
+        code = job.code
         if code is m.read.__code__ and gate_armed.is_set():
             prev = runtime.get_compiled_metadata(code)
             if prev is not None and prev.get('kind') == 'hir':
@@ -140,7 +141,7 @@ def test_storm_detaches_entry_while_recompile_is_in_flight(monkeypatch) -> None:
                 if st['deopts'] - prev.get('deopts_at_compile', 0) >= engine_module.STORM // 2:
                     storm_entered.set()
                     release_storm.wait(timeout=10.0)
-        return orig_compile_one(self, runtime, code, dicts)
+        return orig_compile_one(self, runtime, worker, job)
 
     monkeypatch.setattr(engine_module.HirEngine, 'compile_one', gated_compile_one)
     with hir_session():

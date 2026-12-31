@@ -448,8 +448,8 @@ def test_cpu_caps_helpers_and_arm64_lse_vs_baseline_codegen() -> None:
     # Verify `_ensure_backend_loaded('arm64')` pre-populates both baseline and LSE `Target` objects on the clean
     # thread so calling `_qbe_target('arm64', cpu_caps=...)` from a `ScratchRunner` never allocates persistent
     # `Target` or `lru_cache` key tuples on a `paal-scratch` heap.
-    from .... import clean as paal_clean  # noqa: PLC0415
     from ....qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
+    from ....workers.threads import ScratchRunner  # noqa: PLC0415
 
     mir_backend._ensure_backend_loaded('arm64')  # noqa: SLF001
     t_base_clean = mir_backend._qbe_target('arm64', cpu_caps=CPU_CAP_BASELINE)  # noqa: SLF001
@@ -458,7 +458,7 @@ def test_cpu_caps_helpers_and_arm64_lse_vs_baseline_codegen() -> None:
     assert t_lse_clean is arm64_targ.t_arm64(lse=True)
     assert t_base_clean is not t_lse_clean
 
-    runner = paal_clean.ScratchRunner(name='test-arm64-targ-clean')
+    runner = ScratchRunner(name='test-arm64-targ-clean')
     try:
         got_base, got_lse, got_def = runner.run(lambda: (
             mir_backend._qbe_target('arm64', cpu_caps=CPU_CAP_BASELINE),  # noqa: SLF001
@@ -902,9 +902,9 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
             lp = dict(eng.last_preload or {})
             self_jobs = []
 
-            def trace(kind, code, payload):
-                if kind in ('compiled', 'failed') and prt._RUNTIME.compiling_self:
-                    self_jobs.append(code.co_qualname)
+            def trace(ev):
+                if ev.kind in ('compiled', 'failed') and ev.is_self:
+                    self_jobs.append(ev.code.co_qualname)
 
             prt.add_runtime_trace_listener(trace)
 

@@ -7,9 +7,9 @@ assumptions, and transactional `GraphMark` rollback for speculative inlining/spl
 import abc
 import typing as ta
 
-from ....clean import is_scratch_thread
 from ....utils import dataclasses as dc
 from ....utils.abstract import Abstract
+from ....workers.threads import is_scratch_thread
 from ...ir import ops as _ops
 from ...ir.graphs import Block
 from ...ir.graphs import Graph

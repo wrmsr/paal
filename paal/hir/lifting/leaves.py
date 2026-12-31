@@ -10,8 +10,6 @@ not read - a variable number of operands, a local, a window built in place - sta
 import typing as ta
 
 from ...bytecode.decoding import DecodedInstr
-from ...clean import defer_clean_warm
-from ...clean import is_scratch_thread
 from ...opinfo import OpInfo
 from ...opinfo import eval_size
 from ...opinfo import slot_name
@@ -26,6 +24,8 @@ from ...opinfo.intrinsics import LeafCallTable
 from ...opinfo.intrinsics import New
 from ...opinfo.intrinsics import Steal
 from ...opinfo.intrinsics import XClose
+from ...workers.threads import defer_clean_warm
+from ...workers.threads import is_scratch_thread
 from ..ir.ops import Leaf
 from ..ir.ops import Null
 from ..ir.reps import Rep

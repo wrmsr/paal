@@ -9,6 +9,7 @@ from ... import _rt
 from ... import api
 from ...compiler import CompileFailure
 from ...runtime import _RUNTIME
+from ...runtime import RuntimeTraceEvent
 from ...runtime import add_runtime_trace_listener
 from ...runtime import is_runtime_idle
 from ...runtime import remove_runtime_trace_listener
@@ -238,17 +239,17 @@ def test_cli_demo_target_and_trace(tmp_path: pathlib.Path) -> None:
 
 
 def test_trace_failed_event_and_listener_isolation() -> None:
-    def _bad_listener(kind: str, code: object, payload: object) -> None:
+    def _bad_listener(event: RuntimeTraceEvent) -> None:
         raise RuntimeError('boom')
 
     add_runtime_trace_listener(_bad_listener)
     try:
         with JitTrace() as trace:
-            _RUNTIME._notify_trace(  # noqa: SLF001
+            _RUNTIME._notify_trace(RuntimeTraceEvent(  # noqa: SLF001
                 'failed',
                 _sample_leaf.__code__,
                 CompileFailure(reason='unsupported_opcode', detail='demo detail', instructions=()),
-            )
+            ))
         assert len(trace.events) == 1
         ev = trace.events[0]
         assert ev.kind == 'failed'

@@ -13,14 +13,17 @@ from ...bytecode.naming import bytecode_notes
 from ...bytecode.naming import sym_name
 from ...clean import EMPTY_DICT
 from ...clean import clone_clean
-from ...clean import is_scratch_thread
 from ...codedicts import dicts_by_address
 from ...codeinfo import CodeInfo
 from ...compiler import CompiledCode
 from ...cpy.pipeline import legalize
+from ...llpy.astcache import AstCache
 from ...marks import marks_of
+from ...mir.backend import InsMemoCache
+from ...mir.backend import InsMemos
 from ...mir.backend import assemble
 from ...mir.backend import comments_enabled
+from ...mir.stage import Stage
 from ...qbe.lite.check import QbeDieError
 from ...sites.attributes import plan_super_attrs
 from ...sites.caches import GlobalCacheCells
@@ -38,6 +41,7 @@ from ...targets import get_native_target
 from ...utils import check
 from ...utils import dataclasses as dc
 from ...workers.base import check_compile_cancelled
+from ...workers.threads import is_scratch_thread
 from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import Leave
@@ -88,7 +92,9 @@ from ..lowering.frameless import compute_unboxed_plan
 from ..lowering.frameless import compute_unboxed_sig  # noqa: F401
 from ..lowering.frameless import frameless_waiting_states
 from ..lowering.frameless import unboxed_waiting_states
+from ..lowering.inputs import NO_LOWER_HOOKS
 from ..lowering.inputs import LowerFeedback
+from ..lowering.inputs import LowerHooks
 from ..lowering.inputs import LowerOptions
 from ..lowering.inputs import LowerTarget
 from ..lowering.inputs import LowerVariant
@@ -530,6 +536,10 @@ def _lower_and_assemble_variant(
         abort_cb: ta.Callable[[], None] | None,
         coro_start: ta.Any = None,
         unboxed_sig: int = 0,
+        hooks: LowerHooks = NO_LOWER_HOOKS,
+        ast_cache: AstCache | None = None,
+        stage: Stage | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> tuple[bytes | None, ta.Any, list[tuple[_rt.RawWords, tuple[ta.Any, ...]]], int]:
     tier = made.tier
     lo = Lowerer(
@@ -557,6 +567,8 @@ def _lower_and_assemble_variant(
             callee_stores=made.callee_stores,
             unboxed_sig_cache=made.unboxed_sig_cache,
         ),
+        hooks=hooks,
+        ast_cache=ast_cache,
     )
     try:
         var_ir = lo.lower()
@@ -575,7 +587,13 @@ def _lower_and_assemble_variant(
     var_smaps: dict[int, ta.Any] = {}
     try:
         var_machine: bytes | None = assemble(
-            var_mir, arch, cpu_caps=cpu_caps, check_abort=abort_cb, stackmaps_out=var_smaps,
+            var_mir,
+            arch,
+            cpu_caps=cpu_caps,
+            check_abort=abort_cb,
+            stackmaps_out=var_smaps,
+            stage=stage,
+            ins_memos=ins_memos,
         )
     except QbeDieError:
         var_machine = None
@@ -608,12 +626,16 @@ def generate(
         with_text: bool = True,
         check_stop: ta.Callable[[], bool] | None = None,
         helpers: SymbolTable | None = None,
+        hooks: LowerHooks | None = None,
+        stage: Stage | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). Raises
     HirUnsupportedError for a function this engine does not take.
     """
 
+    eff_hooks = NO_LOWER_HOOKS if hooks is None else hooks
     tgt = target if target is not None else get_native_target()
     check_mon = (
         target is None and
@@ -642,6 +664,9 @@ def generate(
         strict_heap=strict_heap,
         check_abort=abort_cb,
     )
+    ast_cache = AstCache()
+    owns_ins_memos = ins_memos is None
+    eff_ins_memos: InsMemos = InsMemoCache() if ins_memos is None else ins_memos
     try:
         if abort_cb is not None:
             abort_cb()
@@ -687,6 +712,8 @@ def generate(
                 callee_stores=made.callee_stores if (target is None and force is None and tier.speculates) else None,
                 unboxed_sig_cache=made.unboxed_sig_cache,
             ),
+            hooks=eff_hooks,
+            ast_cache=ast_cache,
         )
 
         try:
@@ -715,6 +742,8 @@ def generate(
                 cpu_caps=tgt.cpu_caps,
                 check_abort=abort_cb,
                 stackmaps_out=normal_smaps,
+                stage=stage,
+                ins_memos=eff_ins_memos,
             )
             if lowerer.assets.deopt_table.has_sites:
                 lowerer.assets.deopt_table.patch_locs(normal_smaps)
@@ -767,6 +796,10 @@ def generate(
                     inline_rc=inline_rc,
                     abort_cb=abort_cb,
                     coro_start=coro_start,
+                    hooks=eff_hooks,
+                    ast_cache=ast_cache,
+                    stage=stage,
+                    ins_memos=eff_ins_memos,
                 )
                 deopt_table_bytes += fl_deopt_bytes
                 if fl_deferred:
@@ -793,6 +826,10 @@ def generate(
                             inline_rc=inline_rc,
                             abort_cb=abort_cb,
                             unboxed_sig=cand_ub_sig,
+                            hooks=eff_hooks,
+                            ast_cache=ast_cache,
+                            stage=stage,
+                            ins_memos=eff_ins_memos,
                         )
                         if ub_machine is not None:
                             ub_sig = cand_ub_sig
@@ -827,6 +864,10 @@ def generate(
     except BaseException:
         _dispose_graph(graph)
         raise
+    finally:
+        ast_cache.clear()
+        if owns_ins_memos and isinstance(eff_ins_memos, InsMemoCache):
+            eff_ins_memos.clear()
 
 
 def _dispose_graph(graph: Graph) -> None:
@@ -1280,6 +1321,9 @@ def compile_code(
         check_stop: ta.Callable[[], bool] | None = None,
         report_out: list[CompileReport] | None = None,
         helpers: SymbolTable | None = None,
+        hooks: LowerHooks | None = None,
+        stage: Stage | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> CompiledCode:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
@@ -1294,6 +1338,9 @@ def compile_code(
         with_text=False,
         check_stop=check_stop,
         helpers=helpers,
+        hooks=hooks,
+        stage=stage,
+        ins_memos=ins_memos,
     )
 
     frame_guards, site_leaves, int_binary_sites, bitop_int_sites, inline_attr_sites = _collect_leave_sites(gen.graph)

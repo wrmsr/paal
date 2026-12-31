@@ -11,6 +11,8 @@ import re
 
 from ... import get_code_state
 from ... import get_compiled_metadata
+from ...engines import INLINE_COMPILE_WORKER
+from ...engines import CompileJob
 from ...engines import get_engine
 from ...runtime import _RUNTIME
 from ...testing import wait_jit_idle
@@ -44,7 +46,7 @@ def test_for_iter_list_hint_does_not_deopt_custom_iterable() -> None:
 
     with hir_session(threshold=10**9):
         eng = get_engine('hir')
-        eng.compile_one(_RUNTIME, total.__code__, None)
+        eng.compile_one(_RUNTIME, INLINE_COMPILE_WORKER, CompileJob(total.__code__, None))
         md = get_compiled_metadata(total)
         assert md is not None and md['kind'] == 'hir_first'
         de_before = get_code_state(total)['deopts']

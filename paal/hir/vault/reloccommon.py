@@ -268,16 +268,16 @@ def _is_immortal_primitive_ref(imm_ref: ObjRef, imm_obj: object) -> bool:
 
 
 def _sync_llpy_pinned_addrs(addr_map: dict[int, PatchSlot]) -> None:
-    """Populate `addr_map` with any C symbols, floats, or C strings pinned by `paal.llpy.compiler`."""
+    """Populate `addr_map` with any C symbols, floats, or C strings pinned by `paal.llpy.astcache`."""
 
-    ll_comp = sys.modules.get(f'{__name__.partition(".")[0]}.llpy.compiler')
-    if ll_comp is None:
+    ll_ac = sys.modules.get(f'{__name__.partition(".")[0]}.llpy.astcache')
+    if ll_ac is None:
         return
-    for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
+    for cname, caddr in list(getattr(ll_ac, '_RESOLVED_C_SYMS', {}).items()):
         addr_map.setdefault(caddr, HelperSlot(cname))
-    for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
+    for bits, fobj in list(getattr(ll_ac, '_PINNED_FLOATS', {}).items()):
         addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
-    for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
+    for text, cbuf in list(getattr(ll_ac, '_PINNED_CSTRS', {}).items()):
         cstr_addr = (
             id(cbuf) + _LL['bytes_sval_offset']
             if isinstance(cbuf, bytes) else

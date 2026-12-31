@@ -22,12 +22,12 @@ import struct
 import threading
 import weakref
 
-from ...clean import defer_clean_warm
-from ...clean import is_scratch_thread
 from ...targets import caps_compatible
 from ...targets import get_native_target
 from ...targets import host_cpu_caps
 from ...utils import dataclasses as dc
+from ...workers.threads import defer_clean_warm
+from ...workers.threads import is_scratch_thread
 from .artifact import ArtifactFormatError
 from .artifact import CachedArtifact
 from .artifact import decode_artifact

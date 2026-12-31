@@ -10,18 +10,13 @@ lazy import traceback
 
 from . import _rt
 from .bytecode.monitoring import is_instrumented
-from .clean import CleanRunner
-from .clean import ScratchRunner
-from .clean import block_async_signals
-from .clean import disable_scratch_runner_code
-from .clean import drain_deferred
-from .clean import is_scratch_thread
-from .clean import restore_signal_mask
-from .clean import take_scratch_deferred
 from .codedicts import CodeDictStore
 from .engines import DEFAULT_ENGINE
+from .engines import CompileJob
+from .engines import CompileWorker
 from .engines import Engine
 from .engines import EngineRegistry
+from .engines import InlineCompileWorker
 from .hookless import HooklessSession
 from .utils.forkhooks import _ForkHookManager
 from .workers.base import CompileCancelled
@@ -31,6 +26,15 @@ from .workers.base import is_compile_cancelled
 from .workers.fork import PaalForkHook
 from .workers.fork import abort_all_active_subprocs
 from .workers.fork import register_fork_target
+from .workers.store import ScopedStore
+from .workers.threads import CleanRunner
+from .workers.threads import ScratchRunner
+from .workers.threads import block_async_signals
+from .workers.threads import disable_scratch_runner_code
+from .workers.threads import drain_deferred
+from .workers.threads import is_scratch_thread
+from .workers.threads import restore_signal_mask
+from .workers.threads import take_scratch_deferred
 from .workers.threads import wait_os_thread_reaped
 lazy from .compiler import CompileFailure
 lazy from .compiler import format_instructions
@@ -39,15 +43,24 @@ lazy from .config import SelfAccelMode
 lazy from .config import normalize_self_accel
 lazy from .marks import marks_of
 lazy from .mir.stage import WorkerStage
-lazy from .mir.stage import set_stage
 
 
 R = ta.TypeVar('R')
 T = ta.TypeVar('T')
 V = ta.TypeVar('V')
 
-# Observer callback for compile lifecycle events: (kind, code, payload) where kind is 'compiled' or 'failed'.
-TraceListener: ta.TypeAlias = ta.Callable[[str, types.CodeType, ta.Any], None]
+
+class RuntimeTraceEvent(ta.NamedTuple):
+    """Compile lifecycle event delivered to `TraceListener` callbacks."""
+
+    kind: str  # 'compiled' | 'failed' | 'evicted'
+    code: types.CodeType
+    payload: ta.Any
+    is_self: bool = False
+
+
+# Observer callback for compile lifecycle events.
+TraceListener: ta.TypeAlias = ta.Callable[[RuntimeTraceEvent], None]
 
 
 ##
@@ -67,7 +80,6 @@ _IDLE_SETTLED_POLL_S = 0.05
 _SCRATCH_IDLE_RETIRE = 15
 _BUILD_INFO = _rt.get_build_info()
 _SHUTDOWN_JOIN_TIMEOUT_S = 120.0 if (_BUILD_INFO['asan'] or _BUILD_INFO['tsan']) else 30.0
-_WORKER_TLS = threading.local()
 
 
 class _StopSignal:
@@ -274,6 +286,113 @@ _CLEAN_BATCH_MAX_HITS = 64
 _CLEAN_BATCH_BUDGET_S = 0.15
 
 
+class ThreadCompileWorker(CompileWorker):
+    """Per-slot worker capabilities owned by one `JitRuntime` compile thread."""
+
+    __slots__ = (
+        '_clean_runner',
+        '_scratch_runner',
+        '_stop_event',
+        '_stage',
+    )
+
+    def __init__(
+            self,
+            *,
+            clean_runner: CleanRunner | None,
+            scratch_runner: ScratchRunner,
+            stop_event: _StopSignal,
+            stage: WorkerStage | None = None,
+    ) -> None:
+        super().__init__()
+
+        self._clean_runner = clean_runner
+        self._scratch_runner = scratch_runner
+        self._stop_event = stop_event
+        self._stage = stage
+
+    @property
+    def stage(self) -> WorkerStage | None:
+        return self._stage
+
+    def is_stopping(self) -> bool:
+        return self._stop_event.is_set()
+
+    def run_clean(self, fn: ta.Callable[[], T]) -> T:
+        if self._clean_runner is not None:
+            return self._clean_runner.run(fn)
+        return fn()
+
+    @ta.overload
+    def run_scratch(self, fn: ta.Callable[[], R], commit: None = None) -> R: ...
+
+    @ta.overload
+    def run_scratch(self, fn: ta.Callable[[], R], commit: ta.Callable[[R], T]) -> T: ...
+
+    def run_scratch(
+            self,
+            fn: ta.Callable[[], R],
+            commit: ta.Callable[[R], T] | None = None,
+    ) -> R | T:
+        if is_scratch_thread():
+            res = fn()
+            if commit is None:
+                return res
+            deferred = take_scratch_deferred()
+
+            def _do_commit() -> T:
+                if deferred:
+                    drain_deferred(deferred)
+                return commit(res)
+
+            try:
+                return self.run_clean(_do_commit)
+            finally:
+                res = None  # type: ignore[assignment]
+                deferred = None
+
+        return (
+            self._scratch_runner.run(fn, commit)
+            if commit is not None else
+            self._scratch_runner.run(fn)
+        )
+
+    @ta.overload
+    def run_scratch_scoped(self, fn: ta.Callable[[ScopedStore], R], commit: None = None) -> R: ...
+
+    @ta.overload
+    def run_scratch_scoped(self, fn: ta.Callable[[ScopedStore], R], commit: ta.Callable[[R], T]) -> T: ...
+
+    def run_scratch_scoped(
+            self,
+            fn: ta.Callable[[ScopedStore], R],
+            commit: ta.Callable[[R], T] | None = None,
+    ) -> R | T:
+        if is_scratch_thread():
+            store = self._scratch_runner.get_burst_store()
+            res = fn(store)
+            if commit is None:
+                return res
+            deferred = take_scratch_deferred()
+
+            def _do_commit() -> T:
+                if deferred:
+                    drain_deferred(deferred)
+                return commit(res)
+
+            try:
+                return self.run_clean(_do_commit)
+            finally:
+                res = None  # type: ignore[assignment]
+                deferred = None
+
+        return (
+            self._scratch_runner.run_with_store(fn, commit)
+            if commit is not None else
+            self._scratch_runner.run_with_store(fn)
+        )
+
+
 class _SlotDispatcher:
     """
     Reusable per-worker callable (allocated once on `paal-clean`) so multi-worker `paal-jit-k` threads dispatch
@@ -284,16 +403,16 @@ class _SlotDispatcher:
 
     __slots__ = (
         '_rt',
-        '_stage',
+        '_worker',
         'taken',
         'req_dicts',
         'vault_checked',
         'batch_last_is_self',
     )
 
-    def __init__(self, runtime: JitRuntime, stage: WorkerStage | None) -> None:
+    def __init__(self, runtime: JitRuntime, worker: ThreadCompileWorker) -> None:
         self._rt = runtime
-        self._stage = stage
+        self._worker = worker
         self.taken: tuple[ta.Any, ...] | None = None
         self.req_dicts: tuple[dict, dict] | None = None
         self.vault_checked: bool = False
@@ -349,12 +468,13 @@ class _SlotDispatcher:
                         instructions=(),
                     ),
                     keep_code=ready,
+                    is_self=cur_is_self,
                 )
                 handled = True
             else:
-                _WORKER_TLS.compiling_self = cur_is_self
                 try:
-                    handled = bool(try_load_clean(rt, code, req_dicts))
+                    job = CompileJob(code, req_dicts, is_self=cur_is_self)
+                    handled = bool(try_load_clean(rt, self._worker, job))
                 except CompileCancelled:
                     rt.engine_compiled_nothing()
                     try:
@@ -364,12 +484,10 @@ class _SlotDispatcher:
                     return False
                 except Exception:  # noqa: BLE001
                     try:
-                        rt._record_internal_failure(code)  # noqa: SLF001
+                        rt._record_internal_failure(code, is_self=cur_is_self)  # noqa: SLF001
                     except Exception:  # noqa: BLE001, S110
                         pass
                     handled = True
-                finally:
-                    _WORKER_TLS.compiling_self = False
 
             if not handled:
                 self.taken = cur
@@ -415,24 +533,20 @@ class _SlotDispatcher:
         self.vault_checked = False
         if taken is None:
             return
-        stage = self._stage
-        if stage is not None:
-            set_stage(stage)
         code: types.CodeType = taken[0]
-        _WORKER_TLS.compiling_self = bool(taken[5])
-        _WORKER_TLS.vault_checked = code if vault_checked else None
+        is_self = bool(taken[5])
+        job = CompileJob(code, req_dicts, is_self=is_self, vault_checked=vault_checked)
         try:
-            self._rt._compile_one(code, req_dicts)  # noqa: SLF001
+            self._rt._compile_one(self._worker, job)  # noqa: SLF001
         except Exception:  # noqa: BLE001
             try:
-                self._rt._record_internal_failure(code)  # noqa: SLF001
+                self._rt._record_internal_failure(  # noqa: SLF001
+                    code,
+                    run_clean=self._worker.run_clean,
+                    is_self=is_self,
+                )
             except Exception:  # noqa: BLE001, S110
                 pass
-        finally:
-            _WORKER_TLS.compiling_self = False
-            _WORKER_TLS.vault_checked = None
-            if stage is not None:
-                set_stage(None)
 
 
 def _runs_under_monitoring(code: types.CodeType) -> bool:
@@ -449,8 +563,9 @@ def _take_no_signals() -> None:
     # expired: a compile thread as often as not, at a moment that has nothing to do with what the main thread is
     # doing. With every asynchronous signal blocked here, the kernel hands them to the program's threads as if these
     # were not there.
-    # (uses `_signal` directly via `paal.clean.block_async_signals`: `signal`'s own wrappers turn every number into an
-    # enum member, which run in each compile thread was calls enough of the enum machinery for it to be queued)
+    # (uses `_signal` directly via `paal.workers.threads.block_async_signals`: `signal`'s own wrappers turn every
+    # number into an enum member, which run in each compile thread was calls enough of the enum machinery for it to
+    # be queued)
     block_async_signals()
 
 
@@ -563,21 +678,19 @@ class JitRuntime:
         return self._optimized
 
     @property
-    def compiling_self(self) -> bool:
-        """Whether the current compile thread is serving a `self_accel` compile request."""
+    def clean_runner(self) -> CleanRunner | None:
+        return self._clean_runner
 
-        return bool(getattr(_WORKER_TLS, 'compiling_self', False))
+    def run_on_clean_runner(self, fn: ta.Callable[[], T]) -> T:
+        """
+        Execute `fn()` on the runtime's current dedicated `CleanRunner` when multi-worker mode is active, or inline
+        otherwise. Safe to hold across `os.fork()` because it resolves `self._clean_runner` dynamically.
+        """
 
-    def is_vault_checked(self, code: types.CodeType) -> bool:
-        """Whether `try_load_clean` already checked the Vault cache for `code` on this dispatch."""
-
-        return getattr(_WORKER_TLS, 'vault_checked', None) is code
-
-    @property
-    def is_stopping(self) -> bool:
-        """True on a background compile/scratch thread once `shutdown()` has signaled it to exit."""
-
-        return bool(getattr(_WORKER_TLS, 'in_worker', False) or is_scratch_thread()) and self._stop_event.is_set()
+        cr = self._clean_runner
+        if cr is not None:
+            return cr.run(fn)
+        return fn()
 
     def is_idle(self, *, user_only: bool = False) -> bool:
         """
@@ -623,70 +736,6 @@ class JitRuntime:
                 self._swaps += 1
         return n
 
-    def run_clean(self, fn: ta.Callable[[], T]) -> T:
-        """
-        Execute a tiny (~30 us) persistent metadata commit closure on the runtime's dedicated clean-heap committer
-        thread (when multi-worker is active) so all persistent metadata packs densely into one mimalloc segment.
-        When running single-worker or synchronously outside workers, executes `fn()` inline.
-        """
-
-        clean_runner = self._clean_runner
-        if clean_runner is not None and (getattr(_WORKER_TLS, 'in_worker', False) or is_scratch_thread()):
-            return clean_runner.run(fn)
-        return fn()
-
-    @ta.overload
-    def run_scratch(self, fn: ta.Callable[[], R], commit: None = None) -> R: ...
-
-    @ta.overload
-    def run_scratch(self, fn: ta.Callable[[], R], commit: ta.Callable[[R], T]) -> T: ...
-
-    def run_scratch(
-            self,
-            fn: ta.Callable[[], R],
-            commit: ta.Callable[[R], T] | None = None,
-    ) -> R | T:
-        """
-        Execute scratch compiler work (`fn()`) on this `paal-jit` slot's ephemeral `paal-scratch` thread, then run
-        `commit(res)` on the clean coordinator thread (or the shared clean-heap committer thread in multi-worker mode)
-        while `paal-scratch` still retains `res` (so scratch objects free on `paal-scratch`, never contaminating
-        clean-heap CPython freelists). When called outside a `paal-jit` worker thread (e.g. synchronous unit tests),
-        runs `fn()` and `commit()` directly inline.
-        """
-
-        if is_scratch_thread():
-            res = fn()
-            if commit is None:
-                return res
-            deferred = take_scratch_deferred()
-
-            def _do_commit() -> T:
-                if deferred:
-                    drain_deferred(deferred)
-                return commit(res)
-
-            try:
-                return self.run_clean(_do_commit)
-            finally:
-                res = None  # type: ignore[assignment]
-                deferred = None
-
-        runner: ScratchRunner | None = getattr(_WORKER_TLS, 'scratch', None)
-        if runner is None:
-            res = fn()
-            return commit(res) if commit is not None else res
-        stage: WorkerStage | None = getattr(_WORKER_TLS, 'stage', None)
-        if stage is not None:
-            def _with_stage() -> R:
-                set_stage(stage)
-                try:
-                    return fn()
-                finally:
-                    set_stage(None)
-
-            return runner.run(_with_stage, commit) if commit is not None else runner.run(_with_stage)
-        return runner.run(fn, commit) if commit is not None else runner.run(fn)
-
     def _run(
             self,
             stop: _StopSignal,
@@ -708,16 +757,34 @@ class JitRuntime:
         swapped_at = 0.0
         reclaimed_at = 0.0
         last_reclaim_compiles = 0
-        _WORKER_TLS.in_worker = True
-        _WORKER_TLS.scratch = runner
+        clean_runner = self._clean_runner
+        clean_cb = clean_runner.run if clean_runner is not None else None
         if stage is None and worker:
-            stage = self.run_clean(lambda: WorkerStage(run_clean=self.run_clean))
+            stage = (
+                clean_cb(lambda: WorkerStage(run_clean=self.run_on_clean_runner))
+                if clean_cb is not None else
+                WorkerStage(run_clean=None)
+            )
             with self._lock:
                 if slot < len(self._stages):
                     self._stages[slot] = stage
-        _WORKER_TLS.stage = stage
+        slot_worker: ThreadCompileWorker = (
+            clean_cb(lambda: ThreadCompileWorker(
+                clean_runner=clean_runner,
+                scratch_runner=runner,
+                stop_event=stop,
+                stage=stage,
+            ))
+            if clean_cb is not None else
+            ThreadCompileWorker(
+                clean_runner=None,
+                scratch_runner=runner,
+                stop_event=stop,
+                stage=stage,
+            )
+        )
         dispatcher: _SlotDispatcher | None = (
-            self.run_clean(lambda: _SlotDispatcher(self, stage)) if self._clean_runner is not None else None
+            clean_cb(lambda: _SlotDispatcher(self, slot_worker)) if clean_cb is not None else None
         )
         try:
             while not stop.is_set():
@@ -752,9 +819,9 @@ class JitRuntime:
 
                 if taken is None:
                     idle += 1
-                    if first and idle == 1 and self._clean_runner is not None and self._clean_runner.alive:
+                    if first and idle == 1 and clean_runner is not None and clean_runner.alive:
                         try:
-                            self.run_clean(_rt.settle_noted_types)
+                            clean_runner.run(_rt.settle_noted_types)
                         except MemoryError:
                             pass
                     if first and self.hookless_session.is_active() and _rt.pending_swaps() > 0:
@@ -837,7 +904,7 @@ class JitRuntime:
                         dispatcher.taken = taken
                         dispatcher.batch_last_is_self = is_self
                         try:
-                            need_scratch = self.run_clean(dispatcher.try_clean_batch)
+                            need_scratch = slot_worker.run_clean(dispatcher.try_clean_batch)
                             is_self = dispatcher.batch_last_is_self
                             if need_scratch:
                                 miss_taken = dispatcher.taken
@@ -857,14 +924,14 @@ class JitRuntime:
                             dispatcher.req_dicts = None
                             dispatcher.vault_checked = False
                     else:
-                        _WORKER_TLS.compiling_self = is_self
-                        try:
-                            self._compile_one(
+                        self._compile_one(
+                            slot_worker,
+                            CompileJob(
                                 code,
                                 _dicts_of(self.code_dicts, CompileRequest(taken[0], taken[1], taken[2], taken[3])),
-                            )
-                        finally:
-                            _WORKER_TLS.compiling_self = False
+                                is_self=is_self,
+                            ),
+                        )
                 except CompileCancelled:
                     cancelled = True
                     try:
@@ -881,7 +948,7 @@ class JitRuntime:
                         pass
                 except Exception:  # noqa: BLE001
                     try:
-                        self._record_internal_failure(code)
+                        self._record_internal_failure(code, run_clean=slot_worker.run_clean, is_self=is_self)
                     except Exception:  # noqa: BLE001, S110
                         pass
                 finally:
@@ -896,17 +963,12 @@ class JitRuntime:
                         if not is_self:
                             self._user_busy -= 1
         finally:
-            _WORKER_TLS.in_worker = False
-            _WORKER_TLS.scratch = None
-            _WORKER_TLS.stage = None
             try:
                 runner.retire(timeout=_SHUTDOWN_JOIN_TIMEOUT_S)
             except MemoryError:
                 pass
-            if stage is not None:
-                set_stage(None)
-                if not self._fork_quiescing:
-                    stage.close()
+            if stage is not None and not self._fork_quiescing:
+                stage.close()
             _rt.set_thread_disabled(False)
 
     def _reclaim_and_sweep(self, *, release_reserve: bool = False) -> None:
@@ -920,7 +982,7 @@ class JitRuntime:
                         self._failures.pop(co)
                 if self._trace_listeners:
                     for co in evicted:
-                        self._notify_trace('evicted', co, None)
+                        self._notify_trace(RuntimeTraceEvent('evicted', co, None))
 
         clean_runner = self._clean_runner
         if clean_runner is not None and clean_runner.alive:
@@ -943,13 +1005,13 @@ class JitRuntime:
         with self._lock:
             self._trace_listeners = tuple(fn for fn in self._trace_listeners if fn != listener)
 
-    def _notify_trace(self, kind: str, code: types.CodeType, payload: ta.Any) -> None:
+    def _notify_trace(self, event: RuntimeTraceEvent) -> None:
         listeners = self._trace_listeners
         if not listeners:
             return
         for fn in listeners:
             try:
-                fn(kind, code, payload)
+                fn(event)
             except Exception:  # noqa: BLE001, S110
                 pass
 
@@ -965,6 +1027,7 @@ class JitRuntime:
             metadata: ta.Mapping[str, ta.Any],
             *,
             optimizing: bool = False,
+            is_self: bool = False,
     ) -> None:
         """
         Record what an engine compiled for `code` (get_compiled_metadata), clearing any failure recorded for it.
@@ -977,9 +1040,16 @@ class JitRuntime:
             if optimizing:
                 self._optimized += 1
         if self._trace_listeners:
-            self._notify_trace('compiled', code, metadata)
+            self._notify_trace(RuntimeTraceEvent('compiled', code, metadata, is_self=is_self))
 
-    def engine_failed(self, code: types.CodeType, failure: CompileFailure, *, keep_code: bool = False) -> None:
+    def engine_failed(
+            self,
+            code: types.CodeType,
+            failure: CompileFailure,
+            *,
+            keep_code: bool = False,
+            is_self: bool = False,
+    ) -> None:
         """
         Record that an engine could not compile `code`. Unless `keep_code` - a recompile failed, and what is attached
         still runs - the code is marked failed: the interpreter runs it from here on.
@@ -992,7 +1062,7 @@ class JitRuntime:
         if not keep_code:
             _rt.mark_failed(code, failure.reason)
         if self._trace_listeners:
-            self._notify_trace('failed', code, failure)
+            self._notify_trace(RuntimeTraceEvent('failed', code, failure, is_self=is_self))
 
     def compiles_under_monitoring(self, code: types.CodeType) -> bool:
         dbg = self._debug
@@ -1020,8 +1090,9 @@ class JitRuntime:
         active call stack with zero background threads.
         """
 
+        sync_worker = InlineCompileWorker(stop_check=self._stop_event.is_set)
         while True:
-            if self.is_stopping or is_compile_cancelled():
+            if sync_worker.is_stopping() or is_compile_cancelled():
                 return
             _rt.settle_noted_types()
             taken = _rt.take_compile_request_for_worker()
@@ -1037,11 +1108,14 @@ class JitRuntime:
                 if not is_self:
                     self._user_busy += 1
                 self._compiles += 1
-            _WORKER_TLS.compiling_self = is_self
             try:
                 self._compile_one(
-                    code,
-                    _dicts_of(self.code_dicts, CompileRequest(taken[0], taken[1], taken[2], taken[3])),
+                    sync_worker,
+                    CompileJob(
+                        code,
+                        _dicts_of(self.code_dicts, CompileRequest(taken[0], taken[1], taken[2], taken[3])),
+                        is_self=is_self,
+                    ),
                 )
             except CompileCancelled:
                 cancelled = True
@@ -1053,13 +1127,12 @@ class JitRuntime:
                 return
             except Exception:  # noqa: BLE001
                 try:
-                    self._record_internal_failure(code)
+                    self._record_internal_failure(code, is_self=is_self)
                 except Exception:  # noqa: BLE001, S110
                     pass
                 if self.raise_on_error:
                     raise
             finally:
-                _WORKER_TLS.compiling_self = False
                 if is_tier_up and not cancelled:
                     try:
                         _rt.finish_compile_request(code)
@@ -1102,26 +1175,32 @@ class JitRuntime:
         except Exception:  # noqa: BLE001, S110
             pass
 
-    def _compile_one(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
+    def _compile_one(self, worker: CompileWorker, job: CompileJob) -> None:
         if is_compile_cancelled():
             raise CompileCancelled('compile cancelled before dispatch')
-        if self.is_stopping:
+        if worker.is_stopping():
             return
-        if is_instrumented(code) and not self.run_clean(lambda: self.compiles_under_monitoring(code)):
+        code = job.code
+        if is_instrumented(code) and not worker.run_clean(lambda: self.compiles_under_monitoring(code)):
             ready = _rt.get_code_state(code)['state'] == 'READY'
             self.engine_failed(
                 code,
-                self.run_clean(lambda: CompileFailure(
+                worker.run_clean(lambda: CompileFailure(
                     reason='instrumented',
                     detail='tracing/profiling/monitoring is active; refusing',
                     instructions=(),
                 )),
                 keep_code=ready,
+                is_self=job.is_self,
             )
             return
-        self._serving().compile_one(self, code, dicts)
+        self._serving(run_clean=worker.run_clean).compile_one(self, worker, job)
 
-    def _serving(self) -> Engine:
+    def _serving(
+            self,
+            *,
+            run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
+    ) -> Engine:
         eng = self._engine
         if eng is not None:
             return eng
@@ -1132,7 +1211,7 @@ class JitRuntime:
             _ = (marks_of, CompileFailure, format_instructions)
             return self.engines.get(name)
 
-        loaded = self.run_clean(_load_clean)
+        loaded = run_clean(_load_clean) if run_clean is not None else _load_clean()
         with self._lock:
             if self._engine is None:
                 self._engine = loaded
@@ -1146,7 +1225,13 @@ class JitRuntime:
 
         return self._resolve_code(addr)
 
-    def _record_internal_failure(self, code: types.CodeType) -> None:
+    def _record_internal_failure(
+            self,
+            code: types.CodeType,
+            *,
+            run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
+            is_self: bool = False,
+    ) -> None:
         exc_type, exc_val, exc_tb = sys.exc_info()
 
         def _commit_failure() -> CompileFailure:
@@ -1170,9 +1255,9 @@ class JitRuntime:
                 _rt.mark_failed(code, failure.reason)
             return failure
 
-        failure = self.run_clean(_commit_failure)
+        failure = run_clean(_commit_failure) if run_clean is not None else _commit_failure()
         if self._trace_listeners:
-            self._notify_trace('failed', code, failure)
+            self._notify_trace(RuntimeTraceEvent('failed', code, failure, is_self=is_self))
 
     def get_compile_failure(self, code: types.CodeType) -> CompileFailure | None:
         with self._lock:
@@ -1475,7 +1560,8 @@ _RUNTIME_CONTROL_FUNCS: tuple[ta.Any, ...] = (
     JitRuntime.is_idle,
     JitRuntime.compiles,
     JitRuntime.optimized_compiles,
-    JitRuntime.is_stopping,
+    ThreadCompileWorker.is_stopping,
+    InlineCompileWorker.is_stopping,
     JitRuntime.flush_swaps,
     JitRuntime.get_compile_failure,
     JitRuntime.get_compiled_metadata,

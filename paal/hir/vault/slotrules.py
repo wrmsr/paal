@@ -101,7 +101,7 @@ def _s_float_bits(sctx: SlotResolveCtx, slot: FloatBitsSlot) -> int:
 
 
 def _s_cstr(_sctx: SlotResolveCtx, slot: CStrSlot) -> int:
-    from ...llpy.compiler import _pin_cstr  # noqa: PLC0415
+    from ...llpy.astcache import _pin_cstr  # noqa: PLC0415
 
     return _pin_cstr(slot.text)
 

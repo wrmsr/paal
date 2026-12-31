@@ -12,13 +12,13 @@ import threading
 import types
 import typing as ta
 
-from ...clean import is_scratch_thread
 from ...utils import dataclasses as dc
 from ...utils.abstract import Abstract
 from ...utils.cached import locked_cached_nullary
 from ...utils.pygen import UncacheableKeyError
 from ...utils.pygen import exec_module
 from ...utils.pygen import sanitize_ident
+from ...workers.threads import is_scratch_thread
 from .keys import matcher_implementation_key
 from .keys import ruleset_key
 from .rules import DispatchBy

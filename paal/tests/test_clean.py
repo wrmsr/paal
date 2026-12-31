@@ -28,14 +28,8 @@ import pytest
 from .. import _rt
 from ..clean import EMPTY_DICT
 from ..clean import CleanOpaque
-from ..clean import CleanRunner
-from ..clean import ScratchRunner
 from ..clean import clone_clean
 from ..clean import clone_clean_metadata
-from ..clean import defer_clean_warm
-from ..clean import get_scratch_burst_cache
-from ..clean import get_scratch_cache
-from ..clean import is_scratch_thread
 from ..hir.lifting.plans import NO_CALL_PLANS
 from ..hir.lifting.plans import SitePlans
 from ..hir.lowering.deps import DepSet
@@ -43,6 +37,11 @@ from ..hir.lowering.sitewords import SiteWords
 from ..hir.profiling.store import ProfileStore
 from ..sites.caches import GlobalCacheCells
 from ..testing import native_backend
+from ..workers.store import ScopedStore
+from ..workers.threads import CleanRunner
+from ..workers.threads import ScratchRunner
+from ..workers.threads import defer_clean_warm
+from ..workers.threads import is_scratch_thread
 
 
 ##
@@ -392,47 +391,53 @@ def test_scratch_runner_lifecycle_deferred_and_retirement() -> None:
     assert runner.run(lambda: None) is None
     assert bool(runner._needs_drop) is False  # noqa: SLF001
 
-    # Burst cache persists across consecutive `runner.run()` calls (unlike per-request `get_scratch_cache`),
-    # returns `None` outside scratch threads, and drops all entries cleanly when the runner retires.
-    assert get_scratch_burst_cache('qbe_ins_memo') is None
-
+    # Burst-scoped `ScopedStore` persists across consecutive `runner.run_with_store()` calls and clears/drops all
+    # entries on `paal-scratch` when the runner retires.
     class _Token:
         pass
 
-    token_ref: list[weakref.ReferenceType[_Token]] = []
+    class _BurstBucket:
+        def __init__(self) -> None:
+            self.hits = 0
+            self.tok: _Token | None = None
+            self.cleared = False
 
-    def _populate_caches() -> tuple[int, int]:
-        req_c = get_scratch_cache('req_tmp')
-        burst_c = get_scratch_burst_cache('qbe_ins_memo')
-        assert req_c is not None and burst_c is not None
-        req_c['k'] = 1
+        def clear(self) -> None:
+            self.tok = None
+            self.cleared = True
+
+    token_ref: list[weakref.ReferenceType[_Token]] = []
+    bucket_ref: list[weakref.ReferenceType[_BurstBucket]] = []
+
+    def _populate_store(store: ScopedStore) -> int:
+        bucket = store[_BurstBucket]
         tok = _Token()
         token_ref.append(weakref.ref(tok))
-        burst_c['tok'] = tok
-        burst_c['hits'] = burst_c.get('hits', 0) + 1
-        return id(req_c), id(burst_c)
+        bucket_ref.append(weakref.ref(bucket))
+        bucket.tok = tok
+        bucket.hits += 1
+        return id(bucket)
 
-    def _check_caches() -> tuple[bool, int, int]:
-        req_c = get_scratch_cache('req_tmp')
-        burst_c = get_scratch_burst_cache('qbe_ins_memo')
-        assert req_c is not None and burst_c is not None
-        burst_c['hits'] = burst_c.get('hits', 0) + 1
-        return ('k' in req_c), burst_c['hits'], id(burst_c)
+    def _check_store(store: ScopedStore) -> tuple[int, int]:
+        bucket = store[_BurstBucket]
+        bucket.hits += 1
+        return bucket.hits, id(bucket)
 
-    _, burst_id = runner.run(_populate_caches)
-    had_req_k, hits, burst_id2 = runner.run(_check_caches)
-    assert had_req_k is False  # per-request cache cleared between runs
-    assert hits == 2  # burst cache persisted across runs
+    burst_id = runner.run_with_store(_populate_store)
+    hits, burst_id2 = runner.run_with_store(_check_store)
+    assert hits == 2  # burst store persisted across runs
     assert burst_id2 == burst_id
     assert token_ref[0]() is not None
+    assert bucket_ref[0]() is not None
 
-    # Retire drops burst cache on `paal-scratch` and frees its entries completely.
+    # Retire clears and drops the burst store on `paal-scratch`, freeing its entries completely.
     assert runner.retire() is True
     gc.collect()
     assert token_ref[0]() is None
+    assert bucket_ref[0]() is None
 
-    # Respawn starts with a fresh empty burst cache.
-    assert runner.run(lambda: len(get_scratch_burst_cache('qbe_ins_memo') or {})) == 0
+    # Respawn starts with a fresh empty burst store.
+    assert runner.run_with_store(lambda store: len(store)) == 0
     assert runner.retire() is True
     assert runner.run(lambda: {'k': 1}, commit=clone_clean) == {'k': 1}
     assert bool(runner._needs_drop) is True  # noqa: SLF001
@@ -475,7 +480,8 @@ def test_import_paal_spawns_no_background_threads() -> None:
 _LEAK_REGRESSION_DRIVER = r"""
 import ctypes as ct, dataclasses, gc, json, re, sys, tempfile, threading, time, typing as ta
 import paal
-from paal import clean, runtime as prt
+from paal import runtime as prt
+from paal.workers import threads as worker_threads
 
 
 def ob_tid(o):
@@ -538,7 +544,7 @@ def seg_tid(o):
 
 scratch_tids = set()
 fl_hits = []
-orig_run = clean.ScratchRunner.run
+orig_run = worker_threads.ScratchRunner.run
 
 
 def check_freelist(tag):
@@ -578,7 +584,7 @@ def wrapped_run(self, fn, commit=None):
         check_freelist(f'step {n} AFTER')
 
 
-clean.ScratchRunner.run = wrapped_run
+worker_threads.ScratchRunner.run = wrapped_run
 # Keep scratch thread alive during the run so we can stamp `ob_tid = segment->thread_id` before retirement.
 saved_retire = prt._SCRATCH_IDLE_RETIRE
 prt._SCRATCH_IDLE_RETIRE = 100_000

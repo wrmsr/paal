@@ -34,19 +34,22 @@ from ... import engines as _paal_engines
 from ...clean import EMPTY_DICT
 from ...clean import clone_clean
 from ...clean import clone_clean_metadata
-from ...clean import drain_deferred
-from ...clean import enter_scratch_thread
-from ...clean import exit_scratch_thread
 from ...clean import format_exc_clean
-from ...clean import is_scratch_thread
-from ...clean import take_scratch_deferred
 from ...config import VaultConfig
+from ...engines import CompileJob
+from ...engines import CompileWorker
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import caps_compatible
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
+from ...workers.store import ScopedStore
+from ...workers.threads import drain_deferred
+from ...workers.threads import enter_scratch_thread
+from ...workers.threads import exit_scratch_thread
+from ...workers.threads import is_scratch_thread
+from ...workers.threads import take_scratch_deferred
 from ..lowering.entrymeta import has_direct_entry
 from ..profiling.store import ProfileStore
 from ..runtime.engine import HirEngine
@@ -77,6 +80,7 @@ from .warmup import warm_vault_loader
 
 
 if ta.TYPE_CHECKING:
+    from ...mir.stage import Stage
     from .compact import CompactResult
 
 
@@ -282,6 +286,14 @@ class _CleanRelocData:
     save_dt: float
 
 
+def _runtime_clean_cb(
+        runtime: JitRuntime | None,
+) -> ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None:
+    if runtime is None:
+        return None
+    return runtime.run_on_clean_runner
+
+
 class CachingHirEngine(HirEngine):
     """`HirEngine` with transparent local disk caching of settled optimizing compiles."""
 
@@ -340,26 +352,37 @@ class CachingHirEngine(HirEngine):
             max_bytes=max_bytes,
         )
 
-    def _load_and_warm_compiler(self, runtime: JitRuntime, *, include_backend: bool) -> None:
-        ensure_compiling_imported(runtime)
+    def _load_and_warm_compiler(
+            self,
+            *,
+            run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
+            include_backend: bool,
+    ) -> None:
+        ensure_compiling_imported(run_clean=run_clean)
         from ..runtime.compiling import warm_compiler  # noqa: PLC0415
 
         warm_compiler(
             direct_entries=False,
-            run_clean=runtime.run_clean,
+            run_clean=run_clean,
             include_backend=include_backend,
         )
-        warm_vault_compiler(run_clean=runtime.run_clean, include_backend=include_backend)
+        warm_vault_compiler(run_clean=run_clean, include_backend=include_backend)
         if include_backend:
             self._backend_loaded = True
 
-    def _ensure_compiler_loaded(self, runtime: JitRuntime, *, include_backend: bool = False) -> None:
+    def _ensure_compiler_loaded(
+            self,
+            runtime: JitRuntime,
+            *,
+            run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
+            include_backend: bool = False,
+    ) -> None:
         if self._compiler_loaded and (not include_backend or self._backend_loaded):
             return
         with self._compiler_lock:
             need_backend = include_backend or (self._worker_pool is None)
             if not self._compiler_loaded:
-                self._load_and_warm_compiler(runtime, include_backend=need_backend)
+                self._load_and_warm_compiler(run_clean=run_clean, include_backend=need_backend)
                 pending = self._pending_compiler_preload
                 self._pending_compiler_preload = None
                 if pending is not None:
@@ -397,7 +420,7 @@ class CachingHirEngine(HirEngine):
                         }
                 self._compiler_loaded = True
             elif need_backend and not self._backend_loaded:
-                self._load_and_warm_compiler(runtime, include_backend=True)
+                self._load_and_warm_compiler(run_clean=run_clean, include_backend=True)
 
     def preload_on_install(
             self,
@@ -416,9 +439,10 @@ class CachingHirEngine(HirEngine):
           preloads compiler packages and any user `preload_modules` immediately.
         """
 
-        warm_vault_loader(run_clean=runtime.run_clean)
+        clean_cb = _runtime_clean_cb(runtime)
+        warm_vault_loader(run_clean=clean_cb)
         if self._worker_pool is not None:
-            self._worker_pool.set_run_clean(runtime.run_clean)
+            self._worker_pool.set_run_clean(clean_cb)
         if self.config.preload_self:
             if self.config.effective_lazy_compiler:
                 res = preload_modules(
@@ -438,14 +462,14 @@ class CachingHirEngine(HirEngine):
                 return res
 
             if self._worker_pool is None:
-                ensure_compiling_imported(runtime)
+                ensure_compiling_imported(run_clean=clean_cb)
                 from ..runtime.compiling import warm_compiler  # noqa: PLC0415
 
-                warm_compiler(direct_entries=False, run_clean=runtime.run_clean, include_backend=True)
-                warm_vault(run_clean=runtime.run_clean)
+                warm_compiler(direct_entries=False, run_clean=clean_cb, include_backend=True)
+                warm_vault(run_clean=clean_cb)
                 self._backend_loaded = True
             else:
-                self._load_and_warm_compiler(runtime, include_backend=False)
+                self._load_and_warm_compiler(run_clean=clean_cb, include_backend=False)
             prefixes: list[str] = []
             seen: set[str] = set()
             for pref in (*self_module_prefixes, *_PRELOAD_SELF_EXTRA_PREFIXES, *self.config.preload_modules):
@@ -524,14 +548,18 @@ class CachingHirEngine(HirEngine):
     def _want_inproc_backend(self) -> bool:
         return self._worker_pool is None
 
-    def _scratch_stage(self, runtime: JitRuntime) -> ta.Any:
+    def _scratch_stage(self, runtime: JitRuntime, worker: CompileWorker) -> Stage | None:
         if self._worker_pool is None:
             return None
         from .worker import RelocPoolStage  # noqa: PLC0415
 
         return RelocPoolStage(
             self._worker_pool,
-            on_fallback=lambda: self._ensure_compiler_loaded(runtime, include_backend=True),
+            on_fallback=lambda: self._ensure_compiler_loaded(
+                runtime,
+                run_clean=worker.run_clean,
+                include_backend=True,
+            ),
         )
 
     def _make_helpers(self, target: Target) -> SymbolTable:
@@ -578,8 +606,10 @@ class CachingHirEngine(HirEngine):
             *,
             runtime: JitRuntime | None = None,
             is_preload: bool = False,
+            is_self: bool = False,
             digest: bytes | None = None,
             key: str | None = None,
+            run_scratch: ta.Callable[..., ta.Any] | None = None,
             commit_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
     ) -> bool:
         """
@@ -591,7 +621,7 @@ class CachingHirEngine(HirEngine):
             return False
 
         t0 = time.perf_counter()
-        clean_cb = commit_clean if commit_clean is not None else (runtime.run_clean if runtime is not None else None)
+        clean_cb = commit_clean
         if runtime is not None:
             warm_vault_loader(run_clean=clean_cb)
             read_stores = self.router.read_stores_for_code_fast(code, dicts)
@@ -617,7 +647,6 @@ class CachingHirEngine(HirEngine):
             runtime.self_accel and
             _rt.is_thread_disabled()
         )
-        is_self = runtime.compiling_self if (enable_self_load and runtime is not None) else False
 
         if enable_self_load:
             _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
@@ -651,7 +680,7 @@ class CachingHirEngine(HirEngine):
                 self.router,
                 target=tgt,
                 read_only=self.config.read_only,
-                run_scratch=runtime.run_scratch if runtime is not None else None,
+                run_scratch=run_scratch,
                 run_clean=clean_cb,
                 worker=self._worker_pool,
             )
@@ -765,7 +794,7 @@ class CachingHirEngine(HirEngine):
                                 if (c := r()) is not None and c not in fl_woken:
                                     fl_woken.append(c)
                 if runtime is not None:
-                    runtime.engine_compiled(code, md, optimizing=True)
+                    runtime.engine_compiled(code, md, optimizing=True, is_self=is_self)
                 return fl_woken
 
             fl_woken = (
@@ -804,8 +833,8 @@ class CachingHirEngine(HirEngine):
     def try_load_clean(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
     ) -> bool:
         """
         Fast clean-heap Vault load invoked directly on `paal-clean` in multi-worker mode (never runs QBE/ASM on
@@ -815,6 +844,7 @@ class CachingHirEngine(HirEngine):
 
         if self.config.write_only:
             return False
+        code = job.code
         prev = runtime.get_compiled_metadata(code)
         if prev is not None and not _rt.get_code_state(code)['has_code']:
             prev = None
@@ -828,14 +858,22 @@ class CachingHirEngine(HirEngine):
                 read_only=self.config.read_only,
             ) is None:
                 return False
-        return self.try_load_code(code, dicts, runtime=runtime)
+        return self.try_load_code(
+            code,
+            job.dicts,
+            runtime=runtime,
+            is_self=job.is_self,
+            run_scratch=worker.run_scratch,
+            commit_clean=worker.run_clean,
+        )
 
     def compile_one(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
     ) -> None:
+        code = job.code
         prev = runtime.get_compiled_metadata(code)
         if prev is not None and not _rt.get_code_state(code)['has_code']:
             prev = None
@@ -843,31 +881,40 @@ class CachingHirEngine(HirEngine):
 
         # Fast path: cold code object -> try loading settled optimized machine code straight from disk!
         if prev is None or tier is None:
-            if not runtime.is_vault_checked(code) and self.try_load_code(code, dicts, runtime=runtime):
+            if not job.vault_checked and self.try_load_code(
+                code,
+                job.dicts,
+                runtime=runtime,
+                is_self=job.is_self,
+                run_scratch=worker.run_scratch,
+                commit_clean=worker.run_clean,
+            ):
                 return
 
             # Optional profile warm-start on cache miss: hydrate ProfileStore so we jump straight to optimizing tier!
             if self.config.use_profiles and not self.config.write_only:
-                if self._try_compile_from_cached_profile(runtime, code, dicts):
+                if self._try_compile_from_cached_profile(runtime, worker, job):
                     return
 
         if self._worker_pool is not None:
-            self._worker_pool.set_run_clean(runtime.run_clean)
-        self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
-        super().compile_one(runtime, code, dicts)
+            self._worker_pool.set_run_clean(runtime.run_on_clean_runner)
+        self._ensure_compiler_loaded(runtime, run_clean=worker.run_clean, include_backend=self._worker_pool is None)
+        super().compile_one(runtime, worker, job)
 
     def _try_compile_from_cached_profile(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
     ) -> bool:
-        warm_vault_loader(run_clean=runtime.run_clean)
+        code = job.code
+        dicts = job.dicts
+        warm_vault_loader(run_clean=worker.run_clean)
         from .profiles import deserialize_profile  # noqa: PLC0415
 
         read_stores = self.router.read_stores_for_code_fast(code, dicts)
         if read_stores is None:
-            read_stores = runtime.run_clean(lambda: self.router.warm_read_stores_for_code(code, dicts))
+            read_stores = worker.run_clean(lambda: self.router.warm_read_stores_for_code(code, dicts))
         if not read_stores:
             return False
         key = code_key_hex(code)
@@ -876,7 +923,7 @@ class CachingHirEngine(HirEngine):
             return False
         own_g = dicts[0] if dicts is not None else None
         own_b = dicts[1] if dicts is not None else None
-        store = runtime.run_clean(
+        store = worker.run_clean(
             lambda: deserialize_profile(
                 raw,
                 code,
@@ -891,17 +938,19 @@ class CachingHirEngine(HirEngine):
         opt_tier = next(t for t in TIERS.values() if t.speculates)
         with self._stats_lock:
             self.stats.profile_hits += 1
-        self._compile(runtime, code, dicts, {'profile': store}, Plan(opt_tier))
+        self._compile(runtime, worker, job, {'profile': store}, Plan(opt_tier))
         return True
 
     def _compile(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
             prev: ta.Mapping[str, ta.Any] | None,
             plan: Plan,
     ) -> None:
+        code = job.code
+        dicts = job.dicts
         # Try single-pass relocatable compilation on settled optimizing tiers when caching is writable!
         can_cache_plan = (
             not self.config.read_only and
@@ -912,50 +961,51 @@ class CachingHirEngine(HirEngine):
         )
 
         if self._worker_pool is not None:
-            self._worker_pool.set_run_clean(runtime.run_clean)
+            self._worker_pool.set_run_clean(runtime.run_on_clean_runner)
         if can_cache_plan and self.config.single_pass:
-            self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
-            if self._compile_and_cache_single_pass(runtime, code, dicts, prev, plan):
+            self._ensure_compiler_loaded(runtime, run_clean=worker.run_clean, include_backend=self._worker_pool is None)
+            if self._compile_and_cache_single_pass(runtime, worker, job, prev, plan):
                 return
 
         # Ensure compiler (and in-process backend when no worker pool) are warmed cleanly before HirEngine compilation.
-        self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
+        self._ensure_compiler_loaded(runtime, run_clean=worker.run_clean, include_backend=self._worker_pool is None)
         if self.router.needs_warm_readers():
-            runtime.run_clean(self.router.warm_readers)
+            worker.run_clean(self.router.warm_readers)
 
         if self.direct_entries and plan.tier.speculates:
             ensure_cached_entry_stubs(
                 self.router,
                 target=self._target(),
                 read_only=self.config.read_only,
-                run_scratch=runtime.run_scratch,
-                run_clean=runtime.run_clean,
+                run_scratch=worker.run_scratch,
+                run_clean=worker.run_clean,
                 worker=self._worker_pool,
             )
 
         # Standard HirEngine compilation (tier-1, recording, or fallback when single-pass refused/uncacheable).
-        super()._compile(runtime, code, dicts, prev, plan)
+        super()._compile(runtime, worker, job, prev, plan)
 
         # Dual-pass persistence mode (when single_pass=False): persist after stock compile succeeded.
         if can_cache_plan and not self.config.single_pass:
             md = runtime.get_compiled_metadata(code)
             if md is not None and md.get('kind') == plan.tier.kind and not md.get('from_disk_cache'):
                 if float(md.get('compile_seconds', 0.0)) >= self.config.min_compile_seconds:
-                    self._persist_from_metadata(runtime, code, dicts, md)
+                    self._persist_from_metadata(runtime, worker, job, md)
 
     def _run_reloc_scratch_compile(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            job: CompileJob,
             plan: Plan,
             store: ProfileStore,
             spliced: ta.Any,
-            *,
-            is_self: bool = False,
+            burst: ScopedStore,
     ) -> tuple[str, ta.Any]:
         from ..profiling.reading import RecordedProfile  # noqa: PLC0415
 
+        code = job.code
+        dicts = job.dicts
+        is_self = job.is_self
         s_profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
         s_callees: dict[types.CodeType, ProfileStore] = {}
         s_callee_big: dict[types.CodeType, tuple[int, ...]] = {}
@@ -1012,6 +1062,13 @@ class CachingHirEngine(HirEngine):
         from .reloc import UncacheableError  # noqa: PLC0415
         from .reloc import compile_relocatable  # noqa: PLC0415
 
+        if self._worker_pool is None:
+            from ...mir.backend import InsMemoCache  # noqa: PLC0415
+
+            ins_memos: InsMemoCache | None = burst[InsMemoCache]
+        else:
+            ins_memos = None
+
         enable_self = runtime.self_accel and is_scratch_thread()
         try:
             if enable_self:
@@ -1049,6 +1106,7 @@ class CachingHirEngine(HirEngine):
                     reloc_worker=self._worker_pool,
                     cache_store=self.router,
                     read_only=self.config.read_only,
+                    ins_memos=ins_memos,
                 )
                 if self.config.epoch is not None:
                     artifact = dc.replace(artifact, epoch=self.config.epoch)
@@ -1181,6 +1239,8 @@ class CachingHirEngine(HirEngine):
             prev: ta.Mapping[str, ta.Any] | None,
             plan: Plan,
             clean: _CleanRelocData,
+            *,
+            is_self: bool = False,
     ) -> tuple[bool, list[types.CodeType]]:
         tier = plan.tier
         md = clean.md
@@ -1202,7 +1262,7 @@ class CachingHirEngine(HirEngine):
 
         self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
         self.compiled += 1
-        runtime.engine_compiled(code, md, optimizing=True)
+        runtime.engine_compiled(code, md, optimizing=True, is_self=is_self)
 
         again = (
             self._policy.retier_after
@@ -1227,8 +1287,8 @@ class CachingHirEngine(HirEngine):
     def _compile_and_cache_single_pass(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
             prev: ta.Mapping[str, ta.Any] | None,
             plan: Plan,
     ) -> bool:
@@ -1238,6 +1298,9 @@ class CachingHirEngine(HirEngine):
         `UncacheableError` or `LoadError`.
         """
 
+        code = job.code
+        dicts = job.dicts
+        is_self = job.is_self
         store_raw = prev.get('profile') if prev is not None else None
         need_store = not isinstance(store_raw, ProfileStore)
 
@@ -1245,7 +1308,7 @@ class CachingHirEngine(HirEngine):
         from ..lifting.tracking import SplicedSites  # noqa: PLC0415
 
         t0 = time.perf_counter()
-        self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
+        self._ensure_compiler_loaded(runtime, run_clean=worker.run_clean, include_backend=self._worker_pool is None)
 
         need_warm_readers = self.router.needs_warm_readers()
 
@@ -1255,21 +1318,20 @@ class CachingHirEngine(HirEngine):
                 self.router.warm_readers()
             return ProfileStore() if need_store else ta.cast(ProfileStore, store_raw)
 
-        store: ProfileStore = runtime.run_clean(_prep_clean)
+        store: ProfileStore = worker.run_clean(_prep_clean)
         if self.direct_entries:
             ensure_cached_entry_stubs(
                 self.router,
                 target=self._target(),
                 read_only=self.config.read_only,
-                run_scratch=runtime.run_scratch if runtime is not None else None,
-                run_clean=runtime.run_clean if runtime is not None else None,
+                run_scratch=worker.run_scratch,
+                run_clean=worker.run_clean,
                 worker=self._worker_pool,
             )
 
         spliced = SplicedSites(plan.quiet)
-        is_self = runtime.compiling_self
         if self._worker_pool is not None:
-            self._worker_pool.set_run_clean(runtime.run_clean)
+            self._worker_pool.set_run_clean(runtime.run_on_clean_runner)
 
         def _commit_and_finish_reloc(raw: tuple[str, ta.Any]) -> tuple[str, ta.Any]:
             st, pl = self._commit_reloc_result(
@@ -1290,11 +1352,11 @@ class CachingHirEngine(HirEngine):
                     self.stats.save_seconds += clean.save_dt
                 if self.config.use_profiles:
                     self._save_profile_on_clean(code, store, dicts, runtime)
-            wake_self, to_wake = self._finish_reloc_on_clean(runtime, code, prev, plan, clean)
+            wake_self, to_wake = self._finish_reloc_on_clean(runtime, code, prev, plan, clean, is_self=is_self)
             return 'ok', (wake_self, to_wake)
 
-        status, payload = runtime.run_scratch(
-            lambda: self._run_reloc_scratch_compile(runtime, code, dicts, plan, store, spliced, is_self=is_self),
+        status, payload = worker.run_scratch_scoped(
+            lambda burst: self._run_reloc_scratch_compile(runtime, job, plan, store, spliced, burst),
             commit=_commit_and_finish_reloc,
         )
         if status == 'uncacheable':
@@ -1319,27 +1381,36 @@ class CachingHirEngine(HirEngine):
     def _persist_from_metadata(
             self,
             runtime: JitRuntime,
-            code: types.CodeType,
-            dicts: tuple[dict, dict] | None,
+            worker: CompileWorker,
+            job: CompileJob,
             md: ta.Mapping[str, ta.Any],
     ) -> None:
         if md.get('counted_sites') or md.get('reprofile_sites'):
             return
-        self._ensure_compiler_loaded(runtime, include_backend=self._worker_pool is None)
-        runtime.run_clean(self.router.warm_readers)
-        target_store, prov = runtime.run_clean(lambda: self.router.store_for_code(code, dicts, for_write=True))
+        code = job.code
+        dicts = job.dicts
+        is_self = job.is_self
+        self._ensure_compiler_loaded(runtime, run_clean=worker.run_clean, include_backend=self._worker_pool is None)
+        worker.run_clean(self.router.warm_readers)
+        target_store, prov = worker.run_clean(lambda: self.router.store_for_code(code, dicts, for_write=True))
         if target_store is None or target_store.read_only:
             return
         t0 = time.perf_counter()
         epoch_override = self.config.epoch
-        is_self = runtime.compiling_self
         if self._worker_pool is not None:
-            self._worker_pool.set_run_clean(runtime.run_clean)
+            self._worker_pool.set_run_clean(runtime.run_on_clean_runner)
 
-        def _persist_on_scratch() -> tuple[str, ta.Any]:
+        def _persist_on_scratch(burst: ScopedStore) -> tuple[str, ta.Any]:
             from ..runtime.compiling import made_from  # noqa: PLC0415
             from .reloc import UncacheableError  # noqa: PLC0415
             from .reloc import compile_relocatable  # noqa: PLC0415
+
+            if self._worker_pool is None:
+                from ...mir.backend import InsMemoCache  # noqa: PLC0415
+
+                ins_memos: InsMemoCache | None = burst[InsMemoCache]
+            else:
+                ins_memos = None
 
             enable_self = runtime.self_accel and is_scratch_thread()
             try:
@@ -1361,6 +1432,7 @@ class CachingHirEngine(HirEngine):
                         reloc_worker=self._worker_pool,
                         cache_store=self.router,
                         read_only=self.config.read_only,
+                        ins_memos=ins_memos,
                     )
                     if epoch_override is not None:
                         artifact = dc.replace(artifact, epoch=epoch_override)
@@ -1391,14 +1463,14 @@ class CachingHirEngine(HirEngine):
             )
             return 'saved', ''
 
-        st, msg = runtime.run_scratch(_persist_on_scratch, commit=_commit_persist)
+        st, msg = worker.run_scratch_scoped(_persist_on_scratch, commit=_commit_persist)
         if st == 'saved':
             with self._stats_lock:
                 self.stats.saved += 1
                 self.stats.save_seconds += time.perf_counter() - t0
 
             if self.config.use_profiles and isinstance(md.get('profile'), ProfileStore):
-                self._save_profile(code, md['profile'], dicts, runtime)
+                self._save_profile(code, md['profile'], dicts, runtime, run_clean=worker.run_clean)
         elif st in ('uncacheable', 'error'):
             self._record_uncacheable(msg)
 
@@ -1441,10 +1513,16 @@ class CachingHirEngine(HirEngine):
             store: ProfileStore,
             dicts: tuple[dict, dict] | None,
             runtime: JitRuntime,
+            *,
+            run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
     ) -> None:
         from .profiles import serialize_profile  # noqa: PLC0415
 
-        target_store, prov = runtime.run_clean(lambda: self.router.store_for_code(code, dicts, for_write=True))
+        target_store, prov = (
+            run_clean(lambda: self.router.store_for_code(code, dicts, for_write=True))
+            if run_clean is not None else
+            self.router.store_for_code(code, dicts, for_write=True)
+        )
         if target_store is None or target_store.read_only:
             return
         own_g = dicts[0] if dicts is not None else None
@@ -1470,7 +1548,10 @@ class CachingHirEngine(HirEngine):
                     qualname=qual,
                 )
 
-            runtime.run_clean(_commit_profile)
+            if run_clean is not None:
+                run_clean(_commit_profile)
+            else:
+                _commit_profile()
             with self._stats_lock:
                 self.stats.profile_saved += 1
 
@@ -1881,9 +1962,8 @@ def preload_modules(
             chunks = [pair_stores[i:i + step] for i in range(0, len(pair_stores), step)]
             results: list[tuple[int, int, int, int] | None] = [None] * len(chunks)
             errors: list[BaseException] = []
-            use_runtime_clean = runtime._clean_runner is not None  # noqa: SLF001
-
-            if use_runtime_clean:
+            clean_runner = runtime.clean_runner
+            if clean_runner is not None:
                 dones = [_thread.allocate_lock() for _ in chunks]
                 for lk in dones:
                     lk.acquire()
@@ -1903,7 +1983,7 @@ def preload_modules(
                     _rt.set_thread_disabled(True)
                     enter_scratch_thread()
                     try:
-                        results[idx] = load_chunk(ch, accel=use_self_accel, commit_clean=runtime.run_clean)
+                        results[idx] = load_chunk(ch, accel=use_self_accel, commit_clean=clean_runner.run)
                     except BaseException as exc:  # noqa: BLE001
                         errors.append(exc)
                     finally:

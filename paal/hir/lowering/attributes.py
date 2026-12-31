@@ -5,7 +5,6 @@ import typing as ta
 
 from ... import _rt
 from ...cpy.layout import object_layout
-from ...llpy import emit_inline
 from ...llpy.lib.mappings import store_attr_slot_keep_fast_inline as _ll_store_attr_slot_keep_fast_inline
 from ...llpy.lib.mappings import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
 from ...llpy.lib.mappings import store_attr_values_keep_fast_inline as _ll_store_attr_values_keep_fast_inline
@@ -317,10 +316,8 @@ class AttributeLowering:
             (state.callee is not None and state.callee.func.__code__.co_name == '__init__')
         )
         if mir.inline_fast and (b.in_loop or not is_init):
-            fast_old = check.not_none(emit_inline(
+            fast_old = check.not_none(mir.emit_ll(
                 inline_fn,
-                b,
-                {'PyMutex_Unlock': assets.address('PyMutex_Unlock')},
                 [
                     (owner_o, _LL_MTYPES['ptr']),
                     (val_sr, _LL_MTYPES['sr']),
@@ -328,8 +325,7 @@ class AttributeLowering:
                     (MirConst(op.offset), _LL_MTYPES['i64']),
                     (mir.tid, _LL_MTYPES['u64']),
                 ],
-                arch=mir.arch,
-                label_prefix=mir.cont(),
+                syms={'PyMutex_Unlock': assets.address('PyMutex_Unlock')},
             ))
             fast_blk = check.not_none(b.cur_block).label
             done, slow = mir.cont(), mir.cont(cold=True)
@@ -368,17 +364,13 @@ class AttributeLowering:
             if op.slot:
                 b.store(stolen, b.add(mir.obj(owner), op.offset), ty=Ty.L)
             else:
-                emit_inline(
+                mir.emit_ll(
                     _ll_store_attr_values_fresh_inline,
-                    b,
-                    {},
                     [
                         (mir.obj(owner), _LL_MTYPES['ptr']),
                         (stolen, _LL_MTYPES['ptr']),
                         (MirConst(op.offset), _LL_MTYPES['i64']),
                     ],
-                    arch=mir.arch,
-                    label_prefix=mir.cont(),
                 )
 
             return None

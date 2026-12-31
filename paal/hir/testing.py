@@ -19,6 +19,7 @@ from ..testing import jit_session
 from ..testing import wait_jit_idle
 from ..utils import dataclasses as dc
 from .ir.printing import format_graph
+from .lowering.inputs import LowerHooks
 from .profiling.hints import InterpreterHints
 from .profiling.hints import take as take_hints
 from .profiling.probes import Probe
@@ -72,6 +73,7 @@ def hir_session(
         *,
         threshold: int = 2,
         on_compile: ta.Callable[[ta.Any, CompileReport], None] | None = None,
+        lower_hooks: LowerHooks | None = None,
         fresh: bool = False,
         **kwargs: ta.Any,
 ) -> ta.Iterator[None]:
@@ -86,14 +88,19 @@ def hir_session(
 
     eng = get_engine(KIND)
     prev = getattr(eng, 'on_compile', None)
+    prev_hooks = getattr(eng, 'lower_hooks', None)
     if on_compile is not None:
         setattr(eng, 'on_compile', on_compile)
+    if lower_hooks is not None:
+        setattr(eng, 'lower_hooks', lower_hooks)
     try:
         with jit_session(threshold=threshold, engine=KIND, **kwargs):
             yield
     finally:
         if on_compile is not None:
             setattr(eng, 'on_compile', prev)
+        if lower_hooks is not None:
+            setattr(eng, 'lower_hooks', prev_hooks)
 
 
 def drive(

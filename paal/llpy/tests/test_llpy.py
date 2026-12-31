@@ -847,8 +847,8 @@ def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
     from ...mir.nodes import Load  # noqa: PLC0415
     from ...mir.nodes import Ty  # noqa: PLC0415
     from ...targets import get_native_target  # noqa: PLC0415
+    from ..astcache import exact_type_addr  # noqa: PLC0415
     from ..compiler import emit_inline  # noqa: PLC0415
-    from ..compiler import exact_type_addr  # noqa: PLC0415
     from ..lib.mappings import dict_probe0_str_inline  # noqa: PLC0415
     from ..types import MTYPES  # noqa: PLC0415
 

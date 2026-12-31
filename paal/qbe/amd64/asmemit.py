@@ -34,8 +34,8 @@ from ...asm.objfmts.dwarf import CfiRememberState
 from ...asm.objfmts.dwarf import CfiRestoreState
 from ...asm.relocations import SymbolRef
 from ...asm.relocations import SymbolRefModifier
-from ...clean import defer_clean_warm
-from ...clean import is_scratch_thread
+from ...workers.threads import defer_clean_warm
+from ...workers.threads import is_scratch_thread
 from ..asmemit import AsmOut
 from ..asmemit import InsMemo
 from ..asmemit import ins_memo

@@ -27,7 +27,6 @@ from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.conventions import PERIODIC_EVERY
 from ...cpy.layout import array_layout
 from ...cpy.layout import object_layout
-from ...llpy import emit_inline
 from ...llpy.lib.mappings import set_iter_step_inline as _ll_set_iter_step_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir import Ty
@@ -1135,10 +1134,8 @@ class LoopLowering:
         b = mir.b
         if not frozen:
             if mir.inline_fast:
-                step_rc = check.not_none(emit_inline(
+                step_rc = check.not_none(mir.emit_ll(
                     _ll_set_iter_step_inline,
-                    b,
-                    {'PyMutex_Unlock': assets.address('PyMutex_Unlock')},
                     [
                         (set_obj, _LL_MTYPES['ptr']),
                         (pos_home, _LL_MTYPES['ptr']),
@@ -1147,8 +1144,7 @@ class LoopLowering:
                         (next_slot, _LL_MTYPES['ptr']),
                         (b.tid, _LL_MTYPES['u64']),
                     ],
-                    arch=mir.arch,
-                    label_prefix=mir.cont(),
+                    syms={'PyMutex_Unlock': assets.address('PyMutex_Unlock')},
                 ))
                 not_hit = mir.cont()
                 b.jnz(b.cmp('ceqw', step_rc, 1, ty=Ty.W), body, not_hit)

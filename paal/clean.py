@@ -18,31 +18,16 @@ The structural boundary here inverts that:
   thread.
 
 The underlying joinable runtime thread runners (`CleanRunner`, `ScratchRunner`) and scratch-TLS helpers live in
-`paal.workers.threads` and are re-exported here for backwards compatibility.
+`paal.workers.threads`.
 """
 import struct
 import types
 import typing as ta
 
 from . import _rt
-from .workers.threads import _SCRATCH_TLS  # noqa: F401
-from .workers.threads import CleanRunner  # noqa: F401
-from .workers.threads import ScratchRunner  # noqa: F401
-from .workers.threads import block_async_signals  # noqa: F401
-from .workers.threads import defer_clean_warm  # noqa: F401
-from .workers.threads import disable_scratch_runner_code  # noqa: F401
-from .workers.threads import drain_deferred  # noqa: F401
-from .workers.threads import enter_scratch_thread  # noqa: F401
-from .workers.threads import exit_scratch_thread  # noqa: F401
-from .workers.threads import get_scratch_burst_cache  # noqa: F401
-from .workers.threads import get_scratch_cache  # noqa: F401
-from .workers.threads import is_scratch_thread  # noqa: F401
-from .workers.threads import restore_signal_mask  # noqa: F401
-from .workers.threads import take_scratch_deferred  # noqa: F401
 
 
 T = ta.TypeVar('T')
-R = ta.TypeVar('R')
 
 
 ##

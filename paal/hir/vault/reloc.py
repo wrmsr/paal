@@ -13,6 +13,9 @@ import typing as ta
 from ... import _rt
 from ...bytecode.decoding import UnsupportedError
 from ...cpy.pipeline import legalize
+from ...llpy.astcache import AstCache
+from ...mir.backend import InsMemoCache
+from ...mir.backend import InsMemos
 from ...mir.nodes import Function as MirFunction
 from ...qbe.lite.check import QbeDieError
 from ...qbe.lite.types import StackMapLoc
@@ -219,6 +222,8 @@ def _compile_secondary_part(
         analysis: _Analysis,
         base_addr_map: ta.Mapping[int, PatchSlot],
         reloc_worker: ta.Any,
+        ast_cache: AstCache | None = None,
+        ins_memos: InsMemos | None = None,
         coro_start: ta.Any = None,
         unboxed_sig: int = 0,
 ) -> FramelessPart | None:
@@ -259,6 +264,7 @@ def _compile_secondary_part(
             unboxed_sig=unboxed_sig,
         ),
         hooks=part_hooks,
+        ast_cache=ast_cache,
     )
 
     try:
@@ -301,6 +307,7 @@ def _compile_secondary_part(
             cpu_caps=cpu_caps,
             worker=reloc_worker,
             stackmaps_out=part_smaps,
+            ins_memos=ins_memos,
         )
         part_deopt_spec = _build_deopt_table_spec(part_lowerer.assets.deopt_table, part_analysis.addr_map, part_smaps)
         return FramelessPart(
@@ -444,6 +451,7 @@ def compile_relocatable(
         reloc_worker: ta.Any = None,
         cache_store: ta.Any = None,
         read_only: bool = False,
+        ins_memos: InsMemos | None = None,
 ) -> CachedArtifact:
     """
     Build a complete, self-validating, relocatable `CachedArtifact` for `code` and `made` (`Inputs`).
@@ -460,6 +468,9 @@ def compile_relocatable(
     emode = entry_mode if entry_mode is not None else (_rt.entry_mode() or 'eval_frame')
 
     check_compile_cancelled()
+    ast_cache = AstCache()
+    owns_ins_memos = ins_memos is None
+    eff_ins_memos: InsMemos = InsMemoCache() if ins_memos is None else ins_memos
     graph = build_graph(
         code,
         made,
@@ -510,6 +521,7 @@ def compile_relocatable(
                 check_abort=check_compile_cancelled,
             ),
             hooks=hooks,
+            ast_cache=ast_cache,
         )
 
         ir = lowerer.lower()
@@ -546,6 +558,7 @@ def compile_relocatable(
                 cpu_caps=eff_caps,
                 worker=reloc_worker,
                 stackmaps_out=normal_smaps,
+                ins_memos=eff_ins_memos,
             )
             deopt_table_spec = _build_deopt_table_spec(lowerer.assets.deopt_table, analysis.addr_map, normal_smaps)
         finally:
@@ -579,6 +592,8 @@ def compile_relocatable(
                 analysis=analysis,
                 base_addr_map=base_addr_map,
                 reloc_worker=reloc_worker,
+                ast_cache=ast_cache,
+                ins_memos=eff_ins_memos,
                 coro_start=fl_coro_start,
             )
 
@@ -604,6 +619,8 @@ def compile_relocatable(
                     analysis=analysis,
                     base_addr_map=base_addr_map,
                     reloc_worker=reloc_worker,
+                    ast_cache=ast_cache,
+                    ins_memos=eff_ins_memos,
                     unboxed_sig=cand_ub_sig,
                 )
                 if unboxed_part is not None:
@@ -653,5 +670,8 @@ def compile_relocatable(
             deopt_table=deopt_table_spec,
         )
     finally:
+        ast_cache.clear()
+        if owns_ins_memos and isinstance(eff_ins_memos, InsMemoCache):
+            eff_ins_memos.clear()
         # Break Graph cycles cleanly across every allocated block and phi so non-GC IR frees immediately.
         graph.dispose()

@@ -16,6 +16,7 @@ _dc.init_package(
 
 
 if ta.TYPE_CHECKING:
+    from .backend import InsMemoCache
     from .backend import assemble
     from .backend import qbe_to_asm
     from .backend import qbe_to_code
@@ -29,6 +30,7 @@ if ta.TYPE_CHECKING:
 
 
 _LAZY_EXPORTS: ta.Mapping[str, str] = frozendict({
+    'InsMemoCache': '.backend',
     'assemble': '.backend',
     'qbe_to_asm': '.backend',
     'qbe_to_code': '.backend',

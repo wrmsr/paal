@@ -13,6 +13,7 @@ from ... import _rt
 from ...bytecode.decoding import DecodedInstr
 from ...cpy.builder import FrameFunctionBuilder
 from ...cpy.layout import object_layout
+from ...llpy.compiler import LlpyCompiler
 from ...mir import Ty
 from ...mir.nodes import Alloc
 from ...mir.nodes import Block as MirBlock
@@ -48,6 +49,8 @@ from ..ir.ops import VirtualTupleIter
 from ..ir.reps import Rep
 from ..ir.values import Phi
 from ..ir.values import Value
+from .inputs import NO_LOWER_HOOKS
+from .inputs import LowerHooks
 from .inputs import LowerOptions
 from .inputs import LowerTarget
 from .inputs import LowerVariant
@@ -357,6 +360,19 @@ class MirEmitter(Abstract):
     def record_direct_phi_edge(self, phi: Phi, pred_label: str, val: MirValue) -> None:
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def emit_ll(
+            self,
+            fn: ta.Callable[..., ta.Any],
+            args: ta.Sequence[tuple[MirValue, ta.Any]],
+            *,
+            syms: ta.Mapping[str, int] | None = None,
+            spec: ta.Mapping[str, int | bool | float] | None = None,
+            label_prefix: str | None = None,
+            exact: ta.Mapping[str, type] | None = None,
+    ) -> MirValue | None:
+        raise NotImplementedError
+
 
 class MirState(MirEmitter):
     """Concrete Layer-1 MIR state owning the `FrameFunctionBuilder`, SSA value map, and per-function homes."""
@@ -370,6 +386,8 @@ class MirState(MirEmitter):
             *,
             fl_state: FramelessState | None,
             coro_order: list[Block] | None,
+            llpy: LlpyCompiler | None = None,
+            hooks: LowerHooks = NO_LOWER_HOOKS,
     ) -> None:
         super().__init__()
 
@@ -380,6 +398,9 @@ class MirState(MirEmitter):
         self._notes = options.notes
         self._header = options.header
         self._arch: str = options.arch if options.arch is not None else get_native_target().arch
+        self._llpy: LlpyCompiler = llpy if llpy is not None else LlpyCompiler(arch=self._arch)
+        self._hooks = hooks
+        self._has_hooks = hooks is not NO_LOWER_HOOKS
         self._fast = options.fast
         self._relocating = options.relocating
         self._direct_entries = options.direct_entries
@@ -960,3 +981,26 @@ class MirState(MirEmitter):
                     # All predecessors bailed early (e.g. frameless exit), leaving `mir_blk` unreachable in MIR.
                     phi_insts.append(MirCopy(dst, ty, MirConst(0)))
             mir_blk.insts[0:0] = phi_insts
+
+    def emit_ll(
+            self,
+            fn: ta.Callable[..., ta.Any],
+            args: ta.Sequence[tuple[MirValue, ta.Any]],
+            *,
+            syms: ta.Mapping[str, int] | None = None,
+            spec: ta.Mapping[str, int | bool | float] | None = None,
+            label_prefix: str | None = None,
+            exact: ta.Mapping[str, type] | None = None,
+    ) -> MirValue | None:
+        if self._has_hooks:
+            self._hooks.on_emit_inline(fn, exact)
+
+        return self._llpy.emit_inline(
+            fn,
+            self._b,
+            {} if syms is None else syms,
+            args,
+            spec=spec,
+            label_prefix=self.cont() if label_prefix is None else label_prefix,
+            exact=exact,
+        )

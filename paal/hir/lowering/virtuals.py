@@ -3,7 +3,6 @@ import typing as ta
 
 from ... import _rt
 from ...cpy.layout import object_layout
-from ...llpy.compiler import emit_inline
 from ...llpy.lib.mappings import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
@@ -154,17 +153,13 @@ def _materialize_vr_alloc_stores(
                 ptr = mir.obj(a)
                 b.incref(ptr)
             if kind == 'inline_obj':
-                emit_inline(
+                mir.emit_ll(
                     _ll_store_attr_values_fresh_inline,
-                    b,
-                    {},
                     [
                         (made, _LL_MTYPES['ptr']),
                         (ptr, _LL_MTYPES['ptr']),
                         (MirConst(off), _LL_MTYPES['i64']),
                     ],
-                    arch=mir.arch,
-                    label_prefix=mir.cont(),
                 )
             else:
                 b.store(ptr, addr, ty=Ty.L)

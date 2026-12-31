@@ -2,7 +2,6 @@
 Instructions on objects of the builtin types: strs compared, a dict known to be empty, a truth read off the object,
 an item of a sequence by a machine int, a cell that holds what it held.
 """
-from ....llpy import emit_inline  # noqa: F401
 from ..arraylocks import ArrayLocks
 from ..assets import RuntimeAssets
 from ..callouts import CallOutCoordinator

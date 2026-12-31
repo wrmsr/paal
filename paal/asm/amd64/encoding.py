@@ -14,10 +14,9 @@ import struct
 import threading
 import typing as ta
 
-from ...clean import defer_clean_warm
-from ...clean import get_scratch_cache
-from ...clean import is_scratch_thread
 from ...utils import check
+from ...workers.threads import defer_clean_warm
+from ...workers.threads import is_scratch_thread
 from ..errors import EncodingError
 from ..labels import Label
 from ..relocations import Relocation
@@ -1015,14 +1014,7 @@ def _warm_mnemonic(mnemonic: str) -> None:
 
 
 def _get_scratch_mnemonic(mnemonic: str) -> _Amd64MnemEntry | None:
-    sc = get_scratch_cache('amd64_enc')
-    if sc is None:
-        _warm_mnemonic(mnemonic)
-        return None
-    if mnemonic in sc:
-        return sc[mnemonic]
     ent = _build_mnemonic_entry(mnemonic)
-    sc[mnemonic] = ent
     if ent is not None:
         defer_clean_warm(_warm_mnemonic, mnemonic)
     return ent

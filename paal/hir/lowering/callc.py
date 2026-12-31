@@ -9,7 +9,6 @@ import typing as ta
 
 from ... import _rt
 from ...cpy.layout import object_layout
-from ...llpy import emit_inline
 from ...llpy.lib.mappings import lru_cache_hit_inline as _ll_lru_cache_hit_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
@@ -390,17 +389,13 @@ class CallCLowering:
         wrapper_val = b.copy(id(op.wrapper))
         key_obj = mir.obj(op.args[2])
         exact = {'key': op.key_cls} if op.key_cls in (str, int) else None
-        fast = check.not_none(emit_inline(
+        fast = check.not_none(mir.emit_ll(
             _ll_lru_cache_hit_inline,
-            b,
-            {},
             [
                 (wrapper_val, _LL_MTYPES['ptr']),
                 (key_obj, _LL_MTYPES['ptr']),
                 (mir.tid, _LL_MTYPES['u64']),
             ],
-            arch=mir.arch,
-            label_prefix=mir.cont(),
             exact=exact,
         ))
         fast_blk = check.not_none(b.cur_block).label

@@ -41,7 +41,6 @@ from ..rules import lowers
 from .common import LL
 from .common import LL_MTYPES
 from .common import OBJ
-from .common import emit_ll
 from .common import steal_ref
 
 
@@ -312,8 +311,7 @@ class SeqLowering:
         obj, idx = mir.obj(op.args[0]), mir.val(op.args[1])
         state = check.not_none(op.state)
         if op.kind is tuple:
-            item = check.not_none(emit_ll(
-                mir,
+            item = check.not_none(mir.emit_ll(
                 _ll_tuple_item_inline,
                 [(obj, LL_MTYPES['ptr']), (idx, LL_MTYPES['i64'])],
             ))
@@ -328,8 +326,7 @@ class SeqLowering:
             return b.sr_steal(item) if op.borrowed else b.sr_new(item)
 
         if op.kind is str:
-            fast_item = check.not_none(emit_ll(
-                mir,
+            fast_item = check.not_none(mir.emit_ll(
                 _ll_str_item_fast_inline,
                 [(obj, LL_MTYPES['ptr']), (idx, LL_MTYPES['i64'])],
             ))
@@ -431,8 +428,7 @@ class SeqLowering:
             guards.must(b.cmp('cnel', item, 0, ty=Ty.W), state)
             return b.sr_steal(item)
 
-        list_fast_sr = check.not_none(emit_ll(
-            mir,
+        list_fast_sr = check.not_none(mir.emit_ll(
             _ll_list_item_fast_inline,
             [
                 (obj, LL_MTYPES['ptr']),
@@ -752,8 +748,7 @@ class SeqLowering:
             guards.must(b.cmp('cnel', old, 0, ty=Ty.W), state)
             return b.sr_steal(old)
 
-        fast_old = check.not_none(emit_ll(
-            mir,
+        fast_old = check.not_none(mir.emit_ll(
             _ll_list_store_local_inline,
             [
                 (lst_o, LL_MTYPES['ptr']),

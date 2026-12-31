@@ -23,7 +23,9 @@ _dc.init_package(
 
 
 if ta.TYPE_CHECKING:
+    from .astcache import AstCache
     from .compiler import CompiledStub
+    from .compiler import LlpyCompiler
     from .compiler import StubRegistry
     from .compiler import compile_ast
     from .compiler import compile_stub
@@ -53,7 +55,9 @@ if ta.TYPE_CHECKING:
 
 
 _LAZY_EXPORTS: ta.Mapping[str, str] = frozendict({
+    'AstCache': '.astcache',
     'CompiledStub': '.compiler',
+    'LlpyCompiler': '.compiler',
     'StubRegistry': '.compiler',
     'compile_ast': '.compiler',
     'compile_stub': '.compiler',

@@ -24,7 +24,6 @@ from ..backend import assemble
 from ..builder import FunctionBuilder
 from ..nodes import Ty
 from ..stage import WorkerStage
-from ..stage import set_stage
 from ..tsan import instrument_tsan
 
 
@@ -94,13 +93,11 @@ def test_mir_coldmap_routes_byte_identical(arch: str) -> None:
 
     stage = WorkerStage()
     try:
-        set_stage(stage)
         sm_worker: dict[int, tuple[StackMapLoc, ...]] = {}
-        c_worker = assemble(b.fn, arch, stackmaps_out=sm_worker)
+        c_worker = assemble(b.fn, arch, stackmaps_out=sm_worker, stage=stage)
         assert c_worker == c_direct
         assert sm_worker == sm_direct
     finally:
-        set_stage(None)
         stage.close()
 
 

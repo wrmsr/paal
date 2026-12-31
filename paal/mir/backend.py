@@ -11,22 +11,20 @@ binary IL records unconditionally (`records_to_code`); the text frontends are us
 asked for (`via_text`, or the `il_text` / `asm_text` diagnostics). Arch is a parameter (arm64 today, amd64 a flip) -
 there is no per-arch code here.
 """
-import contextlib
 import io
 import sys
 import threading
 import typing as ta
 
 from .. import diag
-from ..clean import get_scratch_burst_cache
 from ..targets import CPU_CAP_ARM64_LSE
 from ..utils import check
 from .asan import asan_addrs
 from .asan import instrument_asan
 from .nodes import Function
+from .stage import Stage
 from .stage import StageResult
 from .stage import assemble_asm
-from .stage import current_stage
 from .stage import module_code
 from .tsan import instrument_tsan
 from .tsan import tsan_addrs
@@ -44,9 +42,37 @@ if ta.TYPE_CHECKING:
     from ..qbe import util as _qbe_util
 
 StackMapsOut: ta.TypeAlias = 'dict[int, tuple[_qbe_types.StackMapLoc, ...]]'
+InsMemoMap: ta.TypeAlias = dict[ta.Hashable, dict[ta.Hashable, bytes]]
+InsMemos: ta.TypeAlias = 'InsMemoCache | InsMemoMap'
 
 
 ##
+
+
+class InsMemoCache:
+    """Caller-owned cross-function QBE assembly instruction memo table."""
+
+    __slots__ = ('_memos',)
+
+    def __init__(self, memos: InsMemoMap | None = None) -> None:
+        super().__init__()
+
+        self._memos: InsMemoMap = {} if memos is None else memos
+
+    @property
+    def memos(self) -> InsMemoMap:
+        return self._memos
+
+    def clear(self) -> None:
+        for m in self._memos.values():
+            m.clear()
+        self._memos.clear()
+
+
+def _unwrap_ins_memos(ins_memos: InsMemos | None) -> InsMemoMap | None:
+    if isinstance(ins_memos, InsMemoCache):
+        return ins_memos.memos
+    return ins_memos
 
 
 def _qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
@@ -83,6 +109,7 @@ def qbe_to_asm(
         fast: bool = False,
         cpu_caps: int | None = None,
         stackmaps_out: StackMapsOut | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> str:
     """
     Drive qbe (text in, asm text out) in-process, with compiler state owned by its Context. `comments` carries the
@@ -90,8 +117,14 @@ def qbe_to_asm(
     """
 
     return _qbe_to_asm(
-        arch, comments, lambda drv: drv.parse(io.StringIO(il), _PATH),
-        trusted_ir=False, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out,
+        arch,
+        comments,
+        lambda drv: drv.parse(io.StringIO(il), _PATH),
+        trusted_ir=False,
+        fast=fast,
+        cpu_caps=cpu_caps,
+        stackmaps_out=stackmaps_out,
+        ins_memos=ins_memos,
     )
 
 
@@ -103,12 +136,19 @@ def records_to_asm(
         fast: bool = False,
         cpu_caps: int | None = None,
         stackmaps_out: StackMapsOut | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> str:
     """`qbe_to_asm` without the IL text: qbe IL records (`render_records`) straight to qbe's Builder (docs/56)."""
 
     return _qbe_to_asm(
-        arch, comments, lambda drv: drv.build(records, _PATH),
-        trusted_ir=True, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out,
+        arch,
+        comments,
+        lambda drv: drv.build(records, _PATH),
+        trusted_ir=True,
+        fast=fast,
+        cpu_caps=cpu_caps,
+        stackmaps_out=stackmaps_out,
+        ins_memos=ins_memos,
     )
 
 
@@ -119,12 +159,18 @@ def qbe_to_code(
         fast: bool = False,
         cpu_caps: int | None = None,
         stackmaps_out: StackMapsOut | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> bytes:
     """IL text in, machine code out, with no asm text: qbe assembles with asm itself (its asm emitters, docs/57)."""
 
     return module_code(_qbe_to_module(
-        arch, lambda drv: drv.parse(io.StringIO(il), _PATH),
-        trusted_ir=False, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out,
+        arch,
+        lambda drv: drv.parse(io.StringIO(il), _PATH),
+        trusted_ir=False,
+        fast=fast,
+        cpu_caps=cpu_caps,
+        stackmaps_out=stackmaps_out,
+        ins_memos=ins_memos,
     ))
 
 
@@ -136,6 +182,7 @@ def records_to_code(
         cpu_caps: int | None = None,
         check_abort: ta.Callable[[], None] | None = None,
         stackmaps_out: StackMapsOut | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> bytes:
     """IL records in, machine code out: no text anywhere (docs/56, docs/57)."""
 
@@ -147,6 +194,7 @@ def records_to_code(
         cpu_caps=cpu_caps,
         check_abort=check_abort,
         stackmaps_out=stackmaps_out,
+        ins_memos=ins_memos,
     ))
 
 
@@ -158,6 +206,7 @@ def function_to_asm(
         fast: bool = False,
         cpu_caps: int | None = None,
         stackmaps_out: StackMapsOut | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> str:
     """MIR Function straight to asm text via `build_qbe_fn`, skipping IL records and Builder."""
 
@@ -169,6 +218,7 @@ def function_to_asm(
         fast=fast,
         cpu_caps=cpu_caps,
         stackmaps_out=stackmaps_out,
+        ins_memos=ins_memos,
     )
 
 
@@ -180,6 +230,7 @@ def function_to_code(
         cpu_caps: int | None = None,
         check_abort: ta.Callable[[], None] | None = None,
         stackmaps_out: StackMapsOut | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> bytes:
     """MIR Function straight to machine code via `build_qbe_fn`, skipping IL records and Builder - the normal path."""
 
@@ -191,6 +242,7 @@ def function_to_code(
         cpu_caps=cpu_caps,
         check_abort=check_abort,
         stackmaps_out=stackmaps_out,
+        ins_memos=ins_memos,
     ))
 
 
@@ -225,47 +277,6 @@ def _ensure_backend_loaded(arch: str) -> None:
         _LOADED_BACKEND_ARCHES.add(arch)
 
 
-_INS_MEMO_TLS = threading.local()
-
-
-def active_ins_memos() -> dict[ta.Hashable, dict[ta.Hashable, bytes]] | None:
-    """
-    Return the active cross-function QBE instruction memo map for the current thread, if any:
-    - An explicit `reuse_ins_memos()` scope takes precedence.
-    - Otherwise, on a `paal-scratch` compile thread, uses the thread's burst-scoped `'qbe_ins_memo'` cache
-      (freed on `paal-scratch` when the runner retires).
-    - Outside both, returns `None` (each `Context` gets an isolated memo).
-    """
-
-    explicit: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = getattr(_INS_MEMO_TLS, 'memos', None)
-    if explicit is not None:
-        return explicit
-    return get_scratch_burst_cache('qbe_ins_memo')
-
-
-@contextlib.contextmanager
-def reuse_ins_memos(
-        memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
-) -> ta.Iterator[dict[ta.Hashable, dict[ta.Hashable, bytes]]]:
-    """
-    Opt-in scope for sharing QBE assembly instruction memos across compilations on the current thread.
-    Clears and releases a newly created map on exit.
-    """
-
-    owned = memos is None
-    active: dict[ta.Hashable, dict[ta.Hashable, bytes]] = {} if memos is None else memos
-    prev = getattr(_INS_MEMO_TLS, 'memos', None)
-    _INS_MEMO_TLS.memos = active
-    try:
-        yield active
-    finally:
-        _INS_MEMO_TLS.memos = prev
-        if owned:
-            for m in active.values():
-                m.clear()
-            active.clear()
-
-
 def _context(
         arch: str,
         comments: bool,
@@ -273,6 +284,7 @@ def _context(
         trusted_ir: bool = False,
         fast: bool = False,
         cpu_caps: int | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> _qbe_util.Context:
     _ensure_backend_loaded(arch)
     from ..qbe import util as _qbe_util  # noqa: PLC0415
@@ -287,7 +299,8 @@ def _context(
     ctx.options['trusted_ir'] = trusted_ir
     if fast:
         ctx.options['fast'] = True
-    memos = active_ins_memos()
+
+    memos = _unwrap_ins_memos(ins_memos)
     if memos is not None:
         set_ins_memos(ctx, memos)
     return ctx
@@ -302,10 +315,18 @@ def _qbe_to_asm(
         fast: bool = False,
         cpu_caps: int | None = None,
         stackmaps_out: StackMapsOut | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> str:
     from ..qbe import driver as _qbe_driver  # noqa: PLC0415
 
-    ctx = _context(arch, comments, trusted_ir=trusted_ir, fast=fast, cpu_caps=cpu_caps)
+    ctx = _context(
+        arch,
+        comments,
+        trusted_ir=trusted_ir,
+        fast=fast,
+        cpu_caps=cpu_caps,
+        ins_memos=ins_memos,
+    )
     if stackmaps_out is not None:
         ctx.options['stackmap_sink'] = lambda _fn, sid, locs: stackmaps_out.__setitem__(sid, locs)
     out = io.StringIO()
@@ -323,11 +344,19 @@ def _qbe_to_module(
         cpu_caps: int | None = None,
         check_abort: ta.Callable[[], None] | None = None,
         stackmaps_out: StackMapsOut | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> Module:
     from ..qbe import driver as _qbe_driver  # noqa: PLC0415
     from ..qbe.asmemit import AsmOut  # noqa: PLC0415
 
-    ctx = _context(arch, False, trusted_ir=trusted_ir, fast=fast, cpu_caps=cpu_caps)  # (comments are text only)
+    ctx = _context(
+        arch,
+        False,
+        trusted_ir=trusted_ir,
+        fast=fast,
+        cpu_caps=cpu_caps,
+        ins_memos=ins_memos,
+    )  # (comments are text only)
     if stackmaps_out is not None:
         ctx.options['stackmap_sink'] = lambda _fn, sid, locs: stackmaps_out.__setitem__(sid, locs)
     out = AsmOut(_asm_arch(arch))
@@ -364,6 +393,8 @@ def assemble(
         tsan: bool | None = None,
         asan: bool | None = None,
         stackmaps_out: StackMapsOut | None = None,
+        stage: Stage | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> bytes:
     """
     A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, qbe is
@@ -397,13 +428,13 @@ def assemble(
     want_asm = bool(dump_level & PAAL_DUMP_ASM)
     asm_text = want_asm or via_text or d.asm_text
     comments = bool(fn.meta.get('comments'))
-    stage = current_stage()
+    eff_stage = stage
     if (
-        stage is not None and
-        hasattr(stage, 'run_mir') and
+        eff_stage is not None and
+        hasattr(eff_stage, 'run_mir') and
         not (via_text or d.il_text or (dump_level & PAAL_DUMP_IL))
     ):
-        res_mir = stage.run_mir(
+        res_mir = eff_stage.run_mir(
             fn,
             arch,
             comments=comments,
@@ -419,7 +450,7 @@ def assemble(
             if want_asm and (res_asm := res_mir.asm) is not None:
                 dump(res_asm)
             return res_mir.data
-        stage = None
+        eff_stage = None
 
     if via_text or d.il_text:
         il = render_function(fn)
@@ -427,25 +458,42 @@ def assemble(
             dump(il)
         if asm_text:
             res = assemble_asm(
-                qbe_to_asm(il, arch, comments=comments, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out),
+                qbe_to_asm(
+                    il,
+                    arch,
+                    comments=comments,
+                    fast=fast,
+                    cpu_caps=cpu_caps,
+                    stackmaps_out=stackmaps_out,
+                    ins_memos=ins_memos,
+                ),
                 arch,
                 want_asm=True,
             )
         else:
             res = StageResult(
-                qbe_to_code(il, arch, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out),
+                qbe_to_code(
+                    il,
+                    arch,
+                    fast=fast,
+                    cpu_caps=cpu_caps,
+                    stackmaps_out=stackmaps_out,
+                    ins_memos=ins_memos,
+                ),
                 None,
             )
-    elif stage is not None:
+
+    elif eff_stage is not None:
         records = render_records(fn)
         if dump_level & PAAL_DUMP_IL:
             from ..qbe import il as _qbe_il  # noqa: PLC0415
             dump(_qbe_il.render(records))
-        res = stage.run(records, arch, comments=comments, want_asm=asm_text, fast=fast, cpu_caps=cpu_caps)
+        res = eff_stage.run(records, arch, comments=comments, want_asm=asm_text, fast=fast, cpu_caps=cpu_caps)
         if stackmaps_out is not None and res.stackmaps:
             from ..qbe.lite.types import StackMapLoc  # noqa: PLC0415
             for sid, locs_t in res.stackmaps.items():
                 stackmaps_out[sid] = tuple(StackMapLoc(k, v, c) for k, v, c in locs_t)
+
     elif dump_level & PAAL_DUMP_IL:
         records = render_records(fn)
         from ..qbe import il as _qbe_il  # noqa: PLC0415
@@ -454,7 +502,13 @@ def assemble(
         if asm_text:
             res = assemble_asm(
                 records_to_asm(
-                    records, arch, comments=comments, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out,
+                    records,
+                    arch,
+                    comments=comments,
+                    fast=fast,
+                    cpu_caps=cpu_caps,
+                    stackmaps_out=stackmaps_out,
+                    ins_memos=ins_memos,
                 ),
                 arch,
                 want_asm=True,
@@ -468,22 +522,40 @@ def assemble(
                     cpu_caps=cpu_caps,
                     check_abort=check_abort,
                     stackmaps_out=stackmaps_out,
+                    ins_memos=ins_memos,
                 ),
                 None,
             )
+
     elif asm_text:
         res = assemble_asm(
-            function_to_asm(fn, arch, comments=comments, fast=fast, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out),
+            function_to_asm(
+                fn,
+                arch,
+                comments=comments,
+                fast=fast,
+                cpu_caps=cpu_caps,
+                stackmaps_out=stackmaps_out,
+                ins_memos=ins_memos,
+            ),
             arch,
             want_asm=True,
         )
+
     else:
         res = StageResult(
             function_to_code(
-                fn, arch, fast=fast, cpu_caps=cpu_caps, check_abort=check_abort, stackmaps_out=stackmaps_out,
+                fn,
+                arch,
+                fast=fast,
+                cpu_caps=cpu_caps,
+                check_abort=check_abort,
+                stackmaps_out=stackmaps_out,
+                ins_memos=ins_memos,
             ),
             None,
         )
+
     if want_asm and (res_asm := res.asm) is not None:
         dump(res_asm)
     return res.data

@@ -18,11 +18,11 @@ import threading
 import types
 import typing as ta
 
-from ...clean import is_scratch_thread
 from ...targets import caps_compatible
 from ...targets import get_native_target
 from ...targets import host_cpu_caps
 from ...utils import dataclasses as dc
+from ...workers.threads import is_scratch_thread
 from .artifact import CachedArtifact
 from .compact import CompactResult
 from .epoch import CACHE_FORMAT_VERSION

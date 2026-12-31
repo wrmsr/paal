@@ -41,7 +41,6 @@ from .common import LL
 from .common import LL_MTYPES
 from .common import LONG
 from .common import OBJ
-from .common import emit_ll
 from .common import steal_ref
 
 
@@ -196,7 +195,7 @@ class IntLowering:
         mir = self._mir
         b = mir.b
         if op.unboxed:
-            return check.not_none(emit_ll(mir, _ll_i64_bit_length, [(mir.val(op.args[0]), LL_MTYPES['i64'])]))
+            return check.not_none(mir.emit_ll(_ll_i64_bit_length, [(mir.val(op.args[0]), LL_MTYPES['i64'])]))
 
         res = check.not_none(b.call(self._assets.helper('ll_int_bit_length'), [(Ty.L, mir.obj(op.args[0]))], ty=Ty.L))
         self._guards.must(b.cmp('csgel', res, 0, ty=Ty.W), check.not_none(op.state))
@@ -206,7 +205,7 @@ class IntLowering:
         mir = self._mir
         b = mir.b
         if op.unboxed:
-            return check.not_none(emit_ll(mir, _ll_i64_bit_count, [(mir.val(op.args[0]), LL_MTYPES['i64'])]))
+            return check.not_none(mir.emit_ll(_ll_i64_bit_count, [(mir.val(op.args[0]), LL_MTYPES['i64'])]))
 
         res = check.not_none(b.call(self._assets.helper('ll_int_bit_count'), [(Ty.L, mir.obj(op.args[0]))], ty=Ty.L))
         self._guards.must(b.cmp('csgel', res, 0, ty=Ty.W), check.not_none(op.state))

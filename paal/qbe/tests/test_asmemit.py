@@ -406,14 +406,12 @@ export function l $leaf_and_nonleaf(l %a, l %b) {
 @pytest.mark.parametrize('arch', ['amd64', 'arm64'])
 def test_cross_function_ins_memo_reuse_bit_identical(arch: str) -> None:
     """
-    Reusing flavor-keyed instruction memos via `reuse_ins_memos()` across distinct functions (leaf/non-leaf, spills,
-    FP, calls, mixed `cpu_caps`) must yield bit-identical code and stackmaps in both compilation orders and clean up
-    properly on exit/exception.
+    Reusing flavor-keyed instruction memos via an explicit `InsMemoCache` across distinct functions (leaf/non-leaf,
+    spills, FP, calls, mixed `cpu_caps`) must yield bit-identical code in both compilation orders and clear cleanly.
     """
 
-    from ...mir.backend import active_ins_memos  # noqa: PLC0415
+    from ...mir.backend import InsMemoCache  # noqa: PLC0415
     from ...mir.backend import qbe_to_code  # noqa: PLC0415
-    from ...mir.backend import reuse_ins_memos  # noqa: PLC0415
     from ...targets import CPU_CAP_ARM64_LSE  # noqa: PLC0415
 
     funcs = [
@@ -474,31 +472,20 @@ export function l $f_loop(l %n, l %p) {
     caps_list = [0, CPU_CAP_ARM64_LSE] if arch == 'arm64' else [0]
     cases = [(src, caps) for caps in caps_list for src in funcs]
 
-    assert active_ins_memos() is None
     baseline = [qbe_to_code(src, arch, cpu_caps=caps) for src, caps in cases]
 
-    # Forward order with shared memo
-    with reuse_ins_memos() as shared_fwd:
-        assert active_ins_memos() is shared_fwd
-        fwd = [qbe_to_code(src, arch, cpu_caps=caps) for src, caps in cases]
-        assert sum(len(m) for m in shared_fwd.values()) > 0
-        if arch == 'arm64':
-            assert len(shared_fwd) >= 2  # distinct `lse` flavors must stay separate
-    assert active_ins_memos() is None
-    assert not shared_fwd  # owned memo cleared on exit
+    # Forward order with shared `InsMemoCache`
+    shared_fwd = InsMemoCache()
+    fwd = [qbe_to_code(src, arch, cpu_caps=caps, ins_memos=shared_fwd) for src, caps in cases]
+    assert sum(len(m) for m in shared_fwd.memos.values()) > 0
+    if arch == 'arm64':
+        assert len(shared_fwd.memos) >= 2  # distinct `lse` flavors must stay separate
+    shared_fwd.clear()
+    assert not shared_fwd.memos
     assert fwd == baseline
 
-    # Reverse order with explicit caller-owned memo + nesting + exception restoration
+    # Reverse order with explicit caller-owned dict
     ext: dict = {}
-    with reuse_ins_memos(ext):
-        rev = [qbe_to_code(src, arch, cpu_caps=caps) for src, caps in reversed(cases)]
-        try:
-            with reuse_ins_memos() as inner:
-                assert active_ins_memos() is inner
-                raise RuntimeError('abort-inner')
-        except RuntimeError:
-            pass
-        assert active_ins_memos() is ext
-    assert active_ins_memos() is None
-    assert len(ext) > 0  # caller-owned memo is NOT auto-cleared on exit
+    rev = [qbe_to_code(src, arch, cpu_caps=caps, ins_memos=ext) for src, caps in reversed(cases)]
+    assert len(ext) > 0
     assert list(reversed(rev)) == baseline

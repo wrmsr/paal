@@ -28,7 +28,6 @@ from ..rules import lowers
 from .common import LL_MTYPES
 from .common import call_keyed_helper
 from .common import const_key_hash
-from .common import emit_ll
 from .common import exact
 from .common import inline_dict_hash
 from .common import steal_ref
@@ -53,8 +52,7 @@ def _emit_dict_probe0_ref(
     """`dict_cls`: what `dict_obj` is exactly - `dict` or `frozendict`, by the instruction's guard."""
 
     if is_str:
-        return check.not_none(emit_ll(
-            mir,
+        return check.not_none(mir.emit_ll(
             _ll_dict_probe0_str_inline,
             [
                 (dict_obj, LL_MTYPES['ptr']),
@@ -65,8 +63,7 @@ def _emit_dict_probe0_ref(
             exact=exact(dict_obj=dict_cls),
         ))
 
-    return check.not_none(emit_ll(
-        mir,
+    return check.not_none(mir.emit_ll(
         _ll_dict_probe0_gen_inline,
         [
             (dict_obj, LL_MTYPES['ptr']),
@@ -80,8 +77,7 @@ def _emit_dict_probe0_ref(
 
 
 def _emit_dict_probe0_i64(mir: MirEmitter, dict_cls: type, dict_obj: MirValue, k_i64: MirValue) -> MirValue:
-    return check.not_none(emit_ll(
-        mir,
+    return check.not_none(mir.emit_ll(
         _ll_dict_probe0_i64_inline,
         [(dict_obj, LL_MTYPES['ptr']), (k_i64, LL_MTYPES['i64']), (mir.tid, LL_MTYPES['u64'])],
         exact=exact(dict_obj=dict_cls),
@@ -291,8 +287,7 @@ class DictLowering:
         mode_i = 0 if op.mode == 'get' else (1 if op.mode == 'item' else 2)
         def_obj = mir.obj(op.args[3]) if op.mode == 'get' else MirConst(0)
         dict_cls: type = frozendict if op.frozen else dict
-        fast = check.not_none(emit_ll(
-            mir,
+        fast = check.not_none(mir.emit_ll(
             _ll_dict_lookup_tuple2_inline,
             [
                 (dict_obj, LL_MTYPES['ptr']),

@@ -6,7 +6,8 @@ import typing as ta
 from ...cpy.builder import FrameFunctionBuilder
 from ...mir.asan import asan_addrs
 from ...mir.asan import instrument_asan
-from ...mir.backend import active_ins_memos
+from ...mir.backend import InsMemoCache
+from ...mir.backend import InsMemos
 from ...mir.nodes import Add
 from ...mir.nodes import Alloc
 from ...mir.nodes import Arg
@@ -907,6 +908,7 @@ def _assemble_relocatable(
         cpu_caps: int | None = None,
         worker: ta.Any = None,
         stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
+        ins_memos: InsMemos | None = None,
 ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]]:
     """
     Compile `fn` + `$__pt` through QBE & ASM into `(text_bytes, pt_offset, arm64_relocs)`.
@@ -940,7 +942,7 @@ def _assemble_relocatable(
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
     ctx.options['trusted_ir'] = True
-    memos = active_ins_memos()
+    memos = ins_memos.memos if isinstance(ins_memos, InsMemoCache) else ins_memos
     if memos is not None:
         set_ins_memos(ctx, memos)
     out = AsmOut(_get_asm_arches()[arch])

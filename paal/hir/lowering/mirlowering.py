@@ -29,8 +29,8 @@ from ...cpy.builder import FrameFunctionBuilder
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.conventions import PERIODIC_EVERY
 from ...cpy.layout import object_layout
-from ...llpy.compiler import pop_inline_ast_cache
-from ...llpy.compiler import push_inline_ast_cache
+from ...llpy.astcache import AstCache
+from ...llpy.compiler import LlpyCompiler
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Function
@@ -183,6 +183,7 @@ class Lowerer:
             feedback: LowerFeedback = DEFAULT_LOWER_FEEDBACK,
             *,
             hooks: LowerHooks = NO_LOWER_HOOKS,
+            ast_cache: AstCache | None = None,
             rules: RuleSet[Lowerer, LowerResult] | None = None,
             matcher: CompiledMatcher[Lowerer, LowerResult] | None = None,
             term_matcher: CompiledMatcher[TermLowerCtx, None] | None = None,
@@ -191,6 +192,8 @@ class Lowerer:
 
         self._hooks = hooks
         self._has_hooks = hooks is not NO_LOWER_HOOKS
+        self._owns_ast_cache = ast_cache is None
+        self._ast_cache: AstCache = AstCache() if ast_cache is None else ast_cache
         self._check_abort = options.check_abort
         self._init_matchers(rules=rules, matcher=matcher, term_matcher=term_matcher)
 
@@ -239,6 +242,8 @@ class Lowerer:
             b,
             fl_state=fl_state,
             coro_order=coro_order,
+            llpy=LlpyCompiler(arch=options.arch, ast_cache=self._ast_cache),
+            hooks=hooks,
         )
 
         self._assets = StandardRuntimeAssets(
@@ -1165,9 +1170,9 @@ class Lowerer:
         return b.fn
 
     def lower(self) -> Function:
-        prev_ast_cache = push_inline_ast_cache()
         try:
             return self._lower_body()
         finally:
-            pop_inline_ast_cache(prev_ast_cache)
+            if self._owns_ast_cache:
+                self._ast_cache.clear()
             self._deps.finalize()
