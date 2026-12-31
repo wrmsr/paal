@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Journey, Hard Lessons &amp; Roadmap — paal</title>
+  <meta name="description" content="How paal evolved across 149 dev logs from a 4-line arm64 prototype to a prepacked free-threaded CPython 3.15t JIT, what failed and taught the biggest lessons, honest caveats, and roadmap.">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="stylesheet" href="./assets/style.css">
+  <script>if (location.protocol === 'file:') { document.documentElement.dataset.fileProto = '1'; }</script>
+</head>
+<body>
+  <div class="file-proto-banner">
+    Opened via <code>file://</code>. Run <code>python -m http.server 8080 -d site</code> and visit <code>http://localhost:8080/journey.html</code> for interactive timeline filtering.
+  </div>
+
+  <header class="site-nav">
+    <div class="nav-inner">
+      <a class="brand" href="./index.html">
+        <svg class="brand-mark" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect x="2" y="2" width="24" height="24" rx="6" fill="var(--bg-card)" stroke="var(--amber)" stroke-width="1.6"/>
+          <rect x="6.5" y="7" width="15" height="3.2" rx="1.4" fill="var(--emerald)"/>
+          <rect x="6.5" y="12.4" width="11" height="3.2" rx="1.4" fill="var(--amber)"/>
+          <rect x="6.5" y="17.8" width="7" height="3.2" rx="1.4" fill="var(--sky)"/>
+          <circle cx="19.5" cy="19.4" r="2.2" fill="var(--coral)"/>
+        </svg>
+        <span>paal</span>
+        <span class="brand-ver">0.0.2 &middot; 3.15.3t</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-link" href="./index.html">Overview</a>
+        <a class="nav-link" href="./tour.html">Technical Tour</a>
+        <a class="nav-link" href="./tour.html#lab">Live Lab</a>
+        <a class="nav-link active" href="./journey.html">Journey &amp; Roadmap</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="nav-ext" href="https://github.com/wrmsr/paal" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-ext" href="https://pypi.org/project/paal/" target="_blank" rel="noopener">PyPI</a>
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Toggle color theme">Light</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="mobile-nav" aria-label="Mobile">
+    <a class="nav-link" href="./index.html">Overview</a>
+    <a class="nav-link" href="./tour.html">Technical Tour</a>
+    <a class="nav-link" href="./tour.html#lab">Live Lab</a>
+    <a class="nav-link active" href="./journey.html">Journey &amp; Roadmap</a>
+  </nav>
+
+  <div class="doc-shell">
+    <aside class="doc-rail" aria-label="Sections">
+      <div class="rail-heading">Journey &amp; Roadmap</div>
+      <div class="rail-list">
+        <a class="rail-link active" href="#timeline"><span class="rail-num">01</span><span>Docs 00 &rarr; 149 Timeline</span></a>
+        <a class="rail-link" href="#lessons"><span class="rail-num">02</span><span>Tried &amp; Dropped</span></a>
+        <a class="rail-link" href="#caveats"><span class="rail-num">03</span><span>Honest Caveats</span></a>
+        <a class="rail-link" href="#roadmap"><span class="rail-num">04</span><span>Where It Is Going</span></a>
+        <a class="rail-link" href="#contribute"><span class="rail-num">05</span><span>Hack On paal</span></a>
+      </div>
+    </aside>
+
+    <main class="doc-main">
+      <div class="doc-hero">
+        <div class="eyebrow"><span class="eyebrow-dot"></span>149 DEV LOGS &middot; HONEST ENGINEERING NOTES</div>
+        <h1>Where <code>paal</code> Came From, What Broke, &amp; Where It Is Going</h1>
+        <p class="lead">
+          Every major decision in <code>paal</code> is recorded in numbered development logs (<code>docs/00</code>
+          through <code>docs/149</code>), including the dead ends, retracted benchmarks, and architectural rewrites.
+          Here is the condensed story of how a 4-line arm64 experiment became a prepacked, free-threaded CPython 3.15t
+          JIT &mdash; and what still stands between <code>0.0.2</code> and HotSpot-class Python performance.
+        </p>
+      </div>
+
+      <!-- SECTION 01: TIMELINE -->
+      <section class="chapter" id="timeline">
+        <div class="chapter-num">01 / Evolution (Docs 00 &rarr; 149)</div>
+        <h2>Key Architectural Turning Points</h2>
+        <p>Filter the project timeline by theme to trace how the compiler, runtime, and free-threading invariants evolved:</p>
+
+        <div class="seg-bar" id="timeline-filters" style="margin:14px 0 22px">
+          <button class="seg-btn active-amber" type="button" data-cat="all">All Milestones</button>
+          <button class="seg-btn" type="button" data-cat="architecture">Architecture</button>
+          <button class="seg-btn" type="button" data-cat="performance">Performance</button>
+          <button class="seg-btn" type="button" data-cat="freethreaded">Free-Threading &amp; Soundness</button>
+          <button class="seg-btn" type="button" data-cat="vault">0.0.2 Vault &amp; Ecosystem</button>
+        </div>
+
+        <div class="timeline" id="timeline-list"></div>
+      </section>
+
+      <!-- SECTION 02: TRIED AND DROPPED -->
+      <section class="chapter" id="lessons">
+        <div class="chapter-num">02 / War Stories</div>
+        <h2>What Was Tried, Measured, &amp; Thrown Away</h2>
+        <p>
+          Half the craft of building a JIT is discovering which textbook ideas backfire on real hardware and real
+          Python code. Every rule in <code>paal</code>'s architecture was paid for by a concrete failure:
+        </p>
+
+        <div class="grid-2" style="margin-top:18px">
+          <div class="card">
+            <span class="card-kicker" style="color:var(--coral)">Docs 68 &middot; Measurement Trap</span>
+            <h3>Plain <code>-O3</code> CPython Lied by 1.55&times;</h3>
+            <p>
+              <code>pyenv</code>'s default build compiles CPython without PGO or LTO, leaving its eval loop
+              <strong>1.55&times; slower</strong> than a release build. Every early speedup from docs 24&ndash;66 had
+              to be invalidated the day the owner tried to reproduce them outside the container. Rule since:
+              <strong>only quote ratios against PGO+LTO CPython</strong>, and print <code>CONFIG_ARGS</code> in every
+              harness.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--amber)">Docs 80&ndash;81 &middot; Zen 2 Microarchitecture</span>
+            <h3>50 Cycles per 64B Line vs 0.33 Cycles per Instruction</h3>
+            <p>
+              Our first direct-entry implementation cut instruction count 2.5% on <code>http_ping</code> &mdash; yet
+              made wall time <strong>5% slower</strong> by touching 833 extra 64-byte I-cache lines. Moving checks into
+              shared stubs and reordering refcount release branches for straight-line fall-through recovered
+              <strong>6.5%</strong> immediately. Always measure cache lines (<code>x/hirfoot.py</code>) and wall time
+              together.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--coral)">Docs 73 &amp; 91 &middot; Compiler Debt</span>
+            <h3>Why We Deleted the Entire Original <code>baseline</code> JIT</h3>
+            <p>
+              Optimizing inside a 6,000-line single-pass bytecode-to-MIR lowerer spawned five overlapping,
+              non-composing reinventions of SSA (virtual stack, carried loops, float locals, scratch inline frames,
+              slot forwarding) with boxing barriers at every seam. Deleting all 18.3k lines of <code>paal/baseline</code>
+              and starting fresh on typed SSA <code>paal/hir</code> unlocked everything since.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--sky)">Docs 85 &middot; Cross-Arch Reality</span>
+            <h3>Literal Pools Won &minus;16.8% on ARM64, Lost +2.5% on AMD64</h3>
+            <p>
+              PC-relative <code>.text</code> literal pools slashed ARM64 code size 16.8% by replacing multi-instruction
+              <code>movz</code>/<code>movk</code> chains. Enabling the same trick on AMD64 shrank I-cache lines 5% yet
+              regressed Zen 2 wall time +1.7&ndash;2.5% from L1D/D-TLB pressure across hundreds of <code>.text</code>
+              pages. Measure both architectures independently.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--violet)">Docs 109 &amp; 134 &middot; Self-Accel Traps</span>
+            <h3><code>dc.Soa</code> on QBE <code>Blk.ins</code> &amp; Boxed Bitsets</h3>
+            <p>
+              Applying columnar <code>dc.Soa[T]</code> to QBE's <code>Tmp</code>/<code>Ins</code> regressed self-accel
+              by +1.0s because <code>Blk.ins</code> averages 4 items where 6-array indirection loses to contiguous 56B
+              POD structs. Later, replacing <code>array.array</code> bitsets with Python <code>int</code> bitmasks
+              sped up interpreted QBE 2.8&times; &mdash; yet regressed Tier-2 self-accel <strong>+48%</strong>! Always
+              benchmark compiler changes both interpreted and self-accelerated.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--emerald)">Docs 127 &amp; 146 &middot; Soundness Rules</span>
+            <h3>Deleting <code>ST_HEAD_ADDR</code> &amp; Scoping QBE GVN</h3>
+            <p>
+              ThreadSanitizer caught live races on single-threaded fast-path switches (<code>ST_HEAD_ADDR</code>);
+              deleting them completely actually made <code>real</code> workloads slightly <em>faster</em>. Likewise,
+              switching QBE GVN globally to dominator-only broke JIT 2-way <code>jnz</code> diamonds (+599 insns on
+              <code>HttpHeaders_unpack</code>); scoping the check strictly to <code>J.jmptab</code> switch arms kept
+              0 JIT diffs while unlocking CPython's bytecode switch.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 03: HONEST CAVEATS -->
+      <section class="chapter" id="caveats">
+        <div class="chapter-num">03 / Read Before Trying</div>
+        <h2>Honest Caveats &amp; Scope Boundaries</h2>
+        <p>
+          Full semantic fidelity is the default and goal &mdash; crashing or breaking reference counts on well-behaved
+          Python is never acceptable. Still, <code>paal</code> is pre-alpha software with explicit boundaries
+          (documented in full in <code>CAVEATS.md</code>):
+        </p>
+
+        <div class="table-wrap" style="margin-top:16px">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Area</th>
+                <th>Behavior &amp; Rationale</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Exact CPython Pin</strong></td>
+                <td>Supports <strong>only free-threaded CPython 3.15.3t</strong> (<code>--disable-gil</code>) on <code>amd64</code> &amp; <code>arm64</code> (Linux &amp; macOS). Verified at build, import, and test time. Bumping patch versions is deliberate; no multi-version shims.</td>
+              </tr>
+              <tr>
+                <td><strong>Warm-Up &amp; Subprocess Workers</strong></td>
+                <td>Compiled code shines in steady state. In <code>0.0.2</code> wheels, <code>paal.install()</code> defaults to <code>self_accel='prepack'</code> with lazy relocatable worker subprocesses (<code>use_reloc_worker=True</code>, <code>lazy_compiler=True</code>), adding a child Python process on the first cold compile miss (opt out via <code>vault=False</code>).</td>
+              </tr>
+              <tr>
+                <td><strong>Well-Behaved Python Only</strong></td>
+                <td><code>paal</code> targets ordinary code written by adults. Because HIR lifting/passes run in Python inside the same interpreter, monkey-patching <code>builtins.len</code> mid-compile is explicitly out of scope.</td>
+              </tr>
+              <tr>
+                <td><strong>Heap-Neutrality &amp; Allocation</strong></td>
+                <td><code>paal</code> never alters live CPython heap object layouts. Non-escaping objects, virtual tuples/iterators, and unseen <code>AttributeError</code>/<code>KeyError</code> exceptions are not allocated on hot paths (<code>tracemalloc</code> / <code>sys.getallocatedblocks()</code> see fewer allocations).</td>
+              </tr>
+              <tr>
+                <td><strong>Deferred Freeing &amp; Deep Recursion</strong></td>
+                <td>Refcounts stay exact, though finalizers may fire slightly later (or on a compile thread's GC cycle, as in any multithreaded Python program). Compiled calls use the machine stack (~150&ndash;230 B/frame) rather than CPython's heap datastack, so <code>sys.setrecursionlimit(100_000)</code> hits stack limits sooner.</td>
+              </tr>
+              <tr>
+                <td><strong>Hooked vs <code>hookless=True</code></strong></td>
+                <td>Default hooked mode compiles generators/coroutines and needs zero STW swaps (and is what the 0.0.2 wheel prepack targets). <code>hookless=True</code> avoids PEP 523 overhead on uncompiled code via batched <code>vectorcall</code> STW swaps + <code>sys.monitoring</code> tool ID 5, leaving generators interpreted.</td>
+              </tr>
+              <tr>
+                <td><strong><code>os.fork()</code> Safety</strong></td>
+                <td><code>PaalForkHook</code> quiesces and joins all compiler threads before <code>fork()</code> (avoiding multi-threaded fork warnings) and restarts clean worker threads in the child, adding a brief quiesce pause only if compiles are actively in flight.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SECTION 04: ROADMAP -->
+      <section class="chapter" id="roadmap">
+        <div class="chapter-num">04 / Roadmap Beyond 0.0.2</div>
+        <h2>Where <code>paal</code> Is Going Next</h2>
+        <p>
+          Right now the focus is stabilizing <code>0.0.2</code> (prepacked wheels, CI, stability, HIR hygiene) to build
+          a rock-solid foundation before stacking the next wave of performance leaps. Active frontiers on the board:
+        </p>
+
+        <div class="grid-2" style="margin-top:18px">
+          <div class="card">
+            <span class="card-kicker" style="color:var(--amber)">Immediate &middot; 0.0.2 Hardening</span>
+            <h3>Wheel Prepacks, Restart Caching &amp; Apple Silicon</h3>
+            <p>
+              Stabilizing <code>self_accel='prepack'</code> wheels across Linux &amp; macOS (<code>amd64</code> &amp;
+              <code>arm64</code>), making dynamic app closures cacheable across warm restarts (preserving the thin
+              <code>-87k</code> GC-object boot footprint on Django/FastAPI restarts), and deep real-hardware
+              verification of <code>MAP_JIT</code>, ARMv8.1 LSE atomics, and C11 <code>_rt</code> on M4 macOS.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--emerald)">Middle-End &middot; High-ROI OOP Wins</span>
+            <h3>Producer-Consumer Generator Fusion &amp; Pooled Coroutines</h3>
+            <p>
+              Generalizing <code>&lt;genexpr&gt;</code> fusion to full <code>for x in gen(args):</code>
+              producer-consumer pipelines (targeting template engines and query compilers), deferring coroutine GC
+              tracking until first suspension (for <code>asyncio</code> / FastAPI), and cutting remaining
+              <code>__tls_get_addr</code> traffic inside <code>paal._rt</code>.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--sky)">Backend &middot; Building on Docs 146 &amp; 148</span>
+            <h3>QBE Auto-Vectorization &amp; Slice 4B&ndash;4E</h3>
+            <p>
+              With full 128/256-bit SSE2/AVX2/FMA3 and NEON support now verified in <code>paal/asm</code>
+              (<code>docs/148</code>), Phase 2 brings internal vector register classes and loop auto-vectorization to
+              <code>paal/qbe</code>, alongside index-aware alias analysis, bounded DSE, and call effect annotations
+              from <code>docs/146</code>.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--violet)">Long-Term &middot; Convergence</span>
+            <h3>CPython Internals in IR &amp; Concurrent GC Layers 3&ndash;4</h3>
+            <p>
+              Bridging <code>paal/tools/c</code> and <code>llpy2</code> so CPython's own C runtime code can compile
+              directly into the JIT's IR without hand-translating helpers &mdash; paired with parallel STW #2 sweeping
+              and a background collector daemon (Layers 3&ndash;4) for <code>paal/gc</code> targeting sub-8 ms pauses
+              on multi-million-object heaps.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 05: CONTRIBUTE -->
+      <section class="chapter" id="contribute">
+        <div class="chapter-num">05 / Get Involved</div>
+        <h2>How to Poke, Inspect, &amp; Hack on <code>paal</code></h2>
+        <p>
+          The whole thesis of <code>paal</code> is making JIT compiler development feel like Python development: no
+          20-minute C++ rebuilds, readable IR dumps, deterministic testing helpers, and an interactive HTML inspector
+          built straight in. If you enjoy compilers, CPython internals, free-threading, or assembly toolchains, here is
+          how to dive in:
+        </p>
+
+        <pre class="code-block" style="border:1px solid var(--border);border-radius:var(--radius-md);margin:16px 0"># 1. Clone and set up a free-threaded 3.15.3t PGO+LTO dev environment
+git clone --recurse-submodules https://github.com/wrmsr/paal.git
+cd paal
+make venv && make build
+
+# 2. Run the static gate (docstrings, ruff, AOT codegen, flake8, mypy, prechecks)
+make fgc
+
+# 3. Inspect any compiled Python function visually in a self-contained HTML report
+./python -m paal.viz --demo -o report.html
+
+# 4. Run the JIT suites, strict refcount audit, or CPython stdlib differential soak
+./python -m pytest --skip-backends -n 8
+./python -m pytest --hir-refs 8 -n 8 paal/hir/tests paal/llpy/tests
+./python -m paal.tools.soak --jobs 4
+
+# 5. Benchmark against your PGO+LTO 3.15.3t interpreter
+./python x/hirbench.py real --columns "ceval,hir direct"
+./python -m paal.tests.fuzz run --jobs 4 --seconds 45</pre>
+
+        <div class="callout callout-emerald">
+          <div class="callout-title">First File to Open in the Repo</div>
+          <p style="margin:0">
+            Start with <code>docs/00-00-START-HERE--READ-THIS-FIRST-INSTEAD-OF-THE-DOCS-BELOW.md</code> (compacting
+            dev logs 00&ndash;146 into one dense architectural map), followed by <code>docs/147</code>&ndash;<code>149</code>,
+            <code>DEVELOPING.md</code>, and <code>CODESTYLE.md</code>. Bug reports with minimal reproducers on real
+            free-threaded 3.15.3t workloads &mdash; especially on Apple Silicon macOS &mdash; are hugely welcome!
+          </p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div><strong>paal</strong> &mdash; Python Adaptive Assembly Layer &middot; BSD-3-Clause (PSF-2 for <code>llpy/lib</code> &amp; <code>pyops</code>, MIT for <code>qbe</code>)</div>
+      <div class="footer-links">
+        <a href="./index.html">Overview</a>
+        <a href="./tour.html">Technical Tour</a>
+        <a href="./journey.html">Journey &amp; Roadmap</a>
+        <a href="https://github.com/wrmsr/paal" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://pypi.org/project/paal/" target="_blank" rel="noopener">PyPI</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./assets/app.mjs"></script>
+</body>
+</html>

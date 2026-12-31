@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>paal — A HotSpot-Style JIT Compiler for Free-Threaded CPython 3.15t</title>
+  <meta name="description" content="paal is a near-pure-Python, zero-dependency optimizing JIT compiler for unmodified free-threaded CPython 3.15.3t functions, built for ordinary object-oriented application and server code.">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="stylesheet" href="./assets/style.css">
+  <script>if (location.protocol === 'file:') { document.documentElement.dataset.fileProto = '1'; }</script>
+</head>
+<body>
+  <div class="file-proto-banner">
+    Opened via <code>file://</code>. Run <code>python -m http.server 8080 -d site</code> and open <code>http://localhost:8080/</code> to enable interactive charts and live code inspection.
+  </div>
+
+  <header class="site-nav">
+    <div class="nav-inner">
+      <a class="brand" href="./index.html">
+        <svg class="brand-mark" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect x="2" y="2" width="24" height="24" rx="6" fill="var(--bg-card)" stroke="var(--amber)" stroke-width="1.6"/>
+          <rect x="6.5" y="7" width="15" height="3.2" rx="1.4" fill="var(--emerald)"/>
+          <rect x="6.5" y="12.4" width="11" height="3.2" rx="1.4" fill="var(--amber)"/>
+          <rect x="6.5" y="17.8" width="7" height="3.2" rx="1.4" fill="var(--sky)"/>
+          <circle cx="19.5" cy="19.4" r="2.2" fill="var(--coral)"/>
+        </svg>
+        <span>paal</span>
+        <span class="brand-ver">0.0.2 &middot; 3.15.3t</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-link active" href="./index.html">Overview</a>
+        <a class="nav-link" href="./tour.html">Technical Tour</a>
+        <a class="nav-link" href="./tour.html#lab">Live Lab</a>
+        <a class="nav-link" href="./journey.html">Journey &amp; Roadmap</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="nav-ext" href="https://github.com/wrmsr/paal" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-ext" href="https://pypi.org/project/paal/" target="_blank" rel="noopener">PyPI</a>
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Toggle color theme">Light</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="mobile-nav" aria-label="Mobile">
+    <a class="nav-link active" href="./index.html">Overview</a>
+    <a class="nav-link" href="./tour.html">Technical Tour</a>
+    <a class="nav-link" href="./tour.html#lab">Live Lab</a>
+    <a class="nav-link" href="./journey.html">Journey &amp; Roadmap</a>
+  </nav>
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="container">
+      <div class="hero-grid">
+        <div>
+          <div class="hero-kicker">
+            <span class="tag tag-amber">CPython 3.15.3t Free-Threaded</span>
+            <span class="tag tag-emerald">Zero Runtime Dependencies</span>
+            <span class="tag tag-sky">amd64 &amp; arm64 &middot; Linux &amp; macOS</span>
+          </div>
+
+          <h1>A HotSpot-style JIT for <span class="accent">unmodified Python.</span></h1>
+
+          <p class="hero-lead">
+            <strong><code>paal</code></strong> (<em>Python Adaptive Assembly Layer</em>) compiles ordinary,
+            well-factored, object-oriented Python &mdash; servers, parsers, web frameworks, dataclasses, deep call
+            graphs &mdash; into native <code>amd64</code> and <code>arm64</code> machine code on background threads of
+            free-threaded CPython. The SSA optimizer, escape analysis, intrinsic compiler, QBE backend, and assembler
+            are all written in pure Python, backed by a compact GNU C11 runtime kernel and a <code>0.0.2</code>
+            wheel-bundled <strong>Vault prepack</strong> so the compiler accelerates itself out of the box.
+          </p>
+
+          <div class="qs-box" id="quickstart-box">
+            <div class="qs-head">
+              <div class="qs-tabs" id="qs-tabs">
+                <button class="qs-tab active" type="button" data-qs="cli">CLI</button>
+                <button class="qs-tab" type="button" data-qs="api">Python API</button>
+                <button class="qs-tab" type="button" data-qs="autoload">Autoload</button>
+                <button class="qs-tab" type="button" data-qs="viz">HTML Inspector</button>
+              </div>
+              <button class="copy-btn" id="qs-copy" type="button">Copy</button>
+            </div>
+            <pre class="qs-code" id="qs-code"># On free-threaded CPython 3.15.3t (Linux / macOS, amd64 / arm64)
+pip install paal
+python -m paal path/to/app.py --arg 1</pre>
+          </div>
+
+          <div class="btn-row">
+            <a class="btn btn-primary" href="./tour.html">Read the Technical Tour &rarr;</a>
+            <a class="btn" href="./tour.html#lab">Live Compilation Lab</a>
+            <a class="btn" href="#benchmarks">PGO+LTO Benchmarks</a>
+          </div>
+        </div>
+
+        <!-- Above-the-Fold Interactive Compilation Showcase -->
+        <div class="showcase-card" id="hero-showcase">
+          <div class="showcase-top">
+            <div class="showcase-title">
+              <span class="traffic-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              <span>sum_shifted_norms &middot; Live from master</span>
+            </div>
+            <div class="seg-bar" id="hero-stage-tabs">
+              <button class="seg-btn active-amber" type="button" data-stage="source">Python</button>
+              <button class="seg-btn" type="button" data-stage="hir">HIR SSA</button>
+              <button class="seg-btn" type="button" data-stage="amd64">amd64</button>
+              <button class="seg-btn" type="button" data-stage="arm64">arm64</button>
+            </div>
+          </div>
+          <div class="showcase-body" id="hero-stage-body">@dc.dataclass(frozen=True)
+class Vec2:
+    x: float
+    y: float
+    def add(self, other: 'Vec2') -&gt; 'Vec2':
+        return Vec2(self.x + other.x, self.y + other.y)
+    def norm2(self) -&gt; float:
+        return self.x * self.x + self.y * self.y
+
+def sum_shifted_norms(pts, dx, dy):
+    offset = Vec2(dx, dy)
+    acc = 0.0
+    for p in pts:
+        acc += p.add(offset).norm2()
+    return acc</div>
+          <div class="showcase-foot" id="hero-stage-foot">
+            <span class="showcase-stat">Measured vs 3.15.3t PGO+LTO: <strong class="tnum" id="hero-speedup-val">24.46x faster (217.0 us &rarr; 8.87 us, 0 deopts)</strong></span>
+            <span>0 heap <code>Vec2</code> allocs &middot; 0 frames &middot; <code>[FL]</code>+<code>[UB]</code></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI STRIP -->
+      <div class="kpi-strip">
+        <div class="kpi-card" style="--kpi-accent:var(--emerald)">
+          <div class="kpi-val tnum" id="kpi-real-speedup">1.97&times;</div>
+          <div class="kpi-lbl">Geomean speedup across 18 real OOP apps vs PGO+LTO 3.15.3t</div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent:var(--amber)">
+          <div class="kpi-val tnum">0 deps</div>
+          <div class="kpi-lbl">No LLVM, no C++ stdlib; pure Python compiler + compact GNU C11 <code>_rt</code></div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent:var(--emerald)">
+          <div class="kpi-val tnum">209 / 16</div>
+          <div class="kpi-lbl">Typed SSA HIR ops &amp; Tier-2 passes incl. CFG-wide partial escape analysis</div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent:var(--amber)">
+          <div class="kpi-val tnum">404 / 30</div>
+          <div class="kpi-lbl">Pure-Python <code>llpy</code> native stubs vs only 30 remaining C helpers (down from 190)</div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent:var(--sky)">
+          <div class="kpi-val tnum">16,958</div>
+          <div class="kpi-lbl"><code>amd64</code> + <code>arm64</code> instructions verified byte-for-byte vs <code>llvm-mc</code></div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent:var(--violet)">
+          <div class="kpi-val tnum">~4.7&times;</div>
+          <div class="kpi-lbl">Faster <code>0.0.2</code> thin Vault boot (<code>~265 ms</code>, &minus;62% GC objects, &minus;51% RSS)</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- POSITIONING: WHAT IT IS FOR -->
+  <section class="section" id="positioning">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-dot"></span>THE BET</div>
+        <h2>HotSpot for Python &mdash; Not Another Numeric Array Compiler</h2>
+        <p class="lead">
+          Numeric inner loops already live in C, Rust, or Fortran. What makes real Python applications slow is
+          <em>abstraction</em>: thousands of tiny methods, dataclasses, attribute lookups, decorators, property
+          wrappers, exceptions as control flow, and short-lived objects. <code>paal</code> is built from the ground up
+          for large, long-running, multithreaded, server-style Python processes.
+        </p>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <span class="card-kicker" style="color:var(--emerald)">01 &middot; Built for Flat OOP Profiles</span>
+          <h3>Deep Inlining &amp; Escape Elimination</h3>
+          <p>
+            A single HTTP request in <code>http_ping</code> makes 953 Python calls across 7,447 distinct bytecodes with
+            no hot inner loop. <code>paal/hir</code> profiles live execution, splices callees deeply without a purity
+            wall, replaces short-lived dataclasses, tuples, dicts, closures, and iterators with SSA registers via
+            CFG-wide partial escape analysis, and falls back cleanly to CPython on any guard miss via its compact
+            <code>PDVM</code> Deopt Mini-VM.
+          </p>
+        </div>
+
+        <div class="card">
+          <span class="card-kicker" style="color:var(--amber)">02 &middot; Free-Threaded Only (3.15.3t)</span>
+          <h3>No GIL. No Single-Thread Crutches.</h3>
+          <p>
+            CPython's experimental copy-and-patch JIT does not support <code>--disable-gil</code>. <code>paal</code> is
+            <strong>free-threaded only</strong> from day one: Python compiler threads run in parallel with user
+            threads without fighting over a GIL, zero global single-thread switches remain in the tree,
+            <code>memory_model='strict'</code> enforces cross-object linearizability by default, and settled code
+            writes zero shared counters.
+          </p>
+        </div>
+
+        <div class="card">
+          <span class="card-kicker" style="color:var(--violet)">03 &middot; New in 0.0.2</span>
+          <h3>Prepacked Self-Acceleration &amp; Thin Boot</h3>
+          <p>
+            Installed <code>0.0.2</code> wheels ship a frozen, read-only <code>.pvpack</code> v11 <strong>Vault
+            prepack</strong> of <code>paal</code>'s own hottest compiler functions (<code>self_accel='prepack'</code>)
+            alongside lazy relocatable QBE+ASM subprocess workers (<code>lazy_compiler=True</code>). Heavy compiler
+            modules stay completely out of your application's GC heap until a cold compile miss occurs.
+          </p>
+        </div>
+      </div>
+
+      <!-- PLANT THE FLAG: ECOSYSTEM ALL SERVING THE JIT -->
+      <div style="margin-top:44px">
+        <div class="section-head" style="margin-bottom:18px">
+          <div class="eyebrow"><span class="eyebrow-dot"></span>ONE MISSION: A CPYTHON JIT</div>
+          <h2 style="font-size:clamp(22px,2.4vw,28px)">Why Does a Python JIT Ship Its Own C11 Compiler, Dataclass Engine &amp; Concurrent GC?</h2>
+          <p class="lead" style="font-size:15.5px">
+            <code>paal</code> has grown a serious systems toolbox around itself &mdash; and every single component
+            exists strictly to make <code>paal</code> a faster, cleaner, more scalable CPython JIT:
+          </p>
+        </div>
+
+        <div class="arsenal-grid">
+          <div class="arsenal-card" style="--card-accent:var(--amber)">
+            <h3><span><code>paal/llpy</code> (&amp; brewing <code>llpy2</code>)</span> <span class="tag tag-amber">404 Stubs &middot; 217 Inline</span></h3>
+            <div class="arsenal-why">Goal: Replace opaque C runtime helpers with inlineable Python intrinsics</div>
+            <p>
+              Compiles type-checked Python ASTs straight into <code>paal/mir</code> SSA IR with callsite static-type
+              specialization and inline atomics, shrinking <code>paal._rt</code> from 190 C helpers down to 30 and
+              eliminating <code>__tls_get_addr</code> on hot paths.
+            </p>
+          </div>
+
+          <div class="arsenal-card" style="--card-accent:var(--sky)">
+            <h3><code>paal/tools/c</code> <span class="tag tag-sky">C11+GNU &middot; IR-LTO &middot; ELF/Mach-O</span></h3>
+            <div class="arsenal-why">Goal: Compile CPython's own C internals straight into the JIT's IR</div>
+            <p>
+              Not a standalone compiler product &mdash; a pure-Python C11 frontend and linker over <code>paal/qbe</code>
+              and <code>paal/asm</code> built so the JIT can ingest CPython C internals directly. Already compiles and
+              links free-threaded CPython <code>3.15.3t</code> itself within <strong>1.19&times;</strong> of
+              <code>gcc -O3</code>.
+            </p>
+          </div>
+
+          <div class="arsenal-card" style="--card-accent:var(--emerald)">
+            <h3><code>paal/utils/dataclasses</code> <span class="tag tag-emerald">21 AOT Packages &middot; Packed &middot; Soa</span></h3>
+            <div class="arsenal-why">Goal: Speed up our pure-Python compiler and keep its GC footprint tiny</div>
+            <p>
+              AOT-generated dataclasses, <code>no_gc</code>/<code>unboxed</code> native structs
+              (<code>PaalStructMeta</code>), field flattening, <code>dc.Packed</code>, and <code>dc.Soa[T]</code> built
+              directly to make <code>paal/hir</code>, <code>paal/qbe</code>, and <code>paal/asm</code> fast and
+              GC-polite.
+            </p>
+          </div>
+
+          <div class="arsenal-card" style="--card-accent:var(--teal)">
+            <h3><code>paal/gc</code> <span class="tag tag-sky">Experimental Bolt-On</span></h3>
+            <div class="arsenal-why">Goal: Eliminate 300+ ms STW GC pauses on large, Java-style Python servers</div>
+            <p>
+              A strictly walled-off C-extension concurrent cycle collector (zero CPython patches, never eagerly
+              imported) cutting full-heap stop-the-world pauses on 5.73M tracked objects by
+              <strong>15.0&times;</strong> (<code>555.5 ms &rarr; 37.0 ms</code>, 0 leaked).
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BENCHMARKS -->
+  <section class="section" id="benchmarks">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-dot"></span>HONEST PGO+LTO NUMBERS</div>
+        <h2>Measured Against Real PGO+LTO CPython 3.15.3t</h2>
+        <p class="lead">
+          Plain <code>-O3</code> builds of CPython (like <code>pyenv</code>'s default) are <strong>1.55&times;
+          slower</strong> than release builds and flatter any JIT. Every ratio below compares <code>paal</code>
+          against a <strong>PGO+LTO free-threaded CPython 3.15.3t</strong> interpreter
+          (<code>--enable-shared --disable-gil --enable-optimizations --with-lto</code>) on an AMD Ryzen Threadripper
+          3960X (Zen 2, Linux <code>amd64</code>).
+        </p>
+      </div>
+
+      <div class="panel" id="bench-explorer">
+        <div class="panel-head">
+          <div class="seg-bar" id="bench-suite-tabs"></div>
+          <div class="seg-bar" id="bench-sort-tabs">
+            <button class="seg-btn active" type="button" data-sort="speedup">Sort: Speedup</button>
+            <button class="seg-btn" type="button" data-sort="name">Sort: A&ndash;Z</button>
+          </div>
+        </div>
+
+        <div class="bench-meta-banner" id="bench-methodology"></div>
+        <div class="bench-summary-row" id="bench-summary-pills"></div>
+        <div class="bench-chart-wrap" id="bench-chart"></div>
+        <div class="bench-detail" id="bench-detail">Hover or click any bar to inspect exact timing and workload details.</div>
+      </div>
+
+      <div class="callout" style="margin-top:20px">
+        <div class="callout-title">A Note on Warm-Up vs Steady State</div>
+        <p style="margin:0">
+          The bar charts above measure <strong>settled steady-state throughput</strong> (after hot functions reach Tier 2
+          with 0 steady-state deopts), which is what long-running servers care about. For short-lived scripts, startup
+          and compilation time dominate; see the <strong>Web Frameworks &amp; 0.0.2 Thin Vault</strong> tab above for
+          full cold-start and warm-restart 30-second total-work numbers including compilation overhead.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW IT WORKS IN 4 STAGES -->
+  <section class="section" id="how-it-works">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-dot"></span>ARCHITECTURE AT A GLANCE</div>
+        <h2>From Unmodified Bytecode to Native Code &mdash; All in Python</h2>
+        <p class="lead">
+          Four clean stages bridge CPython's adaptive interpreter and executable machine code, with exact frame
+          reconstruction back to CPython whenever a speculative assumption breaks.
+        </p>
+      </div>
+
+      <div class="stage-strip">
+        <div class="stage-card">
+          <div class="stage-num">STAGE 01 &middot; ENTRY &amp; VAULT</div>
+          <h3>Count, Prepack, or Dispatch</h3>
+          <p>
+            <code>paal._rt</code> intercepts calls via PEP 523 (or <code>hookless=True</code> batched
+            <code>vectorcall</code> + <code>sys.monitoring</code>). On <code>0.0.2</code> wheels, hot compiler passes
+            and cached artifacts load directly from <code>.pvpack</code> v11 without importing heavy compiler modules.
+          </p>
+        </div>
+        <div class="stage-card">
+          <div class="stage-num">STAGE 02 &middot; TIER 1 &rarr; HIR SSA</div>
+          <h3>Profile, Splice &amp; Optimize</h3>
+          <p>
+            Tier 1 records live types, receivers, callees, and branch weights into non-GC <code>RawWords</code>. Tier 2
+            lifts bytecode into typed SSA HIR, splices callees deeply without a purity wall, and runs 16 passes
+            including CFG-wide partial escape analysis and <code>ObjectLock</code> hoisting.
+          </p>
+        </div>
+        <div class="stage-card">
+          <div class="stage-num">STAGE 03 &middot; LLPY, QBE &amp; ASM</div>
+          <h3>Pure-Python Native Codegen</h3>
+          <p>
+            HIR lowers to MIR with inline <code>paal/llpy</code> CPython intrinsics and feeds <code>paal/qbe</code>
+            directly via in-memory records (zero text round-trip), emitting <code>amd64</code> or <code>arm64</code>
+            bytes straight through <code>paal/asm</code> into lifetime-segregated <code>CodeMemory</code> pools.
+          </p>
+        </div>
+        <div class="stage-card">
+          <div class="stage-num">STAGE 04 &middot; RUN &amp; DEOPT</div>
+          <h3>Frameless Hot Path, Exact Fallback</h3>
+          <p>
+            Hot calls enter <code>[FL]</code>/<code>[UB]</code> register entries with zero Python frames and one
+            watcher-driven <code>DepBlock</code> check. Any guard miss jumps to a 2-instruction stub into
+            <code>hir_deopt_vm</code>, materializing frames and virtual objects lazily for CPython.
+          </p>
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-top:24px">
+        <a class="btn btn-primary" href="./tour.html">Dive Into the Interactive Technical Tour &rarr;</a>
+        <a class="btn" href="./tour.html#lab">Inspect Real HIR &amp; amd64/arm64 ASM</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- COMPARISON MATRIX -->
+  <section class="section" id="compare">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-dot"></span>LANDSCAPE</div>
+        <h2>How <code>paal</code> Compares to Other Python Runtimes &amp; JITs</h2>
+        <p class="lead">
+          Each system makes a different engineering trade-off. <code>paal</code> occupies an unusual spot: stock
+          free-threaded CPython compatibility, zero external compiler dependencies, and a HotSpot-style pure-Python
+          optimizing compiler aimed at OOP application code.
+        </p>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Runtime / JIT</th>
+              <th>Target Runtime</th>
+              <th>Free-Threaded (<code>--disable-gil</code>)</th>
+              <th>C-Extension Compat</th>
+              <th>Compiler Language &amp; Deps</th>
+              <th>Primary Target</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="hl-row">
+              <td><strong><code>paal</code> (0.0.2)</strong></td>
+              <td>Stock CPython <code>3.15.3t</code> (pinned)</td>
+              <td><span class="tag tag-emerald">Exclusive (FT-only)</span></td>
+              <td>100% native CPython ABI</td>
+              <td>Pure Python + compact GNU C11 <code>_rt</code> (0 ext deps)</td>
+              <td>OOP glue, servers, parsers, frameworks</td>
+              <td>Pre-alpha</td>
+            </tr>
+            <tr>
+              <td><strong>CPython 3.15t <code>ceval</code></strong></td>
+              <td>Stock CPython</td>
+              <td>Yes</td>
+              <td>100% (reference)</td>
+              <td>C11 specializing interpreter</td>
+              <td>General Python baseline</td>
+              <td>Production</td>
+            </tr>
+            <tr>
+              <td><strong>CPython Copy-&amp;-Patch JIT</strong></td>
+              <td>Stock CPython</td>
+              <td>No (GIL builds only)</td>
+              <td>100%</td>
+              <td>C + LLVM-built stencil templates</td>
+              <td>Low-risk incremental speedup</td>
+              <td>Experimental</td>
+            </tr>
+            <tr>
+              <td><strong>CinderX</strong></td>
+              <td>Stock CPython 3.14/3.15 (GIL / evolving)</td>
+              <td>In progress / GIL-rooted</td>
+              <td>100% native CPython ABI</td>
+              <td>C++ extension + asmjit</td>
+              <td>Large production Python servers</td>
+              <td>Production (Meta)</td>
+            </tr>
+            <tr>
+              <td><strong>PyPy</strong></td>
+              <td>Alternative VM (RPython)</td>
+              <td>No (GIL)</td>
+              <td>Via cpyext emulation layer</td>
+              <td>RPython tracing JIT</td>
+              <td>Pure-Python long-running workloads</td>
+              <td>Mature</td>
+            </tr>
+            <tr>
+              <td><strong>GraalPy</strong></td>
+              <td>Alternative VM (GraalVM / Truffle)</td>
+              <td>JVM threads / polyglot</td>
+              <td>Native / LLVM emulation</td>
+              <td>Java + Graal compiler</td>
+              <td>Polyglot JVM + peak throughput</td>
+              <td>Active</td>
+            </tr>
+            <tr>
+              <td><strong>Numba</strong></td>
+              <td>Stock CPython (<code>@njit</code>)</td>
+              <td><code>nogil=True</code> kernels</td>
+              <td>NumPy / CFFI arrays</td>
+              <td>Python + LLVM (<code>llvmlite</code>)</td>
+              <td>Numeric array kernels (decorated)</td>
+              <td>Mature</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- STATUS & CTA -->
+  <section class="section-tight" id="status">
+    <div class="container">
+      <div class="grid-2">
+        <div class="callout callout-coral" style="margin:0">
+          <div class="callout-title">Pre-Pre-Pre-Alpha &mdash; Do Not Run This in Production Yet</div>
+          <p>
+            <code>paal</code> is under rapid, active development and has been tested primarily on Linux
+            <code>amd64</code> (Zen 2) and macOS <code>arm64</code> (Apple M4 Max) on exact CPython
+            <code>3.15.3t</code>. Soundness and stability come first &mdash; backed by a 111-module CPython stdlib
+            differential soak, a coverage-guided differential fuzzer, TSan, and ASan+UBSan &mdash; but rough edges
+            remain. Read <a href="./journey.html#caveats">Honest Caveats</a> before trying it on real workloads.
+          </p>
+        </div>
+
+        <div class="callout callout-emerald" style="margin:0">
+          <div class="callout-title">Curious? Try It, Break It, or Hack on the Compiler</div>
+          <p>
+            Because the optimizer, escape analysis, intrinsic compiler, QBE backend, and assembler are all plain Python,
+            you can inspect any compilation with <code>python -m paal.viz</code> or modify an optimization pass in an
+            afternoon. Check out the <a href="./tour.html">Technical Tour</a>, explore the
+            <a href="./journey.html">149-Doc Journey &amp; Roadmap</a>, or open an issue on
+            <a href="https://github.com/wrmsr/paal" target="_blank" rel="noopener">GitHub</a>.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div><strong>paal</strong> &mdash; Independent cleanroom CPython JIT (not affiliated with Oracle, OpenJDK, HotSpot, or GraalVM)</div>
+      <div class="footer-links">
+        <a href="./index.html">Overview</a>
+        <a href="./tour.html">Technical Tour</a>
+        <a href="./journey.html">Journey &amp; Roadmap</a>
+        <a href="https://github.com/wrmsr/paal" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://pypi.org/project/paal/" target="_blank" rel="noopener">PyPI</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./assets/app.mjs"></script>
+</body>
+</html>

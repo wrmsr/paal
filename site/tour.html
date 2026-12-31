@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Technical Tour — paal: HotSpot-Style JIT for Free-Threaded CPython 3.15t</title>
+  <meta name="description" content="Deep technical tour of paal: typed SSA HIR, CFG-wide partial escape analysis, frameless ABIs, Deopt Mini-VM, pure-Python llpy intrinsics, QBE + ASM backend, GNU C11 _rt, and 0.0.2 Vault prepacks.">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="stylesheet" href="./assets/style.css">
+  <script>if (location.protocol === 'file:') { document.documentElement.dataset.fileProto = '1'; }</script>
+</head>
+<body>
+  <div class="file-proto-banner">
+    Opened via <code>file://</code>. Run <code>python -m http.server 8080 -d site</code> and visit <code>http://localhost:8080/tour.html</code> to enable the interactive diagrams and live compilation lab.
+  </div>
+
+  <header class="site-nav">
+    <div class="nav-inner">
+      <a class="brand" href="./index.html">
+        <svg class="brand-mark" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect x="2" y="2" width="24" height="24" rx="6" fill="var(--bg-card)" stroke="var(--amber)" stroke-width="1.6"/>
+          <rect x="6.5" y="7" width="15" height="3.2" rx="1.4" fill="var(--emerald)"/>
+          <rect x="6.5" y="12.4" width="11" height="3.2" rx="1.4" fill="var(--amber)"/>
+          <rect x="6.5" y="17.8" width="7" height="3.2" rx="1.4" fill="var(--sky)"/>
+          <circle cx="19.5" cy="19.4" r="2.2" fill="var(--coral)"/>
+        </svg>
+        <span>paal</span>
+        <span class="brand-ver">0.0.2 &middot; 3.15.3t</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-link" href="./index.html">Overview</a>
+        <a class="nav-link active" href="./tour.html">Technical Tour</a>
+        <a class="nav-link" href="./tour.html#lab">Live Lab</a>
+        <a class="nav-link" href="./journey.html">Journey &amp; Roadmap</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="nav-ext" href="https://github.com/wrmsr/paal" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-ext" href="https://pypi.org/project/paal/" target="_blank" rel="noopener">PyPI</a>
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Toggle color theme">Light</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="mobile-nav" aria-label="Mobile">
+    <a class="nav-link" href="./index.html">Overview</a>
+    <a class="nav-link active" href="./tour.html">Technical Tour</a>
+    <a class="nav-link" href="./tour.html#lab">Live Lab</a>
+    <a class="nav-link" href="./journey.html">Journey &amp; Roadmap</a>
+  </nav>
+
+  <div class="doc-shell">
+    <aside class="doc-rail" aria-label="Chapters">
+      <div class="rail-heading">Technical Tour</div>
+      <div class="rail-list">
+        <a class="rail-link active" href="#architecture"><span class="rail-num">01</span><span>System Architecture</span></a>
+        <a class="rail-link" href="#lab"><span class="rail-num">02</span><span>Live Compilation Lab</span></a>
+        <a class="rail-link" href="#hir"><span class="rail-num">03</span><span>HIR SSA &amp; 16 Passes</span></a>
+        <a class="rail-link" href="#abi-deopt"><span class="rail-num">04</span><span>Frames, [FL]/[UB] &amp; PDVM</span></a>
+        <a class="rail-link" href="#freethreaded"><span class="rail-num">05</span><span>Free-Threaded 3.15t Model</span></a>
+        <a class="rail-link" href="#llpy"><span class="rail-num">06</span><span>llpy &amp; llpy2 Intrinsics</span></a>
+        <a class="rail-link" href="#backend"><span class="rail-num">07</span><span>MIR, QBE &amp; ASM Stack</span></a>
+        <a class="rail-link" href="#rt-vault"><span class="rail-num">08</span><span>C11 _rt &amp; 0.0.2 Vault</span></a>
+        <a class="rail-link" href="#arsenal"><span class="rail-num">09</span><span>Supporting JIT Arsenal</span></a>
+        <a class="rail-link" href="#anatomy"><span class="rail-num">10</span><span>Codebase &amp; Soundness</span></a>
+      </div>
+    </aside>
+
+    <main class="doc-main">
+      <div class="doc-hero">
+        <div class="eyebrow"><span class="eyebrow-dot"></span>ARCHITECTURE MONOGRAPH &middot; MASTER / 0.0.2</div>
+        <h1>Inside <code>paal</code>: How a Pure-Python JIT Compiles Free-Threaded CPython</h1>
+        <p class="lead">
+          This tour covers both the durable design that defines <code>paal</code> &mdash; typed SSA HIR, symbolic frame states,
+          multi-frame lazy deoptimization, pure-Python intrinsics, and strict free-threading &mdash; and the concrete state of the
+          codebase today at <code>0.0.2</code> (commit <code>cef24bcd</code>, CPython <code>3.15.3t</code>, <code>amd64</code> &amp;
+          <code>arm64</code>).
+        </p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px">
+          <span class="tag tag-emerald">209 HIR Ops &middot; 16 Passes</span>
+          <span class="tag tag-amber">404 llpy Stubs &middot; 217 @mir_inline</span>
+          <span class="tag tag-coral">GNU C11 _rt &middot; 30 Helpers</span>
+          <span class="tag tag-sky">QBE + ASM (13.7k amd64 / 3.2k arm64 insns)</span>
+          <span class="tag tag-violet">v11 .pvpack Prepack &middot; Lazy Workers</span>
+        </div>
+
+        <div class="grid-2" style="margin-top:20px">
+          <div class="callout callout-emerald" style="margin:0">
+            <div class="callout-title">Durable Architectural Pillars (Unlikely to Change)</div>
+            <p style="margin:0;font-size:13.5px">
+              Free-threaded CPython only; flat typed-SSA HIR with symbolic <code>FrameState</code>s; deep non-pure
+              inlining with zero hot-path callee frames; CFG-wide partial escape analysis; writing CPython runtime
+              intrinsics in typed Python (<code>llpy</code> / future <code>llpy2</code>) rather than opaque C helpers;
+              and a zero-external-dependency pure-Python backend + compact C11 kernel.
+            </p>
+          </div>
+          <div class="callout callout-sky" style="margin:0">
+            <div class="callout-title">Current 0.0.2 Snapshot (What Is Concrete Today)</div>
+            <p style="margin:0;font-size:13.5px">
+              CPython <code>3.15.3t</code> pinned; 209 HIR ops &amp; 16 Tier-2 passes; <code>O.coldmap</code> +
+              <code>PDVM</code> v2 Deopt Mini-VM; <code>memory_model='strict'</code> + <code>ObjectLock</code>;
+              GNU C11 <code>_rt</code> (30 helpers); v11 <code>.pvpack</code> wheel prepacks + thin
+              <code>lazy_compiler</code> boot; <code>paal/asm</code> AVX2/NEON; and walled-off <code>paal/gc</code>.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- CHAPTER 01: SYSTEM ARCHITECTURE -->
+      <section class="chapter" id="architecture">
+        <div class="chapter-num">01 / System Architecture</div>
+        <h2>The End-to-End Execution &amp; Compilation Topology</h2>
+        <p>
+          <code>paal</code> keeps its entire compiler brain in pure Python and isolates CPython struct surgery,
+          executable code pools, watchers, and deopt reconstruction inside a compact GNU C11 extension
+          (<code>paal._rt</code>). User threads run CPython <code>3.15.3t</code> with the GIL disabled; background
+          compiler threads and isolated worker subprocesses lift, optimize, and assemble hot functions without
+          blocking mutators or scanning the heap.
+        </p>
+
+        <div class="panel" id="arch-explorer" style="margin-top:20px">
+          <div class="panel-head">
+            <div class="panel-title">Interactive Architecture &amp; Live Data-Flow Map</div>
+            <div class="seg-bar" id="arch-flow-controls"></div>
+          </div>
+          <p id="arch-flow-caption" style="font-size:13.5px;margin-bottom:14px;color:var(--text-2)"></p>
+
+          <div class="arch-svg-wrap">
+            <svg id="arch-svg" viewBox="0 0 1040 480" width="100%" style="min-width:760px;display:block" xmlns="http://www.w3.org/2000/svg" font-family="var(--mono)">
+              <defs>
+                <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="var(--amber)"/></marker>
+                <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="var(--emerald)"/></marker>
+                <marker id="arr-sky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="var(--sky)"/></marker>
+                <marker id="arr-coral" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="var(--coral)"/></marker>
+                <marker id="arr-violet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="var(--violet)"/></marker>
+              </defs>
+
+              <!-- Swimlanes -->
+              <rect x="10" y="10" width="1020" height="122" rx="8" fill="rgba(242,109,109,0.045)" stroke="var(--border)" stroke-dasharray="4 4"/>
+              <text x="24" y="28" font-size="10.5" fill="var(--coral)" font-weight="700">USER THREADS &middot; FREE-THREADED CPYTHON 3.15.3t + NATIVE EXECUTION (ZERO COMPILER STW)</text>
+
+              <rect x="10" y="148" width="1020" height="170" rx="8" fill="rgba(61,214,140,0.04)" stroke="var(--border)" stroke-dasharray="4 4"/>
+              <text x="24" y="166" font-size="10.5" fill="var(--emerald)" font-weight="700">BACKGROUND COMPILE PIPELINE &middot; paal-clean + EPHEMERAL paal-scratch THREADS + RELOC WORKER SUBPROCESSES</text>
+
+              <rect x="10" y="334" width="1020" height="136" rx="8" fill="rgba(88,180,255,0.04)" stroke="var(--border)" stroke-dasharray="4 4"/>
+              <text x="24" y="352" font-size="10.5" fill="var(--sky)" font-weight="700">SHARED LOW-LEVEL TOOLCHAIN, PERSISTENT VAULT &amp; WALLED-OFF JIT ECOSYSTEM</text>
+
+              <!-- Static base lines -->
+              <g stroke="var(--border-hi)" stroke-width="1.2" fill="none" opacity="0.55">
+                <path d="M210,82 L258,82"/>
+                <path d="M478,82 L532,82"/>
+                <path d="M752,82 L804,82"/>
+                <path d="M368,120 L368,184"/>
+                <path d="M250,242 L292,242"/>
+                <path d="M518,242 L560,242"/>
+                <path d="M770,242 L812,242"/>
+                <path d="M915,184 L915,120"/>
+                <path d="M405,300 L405,374"/>
+                <path d="M665,300 L665,374"/>
+              </g>
+
+              <!-- Animated Flow 1: Cold -> Tier-1 -> Tier-2 -->
+              <g id="flow-compile" class="flow-layer">
+                <path d="M210,82 L256,82" stroke="var(--amber)" stroke-width="2.6" fill="none" class="flow-dash" marker-end="url(#arr-amber)"/>
+                <path d="M368,120 L368,182" stroke="var(--emerald)" stroke-width="2.6" fill="none" class="flow-dash" marker-end="url(#arr-emerald)"/>
+                <path d="M250,242 L290,242" stroke="var(--emerald)" stroke-width="2.6" fill="none" class="flow-dash" marker-end="url(#arr-emerald)"/>
+                <path d="M518,242 L558,242" stroke="var(--sky)" stroke-width="2.6" fill="none" class="flow-dash" marker-end="url(#arr-sky)"/>
+                <path d="M770,242 L810,242" stroke="var(--sky)" stroke-width="2.6" fill="none" class="flow-dash" marker-end="url(#arr-sky)"/>
+                <path d="M915,184 L915,122" stroke="var(--emerald)" stroke-width="2.6" fill="none" class="flow-dash" marker-end="url(#arr-emerald)"/>
+              </g>
+
+              <!-- Animated Flow 2: Hot Frameless [FL]/[UB] Call -->
+              <g id="flow-frameless" class="flow-layer" style="display:none">
+                <path d="M210,58 C340,32 690,32 802,58" stroke="var(--emerald)" stroke-width="3" fill="none" class="flow-dash" marker-end="url(#arr-emerald)"/>
+                <text x="506" y="139" text-anchor="middle" font-size="10.5" fill="var(--emerald)" font-weight="700">fast_frameless_entry(tstate, func, tid, a0..a6) &mdash; 0 _PyInterpreterFrames, 1 DepBlock check</text>
+              </g>
+
+              <!-- Animated Flow 3: Cold Deopt -> PDVM & miss_store -->
+              <g id="flow-deopt" class="flow-layer" style="display:none">
+                <path d="M804,96 L754,96" stroke="var(--coral)" stroke-width="2.8" fill="none" class="flow-dash" marker-end="url(#arr-coral)"/>
+                <path d="M532,96 L480,96" stroke="var(--coral)" stroke-width="2.8" fill="none" class="flow-dash" marker-end="url(#arr-coral)"/>
+                <path d="M642,120 L642,140 L140,140 L140,182" stroke="var(--amber)" stroke-width="2.4" fill="none" class="flow-dash" marker-end="url(#arr-amber)"/>
+                <text x="410" y="135" text-anchor="middle" font-size="10.5" fill="var(--amber)" font-weight="700">PDVM materializes frames + virtuals; cold miss_store triggers instant PIC re-tier</text>
+              </g>
+
+              <!-- Animated Flow 4: 0.0.2 Thin Vault Prepack & Reloc Worker -->
+              <g id="flow-vault" class="flow-layer" style="display:none">
+                <path d="M158,374 L158,325 L965,325 L965,122" stroke="var(--violet)" stroke-width="2.8" fill="none" class="flow-dash" marker-end="url(#arr-violet)"/>
+                <path d="M405,300 L405,314 L870,314 L870,300" stroke="var(--sky)" stroke-width="2.2" fill="none" class="flow-dash" marker-end="url(#arr-sky)"/>
+                <text x="530" y="340" text-anchor="middle" font-size="10.5" fill="var(--violet)" font-weight="700">0.0.2 Thin Boot: load .pvpack v11 directly into CodeMemory (0 heavy compiler modules imported)</text>
+              </g>
+
+              <!-- Nodes: Row 1 (User Threads) -->
+              <g class="arch-node" data-node="cpy">
+                <rect x="24" y="46" width="186" height="72" rx="7" fill="var(--bg-card)" stroke="var(--coral)" stroke-width="1.4"/>
+                <text x="36" y="68" font-size="12" fill="var(--text)" font-weight="700">CPython 3.15.3t</text>
+                <text x="36" y="85" font-size="10" fill="var(--muted)">PEP 523 eval hook /</text>
+                <text x="36" y="99" font-size="10" fill="var(--muted)">hookless vectorcall</text>
+              </g>
+
+              <g class="arch-node" data-node="rt">
+                <rect x="258" y="46" width="220" height="72" rx="7" fill="var(--bg-card)" stroke="var(--coral)" stroke-width="1.4"/>
+                <text x="270" y="68" font-size="12" fill="var(--text)" font-weight="700">paal._rt (GNU C11)</text>
+                <text x="270" y="85" font-size="10" fill="var(--muted)">co_extra &middot; DepBlock watchers</text>
+                <text x="270" y="99" font-size="10" fill="var(--muted)">30 helpers &middot; zero libstdc++</text>
+              </g>
+
+              <g class="arch-node" data-node="deopt">
+                <rect x="532" y="46" width="220" height="72" rx="7" fill="var(--bg-card)" stroke="var(--amber)" stroke-width="1.4"/>
+                <text x="544" y="68" font-size="12" fill="var(--text)" font-weight="700">Deopt Mini-VM (PDVM)</text>
+                <text x="544" y="85" font-size="10" fill="var(--muted)">O.coldmap stackmaps</text>
+                <text x="544" y="99" font-size="10" fill="var(--muted)">lazy frames + PEA mat</text>
+              </g>
+
+              <g class="arch-node" data-node="codemem">
+                <rect x="804" y="46" width="212" height="72" rx="7" fill="var(--bg-card)" stroke="var(--emerald)" stroke-width="1.4"/>
+                <text x="816" y="68" font-size="12" fill="var(--text)" font-weight="700">CodeMemory Pools</text>
+                <text x="816" y="85" font-size="10" fill="var(--muted)">stubs / transient / opt</text>
+                <text x="816" y="99" font-size="10" fill="var(--muted)">MAP_JIT &middot; Design A reclaim</text>
+              </g>
+
+              <!-- Nodes: Row 2 (Compiler Pipeline) -->
+              <g class="arch-node" data-node="probes">
+                <rect x="24" y="184" width="226" height="114" rx="7" fill="var(--bg-card)" stroke="var(--amber)" stroke-width="1.4"/>
+                <text x="36" y="206" font-size="12" fill="var(--text)" font-weight="700">Tier-1 &amp; Profiling</text>
+                <text x="36" y="224" font-size="10" fill="var(--muted)">6 probes + InterpreterHints</text>
+                <text x="36" y="239" font-size="10" fill="var(--muted)">Non-GC RawWords store</text>
+                <text x="36" y="254" font-size="10" fill="var(--muted)">Cold miss_store PIC upgrade</text>
+                <text x="36" y="269" font-size="10" fill="var(--muted)">Profitability gating</text>
+              </g>
+
+              <g class="arch-node selected" data-node="hir">
+                <rect x="292" y="184" width="226" height="114" rx="7" fill="var(--bg-card)" stroke="var(--emerald)" stroke-width="1.8"/>
+                <text x="304" y="206" font-size="12" fill="var(--text)" font-weight="700">paal/hir (Typed SSA)</text>
+                <text x="304" y="224" font-size="10" fill="var(--muted)">209 ops &middot; 26 AOT matchers</text>
+                <text x="304" y="239" font-size="10" fill="var(--muted)">Non-pure CFG/loop splicing</text>
+                <text x="304" y="254" font-size="10" fill="var(--muted)">16-pass pipeline &middot; CFG PEA</text>
+                <text x="304" y="269" font-size="10" fill="var(--muted)">strict memory + ObjectLock</text>
+              </g>
+
+              <g class="arch-node" data-node="mir">
+                <rect x="560" y="184" width="210" height="114" rx="7" fill="var(--bg-card)" stroke="var(--sky)" stroke-width="1.4"/>
+                <text x="572" y="206" font-size="12" fill="var(--text)" font-weight="700">paal/mir + paal/cpy</text>
+                <text x="572" y="224" font-size="10" fill="var(--muted)">CPython stackref/RC macros</text>
+                <text x="572" y="239" font-size="10" fill="var(--muted)">ScalarConst provenance</text>
+                <text x="572" y="254" font-size="10" fill="var(--muted)">TSan / ASan MIR passes</text>
+                <text x="572" y="269" font-size="10" fill="var(--muted)">Direct QBE Fn builder</text>
+              </g>
+
+              <g class="arch-node" data-node="qbe">
+                <rect x="812" y="184" width="204" height="114" rx="7" fill="var(--bg-card)" stroke="var(--sky)" stroke-width="1.4"/>
+                <text x="824" y="206" font-size="12" fill="var(--text)" font-weight="700">paal/qbe + paal/asm</text>
+                <text x="824" y="224" font-size="10" fill="var(--muted)">Pure-Python SSA backend</text>
+                <text x="824" y="239" font-size="10" fill="var(--muted)">amd64 + arm64 + rv64</text>
+                <text x="824" y="254" font-size="10" fill="var(--muted)">Zero text round-trip</text>
+                <text x="824" y="269" font-size="10" fill="var(--muted)">ELF64 + Mach-O + disasm</text>
+              </g>
+
+              <!-- Nodes: Row 3 (Shared Tooling & Ecosystem) -->
+              <g class="arch-node" data-node="vault">
+                <rect x="24" y="374" width="268" height="80" rx="7" fill="var(--bg-card)" stroke="var(--violet)" stroke-width="1.4"/>
+                <text x="36" y="396" font-size="12" fill="var(--text)" font-weight="700">paal/hir/vault (v11 .pvpack)</text>
+                <text x="36" y="413" font-size="10" fill="var(--muted)">3-layer LSM &middot; wheel prepack</text>
+                <text x="36" y="427" font-size="10" fill="var(--muted)">cpu_caps &middot; lazy_compiler &middot; workers</text>
+              </g>
+
+              <g class="arch-node" data-node="llpy">
+                <rect x="314" y="374" width="246" height="80" rx="7" fill="var(--bg-card)" stroke="var(--amber)" stroke-width="1.4"/>
+                <text x="326" y="396" font-size="12" fill="var(--text)" font-weight="700">paal/llpy (&rarr; x/llpy2)</text>
+                <text x="326" y="413" font-size="10" fill="var(--muted)">404 native stubs &middot; 217 inline</text>
+                <text x="326" y="427" font-size="10" fill="var(--muted)">663 # cpy: audited &middot; exact= spec</text>
+              </g>
+
+              <g class="arch-node" data-node="tools_c">
+                <rect x="582" y="374" width="210" height="80" rx="7" fill="var(--bg-card)" stroke="var(--sky)" stroke-width="1.4"/>
+                <text x="594" y="396" font-size="12" fill="var(--text)" font-weight="700">paal/tools/c (AOT C11)</text>
+                <text x="594" y="413" font-size="10" fill="var(--muted)">C11+GNU &rarr; IR-LTO &rarr; ELF/Mach-O</text>
+                <text x="594" y="427" font-size="10" fill="var(--muted)">Compiles CPython 3.15t &amp; _rt</text>
+              </g>
+
+              <g class="arch-node" data-node="gc">
+                <rect x="814" y="374" width="202" height="80" rx="7" fill="var(--bg-card)" stroke="var(--teal)" stroke-width="1.4"/>
+                <text x="826" y="396" font-size="12" fill="var(--text)" font-weight="700">paal/gc &amp; dataclasses</text>
+                <text x="826" y="413" font-size="10" fill="var(--muted)">Walled-off concurrent GC</text>
+                <text x="826" y="427" font-size="10" fill="var(--muted)">21 AOT dc pkgs &middot; Packed &middot; Soa</text>
+              </g>
+            </svg>
+          </div>
+
+          <div class="inspector-box" id="arch-inspector">
+            <p class="mono" style="margin:0;color:var(--muted)">Click any node above to inspect its responsibilities and invariants.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 02: LIVE COMPILATION LAB -->
+      <section class="chapter" id="lab">
+        <div class="chapter-num">02 / Live Compilation Lab</div>
+        <h2>Real Artifacts Captured Directly from <code>master</code></h2>
+        <p>
+          Every snippet below was compiled live on this repository's <code>HEAD</code> (<code>cef24bcd</code>) through
+          <code>paal.hir</code>, <code>paal.llpy</code>, <code>paal.qbe</code>, and <code>paal.asm</code> for both
+          <code>amd64</code> and <code>arm64</code>. Switch functions, toggle split-view comparison (e.g.
+          <strong>Python &harr; Post-16 HIR</strong> or <strong>amd64 &harr; arm64</strong>), and inspect how
+          objects, iterators, closures, tuples, and Python frames vanish before lowering.
+        </p>
+
+        <div class="lab-shell" id="compilation-lab" style="margin-top:20px">
+          <div class="lab-toolbar">
+            <div class="seg-bar" id="lab-fn-tabs"></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="seg-btn active-emerald" id="lab-split-toggle" type="button">Split View: ON</button>
+              <button class="seg-btn" id="lab-full-toggle" type="button">ASM: Hot Path</button>
+            </div>
+          </div>
+          <div class="lab-subbar">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="mono" style="font-size:11px;color:var(--muted)">LEFT</span>
+              <div class="seg-bar" id="lab-left-tabs"></div>
+            </div>
+            <div id="lab-right-wrap" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="mono" style="font-size:11px;color:var(--muted)">RIGHT</span>
+              <div class="seg-bar" id="lab-right-tabs"></div>
+            </div>
+          </div>
+          <div class="lab-summary" id="lab-summary"></div>
+          <div class="lab-panes split" id="lab-panes"></div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 03: HIR SSA & 16 PASSES -->
+      <section class="chapter" id="hir">
+        <div class="chapter-num">03 / Durable Core: paal/hir</div>
+        <h2>Typed SSA HIR, Non-Pure Inlining &amp; the 16-Pass Pipeline</h2>
+        <p>
+          <code>paal/hir</code> follows the Maglev / HHIR / CinderX school: a flat CFG of basic blocks containing
+          typed SSA instructions, rather than Sea-of-Nodes. Its founding rule is <em>&ldquo;an instruction is typed, or
+          it is itself&rdquo;</em>: any bytecode instruction without a specialized rule lowers as a <code>Generic</code>
+          or <code>opinfo</code>-driven <code>Leaf</code>, so typing is always an incremental optimization rather than a
+          compilation barrier.
+        </p>
+
+        <div class="grid-2" style="margin:20px 0">
+          <div class="card">
+            <span class="card-kicker" style="color:var(--emerald)">4 Physical Representations</span>
+            <h3>Explicit <code>Box*</code> &amp; <code>Unbox*</code> Nodes</h3>
+            <p>
+              Every SSA value carries a static <code>Rep</code>: <code>REF</code> (64-bit CPython 3.15
+              <code>_PyStackRef</code>), <code>INT</code> (signed 59-bit machine integer), <code>FLOAT</code> (IEEE-754
+              <code>f64</code>), or <code>BOOL</code> (0/1 condition flag). Because boxing and unboxing are explicit
+              SSA nodes, <code>UnboxInt(BoxInt(x)) &rarr; x</code> composes across expressions, loop phis, and inlined
+              returns without special-case hacks.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--amber)">Deep Non-Pure Splicing</span>
+            <h3>Value-Ranked Inlining + Retraction</h3>
+            <p>
+              Early prototypes refused 50&ndash;86% of calls behind a purity wall. <code>paal/hir</code> splices
+              arbitrary callees &mdash; including attribute stores, loops, constructors, closures, <code>*args</code>/<code>**kwargs</code>
+              wrappers, and sync <code>await</code>s &mdash; attaching chained <code>CalleeFrame</code> states. A pre-lift
+              planner ranks candidate sites by loop depth and value, and post-lift retraction rescues frameless
+              <code>[FL]</code> eligibility if a cold splice bloats blocks past the budget.
+            </p>
+          </div>
+        </div>
+
+        <h3>Interactive 16-Pass Tier-2 Optimization Pipeline</h3>
+        <p>
+          Tier 1 (<code>hir_first</code>) runs a lean 4-pass pipeline (<code>FoldConstants</code>,
+          <code>SimplifyCfg</code>, <code>OptimizeRefcounts</code>, <code>EliminateGuards</code>) to collect runtime
+          feedback cheaply. Tier 2 (<code>hir</code>) runs the full 16-pass pipeline below (with a two-stage
+          profitability gate right after passes that detaches unprofitable functions back to CPython's adaptive
+          interpreter before paying QBE/ASM codegen cost). Click any pass to inspect its job:
+        </p>
+
+        <div class="panel" id="pass-stepper" style="margin-top:14px">
+          <div class="pass-strip" id="pass-strip"></div>
+          <div class="inspector-box" id="pass-detail" style="margin-top:0"></div>
+        </div>
+
+        <h3>Searchable 209-Op HIR Taxonomy (<code>paal/hir/ir/ops.py</code>)</h3>
+        <p>
+          Every concrete op has a dense <code>OP_ID</code> (<code>0..208</code>), declarative <code>OpTraits</code>
+          (<code>HEAP_FREE</code>, <code>CLOBBERING</code>, <code>FRESH_OWNED</code>, etc.), and AOT-compiled Maranget
+          decision-tree matchers (26 <code>_matchers_*.py</code> modules) replacing slow <code>isinstance</code> chains.
+        </p>
+
+        <div class="panel" id="op-explorer" style="margin-top:14px">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">
+            <input class="search-input" id="op-search" type="search" placeholder="Filter 209 HIR ops (e.g. Virtual, Guard, Array, Struct, Wide, Lock)...">
+            <span class="tag tag-emerald" id="op-count">209 ops</span>
+          </div>
+          <div class="op-grid" id="op-grid"></div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 04: FRAMES, FRAMELESS ABI, DEOPT MINI-VM -->
+      <section class="chapter" id="abi-deopt">
+        <div class="chapter-num">04 / Calling Conventions &amp; Cold Paths</div>
+        <h2>Zero-Frame Hot Paths, <code>[FL]</code>/<code>[UB]</code> Entries &amp; the Deopt Mini-VM</h2>
+        <p>
+          On real OOP Python, physical <code>_PyInterpreterFrame</code> management and cold deopt stubs are two of the
+          biggest silent killers: eager frames cost ~40&ndash;65 instructions per call, while bloated inline deopt
+          reconstruction code starves Zen 2's L1i cache (~50 cycles per executed 64B line). <code>paal</code> attacks
+          both simultaneously:
+        </p>
+
+        <div class="grid-3" style="margin-top:18px">
+          <div class="card">
+            <span class="card-kicker" style="color:var(--emerald)">Zero Physical Frames</span>
+            <h3><code>[FL]</code> &amp; <code>[UB]</code> Register ABI</h3>
+            <p>
+              Eligible functions compile a secondary <code>fast_frameless_entry</code> taking
+              <code>(tstate, func, tid, a0..a6)</code> straight in machine registers &mdash; zero datastack frame push,
+              zero <code>localsplus</code> writes. The typed unboxed ABI (<code>[UB]</code>) goes further: passing raw
+              signed 59-bit integers, returning unboxed <code>f64</code>, or returning multi-value records/tuples via
+              caller stack out-buffers without boxing.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--amber)">Lazy Callee Frames</span>
+            <h3>Non-Pure Spliced Call-Outs</h3>
+            <p>
+              Inside a spliced callee, no physical frame exists on the hot path. If a spliced body must invoke an
+              un-inlined callee or raise an exception, <code>hir_push_callee</code> / <code>hir_own_pushed</code> /
+              <code>hir_finish_pushed</code> materialize the exact chain of CPython frames lazily &mdash; preserving
+              exact tracebacks, <code>sys._getframe()</code>, <code>f_locals</code>, and <code>__del__</code> ordering.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--coral)">-32% to -47% Code Size</span>
+            <h3><code>O.coldmap</code> + <code>PDVM</code> Mini-VM</h3>
+            <p>
+              Instead of emitting thousands of cold reconstruction instructions per guard, QBE's generic
+              <code>O.coldmap</code> emits compact stackmaps and a 2-instruction per-site stub jumping to a shared
+              trampoline. <code>paal/_rt/hir_deopt_vm.c</code> interprets compact <code>PDVM</code> v2 bytecode to
+              box scalars, materialize virtual records/tuples/lists/dicts/closures, unlock active locks, and hand off
+              to <code>_PyEval_EvalFrameDefault</code>.
+            </p>
+          </div>
+        </div>
+
+        <div class="callout callout-emerald" style="margin-top:20px">
+          <div class="callout-title">Watcher-Driven <code>DepSet</code> &amp; Zero-Probe <code>miss_store</code> PICs</div>
+          <p style="margin:0">
+            Rather than polling <code>tp_version_tag</code>, <code>func_code</code>, and global dicts on every iteration,
+            each compiled artifact registers its assumptions with CPython's type, function, and dict watchers inside one
+            <code>PaalDepBlock</code> validity word checked once at entry. When a monomorphic guard does miss in steady
+            state, a cold <code>miss_store</code> records the unseen type or callee with zero hot-path cost and triggers
+            an instant 2&ndash;6-way polymorphic inline cache (PIC) upgrade without an extra profiling tier round-trip.
+          </p>
+        </div>
+      </section>
+
+      <!-- CHAPTER 05: FREE-THREADED 3.15t -->
+      <section class="chapter" id="freethreaded">
+        <div class="chapter-num">05 / Free-Threaded Only</div>
+        <h2>Engineered for <code>--disable-gil</code> From Day One</h2>
+        <p>
+          <code>paal</code> does not have a single-threaded mode and does not ship GIL shims. Every single-threaded
+          global switch (<code>ST_HEAD_ADDR</code>) was deliberately deleted from the runtime and compiler. Target
+          workloads are large, multithreaded, server-style processes on free-threaded CPython <code>3.15.3t</code>:
+        </p>
+
+        <div class="grid-2" style="margin-top:18px">
+          <div class="card">
+            <h3><code>memory_model='strict'</code> + <code>ObjectLock</code></h3>
+            <p>
+              By default, <code>paal</code> preserves cross-object linearizability across shared mutable heap objects
+              via a fail-closed <code>OpTraits.HEAP_FREE</code> allowlist. To recover loop-hoisted attribute and array
+              speed soundly under free-threading, <code>HoistInvariants</code> emits non-blocking
+              <code>ObjectLock</code> guards (<code>ob_mutex</code> try-lock + <code>managed_dict == NULL</code>),
+              marking locked stores <code>StoreField(locked=True)</code> to skip per-iteration atomic CAS while keeping
+              sibling stores deadlock-free (<code>trylock_only=True</code>). Opt-in <code>memory_model='relaxed'</code>
+              is available for callers wanting Java/C++-style non-atomic hoisting.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Clean-Heap Isolation &amp; Fork Quiescing</h3>
+            <p>
+              Under CPython 3.15t's mimalloc allocator, allocating long-lived objects on short-lived compiler threads
+              pins sparse GC segments permanently. <code>paal/workers/</code> isolates transient compiler churn onto
+              ephemeral <code>ScratchRunner</code> threads that drain freelists and retire after idle, while committing
+              surviving metadata strictly onto <code>CleanRunner</code>. Before <code>os.fork()</code>,
+              <code>PaalForkHook</code> cooperatively cancels in-flight compiles, joins all runtime OS threads (waiting
+              for Linux <code>/proc/self/task/&lt;tid&gt;</code> reap), and restarts cleanly in the child.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Biased Refcounts, <code>_PyStackRef</code> &amp; QSBR</h3>
+            <p>
+              Inline refcount fast paths respect 3.15t's biased layout (immortal check &rarr; owning thread plain store
+              &rarr; atomic/BRC cold path), unified 3-bit <code>_PyStackRef</code> tags
+              (<code>PyStackRef_NULL_BITS == 1</code>), and lock-free QSBR reads (<code>_Py_TryIncrefCompare</code>) on
+              shared containers. Settled compiled code writes <strong>zero</strong> shared counters.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Detaching Locks &amp; CPython Watcher Races</h3>
+            <p>
+              <code>rt_lock</code> uses CPython's detaching <code>PyMutex</code> so waiting compile threads never stall
+              <code>_PyEval_StopTheWorld</code>. <code>watches.c</code> guards <code>deps_watch_func</code> with a
+              16-slot <code>FuncInflightMod</code> ring against CPython's pre-STW <code>handle_func_event</code>
+              window, and <code>paal/_rt</code> avoids holding non-detaching locks across any allocation or
+              <code>Py_DECREF</code>.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 06: LLPY & LLPY2 -->
+      <section class="chapter" id="llpy">
+        <div class="chapter-num">06 / Pure-Python Intrinsics</div>
+        <h2><code>paal/llpy</code> &amp; the Evolving <code>llpy2</code> Vision</h2>
+        <p>
+          Historically, extending a CPython JIT meant writing thousands of lines of C helper functions &mdash; which are
+          opaque to the JIT's optimizer, force caller-saved register spills across every call, and pay
+          <code>__tls_get_addr</code> on <code>--enable-shared</code> builds. <code>paal/llpy</code> flips that model:
+          low-level runtime intrinsics are written in readable, <code>mypy</code>-checked Python and compiled straight
+          from AST into <code>paal.mir</code> SSA IR.
+        </p>
+
+        <div class="grid-3" style="margin:18px 0">
+          <div class="card">
+            <div class="kpi-val" style="color:var(--amber)">190 &rarr; 30</div>
+            <div class="kpi-lbl">C runtime helpers remaining in <code>paal._rt</code> (only 11 in <code>helpers.c</code>)</div>
+          </div>
+          <div class="card">
+            <div class="kpi-val" style="color:var(--emerald)">404 / 217</div>
+            <div class="kpi-lbl">Registered immortal <code>@mir_fn</code> stubs / <code>@mir_inline</code> templates across 19 modules</div>
+          </div>
+          <div class="card">
+            <div class="kpi-val" style="color:var(--sky)">663</div>
+            <div class="kpi-lbl">Mandatory <code># cpy: file:symbol</code> annotations auditing every CPython 3.15.3t internal dependency</div>
+          </div>
+        </div>
+
+        <p>
+          <strong>Why it wins on speed, not just hygiene:</strong> <code>@mir_inline</code> functions expand directly
+          into a caller's MIR graph with callsite <code>exact={'dict_obj': frozendict}</code> static-type folding,
+          inline MIR/QBE atomics (<code>ldarl</code>, <code>stlrl</code>, <code>casb</code>, ARMv8.1 LSE
+          <code>casalb</code>), and <code>tstate</code> already pinned in a register. Every <code>llpy</code> stub
+          assembles cleanly for both <code>amd64</code> and <code>arm64</code> and caches into the 0.0.2 Vault prepack.
+        </p>
+        <p>
+          <strong>The durable idea:</strong> whatever syntax or IR evolution follows, <code>paal</code> keeps CPython
+          runtime fast paths in a typed low-level Python dialect that compiles directly into the JIT's own IR (rather
+          than growing an opaque C helper library). Today that is <code>paal/llpy</code>.
+        </p>
+        <p>
+          <strong>Where it is headed (<code>x/llpy2</code>):</strong> An early next-generation prototype exploring
+          unifying <code>paal/llpy</code>, CPython header layout extraction (<code>cimport</code> via
+          <code>paal/tools/c</code>, eliminating hand-maintained <code>offsetof</code> tables), zero-annotation affine
+          ownership &amp; NLL borrow checking (catching <code>PyRef</code> leaks and double-frees statically), and a
+          Mini-Miri pure-Python ABI simulator. Like everything else in the tree, it exists to make CPython JIT
+          development safer, faster, and less C-bound.
+        </p>
+      </section>
+
+      <!-- CHAPTER 07: BACKEND -->
+      <section class="chapter" id="backend">
+        <div class="chapter-num">07 / Pure-Python Codegen Backend</div>
+        <h2><code>paal/mir</code> &rarr; <code>paal/qbe</code> &rarr; <code>paal/asm</code></h2>
+        <p>
+          <code>paal</code> has <strong>zero external compiler dependencies</strong>: no LLVM, no libgccjit, no system
+          assembler. Its backend is a three-layer pure-Python stack targeting <code>amd64</code> and <code>arm64</code>
+          on Linux and macOS (plus <code>rv64</code> in QBE) with zero text round-tripping on the normal compile path,
+          while preserving byte-identical IL and assembly text rendering/parsing for diagnostics and tests.
+        </p>
+
+        <div class="grid-3" style="margin-top:18px">
+          <div class="card">
+            <span class="card-kicker" style="color:var(--sky)">Target-Independent IR</span>
+            <h3><code>paal/mir</code> &amp; <code>paal/cpy</code></h3>
+            <p>
+              <code>paal/cpy</code> expresses CPython 3.15t stackref and refcount protocols as late-expanded MIR
+              macros, keeping HIR passes blind to refcount CFG diamonds. <code>paal/mir</code> tracks
+              <code>ScalarConst</code> provenance (preventing integer/address collisions in Vault relocations), builds
+              QBE <code>Fn</code>s directly in memory, and includes zero-overhead-when-off TSan and ASan MIR
+              instrumentation passes.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--violet)">SSA Optimizer &amp; Regalloc</span>
+            <h3><code>paal/qbe</code></h3>
+            <p>
+              Started as a byte-identical Python port of C QBE, then diverged aggressively for JIT &amp; AOT quality:
+              <code>O.coldmap</code> stackmaps, <code>O.retaddr</code>, <code>jmptab</code> jump tables with
+              <code>jmptab</code>-scoped GVN, <code>readtp</code>, <code>ctz</code>/<code>clz</code>/<code>bswap</code>/<code>popcnt</code>/<code>rot*</code>,
+              exact interference-graph stack coloring, cold spill sinking, ARM64 PC-relative literal pools &amp;
+              <code>stp</code>/<code>ldp</code> pairing, ARMv8.1 LSE <code>casalb</code>, and explicit
+              <code>Analyses</code> invalidation tracking.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--amber)">Encode &middot; Decode &middot; Link</span>
+            <h3><code>paal/asm</code></h3>
+            <p>
+              Declarative spec-driven assembler, disassembler, gas-dialect parser, ELF64 &amp; Mach-O object
+              writer/reader, and in-memory relocation linker. Verified byte-for-byte against <code>llvm-mc</code> and
+              GNU <code>as</code> across <strong>13,734 unique <code>amd64</code></strong> instructions (including
+              SSE2/SSE4.1/AVX/AVX2/FMA3) and <strong>3,224 unique <code>arm64</code></strong> instructions (including
+              8/16/32/64-bit NEON), failing closed on every invalid operand.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 08: C11 _RT & 0.0.2 VAULT -->
+      <section class="chapter" id="rt-vault">
+        <div class="chapter-num">08 / Native Kernel &amp; 0.0.2 Delivery</div>
+        <h2>Compact GNU C11 <code>paal._rt</code> &amp; the 0.0.2 Vault Prepack</h2>
+
+        <div class="grid-2" style="margin-top:16px">
+          <div class="card">
+            <span class="card-kicker" style="color:var(--coral)">22 .c + 19 .h &middot; -std=gnu11</span>
+            <h3>Zero C++ Runtime Dependency</h3>
+            <p>
+              Converted cleanly from C++20 to pure GNU C11 (<code>docs/144</code>): zero <code>libstdc++</code>, zero
+              <code>libgcc_s</code>, <code>-fvisibility=hidden</code> with <code>PyInit__rt</code> as the sole dynamic
+              export. Uses GNU/Clang <code>__attribute__((cleanup))</code> RAII guards (<code>raii.h</code>),
+              <code>_Generic</code>/<code>_Static_assert</code> compile-time method signature checks + generated
+              <code>_registry.c</code>, lifetime-segregated 2 MiB executable <code>CodeMemory</code> pools
+              (<code>stubs</code> / <code>transient</code> / <code>optimized</code>) backed by an intrusive treap with
+              macOS <code>MAP_JIT</code> + hardware W^X, and Design A zero-STW code reclamation (<code>reclaim.c</code>).
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-kicker" style="color:var(--violet)">What Makes 0.0.2 Practical</span>
+            <h3>v11 <code>.pvpack</code> Prepack &amp; Thin Boot</h3>
+            <p>
+              A pure-Python compiler's Achilles' heel is cold-start compile latency and GC heap bloat. Installed
+              <code>0.0.2</code> wheels solve both by default (<code>self_accel='prepack'</code>,
+              <code>use_reloc_worker=True</code>, <code>lazy_compiler=True</code>):
+            </p>
+            <ul style="margin:8px 0 0;padding-left:18px;font-size:14px;color:var(--text-2)">
+              <li><strong>3-layer LSM storage:</strong> Read-only wheel-bundled baseline pack + per-package <code>__pycache__/__paal__/11/</code> + optional shared cache, keyed by 64-bit <code>cpu_caps</code> and cryptographic ABI epoch manifests.</li>
+              <li><strong>Zero heavy compiler modules at boot:</strong> <code>paal.install()</code> drops from ~1,290 ms to <strong>261&ndash;274 ms</strong>, cutting live GC objects <strong>-62.1%</strong> and RSS <strong>-51.3%</strong>.</li>
+              <li><strong>Prepacked reloc workers:</strong> Cold misses offload QBE+ASM to isolated worker subprocesses (guarded by zero-poll <code>pidfd_open</code>/<code>kqueue</code> watchdogs) running precompiled backend code out of the wheel.</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3 style="margin-top:26px">0.0.2 Thin Vault Boot Footprint (<code>docs/141</code>, Bundled Prepack + Reloc Workers)</h3>
+        <div class="table-wrap" style="margin-top:10px">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Metric (Fresh Subprocess, 434 Bundled Artifacts + 253 llpy Stubs, 5.82 MiB zstd)</th>
+                <th class="num"><code>lazy_compiler=False</code></th>
+                <th class="num"><code>lazy_compiler=True</code> (0.0.2 default)</th>
+                <th class="num">Delta</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>paal.install()</code> wall time (Django / FastAPI apps)</td>
+                <td class="num">~1,290 ms</td>
+                <td class="num"><strong>261&ndash;274 ms</strong></td>
+                <td class="num" style="color:var(--emerald)"><strong>~4.7&times; faster</strong></td>
+              </tr>
+              <tr>
+                <td>Live GC objects (<code>gc.get_objects()</code>)</td>
+                <td class="num">139,844</td>
+                <td class="num"><strong>53,003</strong></td>
+                <td class="num" style="color:var(--emerald)"><strong>&minus;62.1% (&minus;86,841)</strong></td>
+              </tr>
+              <tr>
+                <td>Peak RSS (<code>ru_maxrss</code>)</td>
+                <td class="num">116.9 MiB</td>
+                <td class="num"><strong>56.9 MiB</strong></td>
+                <td class="num" style="color:var(--emerald)"><strong>&minus;51.3% (&minus;60.0 MiB)</strong></td>
+              </tr>
+              <tr>
+                <td>Loaded heavy compiler modules (<code>qbe</code>, <code>asm</code>, <code>hir.passes</code>, &hellip;)</td>
+                <td class="num">195</td>
+                <td class="num"><strong>0</strong></td>
+                <td class="num" style="color:var(--emerald)"><strong>Zero at boot</strong></td>
+              </tr>
+              <tr>
+                <td><code>gc.collect()</code> median pause (quiet / loaded)</td>
+                <td class="num">22.08 / 41.48 ms</td>
+                <td class="num"><strong>4.72 / 18.79 ms</strong></td>
+                <td class="num" style="color:var(--emerald)"><strong>2.2&ndash;4.7&times; faster</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- CHAPTER 09: SUPPORTING ARSENAL -->
+      <section class="chapter" id="arsenal">
+        <div class="chapter-num">09 / Everything Serves the CPython JIT</div>
+        <h2>Why This Repo Also Has a C Compiler, Custom Dataclasses &amp; a Concurrent GC</h2>
+        <p>
+          Visitors browsing <code>paal/</code> are often surprised to find a C11 compiler, an AOT dataclass generator,
+          and a concurrent cycle collector inside a Python JIT repository. None of them are side projects &mdash; each
+          exists for one explicit reason: making <code>paal</code> a faster, cleaner, more self-sufficient CPython JIT
+          for large server processes.
+        </p>
+
+        <div class="arsenal-grid">
+          <div class="arsenal-card" style="--card-accent:var(--sky)">
+            <h3><code>paal/tools/c</code> <span class="tag tag-sky">Pure-Python C11 + Linkers</span></h3>
+            <div class="arsenal-why">PURPOSE: Compile CPython's own C internals &amp; _rt straight into our IR</div>
+            <p>
+              Built on <code>paal/qbe</code> and <code>paal/asm</code> with a native preprocessor, recursive-descent
+              C11+GNU parser, typed SSA C-IR with IR-level LTO, and pure-Python ELF64 &amp; Mach-O linkers. As a
+              forcing function, it already compiles and links all 204 core TUs + 22 shared extensions of free-threaded
+              CPython <code>3.15.3t</code> (running within <strong>1.19&times;</strong> of <code>gcc -O3</code>;
+              pure-C runtime <strong>1.09&times;</strong>) and links <code>paal._rt</code> with <strong>1.00&times;</strong>
+              JIT parity.
+            </p>
+          </div>
+          <div class="arsenal-card" style="--card-accent:var(--emerald)">
+            <h3><code>paal/utils/dataclasses</code> <span class="tag tag-emerald">21 AOT Packages</span></h3>
+            <div class="arsenal-why">PURPOSE: Keep our pure-Python compiler fast, compact &amp; GC-polite</div>
+            <p>
+              A drop-in superset of stdlib <code>dataclasses</code> driven by <code>paal/utils/pygen</code>: two-stage
+              AOT codegen (97.2% startup AOT hit rate), <code>no_gc=True</code> / <code>unboxed=True</code> native
+              structs backed by <code>PaalStructMeta</code>, <code>inline=True</code> field flattening,
+              <code>dc.Packed</code> &amp; <code>dc.Soa[T]</code> columnar storage, and <i>O</i>(1) <code>short</code>/<code>or_none</code>
+              reprs that never trigger arbitrary user <code>__repr__</code> during compiler debugging.
+            </p>
+          </div>
+          <div class="arsenal-card" style="--card-accent:var(--teal)">
+            <h3><span><code>paal/gc</code> + <code>_rt/gc*.c</code></span> <span class="tag tag-sky">Experimental Bolt-On</span></h3>
+            <div class="arsenal-why">PURPOSE: Kill 300+ ms STW GC pauses in large, long-running Python servers</div>
+            <p>
+              Strictly walled-off C-extension concurrent cycle collector (zero CPython patches, zero hidden symbols,
+              never imported eagerly by <code>paal</code>). Uses an out-of-line 2-level <code>MarkBitmap</code> and
+              18 lock-safe DFS walkers that leave zero permanent <code>ob_ref_shared</code> pollution, cutting
+              full-heap STW pauses on 5.73M tracked objects by <strong>15.0&times;</strong> (<code>555.5 ms &rarr; 37.0 ms</code>, 0 leaked).
+            </p>
+          </div>
+          <div class="arsenal-card" style="--card-accent:var(--amber)">
+            <h3><span><code>paal/rote</code> &amp; <code>paal/viz</code></span> <span class="tag tag-amber">Oracle &amp; Inspector</span></h3>
+            <div class="arsenal-why">PURPOSE: Independent correctness oracle &amp; zero-dep IR/trace observability</div>
+            <p>
+              <code>paal/rote</code> is an independent template engine (zero imports of <code>paal/hir</code>, enforced
+              by CI) that unrolls CPython's specializing inline caches directly as a measuring stick and backend
+              forcing function. <code>paal/viz</code> is an opt-in black-box trace recorder and static HTML report
+              generator (<code>python -m paal.viz --demo -o report.html</code>) for inspecting HIR, QBE IL, native ASM,
+              guards, and deopts.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 10: CODEBASE ANATOMY & SOUNDNESS -->
+      <section class="chapter" id="anatomy">
+        <div class="chapter-num">10 / Live Codebase Anatomy &amp; Verification</div>
+        <h2>What the Tree Weighs Right Now &amp; How Soundness Is Enforced</h2>
+        <p>
+          Measured directly on <code>HEAD</code> (<code>cef24bcd</code>) with <code>python -m paal.tools.srcmetrics paal</code>
+          (excluding test suites and <code>ref/</code> submodules): <strong>1,076 files</strong>,
+          <strong>305,921 non-generated LOC</strong> (<strong>297,776</strong> excluding the two CPython bytecode
+          definition snapshots in <code>pyops/csrc/</code>) plus <strong>100,125 AOT-generated LOC</strong> across 50
+          <code>@paal-generated</code> files &mdash; backed by <strong>~129k LOC of dedicated tests</strong>.
+        </p>
+
+        <div class="panel" style="margin:18px 0">
+          <div class="panel-head">
+            <div class="panel-title">Subsystem Breakdown (<code>paal/</code> non-test LOC)</div>
+            <div style="display:flex;gap:12px;font-family:var(--mono);font-size:11.5px">
+              <span style="display:inline-flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:2px;background:var(--emerald);display:inline-block"></span>Hand-written</span>
+              <span style="display:inline-flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:2px;background:var(--violet);opacity:0.75;display:inline-block"></span>AOT-generated</span>
+            </div>
+          </div>
+          <div id="loc-chart"></div>
+          <div class="bench-detail" id="loc-detail" style="margin-top:14px">Hover or click any subsystem row to inspect its role and file count.</div>
+        </div>
+
+        <h3>Multi-Layer Soundness Harness</h3>
+        <div class="grid-3" style="margin-top:14px">
+          <div class="card">
+            <h3>CPython Stdlib Soak</h3>
+            <p>
+              <code>python -m paal.tools.soak --full</code> runs <strong>111 official CPython test modules</strong>
+              differentially (plain vs JIT, 3 rounds each, hooked &amp; hookless) and flags any differing failure,
+              count, or crash.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Differential JIT Fuzzer</h3>
+            <p>
+              <code>paal/tests/fuzz/</code> combines synthetic AST &amp; raw 3.15.3t bytecode fuzzing
+              (14.9M+ malformed bytecodes tested), pass-bisection oracles, long-lived session polluters, and isolated
+              <code>_testcapi.set_nomemory</code> OOM injection.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Refcounts &amp; Sanitizers</h3>
+            <p>
+              <code>--hir-refs 8</code> audits reference counts across every forced deopt exit; 3-layer TSan and
+              4-layer Clang ASan+UBSan instrument CPython, C11 <code>_rt</code>, and JIT-emitted MIR directly;
+              <code>x/a64/</code> verifies live <code>arm64</code> execution under <code>qemu-aarch64</code>.
+            </p>
+          </div>
+        </div>
+
+        <div class="callout callout-sky" style="margin-top:24px">
+          <div class="callout-title">Continue Reading</div>
+          <p style="margin:0">
+            Want the engineering war stories behind how <code>paal</code> got here, what was tried and thrown away, the
+            honest list of caveats, and where it is headed past <code>0.0.2</code>? Head to
+            <a href="./journey.html"><strong>Journey, Hard Lessons &amp; Roadmap &rarr;</strong></a>
+          </p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div><strong>paal</strong> &mdash; Python Adaptive Assembly Layer &middot; BSD-3-Clause (PSF-2 for <code>llpy/lib</code> &amp; <code>pyops</code>, MIT for <code>qbe</code>)</div>
+      <div class="footer-links">
+        <a href="./index.html">Overview</a>
+        <a href="./tour.html">Technical Tour</a>
+        <a href="./journey.html">Journey &amp; Roadmap</a>
+        <a href="https://github.com/wrmsr/paal" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://pypi.org/project/paal/" target="_blank" rel="noopener">PyPI</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./assets/app.mjs"></script>
+</body>
+</html>
