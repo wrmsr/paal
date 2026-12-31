@@ -383,6 +383,7 @@ py_has_generic_getattr(PyObject *module, PyObject *arg)
 
     return PyBool_FromLong(((PyTypeObject *)arg)->tp_getattro == PyObject_GenericGetAttr);
 }
+
 RT_METHOD(
     has_generic_getattr,
     py_has_generic_getattr,
@@ -407,6 +408,7 @@ py_type_version(PyObject *module, PyObject *arg)
 
     return PyLong_FromUnsignedLong(assign_type_version((PyTypeObject *)arg));
 }
+
 RT_METHOD(
     type_version,
     py_type_version,
@@ -439,6 +441,7 @@ py_type_keys_overflowed(PyObject *module, PyObject *arg)
     Py_ssize_t nentries = FT_ATOMIC_LOAD_SSIZE_ACQUIRE(keys->dk_nentries);
     return PyBool_FromLong(usable == 0 && nentries >= 20);
 }
+
 RT_METHOD(
     type_keys_overflowed,
     py_type_keys_overflowed,
@@ -511,6 +514,7 @@ py_type_inline_keys(PyObject *module, PyObject *arg)
 
     return tup;
 }
+
 RT_METHOD(
     type_inline_keys,
     py_type_inline_keys,
@@ -533,6 +537,7 @@ py_code_version(PyObject *module, PyObject *arg)
     uint32_t version = ((PyCodeObject *)arg)->co_version;
     return PyLong_FromUnsignedLong(version >= 2 ? version : 0);  // (pycore_function.h: FUNC_VERSION_FIRST_VALID)
 }
+
 RT_METHOD(
     code_version,
     py_code_version,
@@ -631,6 +636,7 @@ py_plan_instance_attr(PyObject *module, PyObject *args)
 
     return Py_BuildValue("(Inn)", version, value_offset, valid_offset);
 }
+
 RT_METHOD(
     plan_instance_attr,
     py_plan_instance_attr,
@@ -714,6 +720,7 @@ py_plan_class_attr(PyObject *module, PyObject *args)
 
     return Py_BuildValue("(IINI)", version, meta_version, value, vversion);
 }
+
 RT_METHOD(
     plan_class_attr,
     py_plan_class_attr,
@@ -819,6 +826,7 @@ py_plan_class_value(PyObject *module, PyObject *args)
 
     return Py_BuildValue("(IInN)", version, keys_version, valid_offset, value);
 }
+
 RT_METHOD(
     plan_class_value,
     py_plan_class_value,
@@ -915,6 +923,7 @@ py_plan_instance_method(PyObject *module, PyObject *args)
 
     return Py_BuildValue("(NIIn)", func, version, keys_version, valid_offset);
 }
+
 RT_METHOD(
     plan_instance_method,
     py_plan_instance_method,
@@ -970,6 +979,7 @@ py_plan_slot_attr(PyObject *module, PyObject *args)
 
     return Py_BuildValue("(In)", version, offset);
 }
+
 RT_METHOD(
     plan_slot_attr,
     py_plan_slot_attr,
@@ -1026,6 +1036,7 @@ py_plan_member_attr(PyObject *module, PyObject *args)
 
     return Py_BuildValue("(Ins)", version, offset, kind);
 }
+
 RT_METHOD(
     plan_member_attr,
     py_plan_member_attr,
@@ -1092,6 +1103,7 @@ py_plan_getset_attr(PyObject *module, PyObject *args)
         (unsigned long long)closure_addr
     );
 }
+
 RT_METHOD(
     plan_getset_attr,
     py_plan_getset_attr,
@@ -1175,6 +1187,7 @@ py_plan_tuple_field(PyObject *module, PyObject *args)
 
     return Py_BuildValue("(In)", version, index);
 }
+
 RT_METHOD(
     plan_tuple_field,
     py_plan_tuple_field,
@@ -1271,6 +1284,7 @@ py_plan_own_value(PyObject *module, PyObject *args)
 
     return Py_BuildValue("(Inn)", version, inline_value_offset(type, index), inline_valid_offset(type));
 }
+
 RT_METHOD(
     plan_own_value,
     py_plan_own_value,
@@ -1364,6 +1378,7 @@ py_plan_store_attr(PyObject *module, PyObject *args)
         /*disallow_audit=*/false
     );
 }
+
 RT_METHOD(
     plan_store_attr,
     py_plan_store_attr,
@@ -1402,6 +1417,7 @@ py_plan_field_store(PyObject *module, PyObject *args)
         /*disallow_audit=*/true
     );
 }
+
 RT_METHOD(
     plan_field_store,
     py_plan_field_store,
@@ -1469,6 +1485,7 @@ py_plan_member_store(PyObject *module, PyObject *args)
 
     return Py_BuildValue("(Ins)", version, offset, kind);
 }
+
 RT_METHOD(
     plan_member_store,
     py_plan_member_store,
@@ -1500,6 +1517,7 @@ py_plan_ctor_alloc(PyObject *module, PyObject *arg)
 
     Py_RETURN_TRUE;
 }
+
 RT_METHOD(
     plan_ctor_alloc,
     py_plan_ctor_alloc,
@@ -1533,6 +1551,7 @@ py_plan_list_subclass_alloc(PyObject *module, PyObject *arg)
 
     Py_RETURN_TRUE;
 }
+
 RT_METHOD(
     plan_list_subclass_alloc,
     py_plan_list_subclass_alloc,
@@ -1761,11 +1780,10 @@ py_immutable_vectorcall(PyObject *module, PyObject *arg)
 
     return PyLong_FromUnsignedLongLong(0);
 }
+
 RT_METHOD(
     immutable_vectorcall,
     py_immutable_vectorcall,
     METH_O,
     PyDoc_STR("Return tp_vectorcall address for an immutable built-in type, or 0.")
 );
-
-

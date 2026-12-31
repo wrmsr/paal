@@ -1303,6 +1303,7 @@ py_reclaim_code_memory(PyObject *Py_UNUSED(module), PyObject *args, PyObject *kw
         "pending", (Py_ssize_t)(atomic_load_explicit(&g_retired_count, memory_order_relaxed))
     );
 }
+
 RT_METHOD(
     reclaim_code_memory,
     py_reclaim_code_memory,
@@ -1348,6 +1349,7 @@ py_set_code_budget(PyObject *Py_UNUSED(module), PyObject *args, PyObject *kwargs
 
     return budget_build_stats_dict();
 }
+
 RT_METHOD(
     set_code_budget,
     py_set_code_budget,
@@ -1376,6 +1378,7 @@ py_sweep_code_cache(PyObject *module, PyObject *args, PyObject *kwargs)
 
     return sweep_code_cache_impl(state, force != 0);
 }
+
 RT_METHOD(
     sweep_code_cache,
     py_sweep_code_cache,

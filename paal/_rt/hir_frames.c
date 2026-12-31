@@ -58,6 +58,7 @@ hir_note_resume(
         note_deopt(tstate, state, callee_state, callee_state->code, NULL, callee_offset, false);
     }
 }
+
 RT_HELPER("hir_note_resume", hir_note_resume);
 
 
@@ -288,6 +289,7 @@ hir_push_callee(
     tstate->current_frame = frame;
     return frame;
 }
+
 RT_HELPER("hir_push_callee", hir_push_callee);
 
 
@@ -366,6 +368,7 @@ hir_leave_callee(
 
     return 0;
 }
+
 RT_HELPER("hir_leave_callee", hir_leave_callee);
 
 
@@ -469,6 +472,7 @@ hir_own_pushed(
         }
     }
 }
+
 RT_HELPER("hir_own_pushed", hir_own_pushed);
 
 
@@ -646,6 +650,7 @@ hir_finish_pushed(
 
     return result;
 }
+
 RT_HELPER("hir_finish_pushed", hir_finish_pushed);
 
 
@@ -789,6 +794,7 @@ hir_frameless_push_deopt(
 
     (void)saved_frameless_vec_push(stack, sf);
 }
+
 RT_HELPER("hir_frameless_push_deopt", hir_frameless_push_deopt);
 
 
@@ -1029,6 +1035,7 @@ hir_frameless_finish(
         finish_flags
     );
 }
+
 RT_HELPER("hir_frameless_finish", hir_frameless_finish);
 
 
@@ -1040,6 +1047,7 @@ hir_direct_deopt(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeState *c
 {
     return resume_in_interpreter(tstate, frame, code_state);
 }
+
 RT_HELPER("hir_direct_deopt", hir_direct_deopt);
 
 
@@ -1048,6 +1056,7 @@ hir_direct_leave(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     clear_and_pop_frame(tstate, frame);
 }
+
 RT_HELPER("hir_direct_leave", hir_direct_leave);
 
 
@@ -1076,6 +1085,7 @@ hir_gen_ended(PyThreadState *tstate, PyGenObject *gen, CodeState *code_state, Py
     Py_DECREF(result);
     return NULL;
 }
+
 RT_HELPER("hir_gen_ended", hir_gen_ended);
 
 
@@ -1106,6 +1116,5 @@ hir_send_ended(
     return ((_PyThreadStateImpl *)tstate)->generator_return_kind == GENERATOR_YIELD
         ? 0 : 1;
 }
+
 RT_HELPER("hir_send_ended", hir_send_ended);
-
-

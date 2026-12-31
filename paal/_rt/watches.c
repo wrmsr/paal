@@ -540,6 +540,7 @@ global_watch_refill_in(PyObject *globals, PyObject *builtins, PyObject *name, Gl
 
     _Py_atomic_store_uint64_relaxed(&cell->watch_throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
 }
+
 RT_HELPER("rt_global_watch_refill_in", global_watch_refill_in);
 
 
@@ -1455,6 +1456,7 @@ py_global_cells_alloc(PyObject *Py_UNUSED(module), PyObject *arg)
 
     return PyLong_FromUnsignedLongLong((unsigned long long)addr);
 }
+
 RT_METHOD(
     global_cells_alloc,
     py_global_cells_alloc,
@@ -1475,6 +1477,7 @@ py_global_cells_release(PyObject *Py_UNUSED(module), PyObject *args)
     global_cells_release((uintptr_t)addr, (size_t)nbytes);
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     global_cells_release,
     py_global_cells_release,
@@ -1488,6 +1491,7 @@ py_global_watch_available(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args)
 {
     return PyBool_FromLong(global_watch_available());
 }
+
 RT_METHOD(
     global_watch_available,
     py_global_watch_available,
@@ -1506,6 +1510,7 @@ py_deps_alloc(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
 
     return PyLong_FromUnsignedLongLong((unsigned long long)addr);
 }
+
 RT_METHOD(
     deps_alloc,
     py_deps_alloc,
@@ -1525,6 +1530,7 @@ py_deps_release(PyObject *Py_UNUSED(module), PyObject *arg)
     deps_release((uintptr_t)addr);
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     deps_release,
     py_deps_release,
@@ -1562,6 +1568,7 @@ py_deps_watch_global(PyObject *Py_UNUSED(module), PyObject *args)
         expected
     ));
 }
+
 RT_METHOD(
     deps_watch_global,
     py_deps_watch_global,
@@ -1582,6 +1589,7 @@ py_deps_watch_type(PyObject *Py_UNUSED(module), PyObject *args)
 
     return PyBool_FromLong(deps_watch_type((uintptr_t)addr, cls, (uint32_t)version));
 }
+
 RT_METHOD(
     deps_watch_type,
     py_deps_watch_type,
@@ -1622,6 +1630,7 @@ py_deps_watch_func(PyObject *Py_UNUSED(module), PyObject *args)
         (uint32_t)version
     ));
 }
+
 RT_METHOD(
     deps_watch_func,
     py_deps_watch_func,
@@ -1640,6 +1649,7 @@ py_deps_is_valid(PyObject *Py_UNUSED(module), PyObject *arg)
 
     return PyBool_FromLong(deps_is_valid((uintptr_t)addr));
 }
+
 RT_METHOD(
     deps_is_valid,
     py_deps_is_valid,
@@ -1682,6 +1692,7 @@ py_abc_setup(PyObject *Py_UNUSED(module), PyObject *args)
         token
     ));
 }
+
 RT_METHOD(
     abc_setup,
     py_abc_setup,
@@ -1695,6 +1706,7 @@ py_abc_counter_addr(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
 {
     return PyLong_FromUnsignedLongLong((unsigned long long)(abc_counter_addr()));
 }
+
 RT_METHOD(
     abc_counter_addr,
     py_abc_counter_addr,
@@ -1714,6 +1726,7 @@ py_sga_setup(PyObject *Py_UNUSED(module), PyObject *args)
 
     return PyBool_FromLong(sga_setup((PyTypeObject *)sga_type, version));
 }
+
 RT_METHOD(
     sga_setup,
     py_sga_setup,
@@ -1734,6 +1747,7 @@ py_sga_origin_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
 
     return Py_BuildValue("(Inn)", ver, val_off, valid_off);
 }
+
 RT_METHOD(
     sga_origin_layout,
     py_sga_origin_layout,

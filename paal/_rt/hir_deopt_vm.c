@@ -1712,6 +1712,5 @@ hir_deopt_vm(
 #undef eval_val
 #undef get_sr_buf
 }
+
 RT_HELPER("hir_deopt_vm", hir_deopt_vm);
-
-

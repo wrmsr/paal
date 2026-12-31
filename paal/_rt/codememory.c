@@ -1301,6 +1301,7 @@ py_code_arena_stats(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     );
     return res;
 }
+
 RT_METHOD(
     code_arena_stats,
     py_code_arena_stats,
@@ -1321,6 +1322,7 @@ py_set_poison_freed_code(PyObject *Py_UNUSED(module), PyObject *arg)
     code_arena_set_poison(val != 0);
     return PyBool_FromLong(prev ? 1 : 0);
 }
+
 RT_METHOD(
     set_poison_freed_code,
     py_set_poison_freed_code,

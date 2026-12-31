@@ -242,7 +242,7 @@ int
 gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **out);
 
 
-// === HIR spliced-callee frame management (shared with deopt_vm.c and calls.c) ===
+// === HIR spliced-callee frame management (shared with hir_deopt_vm.c and calls.c) ===
 
 
 void

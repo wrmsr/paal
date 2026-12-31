@@ -225,6 +225,7 @@ py_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
         "rt_source_hash", PAAL_RT_SOURCE_HASH
     );
 }
+
 RT_METHOD(
     get_build_info,
     py_get_build_info,
@@ -310,6 +311,7 @@ py_get_tsan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
     return dict;
 #endif
 }
+
 RT_METHOD(
     get_tsan_addrs,
     py_get_tsan_addrs,
@@ -376,6 +378,7 @@ py_get_asan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
     return dict;
 #endif
 }
+
 RT_METHOD(
     get_asan_addrs,
     py_get_asan_addrs,
@@ -407,6 +410,7 @@ py_get_long_layout(PyObject *module, PyObject *Py_UNUSED(args))
         "int_type_addr", (Py_ssize_t)((uintptr_t)(&PyLong_Type))
     );
 }
+
 RT_METHOD(
     get_long_layout,
     py_get_long_layout,
@@ -430,6 +434,7 @@ py_get_float_layout(PyObject *module, PyObject *Py_UNUSED(args))
         "float_type_addr", (Py_ssize_t)((uintptr_t)(&PyFloat_Type))
     );
 }
+
 RT_METHOD(
     get_float_layout,
     py_get_float_layout,
@@ -451,6 +456,7 @@ py_get_yield_tags(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
         (unsigned long long)YIELD_FROM_TAG
     );
 }
+
 RT_METHOD(
     get_yield_tags,
     py_get_yield_tags,
@@ -470,6 +476,7 @@ py_get_deopt_sentinel(PyObject *module, PyObject *Py_UNUSED(args))
 
     return PyLong_FromVoidPtr(deopt_sentinel());
 }
+
 RT_METHOD(
     get_deopt_sentinel,
     py_get_deopt_sentinel,
@@ -512,6 +519,7 @@ py_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
         "basetype_flag", (unsigned long)Py_TPFLAGS_BASETYPE
     );
 }
+
 RT_METHOD(
     get_type_layout,
     py_get_type_layout,
@@ -715,6 +723,7 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
 
     return pyref_take(&d);
 }
+
 RT_METHOD(
     get_object_layout,
     py_get_object_layout,
@@ -1182,6 +1191,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
 
     return pyref_take(&d);
 }
+
 RT_METHOD(
     get_ll_layout,
     py_get_ll_layout,
@@ -1360,6 +1370,7 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
 
     return pyref_take(&d);
 }
+
 RT_METHOD(
     get_rote_layout,
     py_get_rote_layout,
@@ -1517,6 +1528,7 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
 
     return pyref_take(&d);
 }
+
 RT_METHOD(
     get_entry_layout,
     py_get_entry_layout,
@@ -1673,6 +1685,7 @@ py_get_code_bytes(PyObject *module, PyObject *arg)
 
     return code_get_code_atomic((PyCodeObject *)arg);
 }
+
 RT_METHOD(
     get_code_bytes,
     py_get_code_bytes,
@@ -1771,6 +1784,7 @@ py_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs
 
     return pyref_take(&copies);
 }
+
 RT_METHOD(
     get_bytecode_copies,
     py_get_bytecode_copies,
@@ -1854,6 +1868,7 @@ py_get_code_info(PyObject *module, PyObject *arg)
         "exceptiontable", code->co_exceptiontable
     );
 }
+
 RT_METHOD(
     get_code_info,
     py_get_code_info,
@@ -1897,11 +1912,10 @@ py_get_frame_stack(PyObject *module, PyObject *arg)
 
     return pyref_take(&out);
 }
+
 RT_METHOD(
     get_frame_stack,
     py_get_frame_stack,
     METH_O,
     PyDoc_STR("Return the raw stackref bits of a frame's GC-visible slots (a test hook).")
 );
-
-

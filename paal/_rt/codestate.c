@@ -1442,5 +1442,3 @@ note_deopt(
         allow_sync
     );
 }
-
-

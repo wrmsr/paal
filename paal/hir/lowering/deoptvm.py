@@ -1,5 +1,5 @@
 """
-Bytecode encoder and flat table builder for the C++ HIR deopt mini-VM (`paal/_rt/deopt_vm.cc`, docs/114).
+Bytecode encoder and flat table builder for the C HIR deopt mini-VM (`paal/_rt/hir_deopt_vm.c`, docs/114).
 
 Every cold HIR exit (framed deopt leave, spliced resuming exit, in-body Release slow path, and frameless resume exit)
 emits a single `ColdExit` or `ColdCall` instruction in MIR targeting `hir_deopt_vm(table, fp, reg_save, site_id)`.
@@ -32,7 +32,7 @@ from .deoptformat import materialize_deopt_raw_words
 
 
 ##
-# Binary format constants (mirrored verbatim in paal/_rt/deopt_vm.cc)
+# Binary format constants (mirrored verbatim in paal/_rt/hir_deopt_vm.c)
 
 
 LOC_CONST_WIDE: int = 5

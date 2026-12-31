@@ -1161,6 +1161,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
 
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     hookless_start,
     py_hookless_start,
@@ -1304,6 +1305,7 @@ py_swap_vectorcalls(PyObject *module, PyObject *Py_UNUSED(args))
     free_self_swap_pending(taken_self);
     return PyLong_FromLong(swapped);
 }
+
 RT_METHOD(
     swap_vectorcalls,
     py_swap_vectorcalls,
@@ -1341,6 +1343,7 @@ py_pending_swaps(PyObject *module, PyObject *args, PyObject *kwargs)
 
     return PyLong_FromSsize_t(n);
 }
+
 RT_METHOD(
     pending_swaps,
     py_pending_swaps,
@@ -1412,5 +1415,3 @@ eval_pushed_frame_known(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeS
 
     return _PyEval_EvalFrame(tstate, frame, 0);
 }
-
-

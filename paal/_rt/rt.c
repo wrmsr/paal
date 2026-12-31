@@ -272,6 +272,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
 
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     install,
     py_install,
@@ -401,6 +402,7 @@ py_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
 
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     uninstall,
     py_uninstall,
@@ -435,6 +437,7 @@ py_is_installed(PyObject *module, PyObject *Py_UNUSED(args))
 
     Py_RETURN_FALSE;
 }
+
 RT_METHOD(
     is_installed,
     py_is_installed,
@@ -464,6 +467,7 @@ py_entry_mode(PyObject *module, PyObject *Py_UNUSED(args))
 
     return PyUnicode_FromString(_Py_atomic_load_int_relaxed(&state->hookless) ? "vectorcall" : "none");
 }
+
 RT_METHOD(
     entry_mode,
     py_entry_mode,
@@ -483,6 +487,7 @@ py_has_vectorcall_entry(PyObject *Py_UNUSED(module), PyObject *func)
     void *vc = _Py_atomic_load_ptr_relaxed(&((PyFunctionObject *)func)->vectorcall);
     return PyBool_FromLong(vc == (void *)vectorcall_entry);
 }
+
 RT_METHOD(
     has_vectorcall_entry,
     py_has_vectorcall_entry,
@@ -497,6 +502,7 @@ py_note_monitoring_mark(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     _Py_atomic_store_int_release(&any_monitoring_mark, 1);
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     note_monitoring_mark,
     py_note_monitoring_mark,
@@ -520,6 +526,7 @@ py_set_thread_disabled(PyObject *module, PyObject *arg)
     tls_disabled = disabled != 0;
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     set_thread_disabled,
     py_set_thread_disabled,
@@ -536,6 +543,7 @@ py_is_thread_disabled(PyObject *module, PyObject *Py_UNUSED(args))
     }
     return PyBool_FromLong(tls_disabled ? 1 : 0);
 }
+
 RT_METHOD(
     is_thread_disabled,
     py_is_thread_disabled,
@@ -567,6 +575,7 @@ py_set_thread_self_accel(PyObject *module, PyObject *args, PyObject *kwargs)
     tls_self_no_enqueue = (enabled != 0) && (enqueue == 0);
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     set_thread_self_accel,
     py_set_thread_self_accel,
@@ -649,6 +658,7 @@ py_set_diagnostics(PyObject *Py_UNUSED(module), PyObject *args, PyObject *kwargs
     _Py_atomic_store_int_relaxed(&diag_attr_misses, attr_misses);
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     set_diagnostics,
     py_set_diagnostics,
@@ -677,6 +687,7 @@ py_get_attr_misses(PyObject *Py_UNUSED(module), PyObject *args)
 
     return copy;
 }
+
 RT_METHOD(
     get_attr_misses,
     py_get_attr_misses,
@@ -783,6 +794,7 @@ py_get_code_state(PyObject *module, PyObject *arg)
         "deopt_bytes", deopt_bytes
     );
 }
+
 RT_METHOD(
     get_code_state,
     py_get_code_state,
@@ -817,6 +829,7 @@ py_code_state_addr(PyObject *module, PyObject *arg)
 
     return PyLong_FromUnsignedLongLong((uintptr_t)code_state);
 }
+
 RT_METHOD(
     code_state_addr,
     py_code_state_addr,
@@ -861,6 +874,7 @@ py_set_direct_entry(PyObject *module, PyObject *args)
 
     Py_RETURN_TRUE;
 }
+
 RT_METHOD(
     set_direct_entry,
     py_set_direct_entry,
@@ -907,6 +921,7 @@ py_set_frameless_entry(PyObject *module, PyObject *args)
 
     Py_RETURN_TRUE;
 }
+
 RT_METHOD(
     set_frameless_entry,
     py_set_frameless_entry,
@@ -960,6 +975,7 @@ py_state_frameless_status(PyObject *Py_UNUSED(module), PyObject *arg)
 
     return PyLong_FromLong(0);
 }
+
 RT_METHOD(
     state_frameless_status,
     py_state_frameless_status,
@@ -1034,6 +1050,7 @@ py_set_unboxed_entry(PyObject *module, PyObject *args)
 
     Py_RETURN_TRUE;
 }
+
 RT_METHOD(
     set_unboxed_entry,
     py_set_unboxed_entry,
@@ -1088,6 +1105,7 @@ py_state_unboxed_sig(PyObject *Py_UNUSED(module), PyObject *arg)
 
     return PyLong_FromLong(0);
 }
+
 RT_METHOD(
     state_unboxed_sig,
     py_state_unboxed_sig,
@@ -1139,6 +1157,7 @@ py_direct_entry_facts(PyObject *module, PyObject *arg)
         "generation", (unsigned long long)(_Py_atomic_load_uint64_relaxed(&state->generation))
     );
 }
+
 RT_METHOD(
     direct_entry_facts,
     py_direct_entry_facts,
@@ -1226,6 +1245,7 @@ py_disable_code(PyObject *module, PyObject *arg)
 
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     disable_code,
     py_disable_code,
@@ -1276,6 +1296,7 @@ py_enqueue_compile_request(PyObject *module, PyObject *arg)
 
     Py_RETURN_TRUE;
 }
+
 RT_METHOD(
     enqueue_compile_request,
     py_enqueue_compile_request,
@@ -1314,6 +1335,7 @@ py_get_compile_queue_length(PyObject *module, PyObject *args, PyObject *kwargs)
 
     return PyLong_FromSsize_t(n);
 }
+
 RT_METHOD(
     get_compile_queue_length,
     py_get_compile_queue_length,
@@ -1350,6 +1372,7 @@ py_get_queue_stats(PyObject *module, PyObject *Py_UNUSED(args))
         "self_tier_up", st
     );
 }
+
 RT_METHOD(
     get_queue_stats,
     py_get_queue_stats,
@@ -1401,6 +1424,7 @@ py_request_tier_up(PyObject *module, PyObject *arg)
 
     Py_RETURN_TRUE;
 }
+
 RT_METHOD(
     request_tier_up,
     py_request_tier_up,
@@ -1441,6 +1465,7 @@ py_arm_tier_up(PyObject *module, PyObject *args)
 
     Py_RETURN_TRUE;
 }
+
 RT_METHOD(
     arm_tier_up,
     py_arm_tier_up,
@@ -1481,6 +1506,7 @@ py_take_compile_request(PyObject *module, PyObject *args, PyObject *kwargs)
 
     return (PyObject *)(request.code);
 }
+
 RT_METHOD(
     take_compile_request,
     py_take_compile_request,
@@ -1539,6 +1565,7 @@ py_take_compile_request_with_origin(PyObject *module, PyObject *Py_UNUSED(args))
 
     return pyref_take(&result);
 }
+
 RT_METHOD(
     take_compile_request_with_origin,
     py_take_compile_request_with_origin,
@@ -1596,6 +1623,7 @@ py_take_compile_request_for_worker(PyObject *module, PyObject *Py_UNUSED(args))
 
     return pyref_take(&result);
 }
+
 RT_METHOD(
     take_compile_request_for_worker,
     py_take_compile_request_for_worker,
@@ -1644,6 +1672,7 @@ py_finish_compile_request(PyObject *module, PyObject *arg)
 
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     finish_compile_request,
     py_finish_compile_request,
@@ -1749,6 +1778,7 @@ py_requeue_compile_request(PyObject *module, PyObject *const *args, Py_ssize_t n
     origin_clear(&origin);
     return PyBool_FromLong(requeued ? 1 : 0);
 }
+
 RT_METHOD(
     requeue_compile_request,
     py_requeue_compile_request,
@@ -1843,6 +1873,7 @@ py_mark_failed(PyObject *module, PyObject *args)
 
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     mark_failed,
     py_mark_failed,
@@ -2019,6 +2050,7 @@ py_attach_code(PyObject *module, PyObject *args)
 
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     attach_code,
     py_attach_code,
@@ -2052,6 +2084,7 @@ py_call_u64_func(PyObject *module, PyObject *arg)
     uint64_t result = func();
     return PyLong_FromUnsignedLongLong((unsigned long long)result);
 }
+
 RT_METHOD(
     call_u64_func,
     py_call_u64_func,
@@ -2175,6 +2208,7 @@ py_drain_thread_freelists(PyObject *module, PyObject *const *args, Py_ssize_t na
 
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     drain_thread_freelists,
     py_drain_thread_freelists,

@@ -1,5 +1,5 @@
 """
-Binary layout constants and Vault materializer for the C++ HIR deopt mini-VM (`paal/_rt/deopt_vm.cc`).
+Binary layout constants and Vault materializer for the C HIR deopt mini-VM (`paal/_rt/hir_deopt_vm.c`).
 
 Kept free of `mir` and `qbe` imports so Vault artifact loading (`paal.hir.vault.loader`) can materialize serialized
 deopt tables into `_rt.RawWords` without importing the compiler backend.

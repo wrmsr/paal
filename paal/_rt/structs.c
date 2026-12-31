@@ -522,6 +522,7 @@ py_is_pod_struct_type(PyObject *module, PyObject *arg)
 
     Py_RETURN_FALSE;
 }
+
 RT_METHOD(
     is_pod_struct_type,
     py_is_pod_struct_type,
@@ -875,11 +876,10 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
 
     return res;
 }
+
 RT_METHOD(
     make_struct_type,
     py_make_struct_type,
     METH_VARARGS | METH_KEYWORDS,
     PyDoc_STR("Build a heap struct type with explicit PyMemberDef kinds and optional non-GC allocation.")
 );
-
-

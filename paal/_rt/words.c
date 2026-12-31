@@ -143,6 +143,7 @@ py_atomic_read_u64(PyObject *Py_UNUSED(module), PyObject *arg)
     const uint64_t *p = (const uint64_t *)((uintptr_t)addr);
     return PyLong_FromUnsignedLongLong(__atomic_load_n(p, __ATOMIC_RELAXED));
 }
+
 RT_METHOD(
     atomic_read_u64,
     py_atomic_read_u64,
@@ -173,6 +174,7 @@ py_atomic_write_u64(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize
     __atomic_store_n(p, (uint64_t)val, __ATOMIC_RELAXED);
     Py_RETURN_NONE;
 }
+
 RT_METHOD(
     atomic_write_u64,
     py_atomic_write_u64,
@@ -1376,5 +1378,3 @@ PyType_Spec profile_store_spec = {
     .flags = Py_TPFLAGS_DEFAULT,
     .slots = profile_store_slots,
 };
-
-

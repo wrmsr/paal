@@ -1109,6 +1109,7 @@ call_py(
     Py_XDECREF(dunder_ref);
     return helpers_call_py(tstate, caller, window, oparg);
 }
+
 RT_HELPER("rt_call_py", call_py);
 
 
@@ -1396,6 +1397,7 @@ call_kw_py(
     Py_XDECREF(dunder_ref);
     return helpers_call_kw_py(tstate, caller, window, oparg);
 }
+
 RT_HELPER("rt_call_kw_py", call_kw_py);
 
 
@@ -1700,6 +1702,7 @@ call_vec(
     Py_DECREF(strong_callable);
     return res;
 }
+
 RT_HELPER("rt_call_vec", call_vec);
 
 
@@ -2691,6 +2694,7 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
 
     return helpers_call_ex(tstate, caller, window);
 }
+
 RT_HELPER("rt_call_ex", call_ex);
 
 
@@ -2778,6 +2782,7 @@ py_partial_setup(PyObject *Py_UNUSED(module), PyObject *arg)
 
     return PyBool_FromLong(partial_setup((PyTypeObject *)arg));
 }
+
 RT_METHOD(
     partial_setup,
     py_partial_setup,
@@ -3235,6 +3240,7 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
 
     return fallback_res;
 }
+
 RT_HELPER("rt_call_map_ctor", call_map_ctor);
 
 
@@ -3391,5 +3397,3 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
     return ((_PyThreadStateImpl *)tstate)->generator_return_kind == GENERATOR_YIELD
         ? 0 : 1;
 }
-
-

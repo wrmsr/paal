@@ -155,6 +155,7 @@ feedback_note_type(PyObject *tagged)
     }
     feedback_note_type_raw(tagged);
 }
+
 RT_HELPER("rt_feedback_note_type", feedback_note_type);
 
 
@@ -311,6 +312,7 @@ py_noted_type(PyObject *module, PyObject *arg)
 
     return type;
 }
+
 RT_METHOD(noted_type, py_noted_type, METH_O, NULL);
 
 
@@ -329,6 +331,7 @@ py_note_type(PyObject *module, PyObject *arg)
     feedback_note_type_raw(arg);
     Py_RETURN_NONE;
 }
+
 RT_METHOD(note_type, py_note_type, METH_O, NULL);
 
 
@@ -342,6 +345,7 @@ py_settle_noted_types(PyObject *module, PyObject *Py_UNUSED(args))
     noted_types_settle();
     Py_RETURN_NONE;
 }
+
 RT_METHOD(settle_noted_types, py_settle_noted_types, METH_NOARGS, NULL);
 
 
@@ -353,4 +357,5 @@ py_noted_types_count(PyObject *module, PyObject *Py_UNUSED(args))
     }
     return PyLong_FromSize_t(noted_types_count());
 }
+
 RT_METHOD(noted_types_count, py_noted_types_count, METH_NOARGS, NULL);

@@ -28,6 +28,7 @@ helper_return_42()
 {
     return 42;
 }
+
 RT_HELPER("return_42", helper_return_42);
 
 
@@ -36,6 +37,7 @@ helper_incref(PyObject *obj)
 {
     Py_INCREF(obj);
 }
+
 RT_HELPER("incref", helper_incref);
 
 
@@ -44,6 +46,7 @@ helper_decref(PyObject *obj)
 {
     Py_DECREF(obj);
 }
+
 RT_HELPER("decref", helper_decref);
 
 
@@ -53,6 +56,7 @@ helper_binary_add(PyThreadState *tstate, PyObject *lhs, PyObject *rhs)
     (void)tstate;
     return PyNumber_Add(lhs, rhs);
 }
+
 RT_HELPER("binary_add", helper_binary_add);
 
 
@@ -76,6 +80,7 @@ helper_load_fast_newref(PyThreadState *tstate, _PyInterpreterFrame *frame, uint3
     PyObject *obj = PyStackRef_AsPyObjectBorrow(ref);
     return Py_NewRef(obj);
 }
+
 RT_HELPER("load_fast_newref", helper_load_fast_newref);
 
 
@@ -93,6 +98,7 @@ helper_load_const_newref(PyThreadState *tstate, _PyInterpreterFrame *frame, uint
     PyObject *obj = PyTuple_GET_ITEM(code->co_consts, index);
     return Py_NewRef(obj);
 }
+
 RT_HELPER("load_const_newref", helper_load_const_newref);
 
 
@@ -111,6 +117,7 @@ helper_code_state_matches_frame(PyThreadState *tstate, _PyInterpreterFrame *fram
 
     Py_RETURN_FALSE;
 }
+
 RT_HELPER("code_state_matches_frame", helper_code_state_matches_frame);
 
 
@@ -140,6 +147,7 @@ close_shared_quiet(PyObject *o)
         }
     }
 }
+
 RT_HELPER("rt_close_shared_quiet", close_shared_quiet);
 
 
@@ -1157,6 +1165,7 @@ call_function_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef
     Py_XDECREF(tuple);
     return res;
 }
+
 RT_HELPER("rt_call_function_ex", call_function_ex);
 
 
@@ -1180,6 +1189,7 @@ try_incref_compare(PyObject **src, PyObject *op)
     }
     return out.bits;
 }
+
 RT_HELPER("rt_try_incref_compare", try_incref_compare);
 
 
@@ -1225,6 +1235,7 @@ try_incref_compare_strong(PyObject **src, PyObject *op, PyObject *owner)
     Py_END_CRITICAL_SECTION();
     return res;
 }
+
 RT_HELPER("rt_try_incref_compare_strong", try_incref_compare_strong);
 
 
@@ -1270,11 +1281,10 @@ py_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
 
     return pyref_take(&dict);
 }
+
 RT_METHOD(
     get_helper_addrs,
     py_get_helper_addrs,
     METH_NOARGS,
     PyDoc_STR("Return runtime helper addresses for generated code.")
 );
-
-
