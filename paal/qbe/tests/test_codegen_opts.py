@@ -1353,3 +1353,276 @@ export function l $pruned_blk_dead_chain_with_trivial_phi(l %p, l %n) {
         '}\n',
     )
     assert out.strip() == 'ok'
+
+
+def test_bit_ops_bswap_rot_popcnt_and_gvn_idioms():
+    """Verify `bswap`, `rotl`/`rotr` (explicit + GVN idioms), and `popcnt` (SWAR + hw) on amd64 and arm64."""
+
+    il = """
+export function w $bs32(w %x) {
+@start
+    %r =w bswap %x
+    ret %r
+}
+export function l $bs64(l %x) {
+@start
+    %r =l bswap %x
+    ret %r
+}
+export function w $pc32(w %x) {
+@start
+    %r =w popcnt %x
+    ret %r
+}
+export function l $pc64(l %x) {
+@start
+    %r =l popcnt %x
+    ret %r
+}
+export function w $rl32c(w %x) {
+@start
+    %r =w rotl %x, 7
+    ret %r
+}
+export function l $rr64c(l %x) {
+@start
+    %r =l rotr %x, 13
+    ret %r
+}
+export function w $rl32v(w %x, w %s) {
+@start
+    %r =w rotl %x, %s
+    ret %r
+}
+export function l $rr64v(l %x, w %s) {
+@start
+    %r =l rotr %x, %s
+    ret %r
+}
+export function w $idiom_const(w %x) {
+@start
+    %a =w shl %x, 11
+    %b =w shr %x, 21
+    %r =w or %a, %b
+    ret %r
+}
+export function l $idiom_var(l %x, w %s) {
+@start
+    %m =w and %s, 63
+    %ns =w sub 0, %s
+    %nm =w and %ns, 63
+    %a =l shl %x, %m
+    %b =l shr %x, %nm
+    %r =l or %a, %b
+    ret %r
+}
+"""
+    asm_base = _compile_both_and_check_parity(il, 'amd64')
+    assert 'bswapl' in asm_base and 'bswapq' in asm_base, asm_base
+    assert 'popcnt' not in asm_base, asm_base
+    assert 'roll $11,' in asm_base and 'rolq %cl,' in asm_base, asm_base
+
+    # Also verify amd64 hardware `popcnt` path (text + AsmOut parity).
+    ctx_t = util.Context()
+    util.set_target(ctx_t, amd64_targ.t_amd64_sysv(popcnt=True))
+    buf_t = io.StringIO()
+    Driver(ctx_t, buf_t).parse(io.StringIO(il), '<test>')
+    asm_hw = buf_t.getvalue()
+    assert 'popcntl' in asm_hw and 'popcntq' in asm_hw, asm_hw
+
+    ctx_a = util.Context()
+    util.set_target(ctx_a, amd64_targ.t_amd64_sysv(popcnt=True))
+    out_a = AsmOut(Arch.AMD64)
+    Driver(ctx_a, None, asm=out_a).parse(io.StringIO(il), '<test>')
+    mod_a = out_a.finish(ctx_a)
+    assert any(s.data for s in mod_a.sections)
+
+    asm_arm = _compile_both_and_check_parity(il, 'arm64')
+    assert 'rev\tw' in asm_arm and 'rev\tx' in asm_arm, asm_arm
+    assert 'ror\tw0, w0, #21' in asm_arm and 'ror\tx0, x0, x1' in asm_arm, asm_arm
+
+    if platform.machine() not in ('x86_64', 'AMD64') or shutil.which('cc') is None:
+        return
+
+    out = _run_native_amd64(
+        il,
+        '#include <stdint.h>\n'
+        '#include <stdio.h>\n'
+        'extern uint32_t bs32(uint32_t);\n'
+        'extern uint64_t bs64(uint64_t);\n'
+        'extern uint32_t pc32(uint32_t);\n'
+        'extern uint64_t pc64(uint64_t);\n'
+        'extern uint32_t rl32c(uint32_t);\n'
+        'extern uint64_t rr64c(uint64_t);\n'
+        'extern uint32_t rl32v(uint32_t, uint32_t);\n'
+        'extern uint64_t rr64v(uint64_t, uint32_t);\n'
+        'extern uint32_t idiom_const(uint32_t);\n'
+        'extern uint64_t idiom_var(uint64_t, uint32_t);\n'
+        'int main(void) {\n'
+        '  if (bs32(0x12345678U) != 0x78563412U) return 1;\n'
+        '  if (bs64(0x0123456789ABCDEFULL) != 0xEFCDAB8967452301ULL) return 2;\n'
+        '  if (pc32(0U) != 0 || pc32(0xFFFFFFFFU) != 32 || pc32(0xA5A5000FU) != 12) return 3;\n'
+        '  if (pc64(0ULL) != 0 || pc64(~0ULL) != 64 || pc64(0x8000000000000001ULL) != 2) return 4;\n'
+        '  if (rl32c(0x12345678U) != ((0x12345678U << 7) | (0x12345678U >> 25))) return 5;\n'
+        '  uint64_t v64 = 0x0123456789ABCDEFULL;\n'
+        '  if (rr64c(v64) != ((v64 >> 13) | (v64 << 51))) return 6;\n'
+        '  if (rl32v(0x12345678U, 0) != 0x12345678U || rl32v(0x12345678U, 4) != 0x23456781U) return 7;\n'
+        '  if (rr64v(0x0123456789ABCDEFULL, 0) != 0x0123456789ABCDEFULL) return 8;\n'
+        '  if (rr64v(0x0123456789ABCDEFULL, 8) != 0xEF0123456789ABCDULL) return 9;\n'
+        '  if (idiom_const(0x12345678U) != ((0x12345678U << 11) | (0x12345678U >> 21))) return 10;\n'
+        '  if (idiom_var(0x0123456789ABCDEFULL, 0) != 0x0123456789ABCDEFULL) return 11;\n'
+        '  if (idiom_var(0x0123456789ABCDEFULL, 16) != 0x456789ABCDEF0123ULL) return 12;\n'
+        '  printf("ok\\n");\n'
+        '  return 0;\n'
+        '}\n',
+    )
+    assert out.strip() == 'ok'
+
+
+def test_simpl_const_div_rem_mul_and_large_blit_loop():
+    """Verify `simpl.py` signed pow2 div/rem, 32-bit magic div/rem, `2^k +/- 1` mul, and large `blit` loop cap."""
+
+    il = """
+export function w $sdiv8(w %x) {
+@start
+    %r =w div %x, 8
+    ret %r
+}
+export function w $srem8(w %x) {
+@start
+    %r =w rem %x, 8
+    ret %r
+}
+export function l $sdiv64_m4(l %x) {
+@start
+    %r =l div %x, -4
+    ret %r
+}
+export function w $udiv7(w %x) {
+@start
+    %r =w udiv %x, 7
+    ret %r
+}
+export function w $urem10(w %x) {
+@start
+    %r =w urem %x, 10
+    ret %r
+}
+export function w $sdiv_m7(w %x) {
+@start
+    %r =w div %x, -7
+    ret %r
+}
+export function w $srem10(w %x) {
+@start
+    %r =w rem %x, 10
+    ret %r
+}
+export function l $mul33(l %x) {
+@start
+    %r =l mul %x, 33
+    ret %r
+}
+export function l $mul31(l %x) {
+@start
+    %r =l mul %x, 31
+    ret %r
+}
+export function $big_blit(l %src, l %dst) {
+@start
+    blit %src, %dst, 263
+    ret
+}
+"""
+    asm_x = _compile_both_and_check_parity(il, 'amd64')
+    assert 'idiv' not in asm_x and '\tdivl' not in asm_x, asm_x
+    # `big_blit` (263 B > 128 B) must lower to a compact copy loop rather than 35+ unrolled moves.
+    bb_x = asm_x.split('big_blit:\n', 1)[1]
+    assert len(bb_x.splitlines()) < 45, bb_x
+
+    asm_a = _compile_both_and_check_parity(il, 'arm64')
+    assert '\tsdiv\t' not in asm_a and '\tudiv\t' not in asm_a, asm_a
+    bb_a = asm_a.split('big_blit:\n', 1)[1]
+    assert len(bb_a.splitlines()) < 45, bb_a
+
+    if platform.machine() not in ('x86_64', 'AMD64') or shutil.which('cc') is None:
+        return
+
+    out = _run_native_amd64(
+        il,
+        '#include <limits.h>\n'
+        '#include <stdint.h>\n'
+        '#include <stdio.h>\n'
+        'extern int32_t sdiv8(int32_t);\n'
+        'extern int32_t srem8(int32_t);\n'
+        'extern int64_t sdiv64_m4(int64_t);\n'
+        'extern uint32_t udiv7(uint32_t);\n'
+        'extern uint32_t urem10(uint32_t);\n'
+        'extern int32_t sdiv_m7(int32_t);\n'
+        'extern int32_t srem10(int32_t);\n'
+        'extern int64_t mul33(int64_t);\n'
+        'extern int64_t mul31(int64_t);\n'
+        'extern void big_blit(const void *src, void *dst);\n'
+        'int main(void) {\n'
+        '  int32_t svals[] = {INT32_MIN, -100, -15, -8, -7, -1, 0, 1, 7, 8, 15, 100, INT32_MAX};\n'
+        '  for (int i = 0; i < 13; i++) {\n'
+        '    int32_t v = svals[i];\n'
+        '    if (sdiv8(v) != v / 8) return 1;\n'
+        '    if (srem8(v) != v % 8) return 2;\n'
+        '    if (sdiv_m7(v) != v / -7) return 3;\n'
+        '    if (srem10(v) != v % 10) return 4;\n'
+        '    if (sdiv64_m4((int64_t)v) != ((int64_t)v) / -4) return 5;\n'
+        '  }\n'
+        '  uint32_t uvals[] = {0U, 1U, 6U, 7U, 14U, 99U, 0x7FFFFFFFU, 0x80000000U, 0xFFFFFFFFU};\n'
+        '  for (int i = 0; i < 9; i++) {\n'
+        '    uint32_t u = uvals[i];\n'
+        '    if (udiv7(u) != u / 7U) return 6;\n'
+        '    if (urem10(u) != u % 10U) return 7;\n'
+        '  }\n'
+        '  if (mul33(123456789LL) != 123456789LL * 33LL) return 8;\n'
+        '  if (mul31(-987654321LL) != -987654321LL * 31LL) return 9;\n'
+        '  uint8_t src[263], dst[263];\n'
+        '  for (int i = 0; i < 263; i++) { src[i] = (uint8_t)((i * 37 + 13) & 0xFF); dst[i] = 0; }\n'
+        '  big_blit(src, dst);\n'
+        '  for (int i = 0; i < 263; i++) if (dst[i] != src[i]) return 10;\n'
+        '  printf("ok\\n");\n'
+        '  return 0;\n'
+        '}\n',
+    )
+    assert out.strip() == 'ok'
+
+
+def test_unlikely_layout_polarity_and_ifconvert_veto():
+    """Verify `.unlikely` orders after normal and before `.cold`, biases `branch_targets`, and vetoes `ifconvert`."""
+
+    from .. import emit as qbe_emit
+    from ..types import Blk
+
+    norm = Blk(name='norm', loop=1)
+    unl = Blk(name='slow.unlikely', loop=1)
+    cold = Blk(name='err.cold', loop=1)
+    other = Blk(name='other', loop=1)
+    assert qbe_emit.branch_targets(Blk(name='b1', loop=1, s1=norm, s2=unl, link=other)) == (0, norm, unl)
+    assert qbe_emit.branch_targets(Blk(name='b2', loop=1, s1=unl, s2=cold, link=other)) == (0, unl, cold)
+
+    il = """
+export function w $veto_unlikely(w %c, w %x) {
+@start
+    jnz %c, @slow.unlikely, @fast
+@slow.unlikely
+    %a =w add %x, 10
+    jmp @join
+@fast
+    %b =w add %x, 1
+    jmp @join
+@join
+    %r =w phi @slow.unlikely %a, @fast %b
+    ret %r
+}
+"""
+    asm_x = _compile_both_and_check_parity(il, 'amd64')
+    assert 'cmov' not in asm_x, asm_x
+    # `@fast` (`+1`) must be laid out before `@slow.unlikely` (`+10`).
+    pos_fast = asm_x.find('1(') if '1(' in asm_x else asm_x.find('$1,')
+    pos_slow = asm_x.find('10(') if '10(' in asm_x else asm_x.find('$10,')
+    assert 0 <= pos_fast < pos_slow, asm_x

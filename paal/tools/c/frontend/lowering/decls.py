@@ -216,7 +216,24 @@ class DeclLowerer:
                     self._record_ctor_dtor(self._s.func_ctor_prio, ir_name, ctor_prio, is_ctor=True)
                 if is_dtor:
                     self._record_ctor_dtor(self._s.func_dtor_prio, ir_name, dtor_prio, is_ctor=False)
-                if self._s.scopes.lookup_symbol(c_name) is None or item.asm_label:
+                is_noreturn = (
+                    '_Noreturn' in specs.func_specs or
+                    any(a.name in ('noreturn', '__noreturn__') for a in all_attrs)
+                )
+                is_cold = any(a.name in ('cold', '__cold__') for a in all_attrs)
+                if is_noreturn:
+                    self._record_func_flag(self._s.func_noreturn, ir_name, is_noreturn=True)
+                if is_cold:
+                    self._record_func_flag(self._s.func_cold, ir_name, is_cold=True)
+                existing_fn = self._s.scopes.lookup_symbol(c_name)
+                if (
+                    existing_fn is None or
+                    item.asm_label or
+                    (is_noreturn and not existing_fn.is_noreturn) or
+                    (is_cold and not existing_fn.is_cold)
+                ):
+                    eff_nr = is_noreturn or (existing_fn is not None and existing_fn.is_noreturn)
+                    eff_cold = is_cold or (existing_fn is not None and existing_fn.is_cold)
                     self._s.scopes.define_symbol(SymbolEntry(
                         name=c_name,
                         ty=ty,
@@ -225,6 +242,8 @@ class DeclLowerer:
                         is_extern=not is_static,
                         is_static=is_static,
                         is_inline=is_inline,
+                        is_noreturn=eff_nr,
+                        is_cold=eff_cold,
                     ))
                 if not is_static:
                     self._s.declared_externs.add(ir_name)
@@ -385,6 +404,24 @@ class DeclLowerer:
             return explicit
         return self._s.default_visibility
 
+    def _record_func_flag(
+            self,
+            table: set[str],
+            ir_name: str,
+            *,
+            is_noreturn: bool = False,
+            is_cold: bool = False,
+    ) -> None:
+        table.add(ir_name)
+        if ir_name in self._s.defined_symbols:
+            for idx, fn in enumerate(self._s.functions):
+                if fn.name == ir_name:
+                    if is_noreturn and not fn.is_noreturn:
+                        self._s.functions[idx] = dc.replace(fn, is_noreturn=True)
+                    elif is_cold and not fn.is_cold:
+                        self._s.functions[idx] = dc.replace(fn, is_cold=True)
+                    break
+
     def _record_ctor_dtor(
             self,
             table: dict[str, int | None],
@@ -414,6 +451,11 @@ class DeclLowerer:
         all_attrs = (*specs.attrs, *node.attrs, *_collect_declarator_attrs(node.declarator))
         is_always_inline = any(a.name in ('always_inline', '__always_inline__') for a in all_attrs)
         is_noinline = any(a.name in ('noinline', '__noinline__') for a in all_attrs)
+        is_noreturn = (
+            '_Noreturn' in specs.func_specs or
+            any(a.name in ('noreturn', '__noreturn__') for a in all_attrs)
+        )
+        is_cold = any(a.name in ('cold', '__cold__') for a in all_attrs)
         is_weak = any(a.name == 'weak' for a in all_attrs)
         is_ctor, ctor_prio, is_dtor, dtor_prio = self._extract_ctor_dtor(all_attrs)
         section = _attr_str_arg(all_attrs, 'section')
@@ -457,6 +499,14 @@ class DeclLowerer:
                 dtor_prio = self._s.func_dtor_prio[ir_name]
         elif is_dtor:
             self._s.func_dtor_prio[ir_name] = dtor_prio
+        if ir_name in self._s.func_noreturn:
+            is_noreturn = True
+        elif is_noreturn:
+            self._s.func_noreturn.add(ir_name)
+        if ir_name in self._s.func_cold:
+            is_cold = True
+        elif is_cold:
+            self._s.func_cold.add(ir_name)
 
         # In C11, a bare `inline` function (without `static` or `extern`) has inline-only linkage;
         # treating `static inline` as INTERNAL lets DeadGlobalStripPass drop unused header helpers.
@@ -479,6 +529,8 @@ class DeclLowerer:
             is_extern=(linkage is not Linkage.INTERNAL),
             is_static=(linkage is Linkage.INTERNAL),
             is_inline=is_inline,
+            is_noreturn=is_noreturn,
+            is_cold=is_cold,
         ))
         self._s.defined_symbols.add(ir_name)
         self._s.declared_externs.discard(ir_name)
@@ -502,6 +554,8 @@ class DeclLowerer:
             is_inline=is_inline,
             is_always_inline=is_always_inline,
             is_noinline=is_noinline,
+            is_noreturn=is_noreturn,
+            is_cold=is_cold,
             is_constructor=is_ctor,
             constructor_priority=ctor_prio,
             is_destructor=is_dtor,
@@ -638,14 +692,26 @@ class DeclLowerer:
 
             if is_extern or isinstance(ty, FuncType):
                 ir_name = item.asm_label or c_name
+                is_fn = isinstance(ty, FuncType)
+                is_nr = is_fn and (
+                    '_Noreturn' in specs.func_specs or
+                    any(a.name in ('noreturn', '__noreturn__') for a in item_all_attrs)
+                )
+                is_cd = is_fn and any(a.name in ('cold', '__cold__') for a in item_all_attrs)
+                if is_nr:
+                    self._record_func_flag(self._s.func_noreturn, ir_name, is_noreturn=True)
+                if is_cd:
+                    self._record_func_flag(self._s.func_cold, ir_name, is_cold=True)
                 if self._s.scopes.lookup_symbol(c_name) is None:
                     self._s.scopes.define_symbol(SymbolEntry(
                         name=c_name,
                         ty=ty,
-                        kind=SymKind.FUNC if isinstance(ty, FuncType) else SymKind.GLOBAL,
+                        kind=SymKind.FUNC if is_fn else SymKind.GLOBAL,
                         ir_name=ir_name,
                         is_extern=True,
                         is_thread_local=is_tls,
+                        is_noreturn=is_nr,
+                        is_cold=is_cd,
                     ))
                 self._s.declared_externs.add(ir_name)
                 continue

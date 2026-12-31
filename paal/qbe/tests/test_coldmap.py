@@ -6,6 +6,7 @@ Tests for generic QBE `O.coldmap` (`coldexit` / `coldmap`) stackmaps:
   multi-predecessor cold blocks, `site_id > 65535`, and both terminating (`coldexit`) and resuming (`coldmap`) sites.
 """
 import io
+import typing as ta
 
 import pytest
 
@@ -32,7 +33,7 @@ from ..lite.types import StackMapLoc
 ##
 
 
-_TARGETS = frozendict({
+_TARGETS: ta.Mapping[str, tuple[ta.Callable[[], ta.Any], Arch, AsmDialect]] = frozendict({
     'amd64_sysv': (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),
     'amd64_apple': (amd64_targ.t_amd64_apple, Arch.AMD64, AsmDialect.MACHO),
     'arm64': (arm64_targ.t_arm64, Arch.ARM64, AsmDialect.ELF),

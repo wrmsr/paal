@@ -311,3 +311,195 @@ def test_ir_lto_merge_internalize_dedupe_and_partition():
     for nm, fn in all_part_fns.items():
         if nm != 'api_fn':
             assert fn.visibility is SymbolVisibility.HIDDEN
+
+
+def test_slice3_ptr_diff_mem_builtins_zeromem_and_bitops():
+    from ....targets import CPU_CAP_AMD64_POPCNT  # noqa: PLC0415
+    from ..targets import target_linux_arm64  # noqa: PLC0415
+
+    src = """
+    typedef unsigned long size_t;
+    void *memcpy(void *, const void *, size_t);
+    void *memmove(void *, const void *, size_t);
+    void *memset(void *, int, size_t);
+    int memcmp(const void *, const void *, size_t);
+    size_t strlen(const char *);
+
+    struct S24 { long a, b, c; };
+    struct Big256 { long v[32]; };
+
+    long pdiff24(const struct S24 *a, const struct S24 *b) { return a - b; }
+    void cp32(void *d, const void *s) { memcpy(d, s, 32); }
+    void mv16(void *d, const void *s) { memmove(d, s, 16); }
+    void ms24(void *d, int v) { memset(d, v, 24); }
+    size_t slen_lit(void) { return strlen("hello_world"); }
+    int eq16(const void *a, const void *b) { return memcmp(a, b, 16) == 0; }
+    int z_big(void) { char buf[256] = {0}; return buf[0] + buf[255]; }
+    void copy_big(struct Big256 *d, const struct Big256 *s) { *d = *s; }
+    unsigned int bs32(unsigned int x) { return __builtin_bswap32(x); }
+    unsigned long bs64(unsigned long x) { return __builtin_bswap64(x); }
+    int pc32(unsigned int x) { return __builtin_popcount(x); }
+    int pc64(unsigned long x) { return __builtin_popcountll(x); }
+    """
+    drv = CompilerDriver(verify_ir=True)
+
+    # 1. Hosted amd64 portable baseline (popcnt=0).
+    cfg_hosted = CompileConfig(
+        target=target_linux_amd64(),
+        optimize=OptimizeConfig(level=2),
+        emit_asm_text=True,
+    )
+    res_h = drv.compile_unit(SourceInput('s3.c', src), config=cfg_hosted)
+    asm_h = res_h.unit.asm_text or ''
+
+    # Pointer diff by 24 uses sar + imul (zero idivq in whole module).
+    assert 'idiv' not in asm_h
+
+    # Small memcpy/memmove/memset/strlen/memcmp==0 have zero Call instructions in IR.
+    fn_by_name = {f.name: f for f in res_h.ir_module.functions}
+    for fname in ('cp32', 'mv16', 'ms24', 'slen_lit', 'eq16'):
+        calls = [inst for b in fn_by_name[fname].blocks for inst in b.insts if isinstance(inst, Call)]
+        assert calls == [], f'unexpected call in {fname}: {calls}'
+
+    # Hosted ZeroMem > 64B and Blit > 128B call memset / memcpy.
+    assert 'callq memset' in asm_h or 'call memset' in asm_h
+    assert 'callq memcpy' in asm_h or 'call memcpy' in asm_h
+
+    # Hardware bswap emitted; baseline popcnt uses SWAR (no hardware popcnt instruction).
+    assert 'bswapl' in asm_h
+    assert 'bswapq' in asm_h
+    assert 'popcnt' not in asm_h
+
+    # 2. With CPU_CAP_AMD64_POPCNT enabled, hardware popcntl/popcntq are emitted.
+    cfg_popcnt = CompileConfig(
+        target=target_linux_amd64(),
+        optimize=OptimizeConfig(level=2),
+        target_cpu_caps=CPU_CAP_AMD64_POPCNT,
+        emit_asm_text=True,
+    )
+    res_pop = drv.compile_unit(SourceInput('s3.c', src), config=cfg_popcnt)
+    asm_pop = res_pop.unit.asm_text or ''
+    assert 'popcntl' in asm_pop
+    assert 'popcntq' in asm_pop
+
+    # 3. Freestanding disables libc builtin expansion and lowers ZeroMem>64 / Blit>128 to 8-byte loops.
+    cfg_fs = CompileConfig(
+        target=target_linux_amd64(),
+        optimize=OptimizeConfig(level=2),
+        freestanding=True,
+        emit_asm_text=True,
+    )
+    res_fs = drv.compile_unit(SourceInput('s3.c', src), config=cfg_fs)
+    fs_fns = {f.name: f for f in res_fs.ir_module.functions}
+    assert any(isinstance(i, Call) for b in fs_fns['cp32'].blocks for i in b.insts)
+    assert any(isinstance(i, Call) for b in fs_fns['eq16'].blocks for i in b.insts)
+    asm_fs = res_fs.unit.asm_text or ''
+    # z_big and copy_big must not synthesize memset/memcpy calls in freestanding mode.
+    z_big_section = asm_fs.split('z_big:', 1)[1].split('.type ', 1)[0]
+    copy_big_section = asm_fs.split('copy_big:', 1)[1].split('.type ', 1)[0]
+    assert 'memset' not in z_big_section
+    assert 'memcpy' not in copy_big_section
+
+    # 4. ARM64 lowers bswap to `rev` and pointer diff without `sdiv`.
+    cfg_arm = CompileConfig(
+        target=target_linux_arm64(),
+        optimize=OptimizeConfig(level=2),
+        emit_asm_text=True,
+    )
+    res_arm = drv.compile_unit(SourceInput('s3.c', src), config=cfg_arm)
+    asm_arm = res_arm.unit.asm_text or ''
+    assert '\trev\t' in asm_arm
+    assert 'sdiv' not in asm_arm
+
+
+def test_slice3_noreturn_cold_expect_single_site_inline_and_loop_rotate():
+    src = """
+    _Noreturn void fatal_err(int code);
+    __attribute__((cold)) void slow_log(int x);
+
+    int check_fast(int x) {
+        if (__builtin_expect(x < 0, 0)) {
+            fatal_err(x);
+        }
+        if (x == 999) {
+            slow_log(x);
+        }
+        return x + 1;
+    }
+
+    static int big_single_site(int a, int b) {
+        int acc = a;
+        acc = (acc * 3 + b) ^ (acc >> 1);
+        acc = (acc * 5 + a) ^ (acc >> 2);
+        acc = (acc * 7 + b) ^ (acc >> 3);
+        acc = (acc * 11 + a) ^ (acc >> 4);
+        acc = (acc * 13 + b) ^ (acc >> 5);
+        acc = (acc * 17 + a) ^ (acc >> 6);
+        acc = (acc * 19 + b) ^ (acc >> 7);
+        acc = (acc * 23 + a) ^ (acc >> 8);
+        return acc;
+    }
+
+    static int addr_taken_helper(int a, int b) {
+        int acc = a;
+        acc = (acc * 3 + b) ^ (acc >> 1);
+        acc = (acc * 5 + a) ^ (acc >> 2);
+        acc = (acc * 7 + b) ^ (acc >> 3);
+        acc = (acc * 11 + a) ^ (acc >> 4);
+        acc = (acc * 13 + b) ^ (acc >> 5);
+        acc = (acc * 17 + a) ^ (acc >> 6);
+        acc = (acc * 19 + b) ^ (acc >> 7);
+        acc = (acc * 23 + a) ^ (acc >> 8);
+        return acc;
+    }
+
+    int (*keep_cb)(int, int) = addr_taken_helper;
+
+    int caller_fn(int x, int y) {
+        return big_single_site(x, y) + addr_taken_helper(x, y);
+    }
+
+    long sum_rotated(const long *a, long n) {
+        long s = 0;
+        for (long i = 0; i < n; i++) {
+            s += a[i];
+        }
+        return s;
+    }
+    """
+    drv = CompilerDriver(verify_ir=True)
+    cfg = CompileConfig(
+        target=target_linux_amd64(),
+        optimize=OptimizeConfig(level=2, unroll=False, rotate_loops=True),
+        emit_il_text=True,
+        emit_asm_text=True,
+    )
+    res = drv.compile_unit(SourceInput('s3_cfg.c', src), config=cfg)
+    fn_by_name = {f.name: f for f in res.ir_module.functions}
+
+    # 1. check_fast emits `.cold` labels for noreturn & cold arms, and `hlt` (`ud2`) after `fatal_err`.
+    cf_labels = [b.label for b in fn_by_name['check_fast'].blocks]
+    assert sum(1 for lbl in cf_labels if lbl.endswith('.cold')) >= 2
+    asm_cf = (res.unit.asm_text or '').split('check_fast:', 1)[1].split('.type ', 1)[0]
+    assert 'ud2' in asm_cf
+
+    # 2. big_single_site (~80 insts > 48 cap) was inlined into caller_fn and stripped; addr_taken_helper was NOT.
+    assert 'big_single_site' not in fn_by_name
+    assert 'addr_taken_helper' in fn_by_name
+    caller_calls = [
+        inst.callee.name
+        for b in fn_by_name['caller_fn'].blocks
+        for inst in b.insts
+        if isinstance(inst, Call) and isinstance(inst.callee, SymAddr)
+    ]
+    assert caller_calls == ['addr_taken_helper']
+
+    # 3. sum_rotated was rotated into an entry guard + cloned bottom latch, yielding a 1-branch loop in asm.
+    sr = fn_by_name['sum_rotated']
+    assert any(b.label.startswith('_rot') for b in sr.blocks)
+    asm_sr = (res.unit.asm_text or '').split('sum_rotated:', 1)[1].split('.type ', 1)[0]
+    loop_hdr = asm_sr.split('.p2align 4\n', 1)[1]
+    loop_lbl = loop_hdr.split(':', 1)[0].strip()
+    assert f'jl {loop_lbl}' in loop_hdr
+    loop_body = loop_hdr.split(f'jl {loop_lbl}', 1)[0]
+    assert '\tjmp ' not in loop_body

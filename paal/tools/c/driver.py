@@ -29,6 +29,7 @@ from .ir.passes import DeadCodeElimPass
 from .ir.passes import DeadGlobalStripPass
 from .ir.passes import InlinePass
 from .ir.passes import IrPass
+from .ir.passes import LoopRotatePass
 from .ir.passes import LoopUnrollPass
 from .ir.passes import PassManager
 from .ir.passes import SimplifyCfgPass
@@ -97,6 +98,12 @@ def build_default_pass_manager(
                 passes.append(SimplifyCfgPass())
             if optimize.dce:
                 passes.append(DeadCodeElimPass())
+        if optimize.rotate_loops:
+            passes.append(LoopRotatePass())
+            if optimize.simplify_cfg:
+                passes.append(SimplifyCfgPass())
+            if optimize.dce:
+                passes.append(DeadCodeElimPass())
         if optimize.strip_dead_globals:
             passes.append(DeadGlobalStripPass())
     return PassManager(passes, verifier=verifier, verify_each=verify_each)
@@ -157,6 +164,8 @@ class CompilerDriver:
             target=config.target,
             debug_info=config.debug_info,
             default_visibility=config.default_visibility,
+            expand_libc_builtins=(not config.freestanding) and config.optimize.expand_libc_builtins,
+            disabled_builtins=config.optimize.disabled_builtins,
         ).lower(
             ast,
             module_name=source_input.filename,
@@ -186,6 +195,8 @@ class CompilerDriver:
             frame_pointer=config.frame_pointer or config.debug_info,
             unwind_tables=config.unwind_tables,
             pic=config.pic,
+            freestanding=config.freestanding,
+            target_cpu_caps=config.target_cpu_caps,
             emit_il_text=config.emit_il_text,
             emit_asm_text=config.emit_asm_text,
         )
@@ -283,10 +294,18 @@ class CompilerDriver:
             vfs: VirtualFs | None = None,
     ) -> tuple[tuple[CompileResult, ...], LinkOutput]:
         eff_vfs = vfs if vfs is not None else HostFs()
-        if compile_config.optimize.lto and len(sources) > 1:
+        eff_compile_config = compile_config
+        if (
+            not compile_config.freestanding and
+            link_config.crt_mode is CrtMode.BUILTIN_SYSCALL and
+            not link_config.libraries
+        ):
+            eff_compile_config = dc.replace(compile_config, freestanding=True)
+
+        if eff_compile_config.optimize.lto and len(sources) > 1:
             lto_results = self.compile_units_lto(
                 sources,
-                compile_config=compile_config,
+                compile_config=eff_compile_config,
                 link_config=link_config,
                 vfs=eff_vfs,
             )
@@ -297,7 +316,7 @@ class CompilerDriver:
         results: list[CompileResult] = []
         link_inputs = []
         for s in sources:
-            res = self.compile_unit(s, config=compile_config, vfs=eff_vfs)
+            res = self.compile_unit(s, config=eff_compile_config, vfs=eff_vfs)
             results.append(res)
             link_inputs.append(LinkInput(name=s.filename, asm_module=res.unit.asm_module))
         linked = self.link_units(link_inputs, config=link_config, vfs=eff_vfs)

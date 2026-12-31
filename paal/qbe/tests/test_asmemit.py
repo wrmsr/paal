@@ -10,6 +10,7 @@ both.
 """
 import io
 import os.path
+import typing as ta
 
 import pytest
 
@@ -50,7 +51,7 @@ from ..util import Context
 from . import harness
 
 
-_TARGETS = frozendict({
+_TARGETS: ta.Mapping[str, tuple[ta.Callable[[], ta.Any], Arch, AsmDialect]] = frozendict({
     'arm64': (arm64_targ.t_arm64, Arch.ARM64, AsmDialect.ELF),
     'arm64_apple': (arm64_targ.t_arm64_apple, Arch.ARM64, AsmDialect.MACHO),
     'amd64_sysv': (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),

@@ -237,6 +237,30 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
         v = l_u if w else lo32(l_u)
         x = (64 if w else 32) - v.bit_length()
 
+    elif op == O.bswap:
+        if w:
+            x = int.from_bytes((l_u & MASK64).to_bytes(8, 'little'), 'big')
+        else:
+            x = int.from_bytes(lo32(l_u).to_bytes(4, 'little'), 'big')
+
+    elif op == O.popcnt:
+        v = (l_u & MASK64) if w else lo32(l_u)
+        x = v.bit_count()
+
+    elif op == O.rotl:
+        bits = 64 if w else 32
+        mask = MASK64 if w else MASK32
+        v = l_u & mask
+        sh = r_u & (bits - 1)
+        x = v if sh == 0 else ((v << sh) | (v >> (bits - sh))) & mask
+
+    elif op == O.rotr:
+        bits = 64 if w else 32
+        mask = MASK64 if w else MASK32
+        v = l_u & mask
+        sh = r_u & (bits - 1)
+        x = v if sh == 0 else ((v >> sh) | (v << (bits - sh))) & mask
+
     elif op == O.stosi:
         x = _f_to_i64(bits_to_f32(l_s)) if w else _f_to_i32(bits_to_f32(l_s))
 

@@ -27,6 +27,8 @@ class AstLowerer:
             target: TargetSpec,
             debug_info: bool = False,
             default_visibility: SymbolVisibility = SymbolVisibility.DEFAULT,
+            expand_libc_builtins: bool = True,
+            disabled_builtins: frozenset[str] = frozenset(),
     ) -> None:
         super().__init__()
 
@@ -34,6 +36,8 @@ class AstLowerer:
             target=target,
             debug_info=debug_info,
             default_visibility=default_visibility,
+            expand_libc_builtins=expand_libc_builtins,
+            disabled_builtins=disabled_builtins,
         )
 
         # Compose collaborators cleanly via late-bound callbacks (zero god-object inheritance or cycles).

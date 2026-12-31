@@ -38,9 +38,9 @@ from .types import Amd64Op
 
 _AMD64_LOCK = threading.RLock()
 _AMD64_OP: tuple[Amd64Op, ...] | None = None
-_T_AMD64_SYSV: Target | None = None
-_T_AMD64_APPLE: Target | None = None
-_T_AMD64_WIN: Target | None = None
+_T_AMD64_SYSV: dict[bool, Target] = {}
+_T_AMD64_APPLE: dict[bool, Target] = {}
+_T_AMD64_WIN: dict[bool, Target] = {}
 
 
 def amd64_op() -> tuple[Amd64Op, ...]:
@@ -83,13 +83,13 @@ def _amd64_common() -> dict:
     )
 
 
-def t_amd64_sysv() -> Target:
-    global _T_AMD64_SYSV  # noqa: PLW0603
-    cached = _T_AMD64_SYSV
+def t_amd64_sysv(*, popcnt: bool = False) -> Target:
+    use_popcnt = bool(popcnt)
+    cached = _T_AMD64_SYSV.get(use_popcnt)
     if cached is not None:
         return cached
     with _AMD64_LOCK:
-        cached = _T_AMD64_SYSV
+        cached = _T_AMD64_SYSV.get(use_popcnt)
         if cached is not None:
             return cached
         t = Target(
@@ -104,19 +104,20 @@ def t_amd64_sysv() -> Target:
             callclobber=amd64_sysv_callclobber,
             emitfn=amd64_sysv_emitfn,
             asmemitfn=amd64_sysv_asmemitfn,
+            popcnt=use_popcnt,
             **_amd64_common(),
         )
-        _T_AMD64_SYSV = t
+        _T_AMD64_SYSV[use_popcnt] = t
         return t
 
 
-def t_amd64_apple() -> Target:
-    global _T_AMD64_APPLE  # noqa: PLW0603
-    cached = _T_AMD64_APPLE
+def t_amd64_apple(*, popcnt: bool = False) -> Target:
+    use_popcnt = bool(popcnt)
+    cached = _T_AMD64_APPLE.get(use_popcnt)
     if cached is not None:
         return cached
     with _AMD64_LOCK:
-        cached = _T_AMD64_APPLE
+        cached = _T_AMD64_APPLE.get(use_popcnt)
         if cached is not None:
             return cached
         t = Target(
@@ -133,19 +134,20 @@ def t_amd64_apple() -> Target:
             callclobber=amd64_sysv_callclobber,
             emitfn=amd64_sysv_emitfn,
             asmemitfn=amd64_sysv_asmemitfn,
+            popcnt=use_popcnt,
             **_amd64_common(),
         )
-        _T_AMD64_APPLE = t
+        _T_AMD64_APPLE[use_popcnt] = t
         return t
 
 
-def t_amd64_win() -> Target:
-    global _T_AMD64_WIN  # noqa: PLW0603
-    cached = _T_AMD64_WIN
+def t_amd64_win(*, popcnt: bool = False) -> Target:
+    use_popcnt = bool(popcnt)
+    cached = _T_AMD64_WIN.get(use_popcnt)
     if cached is not None:
         return cached
     with _AMD64_LOCK:
-        cached = _T_AMD64_WIN
+        cached = _T_AMD64_WIN.get(use_popcnt)
         if cached is not None:
             return cached
         from .winabi import AMD64_WINABI_RSAVE
@@ -164,7 +166,8 @@ def t_amd64_win() -> Target:
             retregs=amd64_winabi_retregs,
             argregs=amd64_winabi_argregs,
             emitfn=amd64_winabi_emitfn,
+            popcnt=use_popcnt,
             **_amd64_common(),
         )
-        _T_AMD64_WIN = t
+        _T_AMD64_WIN[use_popcnt] = t
         return t

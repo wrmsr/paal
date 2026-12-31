@@ -9,9 +9,10 @@ main:
 .L1:
 	cmp	w3, #201
 	beq	.L8
-	mov	w1, #2
-	sdiv	w17, w0, w1
-	msub	w2, w17, w1, w0
+	lsr	w1, w0, #31
+	add	w1, w0, w1
+	and	w1, w1, #4294967294
+	sub	w2, w0, w1
 	mov	w1, #1
 	cmp	w2, #0
 	csel	w2, wzr, w1, eq

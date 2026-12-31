@@ -24,8 +24,12 @@ from ...ir import ReadTp
 from ...ir import Return
 from ...ir import Store
 from ...ir import Switch
+from ...ir import UnaryOp
+from ...ir import UnaryOpKind
 from ...parsing import AsmStmt
+from ...parsing import BinaryExpr
 from ...parsing import BreakStmt
+from ...parsing import CallExpr
 from ...parsing import CaseStmt
 from ...parsing import CompoundStmt
 from ...parsing import ComputedGotoStmt
@@ -38,6 +42,7 @@ from ...parsing import ExprNode
 from ...parsing import ExprStmt
 from ...parsing import ForStmt
 from ...parsing import GotoStmt
+from ...parsing import IdentExpr
 from ...parsing import IfStmt
 from ...parsing import LabelStmt
 from ...parsing import LocalLabelDecl
@@ -45,6 +50,7 @@ from ...parsing import ReturnStmt
 from ...parsing import StaticAssertNode
 from ...parsing import StmtNode
 from ...parsing import SwitchStmt
+from ...parsing import UnaryExpr
 from ...parsing import WhileStmt
 from ...types import C_LONG
 from ...types import C_UINT
@@ -69,6 +75,81 @@ _TP_READ_MARKERS = (
     'tpidr_el0',
     'tpidrro_el0',
 )
+
+
+def _flip_expect_hint(hint: str | None) -> str | None:
+    if hint == 'then_unlikely':
+        return 'else_unlikely'
+    if hint == 'else_unlikely':
+        return 'then_unlikely'
+    return None
+
+
+def _unwrap_expect_cond(cond: ExprNode, state: LoweringState) -> tuple[ExprNode, str | None]:
+    """Look through `__builtin_expect` wrappers in a branch condition without widening to `long`."""
+
+    if isinstance(cond, CallExpr) and isinstance(cond.callee, IdentExpr):
+        cname = cond.callee.name
+        if cname in ('__builtin_expect', '__builtin_expect_with_probability') and len(cond.args) >= 2:
+            inner = cond.args[0]
+            # Strip common double-negation idioms `!!(x)` used by `likely(x)`/`unlikely(x)` macros.
+            if (
+                isinstance(inner, UnaryExpr) and
+                inner.op == '!' and
+                isinstance(inner.operand, UnaryExpr) and
+                inner.operand.op == '!'
+            ):
+                inner = inner.operand.operand
+            exp_val = state.const_eval.try_eval_pure_int(cond.args[1])
+            if exp_val is not None:
+                return inner, ('then_unlikely' if exp_val == 0 else 'else_unlikely')
+            return inner, None
+
+    if isinstance(cond, UnaryExpr) and cond.op == '!':
+        inner_expr, inner_hint = _unwrap_expect_cond(cond.operand, state)
+        if inner_hint is not None or inner_expr is not cond.operand:
+            return UnaryExpr(op='!', operand=inner_expr, span=cond.span), _flip_expect_hint(inner_hint)
+
+    if isinstance(cond, BinaryExpr) and cond.op in ('!=', '=='):
+        if state.const_eval.try_eval_pure_int(cond.right) == 0:
+            inner_expr, inner_hint = _unwrap_expect_cond(cond.left, state)
+            if inner_hint is not None:
+                if cond.op == '!=':
+                    return inner_expr, inner_hint
+                return UnaryExpr(op='!', operand=inner_expr, span=cond.span), _flip_expect_hint(inner_hint)
+        elif state.const_eval.try_eval_pure_int(cond.left) == 0:
+            inner_expr, inner_hint = _unwrap_expect_cond(cond.right, state)
+            if inner_hint is not None:
+                if cond.op == '!=':
+                    return inner_expr, inner_hint
+                return UnaryExpr(op='!', operand=inner_expr, span=cond.span), _flip_expect_hint(inner_hint)
+
+    return cond, None
+
+
+def _expr_calls_cold_or_noreturn(expr: ExprNode, state: LoweringState) -> bool:
+    if isinstance(expr, CallExpr) and isinstance(expr.callee, IdentExpr):
+        cname = expr.callee.name
+        if cname in ('__builtin_unreachable', '__builtin_trap'):
+            return True
+        sym = state.scopes.lookup_symbol(cname)
+        return state.is_cold_symbol(cname, sym)
+    return False
+
+
+def _stmt_is_cold_or_noreturn(stmt: StmtNode, state: LoweringState) -> bool:
+    """True when `stmt` directly invokes a `_Noreturn`, `__attribute__((cold))`, or trap/unreachable callee."""
+
+    if isinstance(stmt, ExprStmt):
+        return _expr_calls_cold_or_noreturn(stmt.expr, state)
+
+    if isinstance(stmt, CompoundStmt):
+        for item in stmt.items[:8]:
+            if isinstance(item, ExprStmt) and _expr_calls_cold_or_noreturn(item.expr, state):
+                return True
+        return False
+
+    return False
 
 
 class StmtLowerer:
@@ -306,24 +387,8 @@ class StmtLowerer:
         if len(stmt.outputs) == 1 and len(stmt.inputs) == 1 and lower_tmpl in ('bswapl %0', 'bswap %0'):
             fb = self._s.cur_fb()
             src = self._s.convert(self._lower_expr(stmt.inputs[0].expr), C_UINT).val
-            b0 = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(b0, BinOpKind.SHL, src, IntConst(24, IR_U32)))
-            t1 = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(t1, BinOpKind.AND, src, IntConst(0xFF00, IR_U32)))
-            b1 = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(b1, BinOpKind.SHL, t1, IntConst(8, IR_U32)))
-            t2 = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(t2, BinOpKind.SHR, src, IntConst(8, IR_U32)))
-            b2 = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(b2, BinOpKind.AND, t2, IntConst(0xFF00, IR_U32)))
-            b3 = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(b3, BinOpKind.SHR, src, IntConst(24, IR_U32)))
-            m01 = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(m01, BinOpKind.OR, b0, b1))
-            m23 = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(m23, BinOpKind.OR, b2, b3))
             res = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(res, BinOpKind.OR, m01, m23))
+            fb.emit(UnaryOp(res, UnaryOpKind.BSWAP, src))
             lv = self._lower_lvalue(stmt.outputs[0].expr)
             self._store_lvalue(lv, TypedVal(res, C_UINT))
             return
@@ -331,38 +396,28 @@ class StmtLowerer:
         if len(stmt.outputs) == 1 and len(stmt.inputs) == 1 and lower_tmpl == 'bswapq %0':
             fb = self._s.cur_fb()
             src = self._s.convert(self._lower_expr(stmt.inputs[0].expr), C_ULONG).val
-            acc: IrValue | None = None
-            for i in range(8):
-                shift = 56 - 16 * i
-                if shift > 0:
-                    t = fb.fresh_reg(IR_U64)
-                    fb.emit(BinOp(t, BinOpKind.AND, src, IntConst(0xFF << (8 * i), IR_U64)))
-                    part = fb.fresh_reg(IR_U64)
-                    fb.emit(BinOp(part, BinOpKind.SHL, t, IntConst(shift, IR_U64)))
-                else:
-                    t = fb.fresh_reg(IR_U64)
-                    fb.emit(BinOp(t, BinOpKind.SHR, src, IntConst(-shift, IR_U64)))
-                    part = fb.fresh_reg(IR_U64)
-                    fb.emit(BinOp(part, BinOpKind.AND, t, IntConst(0xFF << (8 * (7 - i)), IR_U64)))
-                if acc is None:
-                    acc = part
-                else:
-                    nxt = fb.fresh_reg(IR_U64)
-                    fb.emit(BinOp(nxt, BinOpKind.OR, acc, part))
-                    acc = nxt
+            res = fb.fresh_reg(IR_U64)
+            fb.emit(UnaryOp(res, UnaryOpKind.BSWAP, src))
             lv = self._lower_lvalue(stmt.outputs[0].expr)
-            self._store_lvalue(lv, TypedVal(check.not_none(acc), C_ULONG))
+            self._store_lvalue(lv, TypedVal(res, C_ULONG))
             return
 
         raise LowerError(f'unsupported inline asm statement: {stmt.template!r}', location=stmt.span.to_location())
 
     def _lower_if(self, stmt: IfStmt) -> None:
         fb = self._s.cur_fb()
-        cond = self._s.to_cond_i32(self._lower_expr(stmt.cond))
-        then_lbl = fb.fresh_label('if_then_')
+        cond_expr, expect_hint = _unwrap_expect_cond(stmt.cond, self._s)
+        cond = self._s.to_cond_i32(self._lower_expr(cond_expr))
+        then_cold = _stmt_is_cold_or_noreturn(stmt.then_body, self._s)
+        else_cold = stmt.else_body is not None and _stmt_is_cold_or_noreturn(stmt.else_body, self._s)
+
+        then_sfx = '.cold' if then_cold else ('.unlikely' if expect_hint == 'then_unlikely' else '')
+        else_sfx = '.cold' if else_cold else ('.unlikely' if expect_hint == 'else_unlikely' else '')
+
+        then_lbl = fb.fresh_label('if_then_', suffix=then_sfx)
         end_lbl = fb.fresh_label('if_end_')
         if stmt.else_body is not None:
-            else_lbl = fb.fresh_label('if_else_')
+            else_lbl = fb.fresh_label('if_else_', suffix=else_sfx)
             fb.terminate(Branch(cond, then_lbl, else_lbl))
             fb.switch_to(then_lbl)
             self.lower_item(stmt.then_body)
@@ -388,7 +443,8 @@ class StmtLowerer:
 
         fb.terminate(Jump(cond_lbl))
         fb.switch_to(cond_lbl)
-        cond = self._s.to_cond_i32(self._lower_expr(stmt.cond))
+        cond_expr, _ = _unwrap_expect_cond(stmt.cond, self._s)
+        cond = self._s.to_cond_i32(self._lower_expr(cond_expr))
         fb.terminate(Branch(cond, body_lbl, end_lbl))
 
         loop_depth = len(self._s.cleanup_scopes)
@@ -424,7 +480,8 @@ class StmtLowerer:
             self._s.continue_stack.pop()
 
         fb.switch_to(cond_lbl)
-        cond = self._s.to_cond_i32(self._lower_expr(stmt.cond))
+        cond_expr, _ = _unwrap_expect_cond(stmt.cond, self._s)
+        cond = self._s.to_cond_i32(self._lower_expr(cond_expr))
         fb.terminate(Branch(cond, body_lbl, end_lbl))
         fb.switch_to(end_lbl)
 
@@ -446,7 +503,8 @@ class StmtLowerer:
             fb.terminate(Jump(cond_lbl))
             fb.switch_to(cond_lbl)
             if stmt.cond is not None:
-                cond = self._s.to_cond_i32(self._lower_expr(stmt.cond))
+                cond_expr, _ = _unwrap_expect_cond(stmt.cond, self._s)
+                cond = self._s.to_cond_i32(self._lower_expr(cond_expr))
                 fb.terminate(Branch(cond, body_lbl, end_lbl))
             else:
                 fb.terminate(Jump(body_lbl))

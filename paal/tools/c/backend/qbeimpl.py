@@ -23,6 +23,7 @@ from ....qbe.asmemit import AsmOut
 from ....qbe.check import nn
 from ....qbe.driver import Driver
 from ....qbe.types import Target as QbeTarget
+from ....targets import CPU_CAP_AMD64_POPCNT
 from ..configs import OptimizeConfig
 from ..configs import SymbolVisibility
 from ..errors import CodeGenError
@@ -125,12 +126,13 @@ def _apply_weak_bindings(asm_module: AsmModule, ir_module: IrModule, qbe_target:
                 dsym.defn.section.set_entry_priority(dsym.defn.offset, fn.destructor_priority)
 
 
-def _resolve_qbe_target(target: TargetSpec) -> QbeTarget:
+def _resolve_qbe_target(target: TargetSpec, *, target_cpu_caps: int = 0) -> QbeTarget:
     name = target.qbe_target
+    popcnt = bool(target_cpu_caps & CPU_CAP_AMD64_POPCNT)
     if name == 'amd64_sysv':
-        return amd64_targ.t_amd64_sysv()
+        return amd64_targ.t_amd64_sysv(popcnt=popcnt)
     if name == 'amd64_apple':
-        return amd64_targ.t_amd64_apple()
+        return amd64_targ.t_amd64_apple(popcnt=popcnt)
     if name == 'arm64':
         return arm64_targ.t_arm64(lse=False)
     if name == 'arm64_apple':
@@ -154,13 +156,23 @@ class QbeCodeGenerator(CodeGenerator):
             frame_pointer: bool = True,
             unwind_tables: bool = True,
             pic: bool = False,
+            freestanding: bool = False,
+            target_cpu_caps: int = 0,
             emit_il_text: bool = False,
             emit_asm_text: bool = False,
     ) -> CompiledUnit:
-        records = self._lowerer.lower(ir_module, pic=pic)
+        allow_libc = (not freestanding) and optimize.expand_libc_builtins
+        allow_memset_call = allow_libc and ('memset' not in optimize.disabled_builtins)
+        allow_memcpy_call = allow_libc and ('memcpy' not in optimize.disabled_builtins)
+        records = self._lowerer.lower(
+            ir_module,
+            pic=pic,
+            allow_memset_call=allow_memset_call,
+            allow_memcpy_call=allow_memcpy_call,
+        )
         il_text = il.render(records) if emit_il_text else None
 
-        qbe_target = _resolve_qbe_target(ir_module.target)
+        qbe_target = _resolve_qbe_target(ir_module.target, target_cpu_caps=target_cpu_caps)
 
         ctx = qbe_util.Context()
         qbe_util.set_target(ctx, qbe_target)

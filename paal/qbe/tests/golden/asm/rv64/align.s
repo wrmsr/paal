@@ -8,8 +8,12 @@ test:
 	add sp, sp, -32
 	add t0, fp, -16
 	add t1, t0, 8
-	li t0, 16
-	remw t0, t1, t0
+	sraw t0, t1, 3
+	srlw t0, t0, 28
+	addw t0, t1, t0
+	li t2, -16
+	and t0, t0, t2
+	subw t0, t1, t0
 	sw t0, 0(t1)
 	sw t0, a, t6
 	add sp, fp, 16

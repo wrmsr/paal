@@ -245,13 +245,16 @@ _SALLOC = 11
 _SCASB = 12
 _SATOMIC_RMW = 13
 _SCMPXCHG = 14
+_SPOPCNT = 15
 
 
 def _selkind(op: int) -> int:
     if op in (O.div, O.rem, O.udiv, O.urem):
         return _SDIV
-    if op in (O.sar, O.shr, O.shl):
+    if op in (O.sar, O.shr, O.shl, O.rotl, O.rotr):
         return _SSHIFT
+    if op == O.popcnt:
+        return _SPOPCNT
     if op == O.uwtof:
         return _SUWTOF
     if op == O.ultof:
@@ -294,6 +297,7 @@ def _selkind(op: int) -> int:
             O.readtp,
             O.ctz,
             O.clz,
+            O.bswap,
             O.fence,
             O.truncd,
             O.cast,
@@ -417,7 +421,7 @@ class _Amd64Isel:
                 emit(ctx, O.copy, KL, r1, r0, R)
                 return r1
 
-            if is_xsel(op) or op in (O.ctz, O.clz):
+            if is_xsel(op) or op in (O.ctz, O.clz, O.popcnt):
                 check(i is not None)
                 r1 = new_tmp(ctx, 'isel', nn(i).cls, fn)
                 emit(ctx, O.copy, nn(i).cls, r1, r0, R)
@@ -958,6 +962,9 @@ class _Amd64Isel:
         elif kind == _SSHIFT:
             if not self._sel_shift(i, fn):
                 return
+        elif kind == _SPOPCNT:
+            if not self._sel_popcnt(i, fn):
+                return
         elif kind == _SUWTOF:
             r0 = new_tmp(ctx, 'utof', KL, fn)
             emit(ctx, O.sltof, i.cls, i.to, r0, R)
@@ -1087,6 +1094,70 @@ class _Amd64Isel:
         if r_p0 != r_pair:
             emit(ctx, O.copy, KL, r_p0, r_pair, R)
             self._fixarg_at(ctx.insb[ctx.curi], 0, KL, fn)
+
+    def _sel_popcnt(self, i: Ins, fn: Fn) -> bool:
+        ctx = self._ctx
+        if ctx.T.popcnt:
+            self._emit_table(i, fn)
+            return False
+
+        # Portable baseline fallback (x86-64-v1 without POPCNT): branchless 12-op multiply-SWAR popcount.
+        k = i.cls
+        x = i.arg0
+        seq: list[Ins] = []
+        if ref_type(x) != RTMP or fn.tmp[ref_val(x)].slot != -1:
+            rx = new_tmp(ctx, 'pop', k, fn)
+            seq.append(Ins(O.copy, k, rx, x, R))
+        else:
+            rx = x
+
+        if k == KL:
+            c5 = get_con(0x5555555555555555, fn)
+            c3_val = 0x3333333333333333
+            c0f = get_con(0x0F0F0F0F0F0F0F0F, fn)
+            c01 = get_con(0x0101010101010101, fn)
+            sh_final = 56
+            rm3 = new_tmp(ctx, 'pop', KL, fn)
+            seq.append(Ins(O.copy, KL, rm3, get_con(c3_val, fn), R))
+            c3: Ref = rm3
+        else:
+            c5 = get_con(0x55555555, fn)
+            c3 = get_con(0x33333333, fn)
+            c0f = get_con(0x0F0F0F0F, fn)
+            c01 = get_con(0x01010101, fn)
+            sh_final = 24
+
+        t1 = new_tmp(ctx, 'pop', k, fn)
+        t2 = new_tmp(ctx, 'pop', k, fn)
+        x1 = new_tmp(ctx, 'pop', k, fn)
+        t3 = new_tmp(ctx, 'pop', k, fn)
+        t4 = new_tmp(ctx, 'pop', k, fn)
+        t5 = new_tmp(ctx, 'pop', k, fn)
+        x2 = new_tmp(ctx, 'pop', k, fn)
+        t6 = new_tmp(ctx, 'pop', k, fn)
+        t7 = new_tmp(ctx, 'pop', k, fn)
+        x3 = new_tmp(ctx, 'pop', k, fn)
+        t8 = new_tmp(ctx, 'pop', k, fn)
+
+        seq.extend((
+            Ins(O.shr, k, t1, rx, get_con(1, fn)),
+            Ins(O.and_, k, t2, t1, c5),
+            Ins(O.sub, k, x1, rx, t2),
+            Ins(O.and_, k, t3, x1, c3),
+            Ins(O.shr, k, t4, x1, get_con(2, fn)),
+            Ins(O.and_, k, t5, t4, c3),
+            Ins(O.add, k, x2, t3, t5),
+            Ins(O.shr, k, t6, x2, get_con(4, fn)),
+            Ins(O.add, k, t7, x2, t6),
+            Ins(O.and_, k, x3, t7, c0f),
+            Ins(O.mul, k, t8, x3, c01),
+            Ins(O.shr, k, i.to, t8, get_con(sh_final, fn)),
+        ))
+
+        for sub in reversed(seq):
+            self._emit_table(sub, fn)
+
+        return True
 
     def _sel_shift(self, i: Ins, fn: Fn) -> bool:
         ctx = self._ctx

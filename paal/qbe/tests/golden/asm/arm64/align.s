@@ -7,9 +7,11 @@ test:
 	mov	x29, sp
 	add	x0, x29, #16
 	add	x1, x0, #8
-	mov	w0, #16
-	sdiv	w17, w1, w0
-	msub	w0, w17, w0, w1
+	asr	w0, w1, #3
+	lsr	w0, w0, #28
+	add	w0, w1, w0
+	and	w0, w0, #4294967280
+	sub	w0, w1, w0
 	str	w0, [x1]
 	adrp	x1, a
 	add	x1, x1, #:lo12:a

@@ -329,12 +329,16 @@ class Driver:
         if check_abort is not None:
             check_abort()
 
-        # Block layout: reverse postorder, as qbe lays blocks out - except that a block whose label ends in `.cold` (a
-        # layout hint a producer spells into the label: a guard's miss, a fallback, an error pad) goes after every other
-        # block of the function, so the hot path is contiguous code. Every block ends in its own terminator (emit adds
-        # the jump a non-fall-through successor needs), so the order is layout only. An extension over qbe.
-        order = [b for b in fn.rpo[:fn.nblk] if not b.name.endswith('.cold')] + \
-                [b for b in fn.rpo[:fn.nblk] if b.name.endswith('.cold')]
+        # Block layout: reverse postorder, as qbe lays blocks out - except that blocks whose label ends in `.unlikely`
+        # (softer branch-probability hint) or `.cold` (rare deopt/error pad) are placed after normal blocks in that
+        # order, so the hot path is contiguous code. Every block ends in its own terminator (emit adds the jump a
+        # non-fall-through successor needs), so the order is layout only. An extension over qbe.
+        rpo = fn.rpo[:fn.nblk]
+        order = (
+            [b for b in rpo if not b.name.endswith(('.unlikely', '.cold'))] +
+            [b for b in rpo if b.name.endswith('.unlikely')] +
+            [b for b in rpo if b.name.endswith('.cold')]
+        )
         for n in range(fn.nblk):
             if n == fn.nblk - 1:
                 order[n].link = None

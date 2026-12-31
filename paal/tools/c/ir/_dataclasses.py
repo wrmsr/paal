@@ -563,7 +563,7 @@ def _process_dataclass__dea533471af575316382148341ee354bd03d35a2():
 
 
 @_register(
-    installer_sha1='0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1',
+    installer_sha1='715d85870544409ae55313245711f86d91df70f3',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -576,34 +576,38 @@ def _process_dataclass__dea533471af575316382148341ee354bd03d35a2():
             " None), 'instance', 'value', False), (('is_inline', True, True, None, True, False, None, False, None), 'in"
             "stance', 'value', False), (('is_always_inline', True, True, None, True, False, None, False, None), 'instan"
             "ce', 'value', False), (('is_noinline', True, True, None, True, False, None, False, None), 'instance', 'val"
-            "ue', False), (('is_constructor', True, True, None, True, False, None, False, None), 'instance', 'value', F"
-            "alse), (('constructor_priority', True, True, None, True, False, None, False, None), 'instance', 'value', F"
-            "alse), (('is_destructor', True, True, None, True, False, None, False, None), 'instance', 'value', False), "
-            "(('destructor_priority', True, True, None, True, False, None, False, None), 'instance', 'value', False), ("
-            "('section', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((Fal"
-            "se,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "ue', False), (('is_noreturn', True, True, None, True, False, None, False, None), 'instance', 'value', Fals"
+            "e), (('is_cold', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('is_con"
+            "structor', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('constructor_"
+            "priority', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('is_destructo"
+            "r', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('destructor_priority"
+            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('section', True, True"
+            ", None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (F"
+            "alse, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.tools.c.ir.module', 'IrFunction'),
     ),
 )
-def _process_dataclass__0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1():
+def _process_dataclass__715d85870544409ae55313245711f86d91df70f3():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__constructor_priority__ = __dc_gen__spec__.fields[11].default
-        __dc_gen__init__default__destructor_priority__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__constructor_priority__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__destructor_priority__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__default__is_always_inline__ = __dc_gen__spec__.fields[8].default
-        __dc_gen__init__default__is_constructor__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__is_destructor__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__is_cold__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__is_constructor__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__is_destructor__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__is_inline__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__is_noinline__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__is_noreturn__ = __dc_gen__spec__.fields[10].default
         __dc_gen__init__default__linkage__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__section__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__section__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__vararg__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__visibility__ = __dc_gen__spec__.fields[5].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
@@ -629,6 +633,8 @@ def _process_dataclass__0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1():
                     self.is_inline == other.is_inline and
                     self.is_always_inline == other.is_always_inline and
                     self.is_noinline == other.is_noinline and
+                    self.is_noreturn == other.is_noreturn and
+                    self.is_cold == other.is_cold and
                     self.is_constructor == other.is_constructor and
                     self.constructor_priority == other.constructor_priority and
                     self.is_destructor == other.is_destructor and
@@ -639,7 +645,7 @@ def _process_dataclass__0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('name', 'ret_ty', 'params', 'blocks', 'linkage', 'visibility', 'vararg', 'is_inline', 'is_always_inline', 'is_noinline', 'is_constructor', 'constructor_priority', 'is_destructor', 'destructor_priority', 'section'))
+        __dc_gen__frozen_field_names__ = frozenset(('name', 'ret_ty', 'params', 'blocks', 'linkage', 'visibility', 'vararg', 'is_inline', 'is_always_inline', 'is_noinline', 'is_noreturn', 'is_cold', 'is_constructor', 'constructor_priority', 'is_destructor', 'destructor_priority', 'section'))
 
         def __setattr__(
             self,
@@ -674,6 +680,8 @@ def _process_dataclass__0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1():
                 self.is_inline,
                 self.is_always_inline,
                 self.is_noinline,
+                self.is_noreturn,
+                self.is_cold,
                 self.is_constructor,
                 self.constructor_priority,
                 self.is_destructor,
@@ -695,6 +703,8 @@ def _process_dataclass__0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1():
             is_inline=__dc_gen__init__default__is_inline__,
             is_always_inline=__dc_gen__init__default__is_always_inline__,
             is_noinline=__dc_gen__init__default__is_noinline__,
+            is_noreturn=__dc_gen__init__default__is_noreturn__,
+            is_cold=__dc_gen__init__default__is_cold__,
             is_constructor=__dc_gen__init__default__is_constructor__,
             constructor_priority=__dc_gen__init__default__constructor_priority__,
             is_destructor=__dc_gen__init__default__is_destructor__,
@@ -711,6 +721,8 @@ def _process_dataclass__0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1():
             __dc_gen__object_setattr__(self, 'is_inline', is_inline)
             __dc_gen__object_setattr__(self, 'is_always_inline', is_always_inline)
             __dc_gen__object_setattr__(self, 'is_noinline', is_noinline)
+            __dc_gen__object_setattr__(self, 'is_noreturn', is_noreturn)
+            __dc_gen__object_setattr__(self, 'is_cold', is_cold)
             __dc_gen__object_setattr__(self, 'is_constructor', is_constructor)
             __dc_gen__object_setattr__(self, 'constructor_priority', constructor_priority)
             __dc_gen__object_setattr__(self, 'is_destructor', is_destructor)
@@ -734,6 +746,8 @@ def _process_dataclass__0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1():
                 'is_inline',
                 'is_always_inline',
                 'is_noinline',
+                'is_noreturn',
+                'is_cold',
                 'is_constructor',
                 'constructor_priority',
                 'is_destructor',
@@ -757,6 +771,8 @@ def _process_dataclass__0cc6bbf1141800462888d3b99b5adb2cfdd3c3d1():
                 f"is_inline={self.is_inline!r}, "
                 f"is_always_inline={self.is_always_inline!r}, "
                 f"is_noinline={self.is_noinline!r}, "
+                f"is_noreturn={self.is_noreturn!r}, "
+                f"is_cold={self.is_cold!r}, "
                 f"is_constructor={self.is_constructor!r}, "
                 f"constructor_priority={self.constructor_priority!r}, "
                 f"is_destructor={self.is_destructor!r}, "

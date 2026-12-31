@@ -8,6 +8,7 @@ importing the text parser.
 import io
 import subprocess
 import sys
+import typing as ta
 
 import pytest
 
@@ -26,7 +27,7 @@ from ..util import Context
 from . import harness
 
 
-_TARGETS = frozendict({
+_TARGETS: ta.Mapping[str, ta.Callable[[], ta.Any]] = frozendict({
     'arm64': arm64_targ.t_arm64,
     'amd64_sysv': amd64_targ.t_amd64_sysv,
 })

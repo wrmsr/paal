@@ -40,11 +40,23 @@ from ..builder import FunctionIrBuilder
 from ..constexpr import ConstExprEvaluator
 from ..scopes import ScopeStack
 from ..scopes import SymbolEntry
+from ..scopes import SymKind
 from ..typeconv import TypeConverter
 from ..typeresolve import TypeResolver
 
 
 ##
+
+
+_LIBC_NORETURN_FUNCS: frozenset[str] = frozenset({
+    'abort',
+    'exit',
+    '_Exit',
+    '_exit',
+    'quick_exit',
+    '__assert_fail',
+    '__stack_chk_fail',
+})
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -93,6 +105,8 @@ class LoweringState:
             debug_info: bool = False,
             source_filename: str = '',
             default_visibility: SymbolVisibility = SymbolVisibility.DEFAULT,
+            expand_libc_builtins: bool = True,
+            disabled_builtins: frozenset[str] = frozenset(),
     ) -> None:
         super().__init__()
 
@@ -100,6 +114,8 @@ class LoweringState:
         self.debug_info = debug_info
         self.source_filename = source_filename
         self.default_visibility = default_visibility
+        self.expand_libc_builtins = expand_libc_builtins
+        self.disabled_builtins = disabled_builtins
         self.last_dbg_line = 0
         self.records = RecordRegistry()
         self.layout = LayoutCalculator(target, self.records)
@@ -128,6 +144,8 @@ class LoweringState:
         self.weak_externs: set[str] = set()
         self.func_ctor_prio: dict[str, int | None] = {}
         self.func_dtor_prio: dict[str, int | None] = {}
+        self.func_noreturn: set[str] = set()
+        self.func_cold: set[str] = set()
         self.symbol_visibility: dict[str, SymbolVisibility] = {}
         self._string_pool: dict[tuple[int, bytes], str] = {}
         self._static_counter = 0
@@ -225,6 +243,22 @@ class LoweringState:
         lid = len(self.label_addr_ids) + 1
         self.label_addr_ids[label_name] = lid
         return lid
+
+    def allows_libc_builtin(self, name: str) -> bool:
+        return self.expand_libc_builtins and name not in self.disabled_builtins
+
+    def is_noreturn_symbol(self, name: str, sym: SymbolEntry | None) -> bool:
+        if sym is not None:
+            if sym.is_noreturn or sym.ir_name in self.func_noreturn:
+                return True
+            if sym.kind is not SymKind.FUNC or sym.ir_name != name:
+                return False
+        return self.allows_libc_builtin(name) and name in _LIBC_NORETURN_FUNCS
+
+    def is_cold_symbol(self, name: str, sym: SymbolEntry | None) -> bool:
+        if sym is not None and (sym.is_cold or sym.ir_name in self.func_cold):
+            return True
+        return self.is_noreturn_symbol(name, sym)
 
     def cur_fb(self) -> FunctionIrBuilder:
         if self.fb is None:

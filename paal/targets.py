@@ -1,4 +1,5 @@
 import platform
+import subprocess
 import sys
 
 from . import _rt
@@ -14,16 +15,20 @@ from .utils import dataclasses as dc
 # `(required_caps & host_caps) == required_caps`.
 CPU_CAP_BASELINE: int = 0
 CPU_CAP_ARM64_LSE: int = 1 << 0
+CPU_CAP_AMD64_POPCNT: int = 1 << 0
 
 _ARCH_CPU_CAP_NAMES: dict[str, tuple[tuple[int, str], ...]] = {
     'arm64': (
         (CPU_CAP_ARM64_LSE, 'lse'),
     ),
-    'amd64': (),
+    'amd64': (
+        (CPU_CAP_AMD64_POPCNT, 'popcnt'),
+    ),
 }
 
 
 _LINUX_ARM64_LSE: bool | None = None
+_AMD64_POPCNT: bool | None = None
 
 
 def _probe_linux_arm64_lse() -> bool:
@@ -42,6 +47,36 @@ def _probe_linux_arm64_lse() -> bool:
         except OSError:
             pass
     _LINUX_ARM64_LSE = found
+    return found
+
+
+def _probe_amd64_popcnt(plat: str) -> bool:
+    global _AMD64_POPCNT  # noqa: PLW0603
+    cached = _AMD64_POPCNT
+    if cached is not None:
+        return cached
+    found = False
+    if platform.machine() in ('x86_64', 'AMD64'):
+        if plat == 'darwin':
+            try:
+                out = subprocess.check_output(
+                    ['sysctl', '-n', 'hw.optional.popcnt'],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                ).strip()
+                found = out == '1'
+            except (OSError, subprocess.SubprocessError):
+                pass
+        else:
+            try:
+                with open('/proc/cpuinfo', encoding='ascii', errors='ignore') as f:
+                    for line in f:
+                        if line.startswith('flags'):
+                            found = 'popcnt' in line.split()
+                            break
+            except OSError:
+                pass
+    _AMD64_POPCNT = found
     return found
 
 
@@ -67,6 +102,10 @@ def host_cpu_caps(arch: str, platform_name: str | None = None) -> int:
             return CPU_CAP_ARM64_LSE
         if _probe_linux_arm64_lse():
             return CPU_CAP_ARM64_LSE
+        return CPU_CAP_BASELINE
+    if arch == 'amd64':
+        if _probe_amd64_popcnt(plat):
+            return CPU_CAP_AMD64_POPCNT
         return CPU_CAP_BASELINE
     return CPU_CAP_BASELINE
 

@@ -63,9 +63,12 @@ class OptimizeConfig:
     inline: bool = True
     fold_constants: bool = True
     simplify_cfg: bool = True
+    rotate_loops: bool = True
     unroll: bool = False
     dce: bool = True
     strip_dead_globals: bool = True
+    expand_libc_builtins: bool = True
+    disabled_builtins: frozenset[str] = frozenset()
     qbe_fast: bool = False
     lto: bool = False
 
@@ -80,6 +83,8 @@ class CompileConfig:
     frame_pointer: bool = True
     unwind_tables: bool = True
     pic: bool = False
+    freestanding: bool = False
+    target_cpu_caps: int = 0
     emit_il_text: bool = False
     emit_asm_text: bool = False
 

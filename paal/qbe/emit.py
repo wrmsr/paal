@@ -52,14 +52,22 @@ from .util import intern
 ##
 
 
+def _coldness(b: Blk) -> int:
+    if b.name.endswith('.cold'):
+        return 2
+    if b.name.endswith('.unlikely'):
+        return 1
+    return 0
+
+
 def branch_targets(b: Blk, *, can_invert: bool = True) -> tuple[int, Blk | None, Blk | None]:
     """
     Return the condition index (0 for true, 1 for false), branch target and other successor.
 
     Prefer to fall through to the next block. When neither successor is the fallthrough block, prefer the hotter
-    successor (higher loop weight or non-`.cold`) for the conditional branch so the hot edge executes a single branch
-    instead of falling through to an unconditional jump. Keep the original edges intact so a second emission tests
-    the same condition.
+    successor (higher loop weight, or lower coldness: normal > `.unlikely` > `.cold`) for the conditional branch so
+    the hot edge executes a single branch instead of falling through to an unconditional jump. Keep the original edges
+    intact so a second emission tests the same condition.
     """
 
     if b.link is b.s2 or not can_invert:
@@ -72,7 +80,7 @@ def branch_targets(b: Blk, *, can_invert: bool = True) -> tuple[int, Blk | None,
         if b.s1.loop > b.s2.loop:
             return 0, b.s1, b.s2
 
-        if b.s1.loop == b.s2.loop and b.s2.name.endswith('.cold') and not b.s1.name.endswith('.cold'):
+        if b.s1.loop == b.s2.loop and _coldness(b.s2) > _coldness(b.s1):
             return 0, b.s1, b.s2
 
     return 1, b.s2, b.s1

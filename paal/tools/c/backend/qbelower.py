@@ -249,14 +249,26 @@ class IrToQbeLowerer:
         self._lbl_idx = 0
         self._arch: Arch = Arch.AMD64
         self._pic = False
+        self._allow_memset_call = True
+        self._allow_memcpy_call = True
+        self._cur_fn_name = ''
         self._cas_pair_tmp: str | None = None
         self._cur_lbl: str = ''
         self._exit_labels: dict[str, str] = {}
         self._orig_phi_indices: set[int] = set()
 
-    def lower(self, mod: IrModule, *, pic: bool = False) -> tuple[il.Record, ...]:
+    def lower(
+            self,
+            mod: IrModule,
+            *,
+            pic: bool = False,
+            allow_memset_call: bool = True,
+            allow_memcpy_call: bool = True,
+    ) -> tuple[il.Record, ...]:
         self._arch = mod.target.arch
         self._pic = pic
+        self._allow_memset_call = allow_memset_call
+        self._allow_memcpy_call = allow_memcpy_call
         recs: list[il.Record] = []
         has_dbg = any(
             isinstance(inst, DbgLoc)
@@ -391,6 +403,7 @@ class IrToQbeLowerer:
     def _lower_function(self, fn: IrFunction) -> list[il.Record]:
         self._tmp_idx = 0
         self._lbl_idx = 0
+        self._cur_fn_name = fn.name
         self._exit_labels = {}
         self._orig_phi_indices = set()
         needs_cas_pair = any(
@@ -511,6 +524,16 @@ class IrToQbeLowerer:
                 tmp = self._fresh_tmp()
                 out.append(il.Ins(load_op, (self._val_operand(inst.src),), il.Def(tmp, cls)))
                 out.append(il.Ins(store_op, (il.Temp(tmp), self._val_operand(inst.dst))))
+            elif inst.size > 128 and self._allow_memcpy_call and self._cur_fn_name != 'memcpy':
+                out.append(il.Call(
+                    fn=il.Global('memcpy'),
+                    args=(
+                        il.Arg(il.Cls.L, self._val_operand(inst.dst)),
+                        il.Arg(il.Cls.L, self._val_operand(inst.src)),
+                        il.Arg(il.Cls.L, il.Int(inst.size)),
+                    ),
+                    dst=None,
+                ))
             elif inst.size > 0:
                 out.append(il.Blit(
                     src=self._val_operand(inst.src),
@@ -775,34 +798,67 @@ class IrToQbeLowerer:
                 addr = base if off == 0 else self._emit_add_l(base, off, out)
                 out.append(il.Ins(O.storew, (il.Int(0), addr)))
                 off += 4
+            while off + 2 <= size:
+                addr = base if off == 0 else self._emit_add_l(base, off, out)
+                out.append(il.Ins(O.storeh, (il.Int(0), addr)))
+                off += 2
             while off < size:
                 addr = base if off == 0 else self._emit_add_l(base, off, out)
                 out.append(il.Ins(O.storeb, (il.Int(0), addr)))
                 off += 1
             return
 
-        # Inline byte-zeroing loop (freestanding-safe; requires zero external memset dependency).
+        if self._allow_memset_call and self._cur_fn_name != 'memset':
+            out.append(il.Call(
+                fn=il.Global('memset'),
+                args=(
+                    il.Arg(il.Cls.L, base),
+                    il.Arg(il.Cls.W, il.Int(0)),
+                    il.Arg(il.Cls.L, il.Int(size)),
+                ),
+                dst=None,
+            ))
+            return
+
+        # Freestanding-safe 8-byte word zeroing loop + 4/2/1 tail (zero external memset dependency).
+        nwords = size // 8
+        rem = size % 8
+        pre_lbl = self._fresh_lbl('zm_pre_')
         loop_lbl = self._fresh_lbl('zm_lp_')
         done_lbl = self._fresh_lbl('zm_dn_')
         cur_p = self._fresh_tmp()
-        rem = self._fresh_tmp()
+        cnt = self._fresh_tmp()
         nxt_p = self._fresh_tmp()
-        nxt_rem = self._fresh_tmp()
-        # Use simple loop via QBE's entry predecessor? Wait: QBE requires exact predecessor label in Phi!
-        # Safer: use a tiny stack counter or preheader label!
-        pre_lbl = self._fresh_lbl('zm_pre_')
+        nxt_cnt = self._fresh_tmp()
+
         out.append(il.Jmp(pre_lbl))
         out.append(il.Label(pre_lbl))
         out.append(il.Jmp(loop_lbl))
         out.append(il.Label(loop_lbl))
         out.append(il.Phi(il.Def(cur_p, il.Cls.L), ((pre_lbl, base), (loop_lbl, il.Temp(nxt_p)))))
-        out.append(il.Phi(il.Def(rem, il.Cls.L), ((pre_lbl, il.Int(size)), (loop_lbl, il.Temp(nxt_rem)))))
-        out.append(il.Ins(O.storeb, (il.Int(0), il.Temp(cur_p))))
-        out.append(il.Ins(O.add, (il.Temp(cur_p), il.Int(1)), il.Def(nxt_p, il.Cls.L)))
-        out.append(il.Ins(O.sub, (il.Temp(rem), il.Int(1)), il.Def(nxt_rem, il.Cls.L)))
-        out.append(il.Jnz(il.Temp(nxt_rem), loop_lbl, done_lbl))
+        out.append(il.Phi(il.Def(cnt, il.Cls.L), ((pre_lbl, il.Int(nwords)), (loop_lbl, il.Temp(nxt_cnt)))))
+        out.append(il.Ins(O.storel, (il.Int(0), il.Temp(cur_p))))
+        out.append(il.Ins(O.add, (il.Temp(cur_p), il.Int(8)), il.Def(nxt_p, il.Cls.L)))
+        out.append(il.Ins(O.sub, (il.Temp(cnt), il.Int(1)), il.Def(nxt_cnt, il.Cls.L)))
+        out.append(il.Jnz(il.Temp(nxt_cnt), loop_lbl, done_lbl))
         out.append(il.Label(done_lbl))
         self._cur_lbl = done_lbl
+
+        tail_base: il.Operand = il.Temp(nxt_p)
+        off = 0
+        if rem >= 4:
+            addr = tail_base if off == 0 else self._emit_add_l(tail_base, off, out)
+            out.append(il.Ins(O.storew, (il.Int(0), addr)))
+            off += 4
+            rem -= 4
+        if rem >= 2:
+            addr = tail_base if off == 0 else self._emit_add_l(tail_base, off, out)
+            out.append(il.Ins(O.storeh, (il.Int(0), addr)))
+            off += 2
+            rem -= 2
+        if rem >= 1:
+            addr = tail_base if off == 0 else self._emit_add_l(tail_base, off, out)
+            out.append(il.Ins(O.storeb, (il.Int(0), addr)))
 
     def _emit_add_l(self, base: il.Operand, off: int, out: list[il.Record]) -> il.Temp:
         t = self._fresh_tmp()
@@ -858,6 +914,10 @@ class IrToQbeLowerer:
             out.append(il.Ins(O.ctz, (operand,), il.Def(inst.result.name, cls)))
         elif inst.op is UnaryOpKind.CLZ:
             out.append(il.Ins(O.clz, (operand,), il.Def(inst.result.name, cls)))
+        elif inst.op is UnaryOpKind.BSWAP:
+            out.append(il.Ins(O.bswap, (operand,), il.Def(inst.result.name, cls)))
+        elif inst.op is UnaryOpKind.POPCNT:
+            out.append(il.Ins(O.popcnt, (operand,), il.Def(inst.result.name, cls)))
         else:
             raise CodeGenError(f'unsupported unary op: {inst.op!r}')
 

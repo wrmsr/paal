@@ -11,11 +11,13 @@ main:
 Lbb1:
 	cmpl $201, %r8d
 	jz Lbb8
-	movl $2, %esi
 	movl %ecx, %eax
-	cltd
-	idivl %esi
-	testl %edx, %edx
+	shrl $31, %eax
+	addl %ecx, %eax
+	andl $4294967294, %eax
+	negl %eax
+	addl %ecx, %eax
+	testl %eax, %eax
 	movl $1, %edx
 	movl $0, %eax
 	mov %eax, %edi

@@ -22,6 +22,7 @@ from .fields import BitHighField
 from .fields import BranchField
 from .fields import BtiField
 from .fields import CondField
+from .fields import DupRegField
 from .fields import ImmField
 from .fields import LogicalImmField
 from .fields import MemBaseField
@@ -269,13 +270,45 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
 
     # shifts
 
-    # register forms (lslv/lsrv/asrv, printed by their aliases)
+    # register forms (lslv/lsrv/asrv/rorv, printed by their aliases)
     put(_spec('lsl', 0x9ac02000, _x(0), _x(5), _x(16)))
     put(_spec('lsl', 0x1ac02000, _w(0), _w(5), _w(16)))
     put(_spec('lsr', 0x9ac02400, _x(0), _x(5), _x(16)))
     put(_spec('lsr', 0x1ac02400, _w(0), _w(5), _w(16)))
     put(_spec('asr', 0x9ac02800, _x(0), _x(5), _x(16)))
     put(_spec('asr', 0x1ac02800, _w(0), _w(5), _w(16)))
+    put(_spec('ror', 0x9ac02c00, _x(0), _x(5), _x(16)))
+    put(_spec('ror', 0x1ac02c00, _w(0), _w(5), _w(16)))
+
+    # extract / rotate-right immediate (`ror Rd, Rn, #s` is the preferred alias of `extr Rd, Rn, Rn, #s`)
+    put(_spec('extr', 0x93c00000, _x(0), _x(5), _x(16), ImmField(10, 6)))
+    put(_spec(
+        'extr',
+        0x13800000,
+        _w(0),
+        _w(5),
+        _w(16),
+        ImmField(10, 6, limit=32),
+        decode_when=lambda w: (_field(w, 10, 6) < 32),
+    ))
+    put(_spec(
+        'ror',
+        0x93c00000,
+        _x(0),
+        DupRegField(5, 16, Arm64RegisterKind.X, Arm64RegisterKind.XZR),
+        ImmField(10, 6),
+        priority=10,
+        decode_when=lambda w: (_field(w, 5, 5) == _field(w, 16, 5)),
+    ))
+    put(_spec(
+        'ror',
+        0x13800000,
+        _w(0),
+        DupRegField(5, 16, Arm64RegisterKind.W, Arm64RegisterKind.WZR),
+        ImmField(10, 6, limit=32),
+        priority=10,
+        decode_when=lambda w: (_field(w, 10, 6) < 32 and _field(w, 5, 5) == _field(w, 16, 5)),
+    ))
 
     # immediate forms (ubfm/sbfm aliases)
     put(_spec(
@@ -342,6 +375,10 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
 
     put(_spec('rbit', 0xdac00000, _x(0), _x(5)))
     put(_spec('rbit', 0x5ac00000, _w(0), _w(5)))
+    put(_spec('rev16', 0xdac00400, _x(0), _x(5)))
+    put(_spec('rev16', 0x5ac00400, _w(0), _w(5)))
+    put(_spec('rev', 0xdac00c00, _x(0), _x(5)))
+    put(_spec('rev', 0x5ac00800, _w(0), _w(5)))
     put(_spec('clz', 0xdac01000, _x(0), _x(5)))
     put(_spec('clz', 0x5ac01000, _w(0), _w(5)))
 

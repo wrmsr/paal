@@ -32,6 +32,8 @@ class SymbolEntry:
     is_static: bool = False
     is_thread_local: bool = False
     is_inline: bool = False
+    is_noreturn: bool = False
+    is_cold: bool = False
 
 
 class Scope:

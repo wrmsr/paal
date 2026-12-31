@@ -385,6 +385,129 @@ def _process_dataclass__680bac3473e7b1917e532c0483a17913c1f53d25():
 
 
 @_register(
+    installer_sha1='2cdb0e9c15b0afb9f829d90ef82d6f136513660b',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
+            "e, False, False), ((('shift1', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
+            "alse), (('shift2', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ba"
+            "se', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('alt31', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), "
+            "(False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.arm64.fields', 'DupRegField'),
+    ),
+)
+def _process_dataclass__2cdb0e9c15b0afb9f829d90ef82d6f136513660b():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__alt31__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.shift1 == other.shift1 and
+                    self.shift2 == other.shift2 and
+                    self.base == other.base and
+                    self.alt31 == other.alt31
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('shift1', 'shift2', 'base', 'alt31'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.shift1,
+                self.shift2,
+                self.base,
+                self.alt31,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            shift1,
+            shift2,
+            base,
+            alt31=__dc_gen__init__default__alt31__,
+        ):
+            __dc_gen__object_setattr__(self, 'shift1', shift1)
+            __dc_gen__object_setattr__(self, 'shift2', shift2)
+            __dc_gen__object_setattr__(self, 'base', base)
+            __dc_gen__object_setattr__(self, 'alt31', alt31)
+            self.__post_init__()
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'shift1',
+                'shift2',
+                'base',
+                'alt31',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"shift1={self.shift1!r}, "
+                f"shift2={self.shift2!r}, "
+                f"base={self.base!r}, "
+                f"alt31={self.alt31!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='7ed26e720bfb781505245d390b3dfe9b683b56ea',
     spec_keys=(
         (

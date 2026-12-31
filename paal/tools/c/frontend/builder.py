@@ -44,6 +44,8 @@ class FunctionIrBuilder:
             is_inline: bool = False,
             is_always_inline: bool = False,
             is_noinline: bool = False,
+            is_noreturn: bool = False,
+            is_cold: bool = False,
             is_constructor: bool = False,
             constructor_priority: int | None = None,
             is_destructor: bool = False,
@@ -61,6 +63,8 @@ class FunctionIrBuilder:
         self._is_inline = is_inline
         self._is_always_inline = is_always_inline
         self._is_noinline = is_noinline
+        self._is_noreturn = is_noreturn
+        self._is_cold = is_cold
         self._is_constructor = is_constructor
         self._constructor_priority = constructor_priority
         self._is_destructor = is_destructor
@@ -89,10 +93,10 @@ class FunctionIrBuilder:
         self._reg_counter += 1
         return Reg(f'{prefix}{idx}', ty)
 
-    def fresh_label(self, prefix: str = 'L') -> str:
+    def fresh_label(self, prefix: str = 'L', *, suffix: str = '') -> str:
         idx = self._lbl_counter
         self._lbl_counter += 1
-        return f'{prefix}{idx}'
+        return f'{prefix}{idx}{suffix}'
 
     def new_block(self, label: str | None = None) -> _BlockBuilder:
         lbl = label if label is not None else self.fresh_label()
@@ -155,6 +159,8 @@ class FunctionIrBuilder:
             is_inline=self._is_inline,
             is_always_inline=self._is_always_inline,
             is_noinline=self._is_noinline,
+            is_noreturn=self._is_noreturn,
+            is_cold=self._is_cold,
             is_constructor=self._is_constructor,
             constructor_priority=self._constructor_priority,
             is_destructor=self._is_destructor,

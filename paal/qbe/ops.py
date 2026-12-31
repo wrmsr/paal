@@ -196,6 +196,10 @@ class O(enum.IntEnum):
     readtp = enum.auto()
     ctz = enum.auto()
     clz = enum.auto()
+    bswap = enum.auto()
+    popcnt = enum.auto()
+    rotl = enum.auto()
+    rotr = enum.auto()
     ldarb = enum.auto()
     ldarh = enum.auto()
     ldarw = enum.auto()
@@ -489,6 +493,10 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('readtp', 'exeeexee', '0000000000', (0, 0, 1), 0),
     ('ctz', 'wleexxxx', '1000000000', (0, 0, 0), 0),
     ('clz', 'wleexxxx', '1000000000', (0, 0, 0), 0),
+    ('bswap', 'wleexxxx', '1000000000', (0, 0, 1), 0),
+    ('popcnt', 'wleexxxx', '1000000000', (0, 0, 0), 0),
+    ('rotl', 'wleewwee', '1100000000', (0, 0, 0), 0),
+    ('rotr', 'wleewwee', '1100000000', (0, 0, 0), 0),
     ('ldarb', 'meeexeee', '0000000001', (0, 0, 1), 0),
     ('ldarh', 'meeexeee', '0000000001', (0, 0, 1), 0),
     ('ldarw', 'meeexeee', '0000000001', (0, 0, 1), 0),

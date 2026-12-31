@@ -18,6 +18,7 @@ from ..fields import BitHighField
 from ..fields import BranchField
 from ..fields import BtiField
 from ..fields import CondField
+from ..fields import DupRegField
 from ..fields import ImmField
 from ..fields import LogicalImmField
 from ..fields import MemBaseField
@@ -50,7 +51,7 @@ from ..specs import ARM64_INSTRUCTION_SPECS
 TRIPLE = 'aarch64-linux-gnu'
 
 
-def _reg_samples(f: RegField):
+def _reg_samples(f: RegField | DupRegField):
     if f.base in (K.S, K.D, K.Q):
         return [find_register(f.base, i) for i in (0, 7, 31)]
     out = [find_register(f.base, i) for i in (0, 3, 15, 30)]
@@ -60,7 +61,7 @@ def _reg_samples(f: RegField):
 
 
 def _field_samples(f):  # noqa: PLR0911
-    if isinstance(f, RegField):
+    if isinstance(f, (RegField, DupRegField)):
         return _reg_samples(f)
     if isinstance(f, RegShiftField):
         return [Arm64RegShift(kind, n) for kind in Arm64ShiftKind for n in (0, 8, f.width - 1)]

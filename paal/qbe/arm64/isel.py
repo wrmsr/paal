@@ -159,6 +159,8 @@ _SALLOC = 3
 _SCALL = 4
 _SCASB = 5
 _SCMPXCHG = 6
+_SROT = 7
+_SPOPCNT = 8
 
 _SELKIND: ta.Sequence[int] = tuple(
     _SALLOC if OALLOC <= op <= OALLOC1 else
@@ -166,6 +168,8 @@ _SELKIND: ta.Sequence[int] = tuple(
     _SCALL if op == O.call else
     _SCASB if op == O.casb else
     _SCMPXCHG if O.cmpxchgb <= op <= O.cmpxchgl else
+    _SROT if op in (O.rotl, O.rotr) else
+    _SPOPCNT if op == O.popcnt else
     _SNOP if op == O.nop else
     _SEMIT
     for op in range(NOP)
@@ -202,7 +206,7 @@ _IMMKIND: ta.Sequence[int] = tuple(
     _IMM_ADD if op == O.add else
     _IMM_SUB if op == O.sub else
     _IMM_LOGICAL if op in (O.and_, O.or_, O.xor) else
-    _IMM_SHIFT if op in (O.shl, O.shr, O.sar) else
+    _IMM_SHIFT if op in (O.shl, O.shr, O.sar, O.rotr) else
     _IMM_NONE
     for op in range(NOP)
 )
@@ -491,6 +495,90 @@ class _Arm64Isel:
                 emit(ctx, O.copy, KL, r_addr, addr, R)
                 i_ca = ctx.insb[ctx.curi]
                 i_ca.arg0 = self._fixarg(addr, KL, False, fn)
+            return
+
+        if kind == _SROT:
+            k = i.cls
+            mask = 63 if k == KL else 31
+            r1 = i.arg1
+            if ref_type(r1) == RCON:
+                c = fn.con[ref_val(r1)]
+                if c.type == CBITS and type(c.bits) is int:
+                    n = ((-c.bits) if i.op == O.rotl else c.bits) & mask
+                    if n == 0:
+                        i.op = O.copy
+                        i.arg1 = R
+                    else:
+                        i.op = O.rotr
+                        i.arg1 = get_con(n, fn)
+                    kind = _SEMIT
+
+            if kind == _SROT and i.op == O.rotl:
+                rneg = new_tmp(ctx, 'rot', KW, fn)
+                i.op = O.rotr
+                i.arg1 = rneg
+                curi = ctx.curi - 1
+                if -curi > len(ctx.insb):
+                    ctx.grow_insb(-curi)
+                ctx.curi = curi
+                ctx.insb[curi] = i
+                i.arg0 = self._fixarg(i.arg0, k, False, fn)
+                self._sel(Ins(O.neg, KW, rneg, r1, R), fn, b, -1)
+                return
+
+        if kind == _SPOPCNT:
+            # Portable ARMv8.0-A branchless multiply-SWAR popcount (bitmasks encode as single logical immediates).
+            k = i.cls
+            x = i.arg0
+            seq: list[Ins] = []
+            if ref_type(x) != RTMP or fn.tmp[ref_val(x)].slot != -1:
+                rx = new_tmp(ctx, 'pop', k, fn)
+                seq.append(Ins(O.copy, k, rx, x, R))
+            else:
+                rx = x
+
+            if k == KL:
+                c5 = get_con(0x5555555555555555, fn)
+                c3 = get_con(0x3333333333333333, fn)
+                c0f = get_con(0x0F0F0F0F0F0F0F0F, fn)
+                c01 = get_con(0x0101010101010101, fn)
+                sh_final = 56
+            else:
+                c5 = get_con(0x55555555, fn)
+                c3 = get_con(0x33333333, fn)
+                c0f = get_con(0x0F0F0F0F, fn)
+                c01 = get_con(0x01010101, fn)
+                sh_final = 24
+
+            t1 = new_tmp(ctx, 'pop', k, fn)
+            t2 = new_tmp(ctx, 'pop', k, fn)
+            x1 = new_tmp(ctx, 'pop', k, fn)
+            t3 = new_tmp(ctx, 'pop', k, fn)
+            t4 = new_tmp(ctx, 'pop', k, fn)
+            t5 = new_tmp(ctx, 'pop', k, fn)
+            x2 = new_tmp(ctx, 'pop', k, fn)
+            t6 = new_tmp(ctx, 'pop', k, fn)
+            t7 = new_tmp(ctx, 'pop', k, fn)
+            x3 = new_tmp(ctx, 'pop', k, fn)
+            t8 = new_tmp(ctx, 'pop', k, fn)
+
+            seq.extend((
+                Ins(O.shr, k, t1, rx, get_con(1, fn)),
+                Ins(O.and_, k, t2, t1, c5),
+                Ins(O.sub, k, x1, rx, t2),
+                Ins(O.and_, k, t3, x1, c3),
+                Ins(O.shr, k, t4, x1, get_con(2, fn)),
+                Ins(O.and_, k, t5, t4, c3),
+                Ins(O.add, k, x2, t3, t5),
+                Ins(O.shr, k, t6, x2, get_con(4, fn)),
+                Ins(O.add, k, t7, x2, t6),
+                Ins(O.and_, k, x3, t7, c0f),
+                Ins(O.mul, k, t8, x3, c01),
+                Ins(O.shr, k, i.to, t8, get_con(sh_final, fn)),
+            ))
+
+            for sub in reversed(seq):
+                self._sel(sub, fn, b, -1)
             return
 
         if kind == _SNOP:

@@ -23,8 +23,8 @@ test:
 	lsr	w1, w1, #1
 	b	.L3
 .L7:
-	mov	w4, #3
-	mul	w1, w1, w4
+	lsl	w4, w1, #1
+	add	w1, w4, w1
 	add	w1, w1, #1
 	b	.L3
 .L8:

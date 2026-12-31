@@ -36,6 +36,7 @@ from ...ir import Store
 from ...ir import SymAddr
 from ...ir import UnaryOp
 from ...ir import UnaryOpKind
+from ...ir import Unreachable
 from ...ir import VaArg
 from ...parsing import AlignofExpr
 from ...parsing import AssignExpr
@@ -750,6 +751,18 @@ class ExprLowerer:
             self.store_lvalue(lv, new_val)
             return new_val if op in ('++', '--') else old
 
+        if op == '!':
+            if isinstance(node.operand, CallExpr):
+                mc = self._builtins.try_lower_memcmp_zero(node.operand, want_equal=True)
+                if mc is not None:
+                    return mc
+            val = self.lower_expr(node.operand)
+            ir_ty = self._s.typeconv.to_ir_scalar(decay_type(val.ty))
+            zero: IrValue = FloatConst(0.0, ir_ty) if ir_ty.is_float else IntConst(0, ir_ty)
+            res = self._s.cur_fb().fresh_reg(IR_I32)
+            self._s.cur_fb().emit(CmpOp(res, CmpPred.EQ, val.val, zero))
+            return TypedVal(res, C_INT)
+
         val = self.lower_expr(node.operand)
 
         if op == '+':
@@ -771,13 +784,6 @@ class ExprLowerer:
             res = self._s.cur_fb().fresh_reg(ir_ty)
             self._s.cur_fb().emit(UnaryOp(res, UnaryOpKind.BITNOT, val.val))
             return TypedVal(res, val.ty)
-
-        if op == '!':
-            ir_ty = self._s.typeconv.to_ir_scalar(decay_type(val.ty))
-            zero: IrValue = FloatConst(0.0, ir_ty) if ir_ty.is_float else IntConst(0, ir_ty)
-            res = self._s.cur_fb().fresh_reg(IR_I32)
-            self._s.cur_fb().emit(CmpOp(res, CmpPred.EQ, val.val, zero))
-            return TypedVal(res, C_INT)
 
         raise LowerError(f'unsupported unary operator: {op!r}', location=node.span.to_location())
 
@@ -807,6 +813,17 @@ class ExprLowerer:
 
         if node.op == '||':
             return self._lower_logical_or(node.left, node.right)
+
+        if node.op in ('==', '!='):
+            want_eq = node.op == '=='
+            if isinstance(node.left, CallExpr) and self._s.const_eval.try_eval_pure_int(node.right) == 0:
+                mc = self._builtins.try_lower_memcmp_zero(node.left, want_equal=want_eq)
+                if mc is not None:
+                    return mc
+            if isinstance(node.right, CallExpr) and self._s.const_eval.try_eval_pure_int(node.left) == 0:
+                mc = self._builtins.try_lower_memcmp_zero(node.right, want_equal=want_eq)
+                if mc is not None:
+                    return mc
 
         left = self.lower_expr(node.left)
         right = self.lower_expr(node.right)
@@ -838,9 +855,20 @@ class ExprLowerer:
             fb.emit(BinOp(diff, BinOpKind.SUB, li, ri))
             stride = self._s.layout.size_of(lt.pointee)
             if stride > 1:
-                quot = fb.fresh_reg(IR_I64)
-                fb.emit(BinOp(quot, BinOpKind.DIV, diff, IntConst(stride, IR_I64)))
-                diff = quot
+                # Exact division by `stride = 2^k * m` (`m` odd): arithmetic shift by `k`, then `* (m^-1 mod 2^64)`.
+                k = (stride & -stride).bit_length() - 1
+                m = stride >> k
+                if k > 0:
+                    shifted = fb.fresh_reg(IR_I64)
+                    fb.emit(BinOp(shifted, BinOpKind.SHR, diff, IntConst(k, IR_I64)))
+                    diff = shifted
+                if m > 1:
+                    inv = pow(m, -1, 1 << 64)
+                    if inv >= (1 << 63):
+                        inv -= 1 << 64
+                    quot = fb.fresh_reg(IR_I64)
+                    fb.emit(BinOp(quot, BinOpKind.MUL, diff, IntConst(inv, IR_I64)))
+                    diff = quot
             return TypedVal(diff, self._s.layout.ptrdiff_t())
 
         if op in _CMP_MAP:
@@ -935,19 +963,25 @@ class ExprLowerer:
         fb.switch_to(then_lbl)
         tval = cond_raw if node.if_true is None else self.lower_expr(node.if_true)
         t_end = fb.current_label
+        t_term = fb.is_terminated
 
         fb.switch_to(else_lbl)
         fval = self.lower_expr(node.if_false)
         f_end = fb.current_label
+        f_term = fb.is_terminated
 
         tt = decay_type(tval.ty)
         ft = decay_type(fval.ty)
         if isinstance(tt, VoidType) or isinstance(ft, VoidType):
-            fb.switch_to(t_end)
-            fb.terminate(Jump(end_lbl))
-            fb.switch_to(f_end)
-            fb.terminate(Jump(end_lbl))
+            if not t_term:
+                fb.switch_to(t_end)
+                fb.terminate(Jump(end_lbl))
+            if not f_term:
+                fb.switch_to(f_end)
+                fb.terminate(Jump(end_lbl))
             fb.switch_to(end_lbl)
+            if t_term and f_term:
+                fb.terminate(Unreachable())
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if is_arithmetic_type(tt) and is_arithmetic_type(ft):
@@ -959,20 +993,30 @@ class ExprLowerer:
         else:
             res_ty = tt
 
-        fb.switch_to(t_end)
-        tc = self._s.convert(tval, res_ty)
-        t_final = fb.current_label
-        fb.terminate(Jump(end_lbl))
+        incoming: list[tuple[str, IrValue]] = []
+        if not t_term:
+            fb.switch_to(t_end)
+            tc = self._s.convert(tval, res_ty)
+            t_final = fb.current_label
+            fb.terminate(Jump(end_lbl))
+            incoming.append((t_final, tc.val))
 
-        fb.switch_to(f_end)
-        fc = self._s.convert(fval, res_ty)
-        f_final = fb.current_label
-        fb.terminate(Jump(end_lbl))
+        if not f_term:
+            fb.switch_to(f_end)
+            fc = self._s.convert(fval, res_ty)
+            f_final = fb.current_label
+            fb.terminate(Jump(end_lbl))
+            incoming.append((f_final, fc.val))
 
         fb.switch_to(end_lbl)
+        if not incoming:
+            fb.terminate(Unreachable())
+            return TypedVal(IntConst(0, IR_I32), res_ty)
+        if len(incoming) == 1:
+            return TypedVal(incoming[0][1], res_ty)
         ir_ty = IR_PTR if isinstance(res_ty, RecordRefType) else self._s.typeconv.to_ir_type(res_ty)
         res = fb.fresh_reg(ir_ty)
-        fb.emit(Phi(res, ((t_final, tc.val), (f_final, fc.val))))
+        fb.emit(Phi(res, tuple(incoming)))
         return TypedVal(res, res_ty)
 
     def _lower_assign(self, node: AssignExpr) -> TypedVal:
@@ -1019,8 +1063,10 @@ class ExprLowerer:
 
         callee_val: IrValue
         ftype: FuncType | None = None
+        callee_noreturn = False
         if isinstance(node.callee, IdentExpr):
             sym = self._s.scopes.lookup_symbol(node.callee.name)
+            callee_noreturn = self._s.is_noreturn_symbol(node.callee.name, sym)
             if sym is not None and sym.kind is SymKind.FUNC and isinstance(sym.ty, FuncType):
                 callee_val = SymAddr(sym.ir_name, extern=False)
                 ftype = sym.ty
@@ -1070,10 +1116,15 @@ class ExprLowerer:
         ret_ir = self._s.typeconv.to_ir_type(ftype.ret)
         if isinstance(ftype.ret, VoidType):
             fb.emit(Call(None, callee_val, tuple(call_args), IR_VOID, vararg_start=vararg_start))
+            if callee_noreturn:
+                fb.terminate(Unreachable())
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         res = fb.fresh_reg(ret_ir)
         fb.emit(Call(res, callee_val, tuple(call_args), ret_ir, vararg_start=vararg_start))
+        if callee_noreturn:
+            fb.terminate(Unreachable())
+            return TypedVal(res, ftype.ret)
         if isinstance(ftype.ret, RecordRefType):
             slot = fb.alloca(self._s.layout.size_of(ftype.ret), self._s.layout.align_of(ftype.ret), prefix='ret_agg_')
             fb.emit(Blit(dst=slot, src=res, size=self._s.layout.size_of(ftype.ret)))

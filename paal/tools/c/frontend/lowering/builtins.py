@@ -2,6 +2,7 @@
 import typing as ta
 
 from .....asm.arches import Arch
+from .....utils import check
 from ...errors import LowerError
 from ...errors import TypeCheckError
 from ...ir import IR_F32
@@ -9,6 +10,8 @@ from ...ir import IR_F64
 from ...ir import IR_I32
 from ...ir import IR_I64
 from ...ir import IR_PTR
+from ...ir import IR_U8
+from ...ir import IR_U16
 from ...ir import IR_U32
 from ...ir import IR_U64
 from ...ir import IR_VOID
@@ -24,6 +27,8 @@ from ...ir import Blit
 from ...ir import Call
 from ...ir import CallArg
 from ...ir import Cast
+from ...ir import CmpOp
+from ...ir import CmpPred
 from ...ir import DynAlloca
 from ...ir import FloatConst
 from ...ir import IntConst
@@ -31,14 +36,21 @@ from ...ir import IrValue
 from ...ir import Load
 from ...ir import MemoryOrder
 from ...ir import ReadTp
+from ...ir import Reg
+from ...ir import ScalarType
 from ...ir import Store
 from ...ir import SymAddr
 from ...ir import UnaryOp
 from ...ir import UnaryOpKind
 from ...ir import Unreachable
 from ...ir import VaStart
+from ...ir import ZeroMem
+from ...parsing import CallExpr
+from ...parsing import CastExpr
 from ...parsing import ExprNode
+from ...parsing import IdentExpr
 from ...parsing import SourceSpan
+from ...parsing import StringLitExpr
 from ...targets import TargetOs
 from ...types import C_BOOL
 from ...types import C_DOUBLE
@@ -58,6 +70,8 @@ from ...types import RecordRefType
 from ...types import decay_type
 from ...types import is_volatile_type
 from ...types import strip_atomic
+from ..literals import parse_string_parts_typed
+from ..scopes import SymKind
 from .state import LoweringState
 from .state import LValue
 from .state import TypedVal
@@ -74,6 +88,38 @@ ATOMIC_RMW_BUILTINS: ta.Mapping[str, AtomicRmwKind] = frozendict({
     '__atomic_fetch_or': AtomicRmwKind.OR,
     '__atomic_fetch_xor': AtomicRmwKind.XOR,
 })
+
+
+_MAX_INLINE_MEMCPY = 64
+_MAX_INLINE_MEMMOVE = 32
+_MAX_INLINE_MEMSET = 64
+_MAX_INLINE_MEMCMP_EQ = 16
+
+_PLAIN_MEM_BUILTINS: frozenset[str] = frozenset({
+    'memcpy',
+    'memmove',
+    'memset',
+    'strlen',
+})
+
+
+def _chunk_sizes(n: int) -> tuple[tuple[int, ScalarType], ...]:
+    """Decompose `n` bytes into descending 8/4/2/1-byte unsigned scalar chunks."""
+
+    out: list[tuple[int, ScalarType]] = []
+    off = 0
+    for sz, sty in ((8, IR_U64), (4, IR_U32), (2, IR_U16), (1, IR_U8)):
+        while off + sz <= n:
+            out.append((off, sty))
+            off += sz
+    return tuple(out)
+
+
+def _extract_string_literal(node: ExprNode) -> StringLitExpr | None:
+    cur: ExprNode = node
+    while isinstance(cur, CastExpr):
+        cur = cur.expr
+    return cur if isinstance(cur, StringLitExpr) else None
 
 
 def parse_mem_order(raw: int) -> MemoryOrder:
@@ -245,7 +291,16 @@ class BuiltinLowerer:
             '__builtin_memcmp',
             '__builtin_strlen',
         ):
-            return self._lower_libc_call(name[len('__builtin_'):], args)
+            libc_name = name[len('__builtin_'):]
+            expanded = self._try_expand_mem_builtin(libc_name, args)
+            if expanded is not None:
+                return expanded
+            return self._lower_libc_call(libc_name, args)
+
+        if name in _PLAIN_MEM_BUILTINS and self._can_expand_plain_libc(name):
+            expanded = self._try_expand_mem_builtin(name, args)
+            if expanded is not None:
+                return expanded
 
         if name in ('__builtin_bswap16', '__builtin_bswap32', '__builtin_bswap64'):
             return self._lower_bswap(name, args[0])
@@ -441,6 +496,195 @@ class BuiltinLowerer:
 
         return None
 
+    def _can_expand_plain_libc(self, name: str) -> bool:
+        if not self._s.allows_libc_builtin(name):
+            return False
+        if name in self._s.defined_symbols:
+            return False
+        sym = self._s.scopes.lookup_symbol(name)
+        if sym is None:
+            return True
+        return sym.kind is SymKind.FUNC and sym.ir_name == name
+
+    def _try_expand_mem_builtin(self, libc_name: str, args: ta.Sequence[ExprNode]) -> TypedVal | None:
+        if libc_name == 'memcpy' and len(args) == 3:
+            n = self._s.const_eval.try_eval_pure_int(args[2])
+            if n is not None and 0 <= n <= _MAX_INLINE_MEMCPY:
+                dst = self._s.convert(self._lower_expr(args[0]), C_VOID_PTR).val
+                src = self._s.convert(self._lower_expr(args[1]), C_VOID_PTR).val
+                if n > 0:
+                    self._s.cur_fb().emit(Blit(dst=dst, src=src, size=n))
+                return TypedVal(dst, C_VOID_PTR)
+            return None
+
+        if libc_name == 'memmove' and len(args) == 3:
+            n = self._s.const_eval.try_eval_pure_int(args[2])
+            if n is not None and 0 <= n <= _MAX_INLINE_MEMMOVE:
+                fb = self._s.cur_fb()
+                dst = self._s.convert(self._lower_expr(args[0]), C_VOID_PTR).val
+                src = self._s.convert(self._lower_expr(args[1]), C_VOID_PTR).val
+                if n == 0:
+                    return TypedVal(dst, C_VOID_PTR)
+                chunks = _chunk_sizes(n)
+                # Load every chunk before issuing any store so overlapping regions copy identically to memmove.
+                loaded: list[tuple[int, ScalarType, Reg]] = []
+                for off, sty in chunks:
+                    s_addr = self._s.ptr_add_const(src, off)
+                    reg = fb.fresh_reg(sty, prefix='mmv_')
+                    fb.emit(Load(reg, s_addr, sty))
+                    loaded.append((off, sty, reg))
+                for off, sty, reg in loaded:
+                    d_addr = self._s.ptr_add_const(dst, off)
+                    fb.emit(Store(d_addr, reg, sty))
+                return TypedVal(dst, C_VOID_PTR)
+            return None
+
+        if libc_name == 'memset' and len(args) == 3:
+            n = self._s.const_eval.try_eval_pure_int(args[2])
+            if n is not None and 0 <= n <= _MAX_INLINE_MEMSET:
+                fb = self._s.cur_fb()
+                dst = self._s.convert(self._lower_expr(args[0]), C_VOID_PTR).val
+                c_const = self._s.const_eval.try_eval_pure_int(args[1])
+                if c_const is None:
+                    c_val = self._s.convert(self._lower_expr(args[1]), C_UINT).val
+                else:
+                    c_val = None
+                if n == 0:
+                    return TypedVal(dst, C_VOID_PTR)
+                if c_const is not None and (c_const & 0xFF) == 0:
+                    fb.emit(ZeroMem(dst=dst, size=n))
+                    return TypedVal(dst, C_VOID_PTR)
+                self._emit_inline_memset_chunks(dst, n, c_const=c_const, c_val=c_val)
+                return TypedVal(dst, C_VOID_PTR)
+            return None
+
+        if libc_name == 'strlen' and len(args) == 1:
+            slit = _extract_string_literal(args[0])
+            if slit is not None:
+                raw, esz = parse_string_parts_typed(slit.parts)
+                if esz == 1:
+                    nul = raw.find(b'\x00')
+                    length = len(raw) if nul < 0 else nul
+                    return TypedVal(IntConst(length, IR_U64), C_ULONG)
+            return None
+
+        return None
+
+    def _emit_inline_memset_chunks(
+            self,
+            dst: IrValue,
+            n: int,
+            *,
+            c_const: int | None,
+            c_val: IrValue | None,
+    ) -> None:
+        fb = self._s.cur_fb()
+        chunks = _chunk_sizes(n)
+        needed_widths = {sty.byte_size for _, sty in chunks}
+
+        val_by_width: dict[int, IrValue] = {}
+        if c_const is not None:
+            b = c_const & 0xFF
+            if 8 in needed_widths:
+                val_by_width[8] = IntConst(b * 0x0101010101010101, IR_U64)
+            if 4 in needed_widths:
+                val_by_width[4] = IntConst(b * 0x01010101, IR_U32)
+            if 2 in needed_widths:
+                val_by_width[2] = IntConst(b * 0x0101, IR_U16)
+            if 1 in needed_widths:
+                val_by_width[1] = IntConst(b, IR_U8)
+        else:
+            b32 = fb.fresh_reg(IR_U32, prefix='msb_')
+            fb.emit(BinOp(b32, BinOpKind.AND, check.not_none(c_val), IntConst(0xFF, IR_U32)))
+            w64: IrValue | None = None
+            if 8 in needed_widths:
+                b64 = fb.fresh_reg(IR_U64, prefix='msb64_')
+                fb.emit(Cast(b64, b32, IR_U64))
+                w64_r = fb.fresh_reg(IR_U64, prefix='msw64_')
+                fb.emit(BinOp(w64_r, BinOpKind.MUL, b64, IntConst(0x0101010101010101, IR_U64)))
+                w64 = w64_r
+                val_by_width[8] = w64_r
+            if 4 in needed_widths:
+                w32_r = fb.fresh_reg(IR_U32, prefix='msw32_')
+                if w64 is not None:
+                    fb.emit(Cast(w32_r, w64, IR_U32))
+                else:
+                    fb.emit(BinOp(w32_r, BinOpKind.MUL, b32, IntConst(0x01010101, IR_U32)))
+                val_by_width[4] = w32_r
+            if 2 in needed_widths:
+                w16_r = fb.fresh_reg(IR_U16, prefix='msw16_')
+                if w64 is not None:
+                    fb.emit(Cast(w16_r, w64, IR_U16))
+                elif 4 in val_by_width:
+                    fb.emit(Cast(w16_r, val_by_width[4], IR_U16))
+                else:
+                    t16 = fb.fresh_reg(IR_U32, prefix='msw16t_')
+                    fb.emit(BinOp(t16, BinOpKind.MUL, b32, IntConst(0x0101, IR_U32)))
+                    fb.emit(Cast(w16_r, t16, IR_U16))
+                val_by_width[2] = w16_r
+            if 1 in needed_widths:
+                b8 = fb.fresh_reg(IR_U8, prefix='msb8_')
+                fb.emit(Cast(b8, b32, IR_U8))
+                val_by_width[1] = b8
+
+        for off, sty in chunks:
+            addr = self._s.ptr_add_const(dst, off)
+            fb.emit(Store(addr, val_by_width[sty.byte_size], sty))
+
+    def try_lower_memcmp_zero(self, call_node: CallExpr, *, want_equal: bool) -> TypedVal | None:
+        """Lower `memcmp(a, b, N) == 0` / `!= 0` (for constant `N <= 16`) to branchless XOR+OR compares."""
+
+        if not isinstance(call_node.callee, IdentExpr) or len(call_node.args) != 3:
+            return None
+        cname = call_node.callee.name
+        if cname == '__builtin_memcmp':
+            pass
+        elif cname == 'memcmp' and self._can_expand_plain_libc('memcmp'):
+            pass
+        else:
+            return None
+
+        n = self._s.const_eval.try_eval_pure_int(call_node.args[2])
+        if n is None or n < 0 or n > _MAX_INLINE_MEMCMP_EQ:
+            return None
+
+        fb = self._s.cur_fb()
+        a_ptr = self._s.convert(self._lower_expr(call_node.args[0]), C_VOID_PTR).val
+        b_ptr = self._s.convert(self._lower_expr(call_node.args[1]), C_VOID_PTR).val
+        if n == 0:
+            return TypedVal(IntConst(1 if want_equal else 0, IR_I32), C_INT)
+
+        chunks = _chunk_sizes(n)
+        wide = any(sty.byte_size == 8 for _, sty in chunks)
+        acc_ty = IR_U64 if wide else IR_U32
+        acc: IrValue | None = None
+        for off, sty in chunks:
+            la = fb.fresh_reg(sty, prefix='mca_')
+            lb = fb.fresh_reg(sty, prefix='mcb_')
+            fb.emit(Load(la, self._s.ptr_add_const(a_ptr, off), sty))
+            fb.emit(Load(lb, self._s.ptr_add_const(b_ptr, off), sty))
+            va: IrValue = la
+            vb: IrValue = lb
+            if sty != acc_ty:
+                va_r = fb.fresh_reg(acc_ty, prefix='mcaw_')
+                vb_r = fb.fresh_reg(acc_ty, prefix='mcbw_')
+                fb.emit(Cast(va_r, la, acc_ty))
+                fb.emit(Cast(vb_r, lb, acc_ty))
+                va, vb = va_r, vb_r
+            diff = fb.fresh_reg(acc_ty, prefix='mcd_')
+            fb.emit(BinOp(diff, BinOpKind.XOR, va, vb))
+            if acc is None:
+                acc = diff
+            else:
+                nxt = fb.fresh_reg(acc_ty, prefix='mco_')
+                fb.emit(BinOp(nxt, BinOpKind.OR, acc, diff))
+                acc = nxt
+
+        res = fb.fresh_reg(IR_I32, prefix='mcr_')
+        pred = CmpPred.EQ if want_equal else CmpPred.NE
+        fb.emit(CmpOp(res, pred, check.not_none(acc), IntConst(0, acc_ty)))
+        return TypedVal(res, C_INT)
+
     def _lower_libc_call(self, libc_name: str, args: ta.Sequence[ExprNode]) -> TypedVal:
         fb = self._s.cur_fb()
         sym = self._s.scopes.lookup_symbol(libc_name)
@@ -489,7 +733,7 @@ class BuiltinLowerer:
         self._s.declared_externs.add(libc_name)
         ret_ir = self._s.typeconv.to_ir_type(ftype.ret)
         res = fb.fresh_reg(ret_ir)
-        fb.emit(Call(res, SymAddr(libc_name, extern=True), tuple(call_args), ret_ir))
+        fb.emit(Call(res, SymAddr(libc_name, extern=False), tuple(call_args), ret_ir))
         return TypedVal(res, ftype.ret)
 
     def _lower_bswap(self, name: str, arg: ExprNode) -> TypedVal:
@@ -497,64 +741,27 @@ class BuiltinLowerer:
 
         if name == '__builtin_bswap16':
             raw = self._s.convert(self._lower_expr(arg), C_UINT).val
-            v = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(v, BinOpKind.AND, raw, IntConst(0xFFFF, IR_U32)))
-
-            lo = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(lo, BinOpKind.SHL, v, IntConst(8, IR_U32)))
-
+            v16 = fb.fresh_reg(IR_U32)
+            fb.emit(BinOp(v16, BinOpKind.AND, raw, IntConst(0xFFFF, IR_U32)))
+            sw = fb.fresh_reg(IR_U32)
+            fb.emit(UnaryOp(sw, UnaryOpKind.BSWAP, v16))
             hi = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(hi, BinOpKind.SHR, v, IntConst(8, IR_U32)))
-
-            or_r = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(or_r, BinOpKind.OR, lo, hi))
-
-            masked = fb.fresh_reg(IR_U32)
-            fb.emit(BinOp(masked, BinOpKind.AND, or_r, IntConst(0xFFFF, IR_U32)))
-            return self._s.convert(TypedVal(masked, C_UINT), C_USHORT)
+            fb.emit(BinOp(hi, BinOpKind.SHR, sw, IntConst(16, IR_U32)))
+            return self._s.convert(TypedVal(hi, C_UINT), C_USHORT)
 
         if name == '__builtin_bswap32':
             v32 = self._s.convert(self._lower_expr(arg), C_UINT).val
-            acc: IrValue | None = None
-            for i in range(4):
-                sh = i * 8
-                dsh = (3 - i) * 8
-                t = fb.fresh_reg(IR_U32)
-                fb.emit(BinOp(t, BinOpKind.SHR, v32, IntConst(sh, IR_U32)))
-                b = fb.fresh_reg(IR_U32)
-                fb.emit(BinOp(b, BinOpKind.AND, t, IntConst(0xFF, IR_U32)))
-                p = fb.fresh_reg(IR_U32)
-                fb.emit(BinOp(p, BinOpKind.SHL, b, IntConst(dsh, IR_U32)))
-                if acc is None:
-                    acc = p
-                else:
-                    nx = fb.fresh_reg(IR_U32)
-                    fb.emit(BinOp(nx, BinOpKind.OR, acc, p))
-                    acc = nx
-            return TypedVal(acc if acc is not None else IntConst(0, IR_U32), C_UINT)
+            res32 = fb.fresh_reg(IR_U32)
+            fb.emit(UnaryOp(res32, UnaryOpKind.BSWAP, v32))
+            return TypedVal(res32, C_UINT)
 
         v64 = self._s.convert(self._lower_expr(arg), C_ULONG).val
-        acc64: IrValue | None = None
-        for i in range(8):
-            sh = i * 8
-            dsh = (7 - i) * 8
-            t = fb.fresh_reg(IR_U64)
-            fb.emit(BinOp(t, BinOpKind.SHR, v64, IntConst(sh, IR_U64)))
-            b = fb.fresh_reg(IR_U64)
-            fb.emit(BinOp(b, BinOpKind.AND, t, IntConst(0xFF, IR_U64)))
-            p = fb.fresh_reg(IR_U64)
-            fb.emit(BinOp(p, BinOpKind.SHL, b, IntConst(dsh, IR_U64)))
-            if acc64 is None:
-                acc64 = p
-            else:
-                nx = fb.fresh_reg(IR_U64)
-                fb.emit(BinOp(nx, BinOpKind.OR, acc64, p))
-                acc64 = nx
-
-        return TypedVal(acc64 if acc64 is not None else IntConst(0, IR_U64), C_ULONG)
+        res64 = fb.fresh_reg(IR_U64)
+        fb.emit(UnaryOp(res64, UnaryOpKind.BSWAP, v64))
+        return TypedVal(res64, C_ULONG)
 
     def _lower_bitcount(self, kind: str, name: str, arg: ExprNode) -> TypedVal:
-        """Lower `__builtin_{clz,ctz}` to first-class hardware QBE ops and `popcount` to branchless SWAR."""
+        """Lower `__builtin_{clz,ctz,popcount}` to first-class QBE bit ops (`clz`/`ctz`/`popcnt`)."""
 
         fb = self._s.cur_fb()
         is64 = name.endswith(('l', 'll'))
@@ -563,43 +770,12 @@ class BuiltinLowerer:
         v = self._s.convert(self._lower_expr(arg), cty).val
 
         if kind == 'popcount':
-            # Branchless SWAR Hamming weight (zero allocas, zero branches, 32-bit and 64-bit).
-            m1 = IntConst(0x5555555555555555 if is64 else 0x55555555, irty)
-            m2 = IntConst(0x3333333333333333 if is64 else 0x33333333, irty)
-            m4 = IntConst(0x0F0F0F0F0F0F0F0F if is64 else 0x0F0F0F0F, irty)
-            h01 = IntConst(0x0101010101010101 if is64 else 0x01010101, irty)
-            s1 = fb.fresh_reg(irty)
-            fb.emit(BinOp(s1, BinOpKind.SHR, v, IntConst(1, irty)))
-            a1 = fb.fresh_reg(irty)
-            fb.emit(BinOp(a1, BinOpKind.AND, s1, m1))
-            x1 = fb.fresh_reg(irty)
-            fb.emit(BinOp(x1, BinOpKind.SUB, v, a1))
+            uop = UnaryOpKind.POPCNT
+        elif kind == 'ctz':
+            uop = UnaryOpKind.CTZ
+        else:
+            uop = UnaryOpKind.CLZ
 
-            l2 = fb.fresh_reg(irty)
-            fb.emit(BinOp(l2, BinOpKind.AND, x1, m2))
-            s2 = fb.fresh_reg(irty)
-            fb.emit(BinOp(s2, BinOpKind.SHR, x1, IntConst(2, irty)))
-            r2 = fb.fresh_reg(irty)
-            fb.emit(BinOp(r2, BinOpKind.AND, s2, m2))
-            x2 = fb.fresh_reg(irty)
-            fb.emit(BinOp(x2, BinOpKind.ADD, l2, r2))
-
-            s4 = fb.fresh_reg(irty)
-            fb.emit(BinOp(s4, BinOpKind.SHR, x2, IntConst(4, irty)))
-            a4 = fb.fresh_reg(irty)
-            fb.emit(BinOp(a4, BinOpKind.ADD, x2, s4))
-            x4 = fb.fresh_reg(irty)
-            fb.emit(BinOp(x4, BinOpKind.AND, a4, m4))
-
-            prod = fb.fresh_reg(irty)
-            fb.emit(BinOp(prod, BinOpKind.MUL, x4, h01))
-            cnt = fb.fresh_reg(irty)
-            fb.emit(BinOp(cnt, BinOpKind.SHR, prod, IntConst(56 if is64 else 24, irty)))
-            out = fb.fresh_reg(IR_I32)
-            fb.emit(Cast(out, cnt, IR_I32))
-            return TypedVal(out, C_INT)
-
-        uop = UnaryOpKind.CTZ if kind == 'ctz' else UnaryOpKind.CLZ
         raw = fb.fresh_reg(irty)
         fb.emit(UnaryOp(raw, uop, v))
         out = fb.fresh_reg(IR_I32)

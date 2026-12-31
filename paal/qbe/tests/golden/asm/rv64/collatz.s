@@ -26,8 +26,8 @@ test:
 	srlw t1, t1, 1
 	j .L3
 .L7:
-	li t4, 3
-	mulw t1, t1, t4
+	sllw t4, t1, 1
+	addw t1, t4, t1
 	addw t1, t1, 1
 	j .L3
 .L8:

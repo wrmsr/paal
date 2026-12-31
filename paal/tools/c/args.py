@@ -10,6 +10,9 @@ import re
 import shlex
 import typing as ta
 
+from ...asm.arches import Arch
+from ...targets import CPU_CAP_AMD64_POPCNT
+from ...targets import host_cpu_caps
 from ...utils import dataclasses as dc
 from ...utils.enum import Enum
 from .configs import CompileConfig
@@ -119,7 +122,6 @@ _IGNORED_EXACT_FLAGS: frozenset[str] = frozenset({
     '-moutline-atomics',
     '-mno-outline-atomics',
     '-mfma',
-    '-mpopcnt',
     '-mcrc32',
     '-pie',
     '-no-pie',
@@ -172,8 +174,6 @@ _IGNORED_EXACT_FLAGS: frozenset[str] = frozenset({
     '-fno-vectorize',
     '-fslp-vectorize',
     '-fno-slp-vectorize',
-    '-fbuiltin',
-    '-fno-builtin',
     '-fno-stack-protector',
     '-fstack-protector',
     '-fstack-protector-all',
@@ -202,7 +202,6 @@ _IGNORED_PREFIX_FLAGS: tuple[str, ...] = (
     '-finput-charset=',
     '-fexec-charset=',
     '-ffp-contract=',
-    '-fno-builtin-',
     '-fcf-protection',
     '-fstack-protector',
     '-fprofile-',
@@ -384,6 +383,7 @@ def _opt_config_for_flag(flag: str) -> OptimizeConfig | None:
             inline=False,
             fold_constants=False,
             simplify_cfg=False,
+            rotate_loops=False,
             dce=False,
             strip_dead_globals=False,
             qbe_fast=True,
@@ -395,6 +395,7 @@ def _opt_config_for_flag(flag: str) -> OptimizeConfig | None:
             inline=False,
             fold_constants=True,
             simplify_cfg=True,
+            rotate_loops=False,
             dce=True,
             strip_dead_globals=True,
             qbe_fast=False,
@@ -515,11 +516,16 @@ class _ParseState:
     inline_override: bool | None = None
     unroll_override: bool | None = None
     lto_override: bool | None = None
+    expand_libc_builtins_override: bool | None = None
+    disabled_builtins: set[str] = dc.field(default_factory=set)
     default_visibility: SymbolVisibility = SymbolVisibility.DEFAULT
     debug_info: bool = False
     frame_pointer: bool = True
     unwind_tables: bool = True
     pic: bool | None = None
+    freestanding: bool = False
+    popcnt_override: bool | None = None
+    march_native: bool = False
 
     # Action / output
     stop_action: DriverAction | None = None
@@ -989,6 +995,38 @@ class GccArgParser:
             st.unwind_tables = False
             return True
 
+        if tok == '-ffreestanding':
+            st.freestanding = True
+            st.expand_libc_builtins_override = False
+            return True
+        if tok == '-fhosted':
+            st.freestanding = False
+            st.expand_libc_builtins_override = True
+            return True
+
+        if tok == '-fno-builtin':
+            st.expand_libc_builtins_override = False
+            return True
+        if tok == '-fbuiltin':
+            st.expand_libc_builtins_override = True
+            return True
+        if tok.startswith('-fno-builtin-') and len(tok) > len('-fno-builtin-'):
+            st.disabled_builtins.add(tok[len('-fno-builtin-'):])
+            return True
+        if tok.startswith('-fbuiltin-') and len(tok) > len('-fbuiltin-'):
+            st.disabled_builtins.discard(tok[len('-fbuiltin-'):])
+            return True
+
+        if tok == '-mpopcnt':
+            st.popcnt_override = True
+            return True
+        if tok == '-mno-popcnt':
+            st.popcnt_override = False
+            return True
+        if tok == '-march=native':
+            st.march_native = True
+            return True
+
         return False
 
     def _consume_direct_linker_flag(self, tokens: ta.Sequence[str], idx: int, st: _ParseState) -> int | None:
@@ -1297,6 +1335,19 @@ class GccArgParser:
             eff_opt = dc.replace(eff_opt, unroll=st.unroll_override)
         if st.lto_override is not None:
             eff_opt = dc.replace(eff_opt, lto=st.lto_override)
+        if st.expand_libc_builtins_override is not None:
+            eff_opt = dc.replace(eff_opt, expand_libc_builtins=st.expand_libc_builtins_override)
+        if st.disabled_builtins:
+            eff_opt = dc.replace(eff_opt, disabled_builtins=frozenset(st.disabled_builtins))
+
+        cpu_caps = 0
+        if st.march_native and st.target.arch is host_target().arch:
+            cpu_caps = host_cpu_caps(st.target.arch.value)
+        if st.target.arch is Arch.AMD64:
+            if st.popcnt_override is True:
+                cpu_caps |= CPU_CAP_AMD64_POPCNT
+            elif st.popcnt_override is False:
+                cpu_caps &= ~CPU_CAP_AMD64_POPCNT
 
         eff_pic = st.pic if st.pic is not None else st.shared
         compile_cfg = CompileConfig(
@@ -1308,6 +1359,8 @@ class GccArgParser:
             frame_pointer=st.frame_pointer,
             unwind_tables=st.unwind_tables,
             pic=eff_pic,
+            freestanding=st.freestanding,
+            target_cpu_caps=cpu_caps,
             emit_asm_text=st.stop_action is DriverAction.COMPILE_ASM,
         )
 

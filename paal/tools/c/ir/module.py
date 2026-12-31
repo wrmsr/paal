@@ -112,6 +112,8 @@ class IrFunction:
     is_inline: bool = False
     is_always_inline: bool = False
     is_noinline: bool = False
+    is_noreturn: bool = False
+    is_cold: bool = False
     is_constructor: bool = False
     constructor_priority: int | None = None
     is_destructor: bool = False

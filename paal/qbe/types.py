@@ -999,3 +999,4 @@ class Target:
     assym: str = ''
     cansel: bool = False
     lse: bool = False
+    popcnt: bool = False

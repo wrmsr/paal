@@ -3,6 +3,7 @@ import typing as ta
 
 from .....utils import check
 from .....utils import dataclasses as dc
+from ..module import DataSymRef
 from ..module import IrBlock
 from ..module import IrFunction
 from ..module import IrModule
@@ -98,8 +99,13 @@ def _fn_is_inlineable(
         max_inline_insts: int,
         max_always_inline_insts: int,
         max_spec_insts: int,
+        max_single_site_insts: int,
+        is_single_site: bool = False,
 ) -> tuple[bool, int]:
     if fn.vararg or fn.is_noinline or not fn.blocks:
+        return False, 0
+
+    if fn.is_cold and not fn.is_always_inline:
         return False, 0
 
     if fn.linkage is not Linkage.INTERNAL and not fn.is_inline and not fn.is_always_inline:
@@ -113,6 +119,9 @@ def _fn_is_inlineable(
         limit = max(max_inline_insts, max_spec_insts)
     else:
         limit = max(max_insts, max_spec_insts)
+
+    if is_single_site:
+        limit = max(limit, max_single_site_insts)
 
     if n_insts > limit:
         return False, 0
@@ -334,6 +343,7 @@ class InlinePass(IrPass):
             max_inline_callee_insts: int = 128,
             max_always_inline_insts: int = 512,
             max_spec_callee_insts: int = 256,
+            max_single_site_callee_insts: int = 512,
             tiny_inline_insts: int = 36,
             max_sites_per_fn: int = 8192,
             max_medium_sites_per_fn: int = 512,
@@ -348,6 +358,7 @@ class InlinePass(IrPass):
         self._max_inline_callee_insts = max_inline_callee_insts
         self._max_always_inline_insts = max_always_inline_insts
         self._max_spec_callee_insts = max_spec_callee_insts
+        self._max_single_site_callee_insts = max_single_site_callee_insts
         self._tiny_inline_insts = tiny_inline_insts
         self._max_sites_per_fn = max_sites_per_fn
         self._max_medium_sites_per_fn = max_medium_sites_per_fn
@@ -360,13 +371,15 @@ class InlinePass(IrPass):
     def name(self) -> str:
         return 'inline'
 
-    def _make_candidate(self, f: IrFunction) -> _Candidate | None:
+    def _make_candidate(self, f: IrFunction, *, is_single_site: bool = False) -> _Candidate | None:
         ok, n_insts = _fn_is_inlineable(
             f,
             max_insts=self._max_callee_insts,
             max_inline_insts=self._max_inline_callee_insts,
             max_always_inline_insts=self._max_always_inline_insts,
             max_spec_insts=self._max_spec_callee_insts,
+            max_single_site_insts=self._max_single_site_callee_insts,
+            is_single_site=is_single_site,
         )
         if not ok:
             return None
@@ -387,23 +400,50 @@ class InlinePass(IrPass):
             return mod
         fn_by_name = {f.name: f for f in mod.functions}
 
-        # Compute bottom-up post-order over the intra-module call graph so leaf helpers (e.g. `_Py_ThreadId`,
-        # `_Py_atomic_*`) flatten into mid-level `static inline`s before those inline into top-level callers.
+        # Compute bottom-up post-order over the intra-module call graph and identify address-taken functions.
         callees_of: dict[str, list[str]] = {}
         call_site_counts: dict[str, int] = {}
+        addr_taken: set[str] = set()
+        for g in mod.globals_:
+            for item in g.items:
+                if isinstance(item, DataSymRef):
+                    addr_taken.add(item.symbol)
+
         for f in mod.functions:
             seen_c: set[str] = set()
             cs: list[str] = []
             for blk in f.blocks:
                 for inst in blk.insts:
-                    if isinstance(inst, Call) and isinstance(inst.callee, SymAddr):
-                        cn = inst.callee.name
-                        if cn != f.name and cn in fn_by_name:
-                            call_site_counts[cn] = call_site_counts.get(cn, 0) + 1
-                            if cn not in seen_c:
-                                seen_c.add(cn)
-                                cs.append(cn)
+                    if isinstance(inst, Call):
+                        if isinstance(inst.callee, SymAddr):
+                            cn = inst.callee.name
+                            if cn != f.name and cn in fn_by_name:
+                                call_site_counts[cn] = call_site_counts.get(cn, 0) + 1
+                                if cn not in seen_c:
+                                    seen_c.add(cn)
+                                    cs.append(cn)
+                        for a in inst.args:
+                            if isinstance(a.value, SymAddr):
+                                addr_taken.add(a.value.name)
+                    else:
+                        for op in inst.operands():
+                            if isinstance(op, SymAddr):
+                                addr_taken.add(op.name)
+                for op in blk.term.operands():
+                    if isinstance(op, SymAddr):
+                        addr_taken.add(op.name)
             callees_of[f.name] = cs
+
+        single_site_fns: frozenset[str] = frozenset(
+            f.name
+            for f in mod.functions
+            if (
+                f.linkage is Linkage.INTERNAL and
+                not f.is_cold and
+                call_site_counts.get(f.name, 0) == 1 and
+                f.name not in addr_taken
+            )
+        )
 
         state: dict[str, int] = {}  # 0/absent=unvisited, 1=visiting, 2=done
         order: list[str] = []
@@ -430,7 +470,7 @@ class InlinePass(IrPass):
         # then update each function's candidate entry immediately after its own callees have been inlined into it.
         candidates: dict[str, _Candidate] = {}
         for f in mod.functions:
-            c = self._make_candidate(f)
+            c = self._make_candidate(f, is_single_site=(f.name in single_site_fns))
             if c is not None:
                 candidates[f.name] = c
         if not candidates:
@@ -440,10 +480,15 @@ class InlinePass(IrPass):
         for fname in order:
             orig_f = fn_by_name[fname]
             hot_always_inline = orig_f.is_always_inline and call_site_counts.get(fname, 0) >= 8
-            updated_f = self._inline_in_fn(orig_f, candidates, hot_always_inline=hot_always_inline)
+            updated_f = self._inline_in_fn(
+                orig_f,
+                candidates,
+                single_site_fns=single_site_fns,
+                hot_always_inline=hot_always_inline,
+            )
             processed[fname] = updated_f
             if updated_f is not orig_f:
-                new_c = self._make_candidate(updated_f)
+                new_c = self._make_candidate(updated_f, is_single_site=(fname in single_site_fns))
                 if new_c is not None:
                     candidates[fname] = new_c
                 else:
@@ -459,6 +504,7 @@ class InlinePass(IrPass):
             fn: IrFunction,
             candidates: ta.Mapping[str, _Candidate],
             *,
+            single_site_fns: ta.AbstractSet[str] = frozenset(),
             hot_always_inline: bool = False,
     ) -> IrFunction:
         # Fast pre-check: skip scanning/rebuilding if `fn` calls no candidate.
@@ -506,6 +552,7 @@ class InlinePass(IrPass):
                 if cand is None or not self._can_inline_site(
                     inst,
                     cand,
+                    is_single_site=(inst.callee.name in single_site_fns),
                     caller_insts=caller_insts,
                     caller_blocks=caller_blocks,
                     caller_hot_always_inline=hot_always_inline,
@@ -521,7 +568,7 @@ class InlinePass(IrPass):
                 caller_insts += cand.n_insts
                 if not cand.single_return_block:
                     caller_blocks += len(callee.blocks)
-                if not callee.is_inline:
+                if not callee.is_inline and callee.name not in single_site_fns:
                     non_inline_sites += 1
                 elif cand.n_insts > self._tiny_inline_insts:
                     medium_sites += 1
@@ -684,6 +731,7 @@ class InlinePass(IrPass):
             inst: Call,
             cand: _Candidate,
             *,
+            is_single_site: bool = False,
             caller_insts: int,
             caller_blocks: int,
             caller_hot_always_inline: bool,
@@ -704,6 +752,9 @@ class InlinePass(IrPass):
         if caller_insts + cand.n_insts > self._max_caller_insts:
             return False
 
+        if callee.is_cold and not callee.is_always_inline:
+            return False
+
         # Avoid bloating a hot `always_inline` function (called many times) with large heuristic multi-block helpers
         # before it gets cloned into all of its call sites.
         if caller_hot_always_inline and not callee.is_always_inline and len(callee.blocks) > 4:
@@ -718,6 +769,9 @@ class InlinePass(IrPass):
         # helpers (<= 8 blocks) inline freely into large dispatch functions.
         if len(callee.blocks) > 8 and caller_blocks + len(callee.blocks) > self._max_caller_blocks:
             return False
+
+        if is_single_site:
+            return cand.n_insts <= self._max_single_site_callee_insts
 
         has_sym_arg = any(isinstance(a.value, SymAddr) for a in inst.args)
 

@@ -142,6 +142,44 @@ class RegField(Arm64OperandField):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_options(no_gc=True, unboxed='auto')
+class DupRegField(Arm64OperandField):
+    """A 5-bit register encoded identically at two bit offsets (used for the `ror` alias of `extr Rd, Rn, Rn, #s`)."""
+
+    shift1: int
+    shift2: int
+    base: Arm64RegisterKind
+    alt31: Arm64RegisterKind | None = None
+
+    def __post_init__(self) -> None:
+        check.arg(self.base in _GP_BASE_KINDS)
+
+    @property
+    def bit_mask(self) -> int:
+        return (0b11111 << self.shift1) | (0b11111 << self.shift2)
+
+    def matches(self, v: ta.Any) -> bool:
+        if not isinstance(v, Arm64Register):
+            return False
+        return v.kind is self.base or (self.alt31 is not None and v.kind is self.alt31)
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        r = check.isinstance(v, Arm64Register)
+        return (r.index << self.shift1) | (r.index << self.shift2), None
+
+    def decode(self, word: int) -> ta.Any:
+        idx1 = (word >> self.shift1) & 0b11111
+        idx2 = (word >> self.shift2) & 0b11111
+        if idx1 != idx2:
+            raise DecodingError('duplicated register fields disagree')
+        if idx1 == 31:
+            if self.alt31 is None:
+                raise DecodingError(f'register number 31 not allocated at bit {self.shift1}')
+            return find_register(self.alt31, 31)
+        return find_register(self.base, idx1)
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
 class RegShiftField(Arm64OperandField):
     """Add/sub shifted register. Bit 15 must be clear in the word form."""
 

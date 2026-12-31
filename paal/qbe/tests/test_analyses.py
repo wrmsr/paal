@@ -5,6 +5,7 @@ Tests for per-function QBE `Analyses` invalidation, dead-only promotion local re
 import gc
 import io
 import pathlib
+import typing as ta
 
 import pytest
 
@@ -128,6 +129,7 @@ export function l $plain(l %a, l %b) {
 \tret %r2
 }
 """
+    t_fn: ta.Callable[[], ta.Any]
     for t_fn in (amd64_targ.t_amd64_sysv, arm64_targ.t_arm64):
         stats: dict[str, int] = {}
         _compile_text(src_plain, t_fn, verify_analyses=True, stats=stats)
@@ -237,6 +239,7 @@ export function l $acyclic(l %a, l %b) {
 \tret %r2
 }
 """
+    t_fn: ta.Callable[[], ta.Any]
     for t_fn in (amd64_targ.t_amd64_sysv, arm64_targ.t_arm64):
         for fast in (False, True):
             st: dict[str, int] = {}

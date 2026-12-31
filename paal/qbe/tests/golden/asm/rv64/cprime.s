@@ -13,8 +13,11 @@ main:
 	xor t1, t3, 201
 	snez t1, t1
 	beqz t1, .L13
-	li t1, 2
-	remw t1, t0, t1
+	srlw t1, t0, 31
+	addw t1, t0, t1
+	li t2, -2
+	and t1, t1, t2
+	subw t1, t0, t1
 	xor t1, t1, 0
 	seqz t1, t1
 	li t2, 1

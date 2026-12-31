@@ -19,6 +19,10 @@ from .inline import (
     InlinePass,
 )
 
+from .rotate import (
+    LoopRotatePass,
+)
+
 from .strip import (
     DeadGlobalStripPass,
 )

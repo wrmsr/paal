@@ -722,3 +722,83 @@ golden snapshots (`paal/qbe/tests/golden/`, 209 files) were updated via `paal.qb
 - **Verification:** `ruff`, `flake8`, `paal.tools.precheck`, `mypy` (1,463 source files), 25/25 `check_regressions.py`,
   and 2,012 passed / 204 skipped / 0 failed across `paal/qbe/tests/` (including `test_targets.py`, `test_diff.py`, and
   `test_jitcases.py`), `paal/tools/c/tests/`, `x/llpy2/tests/`, and `paal/asm/**/tests/`.
+- **Follow-up fix (`62441e02`):** Re-normalized and folded downstream ops (plus bounded local dead-pure cleanup) after
+  post-RPO trivial-phi rewriting in `gvn.py`, fixing an HIR generator test (`imulq` with two constant operands after
+  trivial-phi substitution) and `copy.py` pruned-block rescue invariants.
+
+### 5.3 Slice 3 - High-ROI C Lowering & AOT Wins (Completed, `1a38864d`, `28f5da48`)
+
+All agreed Slice 3 optimizations across `paal/asm`, `paal/targets.py`, `paal/qbe`, and `paal/tools/c` have been
+implemented and verified. Per CPython's recent default convention, **leaf frame-pointer omission (item 6) was
+intentionally skipped** (no default-omit switch was added; `CompileConfig.frame_pointer` remains `True`).
+
+- **`paal/asm`, `paal/targets.py`, and `paal/qbe` (`1a38864d`):**
+  1. **First-class bit ops (`bswap`, `popcnt`, `rotl`, `rotr`) & GVN rotate recognition:**
+     - Added `bswapl`/`bswapq`, `rol`/`ror`, and `popcntw`/`l`/`q` encodings in `paal/asm/amd64/specs.py`, plus
+       `DupRegField`, `rev`, `rev16`, `ror` (register `rorv` and immediate `extr` alias), and `extr` in
+       `paal/asm/arm64/{fields,specs}.py` (22/22 `llvm-mc` differential sweep tests passing).
+     - Added `CPU_CAP_AMD64_POPCNT` and host capability probing in `paal/targets.py` (keeping portable baseline
+       `baseline_cpu_caps('amd64', ...) = 0`), plus `Target.popcnt: bool = False` in `paal/qbe/types.py`.
+     - Added round-trippable public `PAAL_OPS` (`bswap`, `popcnt`, `rotl`, `rotr`) in `paal/qbe/ops.py` with constant
+       folding (`fold.py`), amd64 (`bswap`/`rol`/`ror`, hw `popcnt` when `T.popcnt` else 12-op multiply-SWAR), and
+       arm64 (`rev`/`ror`/`neg+ror`, 12-op SWAR) instruction selection and emission.
+     - Added `_simplify_rotate` in `paal/qbe/gvn.py` recognizing `(x << c) |/^/+ (x >> (W - c))` and variable rotate
+       idioms into `rotl`/`rotr` (gated off on base `rv64`), cutting `_chacha20.s` from 369 lines to 173 lines (-53%).
+  2. **QBE `simpl.py` constant division, multiply, and capped `Blit` loop fallback:**
+     - Lowered signed `div`/`rem` by powers of 2 (`KW`/`KL`), 32-bit `udiv`/`urem`/`sdiv`/`srem` by arbitrary constants
+       via 64-bit magic multiply, and `mul` by `-1` (`neg`) or `2^k +/- 1` (`shl + add/sub`, preserving amd64's
+       1-instruction `lea` for `3`/`5`/`9`).
+     - Capped inline `Blit` expansion at `_MAX_INLINE_BLIT = 128` bytes; larger blits split into an 8-byte copy loop +
+       4/2/1 tail (returning `cfg_changed = True` to `driver.py`), serving as a universal fallback for freestanding C
+       and raw QBE IL while keeping hosted C free to call libc `memcpy`.
+  3. **`.unlikely` branch hint (`driver.py`, `emit.py`, `ifopt.py`):**
+     - Added `.unlikely` label hint alongside `.cold`: layout order `normal -> .unlikely -> .cold`, `branch_targets`
+       polarity preference `normal > .unlikely > .cold`, and `ifconvert` veto, without applying `.cold`'s spill-weight
+       penalty.
+- **`paal/tools/c` (`28f5da48`):**
+  1. **Clean config fields & `args.py` mappings:** Added `OptimizeConfig.{expand_libc_builtins, disabled_builtins,
+     rotate_loops}` and `CompileConfig.{freestanding, target_cpu_caps}` (defaulting to portable baseline `0`), mapped
+     cleanly in `args.py` from `-ffreestanding`/`-fhosted`, `-fno-builtin`/`-fbuiltin`/`-fno-builtin-<fn>`,
+     `-mpopcnt`/`-mno-popcnt`, and `-march=native`. Zero-libc `CrtMode.BUILTIN_SYSCALL` builds automatically use
+     freestanding lowering in `CompilerDriver.build_executable`.
+  2. **Memory builtins, `ZeroMem`/`Blit` lowering, and bit ops (`builtins.py`, `qbelower.py`, `qbeimpl.py`, `ir/`):**
+     - Expanded constant-size `memcpy` (`<= 64B`), `memmove` (`<= 32B`, load-all-then-store for exact overlap), `memset`
+       (`<= 64B`, `ZeroMem` for 0 or byte-broadcast 8/4/2/1 stores), string-literal `strlen`, and `memcmp(..., N) == 0`
+       / `!= 0` / `!memcmp(...)` (`N <= 16`, branchless XOR+OR) for both `__builtin_*` and plain libc spellings.
+     - Replaced `ZeroMem > 64B`'s byte-by-byte loop with `call $memset` (hosted, guarding self-recursion inside
+       `memset`) or an 8-byte `storel` loop + 4/2/1 tail (freestanding); lowered hosted `Blit > 128B` to `call $memcpy`
+       (leaving freestanding/`<= 128B` to `il.Blit` and QBE's `simpl.py` cap).
+     - Added `UnaryOpKind.BSWAP`/`POPCNT` (with constant folding in `fold.py`) and lowered `__builtin_bswap16/32/64`,
+       inline asm `bswap`, and `__builtin_popcount/l/ll` directly to QBE `O.bswap`/`O.popcnt`.
+  3. **Pointer subtraction (`exprs.py`):** Factored element stride `stride = 2^k * m` (`m` odd) and lowered `(p - q)` to
+     arithmetic `SHR` by `k` + `MUL` by `pow(m, -1, 1 << 64)`, eliminating `idivq`/`sdiv` for non-power-of-two structs.
+  4. **`_Noreturn`/`.cold`, `__builtin_expect` -> `.unlikely`, single-site `static` inlining, and loop rotation:**
+     - Propagated `_Noreturn` / `__attribute__((noreturn))` / `__attribute__((cold))` (plus known libc noreturn callees
+       when builtins are enabled) onto `SymbolEntry` and `IrFunction`; emitted `Unreachable()` (`hlt`/`ud2`) after
+       noreturn calls (with safe terminated-arm handling in `_lower_ternary`) and tagged branches leading directly to
+       cold/noreturn calls `.cold`.
+     - Unwrapped `__builtin_expect` in `if`/`while`/`do-while`/`for` conditions (`stmts.py`) to tag unlikely arms
+       `.unlikely` without widening conditions to `long`.
+     - Extended `InlinePass` (`inline.py`) to reject `.cold` callees from heuristic inlining and inline single-call-site,
+       non-address-taken `Linkage.INTERNAL` helpers up to 512 instructions (zero code-size growth once stripped).
+     - Added `LoopRotatePass` (`ir/passes/rotate.py`), running after `LoopUnrollPass` at `-O1+` so `LoopUnrollPass`
+       still sees canonical pre-tested loops while every remaining top-tested `while`/`for` loop rotates into a guarded
+       bottom-tested loop (`sum_rotated` compiles to a 4-instruction, 1-branch loop on `amd64`).
+
+#### Slice 3 Measured Results (Linux `amd64`, Intel Xeon, best of 5, `-O2` with `unroll=False`)
+
+| Microbenchmark | Before Slice 3 (`62441e02`) | After Slice 3 (portable) | After Slice 3 (`-mpopcnt`) | Speedup vs Before | Reference (`gcc -O2`) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ptr_diff_24` (`struct S24 *p - *q`) | 88.51 ms | **23.14 ms** | 23.20 ms | **3.82x** | 15.98 ms |
+| `hash_mul33` (`h = h * 33 + buf[i]`) | 60.73 ms | **45.78 ms** | 45.65 ms | **1.33x** | 45.59 ms |
+| `const_div_s32` (`i/10 + i%7 + i/8`) | 439.44 ms | **41.17 ms** | 41.13 ms | **10.67x** | 32.67 ms |
+| `zeromem_4k` (`unsigned char buf[4096] = {0}`) | 209.72 ms | **6.70 ms** | 8.18 ms | **31.30x** | 10.02 ms |
+| `small_memcpy_32` (`memcpy(dst, src, 32)`) | 49.78 ms | **22.87 ms** | 22.35 ms | **2.18x** | 14.93 ms |
+| `bswap_rot_32` (`bswap32` + `(x<<7)\|(x>>25)`) | 106.16 ms | **29.65 ms** | 29.80 ms | **3.58x** | 29.87 ms |
+| `popcount64` (`__builtin_popcountll`) | 43.42 ms | **42.90 ms** | **25.20 ms** | **1.01x / 1.72x** | 42.47 ms |
+| `rotated_sum` (`for (i=0; i<n; i++) s += a[i]`) | 21.69 ms | **21.23 ms** | 21.88 ms | **1.02x** (1 branch/iter) | 22.07 ms |
+
+- **Verification:** `ruff`, `flake8`, `paal.tools.precheck`, full-repo `mypy` (1,470 source files, 0 errors), 25/25
+  `check_regressions.py`, 22/22 `llvm-mc` encoding sweeps, compilation of all 18 `paal/_rt/*.c` files (`verify_ir=True`,
+  0 errors), and 2,037 passed / 204 skipped / 0 failed across `paal/tools/c/tests/`, `x/llpy2/tests/`,
+  `paal/qbe/tests/`, `paal/asm/**/tests/`, and `paal/hir/vault/tests/test_portable_bundle.py`.

@@ -1234,3 +1234,194 @@ def test_unsupported_scalar_types_and_frame_address_diagnostics():
         SourceInput('ld_mac.c', 'long double g = 1.5L; long double f(long double x) { return x + g; }'),
         config=CompileConfig(target=target_darwin_arm64()),
     )
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_e2e_slice3_ptr_diff_mem_builtins_bitops_and_loop_rotation(tmp_path) -> None:
+    """End-to-end runtime verification of all Slice 3 C lowering & QBE optimizations."""
+
+    src = r"""
+    #include <stdio.h>
+    #include <stdint.h>
+    #include <string.h>
+    #include <stdlib.h>
+
+    struct S3 { char a, b, c; };
+    struct S12 { int a, b, c; };
+    struct S24 { long a, b, c; };
+    struct S40 { long v[5]; };
+    struct Big256 { long v[32]; };
+
+    __attribute__((noinline)) long pdiff3(const struct S3 *a, const struct S3 *b) { return a - b; }
+    __attribute__((noinline)) long pdiff12(const struct S12 *a, const struct S12 *b) { return a - b; }
+    __attribute__((noinline)) long pdiff24(const struct S24 *a, const struct S24 *b) { return a - b; }
+    __attribute__((noinline)) long pdiff40(const struct S40 *a, const struct S40 *b) { return a - b; }
+
+    __attribute__((noinline)) uint32_t rotl32(uint32_t x, unsigned int s) {
+        return (x << s) | (x >> (32 - s));
+    }
+    __attribute__((noinline)) uint64_t rotr64(uint64_t x, unsigned int s) {
+        return (x >> s) | (x << (64 - s));
+    }
+    __attribute__((noinline)) uint32_t rotl32_7(uint32_t x) {
+        return (x << 7) | (x >> 25);
+    }
+
+    __attribute__((noinline)) void copy_big(struct Big256 *d, const struct Big256 *s) {
+        *d = *s;
+    }
+
+    __attribute__((noinline)) int zero_large_stack(int idx) {
+        unsigned char buf[512] = {0};
+        buf[idx] = 7;
+        int sum = 0;
+        for (int i = 0; i < 512; i++) sum += buf[i];
+        return sum;
+    }
+
+    __attribute__((noinline)) int test_memmove_overlap(void) {
+        unsigned char buf[64];
+        for (int i = 0; i < 64; i++) buf[i] = (unsigned char)i;
+        /* Forward overlap: dst > src, 23 bytes */
+        memmove(buf + 5, buf, 23);
+        for (int i = 0; i < 23; i++) {
+            if (buf[5 + i] != (unsigned char)i) return 1;
+        }
+        /* Backward overlap: dst < src, 31 bytes */
+        for (int i = 0; i < 64; i++) buf[i] = (unsigned char)(100 + i);
+        memmove(buf, buf + 7, 31);
+        for (int i = 0; i < 31; i++) {
+            if (buf[i] != (unsigned char)(107 + i)) return 2;
+        }
+        /* Zero-length */
+        memmove(buf, buf + 1, 0);
+        return 0;
+    }
+
+    __attribute__((noinline)) int test_memset_and_memcmp(int rt_byte) {
+        unsigned char a[64], b[64];
+        memset(a, 0x5A, 37);
+        memset(b, rt_byte, 37);
+        if (memcmp(a, b, 16) != 0) return 1;
+        if (!(memcmp(a, b, 15) == 0)) return 2;
+        if (!memcmp(a, b, 7) == 0) return 3;
+        b[14] ^= 1;
+        if (memcmp(a, b, 15) == 0) return 4;
+        if (memcmp(a, b, 14) != 0) return 5;
+        if (memcmp(a, b, 0) != 0) return 6;
+        /* Constant zero memset */
+        memset(a, 0, 29);
+        for (int i = 0; i < 29; i++) if (a[i] != 0) return 7;
+        /* Small memcpy */
+        unsigned char c[64];
+        memcpy(c, b, 37);
+        if (c[14] != (unsigned char)(0x5A ^ 1)) return 8;
+        if (c[36] != 0x5A) return 9;
+        /* Compile-time strlen */
+        if (strlen("abcdef") != 6) return 10;
+        if (strlen("") != 0) return 11;
+        if (strlen("ab\0cd") != 2) return 12;
+        return 0;
+    }
+
+    __attribute__((noinline)) int rotated_loops(const int *arr, int n) {
+        int s = 0;
+        for (int i = 0; i < n; i++) {
+            if (arr[i] < 0) continue;
+            if (arr[i] == 99) break;
+            s += arr[i];
+        }
+        int k = 0;
+        const char *p = "hello!";
+        while (*p++) k++;
+        return s * 10 + k;
+    }
+
+    static int big_once(int x) {
+        int r = x;
+        r = (r * 3 + 1) ^ (r >> 1);
+        r = (r * 5 + 2) ^ (r >> 2);
+        r = (r * 7 + 3) ^ (r >> 3);
+        r = (r * 11 + 4) ^ (r >> 4);
+        r = (r * 13 + 5) ^ (r >> 5);
+        r = (r * 17 + 6) ^ (r >> 6);
+        return r;
+    }
+
+    __attribute__((noinline)) int test_expect_and_noreturn(int x) {
+        if (__builtin_expect(x < 0, 0)) {
+            abort();
+        }
+        int v = (x == -99) ? (abort(), 0) : (x + 5);
+        return v;
+    }
+
+    int main(void) {
+        struct S3 a3[20];
+        struct S12 a12[20];
+        struct S24 a24[20];
+        struct S40 a40[20];
+        if (pdiff3(&a3[17], &a3[4]) != 13 || pdiff3(&a3[4], &a3[17]) != -13) return 1;
+        if (pdiff12(&a12[15], &a12[2]) != 13 || pdiff12(&a12[2], &a12[15]) != -13) return 2;
+        if (pdiff24(&a24[19], &a24[0]) != 19 || pdiff24(&a24[0], &a24[19]) != -19) return 3;
+        if (pdiff40(&a40[11], &a40[11]) != 0 || pdiff40(&a40[3], &a40[10]) != -7) return 4;
+
+        if (__builtin_bswap16(0x1234) != 0x3412) return 5;
+        if (__builtin_bswap32(0x12345678u) != 0x78563412u) return 6;
+        if (__builtin_bswap64(0x0102030405060708ULL) != 0x0807060504030201ULL) return 7;
+        if (__builtin_popcount(0xF0F055AAu) != 16) return 8;
+        if (__builtin_popcountll(0xFFFFFFFF00000001ULL) != 33) return 9;
+        if (rotl32(0x12345678u, 8) != 0x34567812u) return 10;
+        if (rotl32_7(0x80000001u) != 0x000000C0u) return 11;
+        if (rotr64(0x0123456789ABCDEFULL, 16) != 0xCDEF0123456789ABULL) return 12;
+
+        struct Big256 b1, b2;
+        for (int i = 0; i < 32; i++) b1.v[i] = i * 100 + 7;
+        copy_big(&b2, &b1);
+        for (int i = 0; i < 32; i++) if (b2.v[i] != i * 100 + 7) return 13;
+
+        if (zero_large_stack(123) != 7) return 14;
+        if (test_memmove_overlap() != 0) return 15;
+        if (test_memset_and_memcmp(0x5A) != 0) return 16;
+
+        int arr[] = {1, -2, 3, 4, 99, 50};
+        if (rotated_loops(arr, 6) != 86) return 17;
+        if (rotated_loops(arr, 0) != 6) return 18;
+        if (test_expect_and_noreturn(10) != 15) return 19;
+        if (big_once(42) == 0) return 20;
+
+        printf("slice3_ok\n");
+        return 0;
+    }
+    """
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver(verify_ir=True)
+    _, linked = drv.build_with_bundle(
+        [SourceInput('slice3_e2e.c', src)],
+        bundle=bundle,
+        optimize=OptimizeConfig(level=2, unroll=True, rotate_loops=True),
+    )
+    proc = _run_linked_exe(tmp_path, 'slice3_e2e', linked.data)
+    assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
+    assert proc.stdout == 'slice3_ok\n'
+
+    # Also test freestanding execution of large ZeroMem + large Blit copy loop + -mpopcnt on host!
+    from ....targets import host_cpu_caps  # noqa: PLC0415
+
+    ccfg_pop = CompileConfig(
+        target=bundle.target,
+        preprocess=bundle.preprocess,
+        optimize=OptimizeConfig(level=2, unroll=False, rotate_loops=True),
+        target_cpu_caps=host_cpu_caps('amd64'),
+        pic=True,
+    )
+    assert bundle.link is not None
+    _, linked_pop = drv.build_executable(
+        [SourceInput('slice3_pop.c', src)],
+        compile_config=ccfg_pop,
+        link_config=bundle.link,
+        vfs=bundle.build_vfs(),
+    )
+    proc_pop = _run_linked_exe(tmp_path, 'slice3_pop', linked_pop.data)
+    assert proc_pop.returncode == 0, f'rc={proc_pop.returncode} stderr={proc_pop.stderr!r}'
+    assert proc_pop.stdout == 'slice3_ok\n'

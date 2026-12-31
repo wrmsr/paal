@@ -498,6 +498,109 @@ class _Gvn:
 
         return False
 
+    def _match_rot_pair(
+            self,
+            fn: Fn,
+            i_shl: Ins,
+            i_shr: Ins,
+            cls: int,
+            *,
+            allow_var: bool,
+    ) -> tuple[int, Ref, Ref] | None:
+        if i_shl.op != O.shl or i_shr.op != O.shr or i_shl.cls != cls or i_shr.cls != cls:
+            return None
+
+        x = i_shl.arg0
+        if not req(x, i_shr.arg0):
+            return None
+
+        bits = 64 if cls == KL else 32
+        mask = bits - 1
+        s_l = i_shl.arg1
+        s_r = i_shr.arg1
+
+        cl = is_con_bits(fn, s_l)
+        cr = is_con_bits(fn, s_r)
+        if cl is not None and cr is not None:
+            cl_m = cl & mask
+            cr_m = cr & mask
+            if 0 < cl_m < bits and cl_m + cr_m == bits:
+                return O.rotl, x, get_con(cl_m, fn)
+            return None
+
+        # Variable shift counts are only equivalent for `O.or_` (at shift 0, `(x << 0) | (x >> 0) == x == rotl(x, 0)`,
+        # whereas `add` gives `2*x` and `xor` gives `0`).
+        if not allow_var:
+            return None
+
+        def _strip_mask(r: Ref) -> Ref:
+            if ref_type(r) == RTMP and ref_val(r) >= TMP0:
+                d = fn.tmp[ref_val(r)].def_
+                if d is not None and d.op == O.and_:
+                    if is_con_bits(fn, d.arg1) == mask:
+                        return d.arg0
+                    if is_con_bits(fn, d.arg0) == mask:
+                        return d.arg1
+            return r
+
+        def _is_complement(comp_r: Ref, base: Ref) -> bool:
+            u = _strip_mask(comp_r)
+            if ref_type(u) != RTMP or ref_val(u) < TMP0:
+                return False
+
+            d = fn.tmp[ref_val(u)].def_
+            if d is None:
+                return False
+
+            if d.op == O.neg:
+                return req(d.arg0, base) or req(_strip_mask(d.arg0), base)
+
+            if d.op == O.sub and (req(d.arg1, base) or req(_strip_mask(d.arg1), base)):
+                cv = is_con_bits(fn, d.arg0)
+                return cv is not None and (cv & mask) == 0
+
+            return False
+
+        base_l = _strip_mask(s_l)
+        if _is_complement(s_r, base_l):
+            return O.rotl, x, base_l
+
+        base_r = _strip_mask(s_r)
+        if _is_complement(s_l, base_r):
+            return O.rotr, x, base_r
+
+        return None
+
+    def _simplify_rotate(self, fn: Fn, b: Blk, i: Ins) -> None:
+        """Recognize `(x << c) |/^/+ (x >> (W - c))` and variable `(x << s) | (x >> (W - s))` idioms."""
+
+        if self._ctx.T.name.startswith('rv64'):
+            return
+
+        op = i.op
+        cls = i.cls
+        if op not in (O.or_, O.add, O.xor) or cls not in (KW, KL):
+            return
+
+        a0, a1 = i.arg0, i.arg1
+        if ref_type(a0) != RTMP or ref_val(a0) < TMP0 or ref_type(a1) != RTMP or ref_val(a1) < TMP0:
+            return
+
+        d0 = fn.tmp[ref_val(a0)].def_
+        d1 = fn.tmp[ref_val(a1)].def_
+        if d0 is None or d1 is None:
+            return
+
+        allow_var = op == O.or_
+        m = self._match_rot_pair(fn, d0, d1, cls, allow_var=allow_var)
+        if m is None:
+            m = self._match_rot_pair(fn, d1, d0, cls, allow_var=allow_var)
+        if m is None:
+            return
+
+        rot_op, x, sh = m
+        self._rewrite_cmp_ins(fn, b, i, rot_op, x, sh)
+
     def _dedupins(self, fn: Fn, b: Blk, i: Ins) -> None:
         self._norm_commute(fn, i)
         op = i.op
@@ -509,6 +612,8 @@ class _Gvn:
 
         if self._simplify_cmp_ext(fn, b, i):
             return
+
+        self._simplify_rotate(fn, b, i)
 
         op = i.op
         a0, a1 = i.arg0, i.arg1

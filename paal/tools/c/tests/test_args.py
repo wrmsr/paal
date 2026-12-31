@@ -580,3 +580,56 @@ def test_lto_unroll_and_visibility_flags() -> None:
     assert cmd_nolto.compile_config.optimize.lto is False
     assert cmd_nolto.compile_config.optimize.unroll is True
     assert cmd_nolto.compile_config.default_visibility is SymbolVisibility.DEFAULT
+
+
+def test_builtins_freestanding_and_cpu_cap_flags() -> None:
+    from ....targets import CPU_CAP_AMD64_POPCNT  # noqa: PLC0415
+    from ..targets import target_linux_amd64  # noqa: PLC0415
+
+    cmd_def = parse_gcc_args(['-O2', '-c', 'a.c'], target=target_linux_amd64(), strict=True)
+    assert cmd_def.compile_config.optimize.expand_libc_builtins is True
+    assert cmd_def.compile_config.optimize.disabled_builtins == frozenset()
+    assert cmd_def.compile_config.optimize.rotate_loops is True
+    assert cmd_def.compile_config.freestanding is False
+    assert cmd_def.compile_config.target_cpu_caps == 0
+    assert cmd_def.compile_config.frame_pointer is True
+
+    cmd_o0 = parse_gcc_args(['-O0', '-c', 'a.c'], target=target_linux_amd64(), strict=True)
+    assert cmd_o0.compile_config.optimize.rotate_loops is False
+
+    cmd_nb = parse_gcc_args(
+        ['-O2', '-fno-builtin-memcpy', '-fno-builtin-memset', '-mpopcnt', '-c', 'a.c'],
+        target=target_linux_amd64(),
+        strict=True,
+    )
+    assert cmd_nb.compile_config.optimize.expand_libc_builtins is True
+    assert cmd_nb.compile_config.optimize.disabled_builtins == frozenset({'memcpy', 'memset'})
+    assert cmd_nb.compile_config.target_cpu_caps == CPU_CAP_AMD64_POPCNT
+
+    cmd_fs = parse_gcc_args(
+        ['-O2', '-ffreestanding', '-mpopcnt', '-mno-popcnt', '-c', 'a.c'],
+        target=target_linux_amd64(),
+        strict=True,
+    )
+    assert cmd_fs.compile_config.freestanding is True
+    assert cmd_fs.compile_config.optimize.expand_libc_builtins is False
+    assert cmd_fs.compile_config.target_cpu_caps == 0
+
+    cmd_host = parse_gcc_args(
+        [
+            '-O2',
+            '-ffreestanding',
+            '-fhosted',
+            '-fno-builtin',
+            '-fbuiltin',
+            '-fno-builtin-strlen',
+            '-fbuiltin-strlen',
+            '-c',
+            'a.c',
+        ],
+        target=target_linux_amd64(),
+        strict=True,
+    )
+    assert cmd_host.compile_config.freestanding is False
+    assert cmd_host.compile_config.optimize.expand_libc_builtins is True
+    assert cmd_host.compile_config.optimize.disabled_builtins == frozenset()

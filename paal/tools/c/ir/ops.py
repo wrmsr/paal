@@ -76,6 +76,8 @@ class UnaryOpKind(Enum):
     BITNOT = 'bitnot'
     CTZ = 'ctz'
     CLZ = 'clz'
+    BSWAP = 'bswap'
+    POPCNT = 'popcnt'
 
 
 class CmpPred(Enum):

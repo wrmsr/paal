@@ -33,6 +33,8 @@ class CodeGenerator(Abstract):
             frame_pointer: bool = True,
             unwind_tables: bool = True,
             pic: bool = False,
+            freestanding: bool = False,
+            target_cpu_caps: int = 0,
             emit_il_text: bool = False,
             emit_asm_text: bool = False,
     ) -> CompiledUnit:

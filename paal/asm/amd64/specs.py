@@ -324,8 +324,22 @@ def _build_specs() -> tuple[Amd64Encoding, ...]:  # noqa: PLR0915
         )
         b.add('bsf' + suffix, (0x0f, 0xbc), (_rm(*gp), _reg(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
         b.add('bsr' + suffix, (0x0f, 0xbd), (_rm(*gp), _reg(*gp)), prefixes=prefixes, rex_w=rex_w, opsize16=opsize16)
+        b.add(
+            'popcnt' + suffix,
+            (0x0f, 0xb8),
+            (_rm(*gp), _reg(*gp)),
+            prefixes=(*prefixes, 0xf3),
+            rex_w=rex_w,
+            opsize16=opsize16,
+        )
 
-    # shifts
+    # byte-swap (32/64-bit; 16-bit bswap is architecturally undefined on x86-64)
+    b.add('bswapl', (0x0f, 0xc8), (OpRegRole(C.GPR, 32),))
+    b.add('bswapq', (0x0f, 0xc8), (OpRegRole(C.GPR, 64),), rex_w=True)
+
+    # shifts & rotates
+    _add_shift(b, 'rol', 0)
+    _add_shift(b, 'ror', 1)
     _add_shift(b, 'shl', 4)
     _add_shift(b, 'sal', 4)
     _add_shift(b, 'shr', 5)
