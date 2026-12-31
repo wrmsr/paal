@@ -18,6 +18,7 @@ from .imms import (
     MovImmField,
     MovWideAliasField,
     ShiftAmountField,
+    VecModImmField,
     VecRShiftField,
 )
 
@@ -34,6 +35,7 @@ from .regs import (
     RegField,
     RegShiftField,
     VecElemField,
+    VecRegListField,
 )
 
 from .system import (

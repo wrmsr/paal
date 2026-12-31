@@ -614,28 +614,56 @@ def _add_sse(b: _Builder) -> None:
     ):
         b.add(mn, (0x0f, op), (_rm(*x), _reg(*x)), prefixes=pfx)
 
-    # packed integer arithmetic (64/32/8-bit), 128-bit bitwise, & immediate shifts
+    # packed integer arithmetic (64/32/16/8-bit), 128-bit bitwise, & immediate shifts
     for mn, op in (
         ('paddq', 0xd4), ('psubq', 0xfb),
         ('paddd', 0xfe), ('psubd', 0xfa), ('pmuludq', 0xf4), ('pcmpeqd', 0x76), ('pcmpgtd', 0x66),
+        ('paddw', 0xfd), ('psubw', 0xf9), ('paddsw', 0xed), ('psubsw', 0xe9),
+        ('paddusw', 0xdd), ('psubusw', 0xd9),
+        ('pmullw', 0xd5), ('pmulhw', 0xe5), ('pmulhuw', 0xe4), ('pmaddwd', 0xf5),
+        ('pminsw', 0xea), ('pmaxsw', 0xee), ('pavgw', 0xe3), ('pcmpeqw', 0x75), ('pcmpgtw', 0x65),
         ('paddb', 0xfc), ('psubb', 0xf8),
         ('paddsb', 0xec), ('psubsb', 0xe8), ('paddusb', 0xdc), ('psubusb', 0xd8),
         ('pminub', 0xda), ('pmaxub', 0xde), ('pavgb', 0xe0), ('pcmpeqb', 0x74), ('pcmpgtb', 0x64),
+        ('psadbw', 0xf6),
+        ('packsswb', 0x63), ('packuswb', 0x67), ('packssdw', 0x6b),
         ('pand', 0xdb), ('pandn', 0xdf), ('por', 0xeb), ('pxor', 0xef),
     ):
         b.add(mn, (0x0f, op), (_rm(*x), _reg(*x)), prefixes=p66)
     for mn, op in (
-        ('pshufb', 0x00),
-        ('pabsb', 0x1c), ('pabsd', 0x1e),
-        ('pmovsxbd', 0x21), ('pmovsxbq', 0x22), ('pmovsxdq', 0x25),
-        ('pcmpeqq', 0x29),
-        ('pmovzxbd', 0x31), ('pmovzxbq', 0x32), ('pmovzxdq', 0x35),
+        ('pshufb', 0x00), ('pmaddubsw', 0x04),
+        ('pabsb', 0x1c), ('pabsw', 0x1d), ('pabsd', 0x1e),
+        ('pmovsxbw', 0x20), ('pmovsxbd', 0x21), ('pmovsxbq', 0x22),
+        ('pmovsxwd', 0x23), ('pmovsxwq', 0x24), ('pmovsxdq', 0x25),
+        ('pcmpeqq', 0x29), ('packusdw', 0x2b),
+        ('pmovzxbw', 0x30), ('pmovzxbd', 0x31), ('pmovzxbq', 0x32),
+        ('pmovzxwd', 0x33), ('pmovzxwq', 0x34), ('pmovzxdq', 0x35),
         ('pcmpgtq', 0x37),
-        ('pminsb', 0x38), ('pminsd', 0x39), ('pminud', 0x3b),
-        ('pmaxsb', 0x3c), ('pmaxsd', 0x3d), ('pmaxud', 0x3f),
+        ('pminsb', 0x38), ('pminsd', 0x39), ('pminuw', 0x3a), ('pminud', 0x3b),
+        ('pmaxsb', 0x3c), ('pmaxsd', 0x3d), ('pmaxuw', 0x3e), ('pmaxud', 0x3f),
         ('pmulld', 0x40),
     ):
         b.add(mn, (0x0f, 0x38, op), (_rm(*x), _reg(*x)), prefixes=p66)
+    for mn, op in (
+        ('roundps', 0x08), ('roundpd', 0x09), ('roundss', 0x0a), ('roundsd', 0x0b),
+        ('palignr', 0x0f),
+    ):
+        b.add(mn, (0x0f, 0x3a, op), (ImmRole(1, signed=False), _rm(*x), _reg(*x)), prefixes=p66)
+    b.add(
+        'pextrw',
+        (0x0f, 0xc5),
+        (ImmRole(1, signed=False), _rm(*x, mem_ok=False), _reg(C.GPR, 32)),
+        prefixes=p66,
+        priority=10,
+        require_mod_reg=True,
+    )
+    b.add(
+        'pextrw',
+        (0x0f, 0x3a, 0x15),
+        (ImmRole(1, signed=False), _reg(*x), _rm(C.GPR, 32, reg_ok=False)),
+        prefixes=p66,
+    )
+    b.add('pinsrw', (0x0f, 0xc4), (ImmRole(1, signed=False), _rm(C.GPR, 32), _reg(*x)), prefixes=p66)
     b.add('pextrb', (0x0f, 0x3a, 0x14), (ImmRole(1, signed=False), _reg(*x), _rm(C.GPR, 32)), prefixes=p66)
     b.add('pextrd', (0x0f, 0x3a, 0x16), (ImmRole(1, signed=False), _reg(*x), _rm(C.GPR, 32)), prefixes=p66)
     b.add('pextrq', (0x0f, 0x3a, 0x16), (ImmRole(1, signed=False), _reg(*x), _rm(C.GPR, 64)), prefixes=p66, rex_w=True)
@@ -643,8 +671,9 @@ def _add_sse(b: _Builder) -> None:
     b.add('pinsrd', (0x0f, 0x3a, 0x22), (ImmRole(1, signed=False), _rm(C.GPR, 32), _reg(*x)), prefixes=p66)
     b.add('pinsrq', (0x0f, 0x3a, 0x22), (ImmRole(1, signed=False), _rm(C.GPR, 64), _reg(*x)), prefixes=p66, rex_w=True)
     for mn, op, ext in (
+        ('psllw', 0x71, 6), ('psrlw', 0x71, 2), ('psraw', 0x71, 4),
         ('pslld', 0x72, 6), ('psrld', 0x72, 2), ('psrad', 0x72, 4),
-        ('psllq', 0x73, 6), ('psrlq', 0x73, 2),
+        ('psllq', 0x73, 6), ('psrlq', 0x73, 2), ('pslldq', 0x73, 7), ('psrldq', 0x73, 3),
     ):
         b.add(
             mn,
@@ -656,11 +685,13 @@ def _add_sse(b: _Builder) -> None:
         )
     b.add('pmovmskb', (0x0f, 0xd7), (_rm(*x, mem_ok=False), _reg(C.GPR, 32)), prefixes=p66, require_mod_reg=True)
 
-    # lane unpack, move, & shuffle (64/32/8-bit)
+    # lane unpack, dup-move, & shuffle (64/32/16/8-bit)
     for mn, pfx, op in (
         ('unpcklps', (), 0x14), ('unpckhps', (), 0x15),
         ('unpcklpd', p66, 0x14), ('unpckhpd', p66, 0x15),
+        ('movddup', f2, 0x12), ('movsldup', f3, 0x12), ('movshdup', f3, 0x16),
         ('punpcklbw', p66, 0x60), ('punpckhbw', p66, 0x68),
+        ('punpcklwd', p66, 0x61), ('punpckhwd', p66, 0x69),
         ('punpckldq', p66, 0x62), ('punpckhdq', p66, 0x6a),
         ('punpcklqdq', p66, 0x6c), ('punpckhqdq', p66, 0x6d),
     ):
@@ -668,6 +699,8 @@ def _add_sse(b: _Builder) -> None:
     b.add('movhlps', (0x0f, 0x12), (_rm(*x, mem_ok=False), _reg(*x)), require_mod_reg=True)
     b.add('movlhps', (0x0f, 0x16), (_rm(*x, mem_ok=False), _reg(*x)), require_mod_reg=True)
     b.add('pshufd', (0x0f, 0x70), (ImmRole(1, signed=False), _rm(*x), _reg(*x)), prefixes=p66)
+    b.add('pshuflw', (0x0f, 0x70), (ImmRole(1, signed=False), _rm(*x), _reg(*x)), prefixes=f2)
+    b.add('pshufhw', (0x0f, 0x70), (ImmRole(1, signed=False), _rm(*x), _reg(*x)), prefixes=f3)
     b.add('shufps', (0x0f, 0xc6), (ImmRole(1, signed=False), _rm(*x), _reg(*x)))
     b.add('shufpd', (0x0f, 0xc6), (ImmRole(1, signed=False), _rm(*x), _reg(*x)), prefixes=p66)
 
@@ -891,19 +924,35 @@ def _add_avx2(b: _Builder) -> None:
         require_mod_reg=True,
     )
 
-    # packed integer arithmetic (64/32/8-bit), bitwise, shifts, & movemask (128/256-bit)
+    # packed integer arithmetic (64/32/16/8-bit), bitwise, shifts, & movemask (128/256-bit)
     for v, vl in widths:
+        for mn, pp, op in (
+            ('vmovddup', 3, 0x12),
+            ('vmovsldup', 2, 0x12),
+            ('vmovshdup', 2, 0x16),
+        ):
+            b.add_vex(mn, op, (_rm(*v), _reg(*v)), vex_map=1, vex_pp=pp, vex_l=vl, vex_wig=True)
+
         for mn, op, comm in (
             ('vpaddq', 0xd4, True), ('vpsubq', 0xfb, False),
             ('vpaddd', 0xfe, True), ('vpsubd', 0xfa, False), ('vpmuludq', 0xf4, True),
             ('vpcmpeqd', 0x76, True), ('vpcmpgtd', 0x66, False),
+            ('vpaddw', 0xfd, True), ('vpsubw', 0xf9, False),
+            ('vpaddsw', 0xed, True), ('vpsubsw', 0xe9, False),
+            ('vpaddusw', 0xdd, True), ('vpsubusw', 0xd9, False),
+            ('vpmullw', 0xd5, True), ('vpmulhw', 0xe5, True), ('vpmulhuw', 0xe4, True), ('vpmaddwd', 0xf5, True),
+            ('vpminsw', 0xea, True), ('vpmaxsw', 0xee, True), ('vpavgw', 0xe3, True),
+            ('vpcmpeqw', 0x75, True), ('vpcmpgtw', 0x65, False),
             ('vpaddb', 0xfc, True), ('vpsubb', 0xf8, False),
             ('vpaddsb', 0xec, True), ('vpsubsb', 0xe8, False),
             ('vpaddusb', 0xdc, True), ('vpsubusb', 0xd8, False),
             ('vpminub', 0xda, True), ('vpmaxub', 0xde, True), ('vpavgb', 0xe0, True),
             ('vpcmpeqb', 0x74, True), ('vpcmpgtb', 0x64, False),
+            ('vpsadbw', 0xf6, True),
+            ('vpacksswb', 0x63, False), ('vpackuswb', 0x67, False), ('vpackssdw', 0x6b, False),
             ('vpand', 0xdb, True), ('vpandn', 0xdf, False), ('vpor', 0xeb, True), ('vpxor', 0xef, True),
             ('vpunpcklbw', 0x60, False), ('vpunpckhbw', 0x68, False),
+            ('vpunpcklwd', 0x61, False), ('vpunpckhwd', 0x69, False),
             ('vpunpckldq', 0x62, False), ('vpunpckhdq', 0x6a, False),
             ('vpunpcklqdq', 0x6c, False), ('vpunpckhqdq', 0x6d, False),
         ):
@@ -919,20 +968,22 @@ def _add_avx2(b: _Builder) -> None:
             )
 
         for mn, op in (
-            ('vpshufb', 0x00),
-            ('vpcmpeqq', 0x29), ('vpcmpgtq', 0x37),
-            ('vpminsb', 0x38), ('vpminsd', 0x39), ('vpminud', 0x3b),
-            ('vpmaxsb', 0x3c), ('vpmaxsd', 0x3d), ('vpmaxud', 0x3f),
+            ('vpshufb', 0x00), ('vpmaddubsw', 0x04),
+            ('vpcmpeqq', 0x29), ('vpackusdw', 0x2b), ('vpcmpgtq', 0x37),
+            ('vpminsb', 0x38), ('vpminsd', 0x39), ('vpminuw', 0x3a), ('vpminud', 0x3b),
+            ('vpmaxsb', 0x3c), ('vpmaxsd', 0x3d), ('vpmaxuw', 0x3e), ('vpmaxud', 0x3f),
             ('vpmulld', 0x40),
         ):
             b.add_vex(mn, op, (_rm(*v), _vex(*v), _reg(*v)), vex_map=2, vex_pp=1, vex_l=vl, vex_wig=True)
 
         b.add_vex('vpabsb', 0x1c, (_rm(*v), _reg(*v)), vex_map=2, vex_pp=1, vex_l=vl, vex_wig=True)
+        b.add_vex('vpabsw', 0x1d, (_rm(*v), _reg(*v)), vex_map=2, vex_pp=1, vex_l=vl, vex_wig=True)
         b.add_vex('vpabsd', 0x1e, (_rm(*v), _reg(*v)), vex_map=2, vex_pp=1, vex_l=vl, vex_wig=True)
 
         for mn, op, ext in (
+            ('vpsllw', 0x71, 6), ('vpsrlw', 0x71, 2), ('vpsraw', 0x71, 4),
             ('vpslld', 0x72, 6), ('vpsrld', 0x72, 2), ('vpsrad', 0x72, 4),
-            ('vpsllq', 0x73, 6), ('vpsrlq', 0x73, 2),
+            ('vpsllq', 0x73, 6), ('vpsrlq', 0x73, 2), ('vpslldq', 0x73, 7), ('vpsrldq', 0x73, 3),
         ):
             b.add_vex(
                 mn,
@@ -946,15 +997,35 @@ def _add_avx2(b: _Builder) -> None:
                 require_mod_reg=True,
             )
 
+        for mn, pp in (('vpshufd', 1), ('vpshuflw', 3), ('vpshufhw', 2)):
+            b.add_vex(
+                mn,
+                0x70,
+                (ImmRole(1, signed=False), _rm(*v), _reg(*v)),
+                vex_map=1,
+                vex_pp=pp,
+                vex_l=vl,
+                vex_wig=True,
+            )
         b.add_vex(
-            'vpshufd',
-            0x70,
-            (ImmRole(1, signed=False), _rm(*v), _reg(*v)),
-            vex_map=1,
+            'vpalignr',
+            0x0f,
+            (ImmRole(1, signed=False), _rm(*v), _vex(*v), _reg(*v)),
+            vex_map=3,
             vex_pp=1,
             vex_l=vl,
             vex_wig=True,
         )
+        for mn, op in (('vroundps', 0x08), ('vroundpd', 0x09)):
+            b.add_vex(
+                mn,
+                op,
+                (ImmRole(1, signed=False), _rm(*v), _reg(*v)),
+                vex_map=3,
+                vex_pp=1,
+                vex_l=vl,
+                vex_wig=True,
+            )
         b.add_vex(
             'vpmovmskb',
             0xd7,
@@ -966,17 +1037,35 @@ def _add_avx2(b: _Builder) -> None:
             require_mod_reg=True,
         )
 
+    for mn, op in (('vroundss', 0x0a), ('vroundsd', 0x0b)):
+        b.add_vex(
+            mn,
+            op,
+            (ImmRole(1, signed=False), _rm(*x), _vex(*x), _reg(*x)),
+            vex_map=3,
+            vex_pp=1,
+            vex_l=0,
+            vex_wig=True,
+        )
+
     # broadcasts & widening zero/sign-extensions (128/256-bit)
     for mn, op in (
         ('vbroadcastss', 0x18),
         ('vpbroadcastb', 0x78),
+        ('vpbroadcastw', 0x79),
         ('vpbroadcastd', 0x58),
         ('vpbroadcastq', 0x59),
+        ('vpmovsxbw', 0x20),
         ('vpmovsxbd', 0x21),
         ('vpmovsxbq', 0x22),
+        ('vpmovsxwd', 0x23),
+        ('vpmovsxwq', 0x24),
         ('vpmovsxdq', 0x25),
+        ('vpmovzxbw', 0x30),
         ('vpmovzxbd', 0x31),
         ('vpmovzxbq', 0x32),
+        ('vpmovzxwd', 0x33),
+        ('vpmovzxwq', 0x34),
         ('vpmovzxdq', 0x35),
     ):
         b.add_vex(mn, op, (_rm(*x), _reg(*x)), vex_map=2, vex_pp=1, vex_l=0, vex_w=0)
@@ -984,6 +1073,35 @@ def _add_avx2(b: _Builder) -> None:
     b.add_vex('vbroadcastsd', 0x19, (_rm(*x), _reg(*y)), vex_map=2, vex_pp=1, vex_l=1, vex_w=0)
 
     # lane extract & insert (128-bit)
+    b.add_vex(
+        'vpextrw',
+        0xc5,
+        (ImmRole(1, signed=False), _rm(*x, mem_ok=False), _reg(C.GPR, 32)),
+        vex_map=1,
+        vex_pp=1,
+        vex_l=0,
+        vex_wig=True,
+        priority=10,
+        require_mod_reg=True,
+    )
+    b.add_vex(
+        'vpextrw',
+        0x15,
+        (ImmRole(1, signed=False), _reg(*x), _rm(C.GPR, 32, reg_ok=False)),
+        vex_map=3,
+        vex_pp=1,
+        vex_l=0,
+        vex_w=0,
+    )
+    b.add_vex(
+        'vpinsrw',
+        0xc4,
+        (ImmRole(1, signed=False), _rm(C.GPR, 32), _vex(*x), _reg(*x)),
+        vex_map=1,
+        vex_pp=1,
+        vex_l=0,
+        vex_wig=True,
+    )
     for mn, op, gw, vw in (
         ('vpextrb', 0x14, 32, 0),
         ('vpextrd', 0x16, 32, 0),

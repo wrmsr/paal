@@ -43,6 +43,8 @@ from .fields import RegShiftField
 from .fields import ShiftAmountField
 from .fields import SysRegField
 from .fields import VecElemField
+from .fields import VecModImmField
+from .fields import VecRegListField
 from .fields import VecRShiftField
 from .immediates import encode_logical_immediate
 from .immediates import movz_chunk
@@ -58,6 +60,7 @@ from .operands import Arm64ShiftedImmediate
 from .operands import Arm64SysReg
 from .operands import Arm64VecElem
 from .operands import Arm64VecElemKind
+from .operands import Arm64VecRegList
 from .registers import Arm64Register
 from .registers import Arm64RegisterKind
 from .specs import ARM64_SPECS_BY_MNEMONIC
@@ -272,6 +275,29 @@ def _make_vec_rshift_enc(width: int) -> _ExtraEnc:
     return _enc
 
 
+def _enc_vec_modimm_int(v: int) -> int | None:
+    if 0 <= v <= 0xff:
+        return (((v >> 5) & 0x7) << 16) | ((v & 0x1f) << 5)
+    return None
+
+
+def _make_vec_modimm_shifted_enc(shifts: int) -> _ExtraEnc:
+    def _enc(v: Arm64ShiftedImmediate) -> int | None:
+        if 0 <= v.value <= 0xff and (v.shift & 7) == 0 and (v.shift >> 3) < shifts:
+            imm8 = v.value
+            return (((imm8 >> 5) & 0x7) << 16) | ((imm8 & 0x1f) << 5) | ((v.shift >> 3) << 13)
+        return None
+    return _enc
+
+
+def _make_veclist_enc(shift: int, count: int, kind: Arm64RegisterKind) -> _ExtraEnc:
+    def _enc(v: Arm64VecRegList) -> int | None:
+        if v.count == count and v.kind is kind and 0 <= v.start < 32:
+            return v.start << shift
+        return None
+    return _enc
+
+
 def _make_branch_int_enc(bits: int, shift: int) -> _ExtraEnc:
     lim = 1 << (bits + 1)
     mask = (1 << bits) - 1
@@ -421,6 +447,10 @@ def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _
         vf = ta.cast(VecElemField, f)
         return {Arm64VecElem: (None, _make_vecelem_enc(vf.reg_shift, vf.lane_shift, vf.lane_bits, vf.elem))}
 
+    if ft is VecRegListField:
+        vlf = ta.cast(VecRegListField, f)
+        return {Arm64VecRegList: (None, _make_veclist_enc(vlf.shift, vlf.count, vlf.kind))}
+
     if ft is MemUImm12Field:
         return {Arm64MemOffset: (None, _make_mem_uimm12_enc(ta.cast(MemUImm12Field, f).scale))}
 
@@ -472,6 +502,13 @@ def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _
 
     if ft is VecRShiftField:
         return {int: (None, _make_vec_rshift_enc(ta.cast(VecRShiftField, f).width))}
+
+    if ft is VecModImmField:
+        shifts = ta.cast(VecModImmField, f).shifts
+        return {
+            int: (None, _enc_vec_modimm_int),
+            Arm64ShiftedImmediate: (None, _make_vec_modimm_shifted_enc(shifts)),
+        }
 
     if ft is RegShiftField:
         return {Arm64RegShift: (None, ta.cast(RegShiftField, f).bits)}

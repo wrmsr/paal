@@ -18,7 +18,9 @@ from ..arch.arm64.operands import Arm64ShiftKind
 from ..arch.arm64.operands import Arm64SysReg
 from ..arch.arm64.operands import Arm64VecElem
 from ..arch.arm64.operands import Arm64VecElemKind
+from ..arch.arm64.operands import Arm64VecRegList
 from ..arch.arm64.registers import Arm64Register
+from ..arch.arm64.registers import Arm64RegisterKind
 from ..arch.arm64.registers import Arm64Registers
 from ..errors import AsmParseError
 from ..errors import UnsupportedFeatureError
@@ -41,6 +43,7 @@ def _build_vec_elem_map() -> ta.Mapping[str, Arm64VecElem]:
         f'v{idx}.{kind.name.lower()}[{lane}]': Arm64VecElem(idx, kind, lane)
         for kind, lanes in (
             (Arm64VecElemKind.B, 16),
+            (Arm64VecElemKind.H, 8),
             (Arm64VecElemKind.S, 4),
             (Arm64VecElemKind.D, 2),
         )
@@ -50,6 +53,16 @@ def _build_vec_elem_map() -> ta.Mapping[str, Arm64VecElem]:
 
 
 _VEC_ELEMS: ta.Mapping[str, Arm64VecElem] = _build_vec_elem_map()
+
+_VEC_LIST_KINDS: ta.AbstractSet[Arm64RegisterKind] = frozenset([
+    Arm64RegisterKind.V8B,
+    Arm64RegisterKind.V16B,
+    Arm64RegisterKind.V4H,
+    Arm64RegisterKind.V8H,
+    Arm64RegisterKind.V2S,
+    Arm64RegisterKind.V4S,
+    Arm64RegisterKind.V2D,
+])
 
 _CONDITIONS: ta.Mapping[str, Arm64Condition] = frozendict({c.name.lower(): c for c in Arm64Condition})
 
@@ -208,7 +221,7 @@ def parse_arm64_operands(operand_text: str) -> list:
         if (reg := _REGISTERS.get(s)) is not None:
             return [reg]
         return [_parse_single(s)]
-    if '[' not in operand_text and '#' not in operand_text:
+    if '[' not in operand_text and '#' not in operand_text and '{' not in operand_text:
         return [
             reg if (reg := _REGISTERS.get(s)) is not None else _parse_single(s)
             for p in operand_text.split(',')
@@ -260,6 +273,33 @@ def _assemble_operands(tokens: list[str]) -> list:
     return out
 
 
+def _parse_vec_reg_list(inner: str) -> Arm64VecRegList:
+    inner = inner.strip()
+    if not inner:
+        raise AsmParseError('empty arm64 vector register list')
+    if '-' in inner and ',' not in inner:
+        a_s, _, b_s = inner.partition('-')
+        ra = _register(a_s.strip())
+        rb = _register(b_s.strip())
+        if ra.kind not in _VEC_LIST_KINDS or rb.kind is not ra.kind:
+            raise AsmParseError(f'invalid arm64 vector register list range: {{{inner}}}')
+        count = ((rb.index - ra.index) & 31) + 1
+        if not (1 <= count <= 4):
+            raise AsmParseError(f'arm64 vector register list length out of range: {{{inner}}}')
+        return Arm64VecRegList(ra.index, count, ra.kind)
+
+    regs = [_register(p.strip()) for p in inner.split(',')]
+    if not (1 <= len(regs) <= 4):
+        raise AsmParseError(f'arm64 vector register list length out of range: {{{inner}}}')
+    first = regs[0]
+    if first.kind not in _VEC_LIST_KINDS:
+        raise AsmParseError(f'invalid arm64 vector register list element: {first.name!r}')
+    for i, r in enumerate(regs[1:], 1):
+        if r.kind is not first.kind or r.index != ((first.index + i) & 31):
+            raise AsmParseError(f'non-consecutive arm64 vector register list: {{{inner}}}')
+    return Arm64VecRegList(first.index, len(regs), first.kind)
+
+
 def _parse_single(tok: str) -> ta.Any:
     if (reg := _REGISTERS.get(tok)) is not None:
         return reg
@@ -271,6 +311,10 @@ def _parse_single(tok: str) -> ta.Any:
     if (velem := _VEC_ELEMS.get(tok)) is not None:
         return velem
     c0 = tok[0]
+    if c0 == '{':
+        if tok[-1] != '}':
+            raise AsmParseError(f'malformed vector register list: {tok!r}')
+        return _parse_vec_reg_list(tok[1:-1])
     if c0 == '[':
         if tok.endswith(']!'):
             return _parse_memory(tok[1:-2], pre_index=True)
@@ -317,29 +361,31 @@ def _looks_like_immediate(tok: str) -> bool:
 
 def _split_operands(text: str) -> list[str]:
     lb = text.find('[')
-    if lb < 0:
+    lc = text.find('{')
+    if lb < 0 and lc < 0:
         return [o for p in text.split(',') if (o := p.strip())]
-    rb = text.find(']', lb + 1)
-    if (
-            rb > lb and
-            '[' not in text[lb + 1:] and
-            (lb == 0 or text[:lb].rstrip().endswith(','))
-    ):
-        mem_end = rb + 2 if rb + 1 < len(text) and text[rb + 1] == '!' else rb + 1
-        out = [o for p in text[:lb].split(',') if (o := p.strip())]
-        out.append(text[lb:mem_end].strip())
-        if mem_end < len(text):
-            for p in text[mem_end:].split(','):
-                if (o := p.strip()):
-                    out.append(o)
-        return out
+    if lc < 0 and lb >= 0:
+        rb = text.find(']', lb + 1)
+        if (
+                rb > lb and
+                '[' not in text[lb + 1:] and
+                (lb == 0 or text[:lb].rstrip().endswith(','))
+        ):
+            mem_end = rb + 2 if rb + 1 < len(text) and text[rb + 1] == '!' else rb + 1
+            out = [o for p in text[:lb].split(',') if (o := p.strip())]
+            out.append(text[lb:mem_end].strip())
+            if mem_end < len(text):
+                for p in text[mem_end:].split(','):
+                    if (o := p.strip()):
+                        out.append(o)
+            return out
     out = []
     depth = 0
     start = 0
     for i, c in enumerate(text):
-        if c == '[':
+        if c in '[{':
             depth += 1
-        elif c == ']':
+        elif c in ']}':
             depth -= 1
         elif c == ',' and depth == 0:
             s = text[start:i].strip()

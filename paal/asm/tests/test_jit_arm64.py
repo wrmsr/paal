@@ -164,3 +164,68 @@ def test_neon_8bit_cnt_cmeq_addv_exit():
     a.put_bytes((0xd4000001).to_bytes(4, 'little'))  # svc #0
     rc = run_arm64_blob(a.finish().data)
     assert rc == 15 + (15 * 4 + 9)  # 84
+
+
+def test_neon_16bit_widen_narrow_and_movi_exit():
+    # Exercises movi (shifted & unshifted), v.8h add, uqxtn/sqxtn saturating narrow, uxtl widen, & .h/.b umov:
+    #   v1.8h = [256, ...], v2.8h = [4, ...] -> v3.8h = [260, ...]
+    #   uqxtn -> 255, uxtl -> 255; sqxtn -> 127; exit(255 - 127) == 128
+    from ..arch.arm64.operands import Arm64ShiftedImmediate  # noqa: PLC0415
+    from ..arch.arm64.operands import Arm64VecElem  # noqa: PLC0415
+    from ..arch.arm64.operands import Arm64VecElemKind  # noqa: PLC0415
+
+    a = Arm64Assembler()
+    a.emit('movi', a.V0_16B, 0)
+    a.emit('movi', a.V1_8H, Arm64ShiftedImmediate(1, 8))   # 0x0100 == 256 per lane
+    a.emit('movi', a.V2_8H, 4)
+    a.emit('add', a.V3_8H, a.V1_8H, a.V2_8H)               # 260 per lane
+    a.emit('uqxtn', a.V4_8B, a.V3_8H)                      # saturates unsigned -> 255
+    a.emit('uxtl', a.V5_8H, a.V4_8B)                       # widens back -> 255
+    a.emit('umov', a.W1, Arm64VecElem(5, Arm64VecElemKind.H, 0))
+    a.emit('sqxtn', a.V6_8B, a.V3_8H)                      # saturates signed -> 127
+    a.emit('umov', a.W2, Arm64VecElem(6, Arm64VecElemKind.B, 0))
+    a.emit('sub', a.W0, a.W1, a.W2)
+    a.mov_imm(a.X8, 93)
+    a.put_bytes((0xd4000001).to_bytes(4, 'little'))  # svc #0
+    rc = run_arm64_blob(a.finish().data)
+    assert rc == 128
+
+
+def test_neon_tbl_fcvtl_and_frintm_exit():
+    # Exercises tbl 2-register table lookup ({v0.16b, v1.16b}), fcvtl (v.2s -> v.2d), & frintm (floor):
+    #   table v0 = [10,10,...], v1 = [40,40,...] (with v1.b[2] = 77)
+    #   lookup index 18 -> v1.b[2] == 77
+    #   fcvtl + frintm on [5.9f, -2.1f] -> [5.0, -3.0] -> faddp = 2.0 -> exit(77 + 2) == 79
+    import struct  # noqa: PLC0415
+
+    from ..arch.arm64.operands import Arm64VecElem  # noqa: PLC0415
+    from ..arch.arm64.operands import Arm64VecElemKind  # noqa: PLC0415
+    from ..arch.arm64.operands import Arm64VecRegList  # noqa: PLC0415
+    from ..arch.arm64.registers import Arm64RegisterKind  # noqa: PLC0415
+
+    def _f32(val: float) -> int:
+        return struct.unpack('<I', struct.pack('<f', val))[0]
+
+    a = Arm64Assembler()
+    a.emit('movi', a.V0_16B, 10)
+    a.emit('movi', a.V1_16B, 40)
+    a.mov_imm(a.W1, 77)
+    a.emit('mov', Arm64VecElem(1, Arm64VecElemKind.B, 2), a.W1)
+    a.emit('movi', a.V2_16B, 18)                           # byte index 18 -> second reg (v1), lane 2
+    a.emit('tbl', a.V3_16B, Arm64VecRegList(0, 2, Arm64RegisterKind.V16B), a.V2_16B)
+    a.emit('umov', a.W4, Arm64VecElem(3, Arm64VecElemKind.B, 0))
+
+    a.mov_imm(a.W5, _f32(5.9))
+    a.mov_imm(a.W6, _f32(-2.1))
+    a.emit('mov', Arm64VecElem(4, Arm64VecElemKind.S, 0), a.W5)
+    a.emit('mov', Arm64VecElem(4, Arm64VecElemKind.S, 1), a.W6)
+    a.emit('fcvtl', a.V5_2D, a.V4_2S)
+    a.emit('frintm', a.V5_2D, a.V5_2D)
+    a.emit('faddp', a.D6, a.V5_2D)
+    a.emit('fcvtzs', a.W5, a.D6)
+
+    a.emit('add', a.W0, a.W4, a.W5)
+    a.mov_imm(a.X8, 93)
+    a.put_bytes((0xd4000001).to_bytes(4, 'little'))  # svc #0
+    rc = run_arm64_blob(a.finish().data)
+    assert rc == 79

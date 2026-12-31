@@ -21,7 +21,9 @@ from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
 from .operands import Arm64SysReg
 from .operands import Arm64VecElem
+from .operands import Arm64VecRegList
 from .registers import Arm64Register
+from .registers import find_register
 
 
 ##
@@ -81,6 +83,10 @@ def format_arm64_operand(v: Arm64Operand, *, dialect: AsmDialect = AsmDialect.EL
 
     if isinstance(v, Arm64VecElem):
         return f'v{v.index}.{v.elem.name.lower()}[{v.lane}]'
+
+    if isinstance(v, Arm64VecRegList):
+        regs = ', '.join(find_register(v.kind, (v.start + i) & 31).name for i in range(v.count))
+        return f'{{{regs}}}'
 
     if isinstance(v, bool):
         raise TypeError(v)

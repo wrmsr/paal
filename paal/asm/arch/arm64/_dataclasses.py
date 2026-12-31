@@ -604,6 +604,108 @@ def _process_dataclass__6e46d2ef1a8f232e6a657a15824982b6ad13e886():
 
 
 @_register(
+    installer_sha1='5443fc941bea7e2fc1def42f65162e1062b0a771',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
+            "e, False, False), ((('shifts', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
+            "alse),), False), ((False,), (), ('add',), (False, True), ((), (), False, False), (), (False,), (False,), ("
+            "None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.arch.arm64.fields.imms', 'VecModImmField'),
+    ),
+)
+def _process_dataclass__5443fc941bea7e2fc1def42f65162e1062b0a771():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.shifts == other.shifts
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('shifts',))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.shifts,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            shifts,
+        ):
+            __dc_gen__object_setattr__(self, 'shifts', shifts)
+            self.__post_init__()
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'shifts',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"shifts={self.shifts!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='af1f7ae34033f87c54938ff861e340a73663a5ba',
     spec_keys=(
         (
@@ -1266,6 +1368,121 @@ def _process_dataclass__1cdeeb71f4a17f1d4bd220776c062929c50cb879():
                 f"lane_shift={self.lane_shift!r}, "
                 f"lane_bits={self.lane_bits!r}, "
                 f"elem={self.elem!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='3137746a684552e9ab4cd7e34dffc3d367bf4ed9',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
+            "e, False, False), ((('shift', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('count', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kind"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), ("
+            "), ('add',), (False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.arch.arm64.fields.regs', 'VecRegListField'),
+    ),
+)
+def _process_dataclass__3137746a684552e9ab4cd7e34dffc3d367bf4ed9():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.shift == other.shift and
+                    self.count == other.count and
+                    self.kind == other.kind
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('shift', 'count', 'kind'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.shift,
+                self.count,
+                self.kind,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            shift,
+            count,
+            kind,
+        ):
+            __dc_gen__object_setattr__(self, 'shift', shift)
+            __dc_gen__object_setattr__(self, 'count', count)
+            __dc_gen__object_setattr__(self, 'kind', kind)
+            self.__post_init__()
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'shift',
+                'count',
+                'kind',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"shift={self.shift!r}, "
+                f"count={self.count!r}, "
+                f"kind={self.kind!r}"
                 ")"
             )
 
@@ -2244,6 +2461,121 @@ def _process_dataclass__5778394f25e558491d4c8523393de86e48314bcb():
                 f"index={self.index!r}, "
                 f"elem={self.elem!r}, "
                 f"lane={self.lane!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='935cc35c70b86a35d447d16e07d4053db223cbf2',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
+            "e, False, False), ((('start', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('count', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kind"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), ("
+            "), ('add',), (False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.arch.arm64.operands', 'Arm64VecRegList'),
+    ),
+)
+def _process_dataclass__935cc35c70b86a35d447d16e07d4053db223cbf2():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.start == other.start and
+                    self.count == other.count and
+                    self.kind == other.kind
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('start', 'count', 'kind'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.start,
+                self.count,
+                self.kind,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            start,
+            count,
+            kind,
+        ):
+            __dc_gen__object_setattr__(self, 'start', start)
+            __dc_gen__object_setattr__(self, 'count', count)
+            __dc_gen__object_setattr__(self, 'kind', kind)
+            self.__post_init__()
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'start',
+                'count',
+                'kind',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"start={self.start!r}, "
+                f"count={self.count!r}, "
+                f"kind={self.kind!r}"
                 ")"
             )
 

@@ -197,3 +197,70 @@ feature freeze).
 - `./python -m pytest paal/qbe/tests/test_asmemit.py paal/qbe/tests/test_jitcases.py -q -n 16`: **505 passed**, 2
   skipped, 0 failed (100% golden SHA-256 parity across `amd64` and `arm64`, zero QBE changes).
 
+---
+
+## 3. Phase 1.3 - `paal/asm` 16-Bit Widths, Widening/Narrowing, Byte Shifts, Rounding, & NEON `movi`/`tbl`
+
+Still strictly scoped to `paal/asm/` (leaving `paal/qbe`, `paal/hir`, `paal/mir`, and `paal/tools/c` untouched).
+
+### 3.1 `amd64` 16-Bit SSE/SSE4.1/AVX2 + Byte Shifts, Align, Dup-Moves, SAD, & Rounding
+- **`specs.py` (`_add_sse` & `_add_avx2`):**
+  - **16-bit integer (SSE/SSE4.1 + 128/256-bit VEX):** `paddw`/`psubw`, saturating `paddsw`/`psubsw`/`paddusw`/
+    `psubusw`, `pmullw`/`pmulhw`/`pmulhuw`/`pmaddwd`/`pmaddubsw`, `pminsw`/`pmaxsw`/`pminuw`/`pmaxuw`, `pabsw`,
+    `pavgw`, `pcmpeqw`/`pcmpgtw`, immediate shifts `psllw`/`psrlw`/`psraw`, `punpcklwd`/`punpckhwd`,
+    `pshuflw`/`pshufhw`, narrowing packs `packsswb`/`packuswb`/`packssdw`/`packusdw`, widening extensions
+    `pmovzxbw`/`pmovsxbw`/`pmovzxwd`/`pmovsxwd`/`pmovzxwq`/`pmovsxwq`, `vpbroadcastw`, and 16-bit lane ops
+    `pextrw`/`vpextrw` (both reg-only `0F C5` with `require_mod_reg=True` and memory `0F 3A 15`) + `pinsrw`/`vpinsrw`
+    (with `vex_commute=True` on commutative `map=1` VEX ops to match `llvm-mc` 2-byte `C5`).
+  - **Byte shifts, sliding-window align, dup-moves, SAD, & rounding (SSE4.1 + 128/256-bit VEX):**
+    `pslldq`/`psrldq`/`vpslldq`/`vpsrldq` (reg-only `0x73 /7,/3`), `palignr`/`vpalignr`, `movddup`/`movsldup`/
+    `movshdup` + `vmovddup`/`vmovsldup`/`vmovshdup`, `psadbw`/`vpsadbw`, and `roundps`/`roundpd`/`roundss`/`roundsd`
+    + `vroundps`/`vroundpd`/`vroundss`/`vroundsd`.
+
+### 3.2 `arm64` 16-Bit NEON, Widening/Narrowing, `movi`/`mvni`, `fcvtl`/`fcvtn`, `frint*`, `rev*`, & `tbl`/`tbx`
+- **`registers.py`, `operands.py`, & `printing.py`:**
+  - Added `Arm64RegisterKind.V8B` (`v0.8b..v31.8b`), `V4H` (`v0.4h..v31.4h`), and `V8H` (`v0.8h..v31.8h`) on
+    `Arm64Registers`, plus `Arm64VecElemKind.H` (`.h[0..7]`).
+  - Added frozen `Arm64VecRegList(start, count, kind)` (`no_gc=True, unboxed='auto'`), representing 1..4 consecutive
+    vector registers wrapping mod 32 and formatted canonically as `{v0.16b, v1.16b}` (reusable for future `ld1`/`st1`..
+    `ld4`/`st4` structure loads/stores as well).
+- **`fields/regs.py`, `fields/imms.py`, `encoding.py`, & `decoding.py`:**
+  - Added `VecRegListField(shift, count, kind)` and `VecModImmField(shifts)` (packing `movi`/`mvni` `imm8` across
+    `a:b:c` bits 18:16 and `d:e:f:g:h` bits 9:5, with optional `lsl #8/#16/#24` in bits 14:13), both wired into
+    `Arm64EncodingTable._field_kinds` and precompiled decoders in `decoding.py`.
+- **`specs.py` (`_add_fp_and_sys` & `_add_neon`):**
+  - **8x16-bit NEON (`v.8h`, `.h[0..7]`):** `add`/`sub`/`sqadd`/`uqadd`/`sqsub`/`uqsub`/`urhadd`/`mul`/`mla`/`mls`/
+    `neg`/`abs`/`smin`/`smax`/`umin`/`umax`/`cmeq`/`cmgt`/`cmge`/`cmhi`/`cmhs`/`addp`/`addv h`/`sminv`/`smaxv`/`uminv`/
+    `umaxv h`/`saddlv`/`uaddlv s`, shifts (`shl`/`sshr`/`ushr`/`sshl`/`ushl`), shuffles (`zip*`/`uzp*`/`trn*`), and
+    `dup`/`umov`/`smov`/`ins`/`mov` (`mov` aliases `ins` while `umov`/`smov` stay canonical for `.h`).
+  - **Widening & narrowing (8 <-> 16 <-> 32 <-> 64):** `sxtl`/`sxtl2`, `uxtl`/`uxtl2`, `xtn`/`xtn2`, `sqxtn`/`sqxtn2`,
+    `uqxtn`/`uqxtn2`, `sqxtun`/`sqxtun2`, `saddl`/`saddl2`, `uaddl`/`uaddl2`, `ssubl`/`ssubl2`, `usubl`/`usubl2`,
+    `smull`/`smull2`, `umull`/`umull2`, `smlal`/`smlal2`, `umlal`/`umlal2`.
+  - **Constants, FP conversions/rounding, reversals, ABD, & table lookup:** `movi` (`v.16b`/`v.8h`/`v.4s`), `mvni`
+    (`v.8h`/`v.4s`), `fcvtl`/`fcvtl2`/`fcvtn`/`fcvtn2`, scalar (`s`/`d`) & vector (`v.4s`/`v.2d`) `frintn`/`frintm`/
+    `frintp`/`frintz`/`frinta`, `rev16`/`rev32`/`rev64`, `sabd`/`uabd`/`saba`/`uaba`, and 1..4-register `tbl`/`tbx`.
+- **`text/arm64ops.py`:** Extended `_VEC_ELEMS` with `.h[0..7]`, updated `_split_operands` to track `{...}` brace depth
+  alongside `[...]`, and added `_parse_vec_reg_list` accepting both comma lists (`{v31.16b, v0.16b}`) and hyphen ranges
+  (`{v4.16b - v7.16b}`) while failing closed on empty, non-consecutive, mixed-kind, non-vector, or >4-register lists.
+- Regenerated `paal/asm/arch/arm64/_dataclasses.py`.
+
+### 3.3 Verification (Phase 1.3)
+- `make fgc`: exit 0 (`fixdocstrings`, `ruff`, 100% `[unchanged]` `gen`, `flake8`, `mypy` across 1,542 files, all 7
+  `precheck`s).
+- `./python -m pytest paal/asm -q -n 16`: **572 passed**, 6 skipped, 7 xfailed, 0 failed.
+  - `paal/asm/arch/amd64/tests/test_llvmsweeps.py`: **13,734** unique instructions matched byte-for-byte vs `llvm-mc`
+    (zero exclusions), cross-checked vs GNU `x86_64-linux-gnu-as`, and 100% decode round-trip.
+  - `paal/asm/arch/arm64/tests/test_llvmsweeps.py`: **3,224** unique instructions matched byte-for-byte vs both
+    `llvm-mc` and GNU `aarch64-linux-gnu-as`, plus 100% decode round-trip and decoded-text reassembly through `llvm-mc`.
+  - `paal/asm/tests/test_simd.py`: ELF/Mach-O parity vs `llvm-mc`, disassemble -> re-parse byte-identity (including
+    `{v4.16b - v7.16b}` range lists and `movi`/`mvni` shifted immediates), and `.h[lane]` alias checks.
+  - `paal/asm/tests/test_jit_amd64.py`: added live native AVX2 JIT execution tests for 8->16 widening `vpmovzxbw` +
+    `vpmaddwd` + `vpsrldq` dot-product reduction and `vpsadbw` + `vroundpd` floor reduction.
+  - `paal/asm/tests/test_jit_arm64.py`: added live `qemu-aarch64` execution tests for `movi` + `v.8h` + `uqxtn`/
+    `sqxtn`/`uxtl` widening/narrowing and 2-register `tbl {v0.16b, v1.16b}` + `fcvtl` + `frintm` floor reduction.
+  - `paal/asm/tests/test_failclosed.py`: added fail-closed checks for reg-only `pextrw`/`vpextrw`/`vpsllw`/`vpsrldq`,
+    `Arm64VecRegList` bounds & malformed `{...}` lists, `v.8h` shifts, `movi` shift/range bounds, and `.h[8]`/`mov w,
+    v.h[0]`.
+- `./python -m pytest paal/qbe/tests/test_asmemit.py paal/qbe/tests/test_jitcases.py -q -n 16`: **505 passed**, 2
+  skipped, 0 failed (100% golden SHA-256 parity across `amd64` and `arm64`, zero QBE changes).
+

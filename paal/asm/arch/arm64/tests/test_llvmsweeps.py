@@ -33,6 +33,8 @@ from ..fields import RegShiftField
 from ..fields import ShiftAmountField
 from ..fields import SysRegField
 from ..fields import VecElemField
+from ..fields import VecModImmField
+from ..fields import VecRegListField
 from ..fields import VecRShiftField
 from ..instructions import Arm64Instruction
 from ..operands import Arm64Barrier
@@ -45,6 +47,7 @@ from ..operands import Arm64ShiftedImmediate
 from ..operands import Arm64ShiftKind
 from ..operands import Arm64SysReg
 from ..operands import Arm64VecElem
+from ..operands import Arm64VecRegList
 from ..printing import format_arm64_instruction
 from ..registers import Arm64RegisterKind as K  # noqa: N817
 from ..registers import find_register
@@ -55,7 +58,7 @@ TRIPLE = 'aarch64-linux-gnu'
 
 
 def _reg_samples(f: RegField | DupRegField):
-    if f.base in (K.B, K.H, K.S, K.D, K.Q, K.V16B, K.V2S, K.V4S, K.V2D):
+    if f.base in (K.B, K.H, K.S, K.D, K.Q, K.V8B, K.V16B, K.V4H, K.V8H, K.V2S, K.V4S, K.V2D):
         return [find_register(f.base, i) for i in (0, 7, 31)]
     out = [find_register(f.base, i) for i in (0, 3, 15, 30)]
     if f.alt31 is not None:
@@ -68,6 +71,8 @@ def _field_samples(f):  # noqa: PLR0911
         return _reg_samples(f)
     if isinstance(f, VecElemField):
         return [Arm64VecElem(r, f.elem, lane) for r in (0, 7, 31) for lane in range(1 << f.lane_bits)]
+    if isinstance(f, VecRegListField):
+        return [Arm64VecRegList(r, f.count, f.kind) for r in (0, 7, 30, 31)]
     if isinstance(f, RegShiftField):
         return [Arm64RegShift(kind, n) for kind in Arm64ShiftKind for n in (0, 8, f.width - 1)]
     if isinstance(f, MovWideAliasField):
@@ -92,6 +97,11 @@ def _field_samples(f):  # noqa: PLR0911
         return [1, f.width // 2, f.width - 1]
     if isinstance(f, VecRShiftField):
         return [1, f.width // 2, f.width]
+    if isinstance(f, VecModImmField):
+        out = [0, 1, 0x55, 0xff]
+        for sh in range(1, f.shifts):
+            out.append(Arm64ShiftedImmediate(0xab, sh * 8))
+        return out
     if isinstance(f, ImmField):
         hi = (f.limit if f.limit is not None else (1 << f.bits)) - 1
         return [0, 1, hi]

@@ -18,12 +18,15 @@ from .fields import MemSImm9Field
 from .fields import MemUImm12Field
 from .fields import RegField
 from .fields import VecElemField
+from .fields import VecModImmField
+from .fields import VecRegListField
 from .fields import VecRShiftField
 from .instructions import Arm64Instruction
 from .operands import Arm64MemOffset
 from .operands import Arm64Operand
 from .operands import Arm64ShiftedImmediate
 from .operands import Arm64VecElem
+from .operands import Arm64VecRegList
 from .registers import Arm64Register
 from .registers import Arm64RegisterKind
 from .registers import find_register
@@ -113,6 +116,15 @@ def _compile_field_decoder(f: Arm64OperandField) -> _FieldDecoder:  # noqa: C901
 
         return dec_vecelem
 
+    if type(f) is VecRegListField:
+        shift = f.shift
+        lists: tuple[Arm64VecRegList, ...] = tuple(Arm64VecRegList(r, f.count, f.kind) for r in range(32))
+
+        def dec_veclist(word: int) -> Arm64VecRegList:
+            return lists[(word >> shift) & 31]
+
+        return dec_veclist
+
     if type(f) is MemUImm12Field:
         scale = f.scale
         if scale == 1:
@@ -186,6 +198,25 @@ def _compile_field_decoder(f: Arm64OperandField) -> _FieldDecoder:  # noqa: C901
             return width - ((word >> 16) & mask)
 
         return dec_vec_rshift
+
+    if type(f) is VecModImmField:
+        shifts = f.shifts
+        if shifts == 1:
+            def dec_vec_modimm1(word: int) -> int:
+                return (((word >> 16) & 0x7) << 5) | ((word >> 5) & 0x1f)
+
+            return dec_vec_modimm1
+
+        sh_mask = shifts - 1
+
+        def dec_vec_modimm(word: int) -> int | Arm64ShiftedImmediate:
+            imm8 = (((word >> 16) & 0x7) << 5) | ((word >> 5) & 0x1f)
+            sh = (word >> 13) & sh_mask
+            if sh == 0:
+                return imm8
+            return Arm64ShiftedImmediate(imm8, sh * 8)
+
+        return dec_vec_modimm
 
     return f.decode
 

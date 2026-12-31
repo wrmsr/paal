@@ -266,3 +266,48 @@ class VecRShiftField(Arm64OperandField):
 
     def decode(self, word: int) -> int:
         return self.width - ((word >> 16) & (self.width - 1))
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class VecModImmField(Arm64OperandField):
+    """
+    NEON modified immediate `#imm8{, lsl #shift}` for `movi`/`mvni`: `imm8` splits across `a:b:c` (bits 18:16) and
+    `d:e:f:g:h` (bits 9:5); `shifts` is 1 (`.16b`, shift 0 only), 2 (`.8h`, shift 0/8 in bit 13), or 4 (`.4s`,
+    shift 0/8/16/24 in bits 14:13).
+    """
+
+    shifts: int
+
+    def __post_init__(self) -> None:
+        check.arg(self.shifts in (1, 2, 4))
+
+    @property
+    def bit_mask(self) -> int:
+        shift_mask = ((self.shifts - 1) << 13) if self.shifts > 1 else 0
+        return (0x7 << 16) | (0x1f << 5) | shift_mask
+
+    def _as_parts(self, v: ta.Any) -> tuple[int, int] | None:
+        if isinstance(v, int) and not isinstance(v, bool):
+            if 0 <= v <= 0xff:
+                return v, 0
+            return None
+        if isinstance(v, Arm64ShiftedImmediate):
+            if 0 <= v.value <= 0xff and (v.shift & 7) == 0 and (v.shift >> 3) < self.shifts:
+                return v.value, v.shift >> 3
+            return None
+        return None
+
+    def matches(self, v: ta.Any) -> bool:
+        return self._as_parts(v) is not None
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        imm8, sh = check.not_none(self._as_parts(v))
+        return (((imm8 >> 5) & 0x7) << 16) | ((imm8 & 0x1f) << 5) | (sh << 13), None
+
+    def decode(self, word: int) -> int | Arm64ShiftedImmediate:
+        imm8 = (((word >> 16) & 0x7) << 5) | ((word >> 5) & 0x1f)
+        sh = ((word >> 13) & (self.shifts - 1)) if self.shifts > 1 else 0
+        if sh == 0:
+            return imm8
+        return Arm64ShiftedImmediate(imm8, sh * 8)

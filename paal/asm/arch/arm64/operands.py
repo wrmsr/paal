@@ -11,6 +11,7 @@ from ....utils.enum import Enum
 from ...labels import Label
 from ...relocations import SymbolRef
 from .registers import Arm64Register
+from .registers import Arm64RegisterKind
 
 
 type Arm64Operand = ta.Union[  # noqa
@@ -29,6 +30,7 @@ type Arm64Operand = ta.Union[  # noqa
     Arm64MemPostIndex,
     Arm64MemReg,
     Arm64VecElem,
+    Arm64VecRegList,
 ]
 
 
@@ -95,12 +97,14 @@ class Arm64VecElemKind(Enum):
     """Element width for indexed NEON vector lane operands (`vN.<elem>[lane]`)."""
 
     B = enum.auto()  # 8-bit lane (.b[0..15])
+    H = enum.auto()  # 16-bit lane (.h[0..7])
     S = enum.auto()  # 32-bit lane (.s[0..3])
     D = enum.auto()  # 64-bit lane (.d[0..1])
 
 
 _VEC_ELEM_LANES: ta.Mapping[Arm64VecElemKind, int] = frozendict({
     Arm64VecElemKind.B: 16,
+    Arm64VecElemKind.H: 8,
     Arm64VecElemKind.S: 4,
     Arm64VecElemKind.D: 2,
 })
@@ -188,3 +192,19 @@ class Arm64VecElem:
         max_lanes = _VEC_ELEM_LANES[self.elem]
         if not (0 <= self.lane < max_lanes):
             raise ValueError(f'vector lane out of range for .{self.elem.name.lower()}: {self.lane}')
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class Arm64VecRegList:
+    """A consecutive NEON vector register list, e.g. `{v0.16b}` or `{v31.16b, v0.16b}` (wraps mod 32)."""
+
+    start: int
+    count: int
+    kind: Arm64RegisterKind
+
+    def __post_init__(self) -> None:
+        if not (0 <= self.start < 32):
+            raise ValueError(f'vector register list start out of range: {self.start}')
+        if not (1 <= self.count <= 4):
+            raise ValueError(f'vector register list count out of range: {self.count}')

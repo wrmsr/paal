@@ -8,6 +8,7 @@ from ..operands import Arm64RegShift
 from ..operands import Arm64ShiftKind
 from ..operands import Arm64VecElem
 from ..operands import Arm64VecElemKind
+from ..operands import Arm64VecRegList
 from ..registers import Arm64Register
 from ..registers import Arm64RegisterKind
 from ..registers import find_register
@@ -29,7 +30,10 @@ _FP_KINDS: ta.AbstractSet[Arm64RegisterKind] = frozenset([
     Arm64RegisterKind.S,
     Arm64RegisterKind.D,
     Arm64RegisterKind.Q,
+    Arm64RegisterKind.V8B,
     Arm64RegisterKind.V16B,
+    Arm64RegisterKind.V4H,
+    Arm64RegisterKind.V8H,
     Arm64RegisterKind.V2S,
     Arm64RegisterKind.V4S,
     Arm64RegisterKind.V2D,
@@ -144,6 +148,39 @@ class VecElemField(Arm64OperandField):
         reg = (word >> self.reg_shift) & 0b11111
         lane = (word >> self.lane_shift) & ((1 << self.lane_bits) - 1)
         return Arm64VecElem(reg, self.elem, lane)
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class VecRegListField(Arm64OperandField):
+    """A consecutive NEON vector register list (`{vn.16b, ...}`), encoding the start register index."""
+
+    shift: int
+    count: int
+    kind: Arm64RegisterKind
+
+    def __post_init__(self) -> None:
+        check.arg(self.kind in _FP_KINDS)
+        check.arg(1 <= self.count <= 4)
+
+    @property
+    def bit_mask(self) -> int:
+        return 0b11111 << self.shift
+
+    def matches(self, v: ta.Any) -> bool:
+        return (
+            isinstance(v, Arm64VecRegList) and
+            v.count == self.count and
+            v.kind is self.kind and
+            0 <= v.start < 32
+        )
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        vl = check.isinstance(v, Arm64VecRegList)
+        return vl.start << self.shift, None
+
+    def decode(self, word: int) -> Arm64VecRegList:
+        return Arm64VecRegList((word >> self.shift) & 0b11111, self.count, self.kind)
 
 
 @dc.dataclass(frozen=True, slots=True)

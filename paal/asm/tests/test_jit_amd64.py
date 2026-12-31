@@ -272,3 +272,72 @@ def test_avx2_u8_search_movemask():
         assert fn(buf, ord('z')) == 0
     finally:
         exe.close()
+
+
+@pytest.mark.skipif(not _has_cpu_flags('avx2'), reason='host CPU lacks AVX2')
+def test_avx2_16bit_widen_pmaddwd_and_psrldq():
+    # int32_t dot16_u8(const uint8_t *a, const uint8_t *b):
+    #   vpmovzxbw (16xu8 -> 16xu16) + vpmaddwd (16xi16 -> 8xi32) + vextracti128 + vpsrldq reduction
+    from ..arch.amd64.operands import mem  # noqa: PLC0415
+
+    a = Amd64Assembler()
+    a.emit('vpmovzxbw', mem(base=a.RDI), a.YMM0)
+    a.emit('vpmovzxbw', mem(base=a.RSI), a.YMM1)
+    a.emit('vpmaddwd', a.YMM1, a.YMM0, a.YMM0)
+    a.emit('vextracti128', 1, a.YMM0, a.XMM1)
+    a.emit('vpaddd', a.XMM1, a.XMM0, a.XMM0)
+    a.emit('vpsrldq', 8, a.XMM0, a.XMM1)
+    a.emit('vpaddd', a.XMM1, a.XMM0, a.XMM0)
+    a.emit('vpsrldq', 4, a.XMM0, a.XMM1)
+    a.emit('vpaddd', a.XMM1, a.XMM0, a.XMM0)
+    a.emit('vmovd', a.XMM0, a.EAX)
+    a.emit('vzeroupper')
+    a.ret()
+
+    exe = map_executable(a.finish().data)
+    try:
+        fn = exe.cfunc(ct.c_int32, ct.c_char_p, ct.c_char_p)
+        va = bytes(range(1, 17))
+        vb = bytes(range(16, 0, -1))
+        assert fn(va, vb) == sum(x * y for x, y in zip(va, vb))
+    finally:
+        exe.close()
+
+
+@pytest.mark.skipif(not _has_cpu_flags('avx2'), reason='host CPU lacks AVX2')
+def test_avx2_psadbw_and_roundpd():
+    # double sad_plus_floors(const uint8_t *a, const uint8_t *b, const double *d4):
+    #   returns sum_i |a[i] - b[i]| (i=0..31 via vpsadbw) + sum_j floor(d4[j]) (via vroundpd $1)
+    from ..arch.amd64.operands import mem  # noqa: PLC0415
+
+    a = Amd64Assembler()
+    a.emit('vmovdqu', mem(base=a.RDI), a.YMM0)
+    a.emit('vmovdqu', mem(base=a.RSI), a.YMM1)
+    a.emit('vpsadbw', a.YMM1, a.YMM0, a.YMM0)
+    a.emit('vextracti128', 1, a.YMM0, a.XMM1)
+    a.emit('vpaddq', a.XMM1, a.XMM0, a.XMM0)
+    a.emit('vpsrldq', 8, a.XMM0, a.XMM1)
+    a.emit('vpaddq', a.XMM1, a.XMM0, a.XMM0)
+    a.emit('vmovq', a.XMM0, a.RAX)
+    a.emit('cvtsi2sdq', a.RAX, a.XMM2)
+
+    a.emit('vmovupd', mem(base=a.RDX), a.YMM3)
+    a.emit('vroundpd', 1, a.YMM3, a.YMM3)           # floor (imm8 = 1)
+    a.emit('vextractf128', 1, a.YMM3, a.XMM4)
+    a.emit('vaddpd', a.XMM4, a.XMM3, a.XMM0)
+    a.emit('vunpckhpd', a.XMM0, a.XMM0, a.XMM4)
+    a.emit('vaddsd', a.XMM4, a.XMM0, a.XMM0)
+    a.emit('vaddsd', a.XMM2, a.XMM0, a.XMM0)
+    a.emit('vzeroupper')
+    a.ret()
+
+    exe = map_executable(a.finish().data)
+    try:
+        fn = exe.cfunc(ct.c_double, ct.c_char_p, ct.c_char_p, ct.POINTER(ct.c_double))
+        va = bytes([(i * 7) & 0xff for i in range(32)])
+        vb = bytes([(i * 3 + 5) & 0xff for i in range(32)])
+        vd = (ct.c_double * 4)(1.9, -2.1, 3.5, -0.25)
+        expected = sum(abs(x - y) for x, y in zip(va, vb)) + (1.0 - 3.0 + 3.0 - 1.0)
+        assert fn(va, vb, vd) == expected
+    finally:
+        exe.close()
