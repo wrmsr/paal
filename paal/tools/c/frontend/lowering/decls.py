@@ -92,6 +92,23 @@ def _attr_str_arg(attrs: ta.Sequence[GnuAttr], name: str) -> str | None:
     return None
 
 
+def _resolve_asm_label(asm_label: str, symbol_prefix: str) -> str:
+    """
+    Convert a C `asm("label")` assembler symbol name into the unprefixed QBE/C-IR symbol name.
+
+    GCC/Clang `asm("...")` specifies the verbatim assembler symbol name (bypassing `__USER_LABEL_PREFIX__`).
+    Because QBE unconditionally prepends `target.assym` (`_` on Darwin) to unquoted symbol names, strip one
+    leading `symbol_prefix` when present, or quote the raw name so QBE emits it verbatim without prefixing.
+    """
+
+    raw = asm_label.removeprefix('\x01')
+    if symbol_prefix and raw.startswith(symbol_prefix):
+        return raw[len(symbol_prefix):]
+    if symbol_prefix:
+        return f'"{raw}"'
+    return raw
+
+
 def _extract_visibility(attrs: ta.Sequence[GnuAttr]) -> SymbolVisibility | None:
     raw = _attr_str_arg(attrs, 'visibility') or _attr_str_arg(attrs, '__visibility__')
     if raw is None:
@@ -206,7 +223,11 @@ class DeclLowerer:
             is_weak = any(a.name == 'weak' for a in all_attrs)
             section = _attr_str_arg(all_attrs, 'section')
             explicit_vis = _extract_visibility(all_attrs)
-            ir_name = item.asm_label or c_name
+            ir_name = (
+                _resolve_asm_label(item.asm_label, self._s.target.symbol_prefix)
+                if item.asm_label
+                else c_name
+            )
 
             if isinstance(ty, FuncType):
                 if explicit_vis is not None:
@@ -705,7 +726,11 @@ class DeclLowerer:
                 ty = self._inits.infer_array_length(ty, item.init)
 
             if is_extern or isinstance(ty, FuncType):
-                ir_name = item.asm_label or c_name
+                ir_name = (
+                    _resolve_asm_label(item.asm_label, self._s.target.symbol_prefix)
+                    if item.asm_label
+                    else c_name
+                )
                 is_fn = isinstance(ty, FuncType)
                 is_nr = is_fn and (
                     '_Noreturn' in specs.func_specs or

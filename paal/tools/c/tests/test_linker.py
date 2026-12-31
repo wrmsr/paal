@@ -960,3 +960,41 @@ def test_darwin_gnu_inline_header_helpers_and_rodata_abs64_fixups(target_fn) -> 
         const_secs = [s for s in m_exe.sections if s.sectname == '__const']
         assert len(const_secs) == 1
         assert const_secs[0].segname == '__DATA'
+
+
+@pytest.mark.parametrize('target_fn', [target_darwin_arm64, target_darwin_amd64])
+def test_darwin_asm_label_no_double_underscore(target_fn) -> None:
+    """Verify Darwin `__asm("_" "fopen" "$DARWIN_EXTSN")` emits `_fopen$DARWIN_EXTSN`, never `__fopen$DARWIN_EXTSN`."""
+
+    src = """
+    typedef struct __sFILE FILE;
+    FILE *fopen(const char *, const char *) __asm("_" "fopen" "$DARWIN_EXTSN");
+    int raw_sym(void) __asm__("raw_unprefixed_sym");
+    extern int clock_gettime(int, void *) __asm__("_clock_gettime");
+
+    int main(void) {
+        FILE *f = fopen("/dev/null", "r");
+        return (f != 0) + raw_sym() + clock_gettime(0, 0);
+    }
+    """
+    target = target_fn()
+    drv = CompilerDriver(verify_ir=True)
+    res = drv.compile_unit(SourceInput('darwin_asm_alias.c', src), config=CompileConfig(target=target))
+    obj = MachoReader().read(res.object_bytes)
+    obj_syms = {s.name for s in obj.symbols}
+    assert '_fopen$DARWIN_EXTSN' in obj_syms
+    assert '__fopen$DARWIN_EXTSN' not in obj_syms
+    assert '_clock_gettime' in obj_syms
+    assert '__clock_gettime' not in obj_syms
+    assert 'raw_unprefixed_sym' in obj_syms
+    assert '_raw_unprefixed_sym' not in obj_syms
+
+    exe = drv.link_units(
+        [LinkInput('darwin_asm_alias.o', raw_bytes=res.object_bytes)],
+        config=LinkConfig(target=target, crt_mode=CrtMode.NONE, libraries=()),
+    )
+    m_exe = MachoReader().read(exe.data)
+    exe_syms = {s.name for s in m_exe.symbols}
+    assert '_fopen$DARWIN_EXTSN' in exe_syms
+    assert '__fopen$DARWIN_EXTSN' not in exe_syms
+    assert 'raw_unprefixed_sym' in exe_syms
