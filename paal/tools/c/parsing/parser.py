@@ -32,7 +32,7 @@ class NativeCParser(CParser):
 
         expr_parser = ExprParser(
             state,
-            parse_type_name=lambda: decl_parser.parse_type_name(),
+            parse_type_name=lambda *, allow_storage=False: decl_parser.parse_type_name(allow_storage=allow_storage),
             parse_init_list=lambda: decl_parser.parse_init_list(),
             parse_compound_stmt=lambda: stmt_parser.parse_compound_stmt(),
         )

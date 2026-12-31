@@ -112,7 +112,30 @@ class ParseState:
                 return val
         return False
 
+    def is_c23_attr_start(self, offset: int = 0) -> bool:
+        return (
+            self.peek(offset).kind is TokenKind.LBRACKET and
+            self.peek(offset + 1).kind is TokenKind.LBRACKET
+        )
+
+    def skip_c23_attrs_offset(self, offset: int = 0) -> int:
+        while self.is_c23_attr_start(offset):
+            offset += 2
+            depth = 2
+            while depth > 0:
+                tk = self.peek(offset).kind
+                if tk is TokenKind.EOF:
+                    return offset
+                if tk is TokenKind.LBRACKET:
+                    depth += 1
+                elif tk is TokenKind.RBRACKET:
+                    depth -= 1
+                offset += 1
+        return offset
+
     def is_type_start(self, offset: int = 0) -> bool:
+        if self.is_c23_attr_start(offset):
+            offset = self.skip_c23_attrs_offset(offset)
         tok = self.peek(offset)
         k = tok.kind
         if k in BUILTIN_TYPE_TOKENS or k in TYPE_QUAL_TOKENS or k in STORAGE_CLASS_TOKENS or k in FUNC_SPEC_TOKENS:
@@ -135,6 +158,8 @@ class ParseState:
     def is_type_name_start(self, offset: int = 0) -> bool:
         """True if token at `offset` can begin a `type-name` (no storage-class specifiers)."""
 
+        if self.is_c23_attr_start(offset):
+            offset = self.skip_c23_attrs_offset(offset)
         tok = self.peek(offset)
         k = tok.kind
         if k in BUILTIN_TYPE_TOKENS or k in TYPE_QUAL_TOKENS:

@@ -26,9 +26,11 @@ from ...ir import Store
 from ...ir import Switch
 from ...ir import Unreachable
 from ...parsing import ArrayDeclarator
+from ...parsing import BuiltinTypeSpec
 from ...parsing import CaseStmt
 from ...parsing import CompoundStmt
 from ...parsing import DeclGroup
+from ...parsing import DeclSpecs
 from ...parsing import DefaultStmt
 from ...parsing import DoWhileStmt
 from ...parsing import ExprNode
@@ -39,6 +41,7 @@ from ...parsing import GnuAttr
 from ...parsing import IdentDeclarator
 from ...parsing import IdentExpr
 from ...parsing import IfStmt
+from ...parsing import InitDeclarator
 from ...parsing import LabelStmt
 from ...parsing import PtrDeclarator
 from ...parsing import StaticAssertNode
@@ -56,6 +59,10 @@ from ...types import decay_type
 from ...types import is_atomic_type
 from ...types import is_const_type
 from ...types import is_volatile_type
+from ...types import make_atomic
+from ...types import make_const
+from ...types import make_volatile
+from ...types import strip_quals
 from ..builder import FunctionIrBuilder
 from ..scopes import SymbolEntry
 from ..scopes import SymKind
@@ -178,6 +185,7 @@ class DeclLowerer:
             inits: InitLowerer,
             lower_compound: ta.Callable[[CompoundStmt, bool], None],
             lower_expr: ta.Callable[[ExprNode], TypedVal],
+            infer_expr_type: ta.Callable[[ExprNode], CType],
     ) -> None:
         super().__init__()
 
@@ -185,6 +193,26 @@ class DeclLowerer:
         self._inits = inits
         self._lower_compound = lower_compound
         self._lower_expr = lower_expr
+        self._infer_expr_type = infer_expr_type
+
+    def _is_auto_type_specs(self, specs: DeclSpecs) -> bool:
+        return (
+            len(specs.type_specs) == 1 and
+            isinstance(specs.type_specs[0], BuiltinTypeSpec) and
+            specs.type_specs[0].name == '__auto_type'
+        )
+
+    def _resolve_auto_base_type(self, specs: DeclSpecs, item: InitDeclarator) -> CType:
+        if item.init is None or not isinstance(item.init, ExprNode):
+            raise TypeCheckError('__auto_type requires an expression initializer', location=item.span.to_location())
+        ty = strip_quals(decay_type(self._infer_expr_type(item.init)))
+        if 'const' in specs.quals:
+            ty = make_const(ty)
+        if 'volatile' in specs.quals:
+            ty = make_volatile(ty)
+        if '_Atomic' in specs.quals:
+            ty = make_atomic(ty)
+        return ty
 
     def lower_static_assert(self, node: StaticAssertNode) -> None:
         if self._s.const_eval.eval_int(node.cond) == 0:
@@ -198,7 +226,8 @@ class DeclLowerer:
 
     def lower_global_decl_group(self, group: DeclGroup) -> None:
         specs = group.specs
-        base_ty = self._s.type_resolver.resolve_specs(specs)
+        is_auto_type = self._is_auto_type_specs(specs)
+        base_ty: CType | None = None if is_auto_type else self._s.type_resolver.resolve_specs(specs)
         if not group.declarators:
             return
 
@@ -210,7 +239,8 @@ class DeclLowerer:
         is_inline = 'inline' in specs.func_specs
 
         for item in group.declarators:
-            ty = self._s.type_resolver.apply_declarator(base_ty, item.declarator)
+            eff_base = self._resolve_auto_base_type(specs, item) if is_auto_type else check.not_none(base_ty)
+            ty = self._s.type_resolver.apply_declarator(eff_base, item.declarator)
             c_name = declarator_name(item.declarator)
             if not c_name:
                 continue
@@ -665,7 +695,8 @@ class DeclLowerer:
 
     def lower_local_decl_group(self, group: DeclGroup) -> None:
         specs = group.specs
-        base_ty = self._s.type_resolver.resolve_specs(specs)
+        is_auto_type = self._is_auto_type_specs(specs)
+        base_ty: CType | None = None if is_auto_type else self._s.type_resolver.resolve_specs(specs)
         if not group.declarators:
             return
 
@@ -680,13 +711,14 @@ class DeclLowerer:
             if not c_name:
                 continue
 
+            eff_base = self._resolve_auto_base_type(specs, item) if is_auto_type else check.not_none(base_ty)
             item_all_attrs = (*specs.attrs, *item.attrs, *_collect_declarator_attrs(item.declarator))
             is_auto = not (is_typedef or is_extern or is_static or is_tls)
             cleanup_fn = self._resolve_cleanup_attr(item_all_attrs, is_auto=is_auto)
 
             # Detect C99/C11 local VLA (`T a[n]` or `T a[n][K]`) before constant evaluation fails.
             if not (is_typedef or is_extern or is_static or is_tls):
-                vla_info = self._try_extract_vla(base_ty, item.declarator)
+                vla_info = self._try_extract_vla(eff_base, item.declarator)
                 if vla_info is not None:
                     elem_ty, count_expr = vla_info
                     fb = self._s.cur_fb()
@@ -716,7 +748,7 @@ class DeclLowerer:
                         self._s.register_cleanup(slot, vla_ty, cleanup_fn)
                     continue
 
-            ty = self._s.type_resolver.apply_declarator(base_ty, item.declarator)
+            ty = self._s.type_resolver.apply_declarator(eff_base, item.declarator)
 
             if is_typedef:
                 self._s.scopes.define_typedef(c_name, ty)

@@ -2750,22 +2750,23 @@ def _process_dataclass__c730a1699f029ec6db9a8922e2c3a3207f4b17ab():
 
 
 @_register(
-    installer_sha1='6b3c42bd971a33597cd75c7b80cb7db99a4e7cc9',
+    installer_sha1='cc0fd3b855355beb2b4996d76e7b529f3a52c1ec',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
             ", False, False), ((('tag', True, True, None, True, False, None, False, None), 'instance', 'value', False),"
             " (('enumerators', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('attrs"
-            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('span', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (Fals"
-            "e, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('underlying', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'value', False), (('span', True, True, None, True,"
+            " False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False),"
+            " ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.tools.c.parsing.ast', 'EnumSpec'),
     ),
 )
-def _process_dataclass__6b3c42bd971a33597cd75c7b80cb7db99a4e7cc9():
+def _process_dataclass__cc0fd3b855355beb2b4996d76e7b529f3a52c1ec():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2774,8 +2775,9 @@ def _process_dataclass__6b3c42bd971a33597cd75c7b80cb7db99a4e7cc9():
     ):
         __dc_gen__init__default__attrs__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__enumerators__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__span__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__span__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__tag__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__underlying__ = __dc_gen__spec__.fields[3].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -2792,13 +2794,14 @@ def _process_dataclass__6b3c42bd971a33597cd75c7b80cb7db99a4e7cc9():
                     self.tag == other.tag and
                     self.enumerators == other.enumerators and
                     self.attrs == other.attrs and
+                    self.underlying == other.underlying and
                     self.span == other.span
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('tag', 'enumerators', 'attrs', 'span'))
+        __dc_gen__frozen_field_names__ = frozenset(('tag', 'enumerators', 'attrs', 'underlying', 'span'))
 
         def __setattr__(
             self,
@@ -2826,6 +2829,7 @@ def _process_dataclass__6b3c42bd971a33597cd75c7b80cb7db99a4e7cc9():
                 self.tag,
                 self.enumerators,
                 self.attrs,
+                self.underlying,
                 self.span,
             ))
 
@@ -2836,11 +2840,13 @@ def _process_dataclass__6b3c42bd971a33597cd75c7b80cb7db99a4e7cc9():
             tag=__dc_gen__init__default__tag__,
             enumerators=__dc_gen__init__default__enumerators__,
             attrs=__dc_gen__init__default__attrs__,
+            underlying=__dc_gen__init__default__underlying__,
             span=__dc_gen__init__default__span__,
         ):
             __dc_gen__object_setattr__(self, 'tag', tag)
             __dc_gen__object_setattr__(self, 'enumerators', enumerators)
             __dc_gen__object_setattr__(self, 'attrs', attrs)
+            __dc_gen__object_setattr__(self, 'underlying', underlying)
             __dc_gen__object_setattr__(self, 'span', span)
 
         __dc_gen__set_cls_attr__(
@@ -2853,6 +2859,7 @@ def _process_dataclass__6b3c42bd971a33597cd75c7b80cb7db99a4e7cc9():
                 'tag',
                 'enumerators',
                 'attrs',
+                'underlying',
                 'span',
             ),
             return_type=None,
@@ -2865,6 +2872,7 @@ def _process_dataclass__6b3c42bd971a33597cd75c7b80cb7db99a4e7cc9():
                 f"tag={self.tag!r}, "
                 f"enumerators={self.enumerators!r}, "
                 f"attrs={self.attrs!r}, "
+                f"underlying={self.underlying!r}, "
                 f"span={self.span!r}"
                 ")"
             )

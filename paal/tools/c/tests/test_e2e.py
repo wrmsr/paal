@@ -1572,3 +1572,165 @@ def test_e2e_float_limit_macros_and_fp_builtins(tmp_path) -> None:
     proc = _run_linked_exe(tmp_path, 'fp_builtins', linked.data)
     assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
     assert proc.stdout == 'fp_builtins_ok\n'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_e2e_c23_features_and_checked_arithmetic(tmp_path) -> None:
+    """Verify C23 features (fixed enums, [[attrs]], #elifdef, __VA_OPT__, stdckdint, compound literals, __auto_type)."""
+
+    src = r"""
+    #include <limits.h>
+    #include <stdbool.h>
+    #include <stdckdint.h>
+    #include <stddef.h>
+    #include <stdint.h>
+    #include <stdio.h>
+
+    #define HAS_A 1
+    #ifdef NO_SUCH_MACRO
+    #error branch 1
+    #elifdef NO_SUCH_2
+    #error branch 2
+    #elifndef HAS_A
+    #error branch 3
+    #elifdef HAS_A
+    #define ELIFDEF_OK 1
+    #else
+    #error branch 4
+    #endif
+
+    #ifndef ELIFDEF_OK
+    #error elifdef failed
+    #endif
+
+    #define VA_TAG(base, ...) base ## __VA_OPT__(_extra)
+    #define VA_SUM(a, ...) ((a) __VA_OPT__(+ __VA_ARGS__))
+
+    typedef enum : uint8_t {
+        ST_EMPTY = 0,
+        ST_FULL = 1,
+    } SmallStatus;
+
+    typedef enum : int8_t {
+        ORD_LT = -1,
+        ORD_EQ = 0,
+        ORD_GT = 1,
+    } SmallOrder;
+
+    struct TagWrap { uint8_t v; };
+    enum : typeof((struct TagWrap){}.v) {
+        TAG_BITS = 63 - __builtin_clzll(64ULL),
+    };
+
+    static_assert(sizeof(SmallStatus) == 1, "uint8_t enum size");
+    static_assert(alignof(SmallStatus) == 1, "uint8_t enum align");
+    static_assert(sizeof(SmallOrder) == 1, "int8_t enum size");
+    static_assert(ORD_LT < 0, "signed int8_t enumerator");
+    static_assert(TAG_BITS == 6, "const builtin clzll");
+    static_assert(__builtin_ctz(8u) == 3, "const builtin ctz");
+    static_assert(__builtin_popcount(0x55u) == 4, "const builtin popcount");
+    static_assert(__builtin_bswap16(0x1234) == 0x3412, "const builtin bswap16");
+
+    [[maybe_unused]] static __auto_type const layout_probe = (struct {
+        alignas(8) int data[3];
+        alignas(8) uint8_t tags[4];
+    }){};
+    static_assert(offsetof(typeof(layout_probe), tags[2]) == 18, "offsetof indexed member");
+
+    [[gnu::always_inline]] [[nodiscard]] static inline int add_one(int x) {
+        return x + 1;
+    }
+
+    typedef struct {
+        int a;
+        int b;
+    } Pair;
+
+    static int sum_slice(const int *p, size_t n) {
+        int s = 0;
+        for (size_t i = 0; i < n; ++i) s += p[i];
+        return s;
+    }
+
+    static int bump_static_clit(void) {
+        int *p = &(static int[2]){10, 20}[0];
+        *p += 1;
+        return *p;
+    }
+
+    int main(void) {
+        /* __VA_OPT__ */
+        int VA_TAG(var) = 5;
+        int VA_TAG(var, 1) = 7;
+        if (var != 5 || var_extra != 7) return 1;
+        if (VA_SUM(10) != 10 || VA_SUM(10, 20) != 30) return 2;
+
+        /* Incomplete-array compound literals + sizeof */
+        if (sizeof((int[]){1, 2, 3, 4}) != 4 * sizeof(int)) return 3;
+        if (sum_slice((int[]){10, 20, 30}, 3) != 60) return 4;
+
+        /* C23 static compound literal persistence */
+        if (bump_static_clit() != 11 || bump_static_clit() != 12) return 5;
+
+        /* Statement expression returning struct inside compound literal wrapper */
+        Pair *pp = &(struct { Pair priv; }){(__extension__({
+            Pair tmp = {.a = add_one(3), .b = 9};
+            tmp;
+        }))}.priv;
+        if (pp->a != 4 || pp->b != 9) return 6;
+
+        /* Local __auto_type and [[fallthrough]] */
+        __auto_type local_ord = ORD_LT;
+        int sw = 0;
+        switch (local_ord) {
+        case ORD_LT:
+            sw += 1;
+            [[fallthrough]];
+        case ORD_EQ:
+            sw += 2;
+            break;
+        default:
+            sw = 99;
+        }
+        if (sw != 3) return 7;
+
+        /* Checked arithmetic (<stdckdint.h>) across signed/unsigned/narrow/mixed edge cases */
+        uint64_t u64 = 0;
+        if (ckd_add(&u64, UINT64_MAX - 5ULL, 5ULL) || u64 != UINT64_MAX) return 10;
+        if (!ckd_add(&u64, UINT64_MAX, 1ULL) || u64 != 0ULL) return 11;
+        if (!ckd_sub(&u64, 0ULL, 1ULL) || u64 != UINT64_MAX) return 12;
+        if (ckd_sub(&u64, 10ULL, 3ULL) || u64 != 7ULL) return 13;
+        if (ckd_mul(&u64, 1000000ULL, 1000000ULL) || u64 != 1000000000000ULL) return 14;
+        if (!ckd_mul(&u64, UINT64_MAX, 2ULL) || u64 != UINT64_MAX - 1ULL) return 15;
+
+        int64_t i64 = 0;
+        if (!ckd_add(&i64, INT64_MAX, 1LL)) return 16;
+        if (!ckd_sub(&i64, INT64_MIN, 1LL)) return 17;
+        if (!ckd_mul(&i64, INT64_MIN, -1LL)) return 18;
+        if (ckd_mul(&i64, -7LL, -6LL) || i64 != 42LL) return 19;
+
+        /* Mixed-sign & narrow destination checks */
+        if (ckd_add(&u64, (int64_t)-1, (uint64_t)1) || u64 != 0ULL) return 20;
+        if (!ckd_add(&u64, (int64_t)-1, (uint64_t)0)) return 21;
+        if (ckd_mul(&u64, INT64_MIN, -1LL) || u64 != ((uint64_t)1 << 63)) return 22;
+        int32_t i32 = 0;
+        if (!ckd_add(&i32, INT32_MAX, 1)) return 23;
+        if (ckd_add(&i32, INT32_MAX, 0) || i32 != INT32_MAX) return 24;
+        uint8_t u8 = 0;
+        if (!ckd_add(&u8, 200u, 100u) || u8 != 44u) return 25;
+        if (ckd_add(&u8, 200u, 55u) || u8 != 255u) return 26;
+
+        printf("c23_ok\n");
+        return 0;
+    }
+    """
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver(verify_ir=True)
+    _, linked = drv.build_with_bundle(
+        [SourceInput('c23_e2e.c', src)],
+        bundle=bundle,
+        optimize=OptimizeConfig(level=2),
+    )
+    proc = _run_linked_exe(tmp_path, 'c23_e2e', linked.data)
+    assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
+    assert proc.stdout == 'c23_ok\n'

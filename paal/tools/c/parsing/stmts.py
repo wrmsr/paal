@@ -91,6 +91,17 @@ class StmtParser:
         return LocalLabelDecl(tuple(names), span=kw.span.merge(end.span))
 
     def parse_stmt(self) -> StmtNode:
+        while self._s.is_c23_attr_start():
+            self._s.advance()
+            self._s.advance()
+            depth = 2
+            while depth > 0 and not self._s.at_eof():
+                tk = self._s.advance().kind
+                if tk is TokenKind.LBRACKET:
+                    depth += 1
+                elif tk is TokenKind.RBRACKET:
+                    depth -= 1
+
         tok = self._s.peek()
         k = tok.kind
 

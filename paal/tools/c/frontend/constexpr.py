@@ -6,12 +6,14 @@ from ..parsing import AlignofExpr
 from ..parsing import BinaryExpr
 from ..parsing import BuiltinOffsetofExpr
 from ..parsing import BuiltinTypesCompatExpr
+from ..parsing import CallExpr
 from ..parsing import CastExpr
 from ..parsing import CharLitExpr
 from ..parsing import CommaExpr
 from ..parsing import ExprNode
 from ..parsing import GenericExpr
 from ..parsing import IdentExpr
+from ..parsing import IndexExpr
 from ..parsing import IntLitExpr
 from ..parsing import LabelAddrExpr
 from ..parsing import MemberExpr
@@ -229,7 +231,65 @@ class ConstExprEvaluator:
                 return raw
             return val
 
+        if isinstance(node, CallExpr) and isinstance(node.callee, IdentExpr):
+            bval = self._try_eval_builtin_call(node.callee.name, node.args, allow_comma=allow_comma)
+            if bval is not None:
+                return bval
+
         raise TypeCheckError(f'unsupported constant expression node: {type(node).__name__}')
+
+    def _try_eval_builtin_call(
+            self,
+            name: str,
+            args: ta.Sequence[ExprNode],
+            *,
+            allow_comma: bool,
+    ) -> int | None:
+        if name == '__builtin_choose_expr' and len(args) >= 3:
+            cond = self.eval_int(args[0], allow_comma=allow_comma)
+            return self.eval_int(args[1] if cond != 0 else args[2], allow_comma=allow_comma)
+
+        if name in ('__builtin_expect', '__builtin_expect_with_probability') and args:
+            return self.eval_int(args[0], allow_comma=allow_comma)
+
+        if name == '__builtin_constant_p' and args:
+            try:
+                self.eval_int(args[0], allow_comma=allow_comma)
+                return 1
+            except TypeCheckError:
+                return 0
+
+        if len(args) != 1:
+            return None
+
+        if name in ('__builtin_clz', '__builtin_clzl', '__builtin_clzll'):
+            bits = 64 if name.endswith(('l', 'll')) else 32
+            v = self.eval_int(args[0], allow_comma=allow_comma) & ((1 << bits) - 1)
+            return bits if v == 0 else bits - v.bit_length()
+
+        if name in ('__builtin_ctz', '__builtin_ctzl', '__builtin_ctzll'):
+            bits = 64 if name.endswith(('l', 'll')) else 32
+            v = self.eval_int(args[0], allow_comma=allow_comma) & ((1 << bits) - 1)
+            return bits if v == 0 else (v & -v).bit_length() - 1
+
+        if name in ('__builtin_popcount', '__builtin_popcountl', '__builtin_popcountll'):
+            bits = 64 if name.endswith(('l', 'll')) else 32
+            v = self.eval_int(args[0], allow_comma=allow_comma) & ((1 << bits) - 1)
+            return v.bit_count()
+
+        if name == '__builtin_bswap16':
+            v = self.eval_int(args[0], allow_comma=allow_comma) & 0xFFFF
+            return ((v & 0xFF) << 8) | (v >> 8)
+
+        if name == '__builtin_bswap32':
+            v = self.eval_int(args[0], allow_comma=allow_comma) & 0xFFFFFFFF
+            return int.from_bytes(v.to_bytes(4, 'big'), 'little')
+
+        if name == '__builtin_bswap64':
+            v = self.eval_int(args[0], allow_comma=allow_comma) & 0xFFFFFFFFFFFFFFFF
+            return int.from_bytes(v.to_bytes(8, 'big'), 'little')
+
+        return None
 
     def _eval_sizeof(self, node: SizeofExpr) -> int:
         if isinstance(node.target, TypeNameNode):
@@ -269,6 +329,16 @@ class ConstExprEvaluator:
         return offset
 
     def _eval_zero_member_offset(self, node: ExprNode) -> int | None:
+        if isinstance(node, IndexExpr):
+            base_off = self._eval_zero_member_offset(node.base)
+            if base_off is not None:
+                base_ty = self._zero_member_type(node.base)
+                if isinstance(base_ty, ArrayType):
+                    return base_off + self.eval_int(node.index) * self._layout.size_of(base_ty.elem)
+                if isinstance(base_ty, PtrType):
+                    return base_off + self.eval_int(node.index) * self._layout.size_of(base_ty.pointee)
+            return None
+
         if isinstance(node, MemberExpr):
             if node.via_ptr:
                 if isinstance(node.base, CastExpr):
@@ -280,16 +350,22 @@ class ConstExprEvaluator:
             else:
                 base_off = self._eval_zero_member_offset(node.base)
                 if base_off is not None:
-                    if isinstance(node.base, MemberExpr):
-                        # Resolve chained `((T *)0)->a.b`.
-                        inner_ty = self._zero_member_type(node.base)
-                        if isinstance(inner_ty, RecordRefType):
-                            fl = self._layout.record_layout(inner_ty.record_id).by_name.get(node.member)
-                            if fl is not None:
-                                return base_off + fl.offset
+                    inner_ty = self._zero_member_type(node.base)
+                    if isinstance(inner_ty, RecordRefType):
+                        fl = self._layout.record_layout(inner_ty.record_id).by_name.get(node.member)
+                        if fl is not None:
+                            return base_off + fl.offset
         return None
 
     def _zero_member_type(self, node: ExprNode) -> CType | None:
+        if isinstance(node, IndexExpr):
+            base_ty = self._zero_member_type(node.base)
+            if isinstance(base_ty, ArrayType):
+                return base_ty.elem
+            if isinstance(base_ty, PtrType):
+                return base_ty.pointee
+            return None
+
         if isinstance(node, MemberExpr):
             if node.via_ptr and isinstance(node.base, CastExpr):
                 ptr_ty = self._resolve_type_name(node.base.type_name)

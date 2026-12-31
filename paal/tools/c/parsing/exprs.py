@@ -68,7 +68,7 @@ class ExprParser:
             self,
             state: ParseState,
             *,
-            parse_type_name: ta.Callable[[], TypeNameNode],
+            parse_type_name: ta.Callable[..., TypeNameNode],
             parse_init_list: ta.Callable[[], InitList],
             parse_compound_stmt: ta.Callable[[], CompoundStmt],
     ) -> None:
@@ -130,11 +130,12 @@ class ExprParser:
     def parse_cast(self) -> ExprNode:
         while self._s.match(TokenKind.KW_EXTENSION) is not None:
             pass
-        if self._s.at(TokenKind.LPAREN) and self._s.is_type_name_start(1):
+        if self._s.at(TokenKind.LPAREN) and self._s.is_type_start(1):
+            is_plain_type = self._s.is_type_name_start(1)
             saved = self._s.save()
             open_tok = self._s.advance()
             try:
-                tname = self._parse_type_name()
+                tname = self._parse_type_name(allow_storage=not is_plain_type)
                 close_tok = self._s.expect(TokenKind.RPAREN, context='cast')
             except ParseError:
                 self._s.restore(saved)
@@ -143,12 +144,16 @@ class ExprParser:
                     init = self._parse_init_list()
                     expr: ExprNode = CompoundLitExpr(tname, init, span=open_tok.span.merge(init.span))
                     return self._parse_postfix_tail(expr)
-                operand = self.parse_cast()
-                return CastExpr(
-                    tname,
-                    operand,
-                    span=open_tok.span.merge(getattr(operand, 'span', close_tok.span)),
-                )
+                if not is_plain_type:
+                    # Storage-class specifier is only legal in C23 compound literals `(static T){...}`, not casts.
+                    self._s.restore(saved)
+                else:
+                    operand = self.parse_cast()
+                    return CastExpr(
+                        tname,
+                        operand,
+                        span=open_tok.span.merge(getattr(operand, 'span', close_tok.span)),
+                    )
         return self.parse_unary()
 
     def parse_unary(self) -> ExprNode:
@@ -281,6 +286,19 @@ class ExprParser:
             return StringLitExpr(tuple(parts), span=tok.span.merge(end_span))
 
         if k is TokenKind.LPAREN:
+            if self._s.is_type_start(1):
+                saved = self._s.save()
+                self._s.advance()
+                try:
+                    tname = self._parse_type_name(allow_storage=not self._s.is_type_name_start(0))
+                    self._s.expect(TokenKind.RPAREN, context='compound literal')
+                except ParseError:
+                    self._s.restore(saved)
+                else:
+                    if self._s.at(TokenKind.LBRACE):
+                        init = self._parse_init_list()
+                        return CompoundLitExpr(tname, init, span=tok.span.merge(init.span))
+                    self._s.restore(saved)
             self._s.advance()
             if self._s.at(TokenKind.LBRACE):
                 body = self._parse_compound_stmt()

@@ -67,7 +67,9 @@ from ...types import FuncParamType
 from ...types import FuncType
 from ...types import PtrType
 from ...types import RecordRefType
+from ...types import as_int_type
 from ...types import decay_type
+from ...types import is_atomic_type
 from ...types import is_volatile_type
 from ...types import strip_atomic
 from ..literals import parse_string_parts_typed
@@ -216,6 +218,9 @@ class BuiltinLowerer:
         if name == '__builtin___clear_cache':
             return C_VOID
 
+        if name in ('__builtin_add_overflow', '__builtin_sub_overflow', '__builtin_mul_overflow'):
+            return C_BOOL
+
         return None
 
     def try_lower_call(
@@ -352,6 +357,9 @@ class BuiltinLowerer:
 
         if name in ('__builtin_popcount', '__builtin_popcountl', '__builtin_popcountll'):
             return self._lower_bitcount('popcount', name, args[0])
+
+        if name in ('__builtin_add_overflow', '__builtin_sub_overflow', '__builtin_mul_overflow'):
+            return self._lower_arith_overflow(name, args, span)
 
         return self._try_lower_atomic(name, args, span)
 
@@ -945,3 +953,173 @@ class BuiltinLowerer:
         out = fb.fresh_reg(IR_I32)
         fb.emit(Cast(out, raw, IR_I32))
         return TypedVal(out, C_INT)
+
+    def _extend_to_i128(self, tv: TypedVal) -> tuple[IrValue, IrValue]:
+        """Extend any <=64-bit integer `tv` to exact 2's-complement 128-bit `(hi: i64, lo: u64)`."""
+
+        fb = self._s.cur_fb()
+        ity = as_int_type(tv.ty)
+        if ity is None:
+            raise TypeCheckError(f'checked arithmetic requires integer operand, got {tv.ty!r}')
+
+        if ity.signed:
+            s64 = self._s.convert(tv, C_LONG).val
+            lo = fb.fresh_reg(IR_U64, prefix='ov_lo_')
+            fb.emit(Cast(lo, s64, IR_U64))
+            hi = fb.fresh_reg(IR_I64, prefix='ov_hi_')
+            fb.emit(BinOp(hi, BinOpKind.SHR, s64, IntConst(63, IR_I64)))
+            return hi, lo
+
+        lo_u = self._s.convert(tv, C_ULONG).val
+        return IntConst(0, IR_I64), lo_u
+
+    def _lower_arith_overflow(
+            self,
+            name: str,
+            args: ta.Sequence[ExprNode],
+            span: SourceSpan,
+    ) -> TypedVal:
+        """
+        Lower `__builtin_{add,sub,mul}_overflow(a, b, res_ptr)` (and C23 `ckd_{add,sub,mul}`)
+        with exact 128-bit signed/unsigned range checking across all <=64-bit integer types.
+        """
+
+        if len(args) != 3:
+            raise TypeCheckError(f'{name} expects 3 arguments', location=span.to_location())
+
+        fb = self._s.cur_fb()
+        av = self._lower_expr(args[0])
+        bv = self._lower_expr(args[1])
+        pv = self._lower_expr(args[2])
+
+        pty = decay_type(pv.ty)
+        if not isinstance(pty, PtrType):
+            raise TypeCheckError(f'{name} third argument must be a pointer', location=span.to_location())
+        res_cty = pty.pointee
+        res_ity = as_int_type(res_cty)
+        if res_ity is None:
+            raise TypeCheckError(
+                f'{name} result pointer must point to an integer type, got {res_cty!r}',
+                location=span.to_location(),
+            )
+
+        hi_a, lo_a = self._extend_to_i128(av)
+        hi_b, lo_b = self._extend_to_i128(bv)
+
+        if name == '__builtin_add_overflow':
+            res_lo = fb.fresh_reg(IR_U64, prefix='ov_rlo_')
+            fb.emit(BinOp(res_lo, BinOpKind.ADD, lo_a, lo_b))
+            carry32 = fb.fresh_reg(IR_I32, prefix='ov_c32_')
+            fb.emit(CmpOp(carry32, CmpPred.LT, res_lo, lo_a))
+            carry64 = fb.fresh_reg(IR_I64, prefix='ov_c64_')
+            fb.emit(Cast(carry64, carry32, IR_I64))
+            hi_sum = fb.fresh_reg(IR_I64, prefix='ov_hsum_')
+            fb.emit(BinOp(hi_sum, BinOpKind.ADD, hi_a, hi_b))
+            res_hi = fb.fresh_reg(IR_I64, prefix='ov_rhi_')
+            fb.emit(BinOp(res_hi, BinOpKind.ADD, hi_sum, carry64))
+
+        elif name == '__builtin_sub_overflow':
+            res_lo = fb.fresh_reg(IR_U64, prefix='ov_rlo_')
+            fb.emit(BinOp(res_lo, BinOpKind.SUB, lo_a, lo_b))
+            borrow32 = fb.fresh_reg(IR_I32, prefix='ov_b32_')
+            fb.emit(CmpOp(borrow32, CmpPred.LT, lo_a, lo_b))
+            borrow64 = fb.fresh_reg(IR_I64, prefix='ov_b64_')
+            fb.emit(Cast(borrow64, borrow32, IR_I64))
+            hi_diff = fb.fresh_reg(IR_I64, prefix='ov_hdiff_')
+            fb.emit(BinOp(hi_diff, BinOpKind.SUB, hi_a, hi_b))
+            res_hi = fb.fresh_reg(IR_I64, prefix='ov_rhi_')
+            fb.emit(BinOp(res_hi, BinOpKind.SUB, hi_diff, borrow64))
+
+        else:  # __builtin_mul_overflow
+            mask32 = IntConst(0xFFFFFFFF, IR_U64)
+            c32 = IntConst(32, IR_U64)
+
+            a0 = fb.fresh_reg(IR_U64, prefix='ov_a0_')
+            a1 = fb.fresh_reg(IR_U64, prefix='ov_a1_')
+            b0 = fb.fresh_reg(IR_U64, prefix='ov_b0_')
+            b1 = fb.fresh_reg(IR_U64, prefix='ov_b1_')
+            fb.emit(BinOp(a0, BinOpKind.AND, lo_a, mask32))
+            fb.emit(BinOp(a1, BinOpKind.SHR, lo_a, c32))
+            fb.emit(BinOp(b0, BinOpKind.AND, lo_b, mask32))
+            fb.emit(BinOp(b1, BinOpKind.SHR, lo_b, c32))
+
+            p00 = fb.fresh_reg(IR_U64, prefix='ov_p00_')
+            p01 = fb.fresh_reg(IR_U64, prefix='ov_p01_')
+            p10 = fb.fresh_reg(IR_U64, prefix='ov_p10_')
+            p11 = fb.fresh_reg(IR_U64, prefix='ov_p11_')
+            fb.emit(BinOp(p00, BinOpKind.MUL, a0, b0))
+            fb.emit(BinOp(p01, BinOpKind.MUL, a0, b1))
+            fb.emit(BinOp(p10, BinOpKind.MUL, a1, b0))
+            fb.emit(BinOp(p11, BinOpKind.MUL, a1, b1))
+
+            p00_hi = fb.fresh_reg(IR_U64, prefix='ov_p00h_')
+            p01_lo = fb.fresh_reg(IR_U64, prefix='ov_p01l_')
+            p01_hi = fb.fresh_reg(IR_U64, prefix='ov_p01h_')
+            p10_lo = fb.fresh_reg(IR_U64, prefix='ov_p10l_')
+            p10_hi = fb.fresh_reg(IR_U64, prefix='ov_p10h_')
+            fb.emit(BinOp(p00_hi, BinOpKind.SHR, p00, c32))
+            fb.emit(BinOp(p01_lo, BinOpKind.AND, p01, mask32))
+            fb.emit(BinOp(p01_hi, BinOpKind.SHR, p01, c32))
+            fb.emit(BinOp(p10_lo, BinOpKind.AND, p10, mask32))
+            fb.emit(BinOp(p10_hi, BinOpKind.SHR, p10, c32))
+
+            mid1 = fb.fresh_reg(IR_U64, prefix='ov_m1_')
+            mid2 = fb.fresh_reg(IR_U64, prefix='ov_m2_')
+            mid_hi = fb.fresh_reg(IR_U64, prefix='ov_mh_')
+            fb.emit(BinOp(mid1, BinOpKind.ADD, p00_hi, p01_lo))
+            fb.emit(BinOp(mid2, BinOpKind.ADD, mid1, p10_lo))
+            fb.emit(BinOp(mid_hi, BinOpKind.SHR, mid2, c32))
+
+            u1 = fb.fresh_reg(IR_U64, prefix='ov_u1_')
+            u2 = fb.fresh_reg(IR_U64, prefix='ov_u2_')
+            u_hi = fb.fresh_reg(IR_U64, prefix='ov_uhi_')
+            fb.emit(BinOp(u1, BinOpKind.ADD, p11, p01_hi))
+            fb.emit(BinOp(u2, BinOpKind.ADD, u1, p10_hi))
+            fb.emit(BinOp(u_hi, BinOpKind.ADD, u2, mid_hi))
+
+            res_lo = fb.fresh_reg(IR_U64, prefix='ov_rlo_')
+            fb.emit(BinOp(res_lo, BinOpKind.MUL, lo_a, lo_b))
+
+            u_hi_s = fb.fresh_reg(IR_I64, prefix='ov_uhis_')
+            lo_a_s = fb.fresh_reg(IR_I64, prefix='ov_las_')
+            lo_b_s = fb.fresh_reg(IR_I64, prefix='ov_lbs_')
+            fb.emit(Cast(u_hi_s, u_hi, IR_I64))
+            fb.emit(Cast(lo_a_s, lo_a, IR_I64))
+            fb.emit(Cast(lo_b_s, lo_b, IR_I64))
+
+            adj_a = fb.fresh_reg(IR_I64, prefix='ov_adja_')
+            adj_b = fb.fresh_reg(IR_I64, prefix='ov_adjb_')
+            fb.emit(BinOp(adj_a, BinOpKind.MUL, hi_a, lo_b_s))
+            fb.emit(BinOp(adj_b, BinOpKind.MUL, hi_b, lo_a_s))
+            h1 = fb.fresh_reg(IR_I64, prefix='ov_h1_')
+            res_hi = fb.fresh_reg(IR_I64, prefix='ov_rhi_')
+            fb.emit(BinOp(h1, BinOpKind.ADD, u_hi_s, adj_a))
+            fb.emit(BinOp(res_hi, BinOpKind.ADD, h1, adj_b))
+
+        # Truncate wrapped result to `*res_ptr`'s type and store.
+        res_ir_ty = self._s.typeconv.to_ir_scalar(res_cty)
+        if res_ity.is_bool:
+            trunc_u = fb.fresh_reg(IR_U64, prefix='ov_btrunc_')
+            fb.emit(BinOp(trunc_u, BinOpKind.AND, res_lo, IntConst(1, IR_U64)))
+            trunc = fb.fresh_reg(res_ir_ty, prefix='ov_tr_')
+            fb.emit(Cast(trunc, trunc_u, res_ir_ty))
+        else:
+            trunc = fb.fresh_reg(res_ir_ty, prefix='ov_tr_')
+            fb.emit(Cast(trunc, res_lo, res_ir_ty))
+
+        if is_atomic_type(res_cty):
+            fb.emit(AtomicStore(pv.val, trunc, res_ir_ty, MemoryOrder.SEQ_CST))
+        else:
+            fb.emit(Store(pv.val, trunc, res_ir_ty, volatile=is_volatile_type(res_cty)))
+
+        # Re-extend stored value back to 128-bit `(exp_hi, exp_lo)` and compare against `(res_hi, res_lo)`.
+        exp_hi, exp_lo = self._extend_to_i128(TypedVal(trunc, res_cty))
+        lo_ne = fb.fresh_reg(IR_I32, prefix='ov_lne_')
+        hi_ne = fb.fresh_reg(IR_I32, prefix='ov_hne_')
+        fb.emit(CmpOp(lo_ne, CmpPred.NE, res_lo, exp_lo))
+        fb.emit(CmpOp(hi_ne, CmpPred.NE, res_hi, exp_hi))
+        ov = fb.fresh_reg(IR_I32, prefix='ov_or_')
+        fb.emit(BinOp(ov, BinOpKind.OR, lo_ne, hi_ne))
+        ov_bool = fb.fresh_reg(IR_U8, prefix='ov_b_')
+        fb.emit(Cast(ov_bool, ov, IR_U8))
+        return TypedVal(ov_bool, C_BOOL)

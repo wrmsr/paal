@@ -68,7 +68,7 @@ def _stddef_header(target: TargetSpec) -> str:
         '#ifndef NULL\n'
         '#define NULL ((void *)0)\n'
         '#endif\n'
-        '#define offsetof(type, member) ((size_t)&(((type *)0)->member))\n'
+        '#define offsetof(type, member) __builtin_offsetof(type, member)\n'
         '#endif\n'
     )
 
@@ -261,6 +261,18 @@ def _stdalign_header() -> str:
     )
 
 
+def _stdckdint_header() -> str:
+    return (
+        '#ifndef _PAAL_C_STDCKDINT_H\n'
+        '#define _PAAL_C_STDCKDINT_H\n'
+        '#define __STDC_VERSION_STDCKDINT_H__ 202311L\n'
+        '#define ckd_add(r, a, b) __builtin_add_overflow((a), (b), (r))\n'
+        '#define ckd_sub(r, a, b) __builtin_sub_overflow((a), (b), (r))\n'
+        '#define ckd_mul(r, a, b) __builtin_mul_overflow((a), (b), (r))\n'
+        '#endif\n'
+    )
+
+
 def _inttypes_header() -> str:
     lines = [
         '#ifndef _PAAL_C_INTTYPES_H',
@@ -415,6 +427,7 @@ def build_builtin_headers_fs(target: TargetSpec) -> DictFs:
         'limits.h': _limits_header(target),
         'float.h': _float_header(),
         'stdalign.h': _stdalign_header(),
+        'stdckdint.h': _stdckdint_header(),
         'inttypes.h': _inttypes_header(),
         'stdatomic.h': _stdatomic_header(),
     }

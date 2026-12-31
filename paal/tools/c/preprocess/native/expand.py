@@ -286,28 +286,100 @@ class MacroExpander:
                 exp_cache[pname] = self.expand(arg_map[pname])
             return exp_cache[pname]
 
-        # Substitution pass (handling `#param`, `##`, and GNU `, ## __VA_ARGS__`).
-        body = mdef.body
+        # Substitution pass (handling `#param`, `##`, GNU `, ## __VA_ARGS__`, and C23 `__VA_OPT__`).
+        sub = self._substitute_body(
+            mdef.body,
+            arg_map=arg_map,
+            get_expanded=get_expanded,
+            mdef=mdef,
+            va_present=va_present,
+            call_line=call_tok.line,
+        )
+
+        new_hide = (call_tok.hide & close_tok.hide) | {mdef.name}
+        res = self._apply_pasting(sub, call_tok.line, new_hide)
+        if res:
+            res[0] = PpTok(res[0].kind, res[0].text, res[0].line, space=call_tok.space, hide=res[0].hide)
+        return res
+
+    def _substitute_body(
+            self,
+            body: ta.Sequence[PpTok],
+            *,
+            arg_map: ta.Mapping[str, list[PpTok]],
+            get_expanded: ta.Callable[[str], list[PpTok]],
+            mdef: MacroDef,
+            va_present: bool,
+            call_line: int,
+    ) -> list[PpTok]:
         blen = len(body)
         sub: list[PpTok] = []
         i = 0
         while i < blen:
             t = body[i]
 
+            # C23 `__VA_OPT__(content)`: emits `content` iff expanded variadic argument has >= 1 token.
+            if (
+                mdef.variadic and
+                t.kind is PpKind.IDENT and
+                t.text == '__VA_OPT__' and
+                i + 1 < blen and
+                body[i + 1].text == '('
+            ):
+                j = i + 2
+                depth = 1
+                while j < blen and depth > 0:
+                    if body[j].text == '(':
+                        depth += 1
+                    elif body[j].text == ')':
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    j += 1
+
+                prev_is_paste = i > 0 and body[i - 1].text == '##'
+                next_is_paste = j + 1 < blen and body[j + 1].text == '##'
+                va_exp = get_expanded(mdef.va_name)
+                if va_exp:
+                    inner_sub = self._substitute_body(
+                        body[i + 2:j],
+                        arg_map=arg_map,
+                        get_expanded=get_expanded,
+                        mdef=mdef,
+                        va_present=va_present,
+                        call_line=call_line,
+                    )
+                    if inner_sub:
+                        inner_sub[0] = PpTok(
+                            inner_sub[0].kind,
+                            inner_sub[0].text,
+                            inner_sub[0].line,
+                            space=t.space,
+                            hide=inner_sub[0].hide,
+                        )
+                        sub.extend(inner_sub)
+                    elif prev_is_paste or next_is_paste:
+                        sub.append(PpTok(PpKind.OTHER, '', call_line, space=t.space))
+                elif prev_is_paste or next_is_paste:
+                    sub.append(PpTok(PpKind.OTHER, '', call_line, space=t.space))
+
+                i = j + 1
+                continue
+
             # Stringification `#param`.
             if t.text == '#' and i + 1 < blen and body[i + 1].kind is PpKind.IDENT and body[i + 1].text in arg_map:
-                sub.append(_stringify(arg_map[body[i + 1].text], call_tok.line, t.space))
+                sub.append(_stringify(arg_map[body[i + 1].text], call_line, t.space))
                 i += 2
                 continue
 
             # GNU comma elision `, ## __VA_ARGS__` when variadic argument is omitted/empty.
             if (
-                mdef.variadic
-                and t.text == ','
-                and i + 2 < blen
-                and body[i + 1].text == '##'
-                and body[i + 2].kind is PpKind.IDENT
-                and body[i + 2].text == mdef.va_name
+                mdef.variadic and
+                t.text == ',' and
+                i + 2 < blen and
+                body[i + 1].text == '##' and
+                body[i + 2].kind is PpKind.IDENT and
+                body[i + 2].text == mdef.va_name
             ):
                 va_raw = arg_map[mdef.va_name]
                 if not va_raw and not va_present:
@@ -317,10 +389,10 @@ class MacroExpander:
                     i += 3
                     continue
                 va_exp = get_expanded(mdef.va_name)
-                sub.append(PpTok(t.kind, t.text, call_tok.line, space=t.space, hide=t.hide))
+                sub.append(PpTok(t.kind, t.text, call_line, space=t.space, hide=t.hide))
                 for idx_v, vt in enumerate(va_exp):
                     sub.append(PpTok(
-                        vt.kind, vt.text, call_tok.line,
+                        vt.kind, vt.text, call_line,
                         space=(True if idx_v == 0 else vt.space), hide=vt.hide,
                     ))
                 i += 3
@@ -335,25 +407,21 @@ class MacroExpander:
                 if not chosen:
                     if prev_is_paste or next_is_paste:
                         # Placemarker token for empty paste operand.
-                        sub.append(PpTok(PpKind.OTHER, '', call_tok.line, space=t.space))
+                        sub.append(PpTok(PpKind.OTHER, '', call_line, space=t.space))
                 else:
                     for idx_c, ct in enumerate(chosen):
                         sub.append(PpTok(
-                            ct.kind, ct.text, call_tok.line,
+                            ct.kind, ct.text, call_line,
                             space=(t.space if idx_c == 0 else ct.space),
                             hide=ct.hide,
                         ))
                 i += 1
                 continue
 
-            sub.append(PpTok(t.kind, t.text, call_tok.line, space=t.space, hide=t.hide))
+            sub.append(PpTok(t.kind, t.text, call_line, space=t.space, hide=t.hide))
             i += 1
 
-        new_hide = (call_tok.hide & close_tok.hide) | {mdef.name}
-        res = self._apply_pasting(sub, call_tok.line, new_hide)
-        if res:
-            res[0] = PpTok(res[0].kind, res[0].text, res[0].line, space=call_tok.space, hide=res[0].hide)
-        return res
+        return sub
 
     def _apply_pasting(self, toks: list[PpTok], line: int, hide_add: frozenset[str]) -> list[PpTok]:
         out: list[PpTok] = []

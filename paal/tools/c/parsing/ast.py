@@ -138,6 +138,7 @@ class EnumSpec(TypeSpecNode):
     tag: str | None = None
     enumerators: tuple[EnumeratorNode, ...] | None = None
     attrs: tuple[GnuAttr, ...] = ()
+    underlying: TypeNameNode | None = None
     span: SourceSpan = EMPTY_SPAN
 
 

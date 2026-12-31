@@ -55,6 +55,8 @@ class AstLowerer:
         exprs = ExprLowerer(
             self._s,
             emit_local_init=lambda a, t, i: inits.emit_local_init(a, t, i),
+            infer_array_length=lambda ty, init: inits.infer_array_length(ty, init),
+            emit_static_compound_lit=lambda ty, init: inits.emit_static_compound_lit(ty, init),
             lower_stmt=lambda st: stmts.lower_item(st),
         )
         stmts = StmtLowerer(
@@ -70,6 +72,7 @@ class AstLowerer:
             inits=inits,
             lower_compound=stmts.lower_compound,
             lower_expr=exprs.lower_expr,
+            infer_expr_type=exprs.infer_expr_type,
         )
 
         self._s.const_eval.set_infer_expr_type(exprs.infer_expr_type)

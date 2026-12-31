@@ -45,6 +45,7 @@ from ..types import EnumType
 from ..types import FieldDecl
 from ..types import FuncParamType
 from ..types import FuncType
+from ..types import IntType
 from ..types import LayoutCalculator
 from ..types import PtrType
 from ..types import RecordRefType
@@ -383,11 +384,24 @@ class TypeResolver:
         return ref
 
     def _resolve_enum(self, node: EnumSpec) -> EnumType:
+        fixed_underlying: IntType | None = None
+        if node.underlying is not None:
+            raw_u = strip_quals(self.resolve_type_name(node.underlying))
+            if isinstance(raw_u, EnumType):
+                fixed_underlying = raw_u.underlying
+            elif isinstance(raw_u, IntType):
+                fixed_underlying = raw_u
+            else:
+                raise TypeCheckError(
+                    f'enum underlying type must be an integer type, got {raw_u!r}',
+                    location=node.span.to_location(),
+                )
+
         if node.enumerators is None and node.tag is not None:
             existing = self._scopes.lookup_tag(node.tag)
             if isinstance(existing, EnumType):
                 return existing
-            ety = EnumType(tag=node.tag, underlying=C_INT)
+            ety = EnumType(tag=node.tag, underlying=fixed_underlying if fixed_underlying is not None else C_INT)
             self._scopes.define_tag(node.tag, ety)
             return ety
 
@@ -399,9 +413,12 @@ class TypeResolver:
                     next_val = self._eval_const(item.value)
                 entries.append((item.name, next_val))
                 # Register incrementally so subsequent enumerators in the same enum can reference earlier ones.
-                tmp_ty = C_INT if -0x80000000 <= next_val <= 0x7FFFFFFF else (
-                    C_ULONG if next_val > 0x7FFFFFFF else C_LONG
-                )
+                if fixed_underlying is not None:
+                    tmp_ty = fixed_underlying
+                else:
+                    tmp_ty = C_INT if -0x80000000 <= next_val <= 0x7FFFFFFF else (
+                        C_ULONG if next_val > 0x7FFFFFFF else C_LONG
+                    )
                 self._scopes.define_symbol(SymbolEntry(
                     name=item.name,
                     ty=tmp_ty,
@@ -410,7 +427,9 @@ class TypeResolver:
                 ))
                 next_val += 1
 
-        if not entries:
+        if fixed_underlying is not None:
+            underlying = fixed_underlying
+        elif not entries:
             underlying = C_UINT
         else:
             min_v = min(v for _, v in entries)
@@ -423,7 +442,10 @@ class TypeResolver:
                 underlying = C_LONG
 
         for name, val in entries:
-            const_ty = C_INT if -0x80000000 <= val <= 0x7FFFFFFF else underlying
+            if fixed_underlying is not None:
+                const_ty = fixed_underlying
+            else:
+                const_ty = C_INT if -0x80000000 <= val <= 0x7FFFFFFF else underlying
             self._scopes.define_symbol(SymbolEntry(
                 name=name,
                 ty=const_ty,

@@ -116,6 +116,7 @@ class TokenKind(Enum):
     KW_EXTENSION = '__extension__'
     KW_TYPEOF = '__typeof__'
     KW_TYPEOF_UNQUAL = 'typeof_unqual'
+    KW_AUTO_TYPE = '__auto_type'
     KW_ASM = '__asm__'
     KW_LABEL = '__label__'
     KW_INT128 = '__int128'
@@ -180,7 +181,9 @@ KEYWORDS: ta.Mapping[str, TokenKind] = frozendict({
     '__volatile__': TokenKind.KW_VOLATILE,
     'while': TokenKind.KW_WHILE,
     '_Alignas': TokenKind.KW_ALIGNAS,
+    'alignas': TokenKind.KW_ALIGNAS,
     '_Alignof': TokenKind.KW_ALIGNOF,
+    'alignof': TokenKind.KW_ALIGNOF,
     '__alignof': TokenKind.KW_ALIGNOF,
     '__alignof__': TokenKind.KW_ALIGNOF,
     '_Atomic': TokenKind.KW_ATOMIC,
@@ -191,6 +194,7 @@ KEYWORDS: ta.Mapping[str, TokenKind] = frozendict({
     '_Imaginary': TokenKind.KW_IMAGINARY,
     '_Noreturn': TokenKind.KW_NORETURN,
     '_Static_assert': TokenKind.KW_STATIC_ASSERT,
+    'static_assert': TokenKind.KW_STATIC_ASSERT,
     '_Thread_local': TokenKind.KW_THREAD_LOCAL,
     '__thread': TokenKind.KW_THREAD_LOCAL,
     '__attribute__': TokenKind.KW_ATTRIBUTE,
@@ -202,6 +206,7 @@ KEYWORDS: ta.Mapping[str, TokenKind] = frozendict({
     'typeof_unqual': TokenKind.KW_TYPEOF_UNQUAL,
     '__typeof_unqual': TokenKind.KW_TYPEOF_UNQUAL,
     '__typeof_unqual__': TokenKind.KW_TYPEOF_UNQUAL,
+    '__auto_type': TokenKind.KW_AUTO_TYPE,
     'asm': TokenKind.KW_ASM,
     '__asm': TokenKind.KW_ASM,
     '__asm__': TokenKind.KW_ASM,
@@ -274,6 +279,7 @@ BUILTIN_TYPE_TOKENS: frozenset[TokenKind] = frozenset({
     TokenKind.KW_FLOAT128,
     TokenKind.KW_FLOAT32X,
     TokenKind.KW_FLOAT64X,
+    TokenKind.KW_AUTO_TYPE,
 })
 
 ASSIGN_TOKENS: ta.Mapping[TokenKind, str] = frozendict({

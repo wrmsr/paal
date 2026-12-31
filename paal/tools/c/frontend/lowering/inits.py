@@ -680,6 +680,22 @@ class InitLowerer:
 
         return float(self._s.const_eval.eval_int(node))
 
+    def emit_static_compound_lit(self, ty: CType, init: InitList) -> str:
+        if isinstance(ty, ArrayType) and ty.length is None:
+            ty = self.infer_array_length(ty, init)
+        idx = self._s.next_static_id()
+        ir_name = f'.Lclit_{idx}'
+        data_items = self.build_static_init(ty, init)
+        self._s.globals_list.append(IrGlobal(
+            name=ir_name,
+            align=self._s.layout.align_of(ty),
+            linkage=Linkage.INTERNAL,
+            readonly=False,
+            items=tuple(data_items),
+        ))
+        self._s.defined_symbols.add(ir_name)
+        return ir_name
+
     def _try_eval_static_addr(self, node: ExprNode) -> DataSymRef | None:
         if isinstance(node, GenericExpr):
             return self._try_eval_static_addr(self._unwrap_generic(node))
@@ -704,20 +720,7 @@ class InitLowerer:
 
         if isinstance(node, CompoundLitExpr):
             ty = self._s.type_resolver.resolve_type_name(node.type_name)
-            if isinstance(ty, ArrayType) and ty.length is None:
-                ty = self.infer_array_length(ty, node.init)
-            idx = self._s.next_static_id()
-            ir_name = f'.Lclit_{idx}'
-            data_items = self.build_static_init(ty, node.init)
-            self._s.globals_list.append(IrGlobal(
-                name=ir_name,
-                align=self._s.layout.align_of(ty),
-                linkage=Linkage.INTERNAL,
-                readonly=False,
-                items=tuple(data_items),
-            ))
-            self._s.defined_symbols.add(ir_name)
-            return DataSymRef(ir_name, 0)
+            return DataSymRef(self.emit_static_compound_lit(ty, node.init), 0)
 
         if isinstance(node, IdentExpr):
             sym = self._s.scopes.lookup_symbol(node.name)

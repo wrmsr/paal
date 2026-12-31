@@ -106,9 +106,69 @@ class DeclParser:
     ##
     # GNU `__attribute__((...))` and asm label parsing.
 
+    def _at_attr(self) -> bool:
+        return self._s.at(TokenKind.KW_ATTRIBUTE) or self._s.is_c23_attr_start()
+
+    def _parse_c23_attr_specifier(self) -> list[GnuAttr]:
+        attrs: list[GnuAttr] = []
+        lb = self._s.expect(TokenKind.LBRACKET)
+        self._s.expect(TokenKind.LBRACKET, context='C23 attribute')
+        while not self._s.at_eof():
+            if self._s.at(TokenKind.RBRACKET) and self._s.peek(1).kind is TokenKind.RBRACKET:
+                break
+            if self._s.match(TokenKind.COMMA) is not None:
+                continue
+
+            name_tok = self._s.advance()
+            raw_first = name_tok.text
+            if len(raw_first) > 4 and raw_first.startswith('__') and raw_first.endswith('__'):
+                first_norm = raw_first[2:-2]
+            else:
+                first_norm = raw_first
+
+            end_span = name_tok.span
+            if self._s.at(TokenKind.COLON) and self._s.peek(1).kind is TokenKind.COLON:
+                self._s.advance()
+                self._s.advance()
+                second_tok = self._s.advance()
+                raw_second = second_tok.text
+                if len(raw_second) > 4 and raw_second.startswith('__') and raw_second.endswith('__'):
+                    second_norm = raw_second[2:-2]
+                else:
+                    second_norm = raw_second
+                end_span = second_tok.span
+                norm_name = second_norm if first_norm == 'gnu' else f'{first_norm}::{second_norm}'
+            elif first_norm == 'maybe_unused':
+                norm_name = 'unused'
+            elif first_norm == 'nodiscard':
+                norm_name = 'warn_unused_result'
+            elif first_norm == '_Noreturn':
+                norm_name = 'noreturn'
+            else:
+                norm_name = first_norm
+
+            attr_args: list[ExprNode | str] = []
+            if self._s.match(TokenKind.LPAREN) is not None:
+                if not self._s.at(TokenKind.RPAREN):
+                    attr_args.append(self._parse_attr_arg())
+                    while self._s.match(TokenKind.COMMA) is not None:
+                        attr_args.append(self._parse_attr_arg())
+                end_span = self._s.expect(TokenKind.RPAREN, context='C23 attribute args').span
+
+            attrs.append(GnuAttr(norm_name, tuple(attr_args), span=lb.span.merge(end_span)))
+            if self._s.match(TokenKind.COMMA) is None:
+                break
+
+        self._s.expect(TokenKind.RBRACKET, context='C23 attribute')
+        self._s.expect(TokenKind.RBRACKET, context='C23 attribute')
+        return attrs
+
     def parse_gnu_attrs(self) -> tuple[GnuAttr, ...]:
         attrs: list[GnuAttr] = []
-        while self._s.at(TokenKind.KW_ATTRIBUTE):
+        while self._at_attr():
+            if self._s.is_c23_attr_start():
+                attrs.extend(self._parse_c23_attr_specifier())
+                continue
             kw = self._s.advance()
             self._s.expect(TokenKind.LPAREN, context='__attribute__')
             self._s.expect(TokenKind.LPAREN, context='__attribute__')
@@ -175,7 +235,7 @@ class DeclParser:
         while True:
             if self._s.at(TokenKind.KW_ASM):
                 asm_label = self.parse_optional_asm_label()
-            elif self._s.at(TokenKind.KW_ATTRIBUTE):
+            elif self._at_attr():
                 attrs.extend(self.parse_gnu_attrs())
             else:
                 break
@@ -364,7 +424,7 @@ class DeclParser:
                 self._s.advance()
                 continue
 
-            if k is TokenKind.KW_ATTRIBUTE:
+            if self._at_attr():
                 attrs.extend(self.parse_gnu_attrs())
                 continue
 
@@ -530,8 +590,13 @@ class DeclParser:
         tag: str | None = None
         if self._s.at(TokenKind.IDENT):
             tag = self._s.advance().text
-        enumerators: list[EnumeratorNode] | None = None
+        underlying: TypeNameNode | None = None
         end_span = kw.span
+        if self._s.at(TokenKind.COLON) and self._s.is_type_name_start(1):
+            self._s.advance()
+            underlying = self.parse_type_name()
+            end_span = underlying.span
+        enumerators: list[EnumeratorNode] | None = None
         if self._s.match(TokenKind.LBRACE) is not None:
             enumerators = []
             while not self._s.at(TokenKind.RBRACE) and not self._s.at_eof():
@@ -552,14 +617,15 @@ class DeclParser:
             tag=tag,
             enumerators=tuple(enumerators) if enumerators is not None else None,
             attrs=tuple(attrs),
+            underlying=underlying,
             span=kw.span.merge(end_span),
         )
 
     ##
     # Type names & inside-out declarators.
 
-    def parse_type_name(self) -> TypeNameNode:
-        specs = self.parse_decl_specs(allow_storage=False)
+    def parse_type_name(self, *, allow_storage: bool = False) -> TypeNameNode:
+        specs = self.parse_decl_specs(allow_storage=allow_storage)
         decl: DeclaratorNode | None = None
         if self._s.at(TokenKind.STAR) or self._s.at(TokenKind.LPAREN) or self._s.at(TokenKind.LBRACKET):
             decl = self.parse_declarator(allow_abstract=True)
@@ -577,7 +643,7 @@ class DeclParser:
                 while True:
                     if self._s.peek().kind in TYPE_QUAL_TOKENS:
                         pquals.append(self._s.advance().kind.value)
-                    elif self._s.at(TokenKind.KW_ATTRIBUTE):
+                    elif self._at_attr():
                         pattrs.extend(self.parse_gnu_attrs())
                     else:
                         break
@@ -601,10 +667,12 @@ class DeclParser:
             tok = self._s.peek()
             self._s.error(f'expected declarator name, got {tok.kind.value!r} ({tok.text!r})')
 
-        # 3. Collect postfix array `[...]` and function `(...)` suffixes.
+        # 3. Collect postfix array `[...]` and function `(...)` suffixes (skipping C23 `[[...]]` attrs).
         suffixes: list[ta.Callable[[DeclaratorNode], DeclaratorNode]] = []
         while True:
-            if self._s.at(TokenKind.LBRACKET):
+            if self._s.is_c23_attr_start():
+                self.parse_gnu_attrs()
+            elif self._s.at(TokenKind.LBRACKET):
                 suffixes.append(self._parse_array_suffix())
             elif self._s.at(TokenKind.LPAREN):
                 suffixes.append(self._parse_func_suffix())

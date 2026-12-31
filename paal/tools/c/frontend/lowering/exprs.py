@@ -43,12 +43,14 @@ from ...parsing import AssignExpr
 from ...parsing import BinaryExpr
 from ...parsing import BuiltinOffsetofExpr
 from ...parsing import BuiltinTypesCompatExpr
+from ...parsing import BuiltinTypeSpec
 from ...parsing import BuiltinVaArgExpr
 from ...parsing import CallExpr
 from ...parsing import CastExpr
 from ...parsing import CharLitExpr
 from ...parsing import CommaExpr
 from ...parsing import CompoundLitExpr
+from ...parsing import DeclGroup
 from ...parsing import ExprNode
 from ...parsing import ExprStmt
 from ...parsing import FloatLitExpr
@@ -64,6 +66,7 @@ from ...parsing import StmtExpr
 from ...parsing import StringLitExpr
 from ...parsing import TernaryExpr
 from ...parsing import UnaryExpr
+from ...parsing import declarator_name
 from ...types import C_INT
 from ...types import C_LONG
 from ...types import C_USHORT
@@ -92,6 +95,7 @@ from ..literals import parse_char_literal
 from ..literals import parse_float_literal
 from ..literals import parse_int_literal
 from ..literals import parse_string_parts_typed
+from ..scopes import SymbolEntry
 from ..scopes import SymKind
 from .builtins import BuiltinLowerer
 from .state import LoweringState
@@ -151,12 +155,16 @@ class ExprLowerer:
             state: LoweringState,
             *,
             emit_local_init: ta.Callable[[IrValue, CType, ta.Any], None],
+            infer_array_length: ta.Callable[[ArrayType, ta.Any], ArrayType],
+            emit_static_compound_lit: ta.Callable[[CType, ta.Any], str],
             lower_stmt: ta.Callable[[ta.Any], None],
     ) -> None:
         super().__init__()
 
         self._s = state
         self._emit_local_init = emit_local_init
+        self._infer_array_length = infer_array_length
+        self._emit_static_compound_lit = emit_static_compound_lit
         self._lower_stmt = lower_stmt
         self._builtins = BuiltinLowerer(
             state,
@@ -164,6 +172,21 @@ class ExprLowerer:
             lower_lvalue=self.lower_lvalue,
             infer_expr_type=self.infer_expr_type,
         )
+
+    def _resolve_compound_lit_type(self, node: CompoundLitExpr) -> CType:
+        ty = self._s.type_resolver.resolve_type_name(node.type_name)
+        if isinstance(ty, ArrayType) and ty.length is None:
+            ty = self._infer_array_length(ty, node.init)
+        return ty
+
+    def _lower_compound_lit_lvalue(self, node: CompoundLitExpr) -> LValue:
+        ty = self._resolve_compound_lit_type(node)
+        if 'static' in node.type_name.specs.storage:
+            ir_name = self._emit_static_compound_lit(ty, node.init)
+            return LValue(SymAddr(ir_name, extern=False), ty)
+        slot = self._s.cur_fb().alloca(self._s.layout.size_of(ty), self._s.layout.align_of(ty), prefix='clit_')
+        self._emit_local_init(slot, ty, node.init)
+        return LValue(slot, ty)
 
     ##
     # Pure expression type inference (for `sizeof(expr)`, `typeof(expr)`, `_Generic`).
@@ -252,7 +275,7 @@ class ExprLowerer:
             return self._s.type_resolver.resolve_type_name(node.type_name)
 
         if isinstance(node, CompoundLitExpr):
-            return self._s.type_resolver.resolve_type_name(node.type_name)
+            return self._resolve_compound_lit_type(node)
 
         if isinstance(node, CallExpr):
             if isinstance(node.callee, IdentExpr):
@@ -313,9 +336,43 @@ class ExprLowerer:
             return self.infer_expr_type(self.select_generic(node))
 
         if isinstance(node, StmtExpr):
-            if node.body.items and isinstance(node.body.items[-1], ExprStmt):
+            if not node.body.items or not isinstance(node.body.items[-1], ExprStmt):
+                return C_VOID
+            self._s.scopes.push()
+            try:
+                for item in node.body.items[:-1]:
+                    if not isinstance(item, DeclGroup):
+                        continue
+                    specs = item.specs
+                    is_auto = (
+                        len(specs.type_specs) == 1 and
+                        isinstance(specs.type_specs[0], BuiltinTypeSpec) and
+                        specs.type_specs[0].name == '__auto_type'
+                    )
+                    base_ty: CType | None = None if is_auto else self._s.type_resolver.resolve_specs(specs)
+                    is_typedef = 'typedef' in specs.storage
+                    for decl_item in item.declarators:
+                        cname = declarator_name(decl_item.declarator)
+                        if not cname:
+                            continue
+                        if is_auto:
+                            if decl_item.init is None or not isinstance(decl_item.init, ExprNode):
+                                continue
+                            eff_base = strip_quals(decay_type(self.infer_expr_type(decl_item.init)))
+                        else:
+                            if base_ty is None:
+                                continue
+                            eff_base = base_ty
+                        ty = self._s.type_resolver.apply_declarator(eff_base, decl_item.declarator)
+                        if isinstance(ty, ArrayType) and ty.length is None and decl_item.init is not None:
+                            ty = self._infer_array_length(ty, decl_item.init)
+                        if is_typedef:
+                            self._s.scopes.define_typedef(cname, ty)
+                        else:
+                            self._s.scopes.define_symbol(SymbolEntry(name=cname, ty=ty, kind=SymKind.LOCAL))
                 return self.infer_expr_type(node.body.items[-1].expr)
-            return C_VOID
+            finally:
+                self._s.scopes.pop()
 
         return C_INT
 
@@ -435,10 +492,7 @@ class ExprLowerer:
             return comma_res
 
         if isinstance(node, CompoundLitExpr):
-            ty = self._s.type_resolver.resolve_type_name(node.type_name)
-            slot = self._s.cur_fb().alloca(self._s.layout.size_of(ty), self._s.layout.align_of(ty), prefix='clit_')
-            self._emit_local_init(slot, ty, node.init)
-            return self.load_lvalue(LValue(slot, ty))
+            return self.load_lvalue(self._lower_compound_lit_lvalue(node))
 
         if isinstance(node, StmtExpr):
             return self._lower_stmt_expr(node)
@@ -628,10 +682,7 @@ class ExprLowerer:
             return self.lower_lvalue(self.select_generic(node))
 
         if isinstance(node, CompoundLitExpr):
-            ty = self._s.type_resolver.resolve_type_name(node.type_name)
-            slot = self._s.cur_fb().alloca(self._s.layout.size_of(ty), self._s.layout.align_of(ty), prefix='clit_')
-            self._emit_local_init(slot, ty, node.init)
-            return LValue(slot, ty)
+            return self._lower_compound_lit_lvalue(node)
 
         raise LowerError(f'expression is not a valid lvalue: {type(node).__name__}')
 

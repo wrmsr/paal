@@ -82,6 +82,9 @@ _SUPPORTED_BUILTINS: frozenset[str] = frozenset({
     '__builtin_isinf',
     '__builtin_isfinite',
     '__builtin_object_size',
+    '__builtin_add_overflow',
+    '__builtin_sub_overflow',
+    '__builtin_mul_overflow',
 })
 
 _SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
@@ -93,11 +96,14 @@ _SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     'constructor',
     'deprecated',
     'destructor',
+    'fallthrough',
     'format',
     'gnu_inline',
     'hot',
     'malloc',
     'may_alias',
+    'maybe_unused',
+    'nodiscard',
     'noinline',
     'nonnull',
     'noreturn',
@@ -291,7 +297,7 @@ class _PpSession:
                 dline = ln[0].line
                 rest = ln[2:]
 
-                if dname in ('if', 'ifdef', 'ifndef', 'elif', 'else', 'endif'):
+                if dname in ('if', 'ifdef', 'ifndef', 'elif', 'elifdef', 'elifndef', 'else', 'endif'):
                     self._handle_conditional(dname, rest, dline, if_stack)
                     if active:
                         self._out.append('\n')
@@ -356,7 +362,10 @@ class _PpSession:
                     idx += 1
                     if nxt_ln and nxt_ln[0].text == '#':
                         # Rare directive inside macro args - execute conditionals/defines cleanly.
-                        if len(nxt_ln) >= 2 and nxt_ln[1].text in ('if', 'ifdef', 'ifndef', 'elif', 'else', 'endif'):
+                        if (
+                            len(nxt_ln) >= 2 and
+                            nxt_ln[1].text in ('if', 'ifdef', 'ifndef', 'elif', 'elifdef', 'elifndef', 'else', 'endif')
+                        ):
                             self._handle_conditional(nxt_ln[1].text, nxt_ln[2:], nxt_ln[0].line, if_stack)
                         continue
                     if if_stack and not all(st.active for st in if_stack):
@@ -405,6 +414,19 @@ class _PpSession:
             else:
                 exp = self._expander.expand(rest, in_if_expr=True)
                 cond = eval_pp_expr(exp, filename=self._cur_file, line=line) != 0
+                top.active = cond
+                if cond:
+                    top.taken = True
+            return
+        if dname in ('elifdef', 'elifndef'):
+            if not stack:
+                raise PreprocessError(f'#{dname} without matching #if', location=SourceLocation(self._cur_file, line))
+            top = stack[-1]
+            if not top.parent_active or top.taken:
+                top.active = False
+            else:
+                defined = bool(rest) and self._is_macro_defined(rest[0].text)
+                cond = defined if dname == 'elifdef' else not defined
                 top.active = cond
                 if cond:
                     top.taken = True
