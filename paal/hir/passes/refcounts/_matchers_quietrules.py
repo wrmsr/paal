@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'quiet_release_effects' (fingerprint=a7efd8d2c638767c)."""
+"""Prebuilt compiled matcher for 'quiet_release_effects' (fingerprint=cac220e5316dfcbb)."""
 import typing as ta
 
 from ...ir.ops import BuildDict as _T_BuildDict
@@ -41,6 +41,7 @@ from ...ir.ops import VirtualEnumIter as _T_VirtualEnumIter
 from ...ir.ops import VirtualSeqIter as _T_VirtualSeqIter
 from ...ir.ops import VirtualSetIter as _T_VirtualSetIter
 from ...ir.ops import VirtualTupleIter as _T_VirtualTupleIter
+from ...ir.ops import VirtualZipIter as _T_VirtualZipIter
 from .quietrules import _q_build_composite as _h__q_build_composite
 from .quietrules import _q_call_c as _h__q_call_c
 from .quietrules import _q_close as _h__q_close
@@ -72,7 +73,7 @@ from .quietrules import _q_virtual_tuple_iter as _h__q_virtual_tuple_iter
 
 MATCHER_NAME: str = 'quiet_release_effects'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = 'a7efd8d2c638767c3dfaa1cfbd71922574208d0947dac7fa46704b804bfaba68'
+FINGERPRINT: str = 'cac220e5316dfcbbf37b3fd8f6a3688eaeb7016164bc2b48686614dc9021933f'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_q_load_stack',
@@ -139,5 +140,6 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_VirtualSeqIter: _h__q_virtual_ref_iter,
     _T_VirtualSetIter: _h__q_virtual_ref_iter,
     _T_VirtualTupleIter: _h__q_virtual_tuple_iter,
+    _T_VirtualZipIter: _h__q_virtual_tuple_iter,
 })
 FALLBACK = None

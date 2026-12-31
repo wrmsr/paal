@@ -99,6 +99,8 @@ OP_MAT_BOUND_METHOD: int = 33
 OP_MAT_RECORD_ALLOC: int = 34
 OP_MAT_RECORD_CTOR: int = 35
 OP_MAT_FUNC: int = 36
+OP_MAT_INT_LIST: int = 37
+OP_FREE_INT_LISTS: int = 38
 
 OP_XCLOSE: int = 40
 OP_XCLOSE_MANY: int = 41
@@ -547,6 +549,20 @@ class SiteProgram:
         for a in field_args:
             self._u16(a)
         return vref_temp(dst)
+
+    def mat_int_list(self, v_hdr: int, *, dst_tmp: int | None = None) -> int:
+        dst = self.alloc_tmp() if dst_tmp is None else dst_tmp
+        self._u8(OP_MAT_INT_LIST)
+        self._u16(dst)
+        self._u16(v_hdr)
+        return vref_temp(dst)
+
+    def free_int_lists(self, v_buf: int, n_slots: int) -> None:
+        if n_slots <= 0:
+            return
+        self._u8(OP_FREE_INT_LISTS)
+        self._u16(v_buf)
+        self._u16(n_slots)
 
     # Closing, locks, refills, checks
 

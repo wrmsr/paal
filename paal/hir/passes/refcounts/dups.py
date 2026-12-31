@@ -8,6 +8,9 @@ from ...ir.graphs import Branch
 from ...ir.graphs import Graph
 from ...ir.graphs import Leave
 from ...ir.graphs import is_graph_immortal
+from ...ir.ops import ArrayBuf
+from ...ir.ops import ArrayCacheSuspend
+from ...ir.ops import ArrayUnlock
 from ...ir.ops import BoxBool
 from ...ir.ops import BuildDict
 from ...ir.ops import BuildList
@@ -21,6 +24,8 @@ from ...ir.ops import GuardIs
 from ...ir.ops import IsNone
 from ...ir.ops import Item
 from ...ir.ops import ListAppend
+from ...ir.ops import ListExtend
+from ...ir.ops import ListReversePrefix
 from ...ir.ops import LoadField
 from ...ir.ops import LoadLocal
 from ...ir.ops import LoadTupleItem
@@ -32,11 +37,13 @@ from ...ir.ops import SetFuncAttr
 from ...ir.ops import StoreDictItem
 from ...ir.ops import StoreField
 from ...ir.ops import StoreListInt
+from ...ir.ops import StoreListSlice
 from ...ir.ops import StoreLocal
 from ...ir.ops import SwapLocal
 from ...ir.ops import TupleItem
 from ...ir.ops import VirtualRecord
 from ...ir.ops import VirtualTupleIter
+from ...ir.ops import VirtualZipIter
 from ...ir.optraits import FRESH_OWNED_OPS
 from ...ir.optraits import is_virtual_ref_iter
 from ...ir.reps import Rep
@@ -117,7 +124,7 @@ def _record_op_src_events(
         _add(op.args[0])
         return
 
-    if isinstance(op, VirtualTupleIter):
+    if isinstance(op, (VirtualTupleIter, VirtualZipIter)):
         for a in op.args:
             _add(a)
         return
@@ -1147,6 +1154,131 @@ def borrow_tuple_items(order: list[Block]) -> bool:
                 mid = ops[j]
                 if isinstance(mid, Release) and any(a is op for a in mid.args[1:]):
                     mid.args = [mid.args[0], *(a for a in mid.args[1:] if a is not op)]
+                if mid.state is not None:
+                    mid.state = mid.state.replace_borrowed_dup(op, op)
+
+            bi.mark_deleted(i_kill)
+            changed = True
+
+        bi.compact()
+
+    return changed
+
+
+_LOCKED_LIST_MUT_OPS = (
+    StoreListInt,
+    ListAppend,
+    ListExtend,
+    ListReversePrefix,
+    StoreListSlice,
+    ArrayUnlock,
+    ArrayCacheSuspend,
+)
+
+
+def borrow_locked_list_items(order: list[Block]) -> bool:
+    """
+    Mark intra-block locked `Item(list, lst, idx, ArrayBuf(lock_slot>=0), ArrayLen)` as `borrowed=True` and delete
+    their matching `Close`/`Release` when all uses before the kill strictly borrow the element and no list mutation,
+    unlock, or clobbering op occurs in between (zero INCREF/DECREF on the hot path; cold leaves materialize via
+    `sr_dup`, and contended `buf == NULL` leaves cleanly without leaking).
+    """
+
+    has_li = False
+    for b in order:
+        for op in b.ops:
+            if (
+                    isinstance(op, Item) and
+                    op.kind is list and
+                    not op.borrowed and
+                    op.landing is None and
+                    len(op.args) == 4 and
+                    isinstance(op.args[2], ArrayBuf) and
+                    op.args[2].lock_slot >= 0
+            ):
+                has_li = True
+                break
+        if has_li:
+            break
+    if not has_li:
+        return False
+
+    use_blocks, idx_by_block = _build_indices(order, track_src_events=True)
+    changed = False
+    for b in order:
+        if not b.ops:
+            continue
+        bi = idx_by_block[b]
+        ops = bi.ops
+        deleted = bi.deleted
+        for i in range(len(ops)):
+            if i in deleted:
+                continue
+            op = ops[i]
+            if not (
+                    isinstance(op, Item) and
+                    op.kind is list and
+                    not op.borrowed and
+                    op.landing is None and
+                    len(op.args) == 4 and
+                    isinstance(op.args[2], ArrayBuf) and
+                    op.args[2].lock_slot >= 0
+            ):
+                continue
+
+            lst = op.args[0]
+            if lst is op or lst.rep is not Rep.REF or use_blocks.get(op) != {b}:
+                continue
+            if op in bi.phi_uses or op in bi.term_uses:
+                continue
+
+            i_kill = bi.last_use(op)
+            if i_kill <= i:
+                continue
+            kill_op = ops[i_kill]
+            if not is_kill_op(kill_op, op) or (isinstance(kill_op, Release) and len(kill_op.args) > 1):
+                continue
+
+            lst_kind = bi.classify_src(i, lst)
+            if lst_kind == 'borrowed':
+                continue
+            if bi.first_src_kill_or_clobber_between(lst, lst_kind, i, i_kill) >= 0:
+                continue
+
+            # Ensure no list mutation, unlock, or clobbering op runs while borrowing from the locked ob_item array.
+            ok = True
+            for j in range(i + 1, i_kill):
+                if j in deleted:
+                    continue
+                mid = ops[j]
+                if not is_non_clobbering(mid) or isinstance(mid, _LOCKED_LIST_MUT_OPS):
+                    ok = False
+                    break
+            if not ok:
+                continue
+
+            op_uses = bi.iter_live_uses(op, lo=i, hi=i_kill)
+            for j in op_uses:
+                mid = ops[j]
+                if any(a is op for a in mid.args) and not op_borrows_arg(mid, op):
+                    ok = False
+                    break
+                if state_has_ctor_inst(mid, op):
+                    ok = False
+                    break
+                if mid.state is not None and (
+                        any(v is op for _, v in mid.state.pending) or
+                        any(v is op for _, v in mid.state.live)
+                ):
+                    ok = False
+                    break
+
+            if not ok:
+                continue
+
+            op.borrowed = True
+            for j in op_uses:
+                mid = ops[j]
                 if mid.state is not None:
                     mid.state = mid.state.replace_borrowed_dup(op, op)
 

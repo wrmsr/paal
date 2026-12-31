@@ -308,7 +308,10 @@ def _alloc_runtime_parts(
         extra_pins: list[object],
 ) -> tuple[SiteWords, list[int], list[int], GlobalCacheCells | None, DepSet | None]:
     site_words = SiteWords()
-    site_word_addrs: list[int] = [site_words.words(sw.count, sw.initial) for sw in site_word_specs]
+    site_word_addrs: list[int] = [
+        site_words.words_from(sw.values) if sw.values else site_words.words(sw.count, sw.initial)
+        for sw in site_word_specs
+    ]
 
     subtype_table_addrs: list[int] = []
     gc_collected = False

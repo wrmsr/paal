@@ -22,6 +22,7 @@ from .ops import BoolOf
 from .ops import BoxBool
 from .ops import BoxFloat
 from .ops import BoxInt
+from .ops import BuildIntList
 from .ops import Close
 from .ops import Dup
 from .ops import FloatBinary
@@ -32,12 +33,18 @@ from .ops import GuardUnshadowed
 from .ops import GuardVersionSet
 from .ops import IntBinary
 from .ops import IntCompare
+from .ops import IntListAppend
+from .ops import IntListItem
+from .ops import IntListLen
+from .ops import IntListStore
 from .ops import IntToFloat
+from .ops import IntWideChain
 from .ops import IsNone
 from .ops import IsSame
 from .ops import IsTrue
 from .ops import LoadField
 from .ops import MaterializeLocal
+from .ops import Null
 from .ops import Op
 from .ops import StoreLocal
 from .ops import SwapLocal
@@ -238,6 +245,114 @@ def verify(graph: Graph, *, op_matcher: CompiledMatcher[None, None] | None = Non
             defined_at(v, b, end, f'{b.name}\'s terminator')
 
         _verify_term(b, term)
+
+    _verify_exact_i64_confinement(order)
+    _verify_raw_int_list_confinement(order)
+
+
+def _verify_raw_int_list_confinement(order: list[Block]) -> None:
+    """Enforce that `BuildIntList` handles (and their Phis) never escape into generic REF ops or terminators."""
+
+    raw_ils: set[Value] = {
+        op
+        for b in order
+        for op in b.ops
+        if isinstance(op, BuildIntList)
+    }
+    if not raw_ils:
+        return
+
+    changed = True
+    while changed:
+        changed = False
+        for b in order:
+            for phi in b.phis:
+                if phi not in raw_ils and any(v in raw_ils for v in phi.incoming):
+                    raw_ils.add(phi)
+                    changed = True
+
+    for b in order:
+        for phi in b.phis:
+            if phi in raw_ils:
+                for inc in phi.incoming:
+                    if inc not in raw_ils and not isinstance(inc, Null):
+                        raise VerifyError(
+                            f'raw int-list phi {phi.name} takes non-int-list value {inc.name}',
+                        )
+
+        for op in b.ops:
+            for ai, a in enumerate(op.args):
+                if a not in raw_ils:
+                    continue
+                if ai == 0 and isinstance(op, (IntListAppend, IntListItem, IntListStore, IntListLen, MaterializeLocal)):
+                    continue
+                if ai == 0 and isinstance(op, BuildIntList) and op.alt_slot >= 0:
+                    continue
+                raise VerifyError(f'raw int-list {a.name} escapes into {_what(op)} arg {ai}')
+
+            if op.state is not None:
+                for dv in op.state.drops:
+                    if dv in raw_ils:
+                        raise VerifyError(f'raw int-list {dv.name} in drops of {_what(op)}')
+                for e in op.state.stack:
+                    if e.value in raw_ils and (e.dup or e.local is not None):
+                        raise VerifyError(f'raw int-list {e.value.name} in invalid stack entry of {_what(op)}')
+
+        term = b.term
+        if term is not None:
+            tst = getattr(term, 'state', None)
+            state_vals: set[Value] = set(tst.values()) if tst is not None else set()
+            if tst is not None:
+                for dv in tst.drops:
+                    if dv in raw_ils:
+                        raise VerifyError(f'raw int-list {dv.name} in drops of {b.name}\'s terminator')
+            for v in term.operands():
+                if v in raw_ils and v not in state_vals:
+                    raise VerifyError(f'raw int-list {v.name} escapes into {b.name}\'s terminator')
+
+
+def _verify_exact_i64_confinement(order: list[Block]) -> None:
+    """Enforce that `IntWideChain(mode='exact_i64')` values never escape into s59-only ops or terminators."""
+
+    exact_vals: set[Value] = {
+        op
+        for b in order
+        for op in b.ops
+        if isinstance(op, IntWideChain) and op.mode == 'exact_i64'
+    }
+    if not exact_vals:
+        return
+
+    # Transitively taint any Phi carrying an exact_i64 value.
+    changed = True
+    while changed:
+        changed = False
+        for b in order:
+            for phi in b.phis:
+                if phi not in exact_vals and any(v in exact_vals for v in phi.incoming):
+                    exact_vals.add(phi)
+                    changed = True
+
+    for b in order:
+        for op in b.ops:
+            for ai, a in enumerate(op.args):
+                if a not in exact_vals:
+                    continue
+                if isinstance(op, BoxInt):
+                    continue
+                if isinstance(op, MaterializeLocal) and ai == 0:
+                    continue
+                if isinstance(op, IntWideChain) and op.mode == 'wrap_u64':
+                    continue
+                raise VerifyError(f'exact_i64 value {a.name} escapes into {_what(op)} arg {ai}')
+
+        term = b.term
+        if term is not None:
+            tst = getattr(term, 'state', None)
+            state_vals: set[Value] = set(tst.values()) if tst is not None else set()
+            for v in term.operands():
+                if v in exact_vals and v not in state_vals:
+                    raise VerifyError(f'exact_i64 value {v.name} escapes into {b.name}\'s terminator')
 
 
 def is_op(v: Value) -> bool:

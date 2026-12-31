@@ -63,6 +63,18 @@ class SiteWords:
 
         return addr
 
+    def words_from(self, values: tuple[int, ...] | list[int]) -> int:
+        """Allocate `len(values)` contiguous 64-bit words initialized from signed/unsigned `values`."""
+
+        count = len(values)
+        addr = self.words(count, 0)
+        if count and self._cur is not None:
+            cur = self._cur
+            base_idx = self._cur_idx - count
+            for at, v in enumerate(values):
+                cur.write_u64(base_idx + at, v & 0xFFFFFFFFFFFFFFFF)
+        return addr
+
     def detach(self) -> _rt.RawWords | tuple[_rt.RawWords, ...] | None:
         """
         Release the backing buffer(s) as a minimal GC-free keepalive: `None` if unused, the bare `_rt.RawWords`

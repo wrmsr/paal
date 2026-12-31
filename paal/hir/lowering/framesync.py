@@ -15,6 +15,7 @@ from ...utils import check
 from ...utils.abstract import Abstract
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualRecord
+from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import NO_RELEASE_STATIC_OPS
 from ..ir.optraits import is_virtual_composite
 from ..ir.reps import Rep
@@ -213,6 +214,16 @@ class StandardFrameSync(FrameSync):
                     out[index] = ref
                 continue
 
+            if is_raw_int_list_val(v):
+                ref = mat.materialize_local_int_list(
+                    index,
+                    v,
+                    mir.val(live[index]) if index in live else None,
+                )
+                if need:
+                    out[index] = ref
+                continue
+
             res = mat.materialize_local(
                 index,
                 mir.val(v),
@@ -367,7 +378,8 @@ class StandardFrameSync(FrameSync):
                     entry.owned and
                     not entry.dup and
                     v.rep is Rep.REF and
-                    type(v) not in NO_RELEASE_STATIC_OPS
+                    type(v) not in NO_RELEASE_STATIC_OPS and
+                    not is_raw_int_list_val(v)
                 ):
                     b.sr_xclose(mir.val(v))
 
@@ -381,6 +393,7 @@ class StandardFrameSync(FrameSync):
             self._addr.set_frame_sp(base + len(res_forms))
 
         b.set_instr_ptr(next_off)
+        self._locks.emit_free_all_int_lists()
         b.ret(DEOPT_SENTINEL)
 
     def emit_leave_after_call(

@@ -25,6 +25,7 @@ from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
 from ..ir.states import StackEntry
 from ..matching import RuleBuilder
 from ..matching import RuleSet
@@ -165,10 +166,30 @@ def _vi_set(ctx: VirtualIterLowerCtx, vsi_s: VirtualSetIter) -> None:
     )
 
 
+def _vi_zip(ctx: VirtualIterLowerCtx, vzi: VirtualZipIter) -> None:
+    lo = ctx.lo
+    mir = lo.mir
+    term = ctx.term
+    vi = mir.viter
+    mir.note(term.instr)
+    lo.loops.for_iter_virtual_zip(
+        vzi.kind0,
+        mir.obj(vzi.args[0]),
+        vzi.kind1,
+        mir.obj(vzi.args[1]),
+        vi.idx[vzi],
+        lo.addr.stack_slot(term.instr.stack_depth),
+        check.not_none(vi.zip_val_home),
+        mir.label(term.body),
+        mir.label(term.exhausted),
+    )
+
+
 def _viter_lower_rules() -> RuleSet[VirtualIterLowerCtx, None]:
     rb: RuleBuilder[VirtualIterLowerCtx, None] = RuleBuilder(name='lower_viter_for_iter')
     rb.dispatch((VirtualSeqIter, VirtualEnumIter), _vi_seq_or_enum)
     rb.dispatch(VirtualTupleIter, _vi_tuple)
+    rb.dispatch(VirtualZipIter, _vi_zip)
     rb.dispatch(VirtualRangeIter, _vi_range)
     rb.dispatch(VirtualDictIter, _vi_dict)
     rb.dispatch(VirtualSetIter, _vi_set)

@@ -82,6 +82,9 @@ from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
+from ..ir.ops import ZipVal
+from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import is_virtual_composite
 from ..ir.reps import Rep
 from ..ir.states import StackEntry
@@ -239,6 +242,7 @@ def _lower_pop_except(lo: LowerRuleCtx, op: PopExcept) -> LowerResult | None:
     for v in state.drops:
         b.sr_xclose(mir.val(v))
     b.set_instr_ptr(op.next_offset)
+    lo.locks.emit_free_all_int_lists()
     b.ret(DEOPT_SENTINEL)
     b.block(ok_back, cold=True)
     for form in made:
@@ -253,6 +257,12 @@ def _lower_materialize_local(lo: LowerRuleCtx, op: MaterializeLocal) -> LowerRes
     mir = lo.mir
     if is_virtual_composite(op.args[0]):
         return lo.mat.materialize_vr(
+            op.index,
+            op.args[0],
+            mir.val(op.args[1]) if len(op.args) > 1 else None,
+        )
+    if is_raw_int_list_val(op.args[0]):
+        return lo.mat.materialize_local_int_list(
             op.index,
             op.args[0],
             mir.val(op.args[1]) if len(op.args) > 1 else None,
@@ -768,6 +778,11 @@ def _lower_dict_iter_val(lo: LowerRuleCtx, op: DictIterVal) -> LowerResult:
 
 
 @_iters.on(group='iters')
+def _lower_zip_val(lo: LowerRuleCtx, op: ZipVal) -> LowerResult:
+    return lo.mir.b.load(check.not_none(lo.mir.viter.zip_val_home), ty=Ty.L)
+
+
+@_iters.on(group='iters')
 def _lower_range_idx(lo: LowerRuleCtx, op: RangeIdx) -> LowerResult:
     return lo.mir.b.load(check.not_none(lo.mir.viter.range_idx_home), ty=Ty.L)
 
@@ -868,6 +883,12 @@ def _lower_virtual_enum_iter(lo: LowerRuleCtx, op: VirtualEnumIter) -> LowerResu
 def _lower_virtual_tuple_iter(lo: LowerRuleCtx, op: VirtualTupleIter) -> LowerResult:
     init_idx = len(op.args) - 1 if op.reverse else 0
     lo.mir.b.store(MirConst(init_idx), lo.mir.viter.idx[op], ty=Ty.L)
+    return lo.assets.const(None)
+
+
+@_virtuals.on(group='virtuals')
+def _lower_virtual_zip_iter(lo: LowerRuleCtx, op: VirtualZipIter) -> LowerResult:
+    lo.mir.b.store(MirConst(0), lo.mir.viter.idx[op], ty=Ty.L)
     return lo.assets.const(None)
 
 

@@ -27,6 +27,7 @@ from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
 from ..ir.optraits import is_virtual_composite
 from ..ir.reps import Rep
 from ..ir.states import FrameState
@@ -593,6 +594,15 @@ def materialize_viter_slots(
 
         elif isinstance(ev, VirtualTupleIter):
             _mat_vtuple(mir, assets, addr, ev, depth)
+
+        elif isinstance(ev, VirtualZipIter):
+            idx = b.load(vi.idx[ev], ty=Ty.L)
+            it = check.not_none(b.call(
+                assets.helper('ll_make_zip2_iter_steal'),
+                [(Ty.L, mir.val(ev.args[0])), (Ty.L, mir.val(ev.args[1])), (Ty.L, idx)],
+                ty=Ty.L,
+            ))
+            _store_mat_iter(mir, addr, it, depth)
 
         elif isinstance(ev, VirtualRangeIter):
             cur = b.load(vi.range_cur[ev], ty=Ty.L)

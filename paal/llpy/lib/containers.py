@@ -122,6 +122,7 @@ ARR_ITER_INDEX_OFF: int = _ARR_LAY.arrayiter_index_offset
 ARRAYITER_TYPE_ADDR: int = id(type(iter(array.array('i'))))
 PY_SSIZE_T_MAX: int = ScalarInt((1 << 63) - 1)
 ENUM_TYPE_ADDR: int = LL['enum_type_addr']
+ZIP_TYPE_ADDR: int = id(zip)
 REVERSED_TYPE_ADDR: int = LL['reversed_type_addr']
 LISTREVITER_TYPE_ADDR: int = LL['list_reviter_type_addr']
 CALLITER_TYPE_ADDR: int = LL['calliter_type_addr']
@@ -1221,6 +1222,29 @@ def ll_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     cpy.Py_DecRef(start)
     cpy.Py_DecRef(seq_iter)
     return en
+
+
+# cpy: Python/bltinmodule.c:zip_new, Python/bltinmodule.c:zipobject
+@mir_fn
+def ll_make_zip2_iter_steal(seq0_ref: sr, seq1_ref: sr, idx: i64) -> ptr:
+    it0: ptr = ll_make_seq_iter_steal(seq0_ref, idx)
+    if unlikely(it0 == NULL):
+        s1: ptr = stub_call(ll_sr_as_object_steal, seq1_ref)
+        cpy.Py_DecRef(s1)
+        return NULL
+
+    it1: ptr = ll_make_seq_iter_steal(seq1_ref, idx)
+    if unlikely(it1 == NULL):
+        cpy.Py_DecRef(it0)
+        return NULL
+
+    args: ptr = stack_alloc(16)
+    store_ptr(args, 0, it0)
+    store_ptr(args, 8, it1)
+    z: ptr = cpy.PyObject_Vectorcall(ZIP_TYPE_ADDR, args, 2, NULL)
+    cpy.Py_DecRef(it0)
+    cpy.Py_DecRef(it1)
+    return z
 
 
 # cpy: Objects/dictobject.c:dictiter_new, Objects/dictobject.c:dictiterobject
@@ -2871,6 +2895,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_make_bytes_slice_iter_steal', ll_make_bytes_slice_iter_steal)
     reg.register('ll_make_tuple_slice_iter_steal', ll_make_tuple_slice_iter_steal)
     reg.register('ll_make_enum_iter_steal', ll_make_enum_iter_steal)
+    reg.register('ll_make_zip2_iter_steal', ll_make_zip2_iter_steal)
     reg.register('ll_make_dict_iter_steal', ll_make_dict_iter_steal)
     reg.register('ll_make_set_iter_steal', ll_make_set_iter_steal)
     reg.register('ll_make_range_iter', ll_make_range_iter)

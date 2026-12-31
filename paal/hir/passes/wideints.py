@@ -23,7 +23,9 @@ from ...utils import check
 from ..ir.graphs import STATE_TERM_TYPES
 from ..ir.graphs import Block
 from ..ir.graphs import Graph
+from ..ir.ops import ArrayIntItem
 from ..ir.ops import BoxInt
+from ..ir.ops import BytesItem
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -33,13 +35,17 @@ from ..ir.ops import Dup
 from ..ir.ops import IntArithObj
 from ..ir.ops import IntBinary
 from ..ir.ops import IntBitop
+from ..ir.ops import IntListItem
+from ..ir.ops import IntListLen
 from ..ir.ops import IntMask
 from ..ir.ops import IntWideChain
 from ..ir.ops import LoadLocal
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import TupleIntItem
 from ..ir.ops import UnboxInt
+from ..ir.ops import is_exact_i64_val
 from ..ir.reps import Rep
 from ..ir.values import Value
 from .base import Pass
@@ -55,6 +61,8 @@ _I64_MAX = (1 << 63) - 1
 _MAX_CHAIN_LEN = 12
 
 _WRAP_OPS: frozenset[str] = frozenset(('add', 'sub', 'mul', 'lshift', 'and', 'or', 'xor'))
+_EXACT_I64_OPS: frozenset[str] = frozenset(('lshift', 'rshift', 'and', 'or', 'xor', 'add', 'sub'))
+_EXACT_I64_OVF_OPS: frozenset[str] = frozenset(('lshift', 'add', 'sub'))
 _WIDE_START_OPS: frozenset[str] = frozenset(('mul', 'add', 'sub', 'lshift'))
 _WIDE_MID_OPS: frozenset[str] = frozenset(('add', 'sub', 'or', 'xor', 'rshift'))
 _WIDE_END_OPS: frozenset[str] = frozenset(('mod', 'and', 'rshift'))
@@ -69,7 +77,19 @@ _PURE_INTERVENING_OPS: tuple[type[Op], ...] = (
     ConstFloat,
     LoadLocal,
     Null,
+    IntListLen,
 )
+
+# Non-mutating `Rep.INT` loads that can be hoisted before `chain[0]` (and re-stated to `first_state` if checked)
+# when no op in the chain can raise a Python exception before them.
+_HOISTABLE_INT_LOAD_OPS: tuple[type[Op], ...] = (
+    TupleIntItem,
+    IntListItem,
+    BytesItem,
+    ArrayIntItem,
+)
+
+_NON_RAISING_INT_BINOPS: frozenset[str] = frozenset(('add', 'sub', 'mul', 'and', 'or', 'xor', 'min', 'max'))
 
 
 def _strip_dup(v: Value) -> Value:
@@ -179,7 +199,7 @@ def _try_fuse_unboxed_at(
         op_uses: dict[Value, int],
         state_uses: dict[Value, int],
         non_op_used: set[Value],
-) -> tuple[int, int, int, list[Op], list[UnboxInt], list[IntBinary], set[Op]] | None:
+) -> tuple[int, int, int, list[Op], list[Op], list[IntBinary], set[Op]] | None:
     end_op = block.ops[end_idx]
     if type(end_op) is not IntBinary or end_op.op not in _WIDE_END_OPS:
         return None
@@ -307,30 +327,59 @@ def _try_fuse_unboxed_at(
     chain_set: set[Op] = set(ops_only)
     intermediates: set[Value] = set(ops_only[:-1])
 
-    # Collect pure / `UnboxInt` intervening ops to hoist cleanly right before `first_pos`.
-    # Every hoisted `UnboxInt` gets `state = first_state` (deopting safely before the pure integer chain begins).
+    # Collect pure / `UnboxInt` / non-mutating int-load intervening ops to hoist cleanly right before `first_pos`.
+    # Every hoisted leaving op gets `state = first_state` (deopting safely before the pure integer chain begins),
+    # permitted only when no earlier op in the chain (`op_pos[o] < mid_i`) can raise a Python exception before it.
     # In `wrap_u64` mode, single-use wrapping side-operand `IntBinary` ops (e.g. `(c << 40)` in
     # `((a * b + (c << 40)) ^ d) & mask`) can also be hoisted and made unchecked mod-2**64.
+    def _op_never_raises(o: IntBinary) -> bool:
+        if o.op in _NON_RAISING_INT_BINOPS:
+            return True
+        if o.op in ('lshift', 'rshift'):
+            ck_r = _const_i64(o.args[1])
+            return ck_r is not None and ck_r >= 0
+        if o.op == 'mod':
+            cm_r = _const_i64(o.args[1])
+            return cm_r is not None and cm_r != 0
+        return False
+
+    prior_never_raises = _op_never_raises(first_op)
     hoist_ops: list[Op] = []
-    restate_unboxes: list[UnboxInt] = []
+    restate_ops: list[Op] = []
     unwrap_side_ops: list[IntBinary] = []
+    unwrap_set_cur: set[Op] = set()
     for mid_i in range(first_pos + 1, last_pos):
         mid_op = block.ops[mid_i]
         if mid_op in chain_set:
+            if isinstance(mid_op, IntBinary) and not _op_never_raises(mid_op):
+                prior_never_raises = False
             continue
         if isinstance(mid_op, _PURE_INTERVENING_OPS):
+            if any(a in chain_set or a in unwrap_set_cur for a in mid_op.args):
+                return None
             hoist_ops.append(mid_op)
             continue
         if type(mid_op) is UnboxInt:
-            if first_state is None:
+            if first_state is None or not prior_never_raises:
                 return None
-            if mid_op.args[0] in chain_set:
+            if mid_op.args[0] in chain_set or mid_op.args[0] in unwrap_set_cur:
                 return None
             hoist_ops.append(mid_op)
-            restate_unboxes.append(mid_op)
+            restate_ops.append(mid_op)
+            continue
+        if isinstance(mid_op, _HOISTABLE_INT_LOAD_OPS):
+            if any(a in chain_set or a in unwrap_set_cur for a in mid_op.args):
+                return None
+            if mid_op.state is not None:
+                if first_state is None or not prior_never_raises:
+                    return None
+                restate_ops.append(mid_op)
+            hoist_ops.append(mid_op)
             continue
         if type(mid_op) is IntBinary and all(a not in chain_set for a in mid_op.args):
             if not mid_op.checked and not mid_op.wrapping and mid_op.state is None:
+                if any(a in unwrap_set_cur for a in mid_op.args):
+                    return None
                 hoist_ops.append(mid_op)
                 continue
             if (
@@ -345,12 +394,28 @@ def _try_fuse_unboxed_at(
             ):
                 hoist_ops.append(mid_op)
                 unwrap_side_ops.append(mid_op)
+                unwrap_set_cur.add(mid_op)
+                continue
+            if (
+                first_state is not None and
+                prior_never_raises and
+                not any(a in unwrap_set_cur for a in mid_op.args) and (
+                    mid_op.op in _NON_RAISING_INT_BINOPS or (
+                        mid_op.op == 'rshift' and
+                        (ck_m := _const_i64(mid_op.args[1])) is not None and
+                        0 <= ck_m < 64
+                    )
+                )
+            ):
+                hoist_ops.append(mid_op)
+                if mid_op.state is not None:
+                    restate_ops.append(mid_op)
                 continue
         return None
 
     # Every unwrapped side-op must feed solely into `chain_set | unwrap_side_ops` (never outside the wrapping mask).
     if unwrap_side_ops:
-        unwrap_set: set[Op] = set(unwrap_side_ops)
+        unwrap_set: set[Op] = unwrap_set_cur
         wrap_consumers: set[Op] = chain_set | unwrap_set
         consumed_in_wrap: set[Value] = {a for co in wrap_consumers for a in co.args}
         if any(so not in consumed_in_wrap for so in unwrap_side_ops):
@@ -359,7 +424,7 @@ def _try_fuse_unboxed_at(
     else:
         unwrap_set = set()
 
-    internal_state_ops: set[Op] = chain_set | set(restate_unboxes) | unwrap_set
+    internal_state_ops: set[Op] = chain_set | set(restate_ops) | unwrap_set
     if not _chain_state_uses_internal_only(internal_state_ops, intermediates, state_uses):
         return None
 
@@ -412,7 +477,7 @@ def _try_fuse_unboxed_at(
     graph.add(fused)
     emit_ops: list[Op] = [*hoist_ops, fused]
     remove_set: set[Op] = chain_set | set(hoist_ops)
-    return first_pos, last_pos, first_pos, emit_ops, restate_unboxes, unwrap_side_ops, remove_set
+    return first_pos, last_pos, first_pos, emit_ops, restate_ops, unwrap_side_ops, remove_set
 
 
 ##
@@ -425,27 +490,138 @@ def _extract_boxed_leaf(
         owned_boxes: set[Op],
         op_pos: dict[Op, int],
         dom_unboxed: dict[Value, Value],
+        *,
+        allow_exact_i64: bool = False,
 ) -> tuple[int, int | None] | None:
     sv = _strip_dup(v)
     c = _const_i64(sv)
     if c is not None:
         return -1, c
     if type(sv) is BoxInt and sv.args[0].rep is Rep.INT:
+        if not allow_exact_i64 and is_exact_i64_val(sv.args[0]):
+            return None
         if sv in op_pos:
             owned_boxes.add(sv)
         idx = len(args_out)
         args_out.append(sv.args[0])
         return idx, None
     if type(sv) is MaterializeLocal and len(sv.args) == 1 and sv.args[0].rep is Rep.INT:
+        if not allow_exact_i64 and is_exact_i64_val(sv.args[0]):
+            return None
         idx = len(args_out)
         args_out.append(sv.args[0])
         return idx, None
     ub = dom_unboxed.get(sv)
-    if ub is not None:
+    if ub is not None and (allow_exact_i64 or not is_exact_i64_val(ub)):
         idx = len(args_out)
         args_out.append(ub)
         return idx, None
     return None
+
+
+def _plan_boxed_chain_cleanup(
+        block: Block,
+        all_chain_ops: list[Op],
+        end_op: Op,
+        owned_boxes: set[Op],
+        op_pos: dict[Op, int],
+        op_uses: dict[Value, int],
+        close_uses: dict[Value, int],
+        state_uses: dict[Value, int],
+        non_op_used: set[Value],
+        *,
+        can_leave: bool,
+) -> tuple[int, int, list[Op], list[Op], set[Op]] | None:
+    """
+    Validate and plan hoisting/cleanup for a boxed chain `[first_pos .. last_pos]` in `block`.
+    Returns `(first_pos, last_pos, hoist_ops, restate_ops, remove_set)` or `None`.
+    """
+
+    chain_set: set[Op] = set(all_chain_ops)
+    positions = sorted(op_pos[o] for o in chain_set)
+    first_pos, last_pos = positions[0], positions[-1]
+    if op_pos[end_op] != last_pos:
+        return None
+
+    first_op = block.ops[first_pos]
+    first_state = first_op.state
+    if can_leave and first_state is None:
+        return None
+
+    kept_state_vals: set[Value] = set(first_state.values()) if (can_leave and first_state is not None) else set()
+
+    block_close_counts: dict[Value, int] = {}
+    for o in block.ops:
+        if type(o) is Close:
+            a0 = o.args[0]
+            block_close_counts[a0] = block_close_counts.get(a0, 0) + 1
+
+    dead_boxes: set[Op] = {
+        bx
+        for bx in owned_boxes
+        if (
+            bx not in kept_state_vals and
+            bx not in non_op_used and
+            block_close_counts.get(bx, 0) == close_uses.get(bx, 0) and
+            op_uses.get(bx, 0) == sum(
+                1
+                for co in chain_set
+                for a in co.args
+                if a is bx
+            )
+        )
+    }
+    boxed_interm: set[Value] = {o for o in all_chain_ops if o is not end_op} | dead_boxes
+
+    for bi in boxed_interm:
+        if block_close_counts.get(bi, 0) != close_uses.get(bi, 0):
+            return None
+
+    kill_closes: set[Op] = {o for o in block.ops if type(o) is Close and o.args[0] in boxed_interm}
+    remove_set: set[Op] = chain_set | dead_boxes | kill_closes
+
+    hoist_ops: list[Op] = []
+    hoisted_set: set[Op] = set()
+    restate_ops: list[Op] = []
+    for mid_i in range(first_pos + 1, last_pos):
+        mid_op = block.ops[mid_i]
+        if mid_op in remove_set:
+            continue
+        if isinstance(mid_op, _PURE_INTERVENING_OPS):
+            hoist_ops.append(mid_op)
+            hoisted_set.add(mid_op)
+            continue
+        if (
+            type(mid_op) is IntBinary and
+            all(
+                a not in remove_set and (a not in op_pos or op_pos[a] < first_pos or a in hoisted_set)
+                for a in mid_op.args
+            )
+        ):
+            if mid_op.state is not None:
+                if first_state is None:
+                    return None
+                restate_ops.append(mid_op)
+            hoist_ops.append(mid_op)
+            hoisted_set.add(mid_op)
+            continue
+        if (
+            type(mid_op) is BoxInt and
+            mid_op.args[0] not in remove_set and
+            (mid_op.args[0] not in op_pos or op_pos[mid_op.args[0]] < first_pos or mid_op.args[0] in hoisted_set)
+        ):
+            hoist_ops.append(mid_op)
+            hoisted_set.add(mid_op)
+            continue
+        return None
+
+    dropped_state_ops: set[Op] = (remove_set - {first_op}) | set(restate_ops) if can_leave else (
+        remove_set | set(restate_ops)
+    )
+    if not _chain_state_uses_internal_only(dropped_state_ops, boxed_interm, state_uses):
+        return None
+
+    return first_pos, last_pos, hoist_ops, restate_ops, remove_set | hoisted_set
 
 
 def _try_fuse_boxed_at(
@@ -458,7 +634,7 @@ def _try_fuse_boxed_at(
         state_uses: dict[Value, int],
         non_op_used: set[Value],
         dom_unboxed: dict[Value, Value],
-) -> tuple[int, int, int, list[Op], list[UnboxInt], list[IntBinary], set[Op]] | None:
+) -> tuple[int, int, int, list[Op], list[Op], list[IntBinary], set[Op]] | None:
     """
     Collapse a `big_ints`-boxed chain ending at `IntMask(x, mask)` or `UnboxInt(IntArithObj('mod') | IntBitop)`
     whose leaf inputs are `BoxInt`/`MaterializeLocal`/unboxed or `i64` `Const(int)` into `IntWideChain`.
@@ -563,16 +739,21 @@ def _try_fuse_boxed_at(
     else:
         return None
 
+    allow_exact = mode == 'wrap_u64'
     # Extract leaf `Rep.INT` accumulator (`BoxInt`, 1-arg `MaterializeLocal`, or dominating `UnboxInt`).
     cur_box = _strip_dup(cur_ref)
     owned_boxes: set[Op] = set()
     if type(cur_box) is BoxInt and cur_box.args[0].rep is Rep.INT:
+        if not allow_exact and is_exact_i64_val(cur_box.args[0]):
+            return None
         if cur_box in op_pos:
             owned_boxes.add(cur_box)
         acc_int = cur_box.args[0]
     elif type(cur_box) is MaterializeLocal and len(cur_box.args) == 1 and cur_box.args[0].rep is Rep.INT:
+        if not allow_exact and is_exact_i64_val(cur_box.args[0]):
+            return None
         acc_int = cur_box.args[0]
-    elif (ub_acc := dom_unboxed.get(cur_box)) is not None:
+    elif (ub_acc := dom_unboxed.get(cur_box)) is not None and (allow_exact or not is_exact_i64_val(ub_acc)):
         acc_int = ub_acc
     else:
         return None
@@ -584,7 +765,14 @@ def _try_fuse_boxed_at(
         if fixed_c is not None:
             steps.append((s_name, -1, rev_f, fixed_c))
             continue
-        ext = _extract_boxed_leaf(check.not_none(other_v), args, owned_boxes, op_pos, dom_unboxed)
+        ext = _extract_boxed_leaf(
+            check.not_none(other_v),
+            args,
+            owned_boxes,
+            op_pos,
+            dom_unboxed,
+            allow_exact_i64=allow_exact,
+        )
         if ext is None:
             return None
         a_idx, c_val = ext
@@ -611,65 +799,22 @@ def _try_fuse_boxed_at(
         if last_op == 'rshift' or (last_op in ('mod', 'and') and last_idx >= 0):
             can_leave = True
 
-    chain_set: set[Op] = set(all_chain_ops)
-    positions = sorted(op_pos[o] for o in chain_set)
-    first_pos, last_pos = positions[0], positions[-1]
-    if op_pos[end_op] != last_pos:
+    cleaned = _plan_boxed_chain_cleanup(
+        block,
+        all_chain_ops,
+        end_op,
+        owned_boxes,
+        op_pos,
+        op_uses,
+        close_uses,
+        state_uses,
+        non_op_used,
+        can_leave=can_leave,
+    )
+    if cleaned is None:
         return None
-
-    first_op = block.ops[first_pos]
-    first_state = first_op.state
-    if can_leave and first_state is None:
-        return None
-
-    kept_state_vals: set[Value] = set(first_state.values()) if (can_leave and first_state is not None) else set()
-
-    # Include leaf `BoxInt`s that are ONLY used inside this chain, not needed by `first_state`, and whose `Close`s
-    # all live inside `block`.
-    block_close_counts: dict[Value, int] = {}
-    for o in block.ops:
-        if type(o) is Close:
-            a0 = o.args[0]
-            block_close_counts[a0] = block_close_counts.get(a0, 0) + 1
-
-    dead_boxes: set[Op] = {
-        bx
-        for bx in owned_boxes
-        if (
-            bx not in kept_state_vals and
-            bx not in non_op_used and
-            block_close_counts.get(bx, 0) == close_uses.get(bx, 0) and
-            op_uses.get(bx, 0) == sum(
-                1
-                for co in chain_set
-                for a in co.args
-                if a is bx
-            )
-        )
-    }
-    boxed_interm: set[Value] = {o for o in all_chain_ops if o is not end_op} | dead_boxes
-
-    # Every deleted boxed intermediate must have all its `Close` ops inside `block` (none in other blocks).
-    for bi in boxed_interm:
-        if block_close_counts.get(bi, 0) != close_uses.get(bi, 0):
-            return None
-
-    kill_closes: set[Op] = {o for o in block.ops if type(o) is Close and o.args[0] in boxed_interm}
-    remove_set: set[Op] = chain_set | dead_boxes | kill_closes
-
-    for mid_i in range(first_pos + 1, last_pos):
-        mid_op = block.ops[mid_i]
-        if mid_op in remove_set:
-            continue
-        if isinstance(mid_op, _PURE_INTERVENING_OPS):
-            continue
-        if not can_leave and type(mid_op) is BoxInt and mid_op in owned_boxes:
-            continue
-        return None
-
-    dropped_state_ops = (remove_set - {first_op}) if can_leave else remove_set
-    if not _chain_state_uses_internal_only(dropped_state_ops, boxed_interm, state_uses):
-        return None
+    first_pos, last_pos, hoist_ops, restate_ops, remove_set = cleaned
+    first_state = block.ops[first_pos].state
 
     fused = IntWideChain(
         mode=mode,
@@ -680,11 +825,156 @@ def _try_fuse_boxed_at(
         state=first_state if can_leave else None,
     )
     graph.add(fused)
-    return first_pos, last_pos, last_pos, [fused], [], [], remove_set
+    emit_pos = first_pos if hoist_ops else last_pos
+    emit_ops: list[Op] = [*hoist_ops, fused]
+    return first_pos, last_pos, emit_pos, emit_ops, restate_ops, [], remove_set
+
+
+def _try_fuse_boxed_exact_i64_at(
+        graph: Graph,
+        block: Block,
+        end_idx: int,
+        op_pos: dict[Op, int],
+        op_uses: dict[Value, int],
+        close_uses: dict[Value, int],
+        state_uses: dict[Value, int],
+        non_op_used: set[Value],
+        dom_unboxed: dict[Value, Value],
+) -> tuple[int, int, int, list[Op], list[Op], list[IntBinary], set[Op]] | None:
+    """
+    Collapse a `big_ints`-boxed `IntBitop`/`IntArithObj` chain over `_EXACT_I64_OPS` whose leaves are already unboxed
+    s59 ints / i64 constants into `IntWideChain(mode='exact_i64')` + `BoxInt`. Downstream `wrap_u64` chains can
+    consume the `exact_i64` value directly, and `elide_loop_scalar_local_boxes` eliminates the `BoxInt` + local swap
+    when the intermediate local is only observed on deopt or loop exit.
+    """
+
+    end_op = block.ops[end_idx]
+    if not isinstance(end_op, (IntArithObj, IntBitop)) or end_op.op not in _EXACT_I64_OPS:
+        return None
+
+    rev_chain: list[tuple[Op, str, Value, bool]] = []
+    cur_ref: Value = end_op
+
+    while len(rev_chain) < _MAX_CHAIN_LEN:
+        if not isinstance(cur_ref, (IntArithObj, IntBitop)) or cur_ref not in op_pos:
+            break
+        if cur_ref is not end_op and (op_uses.get(cur_ref, 0) != 1 or cur_ref in non_op_used):
+            break
+        kop = cur_ref.op
+        if kop not in _EXACT_I64_OPS:
+            break
+        if kop in ('lshift', 'rshift'):
+            ck = _const_i64(cur_ref.args[1])
+            if ck is not None and not (0 <= ck < 64):
+                break
+
+        a0, a1 = cur_ref.args[0], cur_ref.args[1]
+        a0_in = (
+            isinstance(a0, (IntArithObj, IntBitop)) and
+            a0 in op_pos and
+            a0.op in _EXACT_I64_OPS and
+            op_uses.get(a0, 0) == 1 and
+            a0 not in non_op_used
+        )
+        a1_in = (
+            isinstance(a1, (IntArithObj, IntBitop)) and
+            a1 in op_pos and
+            a1.op in _EXACT_I64_OPS and
+            op_uses.get(a1, 0) == 1 and
+            a1 not in non_op_used
+        )
+        if a0_in:
+            rev_chain.append((cur_ref, kop, a1, False))
+            cur_ref = a0
+        elif a1_in and (kop in _COMMUTATIVE_OPS or kop == 'sub'):
+            rev_chain.append((cur_ref, kop, a0, kop == 'sub'))
+            cur_ref = a1
+        else:
+            rev_chain.append((cur_ref, kop, a1, False))
+            cur_ref = a0
+            break
+
+    if not rev_chain:
+        return None
+
+    step_items = list(reversed(rev_chain))
+    all_chain_ops = [s[0] for s in step_items]
+
+    # Extract leaf `s59` accumulator (`BoxInt`, 1-arg `MaterializeLocal`, or dominating `UnboxInt`).
+    cur_box = _strip_dup(cur_ref)
+    owned_boxes: set[Op] = set()
+    if type(cur_box) is BoxInt and cur_box.args[0].rep is Rep.INT and not is_exact_i64_val(cur_box.args[0]):
+        if cur_box in op_pos:
+            owned_boxes.add(cur_box)
+        acc_int = cur_box.args[0]
+    elif (
+        type(cur_box) is MaterializeLocal and
+        len(cur_box.args) == 1 and
+        cur_box.args[0].rep is Rep.INT and
+        not is_exact_i64_val(cur_box.args[0])
+    ):
+        acc_int = cur_box.args[0]
+    elif (ub_acc := dom_unboxed.get(cur_box)) is not None and not is_exact_i64_val(ub_acc):
+        acc_int = ub_acc
+    else:
+        return None
+
+    args: list[Value] = [acc_int]
+    steps: list[tuple[str, int, bool, int | None]] = []
+    for _op_i, s_name, other_v, rev_f in step_items:
+        ext = _extract_boxed_leaf(
+            other_v,
+            args,
+            owned_boxes,
+            op_pos,
+            dom_unboxed,
+            allow_exact_i64=False,
+        )
+        if ext is None:
+            return None
+        a_idx, c_val = ext
+        steps.append((s_name, a_idx, rev_f, c_val))
+
+    can_leave = any(
+        s_op in _EXACT_I64_OVF_OPS or (s_op == 'rshift' and s_idx >= 0)
+        for s_op, s_idx, _rev, _c in steps
+    )
+
+    cleaned = _plan_boxed_chain_cleanup(
+        block,
+        all_chain_ops,
+        end_op,
+        owned_boxes,
+        op_pos,
+        op_uses,
+        close_uses,
+        state_uses,
+        non_op_used,
+        can_leave=can_leave,
+    )
+    if cleaned is None:
+        return None
+    first_pos, last_pos, hoist_ops, restate_ops, remove_set = cleaned
+    first_state = block.ops[first_pos].state
+
+    fused = IntWideChain(
+        mode='exact_i64',
+        steps=tuple(steps),
+        always_wide=True,
+        can_leave=can_leave,
+        args=args,
+        state=first_state if can_leave else None,
+    )
+    graph.add(fused)
+    boxed = BoxInt(args=[fused])
+    graph.add(boxed)
+    emit_pos = first_pos if hoist_ops else last_pos
+    emit_ops: list[Op] = [*hoist_ops, fused, boxed]
+    return first_pos, last_pos, emit_pos, emit_ops, restate_ops, [], remove_set
 
 
 class FuseWideInts(Pass):
-    """Fuse round-trip wide-int and wrapping `u64` mask arithmetic chains into `IntWideChain`."""
+    """Fuse round-trip wide-int, wrapping `u64` mask, and `exact_i64` arithmetic chains into `IntWideChain`."""
 
     @property
     def name(self) -> str:
@@ -698,84 +988,102 @@ class FuseWideInts(Pass):
         if not order:
             return False
 
-        op_uses, close_uses, state_uses, non_op_used = _build_use_counts(order)
-        entry_unboxed: dict[Value, Value] = {}
-        for eop in order[0].ops:
-            if type(eop) is UnboxInt and not eop.maybe_null:
-                entry_unboxed.setdefault(_strip_dup(eop.args[0]), eop)
+        changed_any = False
+        # Run up to 2 rounds so newly emitted `exact_i64` + `BoxInt` chains immediately unlock downstream
+        # `wrap_u64` `IntArithObj -> IntMask` fusions in the same pass.
+        for _round in range(2):
+            op_uses, close_uses, state_uses, non_op_used = _build_use_counts(order)
+            entry_unboxed: dict[Value, Value] = {}
+            for eop in order[0].ops:
+                if type(eop) is UnboxInt and not eop.maybe_null:
+                    entry_unboxed.setdefault(_strip_dup(eop.args[0]), eop)
 
-        repl: dict[Value, Value] = {}
-        changed = False
+            repl: dict[Value, Value] = {}
+            changed = False
 
-        for blk in order:
-            if len(blk.ops) < 2:
-                continue
-
-            dom_unboxed = entry_unboxed if blk is not order[0] else {}
-            # Scan from back to front so outer/longer chains fuse before inner sub-chains.
-            op_pos = {o: i for i, o in enumerate(blk.ops)}
-            removed_any: set[Op] = set()
-            inserted: dict[int, list[Op]] = {}
-            idx = len(blk.ops) - 1
-            while idx >= 1:
-                op = blk.ops[idx]
-                if op in removed_any:
-                    idx -= 1
+            for blk in order:
+                if len(blk.ops) < 2:
                     continue
 
-                match: tuple[int, int, int, list[Op], list[UnboxInt], list[IntBinary], set[Op]] | None = None
-                if type(op) is IntBinary and op.op in _WIDE_END_OPS:
-                    match = _try_fuse_unboxed_at(
-                        graph,
-                        blk,
-                        idx,
-                        op_pos,
-                        op_uses,
-                        state_uses,
-                        non_op_used,
-                    )
-                elif type(op) in (IntMask, UnboxInt):
-                    match = _try_fuse_boxed_at(
-                        graph,
-                        blk,
-                        idx,
-                        op_pos,
-                        op_uses,
-                        close_uses,
-                        state_uses,
-                        non_op_used,
-                        dom_unboxed,
-                    )
-
-                if match is not None:
-                    first_pos, _last_pos, emit_pos, emit_ops, restate_unboxes, unwrap_side_ops, remove_set = match
-                    if not (remove_set & removed_any) and emit_pos not in inserted:
-                        first_state = blk.ops[first_pos].state
-                        for ub_op in restate_unboxes:
-                            ub_op.state = first_state
-                        for side_op in unwrap_side_ops:
-                            side_op.checked = False
-                            side_op.wrapping = True
-                            side_op.state = None
-                        repl[op] = emit_ops[-1]
-                        removed_any.update(remove_set)
-                        inserted[emit_pos] = emit_ops
-                        changed = True
-                        idx = first_pos - 1
+                dom_unboxed = entry_unboxed if blk is not order[0] else {}
+                # Scan from back to front so outer/longer chains fuse before inner sub-chains.
+                op_pos = {o: i for i, o in enumerate(blk.ops)}
+                removed_any: set[Op] = set()
+                inserted: dict[int, list[Op]] = {}
+                idx = len(blk.ops) - 1
+                while idx >= 0:
+                    op = blk.ops[idx]
+                    if op in removed_any:
+                        idx -= 1
                         continue
 
-                idx -= 1
+                    match: tuple[int, int, int, list[Op], ta.Sequence[Op], list[IntBinary], set[Op]] | None = None
+                    if idx >= 1 and type(op) is IntBinary and op.op in _WIDE_END_OPS:
+                        match = _try_fuse_unboxed_at(
+                            graph,
+                            blk,
+                            idx,
+                            op_pos,
+                            op_uses,
+                            state_uses,
+                            non_op_used,
+                        )
+                    elif idx >= 1 and type(op) in (IntMask, UnboxInt):
+                        match = _try_fuse_boxed_at(
+                            graph,
+                            blk,
+                            idx,
+                            op_pos,
+                            op_uses,
+                            close_uses,
+                            state_uses,
+                            non_op_used,
+                            dom_unboxed,
+                        )
+                    elif isinstance(op, (IntArithObj, IntBitop)) and op.op in _EXACT_I64_OPS:
+                        match = _try_fuse_boxed_exact_i64_at(
+                            graph,
+                            blk,
+                            idx,
+                            op_pos,
+                            op_uses,
+                            close_uses,
+                            state_uses,
+                            non_op_used,
+                            dom_unboxed,
+                        )
 
-            if inserted:
-                new_ops: list[Op] = []
-                for i, op in enumerate(blk.ops):
-                    if i in inserted:
-                        new_ops.extend(inserted[i])
-                    elif op not in removed_any:
-                        new_ops.append(op)
-                blk.ops = new_ops
+                    if match is not None:
+                        first_pos, _last_pos, emit_pos, emit_ops, restate_ops, unwrap_side_ops, remove_set = match
+                        if not (remove_set & removed_any) and emit_pos not in inserted:
+                            first_state = blk.ops[first_pos].state
+                            for rop in restate_ops:
+                                rop.state = first_state
+                            for side_op in unwrap_side_ops:
+                                side_op.checked = False
+                                side_op.wrapping = True
+                                side_op.state = None
+                            repl[op] = emit_ops[-1]
+                            removed_any.update(remove_set)
+                            inserted[emit_pos] = emit_ops
+                            changed = True
+                            idx = first_pos - 1
+                            continue
 
-        if changed:
+                    idx -= 1
+
+                if inserted:
+                    new_ops: list[Op] = []
+                    for i, op in enumerate(blk.ops):
+                        if i in inserted:
+                            new_ops.extend(inserted[i])
+                        elif op not in removed_any:
+                            new_ops.append(op)
+                    blk.ops = new_ops
+
+            if not changed:
+                break
             graph.replace(repl)
+            changed_any = True
 
-        return changed
+        return changed_any

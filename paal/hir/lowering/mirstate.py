@@ -46,6 +46,7 @@ from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
 from ..ir.reps import Rep
 from ..ir.values import Phi
 from ..ir.values import Value
@@ -833,7 +834,7 @@ class MirState(MirEmitter):
                         self._homes[phi] = b.alloc8(8)
 
             for op in block.ops:
-                if isinstance(op, (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter)):
+                if isinstance(op, (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualZipIter)):
                     vi.idx[op] = b.alloc8(8)
                     if isinstance(op, VirtualSeqIter) and op.sliced:
                         vi.end[op] = b.alloc8(8)
@@ -841,6 +842,8 @@ class MirState(MirEmitter):
                         vi.range_idx_home = b.alloc8(8)
                     if isinstance(op, VirtualEnumIter) and vi.enum_idx_home is None:
                         vi.enum_idx_home = b.alloc8(8)
+                    if isinstance(op, VirtualZipIter) and vi.zip_val_home is None:
+                        vi.zip_val_home = b.alloc8(8)
 
                 elif isinstance(op, VirtualRangeIter):
                     vi.range_cur[op] = b.alloc8(8)

@@ -180,6 +180,7 @@ class ReleaseLowering:
             for other in op.args[1:]:
                 b.sr_xclose(mir.val(other))
             b.set_instr_ptr(state.instr.resume_offset)
+            self._locks.emit_free_all_int_lists()
             b.ret(DEOPT_SENTINEL)
         b.block(cont)
 
@@ -233,6 +234,7 @@ class ReleaseLowering:
         for other in op.args[1:]:
             b.sr_xclose(mir.val(other))
         b.set_instr_ptr(state.instr.resume_offset)
+        self._locks.emit_free_all_int_lists()
         b.ret(DEOPT_SENTINEL)
         b.block(cont)
 
@@ -317,6 +319,7 @@ class ReleaseLowering:
         for other in op.args[1:]:
             b.sr_xclose(mir.val(other))
         b.set_instr_ptr(state.instr.resume_offset)
+        self._locks.emit_free_all_int_lists()
         b.ret(DEOPT_SENTINEL)
         b.block(back, cold=True)
         self._deps.emit_deps_cold_check(left)
@@ -380,6 +383,7 @@ class ReleaseLowering:
                 for other in op.args[1:]:
                     b.sr_xclose(mir.val(other))
                 b.set_instr_ptr(state.instr.resume_offset)
+                self._locks.emit_free_all_int_lists()
                 b.ret(DEOPT_SENTINEL)
                 b.block(mir.cont())
             return

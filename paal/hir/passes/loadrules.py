@@ -58,6 +58,7 @@ from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
 from ..ir.optraits import FRESH_OWNED_OPS
 from ..ir.optraits import VIRTUAL_REF_ITER_OPS
 from ..ir.reps import Rep
@@ -652,7 +653,7 @@ _rb_eff.dispatch(tuple(sorted(VIRTUAL_REF_ITER_OPS, key=lambda c: c.__name__)), 
 
 
 @_rb_eff.on()
-def _ef_virtual_tuple_iter(ctx: MutForwardCtx, op: VirtualTupleIter) -> None:
+def _ef_virtual_tuple_iter(ctx: MutForwardCtx, op: VirtualTupleIter | VirtualZipIter) -> None:
     alive = ctx.state.alive
     for a in op.args:
         kill_val(alive, a)

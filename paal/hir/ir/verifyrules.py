@@ -21,6 +21,7 @@ from .ops import ArrayUnlock
 from .ops import BuildDict
 from .ops import BuildEmptyDict
 from .ops import BuildEmptySet
+from .ops import BuildIntList
 from .ops import BuildList
 from .ops import BuildTuple
 from .ops import BytesConcat
@@ -28,6 +29,7 @@ from .ops import CallBound
 from .ops import CallGetter
 from .ops import CallKnown
 from .ops import Compare
+from .ops import Const
 from .ops import ConstInt
 from .ops import DictGet
 from .ops import DictItem
@@ -36,6 +38,10 @@ from .ops import ExtractOut
 from .ops import Generic
 from .ops import IntAbs
 from .ops import IntBinary
+from .ops import IntListAppend
+from .ops import IntListItem
+from .ops import IntListLen
+from .ops import IntListStore
 from .ops import IntToFloat
 from .ops import IntToStr
 from .ops import IntWideChain
@@ -61,6 +67,7 @@ from .ops import StructPack
 from .ops import StructPackInto
 from .ops import StructUnpackByteArray
 from .ops import StructUnpackBytes
+from .ops import TupleIntItem
 from .ops import TupleSplice
 from .ops import VirtualDict
 from .ops import VirtualFunc
@@ -68,6 +75,8 @@ from .ops import VirtualList
 from .ops import VirtualRangeIter
 from .ops import VirtualSeqIter
 from .ops import VirtualTupleIter
+from .ops import VirtualZipIter
+from .ops import is_raw_int_list_val
 from .ops import unpack_unboxed_sig_full
 from .optraits import VIRTUAL_COMPOSITE_OPS
 from .reps import Rep
@@ -114,7 +123,7 @@ def _check_exact(state: ta.Any, what: str, *, pending: bool = False) -> None:
 
     for _, v in state.pending:
         if (
-                (v.rep is Rep.REF and type(v) not in VIRTUAL_COMPOSITE_OPS) or
+                (v.rep is Rep.REF and type(v) not in VIRTUAL_COMPOSITE_OPS and not is_raw_int_list_val(v)) or
                 v.rep is Rep.BOOL
         ):
             raise VerifyError(f'{what}: a pending local is {v.name}, a {v.rep}')
@@ -174,13 +183,47 @@ def _v_alloc_instance(op: AllocInstance) -> None:
 def _v_materialize_local(op: MaterializeLocal) -> None:
     if (
             len(op.args) not in (1, 2) or
-            (op.args[0].rep not in _NUMBER_REPS and type(op.args[0]) not in VIRTUAL_COMPOSITE_OPS) or
+            (
+                op.args[0].rep not in _NUMBER_REPS and
+                type(op.args[0]) not in VIRTUAL_COMPOSITE_OPS and
+                not is_raw_int_list_val(op.args[0])
+            ) or
             (len(op.args) == 2 and op.args[1].rep is not Rep.BOOL)
     ):
         raise VerifyError(
-            f'{_what(op)} takes a machine number or VirtualRecord/VirtualTuple/VirtualList/VirtualDict,'
-            ' and a flag at most',
+            f'{_what(op)} takes a machine number, VirtualRecord/VirtualTuple/VirtualList/VirtualDict,'
+            ' or BuildIntList, and a flag at most',
         )
+
+
+@_rb.on()
+def _v_build_int_list(op: BuildIntList) -> None:
+    if op.slot < 0 or (op.alt_slot >= 0 and op.alt_slot == op.slot):
+        raise VerifyError(f'{_what(op)} has invalid slot={op.slot} alt_slot={op.alt_slot}')
+    start = 0
+    if op.alt_slot >= 0:
+        if not op.args or op.args[0].rep is not Rep.REF:
+            raise VerifyError(f'{_what(op)} with alt_slot requires REF prev_hdr as arg 0')
+        start = 1
+    if len(op.args) - start > 64:
+        raise VerifyError(f'{_what(op)} has > 64 initial elements')
+    for ai, a in enumerate(op.args[start:], start):
+        if a.rep is not Rep.INT:
+            raise VerifyError(f'{_what(op)} init arg {ai} must be INT, got {a.rep}')
+
+
+@_rb.on()
+def _v_int_list_item_or_store(op: IntListItem | IntListStore) -> None:
+    if op.checked and op.state is None:
+        raise VerifyError(f'{_what(op)} is checked and has no frame state')
+    if not isinstance(op.args[0], BuildIntList):
+        raise VerifyError(f'{_what(op)} arg 0 must be BuildIntList, got {op.args[0].name}')
+
+
+@_rb.on()
+def _v_int_list_append_or_len(op: IntListAppend | IntListLen) -> None:
+    if not isinstance(op.args[0], BuildIntList):
+        raise VerifyError(f'{_what(op)} arg 0 must be BuildIntList, got {op.args[0].name}')
 
 
 @_rb.on()
@@ -193,13 +236,15 @@ def _v_int_binary(op: IntBinary) -> None:
 
 @_rb.on()
 def _v_int_wide_chain(op: IntWideChain) -> None:
-    if op.mode not in ('wrap_u64', 'wide_i128'):
+    if op.mode not in ('wrap_u64', 'wide_i128', 'exact_i64'):
         raise VerifyError(f'{_what(op)} has invalid mode {op.mode!r}')
     if not op.steps or not op.args:
         raise VerifyError(f'{_what(op)} requires non-empty steps and args')
     if any(a.rep is not Rep.INT for a in op.args):
         raise VerifyError(f'{_what(op)} requires Rep.INT args')
-    for _name, idx, _rev, cval in op.steps:
+    for s_name, idx, _rev, cval in op.steps:
+        if op.mode == 'exact_i64' and s_name not in ('lshift', 'rshift', 'and', 'or', 'xor', 'add', 'sub'):
+            raise VerifyError(f'{_what(op)} exact_i64 step {s_name!r} is unsupported')
         if idx >= 0:
             if idx >= len(op.args):
                 raise VerifyError(f'{_what(op)} step arg_index {idx} out of bounds')
@@ -232,6 +277,14 @@ def _v_virtual_func(op: VirtualFunc) -> None:
 def _v_virtual_tuple_iter(op: VirtualTupleIter) -> None:
     if not (1 <= len(op.args) <= 4) or any(a.rep is not Rep.REF for a in op.args):
         raise VerifyError(f'{_what(op)} takes 1..4 REF arguments')
+
+
+@_rb.on()
+def _v_virtual_zip_iter(op: VirtualZipIter) -> None:
+    if len(op.args) != 2 or any(a.rep is not Rep.REF for a in op.args):
+        raise VerifyError(f'{_what(op)} takes 2 REF arguments')
+    if op.kind0 not in (None, list, tuple) or op.kind1 not in (None, list, tuple):
+        raise VerifyError(f'{_what(op)} has invalid kinds ({op.kind0!r}, {op.kind1!r})')
 
 
 @_rb.on()
@@ -462,6 +515,14 @@ def _v_array_cache_load(op: ArrayCacheLoad) -> None:
 def _v_array_cache_suspend(op: ArrayCacheSuspend) -> None:
     if op.lo < 0 or op.count <= 0 or op.args or op.rep is not None:
         raise VerifyError(f'{_what(op)} has invalid ArrayCacheSuspend (lo={op.lo}, count={op.count})')
+
+
+@_rb.on()
+def _v_tuple_int_item(op: TupleIntItem) -> None:
+    if not (isinstance(op.args[0], Const) and type(op.args[0].obj) is tuple and op.args[0].obj):
+        raise VerifyError(f'{_what(op)} arg 0 must be a non-empty Const tuple')
+    if op.checked and op.state is None:
+        raise VerifyError(f'checked {_what(op)} has no frame state')
 
 
 @_rb.on()

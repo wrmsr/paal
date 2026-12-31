@@ -3575,27 +3575,28 @@ def _process_dataclass__66c07c90e901b9599e05b55dc74576d403786414():
 
 
 @_register(
-    installer_sha1='11e3a904e1c6114b300c50e3022b0ab07b104af1',
+    installer_sha1='3fc544014c81ab3b4e5e289df7c99f81118e443e',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
             " False, False), ((('count', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('initial', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False)"
-            ", ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,"
-            ")))"
+            "e), (('initial', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('valu"
+            "es', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), ("
+            "), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.artifact', 'SiteWordsSpec'),
     ),
 )
-def _process_dataclass__11e3a904e1c6114b300c50e3022b0ab07b104af1():
+def _process_dataclass__3fc544014c81ab3b4e5e289df7c99f81118e443e():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__values__ = __dc_gen__spec__.fields[2].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -3610,13 +3611,14 @@ def _process_dataclass__11e3a904e1c6114b300c50e3022b0ab07b104af1():
             if other.__class__ is self.__class__:
                 return (
                     self.count == other.count and
-                    self.initial == other.initial
+                    self.initial == other.initial and
+                    self.values == other.values
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('count', 'initial'))
+        __dc_gen__frozen_field_names__ = frozenset(('count', 'initial', 'values'))
 
         def __setattr__(
             self,
@@ -3643,6 +3645,7 @@ def _process_dataclass__11e3a904e1c6114b300c50e3022b0ab07b104af1():
             return hash((
                 self.count,
                 self.initial,
+                self.values,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -3651,9 +3654,11 @@ def _process_dataclass__11e3a904e1c6114b300c50e3022b0ab07b104af1():
             self,
             count,
             initial,
+            values=__dc_gen__init__default__values__,
         ):
             __dc_gen__object_setattr__(self, 'count', count)
             __dc_gen__object_setattr__(self, 'initial', initial)
+            __dc_gen__object_setattr__(self, 'values', values)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -3664,6 +3669,7 @@ def _process_dataclass__11e3a904e1c6114b300c50e3022b0ab07b104af1():
             annotation_fields=(
                 'count',
                 'initial',
+                'values',
             ),
             return_type=None,
         )
@@ -3673,7 +3679,8 @@ def _process_dataclass__11e3a904e1c6114b300c50e3022b0ab07b104af1():
             return (
                 f"{self.__class__.__qualname__}("
                 f"count={self.count!r}, "
-                f"initial={self.initial!r}"
+                f"initial={self.initial!r}, "
+                f"values={self.values!r}"
                 ")"
             )
 

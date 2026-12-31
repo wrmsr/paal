@@ -268,6 +268,16 @@ def simplify_rotate(fn: Fn, b: Blk, i: Ins, *, has_rotate: bool) -> None:
     if d0 is None or d1 is None:
         return
 
+    if cls == KW:
+        if d0.op == O.extuw and ref_type(d0.arg0) == RTMP and ref_val(d0.arg0) >= TMP0:
+            d0 = fn.tmp[ref_val(d0.arg0)].def_
+            if d0 is None:
+                return
+        if d1.op == O.extuw and ref_type(d1.arg0) == RTMP and ref_val(d1.arg0) >= TMP0:
+            d1 = fn.tmp[ref_val(d1.arg0)].def_
+            if d1 is None:
+                return
+
     allow_var = op == O.or_
     m = match_rot_pair(fn, d0, d1, cls, allow_var=allow_var)
     if m is None:

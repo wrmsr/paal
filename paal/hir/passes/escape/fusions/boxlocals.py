@@ -9,6 +9,7 @@ from ....ir.graphs import Leave
 from ....ir.graphs import dominators
 from ....ir.ops import BoxFloat
 from ....ir.ops import BoxInt
+from ....ir.ops import Close
 from ....ir.ops import Generic
 from ....ir.ops import LoadLocal
 from ....ir.ops import MaterializeLocal
@@ -285,5 +286,160 @@ def elide_dead_box_locals(graph: Graph, order: list[Block]) -> bool:
             _commit_dead_box_local(graph, order, b_sw, i_sw, box, raw, sw.index, post_blocks, del_set)
             changed = True
             i_sw = 0
+
+    if _elide_same_block_overwritten_box_stores(graph, order):
+        changed = True
+
+    return changed
+
+
+def _elide_same_block_overwritten_box_stores(graph: Graph, order: list[Block]) -> bool:
+    """
+    Elide a dead-before-overwrite `BoxInt`/`BoxFloat` -> `StoreLocal`/`SwapLocal` (`sw1`) when a later
+    `StoreLocal`/`SwapLocal` (`sw2`) to the same local `idx` appears in the same basic block with no `LoadLocal idx`,
+    no `LOCAL_TOUCH_GENERICS`, and only cold-state ops in between. Moves `(idx, raw1)` into the cold `FrameState`s
+    between `sw1` and `sw2` so the overwritten intermediate never boxes.
+    """
+
+    changed = False
+    for blk in order:
+        i1 = 0
+        while i1 < len(blk.ops):
+            sw1 = blk.ops[i1]
+            if not isinstance(sw1, (SwapLocal, StoreLocal)):
+                i1 += 1
+                continue
+
+            box1 = sw1.args[0]
+            if not isinstance(box1, (BoxInt, BoxFloat)):
+                i1 += 1
+                continue
+
+            raw1 = box1.args[0]
+            if raw1.rep not in (Rep.INT, Rep.FLOAT):
+                i1 += 1
+                continue
+
+            idx = sw1.index
+            # Find the next same-block overwrite `sw2` to `idx`, ensuring no intervening read/clobber/local-mention.
+            i2 = -1
+            sw1_close: Op | None = None
+            ok = True
+            for j in range(i1 + 1, len(blk.ops)):
+                op = blk.ops[j]
+                if isinstance(sw1, SwapLocal) and isinstance(op, Close) and len(op.args) == 1 and op.args[0] is sw1:
+                    if sw1_close is None:
+                        sw1_close = op
+                        continue
+                    ok = False
+                    break
+
+                if isinstance(op, (StoreLocal, SwapLocal)) and op.index == idx:
+                    i2 = j
+                    break
+
+                if isinstance(op, (LoadLocal, MaterializeLocal)) and op.index == idx:
+                    ok = False
+                    break
+
+                if isinstance(op, Generic) and op.instr.opinfo.name in LOCAL_TOUCH_GENERICS:
+                    ok = False
+                    break
+
+                if isinstance(op, Generic) or (isinstance(op, Release) and op.observed):
+                    ok = False
+                    break
+
+                if op.state is not None:
+                    if not is_cold_state_op(op) or _state_mentions_local(op.state, idx):
+                        ok = False
+                        break
+
+            if not ok or i2 < 0:
+                i1 += 1
+                continue
+
+            # `sw1` must either be `StoreLocal` (already no-fin) or `SwapLocal` killed strictly by `Close`.
+            if isinstance(sw1, SwapLocal) and sw1_close is None:
+                i1 += 1
+                continue
+
+            # If `sw2` is `SwapLocal`, its returned old value must only be `Close`d (since old0 replaces box1).
+            sw2 = blk.ops[i2]
+            if isinstance(sw2, SwapLocal):
+                sw2_ok = True
+                for ob in order:
+                    if any(v is sw2 for phi in ob.phis for v in phi.incoming):
+                        sw2_ok = False
+                        break
+                    for oop in ob.ops:
+                        if any(v is sw2 for v in oop.operands()):
+                            if not (isinstance(oop, Close) and len(oop.args) == 1 and oop.args[0] is sw2):
+                                sw2_ok = False
+                                break
+                    if not sw2_ok:
+                        break
+                    if ob.term is not None and any(v is sw2 for v in ob.term.operands()):
+                        sw2_ok = False
+                        break
+                if not sw2_ok:
+                    i1 += 1
+                    continue
+
+            # Verify `box1` and `sw1` have no disallowed uses anywhere in the graph.
+            box_kills: set[Op] = set()
+            valid = True
+            for ob in order:
+                if any(v is box1 or v is sw1 for phi in ob.phis for v in phi.incoming):
+                    valid = False
+                    break
+                for oj, oop in enumerate(ob.ops):
+                    if oop is box1 or oop is sw1 or oop is sw1_close:
+                        continue
+                    if any(a is box1 for a in oop.args):
+                        if is_single_kill(oop, box1):
+                            box_kills.add(oop)
+                        else:
+                            valid = False
+                            break
+                    elif oop.state is not None and any(v is box1 for v in oop.state.values()):
+                        if not (
+                            ob is blk and
+                            i1 < oj < i2 and
+                            is_cold_state_op(oop) and
+                            not state_has_ctor_inst(oop.state, box1) and
+                            not any(pv is box1 for _, pv in oop.state.pending) and
+                            not any(lv is box1 for _, lv in oop.state.live)
+                        ):
+                            valid = False
+                            break
+                    if isinstance(sw1, SwapLocal) and any(v is sw1 for v in oop.operands()):
+                        valid = False
+                        break
+                if not valid:
+                    break
+                if ob.term is not None and any(v is box1 or v is sw1 for v in ob.term.operands()):
+                    valid = False
+                    break
+
+            if not valid:
+                i1 += 1
+                continue
+
+            del_set: set[Op] = {box1, sw1, *box_kills}
+            if sw1_close is not None:
+                del_set.add(sw1_close)
+
+            for m in range(i1 + 1, i2):
+                pop = blk.ops[m]
+                if pop not in del_set and pop.state is not None:
+                    pop.state = _add_pending_unboxed(graph, pop.state, box1, raw1, idx)
+
+            for ob in order:
+                if any(op in del_set for op in ob.ops):
+                    ob.ops = [op for op in ob.ops if op not in del_set]
+
+            changed = True
+            i1 = 0
 
     return changed

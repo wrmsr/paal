@@ -43,6 +43,7 @@ from ..ir.ops import Dup
 from ..ir.ops import FloatAbs
 from ..ir.ops import FloatCompare
 from ..ir.ops import FloatToInt
+from ..ir.ops import Generic
 from ..ir.ops import GuardCFunction
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardListOrTuple
@@ -72,14 +73,18 @@ from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
 from ..ir.ops import Truth
+from ..ir.ops import TupleIntItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
+from ..ir.ops import is_exact_i64_val
 from ..ir.optraits import FRESH_UNIQUE_ALLOC_OPS
 from ..ir.optraits import NEVER_NONE_OPS
 from ..ir.reps import Rep
+from ..ir.states import FrameState
+from ..ir.states import StackEntry
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
 from ..matching import STRIP_DUP
@@ -581,12 +586,14 @@ def arith_fold_rules() -> RuleSet[FoldCtx, FoldResult]:
 # 3. Box / Unbox cancellation and reuse rules
 
 
-def _fold_unbox_int_box(ctx: FoldCtx, op: UnboxInt, a: BoxInt) -> FoldResult:
+def _fold_unbox_int_box(ctx: FoldCtx, op: UnboxInt, a: BoxInt) -> FoldResult | None:
+    if is_exact_i64_val(a.args[0]):
+        return None
     return a.args[0]
 
 
 def _fold_unbox_int_mat(ctx: FoldCtx, op: UnboxInt, a: MaterializeLocal) -> FoldResult | None:
-    if len(a.args) == 1 and a.args[0].rep is Rep.INT:
+    if len(a.args) == 1 and a.args[0].rep is Rep.INT and not is_exact_i64_val(a.args[0]):
         return a.args[0]
     return None
 
@@ -603,12 +610,14 @@ def _track_unbox_int(ctx: FoldCtx, op: UnboxInt, a: Value) -> FoldResult | None:
     return None
 
 
-def _fold_unbox_int_index_box(ctx: FoldCtx, op: UnboxIntIndex, a: BoxInt) -> FoldResult:
+def _fold_unbox_int_index_box(ctx: FoldCtx, op: UnboxIntIndex, a: BoxInt) -> FoldResult | None:
+    if is_exact_i64_val(a.args[0]):
+        return None
     return a.args[0]
 
 
 def _fold_unbox_int_index_mat(ctx: FoldCtx, op: UnboxIntIndex, a: MaterializeLocal) -> FoldResult | None:
-    if len(a.args) == 1 and a.args[0].rep is Rep.INT:
+    if len(a.args) == 1 and a.args[0].rep is Rep.INT and not is_exact_i64_val(a.args[0]):
         return a.args[0]
     return None
 
@@ -778,7 +787,9 @@ def _fold_contains_set_box_int(
         op: ta.Annotated[Contains, AttrIn('kind', (set, frozenset))],
         a: ta.Annotated[BoxInt, STRIP_DUP],
         h: Value,
-) -> FoldResult:
+) -> FoldResult | None:
+    if is_exact_i64_val(a.args[0]):
+        return None
     return ctx.emit(
         ContainsSetInt,
         frozen=op.kind is frozenset,
@@ -793,7 +804,9 @@ def _fold_contains_dict_box_int(
         op: ta.Annotated[Contains, AttrIn('kind', (dict, frozendict))],
         a: ta.Annotated[BoxInt, STRIP_DUP],
         h: Value,
-) -> FoldResult:
+) -> FoldResult | None:
+    if is_exact_i64_val(a.args[0]):
+        return None
     return ctx.emit(
         ContainsDictInt,
         frozen=op.kind is frozendict,
@@ -809,7 +822,7 @@ def _fold_container_box_int_key(
         _container: Value,
         a: ta.Annotated[BoxInt, STRIP_DUP],
 ) -> FoldResult | None:
-    if op.args[1].rep is Rep.REF:
+    if op.args[1].rep is Rep.REF and not is_exact_i64_val(a.args[0]):
         op.args[1] = a.args[0]
         return MUTATED_OP
     return None
@@ -820,7 +833,7 @@ def _fold_int_bitop_box_int(
         op: IntBitLength | IntBitCount,
         a: ta.Annotated[BoxInt, STRIP_DUP],
 ) -> FoldResult | None:
-    if not op.unboxed:
+    if not op.unboxed and not is_exact_i64_val(a.args[0]):
         op.args[0] = a.args[0]
         op.unboxed = True
         return MUTATED_OP
@@ -841,9 +854,25 @@ def _fold_int_mask_box_int(
         ctx: FoldCtx,
         op: IntMask,
         a: ta.Annotated[BoxInt, STRIP_DUP],
-) -> FoldResult:
+) -> FoldResult | None:
+    if is_exact_i64_val(a.args[0]):
+        return None
     cm = ctx.emit_const_int(op.mask)
     return ctx.emit(IntBinary, op='and', args=[a.args[0], cm], checked=False, state=None)
+
+
+def _fold_tuple_int_item_const(
+        ctx: FoldCtx,
+        op: TupleIntItem,
+        tup: Const,
+        idx: ConstInt,
+) -> FoldResult | None:
+    obj = tup.obj
+    if type(obj) is tuple and -len(obj) <= idx.value < len(obj):
+        val = obj[idx.value]
+        if type(val) is int and -_COMPACT_LIMIT <= val < _COMPACT_LIMIT:
+            return ctx.emit_const_int(val)
+    return None
 
 
 def container_fold_rules() -> RuleSet[FoldCtx, FoldResult]:
@@ -854,6 +883,7 @@ def container_fold_rules() -> RuleSet[FoldCtx, FoldResult]:
     rb.on(_fold_int_bitop_box_int)
     rb.on(_fold_int_mask_const)
     rb.on(_fold_int_mask_box_int)
+    rb.on(_fold_tuple_int_item_const)
     return rb.build()
 
 
@@ -943,6 +973,83 @@ def _is_str_ord_or_char_eq_consumer(producer: Op, o: Op) -> bool:
             len(other.obj) == 1
         )
     return False
+
+
+class TupleIntItemFusion(FusionRule):
+    """Fuse `Item(tuple, Const(all_s59_ints), i)` consumed solely by `UnboxInt` + kills -> `TupleIntItem`."""
+
+    @property
+    def name(self) -> str:
+        return 'tuple-int-item'
+
+    @property
+    def producer_types(self) -> tuple[type[Op], ...]:
+        return (Item,)
+
+    def try_fuse(self, ctx: FusionContext, block: Block, idx: int, op: Op) -> int | None:
+        if (
+            not (isinstance(op, Item) and op.kind is tuple and op.state is not None and op.landing is None) or
+            op in ctx.uses.phi_or_term_used
+        ):
+            return None
+
+        tup_v = op.args[0]
+        if not (isinstance(tup_v, Const) and type(tup_v.obj) is tuple and 0 < len(tup_v.obj) <= 256):
+            return None
+        if not all(type(x) is int and -_COMPACT_LIMIT <= x < _COMPACT_LIMIT for x in tup_v.obj):
+            return None
+
+        def _ok_state(o: Op) -> bool:
+            st = o.state
+            if st is None or isinstance(o, Generic) or st.callee is not None:
+                return False
+            return (
+                not any(pv is op for _, pv in st.pending) and
+                not any(lv is op for _, lv in st.live) and
+                not any(dv is op for dv in st.drops) and
+                not any(e.value is op and e.local is not None for e in st.stack)
+            )
+
+        scan = scan_graph_uses(
+            ctx.order,
+            op,
+            match_consumer=lambda o: isinstance(o, UnboxInt) and not o.maybe_null and o.args[0] is op,
+            allow_consumer_state=_ok_state,
+        )
+        if scan is None or not scan.consumers:
+            return None
+
+        ti_op = ta.cast(Op, ctx.graph.add(TupleIntItem(
+            args=[tup_v, op.args[1]],
+            non_neg=op.non_neg,
+            state=op.state,
+        )))
+        block.ops[idx] = ti_op
+        kill_set: set[Op] = set(scan.kills)
+        for _ob, cons in scan.consumers:
+            ctx.repl[cons] = ti_op
+            kill_set.add(cons)
+
+        for ob in ctx.order:
+            for o in ob.ops:
+                if o in kill_set or o is ti_op or o.state is None:
+                    continue
+                st = o.state
+                if any(e.value is op for e in st.stack):
+                    o.state = FrameState(
+                        st.instr,
+                        tuple(
+                            StackEntry(ti_op, owned=False, local=None) if e.value is op else e
+                            for e in st.stack
+                        ),
+                        st.pending,
+                        st.live,
+                        st.drops,
+                        st.callee,
+                    )
+
+        remove_ops_in_order(ctx.order, kill_set)
+        return idx + 1
 
 
 class StrOrdItemFusion(FusionRule):
@@ -1052,5 +1159,6 @@ def default_fold_fusions() -> FusionRuleSet:
         BytesSliceToIntFusion(),
         ByteArrayExtendZeroFusion(),
         StrOrdItemFusion(),
+        TupleIntItemFusion(),
         name='fold_fusions',
     )

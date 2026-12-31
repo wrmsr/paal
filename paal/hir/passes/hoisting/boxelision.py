@@ -51,6 +51,7 @@ from ...ir.ops import UnboxNumber
 from ...ir.ops import VirtualRangeIter
 from ...ir.ops import VirtualSeqIter
 from ...ir.ops import VirtualTuple
+from ...ir.ops import is_exact_i64_val
 from ...ir.optraits import is_virtual_composite
 from ...ir.reps import Rep
 from ...ir.states import FrameState
@@ -303,16 +304,23 @@ def _local_unused_in_body(
         *,
         skip_header_term: Block | None = None,
         check_stack_local: bool = False,
+        allow_pending_before: tuple[Block, int] | None = None,
 ) -> bool:
     for b in body:
-        for op in b.ops:
+        for oi, op in enumerate(b.ops):
             if op is sw:
                 continue
             if isinstance(op, (LoadLocal, StoreLocal, SwapLocal, MaterializeLocal)) and op.index == idx:
                 return False
             if op.state is not None:
                 if any(pi == idx for pi, _ in op.state.pending):
-                    return False
+                    if not (
+                        allow_pending_before is not None and
+                        b is allow_pending_before[0] and
+                        oi < allow_pending_before[1] and
+                        not any(li == idx for li, _ in op.state.live)
+                    ):
+                        return False
                 if check_stack_local and any(e.local == idx for e in op.state.stack):
                     return False
 
@@ -661,6 +669,7 @@ def _scan_scalar_box_uses(
         sw: Op,
         box_i: int,
         is_int: bool,
+        allow_unbox: bool,
         header: Block,
         def_blk: Block,
         body: set[Block],
@@ -688,6 +697,7 @@ def _scan_scalar_box_uses(
                     return None
 
                 if (
+                        allow_unbox and
                         (
                             (is_int and isinstance(op, UnboxInt)) or
                             (not is_int and isinstance(op, (UnboxFloat, UnboxNumber)))
@@ -778,7 +788,11 @@ def elide_loop_scalar_local_boxes(graph: Graph) -> bool:
 
         # Respect `_MAX_NUMBER_LOCALS` (16) so huge-local loops stay safely under QBE's parallel-move cap.
         hdr_entry = entry_state(graph, header)
-        if (hdr_entry is not None and len(hdr_entry.pending) >= 16) or len(header.phis) >= 24:
+        n_num_pending = (
+            sum(1 for _, pv in hdr_entry.pending if pv.rep in (Rep.INT, Rep.FLOAT))
+            if hdr_entry is not None else 0
+        )
+        if n_num_pending >= 16 or len(header.phis) >= 24:
             continue
 
         for def_blk in sorted(body, key=lambda b: index[b]):
@@ -810,10 +824,19 @@ def elide_loop_scalar_local_boxes(graph: Graph) -> bool:
                     if sw_kill is None or not _swap_used_only_by_kill(sw, sw_kill, order):
                         continue
 
-                if not _local_unused_in_body(idx, sw, body, check_stack_local=True):
+                if not _local_unused_in_body(
+                    idx,
+                    sw,
+                    body,
+                    check_stack_local=True,
+                    allow_pending_before=(def_blk, sw_i),
+                ):
                     continue
 
-                scanned = _scan_scalar_box_uses(box, sw, box_i, is_int, header, def_blk, body, order, idom)
+                scanned = _scan_scalar_box_uses(
+                    box, sw, box_i, is_int, not (is_int and is_exact_i64_val(raw)),
+                    header, def_blk, body, order, idom,
+                )
                 if scanned is None:
                     continue
                 unbox_ops, box_kills, exit_drop_blocks, exit_state_ops, exit_state_terms = scanned
@@ -881,11 +904,12 @@ def elide_loop_scalar_local_boxes(graph: Graph) -> bool:
                             continue
                         if op.state is not None:
                             st = replace_state_unboxed(op.state, {box: raw})
-                            op.state = (
-                                with_pending(st, idx, raw)
-                                if seen_sw else
-                                with_pending(st, idx, phi_val, phi_live)
-                            )
+                            if seen_sw:
+                                op.state = with_pending(st, idx, raw)
+                            elif not any(pi == idx for pi, _ in st.pending):
+                                op.state = with_pending(st, idx, phi_val, phi_live)
+                            else:
+                                op.state = st
                         new_ops.append(op)
 
                     b.ops = new_ops
@@ -979,11 +1003,21 @@ def _fold_unbox_of_materialize(graph: Graph, order: list[Block]) -> bool:
             repl_v: Value | None = None
             if isinstance(op, UnboxInt) and not op.maybe_null:
                 cand = op.args[0]
-                if isinstance(cand, MaterializeLocal) and len(cand.args) == 1 and cand.args[0].rep is Rep.INT:
+                if (
+                    isinstance(cand, MaterializeLocal) and
+                    len(cand.args) == 1 and
+                    cand.args[0].rep is Rep.INT and
+                    not is_exact_i64_val(cand.args[0])
+                ):
                     repl_v = cand.args[0]
             elif isinstance(op, UnboxIntIndex) and (op.cls is None or op.cls is int):
                 cand = op.args[0]
-                if isinstance(cand, MaterializeLocal) and len(cand.args) == 1 and cand.args[0].rep is Rep.INT:
+                if (
+                    isinstance(cand, MaterializeLocal) and
+                    len(cand.args) == 1 and
+                    cand.args[0].rep is Rep.INT and
+                    not is_exact_i64_val(cand.args[0])
+                ):
                     repl_v = cand.args[0]
             elif isinstance(op, UnboxFloat) and not op.maybe_null:
                 cand = op.args[0]
@@ -1017,6 +1051,7 @@ def _scan_dead_mat_op(
         back_edges: list[BackEdge],
         *,
         allow_already_pending: bool = False,
+        true_live: ta.AbstractSet[Value] = frozenset(),
 ) -> int:
     # 0 = continue, 1 = path stopped cleanly (overwrite), -1 = reject
     if vr_refs:
@@ -1049,14 +1084,16 @@ def _scan_dead_mat_op(
         return 1
 
     if isinstance(op, MaterializeLocal) and op.index == idx:
-        return 1 if len(op.args) == 1 else -1
+        if len(op.args) == 1:
+            return 1
+        return 1 if (len(op.args) == 2 and op.args[1] in true_live) else -1
 
     if isinstance(op, (LoadLocal, SwapLocal)) and op.index == idx:
         return -1
 
     if isinstance(op, BackEdge):
         st = op.state
-        if st is None or st.callee is not None or any(li == idx for li, _ in st.live):
+        if st is None or st.callee is not None or any(li == idx and lv not in true_live for li, lv in st.live):
             return -1
         if any(pi == idx for pi, _ in st.pending):
             return 0 if allow_already_pending else -1
@@ -1071,7 +1108,7 @@ def _scan_dead_mat_op(
 
     st = op.state
     if st is not None:
-        if st.callee is not None or any(li == idx for li, _ in st.live):
+        if st.callee is not None or any(li == idx and lv not in true_live for li, lv in st.live):
             return -1
         if any(pi == idx for pi, _ in st.pending):
             return 0 if allow_already_pending else -1
@@ -1091,12 +1128,13 @@ def _scan_dead_mat_term(
         state_terms: list[Block],
         *,
         allow_already_pending: bool = False,
+        true_live: ta.AbstractSet[Value] = frozenset(),
 ) -> ta.Sequence[Block] | None:
     term = blk.term
     if isinstance(term, (Return, Leave)):
         tst = getattr(term, 'state', None)
         if tst is not None:
-            if tst.callee is not None or any(li == idx for li, _ in tst.live):
+            if tst.callee is not None or any(li == idx and lv not in true_live for li, lv in tst.live):
                 return None
             if any(pi == idx for pi, _ in tst.pending):
                 return () if allow_already_pending else None
@@ -1118,7 +1156,7 @@ def _scan_dead_mat_term(
                         it.kind in (range, list, tuple, str, bytes)
                     )
                 ) or
-                any(li == idx for li, _ in tst.live)
+                any(li == idx and lv not in true_live for li, lv in tst.live)
         ):
             return None
         if any(pi == idx for pi, _ in tst.pending):
@@ -1128,6 +1166,150 @@ def _scan_dead_mat_term(
         state_terms.append(blk)
         return term.successors()
     return None
+
+
+def _rewrite_dup_mat_store_locals(graph: Graph, order: list[Block]) -> bool:
+    """
+    Rewrite `d = Dup(m); StoreLocal idx d` (where `m` is a 1-arg scalar `MaterializeLocal` and `d` has no other
+    uses) into `MaterializeLocal idx raw`, allowing `elide_dead_materialize_locals` to eliminate both `m` and the
+    store into `pending` (e.g. `b = a` after `a` was temporarily materialized for a now-fused op).
+    """
+
+    use_counts: dict[Value, int] = {}
+    for b in order:
+        for phi in b.phis:
+            for v in phi.incoming:
+                use_counts[v] = use_counts.get(v, 0) + 1
+        for op in b.ops:
+            for v in op.operands():
+                use_counts[v] = use_counts.get(v, 0) + 1
+        if b.term is not None:
+            for v in b.term.operands():
+                use_counts[v] = use_counts.get(v, 0) + 1
+
+    changed = False
+    for b in order:
+        new_ops: list[Op] = []
+        dead_dups: set[Op] = set()
+        for op in b.ops:
+            if (
+                    isinstance(op, StoreLocal) and
+                    isinstance(d := op.args[0], Dup) and
+                    use_counts.get(d, 0) == 1 and
+                    isinstance(m := d.args[0], MaterializeLocal) and
+                    len(m.args) == 1 and
+                    m.args[0].rep in (Rep.INT, Rep.FLOAT)
+            ):
+                mat = ta.cast(Op, graph.add(MaterializeLocal(
+                    index=op.index,
+                    args=[m.args[0]],
+                    type=int if m.args[0].rep is Rep.INT else float,
+                )))
+                dead_dups.add(d)
+                new_ops.append(mat)
+                changed = True
+                continue
+            new_ops.append(op)
+        if dead_dups:
+            b.ops = [o for o in new_ops if o not in dead_dups]
+    return changed
+
+
+def _unbox_state_only_materializes(order: list[Block]) -> bool:
+    """
+    For any 1-arg scalar `m = MaterializeLocal(idx, raw)` (`raw.rep in (Rep.INT, Rep.FLOAT)`) whose ONLY uses across
+    the graph are borrowed `&m` entries in `FrameState.stack`, rewrite `&m -> &raw` so `m` becomes dead and can be
+    eliminated into `pending` (deopt VM boxes `raw` identically via `OP_BOX_INT`/`OP_BOX_FLOAT`).
+    """
+
+    non_state_used: set[Value] = set()
+    for b in order:
+        for phi in b.phis:
+            non_state_used.update(phi.incoming)
+        for op in b.ops:
+            non_state_used.update(op.args)
+        if b.term is not None:
+            tst = getattr(b.term, 'state', None)
+            st_vals = set(tst.values()) if tst is not None else set()
+            for v in b.term.operands():
+                if v not in st_vals:
+                    non_state_used.add(v)
+
+    repl: dict[Value, Value] = {}
+    for b in order:
+        for op in b.ops:
+            if (
+                isinstance(op, MaterializeLocal) and
+                len(op.args) == 1 and
+                op.args[0].rep in (Rep.INT, Rep.FLOAT) and
+                op not in non_state_used
+            ):
+                repl[op] = op.args[0]
+
+    if not repl:
+        return False
+
+    # Verify every state use of each candidate is a borrowed stack entry on a cold-state op or `Leave` terminator
+    # (never pending/live/drops/callee, and never on an exact-frame op like Generic/Call/Leaf/ForIter/Raise/Yield).
+    bad: set[Value] = set()
+
+    def _is_cold_mat_state_op(op: Op) -> bool:
+        if isinstance(op, Generic):
+            return False
+        if isinstance(op, Release):
+            return not op.observed
+        if isinstance(op, CheckBreaker):
+            return True
+        if isinstance(op, CallRecord) and op.pure:
+            return True
+        return is_non_clobbering(op)
+
+    def _check_st(st: FrameState, *, cold_ok: bool) -> None:
+        if not cold_ok:
+            for v in st.values():
+                if v in repl:
+                    bad.add(v)
+            return
+        if st.callee is not None:
+            for cv in st.callee.values():
+                if cv in repl:
+                    bad.add(cv)
+        for _, pv in st.pending:
+            if pv in repl:
+                bad.add(pv)
+        for _, lv in st.live:
+            if lv in repl:
+                bad.add(lv)
+        for dv in st.drops:
+            if dv in repl:
+                bad.add(dv)
+        for e in st.stack:
+            if e.value in repl and (e.owned or e.local is not None):
+                bad.add(e.value)
+
+    for b in order:
+        for op in b.ops:
+            if op.state is not None:
+                _check_st(op.state, cold_ok=_is_cold_mat_state_op(op))
+        if b.term is not None and (tst := getattr(b.term, 'state', None)) is not None:
+            _check_st(tst, cold_ok=isinstance(b.term, Leave))
+
+    for bv in bad:
+        repl.pop(bv, None)
+    if not repl:
+        return False
+
+    changed = False
+    for b in order:
+        for op in b.ops:
+            if op.state is not None and any(v in repl for v in op.state.values()):
+                op.state = replace_state_unboxed(op.state, repl)
+                changed = True
+        if b.term is not None and (tst := getattr(b.term, 'state', None)) is not None:
+            if any(v in repl for v in tst.values()):
+                setattr(b.term, 'state', replace_state_unboxed(tst, repl))
+                changed = True
+    return changed
 
 
 def elide_dead_materialize_locals(graph: Graph) -> bool:
@@ -1147,8 +1329,13 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
         return False
 
     changed = _fold_unbox_of_materialize(graph, order)
+    if _rewrite_dup_mat_store_locals(graph, order):
+        changed = True
+    if _unbox_state_only_materializes(order):
+        changed = True
 
     idom = dominators(order)
+    loops = natural_loops(order, idom)
     used: set[Value] = set()
     for b in order:
         for phi in b.phis:
@@ -1164,6 +1351,24 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                 used.update(tst.values())
 
     for b_m in order:
+        # Compute loop-header bool live-flag phis guaranteed True on every path leaving `b_m` into a loop header.
+        true_live: set[Value] = set()
+        if isinstance(b_m.term, Jump) and (hdr_t := b_m.term.target) in loops and b_m in loops[hdr_t]:
+            lbody = loops[hdr_t]
+            b_idx = hdr_t.preds.index(b_m)
+            for phi in hdr_t.phis:
+                if phi.rep is not Rep.BOOL:
+                    continue
+                inc_m = phi.incoming[b_idx]
+                if not (isinstance(inc_m, ConstBool) and inc_m.value):
+                    continue
+                if all(
+                    (isinstance(pv, ConstBool) and pv.value) or pv is phi
+                    for p, pv in zip(hdr_t.preds, phi.incoming)
+                    if p in lbody
+                ):
+                    true_live.add(phi)
+
         i_m = len(b_m.ops) - 1
         while i_m >= 0:
             m = b_m.ops[i_m]
@@ -1189,6 +1394,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
             ok = True
 
             allow_pend = not vr_refs and live is None
+            m_true_live: ta.AbstractSet[Value] = true_live if allow_pend else frozenset()
             stopped = False
             for j in range(i_m + 1, len(b_m.ops)):
                 rc = _scan_dead_mat_op(
@@ -1203,6 +1409,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                     state_ops,
                     back_edges_to_mark,
                     allow_already_pending=allow_pend,
+                    true_live=m_true_live,
                 )
                 if rc < 0:
                     ok = False
@@ -1221,6 +1428,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                     idom,
                     state_terms,
                     allow_already_pending=allow_pend,
+                    true_live=m_true_live,
                 )
                 if succs0 is None:
                     ok = False
@@ -1252,6 +1460,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                                 prefix_ops,
                                 prefix_be,
                                 allow_already_pending=True,
+                                true_live=m_true_live,
                             )
                             if rc < 0 or prefix_ops or prefix_be:
                                 ok = False
@@ -1276,6 +1485,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                         state_ops,
                         back_edges_to_mark,
                         allow_already_pending=allow_pend,
+                        true_live=m_true_live,
                     )
                     if rc < 0:
                         ok = False
@@ -1293,6 +1503,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                     idom,
                     state_terms,
                     allow_already_pending=allow_pend,
+                    true_live=m_true_live,
                 )
                 if succs is None:
                     ok = False

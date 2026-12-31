@@ -23,6 +23,8 @@ from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import NO_RELEASE_REF_OPS
 from ..ir.optraits import NO_RELEASE_REF_OR_RANGE_OPS
 from ..ir.optraits import is_virtual_composite
@@ -160,6 +162,20 @@ def _emit_fl_pack_virtual_iter(
         pack_temps.append(t_it)
         return t_it
 
+    if isinstance(v, VirtualZipIter):
+        v_seq0 = prog.sr_op(emit.hir_val(prog, v.args[0]), SR_SUB_BORROW)
+        v_seq1 = prog.sr_op(emit.hir_val(prog, v.args[1]), SR_SUB_BORROW)
+        v_idx = prog.val(viter_loads[('idx', v)])
+        t_it = prog.call_helper(
+            prog.const_addr(assets.address('ll_make_zip2_iter_steal')),
+            [v_seq0, v_seq1, v_idx],
+            want_result=True,
+            oom_fatal=True,
+            wrap_sr_steal=True,
+        )
+        pack_temps.append(t_it)
+        return t_it
+
     if isinstance(v, VirtualRangeIter):
         v_step = (
             emit.hir_val(prog, v.args[2])
@@ -191,6 +207,11 @@ def _emit_fl_pack_value(
 
     if is_virtual_value(v):
         t = emit.emit_materialize_virtual(prog, v, virt_cache)
+        pack_temps.append(t)
+        return t
+
+    if is_raw_int_list_val(v):
+        t = emit.emit_materialize_int_list(prog, v, virt_cache)
         pack_temps.append(t)
         return t
 
@@ -295,6 +316,8 @@ def _emit_fl_pack_local(
             j_not_live = prog.jump_if_zero_placeholder(emit.hir_val(prog, live_map[idx]))
             if is_virtual_composite(pv):
                 v_mat = emit.emit_materialize_virtual(prog, pv, None)
+            elif is_raw_int_list_val(pv):
+                v_mat = emit.emit_materialize_int_list(prog, pv, None)
             elif pv.rep is Rep.INT:
                 v_mat = prog.box_int(emit.hir_val(prog, pv), as_sr=True)
             else:
@@ -326,6 +349,8 @@ def _emit_fl_pack_local(
 
         if is_virtual_composite(pv):
             v_mat = emit.emit_materialize_virtual(prog, pv, virt_cache)
+        elif is_raw_int_list_val(pv):
+            v_mat = emit.emit_materialize_int_list(prog, pv, virt_cache)
         elif pv.rep is Rep.INT:
             v_mat = prog.box_int(emit.hir_val(prog, pv), as_sr=True)
         else:
@@ -441,7 +466,8 @@ def _emit_fl_coro_sync_deopt(
             not entry.dup and
             entry.local is None and
             v.rep is Rep.REF and
-            type(v) not in NO_RELEASE_REF_OPS
+            type(v) not in NO_RELEASE_REF_OPS and
+            not is_raw_int_list_val(v)
         ):
             closes.append(emit.hir_val(prog, v))
 
@@ -465,6 +491,7 @@ def _emit_fl_coro_sync_deopt(
         closes.append(prog.val(written_vals[idx]))
 
     prog.xclose_many(closes)
+    emit.emit_free_int_lists(prog)
     prog.inc_py_rec_depth()
     prog.ret(V_FL_DEOPT)
     sid, svals = assets.deopt_table.finish_site(prog)
@@ -643,7 +670,12 @@ def _collect_fl_deopt_closes(
             if id(v.args[0]) not in drop_ids:
                 fl_closes.append(emit.hir_val(prog, v.args[0]))
 
-        elif entry.owned and not entry.dup and isinstance(v, VirtualTupleIter) and id(v) not in seen_viter:
+        elif (
+            entry.owned and
+            not entry.dup and
+            isinstance(v, (VirtualTupleIter, VirtualZipIter)) and
+            id(v) not in seen_viter
+        ):
             seen_viter.add(id(v))
             for a in v.args:
                 if id(a) not in drop_ids:
@@ -657,7 +689,8 @@ def _collect_fl_deopt_closes(
             id(v) not in drop_ids and
             not (isinstance(v, LoadLocal) and v.index in fl.unboxed_arg_set) and
             v not in fl.skip_return_mats and
-            type(v) not in NO_RELEASE_REF_OR_RANGE_OPS
+            type(v) not in NO_RELEASE_REF_OR_RANGE_OPS and
+            not is_raw_int_list_val(v)
         ):
             fl_closes.append(emit.hir_val(prog, v))
 
@@ -738,6 +771,7 @@ def emit_frameless_resume_exit(
         written_vals=written_vals,
     )
     prog.xclose_many(fl_closes)
+    emit.emit_free_int_lists(prog)
     prog.inc_py_rec_depth()
     prog.ret(V_UB_INT_RESUME if fl.unboxed_ret_int else V_FL_RESUME)
 

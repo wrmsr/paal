@@ -33,6 +33,7 @@ from ...mir import Ty
 from ...mir.nodes import CC_DEFAULT
 from ...mir.nodes import CC_PRESERVE_ALL
 from ...mir.nodes import Const as MirConst
+from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
 from ...utils import check
@@ -358,6 +359,7 @@ def _unless_observed(
         mat.materialize_viter_slots(step.state)
     addr.set_sp(depth)
     b.set_instr_ptr(first.resume_offset)  # (past nothing: an EXTENDED_ARG prefix is re-read - docs/43)
+    locks.emit_free_all_int_lists()
     b.ret(DEOPT_SENTINEL)
     b.block(none)
 
@@ -574,6 +576,102 @@ def _viter_list_step(
     b.block(done)
     b.store(-1, idx_home, ty=Ty.L)
     b.jmp(exhausted)
+
+
+def _viter_fetch_seq_item(
+        mir: MirEmitter,
+        assets: RuntimeAssets,
+        kind: type | None,
+        seq_obj: MirValue,
+        idx: MirValue,
+        done_lbl: str,
+) -> MirValue:
+    """Fetch owned stackref `seq_obj[idx]` (for `tuple`, `list`, or polymorphic `None`); jumps to `done_lbl` if OOB."""
+
+    b = mir.b
+    if kind is tuple:
+        size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
+        inside = mir.cont()
+        b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), inside, done_lbl)
+        b.block(inside)
+        item = b.load(b.add(b.add(seq_obj, _OBJ.tuple_items_offset), b.mul(idx, 8)), ty=Ty.L)
+        return b.sr_new(item)
+
+    if kind is list:
+        owned = b.cmp('ceql', b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), b.tid, ty=Ty.W)
+        shared_bit = b.and_(
+            b.load(b.add(seq_obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed'),
+            _OBJ.gc_bits_shared,
+            ty=Ty.W,
+        )
+        readable, slow = mir.cont(), mir.cont(cold=True)
+        b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, slow)
+
+        b.block(readable)
+        in_size = mir.cont()
+        size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
+        b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), in_size, done_lbl)
+
+        b.block(in_size)
+        items = b.load(b.add(seq_obj, _OBJ.list_items_offset), ty=Ty.L, op='ldarl')
+        has_items = mir.cont()
+        b.jnz_nonnull(items, has_items, done_lbl)
+
+        b.block(has_items)
+        in_cap = mir.cont()
+        cap = b.load(b.sub(items, 8), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, cap, ty=Ty.W), in_cap, done_lbl)
+
+        b.block(in_cap)
+        item_addr = b.add(items, b.mul(idx, 8))
+        obj = b.load(item_addr, ty=Ty.L, op='ldarl')
+        has_obj = mir.cont()
+        b.jnz_nonnull(obj, has_obj, slow)
+
+        b.block(has_obj)
+        ref_fast = b.sr_try_new_compare(item_addr, obj)
+        took, got = mir.cont(), mir.cont()
+        b.jnz_nonnull(ref_fast, took, slow)
+
+        b.block(took)
+        took_lbl = check.not_none(b.cur_block).label
+        b.jmp(got)
+
+        b.block(slow, cold=True)
+        slow_item = check.not_none(b.call(
+            assets.helper('ll_list_viter_next'),
+            [(Ty.L, seq_obj), (Ty.L, idx)],
+            ty=Ty.L,
+        ))
+        slow_got = mir.cont(cold=True)
+        b.jnz_nonnull(slow_item, slow_got, done_lbl)
+
+        b.block(slow_got, cold=True)
+        ref_slow = b.sr_steal(slow_item)
+        slow_lbl = check.not_none(b.cur_block).label
+        b.jmp(got)
+
+        b.block(got)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((took_lbl, ref_fast), (slow_lbl, ref_slow))))
+        return out
+
+    check.state(kind is None, kind)
+    tp = b.load(b.add(seq_obj, _OBJ.ob_type_offset), ty=Ty.L)
+    is_list, is_tuple, got = mir.cont(), mir.cont(), mir.cont()
+    b.jnz(b.cmp('ceql', tp, _OBJ.list_type_addr, ty=Ty.W), is_list, is_tuple)
+    b.block(is_list)
+    ref_l = _viter_fetch_seq_item(mir, assets, list, seq_obj, idx, done_lbl)
+    l_lbl = check.not_none(b.cur_block).label
+    b.jmp(got)
+    b.block(is_tuple)
+    ref_t = _viter_fetch_seq_item(mir, assets, tuple, seq_obj, idx, done_lbl)
+    t_lbl = check.not_none(b.cur_block).label
+    b.jmp(got)
+    b.block(got)
+    out = b.tmp()
+    b.emit(MirPhi(out, Ty.L, ((l_lbl, ref_l), (t_lbl, ref_t))))
+    return out
 
 
 def _viter_bytes_step(
@@ -984,6 +1082,45 @@ class LoopLowering:
             enum_idx_home,
             reverse,
         )
+
+    def for_iter_virtual_zip(
+            self,
+            kind0: type | None,
+            seq0_obj: MirValue,
+            kind1: type | None,
+            seq1_obj: MirValue,
+            idx_home: Temp,
+            next_slot: MirValue,
+            zip_val_home: Temp,
+            body: str,
+            exhausted: str,
+    ) -> None:
+        """
+        Zero-allocation FOR_ITER for an escape-analyzed 2-argument `VirtualZipIter` (`list`, `tuple`, or polymorphic
+        `list | tuple`): fetches `seq0[idx]` and `seq1[idx]` directly into `next_slot` and `zip_val_home`, closing
+        `ref0` cleanly if `seq1` is shorter.
+        """
+
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
+        idx = b.load(idx_home, ty=Ty.L)
+        done = mir.cont()
+        done1 = mir.cont()
+        ref0 = _viter_fetch_seq_item(mir, assets, kind0, seq0_obj, idx, done)
+        ref1 = _viter_fetch_seq_item(mir, assets, kind1, seq1_obj, idx, done1)
+        b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+        b.store(ref0, next_slot, ty=Ty.L)
+        b.store(ref1, zip_val_home, ty=Ty.L)
+        b.jmp(body)
+
+        b.block(done1)
+        b.sr_xclose(ref0)
+        b.jmp(done)
+
+        b.block(done)
+        b.store(-1, idx_home, ty=Ty.L)
+        b.jmp(exhausted)
 
     def for_iter_virtual_tuple(
             self,
@@ -1396,6 +1533,7 @@ class LoopLowering:
         # numbers goes with it)
         self._mat.materialize_viter_slots(state)
         b.set_instr_ptr(instr.resume_offset)
+        self._locks.emit_free_all_int_lists()
         b.ret(DEOPT_SENTINEL)
         b.block(cont)
         return None

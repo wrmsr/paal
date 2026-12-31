@@ -228,6 +228,11 @@ class RelocationLowerHooks(LowerHooks):
         for k in range(count):
             self._analysis.addr_map[addr + 8 * k] = SiteWordsSlot(idx, addend=8 * k)
 
+    def on_int_table(self, addr: int, values: tuple[int, ...]) -> None:
+        idx = len(self.site_word_specs)
+        self.site_word_specs.append(SiteWordsSpec(len(values), 0, values))
+        self._analysis.addr_map[addr] = SiteWordsSlot(idx, addend=0)
+
     def on_subtype_table(self, op: GuardVersionSet, addr: int) -> None:
         an = self._analysis
         base_ref = an.sym.symbolize(op.base)

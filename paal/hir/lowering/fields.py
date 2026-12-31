@@ -173,6 +173,7 @@ class FieldLowering:
             addr.set_frame_sp(top_depth + 1)
 
         b.set_instr_ptr(op.cold_next_offset)
+        self._locks.emit_free_all_int_lists()
         b.ret(DEOPT_SENTINEL)
         b.block(back, cold=True)
         self._deps.emit_deps_cold_check(left)
@@ -497,6 +498,7 @@ class FieldLowering:
         b.set_instr_ptr(op.next_offset)
         for ref in consumed:
             b.sr_xclose(ref)
+        self._locks.emit_free_all_int_lists()
         b.ret(DEOPT_SENTINEL)
 
         b.block(back, cold=True)

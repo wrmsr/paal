@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_core' (fingerprint=1c2148a8018eccc3)."""
+"""Prebuilt compiled matcher for 'lower_core' (fingerprint=38bd501c2bd5c358)."""
 import typing as ta
 
 from ..ir.ops import BoolNot as _T_BoolNot
@@ -70,6 +70,8 @@ from ..ir.ops import VirtualSeqIter as _T_VirtualSeqIter
 from ..ir.ops import VirtualSetIter as _T_VirtualSetIter
 from ..ir.ops import VirtualTuple as _T_VirtualTuple
 from ..ir.ops import VirtualTupleIter as _T_VirtualTupleIter
+from ..ir.ops import VirtualZipIter as _T_VirtualZipIter
+from ..ir.ops import ZipVal as _T_ZipVal
 from .corerules import _lower_bool_not as _h__lower_bool_not
 from .corerules import _lower_bool_of as _h__lower_bool_of
 from .corerules import _lower_box_bool as _h__lower_box_bool
@@ -129,6 +131,8 @@ from .corerules import _lower_virtual_range_iter as _h__lower_virtual_range_iter
 from .corerules import _lower_virtual_seq_iter as _h__lower_virtual_seq_iter
 from .corerules import _lower_virtual_set_iter as _h__lower_virtual_set_iter
 from .corerules import _lower_virtual_tuple_iter as _h__lower_virtual_tuple_iter
+from .corerules import _lower_virtual_zip_iter as _h__lower_virtual_zip_iter
+from .corerules import _lower_zip_val as _h__lower_zip_val
 
 
 ##
@@ -136,7 +140,7 @@ from .corerules import _lower_virtual_tuple_iter as _h__lower_virtual_tuple_iter
 
 MATCHER_NAME: str = 'lower_core'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '1c2148a8018eccc3506b950249ba031408652e498c7027219b57a3c96a259f8c'
+FINGERPRINT: str = '38bd501c2bd5c358d27b7c1e4bb40d0a42eecc53ca730e5798db80ccc6674745'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_lower_load_local',
@@ -189,11 +193,13 @@ RULE_NAMES: tuple[str, ...] = (
     '_lower_iter_item',
     '_lower_enum_idx',
     '_lower_dict_iter_val',
+    '_lower_zip_val',
     '_lower_range_idx',
     '_lower_virtual_noop',
     '_lower_virtual_seq_iter',
     '_lower_virtual_enum_iter',
     '_lower_virtual_tuple_iter',
+    '_lower_virtual_zip_iter',
     '_lower_virtual_range_iter',
     '_lower_virtual_dict_iter',
     '_lower_virtual_set_iter',
@@ -252,6 +258,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IterItem: _h__lower_iter_item,
     _T_EnumIdx: _h__lower_enum_idx,
     _T_DictIterVal: _h__lower_dict_iter_val,
+    _T_ZipVal: _h__lower_zip_val,
     _T_RangeIdx: _h__lower_range_idx,
     _T_VirtualTuple: _h__lower_virtual_noop,
     _T_VirtualList: _h__lower_virtual_noop,
@@ -263,6 +270,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_VirtualSeqIter: _h__lower_virtual_seq_iter,
     _T_VirtualEnumIter: _h__lower_virtual_enum_iter,
     _T_VirtualTupleIter: _h__lower_virtual_tuple_iter,
+    _T_VirtualZipIter: _h__lower_virtual_zip_iter,
     _T_VirtualRangeIter: _h__lower_virtual_range_iter,
     _T_VirtualDictIter: _h__lower_virtual_dict_iter,
     _T_VirtualSetIter: _h__lower_virtual_set_iter,

@@ -83,6 +83,12 @@ class RuntimeAssets(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def int_table(self, values: tuple[int, ...]) -> int:
+        """Allocate or reuse a compile-owned read-only `int64_t[]` table populated from `values`."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def subtype_table(self, op: GuardVersionSet) -> int:
         """Allocate or reuse the direct-mapped `uint32_t` `tp_version_tag` table for `op`."""
 
@@ -139,6 +145,7 @@ class StandardRuntimeAssets(RuntimeAssets):
         self._hooks = hooks
         self._words = SiteWords()
         self._subtype_tables: dict[tuple[ta.Any, ...], int] = {}
+        self._int_tables: dict[int, int] = {}
         self._synth_tuples: frozenset[int] = frozenset(mir.graph.synth_tuples)
         self._deferred_tuples: list[tuple[_rt.RawWords, tuple[ta.Any, ...]]] = []
         self._deferred_tuple_cells: dict[int, int] = {}
@@ -216,6 +223,15 @@ class StandardRuntimeAssets(RuntimeAssets):
     def site_words(self, count: int = 1, initial: int = 0) -> int:
         addr = self._words.words(count, initial)
         self._hooks.on_site_words(addr, count, initial)
+        return addr
+
+    def int_table(self, values: tuple[int, ...]) -> int:
+        key = id(values)
+        addr = self._int_tables.get(key)
+        if addr is None:
+            addr = self._words.words_from(values)
+            self._int_tables[key] = addr
+            self._hooks.on_int_table(addr, values)
         return addr
 
     def subtype_table(self, op: GuardVersionSet) -> int:

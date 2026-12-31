@@ -41,6 +41,7 @@ from ...ir.ops import UnboxFloat
 from ...ir.ops import UnboxInt
 from ...ir.ops import UnboxNumber
 from ...ir.ops import VirtualTupleIter
+from ...ir.ops import VirtualZipIter
 from ...ir.optraits import VIRTUAL_REF_ITER_OPS
 from ...ir.reps import Rep
 from ...ir.values import Phi
@@ -448,7 +449,7 @@ _rb.dispatch(tuple(sorted(VIRTUAL_REF_ITER_OPS, key=lambda c: c.__name__)), _q_v
 
 
 @_rb.on()
-def _q_virtual_tuple_iter(ctx: QuietCtx, op: VirtualTupleIter) -> None:
+def _q_virtual_tuple_iter(ctx: QuietCtx, op: VirtualTupleIter | VirtualZipIter) -> None:
     for a in op.args:
         ctx.kill_owner(a)
 

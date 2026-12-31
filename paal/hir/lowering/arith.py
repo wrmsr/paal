@@ -205,6 +205,8 @@ class ArithLowering:
             return make(left, right, ty=Ty.L)
 
         if not op.checked:
+            if kind == 'rshift' and op.u32_shift:
+                return b.extuw(b.shr(left, right, ty=Ty.W))
             unchecked = _int_binary_unchecked(mir, kind, op.args[1], left, right)
             if unchecked is not None:
                 return unchecked
@@ -281,6 +283,44 @@ class ArithLowering:
                     b.jnz(b.cmp('csgel', mir.val(op.args[last_idx]), 0, ty=Ty.W), ok_m, miss)
                     b.block(ok_m)
 
+            # Narrow to 32-bit `Ty.W` ops when the final reducer is a constant mask `<= 0xFFFFFFFF` and every
+            # `lshift` step has a constant shift count `< 32`: exact mod `2**32`, eliminates redundant `& 0xFFFFFFFF`
+            # (zero-cost `extuw` on amd64), and exposes 32-bit `(x >> (32-k)) | (x << k)` rotates to QBE's GVN.
+            last_op, last_idx, _last_rev, last_c = steps[-1]
+            use_u32 = (
+                last_op == 'and' and
+                last_idx < 0 and
+                last_c is not None and
+                0 <= last_c <= 0xFFFFFFFF and
+                all(
+                    s_op != 'lshift' or (s_idx < 0 and s_c is not None and 0 <= s_c < 32)
+                    for s_op, s_idx, _s_rev, s_c in steps[:-1]
+                )
+            )
+            if use_u32:
+                cur = mir.val(op.args[0])
+                for s_op, s_idx, rev, cval in steps[:-1]:
+                    rhs = step_val(s_idx, cval)
+                    if s_op == 'add':
+                        cur = b.add(cur, rhs, ty=Ty.W)
+                    elif s_op == 'sub':
+                        cur = b.sub(rhs, cur, ty=Ty.W) if rev else b.sub(cur, rhs, ty=Ty.W)
+                    elif s_op == 'mul':
+                        cur = b.mul(cur, rhs, ty=Ty.W)
+                    elif s_op == 'lshift':
+                        cur = b.shl(cur, rhs, ty=Ty.W)
+                    elif s_op == 'and':
+                        cur = b.and_(cur, rhs, ty=Ty.W)
+                    elif s_op == 'or':
+                        cur = b.or_(cur, rhs, ty=Ty.W)
+                    elif s_op == 'xor':
+                        cur = b.xor(cur, rhs, ty=Ty.W)
+                    else:
+                        raise ValueError(f'unexpected wrap_u64 step op {s_op!r}')
+                if last_c != 0xFFFFFFFF:
+                    cur = b.and_(cur, ScalarConst(check.not_none(last_c)), ty=Ty.W)
+                return b.extuw(cur)
+
             cur = mir.val(op.args[0])
             for s_op, s_idx, rev, cval in steps:
                 rhs = step_val(s_idx, cval)
@@ -300,6 +340,51 @@ class ArithLowering:
                     cur = b.xor(cur, rhs, ty=Ty.L)
                 else:
                     raise ValueError(f'unexpected wrap_u64 step op {s_op!r}')
+            return cur
+
+        if op.mode == 'exact_i64':
+            cur = mir.val(op.args[0])
+            for s_op, s_idx, rev, cval in steps:
+                rhs = step_val(s_idx, cval)
+                if s_op == 'lshift':
+                    if s_idx >= 0:
+                        ok_s = mir.cont()
+                        b.jnz(b.cmp('cultl', rhs, 64, ty=Ty.W), ok_s, miss)
+                        b.block(ok_s)
+                    shifted = b.shl(cur, rhs, ty=Ty.L)
+                    ok_ovf = mir.cont()
+                    b.jnz(b.cmp('ceql', b.sar(shifted, rhs, ty=Ty.L), cur, ty=Ty.W), ok_ovf, miss)
+                    b.block(ok_ovf)
+                    cur = shifted
+                elif s_op == 'rshift':
+                    if s_idx >= 0:
+                        ok_s = mir.cont()
+                        b.jnz(b.cmp('cultl', rhs, 64, ty=Ty.W), ok_s, miss)
+                        b.block(ok_s)
+                    cur = b.sar(cur, rhs, ty=Ty.L)
+                elif s_op == 'and':
+                    cur = b.and_(cur, rhs, ty=Ty.L)
+                elif s_op == 'or':
+                    cur = b.or_(cur, rhs, ty=Ty.L)
+                elif s_op == 'xor':
+                    cur = b.xor(cur, rhs, ty=Ty.L)
+                elif s_op == 'add':
+                    res_a = b.add(cur, rhs, ty=Ty.L)
+                    ovf_a = b.and_(b.xor(res_a, cur, ty=Ty.L), b.xor(res_a, rhs, ty=Ty.L), ty=Ty.L)
+                    ok_a = mir.cont()
+                    b.jnz(b.cmp('csgel', ovf_a, 0, ty=Ty.W), ok_a, miss)
+                    b.block(ok_a)
+                    cur = res_a
+                elif s_op == 'sub':
+                    lhs_s, rhs_s = (rhs, cur) if rev else (cur, rhs)
+                    res_s = b.sub(lhs_s, rhs_s, ty=Ty.L)
+                    ovf_s = b.and_(b.xor(lhs_s, rhs_s, ty=Ty.L), b.xor(lhs_s, res_s, ty=Ty.L), ty=Ty.L)
+                    ok_s2 = mir.cont()
+                    b.jnz(b.cmp('csgel', ovf_s, 0, ty=Ty.W), ok_s2, miss)
+                    b.block(ok_s2)
+                    cur = res_s
+                else:
+                    raise ValueError(f'unexpected exact_i64 step op {s_op!r}')
             return cur
 
         # `mode == 'wide_i128'`: validate all preconditions before entering fast/wide paths.

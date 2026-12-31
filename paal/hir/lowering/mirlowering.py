@@ -50,11 +50,14 @@ from ..ir.ops import FloatBinary
 from ..ir.ops import Generic
 from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
+from ..ir.ops import IntListItem
+from ..ir.ops import IntListStore
 from ..ir.ops import Op
 from ..ir.ops import PopExcept
 from ..ir.ops import Release
 from ..ir.ops import StoreField
 from ..ir.ops import StoreMember
+from ..ir.ops import TupleIntItem
 from ..ir.ops import VirtualRangeIter
 from ..ir.optraits import CAN_LEAVE_OPS
 from ..ir.reps import Rep
@@ -579,7 +582,10 @@ class Lowerer:
             not (type(op) is IntBinary and (op.op in ('min', 'max', 'and', 'or', 'xor') or not op.checked)) and
             not (type(op) is IntAbs and not op.checked) and
             not (type(op) is StoreField and op.fresh) and
-            not (type(op) is StoreMember and not op.checked)
+            not (type(op) is StoreMember and not op.checked) and
+            not (type(op) is TupleIntItem and not op.checked) and
+            not (type(op) is IntListItem and not op.checked) and
+            not (type(op) is IntListStore and not op.checked)
         ):
             forced = mir.leaves == mir.force_leave
             if forced and type(op) not in (Release, PopExcept):
@@ -723,6 +729,7 @@ class Lowerer:
         if entry is not None:
             mir.b.jmp(mir.label(entry))
         else:
+            self._locks.emit_free_all_int_lists()
             self._addr.hand_over(mir.first_at[target])
 
     def _emit_leaving(self, leaving: LeavingRecord, top_counts: ta.Mapping[ta.Any, int] | None = None) -> None:
@@ -829,6 +836,7 @@ class Lowerer:
         for v in state.drops:
             b.sr_xclose(mir.val(v))
 
+        self._locks.emit_free_all_int_lists()
         b.ret(DEOPT_SENTINEL)
 
     def _emit_entry_guards_and_arrays(self) -> None:

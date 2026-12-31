@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'forward_loads_effects' (fingerprint=09507f6e1209962f)."""
+"""Prebuilt compiled matcher for 'forward_loads_effects' (fingerprint=00e4298af38006b8)."""
 import typing as ta
 
 from ..ir.ops import ArrayAppendInt as _T_ArrayAppendInt
@@ -42,6 +42,7 @@ from ..ir.ops import VirtualEnumIter as _T_VirtualEnumIter
 from ..ir.ops import VirtualSeqIter as _T_VirtualSeqIter
 from ..ir.ops import VirtualSetIter as _T_VirtualSetIter
 from ..ir.ops import VirtualTupleIter as _T_VirtualTupleIter
+from ..ir.ops import VirtualZipIter as _T_VirtualZipIter
 from .loadrules import _ef_build_composite as _h__ef_build_composite
 from .loadrules import _ef_build_empty as _h__ef_build_empty
 from .loadrules import _ef_call_c as _h__ef_call_c
@@ -73,7 +74,7 @@ from .loadrules import _ef_virtual_tuple_iter as _h__ef_virtual_tuple_iter
 
 MATCHER_NAME: str = 'forward_loads_effects'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '09507f6e1209962fe1bab8a395ff4b58217de0cf47f027868787c35935e61547'
+FINGERPRINT: str = '00e4298af38006b81aa74389f96cf6961bfb6cf4628af0faeffa8f5ce9d448ee'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_ef_store_member',
@@ -115,6 +116,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_VirtualSeqIter: _h__ef_virtual_ref_iter,
     _T_VirtualSetIter: _h__ef_virtual_ref_iter,
     _T_VirtualTupleIter: _h__ef_virtual_tuple_iter,
+    _T_VirtualZipIter: _h__ef_virtual_tuple_iter,
     _T_StoreLocal: _h__ef_store_local,
     _T_SwapLocal: _h__ef_swap_local,
     _T_LoadLocal: _h__ef_load_local,

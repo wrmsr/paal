@@ -1880,9 +1880,11 @@ def test_int_mask_narrow_big_ints_and_classmethod_descriptors() -> None:
         md_sha = get_compiled_metadata(sha_like.__code__) or {}
         assert md_sha.get('storms', 0) == 0, md_sha
         assert _rt.get_code_state(sha_like.__code__)['deopts'] == 0
-        assert 'IntBitop lshift' in g_sha, g_sha
-        assert 'IntMask 0xffffffff' in g_sha, g_sha
-        assert 'IntBinary lshift' in g_sha, g_sha
+        assert (
+            ('IntBitop lshift' in g_sha and 'IntMask 0xffffffff' in g_sha) or
+            ('IntWideChain exact_i64' in g_sha and 'IntWideChain wrap_u64' in g_sha)
+        ), g_sha
+        assert 'IntBinary lshift' in g_sha or 'IntWideChain wrap_u64' in g_sha, g_sha
         assert sha_like(0xDEADBEEF, 0xCAFEBABE, 16) == ref_r1
         assert sha_like(0xFFFFFFFF, 0x80000000, 16) == ref_r2
         assert _rt.get_code_state(sha_like.__code__)['deopts'] == 0
@@ -1891,7 +1893,8 @@ def test_int_mask_narrow_big_ints_and_classmethod_descriptors() -> None:
         drive(call_spliced_rot, [(0x80000001, 0xCAFEBABE, 8), (0xFFFFFFFF, 0x12345678, 8)])
         assert call_spliced_rot(0xDEADBEEF, 0xCAFEBABE, 16) == ref_sp
         assert _rt.get_code_state(call_spliced_rot.__code__)['deopts'] == 0
-        assert 'IntMask 0xffffffff' in graph_of(call_spliced_rot)
+        g_sp = graph_of(call_spliced_rot)
+        assert 'IntMask 0xffffffff' in g_sp or 'IntWideChain wrap_u64' in g_sp, g_sp
 
         # 1c. Narrow storm promotion when an overflowing shift has no watched consumer: promotes only that 1 site
         drive(storm_only_shift, [(0x80000001, 8), (0xFFFFFFFF, 8)])
@@ -1903,7 +1906,7 @@ def test_int_mask_narrow_big_ints_and_classmethod_descriptors() -> None:
         md_st = get_compiled_metadata(storm_only_shift.__code__) or {}
         g_st = graph_of(storm_only_shift)
         assert len(md_st.get('big_int_sites', ())) == 1, (md_st.get('big_int_sites'), g_st)
-        assert 'IntBinary lshift' in g_st and 'IntBitop lshift' in g_st, g_st
+        assert ('IntBinary lshift' in g_st or 'IntWideChain wrap_u64' in g_st) and 'IntBitop lshift' in g_st, g_st
         d_st = _rt.get_code_state(storm_only_shift.__code__)['deopts']
         assert storm_only_shift(0xDEADBEEF, 12) == ref_st
         assert _rt.get_code_state(storm_only_shift.__code__)['deopts'] == d_st

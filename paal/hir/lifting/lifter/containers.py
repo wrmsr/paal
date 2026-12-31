@@ -144,10 +144,15 @@ class ContainerAndOpLifter:
             len(found) <= 128 and
             all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in found)
         )
+        const_scalar_tuple = (
+            type(found) is tuple and
+            len(found) <= 256 and
+            all(type(x) in (int, float, str, bytes, bool, type(None)) for x in found)
+        )
         const_struct = type(found) is struct.Struct
         if (
                 policy.watched and
-                (is_definition(found) or const_range or const_ascii_frozenset or const_struct) and
+                (is_definition(found) or const_range or const_ascii_frozenset or const_scalar_tuple or const_struct) and
                 type(globals_) is dict and
                 type(builtins_) is dict and
                 _rt.global_watch_available()

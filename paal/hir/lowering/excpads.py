@@ -17,6 +17,7 @@ from ...utils import check
 from ...utils.abstract import Abstract
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
 from ..ir.states import FrameState
 from .arraylocks import ArrayLocks
 from .assets import RuntimeAssets
@@ -144,7 +145,11 @@ class StandardExceptionPads(ExceptionPads):
 
         base = len(state.stack) - taken
         hi = max(lo_lvl, base)
-        vtis = tuple(e.value for e in state.stack[lo_lvl:hi] if isinstance(e.value, VirtualTupleIter))
+        vtis = tuple(
+            e.value
+            for e in state.stack[lo_lvl:hi]
+            if isinstance(e.value, (VirtualTupleIter, VirtualZipIter))
+        )
         owned_vrs: list[VirtualRecord] = []
         if not vrs_closed:
             seen_vr: set[int] = set()
@@ -250,7 +255,7 @@ class StandardExceptionPads(ExceptionPads):
 
         for vti_rec in self._vti_err_tramps:
             b.block(vti_rec.label, cold=True)
-            need_exc = bool(vti_rec.owned_vrs or vti_rec.drops)
+            need_exc = bool(vti_rec.vtis or vti_rec.owned_vrs or vti_rec.drops)
             exc = (
                 check.not_none(b.call(assets.helper('PyErr_GetRaisedException'), [], ty=Ty.L))
                 if need_exc else None
@@ -285,4 +290,5 @@ class StandardExceptionPads(ExceptionPads):
         b.jmp(ERROR_RAW_LABEL)
         b.block(ERROR_RAW_LABEL, cold=True)
         self._locks.emit_unlock_all_array_locks()
+        self._locks.emit_free_all_int_lists()
         b.ret(0)

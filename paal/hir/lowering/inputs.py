@@ -108,6 +108,9 @@ class LowerHooks(Abstract):
     def on_site_words(self, addr: int, count: int, initial: int) -> None:
         pass
 
+    def on_int_table(self, addr: int, values: tuple[int, ...]) -> None:
+        pass
+
     def on_subtype_table(self, op: GuardVersionSet, addr: int) -> None:
         pass
 

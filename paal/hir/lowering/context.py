@@ -183,6 +183,7 @@ class LowerRuleCtx:
         v = term.value
         fl = self.frameless
         self.locks.emit_unlock_all_array_locks(hot=True)
+        self.locks.emit_free_all_int_lists(hot=True)
         self.addr.set_frame_sp(0)
 
         if fl is not None and fl.unboxed_ret_int:

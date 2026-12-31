@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=9ec3f59adbbba89c)."""
+"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=b778c8fd935b1552)."""
 import typing as ta
 
 from ..ir.ops import ArrayAppendInt as _T_ArrayAppendInt
@@ -21,8 +21,12 @@ from ..ir.ops import IntBinary as _T_IntBinary
 from ..ir.ops import IntBitCount as _T_IntBitCount
 from ..ir.ops import IntBitLength as _T_IntBitLength
 from ..ir.ops import IntCompare as _T_IntCompare
+from ..ir.ops import IntListItem as _T_IntListItem
+from ..ir.ops import IntListLen as _T_IntListLen
+from ..ir.ops import IntListStore as _T_IntListStore
 from ..ir.ops import IntMask as _T_IntMask
 from ..ir.ops import IntWideChain as _T_IntWideChain
+from ..ir.ops import Item as _T_Item
 from ..ir.ops import Length as _T_Length
 from ..ir.ops import LoadMember as _T_LoadMember
 from ..ir.ops import MaterializeLocal as _T_MaterializeLocal
@@ -36,6 +40,7 @@ from ..ir.ops import StructPack as _T_StructPack
 from ..ir.ops import StructPackInto as _T_StructPackInto
 from ..ir.ops import StructUnpackByteArray as _T_StructUnpackByteArray
 from ..ir.ops import StructUnpackBytes as _T_StructUnpackBytes
+from ..ir.ops import TupleIntItem as _T_TupleIntItem
 from ..ir.ops import UnboxInt as _T_UnboxInt
 from ..ir.reps import Rep as _Q_Rep
 from .rangerules import _range_array_append_int as _h__range_array_append_int
@@ -48,8 +53,11 @@ from .rangerules import _range_const_int as _h__range_const_int
 from .rangerules import _range_int_abs as _h__range_int_abs
 from .rangerules import _range_int_binary as _h__range_int_binary
 from .rangerules import _range_int_compare as _h__range_int_compare
+from .rangerules import _range_int_list_item as _h__range_int_list_item
+from .rangerules import _range_int_list_store as _h__range_int_list_store
 from .rangerules import _range_int_mask as _h__range_int_mask
 from .rangerules import _range_int_wide_chain as _h__range_int_wide_chain
+from .rangerules import _range_item_nonneg as _h__range_item_nonneg
 from .rangerules import _range_length as _h__range_length
 from .rangerules import _range_load_member as _h__range_load_member
 from .rangerules import _range_nonneg_s59 as _h__range_nonneg_s59
@@ -63,6 +71,7 @@ from .rangerules import _range_struct_pack as _h__range_struct_pack
 from .rangerules import _range_struct_pack_into as _h__range_struct_pack_into
 from .rangerules import _range_struct_unpack_bytearray as _h__range_struct_unpack_bytearray
 from .rangerules import _range_struct_unpack_bytes as _h__range_struct_unpack_bytes
+from .rangerules import _range_tuple_int_item as _h__range_tuple_int_item
 from .rangerules import _range_unbox_int_box as _h__range_unbox_int_box
 from .rangerules import _range_unbox_int_mat as _h__range_unbox_int_mat
 
@@ -74,7 +83,7 @@ _E_Rep_INT = _Q_Rep.INT
 
 MATCHER_NAME: str = 'analyze_int_ranges'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '9ec3f59adbbba89c524fd7c8563a578c29c888cf976bb79461228528eb712fdb'
+FINGERPRINT: str = 'b778c8fd935b15528b6816b2168c4142b408bfc06a01447e861e1e1d132ee9bd'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_range_const_int',
@@ -87,6 +96,10 @@ RULE_NAMES: tuple[str, ...] = (
     '_range_int_wide_chain',
     '_range_ord',
     '_range_str_ord_item',
+    '_range_tuple_int_item',
+    '_range_item_nonneg',
+    '_range_int_list_item',
+    '_range_int_list_store',
     '_range_byte_item',
     '_range_bytes_to_int',
     '_range_load_member',
@@ -161,12 +174,17 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_ArrayLen: _h__range_nonneg_s59,
     _T_EnumIdx: _h__range_nonneg_s59,
     _T_BisectInt: _h__range_nonneg_s59,
+    _T_IntListLen: _h__range_nonneg_s59,
     _T_IntBitCount: _h__range_bit_count,
     _T_IntBitLength: _h__range_bit_length,
     _T_IntMask: _h__range_int_mask,
     _T_IntWideChain: _h__range_int_wide_chain,
     _T_Ord: _h__range_ord,
     _T_StrOrdItem: _h__range_str_ord_item,
+    _T_TupleIntItem: _h__range_tuple_int_item,
+    _T_Item: _h__range_item_nonneg,
+    _T_IntListItem: _h__range_int_list_item,
+    _T_IntListStore: _h__range_int_list_store,
     _T_BytesItem: _h__range_byte_item,
     _T_ByteArrayItem: _h__range_byte_item,
     _T_BytesToInt: _h__range_bytes_to_int,

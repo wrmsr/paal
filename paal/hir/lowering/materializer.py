@@ -30,11 +30,14 @@ from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import is_virtual_ref_iter
 from ..ir.optraits import is_virtual_value
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.states import StackEntry
+from ..ir.values import Value
 from . import virtuals
 from .assets import RuntimeAssets
 from .frameaddr import FrameAddressing
@@ -51,7 +54,7 @@ from .mirstate import MirEmitter
 
 _OBJ = object_layout()
 
-VirtCache: ta.TypeAlias = dict[VirtualRecord | VirtualTuple | VirtualList | VirtualDict, MirValue]
+VirtCache: ta.TypeAlias = dict[Value, MirValue]
 
 
 class ValueMaterializer(Abstract):
@@ -142,6 +145,19 @@ class ValueMaterializer(Abstract):
             self,
             index: int,
             vr: VirtualRecord | VirtualTuple | VirtualList | VirtualDict,
+            live: MirValue | None = None,
+    ) -> MirValue:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def materialize_int_list(self, v: Value) -> MirValue:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def materialize_local_int_list(
+            self,
+            index: int,
+            v: Value,
             live: MirValue | None = None,
     ) -> MirValue:
         raise NotImplementedError
@@ -351,10 +367,13 @@ class StandardValueMaterializer(ValueMaterializer):
         if is_virtual_value(v):
             return self.materialize_virtual(v)
 
+        if is_raw_int_list_val(v):
+            return self.materialize_int_list(v)
+
         if is_virtual_ref_iter(v):
             return mir.val(v.args[0])
 
-        if isinstance(v, (VirtualRangeIter, VirtualTupleIter)):
+        if isinstance(v, (VirtualRangeIter, VirtualTupleIter, VirtualZipIter)):
             return self._assets.const(None)
 
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
@@ -449,6 +468,59 @@ class StandardValueMaterializer(ValueMaterializer):
             return b.load(addr, ty=Ty.L)
 
         ref = self.materialize_virtual(vr)
+        old = b.load(addr, ty=Ty.L)
+        b.store(ref, addr, ty=Ty.L)
+        b.sr_xclose(old)
+        return ref
+
+    def materialize_int_list(self, v: Value) -> MirValue:
+        mir = self._mir
+        b = mir.b
+        vc = self._virt_cache
+        if vc is not None and v in vc:
+            return b.sr_dup(vc[v])
+
+        cold = bool(b.cur_block and b.cur_block.cold)
+        res = check.not_none(b.call(
+            self._assets.helper('ll_raw_int_list_mat'),
+            [(Ty.L, mir.val(v))],
+            ty=Ty.L,
+        ))
+        ok = mir.cont(cold=cold)
+        b.jnz_nonnull(res, ok, mir.oom())
+        b.block(ok, cold=cold)
+        if vc is not None:
+            vc[v] = res
+        return res
+
+    def materialize_local_int_list(
+            self,
+            index: int,
+            v: Value,
+            live: MirValue | None = None,
+    ) -> MirValue:
+        mir = self._mir
+        b = mir.b
+        addr = self._addr.slot(index)
+        if live is not None:
+            cold = bool(b.cur_block and b.cur_block.cold)
+            is_live, done = mir.cont(cold=cold), mir.cont(cold=cold)
+            b.jnz(live, is_live, done)
+            b.block(is_live, cold=cold)
+            saved_vc = self._virt_cache
+            self._virt_cache = None
+            try:
+                ref = self.materialize_int_list(v)
+            finally:
+                self._virt_cache = saved_vc
+            old = b.load(addr, ty=Ty.L)
+            b.store(ref, addr, ty=Ty.L)
+            b.sr_xclose(old)
+            b.jmp(done)
+            b.block(done, cold=cold)
+            return b.load(addr, ty=Ty.L)
+
+        ref = self.materialize_int_list(v)
         old = b.load(addr, ty=Ty.L)
         b.store(ref, addr, ty=Ty.L)
         b.sr_xclose(old)

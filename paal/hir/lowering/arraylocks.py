@@ -16,6 +16,7 @@ from ...utils.abstract import Abstract
 from ..ir.graphs import Block
 from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayCacheLoad
+from ..ir.ops import BuildIntList
 from ..ir.ops import ObjectLock
 from .assets import RuntimeAssets
 from .mirstate import MirEmitter
@@ -26,6 +27,10 @@ from .mirstate import MirEmitter
 
 _LL = _rt.get_ll_layout()
 _OB_MUTEX_OFF: int = _LL['ob_mutex_offset']
+
+RAW_INT_LIST_INLINE_CAP: int = 64
+RAW_INT_LIST_INLINE_OFF: int = 24
+RAW_INT_LIST_SLOT_SIZE: int = RAW_INT_LIST_INLINE_OFF + 8 * RAW_INT_LIST_INLINE_CAP  # 536 bytes
 
 
 class ArrayLocks(Abstract):
@@ -75,6 +80,24 @@ class ArrayLocks(Abstract):
     def emit_unlock_all_array_locks(self, *, hot: bool = False) -> None:
         raise NotImplementedError
 
+    @property
+    @abc.abstractmethod
+    def int_list_count(self) -> int:
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def int_list_buf(self) -> Temp | None:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def int_list_slot(self, slot: int) -> MirValue:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def emit_free_all_int_lists(self, *, hot: bool = False) -> None:
+        raise NotImplementedError
+
 
 class StandardArrayLocks(ArrayLocks):
     """Concrete Layer-3 `ArrayLocks` depending strictly downward on `MirEmitter` and `RuntimeAssets`."""
@@ -88,6 +111,8 @@ class StandardArrayLocks(ArrayLocks):
         self._array_lock_count: int = 0
         self._array_cache_buf: Temp | None = None
         self._array_cache_count: int = 0
+        self._int_list_buf: Temp | None = None
+        self._int_list_count: int = 0
 
     def init_for_order(self, order: list[Block]) -> None:
         b = self._mir.b
@@ -112,6 +137,14 @@ class StandardArrayLocks(ArrayLocks):
             self._array_cache_count = max_acache + 1
             self._array_cache_buf = b.alloc8(8 + 24 * self._array_cache_count)
 
+        max_il = max(
+            (max(op.slot, op.alt_slot) for blk in order for op in blk.ops if isinstance(op, BuildIntList)),
+            default=-1,
+        )
+        if max_il >= 0:
+            self._int_list_count = max_il + 1
+            self._int_list_buf = b.alloc8(RAW_INT_LIST_SLOT_SIZE * self._int_list_count)
+
     def emit_entry_init(self) -> None:
         b = self._mir.b
         for slot in range(self._array_lock_count):
@@ -125,6 +158,12 @@ class StandardArrayLocks(ArrayLocks):
                 b.store(0, sp, ty=Ty.L)
                 b.store(0, b.add(sp, 8), ty=Ty.L)
                 b.store(0, b.add(sp, 16), ty=Ty.L)
+
+        for slot in range(self._int_list_count):
+            sp = self.int_list_slot(slot)
+            b.store(b.add(sp, RAW_INT_LIST_INLINE_OFF), sp, ty=Ty.L)
+            b.store(0, b.add(sp, 8), ty=Ty.L)
+            b.store(RAW_INT_LIST_INLINE_CAP, b.add(sp, 16), ty=Ty.L)
 
     @property
     def array_lock_count(self) -> int:
@@ -223,3 +262,47 @@ class StandardArrayLocks(ArrayLocks):
 
         if self._array_cache_count > 0:
             self.emit_clear_array_cache(0, self._array_cache_count)
+
+    @property
+    def int_list_count(self) -> int:
+        return self._int_list_count
+
+    @property
+    def int_list_buf(self) -> Temp | None:
+        return self._int_list_buf
+
+    def int_list_slot(self, slot: int) -> MirValue:
+        buf = check.not_none(self._int_list_buf)
+        return buf if slot == 0 else self._mir.b.add(buf, RAW_INT_LIST_SLOT_SIZE * slot)
+
+    def emit_free_all_int_lists(self, *, hot: bool = False) -> None:
+        n = self._int_list_count
+        if n <= 0:
+            return
+
+        mir = self._mir
+        b = mir.b
+        buf = check.not_none(self._int_list_buf)
+        if hot:
+            sp0 = self.int_list_slot(0)
+            any_heap: MirValue = b.cmp('cnel', b.load(sp0, ty=Ty.L), b.add(sp0, RAW_INT_LIST_INLINE_OFF), ty=Ty.W)
+            for slot in range(1, n):
+                sp = self.int_list_slot(slot)
+                is_heap = b.cmp('cnel', b.load(sp, ty=Ty.L), b.add(sp, RAW_INT_LIST_INLINE_OFF), ty=Ty.W)
+                any_heap = b.or_(any_heap, is_heap, ty=Ty.W)
+            do_f, done_f = mir.cont(cold=True), mir.cont()
+            b.jnz(any_heap, do_f, done_f)
+            b.block(do_f, cold=True)
+            b.call(
+                self._assets.helper('ll_raw_int_list_free_all'),
+                [(Ty.L, buf), (Ty.L, MirConst(n))],
+                ty=None,
+            )
+            b.jmp(done_f)
+            b.block(done_f)
+        else:
+            b.call(
+                self._assets.helper('ll_raw_int_list_free_all'),
+                [(Ty.L, buf), (Ty.L, MirConst(n))],
+                ty=None,
+            )

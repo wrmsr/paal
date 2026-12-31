@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=4dd5455564c8c2c0)."""
+"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=f8fc453207c85e47)."""
 import typing as ta
 
 from ...ir.ops import AllocInstance as _T_AllocInstance
@@ -100,8 +100,10 @@ from ...ir.ops import VirtualRecord as _T_VirtualRecord
 from ...ir.ops import VirtualSeqIter as _T_VirtualSeqIter
 from ...ir.ops import VirtualSetIter as _T_VirtualSetIter
 from ...ir.ops import VirtualTupleIter as _T_VirtualTupleIter
+from ...ir.ops import VirtualZipIter as _T_VirtualZipIter
 from ...ir.ops import WeakrefGet as _T_WeakrefGet
 from ...ir.ops import WeakrefNew as _T_WeakrefNew
+from ...ir.ops import ZipVal as _T_ZipVal
 from .factrules import _f_bind_local as _h__f_bind_local
 from .factrules import _f_build_tuple as _h__f_build_tuple
 from .factrules import _f_dup as _h__f_dup
@@ -121,7 +123,7 @@ from .factrules import _f_unbox as _h__f_unbox
 
 MATCHER_NAME: str = 'hoist_entry_facts'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '4dd5455564c8c2c0a7b3984963c6db0a68accb7c4bcb3cc77420d50a127dae56'
+FINGERPRINT: str = 'f8fc453207c85e47ae3648803a2a76e53494e6538621a06756ffcd161286a35f'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_f_non_null_def',
@@ -203,8 +205,10 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_VirtualSeqIter: _h__f_non_null_def,
     _T_VirtualSetIter: _h__f_non_null_def,
     _T_VirtualTupleIter: _h__f_non_null_def,
+    _T_VirtualZipIter: _h__f_non_null_def,
     _T_WeakrefGet: _h__f_non_null_def,
     _T_WeakrefNew: _h__f_non_null_def,
+    _T_ZipVal: _h__f_non_null_def,
     _T_BuildTuple: _h__f_build_tuple,
     _T_LoadLocal: _h__f_load_local,
     _T_LoadStack: _h__f_load_stack,

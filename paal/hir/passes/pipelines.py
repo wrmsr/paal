@@ -43,6 +43,7 @@ def default_passes(*, strict_heap: bool = True) -> ta.Sequence[Pass]:
         EliminateGuards(strict_heap=strict_heap),
         FuseWideInts(),
         HoistInvariants(strict_heap=strict_heap),
+        FuseWideInts(),
         AnalyzeIntRanges(),
         FoldConstants(),
         SimplifyCfg(),

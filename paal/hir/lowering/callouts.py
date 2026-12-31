@@ -19,6 +19,7 @@ from ...utils.abstract import Abstract
 from ..ir.ops import Landing
 from ..ir.ops import Op
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
 from ..ir.states import FrameState
 from .assets import RuntimeAssets
 from .frameaddr import FrameAddressing
@@ -299,7 +300,7 @@ class StandardCallOutCoordinator(CallOutCoordinator):
             )
 
         for entry in state.stack[landing.level:]:
-            if isinstance(entry.value, VirtualTupleIter):
+            if isinstance(entry.value, (VirtualTupleIter, VirtualZipIter)):
                 for a in entry.value.args:
                     b.sr_xclose(mir.val(a))
 

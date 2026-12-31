@@ -515,23 +515,39 @@ class FoldConstants(Pass):
         changed = False
         while True:
             order = graph.reachable()
+            live_phis: set[Phi] = set()
             used: set[Value] = set()
             non_close_used: set[Value] = set()
             for b in order:
-                for phi in b.phis:
-                    for v in phi.incoming:
-                        if v is not phi:
-                            used.add(v)
-                            non_close_used.add(v)
-
                 for op in b.ops:
-                    used.update(op.operands())
-                    if not isinstance(op, Close):
-                        non_close_used.update(op.operands())
+                    is_close = isinstance(op, Close)
+                    for v in op.operands():
+                        used.add(v)
+                        if not is_close:
+                            non_close_used.add(v)
+                        if isinstance(v, Phi):
+                            live_phis.add(v)
 
                 if b.term is not None:
-                    used.update(b.term.operands())
-                    non_close_used.update(b.term.operands())
+                    for v in b.term.operands():
+                        used.add(v)
+                        non_close_used.add(v)
+                        if isinstance(v, Phi):
+                            live_phis.add(v)
+
+            # Mark-and-sweep live phis so multi-node dead phi cycles (e.g. outer/inner loop dead locals)
+            # are reclaimed rather than keeping each other alive and blocking loop box elision.
+            phi_work: list[Phi] = list(live_phis)
+            while phi_work:
+                p = phi_work.pop()
+                for v in p.incoming:
+                    if v is p:
+                        continue
+                    used.add(v)
+                    non_close_used.add(v)
+                    if isinstance(v, Phi) and v not in live_phis:
+                        live_phis.add(v)
+                        phi_work.append(v)
 
             dead_boxes: set[Value] = {
                 op
@@ -545,10 +561,10 @@ class FoldConstants(Pass):
             step = False
             for b in order:
                 if b.phis:
-                    kept_phis = [phi for phi in b.phis if phi in used]
+                    kept_phis = [phi for phi in b.phis if phi in live_phis]
                     if len(kept_phis) != len(b.phis):
                         for phi in b.phis:
-                            if phi not in used:
+                            if phi not in live_phis:
                                 phi.incoming.clear()
 
                         b.phis = kept_phis

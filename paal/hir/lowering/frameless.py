@@ -55,6 +55,8 @@ from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_int_list_val
 from ..ir.ops import is_s59_int  # noqa: F401
 from ..ir.optraits import NO_RELEASE_REF_OPS
 from ..ir.optraits import NO_RELEASE_REF_OR_RANGE_OPS
@@ -669,6 +671,17 @@ class FramelessHelper:
             ))
             return self._steal_nonnull(it, temps)
 
+        if isinstance(v, VirtualZipIter):
+            raw_seq0 = mir.val(v.args[0])
+            raw_seq1 = mir.val(v.args[1])
+            idx = b.load(vi.idx[v], ty=Ty.L)
+            it = check.not_none(b.call(
+                assets.helper('ll_make_zip2_iter_steal'),
+                [(Ty.L, b.sr_borrow(raw_seq0)), (Ty.L, b.sr_borrow(raw_seq1)), (Ty.L, idx)],
+                ty=Ty.L,
+            ))
+            return self._steal_nonnull(it, temps)
+
         if isinstance(v, VirtualRangeIter):
             cur = b.load(vi.range_cur[v], ty=Ty.L)
             rem = b.load(vi.range_rem[v], ty=Ty.L)
@@ -693,6 +706,11 @@ class FramelessHelper:
 
         if is_virtual_value(v):
             ref = mat.materialize_virtual(v)
+            temps.append(ref)
+            return ref
+
+        if is_raw_int_list_val(v):
+            ref = mat.materialize_int_list(v)
             temps.append(ref)
             return ref
 
@@ -888,7 +906,8 @@ class FramelessHelper:
                 not entry.dup and
                 entry.local is None and
                 v.rep is Rep.REF and
-                type(v) not in NO_RELEASE_REF_OPS
+                type(v) not in NO_RELEASE_REF_OPS and
+                not is_raw_int_list_val(v)
             ):
                 b.sr_xclose(mir.val(v))
 
@@ -909,6 +928,7 @@ class FramelessHelper:
             b.sr_xclose(d)
 
         self.emit_epilogue_cleanup()
+        self._locks.emit_free_all_int_lists()
         b.ret(MirConst(FRAMELESS_DEOPT))
 
     def _emit_push_deopt_frames(
@@ -1065,7 +1085,12 @@ class FramelessHelper:
                 if id(v.args[0]) not in drop_ids:
                     b.sr_xclose(mir.val(v.args[0]))
 
-            elif entry.owned and not entry.dup and isinstance(v, VirtualTupleIter) and id(v) not in seen_viter:
+            elif (
+                entry.owned and
+                not entry.dup and
+                isinstance(v, (VirtualTupleIter, VirtualZipIter)) and
+                id(v) not in seen_viter
+            ):
                 seen_viter.add(id(v))
                 for a in v.args:
                     if id(a) not in drop_ids:
@@ -1079,7 +1104,8 @@ class FramelessHelper:
                 id(v) not in drop_ids and
                 not (isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set) and
                 v not in self.skip_return_mats and
-                type(v) not in NO_RELEASE_REF_OR_RANGE_OPS
+                type(v) not in NO_RELEASE_REF_OR_RANGE_OPS and
+                not is_raw_int_list_val(v)
             ):
                 b.sr_xclose(mir.val(v))
 
@@ -1141,4 +1167,5 @@ class FramelessHelper:
             extra_drops=extra_drops,
         )
         self.emit_epilogue_cleanup()
+        self._locks.emit_free_all_int_lists()
         self._mir.b.ret(ScalarConst(UNBOXED_INT_RESUME if self.unboxed_ret_int else FRAMELESS_RESUME))

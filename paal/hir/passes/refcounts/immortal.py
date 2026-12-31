@@ -12,6 +12,7 @@ from ...ir.graphs import Return
 from ...ir.graphs import dominators
 from ...ir.graphs import is_portably_immortal
 from ...ir.ops import AllocInstance
+from ...ir.ops import BackEdge
 from ...ir.ops import BoxBool
 from ...ir.ops import BoxFloat
 from ...ir.ops import BoxInt
@@ -58,10 +59,12 @@ from ...ir.ops import TypeOf
 from ...ir.ops import UnboxFloat
 from ...ir.ops import UnboxInt
 from ...ir.ops import UnboxNumber
+from ...ir.ops import op_landing
 from ...ir.reps import Rep
 from ...ir.values import Phi
 from ...ir.values import Value
 from ...lifting.tracking import NO_FINALIZER
+from ..guards import is_non_clobbering
 from .common import IMMORTAL_TYPES
 from .common import SCALAR_NO_FIN
 from .common import is_immortal
@@ -244,11 +247,14 @@ def _compute_exit_pure(
         children: dict[Block, list[Block]],
         dup_cache: dict[Value, Value],
         imm_check: ta.Callable[[ta.Any], bool],
-) -> tuple[dict[Block, set[Value]], set[Op]]:
+) -> tuple[dict[Block, set[Value]], set[Op], dict[Op, frozenset[int]]]:
     # Compute per-block exit pure_dtor facts (dominator-inherited) so Phis whose incoming edges each prove
     # NO_FINALIZER (e.g. `Null` on one arm and `UnboxInt`-ed `int` on the other) become `pure_dtor`.
+    # Also record `store_pure_after[wop] = dep_locals` for stores whose stored value is proven NO_FINALIZER later
+    # in the same block before any intervening read/overwrite of that local or arbitrary raising/clobbering op.
     exit_pure: dict[Block, set[Value]] = {}
     store_pure_before: set[Op] = set()
+    store_pure_after: dict[Op, frozenset[int]] = {}
     cur_pure: set[Value] = set()
     empty_set: set[Value] = set()
     exit_stack: list[tuple[Block, list[Value] | None]] = [(order[0], None)]
@@ -271,9 +277,39 @@ def _compute_exit_pure(
             dup_cache=dup_cache,
             imm_check=imm_check,
         )
+        pending_stores: list[tuple[int, Op, Value, set[int]]] = []
         for op in b.ops:
-            if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in cur_pure:
-                store_pure_before.add(op)
+            if pending_stores:
+                next_pending: list[tuple[int, Op, Value, set[int]]] = []
+                is_local_op = isinstance(op, (LoadLocal, StoreLocal, SwapLocal, MaterializeLocal))
+                has_land = op_landing(op) is not None
+                nc_ok = is_non_clobbering(op) and not isinstance(op, BackEdge)
+                rel_dep: int | None = None
+                rel_ok = False
+                if not nc_ok and isinstance(op, Release) and not op.observed and len(op.args) == 1:
+                    ra = strip_dup_cached(op.args[0], dup_cache)
+                    if ra in cur_pure:
+                        rel_ok = True
+                    elif isinstance(ra, SwapLocal):
+                        rel_ok = True
+                        rel_dep = ra.index
+
+                if not has_land and not isinstance(op, Generic) and (nc_ok or rel_ok):
+                    for s_idx, wop, sv, deps in pending_stores:
+                        if is_local_op and op.index == s_idx:  # type: ignore[attr-defined]
+                            continue
+                        if rel_dep is not None:
+                            deps.add(rel_dep)
+                        next_pending.append((s_idx, wop, sv, deps))
+                pending_stores = next_pending
+
+            if isinstance(op, (StoreLocal, SwapLocal)):
+                if op.args[0] in cur_pure:
+                    store_pure_before.add(op)
+                else:
+                    pending_stores.append((op.index, op, op.args[0], set()))
+
+            n_before = len(added)
             _record_op_pure_facts(
                 op,
                 pure_base=empty_set,
@@ -283,6 +319,14 @@ def _compute_exit_pure(
                 imm_check=imm_check,
                 strip_guard_arg=True,
             )
+            if pending_stores and len(added) > n_before:
+                still_pending: list[tuple[int, Op, Value, set[int]]] = []
+                for s_idx, wop, sv, deps in pending_stores:
+                    if sv in cur_pure or strip_dup_cached(sv, dup_cache) in cur_pure:
+                        store_pure_after[wop] = frozenset(deps)
+                    else:
+                        still_pending.append((s_idx, wop, sv, deps))
+                pending_stores = still_pending
 
         exit_pure[b] = set(cur_pure)
         if added:
@@ -290,7 +334,7 @@ def _compute_exit_pure(
         for child in reversed(children[b]):
             exit_stack.append((child, None))
 
-    return exit_pure, store_pure_before
+    return exit_pure, store_pure_before, store_pure_after
 
 
 def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: set[Value]) -> bool:
@@ -452,7 +496,7 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
                 pure_dtor.add(op)
 
     dup_cache: dict[Value, Value] = {}
-    exit_pure, store_pure_before = _compute_exit_pure(order, children, dup_cache, imm_check)
+    exit_pure, store_pure_before, store_pure_after = _compute_exit_pure(order, children, dup_cache, imm_check)
     _propagate_fixed_point(
         all_dups=all_dups,
         all_phis=all_phis,
@@ -461,6 +505,7 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
         scalar_no_fin=scalar_no_fin,
         exit_pure=exit_pure,
         store_pure_before=store_pure_before,
+        store_pure_after=store_pure_after,
         can_infer_locals=can_infer_locals,
         local_writes=local_writes,
         local_reads_swaps=local_reads_swaps,
@@ -480,6 +525,7 @@ def _propagate_fixed_point(
         scalar_no_fin: set[Value],
         exit_pure: dict[Block, set[Value]],
         store_pure_before: set[Op],
+        store_pure_after: dict[Op, frozenset[int]],
         can_infer_locals: bool,
         local_writes: dict[int, list[tuple[Op, Value]]],
         local_reads_swaps: dict[int, list[Value]],
@@ -540,6 +586,50 @@ def _propagate_fixed_point(
                         v in pure_dtor or wop in store_pure_before or strip_dup_cached(v, dup_cache) in reads_of_idx
                         for wop, v in writes
                 ):
+                    pure_locals.add(idx)
+                    for lv in local_reads_swaps.get(idx, ()):
+                        if lv not in pure_dtor:
+                            pure_dtor.add(lv)
+                            grew = True
+
+            # Greatest fixed point for post-store-proven locals (e.g. `SwapLocal k v; Release old; UnboxInt v`):
+            # valid by induction because every non-arg local starts as `Null` (NO_FINALIZER).
+            if store_pure_after:
+                cand: set[int] = set()
+                for idx, writes in local_writes.items():
+                    if idx in pure_locals or idx in unsafe_locals:
+                        continue
+                    reads_of_idx = reads_by_local.get(idx, ())
+                    if all(
+                            v in pure_dtor or
+                            wop in store_pure_before or
+                            wop in store_pure_after or
+                            strip_dup_cached(v, dup_cache) in reads_of_idx
+                            for wop, v in writes
+                    ):
+                        cand.add(idx)
+
+                while cand:
+                    allowed = pure_locals | cand
+                    drop = {
+                        idx
+                        for idx in cand
+                        if any(
+                            not (store_pure_after[wop] <= allowed)
+                            for wop, v in local_writes[idx]
+                            if (
+                                wop in store_pure_after and
+                                v not in pure_dtor and
+                                wop not in store_pure_before and
+                                strip_dup_cached(v, dup_cache) not in reads_by_local.get(idx, ())
+                            )
+                        )
+                    }
+                    if not drop:
+                        break
+                    cand -= drop
+
+                for idx in cand:
                     pure_locals.add(idx)
                     for lv in local_reads_swaps.get(idx, ()):
                         if lv not in pure_dtor:

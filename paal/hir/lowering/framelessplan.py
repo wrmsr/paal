@@ -72,6 +72,8 @@ from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardType
 from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
+from ..ir.ops import IntListItem
+from ..ir.ops import IntListStore
 from ..ir.ops import IntWideChain
 from ..ir.ops import Item
 from ..ir.ops import Leaf
@@ -102,6 +104,7 @@ from ..ir.ops import StoreMember
 from ..ir.ops import StructPackInto
 from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
+from ..ir.ops import TupleIntItem
 from ..ir.ops import TupleItem
 from ..ir.ops import UnboxedRetShape
 from ..ir.ops import UnboxFloat
@@ -109,6 +112,7 @@ from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import WeakrefNew
+from ..ir.ops import is_exact_i64_val
 from ..ir.ops import is_s59_int
 from ..ir.ops import pack_unboxed_sig
 from ..ir.ops import unboxed_shape_hash
@@ -400,6 +404,7 @@ def op_never_leaves(op: Op) -> bool:
         (isinstance(op, StoreField) and op.fresh) or
         (isinstance(op, (LoadMember, StoreMember, StructUnpackBytes)) and op.state is None) or
         (isinstance(op, (IntBinary, IntAbs)) and not op.checked) or
+        (isinstance(op, (TupleIntItem, IntListItem, IntListStore)) and not op.checked) or
         (isinstance(op, IntWideChain) and not op.can_leave)
     )
 
@@ -683,10 +688,15 @@ def _is_nofin_record_cls(cls: type) -> bool:
 
 def _natural_slot_rep(v: Value) -> Rep:
     if (
-        v.rep is Rep.INT or
-        isinstance(v, BoxInt) or
+        (v.rep is Rep.INT and not is_exact_i64_val(v)) or
+        (isinstance(v, BoxInt) and not is_exact_i64_val(v.args[0])) or
         (isinstance(v, Const) and is_s59_int(v.obj)) or
-        (isinstance(v, MaterializeLocal) and len(v.args) == 1 and v.args[0].rep is Rep.INT)
+        (
+            isinstance(v, MaterializeLocal) and
+            len(v.args) == 1 and
+            v.args[0].rep is Rep.INT and
+            not is_exact_i64_val(v.args[0])
+        )
     ):
         return Rep.INT
     if (
@@ -1131,10 +1141,15 @@ def compute_unboxed_plan(
                 n_returns += 1
                 v = term.value
                 if not (
-                    v.rep is Rep.INT or
+                    (v.rep is Rep.INT and not is_exact_i64_val(v)) or
                     (isinstance(v, Const) and is_s59_int(v.obj)) or
-                    isinstance(v, BoxInt) or
-                    (isinstance(v, MaterializeLocal) and len(v.args) == 1 and v.args[0].rep is Rep.INT)
+                    (isinstance(v, BoxInt) and not is_exact_i64_val(v.args[0])) or
+                    (
+                        isinstance(v, MaterializeLocal) and
+                        len(v.args) == 1 and
+                        v.args[0].rep is Rep.INT and
+                        not is_exact_i64_val(v.args[0])
+                    )
                 ):
                     all_ret_int = False
                 if not (

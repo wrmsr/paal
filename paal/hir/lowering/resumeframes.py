@@ -22,6 +22,7 @@ from ..ir.ops import VirtualFunc
 from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualTuple
+from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import NO_RELEASE_STATIC_OPS
 from ..ir.optraits import NO_RELEASE_VALUE_OPS
 from ..ir.optraits import VIRTUAL_VALUE_OPS
@@ -130,7 +131,7 @@ class CalleeFramePusher:
         vti_below = tuple(
             entry.value.number
             for entry in state.stack[:base]
-            if type(entry.value).__name__ == 'VirtualTupleIter'
+            if type(entry.value).__name__ in ('VirtualTupleIter', 'VirtualZipIter')
         )
         key = (
             outermost.resumed.number,
@@ -192,6 +193,7 @@ class CalleeFramePusher:
                 not entry.dup and
                 v.rep is Rep.REF and
                 type(v) not in no_rel and
+                not is_raw_int_list_val(v) and
                 (not skip_bound_method or not isinstance(v, VirtualBoundMethod))
             ):
                 b.sr_xclose(mir.val(v))
@@ -269,6 +271,8 @@ class CalleeFramePusher:
         mat = self._mat
         if is_virtual_value(v):
             return mat.materialize_virtual(v)
+        if is_raw_int_list_val(v):
+            return mat.materialize_int_list(v)
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             return mir.b.sr_steal(mat.box(mir.val(v), v.rep))
         if v.rep is Rep.BOOL:
@@ -306,6 +310,10 @@ class CalleeFramePusher:
 
         if isinstance(v, (VirtualBoundMethod, VirtualFunc, VirtualRecord, VirtualList, VirtualDict)):
             ref = mat.materialize_virtual(v)
+            return ref, ref
+
+        if is_raw_int_list_val(v):
+            ref = mat.materialize_int_list(v)
             return ref, ref
 
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:

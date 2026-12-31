@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'fold_constants' (fingerprint=4688577f8845e441)."""
+"""Prebuilt compiled matcher for 'fold_constants' (fingerprint=0df29f8441ebda62)."""
 import typing as ta
 from builtins import bool as _T_bool
 from builtins import bytes as _T_bytes
@@ -58,6 +58,7 @@ from ..ir.ops import SetDiscard as _T_SetDiscard
 from ..ir.ops import StoreDictItem as _T_StoreDictItem
 from ..ir.ops import StrConcat as _T_StrConcat
 from ..ir.ops import Truth as _T_Truth
+from ..ir.ops import TupleIntItem as _T_TupleIntItem
 from ..ir.ops import TypeOf as _T_TypeOf
 from ..ir.ops import UnboxFloat as _T_UnboxFloat
 from ..ir.ops import UnboxInt as _T_UnboxInt
@@ -117,6 +118,7 @@ from .foldrules import _fold_truth_box_float as _h__fold_truth_box_float
 from .foldrules import _fold_truth_box_int as _h__fold_truth_box_int
 from .foldrules import _fold_truth_build_tuple as _h__fold_truth_build_tuple
 from .foldrules import _fold_truth_const as _h__fold_truth_const
+from .foldrules import _fold_tuple_int_item_const as _h__fold_tuple_int_item_const
 from .foldrules import _fold_type_of as _h__fold_type_of
 from .foldrules import _fold_unbox_float_box as _h__fold_unbox_float_box
 from .foldrules import _fold_unbox_float_mat as _h__fold_unbox_float_mat
@@ -140,7 +142,7 @@ from .foldrules import _track_unbox_int as _h__track_unbox_int
 
 MATCHER_NAME: str = 'fold_constants'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '4688577f8845e441327f89481e83612b8f70ab300a8854c664e542b8fae5a3ee'
+FINGERPRINT: str = '0df29f8441ebda62876fdfe43a813b7fa87ac36fa30dfc1ffb074c132e4a9125'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_fold_is_same_self',
@@ -210,6 +212,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_fold_int_bitop_box_int',
     '_fold_int_mask_const',
     '_fold_int_mask_box_int',
+    '_fold_tuple_int_item_const',
     '_track_unbox_int',
     '_track_unbox_float',
 )
@@ -869,6 +872,19 @@ def _match_IntMask(ctx, op):
     return None
 
 
+def _match_TupleIntItem(ctx, op):
+    _args0 = op.args
+    if len(_args0) == 2:
+        _a1 = _args0[0]
+        if type(_a1) is _T_Const:
+            _a2 = _args0[1]
+            if type(_a2) is _T_ConstInt:
+                _r = _h__fold_tuple_int_item_const(ctx, op, _a1, _a2)
+                if _r is not None:
+                    return _r
+    return None
+
+
 DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IsSame: _match_IsSame,
     _T_IntBinary: _match_IntBinary,
@@ -910,5 +926,6 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IntBitLength: _match_IntBitLength,
     _T_IntBitCount: _match_IntBitCount,
     _T_IntMask: _match_IntMask,
+    _T_TupleIntItem: _match_TupleIntItem,
 })
 FALLBACK = None

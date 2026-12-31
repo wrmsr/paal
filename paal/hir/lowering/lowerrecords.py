@@ -32,6 +32,8 @@ from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_int_list_val
 from ..ir.ops import unpack_unboxed_sig_full
 from ..ir.optraits import VIRTUAL_VALUE_OPS
 from ..ir.optraits import is_virtual_composite
@@ -61,6 +63,7 @@ def is_made_stack_entry(entry: StackEntry) -> bool:
     return (
         entry.dup or
         type(entry.value) in VIRTUAL_VALUE_OPS or
+        is_raw_int_list_val(entry.value) or
         (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
     )
 
@@ -129,7 +132,7 @@ class VtiErrTramp:
     """Cold error-path trampoline closing live virtual tuple iterators, owned virtual records, and drops."""
 
     label: str
-    vtis: tuple[VirtualTupleIter, ...] = dc.field() | dc.field_options(repr_fn='short')
+    vtis: tuple[VirtualTupleIter | VirtualZipIter, ...] = dc.field() | dc.field_options(repr_fn='short')
     owned_vrs: tuple[VirtualRecord, ...] = dc.field() | dc.field_options(repr_fn='short')
     drops: tuple[Value, ...] = dc.field() | dc.field_options(repr_fn='short')
     base_label: str
@@ -157,7 +160,7 @@ class MissTramp:
 class VirtualIterHomes:
     """C-stack homes allocated for scalarized virtual iterators across loop iterations."""
 
-    idx: dict[VirtualSeqIter | VirtualTupleIter | VirtualEnumIter, Temp] = (
+    idx: dict[VirtualSeqIter | VirtualTupleIter | VirtualEnumIter | VirtualZipIter, Temp] = (
         dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     )
     end: dict[VirtualSeqIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
@@ -172,6 +175,7 @@ class VirtualIterHomes:
     set_rem: dict[VirtualSetIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     enum_idx_home: Temp | None = None
     dict_val_home: Temp | None = None
+    zip_val_home: Temp | None = None
     range_idx_home: Temp | None = None
 
 

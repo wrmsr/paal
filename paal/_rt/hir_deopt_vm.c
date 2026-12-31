@@ -147,6 +147,8 @@ enum {
     OP_MAT_RECORD_ALLOC = 34,
     OP_MAT_RECORD_CTOR = 35,
     OP_MAT_FUNC = 36,
+    OP_MAT_INT_LIST = 37,
+    OP_FREE_INT_LISTS = 38,
 
     OP_XCLOSE = 40,
     OP_XCLOSE_MANY = 41,
@@ -1236,6 +1238,61 @@ hir_deopt_vm(
                 }
 
                 temps[dst] = PyStackRef_FromPyObjectSteal(made).bits;
+                break;
+            }
+
+            case OP_MAT_INT_LIST: {
+                uint16_t dst = rd_u16(&pc);
+                uint16_t v_hdr = rd_u16(&pc);
+                uint64_t raw = eval_val(v_hdr);
+                if (raw == 0ULL || raw == PyStackRef_NULL.bits) {
+                    temps[dst] = PyStackRef_NULL.bits;
+                    break;
+                }
+
+                const uint8_t *hdr_p = (const uint8_t *)((uintptr_t)raw);
+                const int64_t *data = NULL;
+                int64_t len = 0;
+                memcpy(&data, hdr_p, sizeof(data));
+                memcpy(&len, hdr_p + 8, sizeof(len));
+
+                PyObject *lst = PyList_New((Py_ssize_t)len);
+                if (lst == NULL) {
+                    deopt_oom();
+                }
+
+                for (int64_t i = 0; i < len; i++) {
+                    PyObject *item = PyLong_FromSsize_t((Py_ssize_t)data[i]);
+                    if (item == NULL) {
+                        deopt_oom();
+                    }
+                    PyList_SET_ITEM(lst, (Py_ssize_t)i, item);
+                }
+
+                temps[dst] = PyStackRef_FromPyObjectSteal(lst).bits;
+                break;
+            }
+
+            case OP_FREE_INT_LISTS: {
+                uint16_t v_buf = rd_u16(&pc);
+                uint16_t n_slots = rd_u16(&pc);
+                uint8_t *buf = (uint8_t *)((uintptr_t)(eval_val(v_buf)));
+
+                for (uint16_t i = 0; i < n_slots; i++) {
+                    uint8_t *hdr_p = buf + (size_t)i * 536U;
+                    void *data = NULL;
+                    memcpy(&data, hdr_p, sizeof(data));
+                    uint8_t *inline_p = hdr_p + 24U;
+                    if (data != NULL && data != (void *)inline_p) {
+                        void *inl_v = (void *)inline_p;
+                        int64_t zero = 0;
+                        int64_t cap64 = 64;
+                        memcpy(hdr_p, &inl_v, sizeof(inl_v));
+                        memcpy(hdr_p + 8, &zero, sizeof(zero));
+                        memcpy(hdr_p + 16, &cap64, sizeof(cap64));
+                        PyMem_Free(data);
+                    }
+                }
                 break;
             }
 

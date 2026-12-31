@@ -253,6 +253,7 @@ class RawU64Slot(PatchSlot):
 class SiteWordsSpec:
     count: int
     initial: int
+    values: tuple[int, ...] = ()
 
 
 @dc.dataclass(frozen=True, slots=True)

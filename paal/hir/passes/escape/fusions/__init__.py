@@ -8,6 +8,10 @@ from .core import (
     run_container_fusions,
 )
 
+from .intlists import (
+    unbox_local_int_lists,
+)
+
 from .lists import (
     EmptyListExtendFusion,
     ListReversePrefixFusion,

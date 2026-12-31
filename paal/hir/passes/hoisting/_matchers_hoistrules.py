@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'hoist_ops' (fingerprint=3cdbb11022ce4f33)."""
+"""Prebuilt compiled matcher for 'hoist_ops' (fingerprint=e069db9048bf3d1b)."""
 import typing as ta
 
 from ...ir.ops import ArrayBuf as _T_ArrayBuf
@@ -40,6 +40,7 @@ from ...ir.ops import LoadField as _T_LoadField
 from ...ir.ops import LoadMember as _T_LoadMember
 from ...ir.ops import LoadTupleItem as _T_LoadTupleItem
 from ...ir.ops import ReadGlobal as _T_ReadGlobal
+from ...ir.ops import TupleIntItem as _T_TupleIntItem
 from ...ir.ops import TupleItem as _T_TupleItem
 from ...ir.ops import UnboxFloat as _T_UnboxFloat
 from ...ir.ops import UnboxInt as _T_UnboxInt
@@ -74,6 +75,7 @@ from .hoistrules import _h_length as _h__h_length
 from .hoistrules import _h_load_field as _h__h_load_field
 from .hoistrules import _h_load_member as _h__h_load_member
 from .hoistrules import _h_read_global as _h__h_read_global
+from .hoistrules import _h_tuple_int_item as _h__h_tuple_int_item
 from .hoistrules import _h_tuple_item as _h__h_tuple_item
 from .hoistrules import _h_unbox as _h__h_unbox
 
@@ -83,7 +85,7 @@ from .hoistrules import _h_unbox as _h__h_unbox
 
 MATCHER_NAME: str = 'hoist_ops'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '3cdbb11022ce4f33d7eedd6b39a1f94f0fb5060588be978651126aa98c8ac204'
+FINGERPRINT: str = 'e069db9048bf3d1b74e0e2810c4a147817df6e1f476f948586088a9cfbc7fcf1'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_h_tuple_item',
@@ -109,6 +111,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_h_float_binary',
     '_h_int_binary',
     '_h_int_wide_chain',
+    '_h_tuple_int_item',
     '_h_array_buf',
     '_h_array_len',
     '_h_guard_function',
@@ -152,6 +155,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_FloatBinary: _h__h_float_binary,
     _T_IntBinary: _h__h_int_binary,
     _T_IntWideChain: _h__h_int_wide_chain,
+    _T_TupleIntItem: _h__h_tuple_int_item,
     _T_ArrayBuf: _h__h_array_buf,
     _T_ArrayLen: _h__h_array_len,
     _T_GuardFunction: _h__h_guard_function,

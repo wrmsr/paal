@@ -131,6 +131,7 @@ _HEAP_FREE_SET: frozenset[type[Op]] = frozenset((
     _ops.StrConcat,
     _ops.StrEqual,
     _ops.StrOrdItem,
+    _ops.TupleIntItem,
     _ops.StrRepeat,
     _ops.StrSlice,
     _ops.BytesConcat,
@@ -158,6 +159,11 @@ _HEAP_FREE_SET: frozenset[type[Op]] = frozenset((
     _ops.AllocInstance,
     _ops.BuildTuple,
     _ops.BuildList,
+    _ops.BuildIntList,
+    _ops.IntListAppend,
+    _ops.IntListItem,
+    _ops.IntListStore,
+    _ops.IntListLen,
     _ops.BuildDict,
     _ops.BuildEmptyDict,
     _ops.BuildEmptySet,
@@ -178,6 +184,7 @@ _HEAP_FREE_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualSetIter,
     _ops.VirtualTuple,
     _ops.VirtualTupleIter,
+    _ops.VirtualZipIter,
 ))
 
 _NEVER_NONE_SET: frozenset[type[Op]] = frozenset((
@@ -187,6 +194,7 @@ _NEVER_NONE_SET: frozenset[type[Op]] = frozenset((
     _ops.Chr,
     _ops.BuildTuple,
     _ops.BuildList,
+    _ops.BuildIntList,
     _ops.BuildDict,
     _ops.BuildEmptyDict,
     _ops.BuildEmptySet,
@@ -220,6 +228,7 @@ _NEVER_NONE_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualDictIter,
     _ops.VirtualSetIter,
     _ops.VirtualRangeIter,
+    _ops.VirtualZipIter,
 ))
 
 _BOX_UNBOX_BARRIER_SET: frozenset[type[Op]] = frozenset((
@@ -239,6 +248,7 @@ _BOX_UNBOX_BARRIER_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualEnumIter,
     _ops.VirtualDictIter,
     _ops.VirtualSetIter,
+    _ops.VirtualZipIter,
 ))
 
 _DEAD_PURE_SET: frozenset[type[Op]] = frozenset((
@@ -291,6 +301,8 @@ _CAN_LEAVE_SET: frozenset[type[Op]] = frozenset((
     _ops.GuardIs,
     _ops.GuardGlobal,
     _ops.ObjectLock,
+    _ops.IntListItem,
+    _ops.IntListStore,
 ))
 
 _VIRTUAL_SET: frozenset[type[Op]] = frozenset((
@@ -307,6 +319,7 @@ _VIRTUAL_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualDictIter,
     _ops.VirtualSetIter,
     _ops.VirtualRangeIter,
+    _ops.VirtualZipIter,
 ))
 
 _VIRTUAL_LOOP_ITER_SET: frozenset[type[Op]] = frozenset((
@@ -316,6 +329,7 @@ _VIRTUAL_LOOP_ITER_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualEnumIter,
     _ops.VirtualDictIter,
     _ops.VirtualSetIter,
+    _ops.VirtualZipIter,
 ))
 
 _VIRTUAL_VALUE_SET: frozenset[type[Op]] = frozenset((
@@ -391,6 +405,7 @@ _DEFINITELY_NON_NULL_SET: frozenset[type[Op]] = frozenset((
     _ops.BoxBool,
     _ops.Chr,
     _ops.BuildList,
+    _ops.BuildIntList,
     _ops.BuildTuple,
     _ops.BuildDict,
     _ops.BuildEmptyDict,
@@ -553,8 +568,10 @@ _FRESH_OWNED_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualRangeIter,
     _ops.VirtualSeqIter,
     _ops.VirtualTupleIter,
+    _ops.VirtualZipIter,
     _ops.WeakrefGet,
     _ops.WeakrefNew,
+    _ops.ZipVal,
 ))
 
 # Ops that allocate a guaranteed-fresh unique heap object (never `is`-equal to any pre-existing `Const`).
@@ -634,8 +651,10 @@ _NON_NULL_DEF_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualRecord,
     _ops.VirtualSeqIter,
     _ops.VirtualTupleIter,
+    _ops.VirtualZipIter,
     _ops.WeakrefGet,
     _ops.WeakrefNew,
+    _ops.ZipVal,
 ))
 
 # Ops whose execution already dereferences args[0] (proving args[0] non-null on dominated paths).
@@ -685,6 +704,7 @@ _PROVES_NON_NULL_ARG0_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualEnumIter,
     _ops.VirtualDictIter,
     _ops.VirtualSetIter,
+    _ops.VirtualZipIter,
 ))
 
 # Ops that only borrow REF operands (never steal, store into heap/locals, or retain beyond the op).
@@ -748,6 +768,7 @@ _BORROW_ONLY_SET: frozenset[type[Op]] = frozenset((
     _ops.StoreMember,
     _ops.StrEqual,
     _ops.StrOrdItem,
+    _ops.TupleIntItem,
     _ops.Truth,
     _ops.TupleItem,
     _ops.UnboxFloat,
@@ -784,6 +805,12 @@ _BORROWING_ARGS_SET: frozenset[type[Op]] = frozenset((
     _ops.StrConcat,
     _ops.StrEqual,
     _ops.StrOrdItem,
+    _ops.TupleIntItem,
+    _ops.BuildIntList,
+    _ops.IntListAppend,
+    _ops.IntListItem,
+    _ops.IntListStore,
+    _ops.IntListLen,
     _ops.StrRepeat,
     _ops.StrSlice,
     _ops.ListToTuple,
@@ -1033,7 +1060,7 @@ CALL_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.CALL)
 NEEDS_STATE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.NEEDS_STATE)
 
 NO_RELEASE_REF_OPS: frozenset[type[Op]] = (
-    frozenset((_ops.Const, _ops.Null, _ops.BoxBool)) |
+    frozenset((_ops.Const, _ops.Null, _ops.BoxBool, _ops.BuildIntList)) |
     (VIRTUAL_VALUE_OPS - frozenset((_ops.VirtualBoundMethod,)))
 )
 
@@ -1044,6 +1071,7 @@ NO_RELEASE_VALUE_OPS: frozenset[type[Op]] = (
         _ops.Const,
         _ops.Null,
         _ops.BoxBool,
+        _ops.BuildIntList,
     )) |
     VIRTUAL_VALUE_OPS
 )
@@ -1052,6 +1080,7 @@ NO_RELEASE_STATIC_OPS: frozenset[type[Op]] = frozenset((
     _ops.Const,
     _ops.Null,
     _ops.BoxBool,
+    _ops.BuildIntList,
     _ops.VirtualTuple,
     _ops.VirtualList,
     _ops.VirtualDict,

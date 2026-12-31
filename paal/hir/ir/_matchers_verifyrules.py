@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=5a80a0e4e197bd48)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=9e51e4d6bb855f7b)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -15,6 +15,7 @@ from .ops import ArrayUnlock as _T_ArrayUnlock
 from .ops import BuildDict as _T_BuildDict
 from .ops import BuildEmptyDict as _T_BuildEmptyDict
 from .ops import BuildEmptySet as _T_BuildEmptySet
+from .ops import BuildIntList as _T_BuildIntList
 from .ops import BuildList as _T_BuildList
 from .ops import BuildTuple as _T_BuildTuple
 from .ops import BytesConcat as _T_BytesConcat
@@ -27,6 +28,10 @@ from .ops import ExtractOut as _T_ExtractOut
 from .ops import Generic as _T_Generic
 from .ops import IntAbs as _T_IntAbs
 from .ops import IntBinary as _T_IntBinary
+from .ops import IntListAppend as _T_IntListAppend
+from .ops import IntListItem as _T_IntListItem
+from .ops import IntListLen as _T_IntListLen
+from .ops import IntListStore as _T_IntListStore
 from .ops import IntToFloat as _T_IntToFloat
 from .ops import IntToStr as _T_IntToStr
 from .ops import IntWideChain as _T_IntWideChain
@@ -51,6 +56,7 @@ from .ops import StructPack as _T_StructPack
 from .ops import StructPackInto as _T_StructPackInto
 from .ops import StructUnpackByteArray as _T_StructUnpackByteArray
 from .ops import StructUnpackBytes as _T_StructUnpackBytes
+from .ops import TupleIntItem as _T_TupleIntItem
 from .ops import TupleSplice as _T_TupleSplice
 from .ops import VirtualDict as _T_VirtualDict
 from .ops import VirtualFunc as _T_VirtualFunc
@@ -58,6 +64,7 @@ from .ops import VirtualList as _T_VirtualList
 from .ops import VirtualRangeIter as _T_VirtualRangeIter
 from .ops import VirtualSeqIter as _T_VirtualSeqIter
 from .ops import VirtualTupleIter as _T_VirtualTupleIter
+from .ops import VirtualZipIter as _T_VirtualZipIter
 from .verifyrules import _v_alloc_instance as _h__v_alloc_instance
 from .verifyrules import _v_array_buf as _h__v_array_buf
 from .verifyrules import _v_array_cache_load as _h__v_array_cache_load
@@ -66,6 +73,7 @@ from .verifyrules import _v_array_item as _h__v_array_item
 from .verifyrules import _v_array_unlock as _h__v_array_unlock
 from .verifyrules import _v_build_dict as _h__v_build_dict
 from .verifyrules import _v_build_empty as _h__v_build_empty
+from .verifyrules import _v_build_int_list as _h__v_build_int_list
 from .verifyrules import _v_build_seq as _h__v_build_seq
 from .verifyrules import _v_call_getter as _h__v_call_getter
 from .verifyrules import _v_compare as _h__v_compare
@@ -75,6 +83,8 @@ from .verifyrules import _v_extract_out as _h__v_extract_out
 from .verifyrules import _v_generic as _h__v_generic
 from .verifyrules import _v_int_abs as _h__v_int_abs
 from .verifyrules import _v_int_binary as _h__v_int_binary
+from .verifyrules import _v_int_list_append_or_len as _h__v_int_list_append_or_len
+from .verifyrules import _v_int_list_item_or_store as _h__v_int_list_item_or_store
 from .verifyrules import _v_int_to_float as _h__v_int_to_float
 from .verifyrules import _v_int_to_str as _h__v_int_to_str
 from .verifyrules import _v_int_wide_chain as _h__v_int_wide_chain
@@ -95,6 +105,7 @@ from .verifyrules import _v_store_member as _h__v_store_member
 from .verifyrules import _v_struct_check_offset as _h__v_struct_check_offset
 from .verifyrules import _v_struct_pack as _h__v_struct_pack
 from .verifyrules import _v_struct_unpack as _h__v_struct_unpack
+from .verifyrules import _v_tuple_int_item as _h__v_tuple_int_item
 from .verifyrules import _v_tuple_splice as _h__v_tuple_splice
 from .verifyrules import _v_virtual_dict as _h__v_virtual_dict
 from .verifyrules import _v_virtual_func as _h__v_virtual_func
@@ -102,6 +113,7 @@ from .verifyrules import _v_virtual_list as _h__v_virtual_list
 from .verifyrules import _v_virtual_range_iter as _h__v_virtual_range_iter
 from .verifyrules import _v_virtual_seq_iter as _h__v_virtual_seq_iter
 from .verifyrules import _v_virtual_tuple_iter as _h__v_virtual_tuple_iter
+from .verifyrules import _v_virtual_zip_iter as _h__v_virtual_zip_iter
 
 
 ##
@@ -109,7 +121,7 @@ from .verifyrules import _v_virtual_tuple_iter as _h__v_virtual_tuple_iter
 
 MATCHER_NAME: str = 'verify_ops'
 IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '5a80a0e4e197bd48329321dbaed61efb4f47e30efccd3e37f12018fde40cdb84'
+FINGERPRINT: str = '9e51e4d6bb855f7bda19a5aaa7810bdb1e653bc90703550dc07b1bbb2c9e85eb'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',
@@ -118,12 +130,16 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_build_dict',
     '_v_alloc_instance',
     '_v_materialize_local',
+    '_v_build_int_list',
+    '_v_int_list_item_or_store',
+    '_v_int_list_append_or_len',
     '_v_int_binary',
     '_v_int_wide_chain',
     '_v_int_abs',
     '_v_virtual_seq_iter',
     '_v_virtual_func',
     '_v_virtual_tuple_iter',
+    '_v_virtual_zip_iter',
     '_v_int_to_float',
     '_v_virtual_range_iter',
     '_v_dict_pop',
@@ -146,6 +162,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_array_unlock',
     '_v_array_cache_load',
     '_v_array_cache_suspend',
+    '_v_tuple_int_item',
     '_v_item',
     '_v_store_list_int',
     '_v_array_item',
@@ -167,12 +184,18 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_BuildDict: _h__v_build_dict,
     _T_AllocInstance: _h__v_alloc_instance,
     _T_MaterializeLocal: _h__v_materialize_local,
+    _T_BuildIntList: _h__v_build_int_list,
+    _T_IntListItem: _h__v_int_list_item_or_store,
+    _T_IntListStore: _h__v_int_list_item_or_store,
+    _T_IntListAppend: _h__v_int_list_append_or_len,
+    _T_IntListLen: _h__v_int_list_append_or_len,
     _T_IntBinary: _h__v_int_binary,
     _T_IntWideChain: _h__v_int_wide_chain,
     _T_IntAbs: _h__v_int_abs,
     _T_VirtualSeqIter: _h__v_virtual_seq_iter,
     _T_VirtualFunc: _h__v_virtual_func,
     _T_VirtualTupleIter: _h__v_virtual_tuple_iter,
+    _T_VirtualZipIter: _h__v_virtual_zip_iter,
     _T_IntToFloat: _h__v_int_to_float,
     _T_VirtualRangeIter: _h__v_virtual_range_iter,
     _T_DictPop: _h__v_dict_pop,
@@ -202,6 +225,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_ArrayUnlock: _h__v_array_unlock,
     _T_ArrayCacheLoad: _h__v_array_cache_load,
     _T_ArrayCacheSuspend: _h__v_array_cache_suspend,
+    _T_TupleIntItem: _h__v_tuple_int_item,
     _T_Item: _h__v_item,
     _T_StoreListInt: _h__v_store_list_int,
     _T_ArrayDoubleItem: _h__v_array_item,

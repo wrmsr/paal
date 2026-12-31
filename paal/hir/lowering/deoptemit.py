@@ -12,6 +12,7 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Release
+from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import is_virtual_composite
 from ..ir.states import FrameState
 from ..ir.states import StackEntry
@@ -113,6 +114,7 @@ class DeoptEmitter:
         for dv in state.drops:
             closes.append(virt.hir_val(prog, dv))
         prog.xclose_many(closes)
+        virt.emit_free_int_lists(prog)
         prog.ret(V_DEOPT_SENTINEL)
 
         sid, svals = assets.deopt_table.finish_site(prog)
@@ -153,6 +155,7 @@ class DeoptEmitter:
             closes.append(virt.hir_val(prog, other))
         prog.xclose_many(closes)
         prog.set_sp_ip(ip_off=state.instr.resume_offset)
+        virt.emit_free_int_lists(prog)
         prog.ret(V_DEOPT_SENTINEL)
 
         sid, svals = assets.deopt_table.finish_site(prog)
@@ -219,6 +222,7 @@ class DeoptEmitter:
             closes.append(virt.hir_val(prog, other))
         prog.xclose_many(closes)
         prog.set_sp_ip(ip_off=state.instr.resume_offset)
+        virt.emit_free_int_lists(prog)
 
         if leave:
             prog.ret(V_DEOPT_SENTINEL)
@@ -254,6 +258,7 @@ class DeoptEmitter:
             closes.append(virt.hir_val(prog, other))
         prog.xclose_many(closes)
         prog.set_sp_ip(ip_off=state.instr.resume_offset)
+        virt.emit_free_int_lists(prog)
         prog.ret(prog.const_u64(1))
 
         sid, svals = assets.deopt_table.finish_site(prog)
@@ -298,7 +303,7 @@ class DeoptEmitter:
             [V_TSTATE, prog.val(mir.entry_breaker)],
             want_result=True,
         )
-        has_virt_pending = any(is_virtual_composite(v) for _, v in state.pending)
+        has_virt_pending = any(is_virtual_composite(v) or is_raw_int_list_val(v) for _, v in state.pending)
         if made or has_virt_pending:
             restore_sp = (max(held_map) - mir.nlp + 1) if held_map else 0
             j_raised = prog.jump_if_zero_placeholder(t_went)

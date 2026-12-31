@@ -32,6 +32,7 @@ from ....ir.ops import TupleItem
 from ....ir.ops import VirtualEnumIter
 from ....ir.ops import VirtualSeqIter
 from ....ir.ops import VirtualTupleIter
+from ....ir.ops import VirtualZipIter
 from ....ir.ops import op_landing
 from ....ir.reps import Rep
 from ....ir.states import FrameState
@@ -383,7 +384,7 @@ def _collect_owned_vals(order: list[Block]) -> set[Value]:
                 owned_vals.add(op.args[1])
             elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
                 owned_vals.add(op.args[0])
-            elif isinstance(op, VirtualTupleIter):
+            elif isinstance(op, (VirtualTupleIter, VirtualZipIter)):
                 owned_vals.update(op.args)
 
             if op.state is not None:

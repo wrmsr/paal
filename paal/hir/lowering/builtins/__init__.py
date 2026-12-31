@@ -95,7 +95,7 @@ class BuiltinLowering:
         self.dicts = DictLowering(mir, assets, guards, callouts)
         self.guards = GuardLowering(mir, assets, guards)
         self.ints = IntLowering(mir, assets, addr, guards, exc, callouts)
-        self.seqs = SeqLowering(mir, assets, guards, callouts)
+        self.seqs = SeqLowering(mir, assets, locks, guards, callouts)
         self.sets = SetLowering(mir, assets, guards)
         self.strings = StringLowering(mir, assets, guards)
         self.structs = StructLowering(mir, assets, locks, guards, callouts)

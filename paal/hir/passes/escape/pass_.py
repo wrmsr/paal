@@ -16,6 +16,7 @@ from .fusions import elide_dead_box_locals
 from .fusions import fuse_tuple_compare_pairs
 from .fusions import rewrite_tuple2_dict_lookups
 from .fusions import run_container_fusions
+from .fusions import unbox_local_int_lists
 from .iters import run_iterator_virtualization
 from .pea import run_partial_escape_analysis
 
@@ -89,6 +90,11 @@ class EscapeAnalysis(Pass):
 
         if run_container_fusions(graph, order):
             changed = True
+
+        if unbox_local_int_lists(graph, order):
+            changed = True
+            if elide_dead_box_locals(graph, order):
+                order = graph.reachable()
 
         # Clear temporary BuildList rewind states on any non-fused BuildList before the second OptimizeRefcounts.
         for b in order:

@@ -14,6 +14,7 @@ from ..ir.graphs import Leave
 from ..ir.ops import Null
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualRecord
+from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import NO_RELEASE_REF_OPS
 from ..ir.optraits import is_virtual_value
 from ..ir.reps import Rep
@@ -101,6 +102,9 @@ class DeoptSplicedEmitter:
         if is_virtual_value(v):
             return virt.emit_materialize_virtual(prog, v, virt_cache)
 
+        if is_raw_int_list_val(v):
+            return virt.emit_materialize_int_list(prog, v, virt_cache)
+
         if v.rep is Rep.INT:
             return prog.box_int(virt.hir_val(prog, v), as_sr=True)
 
@@ -125,6 +129,11 @@ class DeoptSplicedEmitter:
         virt = self._virtuals
         if is_virtual_value(v):
             t = virt.emit_materialize_virtual(prog, v, virt_cache)
+            callee_temps.append(t)
+            return t
+
+        if is_raw_int_list_val(v):
+            t = virt.emit_materialize_int_list(prog, v, virt_cache)
             callee_temps.append(t)
             return t
 
@@ -430,7 +439,8 @@ class DeoptSplicedEmitter:
                     entry.owned and
                     not entry.dup and
                     ev.rep is Rep.REF and
-                    type(ev) not in NO_RELEASE_REF_OPS
+                    type(ev) not in NO_RELEASE_REF_OPS and
+                    not is_raw_int_list_val(ev)
                 ):
                     fo_closes.append(virt.hir_val(prog, ev))
 
@@ -444,6 +454,7 @@ class DeoptSplicedEmitter:
                 prog.xclose(t_rsr)
                 prog.set_sp_ip(depth=base, ip_off=next_off)
 
+            virt.emit_free_int_lists(prog)
             prog.ret(V_DEOPT_SENTINEL)
             prog.patch_jump(j_no_fo)
 

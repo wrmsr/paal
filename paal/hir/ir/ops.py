@@ -18,6 +18,7 @@ from .states import FrameState
 from .structs import StructPlan
 from .traits import OpTraits
 from .traits import next_op_id
+from .values import Phi
 from .values import Value
 
 
@@ -1070,12 +1071,15 @@ class IntBinary(Op):
     op: str
     checked: bool = True
     wrapping: bool = False
+    u32_shift: bool = False
     rep: Rep | None = Rep.INT
 
     def attrs(self) -> str:
         if self.wrapping:
             return f'{self.op} wrapping'
-        return f'{self.op} unchecked' if not self.checked else self.op
+        if not self.checked:
+            return f'{self.op} unchecked u32' if self.u32_shift else f'{self.op} unchecked'
+        return self.op
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1318,13 +1322,15 @@ class IntMask(Op):
 @dc.class_options(no_gc=True)
 class IntWideChain(Op):
     """
-    Fused integer arithmetic chain that may temporarily exceed signed 59-bit `Rep.INT` and reduces back into
-    `Rep.INT` without allocating `PyLong` or deopting:
+    Fused integer arithmetic chain that may temporarily exceed signed 59-bit `Rep.INT`:
     - `mode == 'wrap_u64'`: chain of `{add, sub, mul, lshift, and, or, xor}` ending in non-negative `and` mask
-      (exact wrapping 64-bit arithmetic, zero overflow checks, zero cold path).
+      (exact wrapping 64-bit arithmetic, zero overflow checks, zero cold path; returns s59 `Rep.INT`).
     - `mode == 'wide_i128'`: chain starting with `{mul, add, sub, lshift}` followed by `{add, sub, or, xor, rshift}`
       ending in `mod`, `and` (after `rshift`), or `rshift` (hot `s59` fast path + cold 2-word `i128` path, or
-      direct 2-word `i128` when `always_wide=True`).
+      direct 2-word `i128` when `always_wide=True`; returns s59 `Rep.INT`).
+    - `mode == 'exact_i64'`: chain of `{lshift, rshift, and, or, xor, add, sub}` producing an exact signed 64-bit
+      `int64_t` (guarded against signed 64-bit overflow / out-of-range shift). Verifier-confined to feed only
+      `BoxInt`, `MaterializeLocal`, `FrameState.pending`/`stack`, `IntWideChain(wrap_u64)`, or confined `Phi`s.
 
     `steps`: tuple of `(op_name, arg_index_or_neg1, reversed_flag, const_i64_or_none)`; `args[0]` is the initial
     `Rep.INT` accumulator and any `arg_index >= 0` selects a `Rep.INT` operand from `args`.
@@ -1344,6 +1350,25 @@ class IntWideChain(Op):
         if not self.can_leave:
             extra += ' unchecked'
         return f'{self.mode} [{ops_s}]{extra}'
+
+
+def is_exact_i64_val(v: Value) -> bool:
+    """True when `v` is (or may transitively carry through `Phi`s) a full signed 64-bit `exact_i64` value."""
+
+    if isinstance(v, IntWideChain):
+        return v.mode == 'exact_i64'
+    if not isinstance(v, Phi):
+        return False
+    seen: set[Value] = {v}
+    work: list[Value] = list(v.incoming)
+    while work:
+        cur = work.pop()
+        if isinstance(cur, IntWideChain) and cur.mode == 'exact_i64':
+            return True
+        if isinstance(cur, Phi) and cur not in seen:
+            seen.add(cur)
+            work.extend(cur.incoming)
+    return False
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1806,6 +1831,121 @@ class StrOrdItem(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
+class TupleIntItem(Op):
+    """
+    Fused `UnboxInt(Item(tuple, args[0], args[1]))` for a constant non-empty `tuple` of compact s59 `int`s: lowers
+    directly to a compile-owned static `int64_t[]` table load with zero `PyObject*` deref, type check, or 2-digit
+    unbox branch. `AnalyzeIntRanges` sets `non_neg=True` when `idx >= 0` and `checked=False` (`state=None`) when
+    `0 <= idx < len(tup)`.
+    """
+
+    checked: bool = True
+    non_neg: bool = False
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    MEETS = True
+
+    def attrs(self) -> str:
+        parts: list[str] = []
+        if not self.checked:
+            parts.append('unchecked')
+        elif self.non_neg:
+            parts.append('non_neg')
+        return ' '.join(parts)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class BuildIntList(Op):
+    """
+    Function-private unboxed `list[int]` buffer (`RawIntListHdr`: data(8), len(8), cap(8), inline_buf[64](512),
+    536B stack-resident, spilling to `PyMem_Malloc` above 64 elements). `slot` is the primary buffer slot; if
+    `alt_slot >= 0`, `args[0]` is the previous handle (`Phi` or `Null`) and the buffer ping-pongs between
+    `slot` and `alt_slot` so a live outer-loop local survives construction of the next iteration's list. Any
+    remaining `args` (`args[1:]` if `alt_slot >= 0` else `args[:]`) are initial s59 `Rep.INT` elements.
+    """
+
+    slot: int
+    alt_slot: int = -1
+    rep: Rep | None = Rep.REF
+    type: type | None = list
+
+    def attrs(self) -> str:
+        n_init = len(self.args) - (1 if self.alt_slot >= 0 else 0)
+        if self.alt_slot >= 0:
+            return f'slot={self.slot}/{self.alt_slot} init={n_init}'
+        return f'slot={self.slot} init={n_init}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class IntListAppend(Op):
+    """Append s59 `Rep.INT` `args[1]` to private `RawIntList` `args[0]`, growing via `PyMem_Malloc` if full."""
+
+    rep: Rep | None = None
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class IntListItem(Op):
+    """
+    Read s59 `Rep.INT` element `args[1]` from private `RawIntList` `args[0]`. Leaves through `state` on
+    out-of-bounds unless `checked=False`. `non_neg=True` elides negative-index adjustment.
+    """
+
+    checked: bool = True
+    non_neg: bool = False
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+
+    def attrs(self) -> str:
+        parts: list[str] = []
+        if not self.checked:
+            parts.append('unchecked')
+        elif self.non_neg:
+            parts.append('non_neg')
+        return ' '.join(parts)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class IntListStore(Op):
+    """
+    Write s59 `Rep.INT` `args[2]` into private `RawIntList` `args[0]` at index `args[1]`. Leaves through `state`
+    on out-of-bounds unless `checked=False`. `non_neg=True` elides negative-index adjustment.
+    """
+
+    checked: bool = True
+    non_neg: bool = False
+    rep: Rep | None = None
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
+
+    def attrs(self) -> str:
+        parts: list[str] = []
+        if not self.checked:
+            parts.append('unchecked')
+        elif self.non_neg:
+            parts.append('non_neg')
+        return ' '.join(parts)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class IntListLen(Op):
+    """Read `len` of private `RawIntList` `args[0]` directly from its header as `Rep.INT`."""
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF,)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
 class BytesEqual(Op):
     """Whether two exact `bytes` objects are equal (`negate`: not equal). Pure C; runs no Python."""
 
@@ -1996,6 +2136,7 @@ class Item(Op):
 
     kind: type = object
     borrowed: bool = False
+    non_neg: bool = False
     landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     rep: Rep | None = Rep.REF
 
@@ -2003,10 +2144,12 @@ class Item(Op):
     MEETS = True
 
     def attrs(self) -> str:
-        return (
-            (f'{self.kind.__name__} borrowed' if self.borrowed else self.kind.__name__) +
-            (f' or land in {self.landing.entry.name}' if self.landing is not None else '')
-        )
+        parts = [self.kind.__name__]
+        if self.borrowed:
+            parts.append('borrowed')
+        if self.non_neg:
+            parts.append('non_neg')
+        return ' '.join(parts) + (f' or land in {self.landing.entry.name}' if self.landing is not None else '')
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -3809,6 +3952,38 @@ class EnumIdx(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
+class VirtualZipIter(Op):
+    """
+    Escape-analyzed non-escaping top-level 2-argument `zip(seq0, seq1)` over exact `list` or `tuple` sequences
+    (`kind0`/`kind1`: `list`, `tuple`, or `None` for polymorphic `list | tuple`): owns strong references to
+    `args[0]` (`seq0`) and `args[1]` (`seq1`), keeps its shared index in a promotable register alloca, yields
+    `seq0[i]` into the `ForIter` stack slot and `seq1[i]` via `ZipVal`, and materializes `zip(it0, it1)` only on
+    cold deopt.
+    """
+
+    kind0: type | None = None
+    kind1: type | None = None
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+
+    def attrs(self) -> str:
+        k0 = class_name(self.kind0) if self.kind0 is not None else 'list|tuple'
+        k1 = class_name(self.kind1) if self.kind1 is not None else 'list|tuple'
+        return f'{k0} {k1}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class ZipVal(Op):
+    """Owned second-element reference produced by a `VirtualZipIter` `ForIter`, loaded from the zip-val slot."""
+
+    rep: Rep | None = Rep.REF
+    ARG_REPS = ()
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
 class VirtualDictIter(Op):
     """
     Escape-analyzed non-escaping top-level `for k in d`, `for k in d.keys()`, `for v in d.values()`, or
@@ -3992,3 +4167,22 @@ def op_landing(op: Op) -> Landing | None:
     if isinstance(op, (LoadField, DeleteField, DictItem, Item, BytesItem, ByteArrayItem, CallBuiltin, CallC)):
         return op.landing
     return None
+
+
+def is_raw_int_list_val(v: Value) -> bool:
+    """True if `v` is a `BuildIntList` or a `Phi` that can receive one."""
+
+    if isinstance(v, BuildIntList):
+        return True
+    if not isinstance(v, Phi):
+        return False
+    seen: set[int] = set()
+    work: list[Value] = [v]
+    while work:
+        cur = work.pop()
+        if isinstance(cur, BuildIntList):
+            return True
+        if isinstance(cur, Phi) and id(cur) not in seen:
+            seen.add(id(cur))
+            work.extend(cur.incoming)
+    return False

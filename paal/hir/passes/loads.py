@@ -66,8 +66,10 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import StoreMember
 from ..ir.ops import StrOrdItem
 from ..ir.ops import SwapLocal
+from ..ir.ops import TupleIntItem
 from ..ir.ops import TypeOf
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
 from ..ir.optraits import FRESH_OWNED_OPS
 from ..ir.optraits import VIRTUAL_COMPOSITE_OPS
 from ..ir.optraits import is_virtual_ref_iter
@@ -212,7 +214,7 @@ def _collect_write_once_facts(order: list[Block]) -> _WriteOnceFacts:
             elif is_virtual_ref_iter(op) and op.args:
                 killed_vals.add(op.args[0])
 
-            elif isinstance(op, VirtualTupleIter):
+            elif isinstance(op, (VirtualTupleIter, VirtualZipIter)):
                 killed_vals.update(op.args)
 
             for a in op.args:
@@ -268,7 +270,10 @@ def _cse_contains(op: Contains, repl: dict[Value, Value]) -> tuple[ta.Any, ...] 
     return (Contains, frozendict, strip_dup(op.args[1]), ksig, op.negate)
 
 
-def _cse_str_bytes_item(op: StrOrdItem | BytesItem, repl: dict[Value, Value]) -> tuple[ta.Any, ...] | None:
+def _cse_str_bytes_item(
+        op: StrOrdItem | BytesItem | TupleIntItem,
+        repl: dict[Value, Value],
+) -> tuple[ta.Any, ...] | None:
     if isinstance(op, BytesItem) and op.landing is not None:
         return None
     return (type(op), strip_dup(op.args[0]), _norm_cse_val(op.args[1], repl))
@@ -317,6 +322,7 @@ _CSE_KEY_FNS: ta.Mapping[type[Op], ta.Callable[[ta.Any, dict[Value, Value]], tup
     Length: _cse_length,
     Contains: _cse_contains,
     StrOrdItem: _cse_str_bytes_item,
+    TupleIntItem: _cse_str_bytes_item,
     BytesItem: _cse_str_bytes_item,
     IntBinary: _cse_int_binary,
     FloatBinary: _cse_float_binary,

@@ -20,10 +20,13 @@ from ..ir.graphs import Leave
 from ..ir.graphs import dominates
 from ..ir.graphs import dominators
 from ..ir.ops import BoolNot
+from ..ir.ops import BuildIntList
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
+from ..ir.ops import IntListAppend
+from ..ir.ops import IntListStore
 from ..ir.ops import Op
 from ..ir.reps import Rep
 from ..ir.values import Phi
@@ -356,139 +359,177 @@ class AnalyzeIntRanges(Pass):
         for ch in children.values():
             ch.sort(key=lambda b: rpo_idx[b])
 
-        def_range: dict[Value, IntRange] = {}
         phi_block: dict[Phi, Block] = {phi: b for b in order for phi in b.phis}
-        # Symbolic strict/non-strict inequalities from `RangeIdx` against its `VirtualRangeIter` bounds.
-        sym_lt: dict[Value, set[Value]] = {}
-        sym_ge: dict[Value, set[Value]] = {}
-        sym_gt: dict[Value, set[Value]] = {}
-        sym_le: dict[Value, set[Value]] = {}
-        dead_edges: set[tuple[Block, Block]] = set()
         resumed = _resumed_blocks(order)
-        repl: dict[Value, Value] = {}
 
         table = self._matcher.table
         fallback = self._matcher.fallback
-        empty_env: dict[Value, IntRange] = {}
-        ctx = RangeCtx(
-            graph=graph,
-            block=graph.entry,
-            cur=empty_env,
-            def_range=def_range,
-            new_ops=[],
-            repl=repl,
-            sym_lt=sym_lt,
-            sym_ge=sym_ge,
-            sym_gt=sym_gt,
-            sym_le=sym_le,
-        )
+        has_int_lists = any(isinstance(op, BuildIntList) for b in order for op in b.ops)
+        il_elem_ranges: dict[Value, IntRange] = {}
 
-        work: list[tuple[Block, dict[Value, IntRange]]] = [(graph.entry, empty_env)]
-        while work:
-            block, env = work.pop()
+        def _run_walk(elem_ranges: dict[Value, IntRange]) -> tuple[bool, dict[Value, IntRange]]:
+            walk_def: dict[Value, IntRange] = {}
+            walk_sym_lt: dict[Value, set[Value]] = {}
+            walk_sym_ge: dict[Value, set[Value]] = {}
+            walk_sym_gt: dict[Value, set[Value]] = {}
+            walk_sym_le: dict[Value, set[Value]] = {}
+            walk_dead: set[tuple[Block, Block]] = set()
+            walk_repl: dict[Value, Value] = {}
+            empty_env: dict[Value, IntRange] = {}
+            ctx = RangeCtx(
+                graph=graph,
+                block=graph.entry,
+                cur=empty_env,
+                def_range=walk_def,
+                new_ops=[],
+                repl=walk_repl,
+                sym_lt=walk_sym_lt,
+                sym_ge=walk_sym_ge,
+                sym_gt=walk_sym_gt,
+                sym_le=walk_sym_le,
+                il_elem_ranges=elem_ranges,
+            )
 
-            if block is not graph.entry and block.preds and all((p, block) in dead_edges for p in block.preds):
-                for succ in block.successors():
-                    dead_edges.add((block, succ))
+            work: list[tuple[Block, dict[Value, IntRange]]] = [(graph.entry, empty_env)]
+            while work:
+                block, env = work.pop()
+
+                if block is not graph.entry and block.preds and all((p, block) in walk_dead for p in block.preds):
+                    for succ in block.successors():
+                        walk_dead.add((block, succ))
+                    ch_list = children[block]
+                    if ch_list:
+                        for child in reversed(ch_list):
+                            work.append((child, env))
+                    continue
+
+                # Narrow single-predecessor branch edges from `idom[block] -> block`.
+                local_env = _narrow_from_pred(block, env, walk_def, phi_block) if len(block.preds) == 1 else None
+
+                cur = env if local_env is None else local_env
+
+                is_dag_merge = bool(block.phis) and not any(dominates(idom, block, p) for p in block.preds)
+                for phi in block.phis:
+                    if phi.rep is Rep.INT:
+                        live_in: list[Value] | None = None
+                        if is_dag_merge and len(phi.incoming) == len(block.preds):
+                            live_in = [v for p, v in zip(block.preds, phi.incoming) if (p, block) not in walk_dead]
+                        if live_in and len(live_in) < len(phi.incoming):
+                            lo = S59_MAX
+                            hi = S59_MIN
+                            for lv in live_in:
+                                r_lv = _get_r(lv, cur, walk_def)
+                                if r_lv[0] < lo:
+                                    lo = r_lv[0]
+                                if r_lv[1] > hi:
+                                    hi = r_lv[1]
+                            pr = (lo, hi) if lo <= hi else TOP_RANGE
+                        else:
+                            pr = _phi_range(block, phi, idom, walk_def, cur)
+                        walk_def[phi] = pr
+                        if pr != TOP_RANGE:
+                            if local_env is None:
+                                local_env = dict(env)
+                                cur = local_env
+                            cur[phi] = pr
+                        if live_in:
+                            for sym_map in (walk_sym_lt, walk_sym_ge, walk_sym_gt, walk_sym_le):
+                                first_s = sym_map.get(live_in[0])
+                                if first_s:
+                                    inter = set(first_s)
+                                    for lv in live_in[1:]:
+                                        other_s = sym_map.get(lv)
+                                        if not other_s:
+                                            inter.clear()
+                                            break
+                                        inter &= other_s
+                                    if inter:
+                                        sym_map[phi] = inter
+
+                new_ops: list[Op] = []
+                ctx.block = block
+                ctx.cur = cur
+                ctx.new_ops = new_ops
+                for op in block.ops:
+                    fn = table.get(type(op))
+                    if fn is not None:
+                        res = fn(ctx, op)
+                    elif fallback is not None:
+                        res = fallback(ctx, op)
+                    else:
+                        res = None
+
+                    if res is REPLACED_OP:
+                        continue
+
+                    if res is not None:
+                        walk_def[op] = res
+                        if res != TOP_RANGE:
+                            if local_env is None:
+                                local_env = dict(env)
+                                cur = local_env
+                                ctx.cur = cur
+                            cur[op] = res
+                    elif op.rep is Rep.INT:
+                        walk_def[op] = TOP_RANGE
+
+                    new_ops.append(op)
+
+                block.ops = new_ops
+
+                bterm = block.term
+                if isinstance(bterm, Branch) and bterm.then is not bterm.orelse:
+                    cv: Value = walk_repl.get(bterm.cond, bterm.cond)
+                    neg = False
+                    while isinstance(cv, BoolNot):
+                        cv = walk_repl.get(cv.args[0], cv.args[0])
+                        neg = not neg
+                    if isinstance(cv, ConstBool):
+                        eff_true = (not cv.value) if neg else cv.value
+                        dead_target = bterm.orelse if eff_true else bterm.then
+                        if dead_target not in resumed:
+                            walk_dead.add((block, dead_target))
+
                 ch_list = children[block]
                 if ch_list:
                     for child in reversed(ch_list):
-                        work.append((child, env))
-                continue
+                        work.append((child, cur))
 
-            # Narrow single-predecessor branch edges from `idom[block] -> block`.
-            local_env = _narrow_from_pred(block, env, def_range, phi_block) if len(block.preds) == 1 else None
+            if walk_repl:
+                graph.replace(walk_repl)
+            return ctx.changed, walk_def
 
-            cur = env if local_env is None else local_env
+        changed, def_range = _run_walk(il_elem_ranges)
 
-            is_dag_merge = bool(block.phis) and not any(dominates(idom, block, p) for p in block.preds)
-            for phi in block.phis:
-                if phi.rep is Rep.INT:
-                    live_in: list[Value] | None = None
-                    if is_dag_merge and len(phi.incoming) == len(block.preds):
-                        live_in = [v for p, v in zip(block.preds, phi.incoming) if (p, block) not in dead_edges]
-                    if live_in and len(live_in) < len(phi.incoming):
-                        lo = S59_MAX
-                        hi = S59_MIN
-                        for lv in live_in:
-                            r_lv = _get_r(lv, cur, def_range)
-                            if r_lv[0] < lo:
-                                lo = r_lv[0]
-                            if r_lv[1] > hi:
-                                hi = r_lv[1]
-                        pr = (lo, hi) if lo <= hi else TOP_RANGE
-                    else:
-                        pr = _phi_range(block, phi, idom, def_range, cur)
-                    def_range[phi] = pr
-                    if pr != TOP_RANGE:
-                        if local_env is None:
-                            local_env = dict(env)
-                            cur = local_env
-                        cur[phi] = pr
-                    if live_in:
-                        for sym_map in (sym_lt, sym_ge, sym_gt, sym_le):
-                            first_s = sym_map.get(live_in[0])
-                            if first_s:
-                                inter = set(first_s)
-                                for lv in live_in[1:]:
-                                    other_s = sym_map.get(lv)
-                                    if not other_s:
-                                        inter.clear()
-                                        break
-                                    inter &= other_s
-                                if inter:
-                                    sym_map[phi] = inter
+        if has_int_lists:
+            # Sound element-range join from Pass 1 (which used TOP_RANGE for IntListItem): every write to a
+            # BuildIntList lies in the convex hull of Pass 1's def_range, giving an inductive invariant for Pass 2.
+            tightened: dict[Value, IntRange] = {}
+            for b in order:
+                for op in b.ops:
+                    if isinstance(op, BuildIntList):
+                        start_i = 1 if op.alt_slot >= 0 else 0
+                        for a in op.args[start_i:]:
+                            r = (a.value, a.value) if type(a) is ConstInt else def_range.get(a, TOP_RANGE)
+                            prev = tightened.get(op)
+                            tightened[op] = r if prev is None else (min(prev[0], r[0]), max(prev[1], r[1]))
+                    elif isinstance(op, IntListAppend):
+                        il = op.args[0]
+                        a = op.args[1]
+                        r = (a.value, a.value) if type(a) is ConstInt else def_range.get(a, TOP_RANGE)
+                        prev = tightened.get(il)
+                        tightened[il] = r if prev is None else (min(prev[0], r[0]), max(prev[1], r[1]))
+                    elif isinstance(op, IntListStore):
+                        il = op.args[0]
+                        a = op.args[2]
+                        r = (a.value, a.value) if type(a) is ConstInt else def_range.get(a, TOP_RANGE)
+                        prev = tightened.get(il)
+                        tightened[il] = r if prev is None else (min(prev[0], r[0]), max(prev[1], r[1]))
 
-            new_ops: list[Op] = []
-            ctx.block = block
-            ctx.cur = cur
-            ctx.new_ops = new_ops
-            for op in block.ops:
-                fn = table.get(type(op))
-                if fn is not None:
-                    res = fn(ctx, op)
-                elif fallback is not None:
-                    res = fallback(ctx, op)
-                else:
-                    res = None
+            useful = {il: r for il, r in tightened.items() if r != TOP_RANGE}
+            if useful:
+                changed2, _ = _run_walk(useful)
+                if changed2:
+                    changed = True
 
-                if res is REPLACED_OP:
-                    continue
-
-                if res is not None:
-                    def_range[op] = res
-                    if res != TOP_RANGE:
-                        if local_env is None:
-                            local_env = dict(env)
-                            cur = local_env
-                            ctx.cur = cur
-                        cur[op] = res
-                elif op.rep is Rep.INT:
-                    def_range[op] = TOP_RANGE
-
-                new_ops.append(op)
-
-            block.ops = new_ops
-
-            bterm = block.term
-            if isinstance(bterm, Branch) and bterm.then is not bterm.orelse:
-                cv: Value = repl.get(bterm.cond, bterm.cond)
-                neg = False
-                while isinstance(cv, BoolNot):
-                    cv = repl.get(cv.args[0], cv.args[0])
-                    neg = not neg
-                if isinstance(cv, ConstBool):
-                    eff_true = (not cv.value) if neg else cv.value
-                    dead_target = bterm.orelse if eff_true else bterm.then
-                    if dead_target not in resumed:
-                        dead_edges.add((block, dead_target))
-
-            ch_list = children[block]
-            if ch_list:
-                for child in reversed(ch_list):
-                    work.append((child, cur))
-
-        if repl:
-            graph.replace(repl)
-
-        return ctx.changed
+        return changed

@@ -12,9 +12,15 @@ from ....mir.nodes import Ty
 from ....mir.nodes import Value as MirValue
 from ....utils import check
 from ...ir.ops import BisectInt
+from ...ir.ops import BuildIntList
 from ...ir.ops import BuildList
 from ...ir.ops import BuildTuple
+from ...ir.ops import Const
 from ...ir.ops import ConstInt
+from ...ir.ops import IntListAppend
+from ...ir.ops import IntListItem
+from ...ir.ops import IntListLen
+from ...ir.ops import IntListStore
 from ...ir.ops import Item
 from ...ir.ops import ListAppend
 from ...ir.ops import ListExtend
@@ -29,11 +35,13 @@ from ...ir.ops import Tuple2Eq
 from ...ir.ops import TupleCompare
 from ...ir.ops import TupleConcat
 from ...ir.ops import TupleEqual
+from ...ir.ops import TupleIntItem
 from ...ir.ops import TupleItem
 from ...ir.ops import TupleSlice
 from ...ir.ops import TupleSplice
 from ...ir.ops import UnpackItem
 from ...ir.ops import UnpackList
+from ..arraylocks import ArrayLocks
 from ..assets import RuntimeAssets
 from ..callouts import CallOutCoordinator
 from ..guardsink import GuardDeoptSink
@@ -83,6 +91,7 @@ class SeqLowering:
             self,
             mir: MirEmitter,
             assets: RuntimeAssets,
+            locks: ArrayLocks,
             guards: GuardDeoptSink,
             callouts: CallOutCoordinator,
     ) -> None:
@@ -90,6 +99,7 @@ class SeqLowering:
 
         self._mir = mir
         self._assets = assets
+        self._locks = locks
         self._guards = guards
         self._callouts = callouts
 
@@ -252,6 +262,35 @@ class SeqLowering:
         item = b.load(b.add(mir.obj(op.args[0]), OBJ.tuple_items_offset + 8 * op.index), ty=Ty.L)
         return b.sr_steal(item) if op.borrowed else b.sr_new(item)
 
+    def tuple_int_item(self, op: TupleIntItem) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        tup_arg = check.isinstance(op.args[0], Const)
+        tup = tup_arg.obj
+        check.state(type(tup) is tuple and bool(tup))
+        n = len(tup)
+        tbl = b.copy(self._assets.int_table(tup))
+        idx = mir.val(op.args[1])
+        if not op.checked:
+            return b.load(b.add(tbl, b.shl(idx, 3)), ty=Ty.L)
+
+        state = check.not_none(op.state)
+        idx_op = op.args[1]
+        if op.non_neg or (isinstance(idx_op, ConstInt) and idx_op.value >= 0):
+            eff_idx = idx
+        else:
+            neg, chk = mir.cont(cold=True), mir.cont()
+            blk_in = check.not_none(b.cur_block).label
+            b.jnz(b.cmp('csltl', idx, 0, ty=Ty.W), neg, chk)
+            b.block(neg, cold=True)
+            idx_adj = b.add(idx, n)
+            b.jmp(chk)
+            b.block(chk)
+            eff_idx = b.tmp()
+            b.emit(MirPhi(eff_idx, Ty.L, ((blk_in, idx), (neg, idx_adj))))
+        self._guards.must(b.cmp('cultl', eff_idx, n, ty=Ty.W), state)
+        return b.load(b.add(tbl, b.shl(eff_idx, 3)), ty=Ty.L)
+
     def build_tuple(self, op: BuildTuple) -> MirValue | None:
         mir = self._mir
         assets = self._assets
@@ -371,11 +410,31 @@ class SeqLowering:
             buf = mir.val(op.args[2])
             n = mir.val(op.args[3])
             miss = guards.leave(state)
+            idx_op = op.args[1]
+            if op.borrowed:
+                hoist_fast, hoist_ok = mir.cont(), mir.cont()
+                b.jnz_nonnull(buf, hoist_fast, miss)
+                b.block(hoist_fast)
+                if op.non_neg or (isinstance(idx_op, ConstInt) and idx_op.value >= 0):
+                    eff_idx = idx
+                else:
+                    hoist_neg, hoist_chk = mir.cont(cold=True), mir.cont()
+                    b.jnz(b.cmp('csltl', idx, 0, ty=Ty.W), hoist_neg, hoist_chk)
+                    b.block(hoist_neg, cold=True)
+                    idx_adj = b.add(idx, n)
+                    b.jmp(hoist_chk)
+                    b.block(hoist_chk)
+                    eff_idx = b.tmp()
+                    b.emit(MirPhi(eff_idx, Ty.L, ((hoist_fast, idx), (hoist_neg, idx_adj))))
+                b.jnz(b.cmp('cultl', eff_idx, n, ty=Ty.W), hoist_ok, miss)
+                b.block(hoist_ok)
+                elem = b.load(b.add(buf, b.shl(eff_idx, 3)), ty=Ty.L)
+                return b.sr_steal(elem)
+
             hoist_fast, hoist_ok, slow, done = mir.cont(), mir.cont(), mir.cont(cold=True), mir.cont()
             b.jnz_nonnull(buf, hoist_fast, slow)
             b.block(hoist_fast)
-            idx_op = op.args[1]
-            if isinstance(idx_op, ConstInt) and idx_op.value >= 0:
+            if op.non_neg or (isinstance(idx_op, ConstInt) and idx_op.value >= 0):
                 eff_idx = idx
             else:
                 hoist_neg, hoist_chk = mir.cont(cold=True), mir.cont()
@@ -583,6 +642,116 @@ class SeqLowering:
         b.jnz_nonnull(made, ok, mir.oom())
         b.block(ok)
         return b.sr_steal(made)
+
+    def build_int_list(self, op: BuildIntList) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        if op.alt_slot >= 0:
+            prev = mir.val(op.args[0])
+            s0 = self._locks.int_list_slot(op.slot)
+            s1 = self._locks.int_list_slot(op.alt_slot)
+            pick0, pick1, joined = mir.cont(), mir.cont(), mir.cont()
+            b.jnz(b.cmp('ceql', prev, s0, ty=Ty.W), pick1, pick0)
+            b.block(pick0)
+            b.jmp(joined)
+            b.block(pick1)
+            b.jmp(joined)
+            b.block(joined)
+            hdr_phi = b.tmp()
+            b.emit(MirPhi(hdr_phi, Ty.L, ((pick0, s0), (pick1, s1))))
+            hdr: MirValue = hdr_phi
+            init_args = op.args[1:]
+        else:
+            hdr = self._locks.int_list_slot(op.slot)
+            init_args = op.args
+
+        n_init = len(init_args)
+        b.store(MirConst(n_init), b.add(hdr, 8), ty=Ty.L)
+        if n_init > 0:
+            data = b.load(hdr, ty=Ty.L)
+            for i, a in enumerate(init_args):
+                b.store(mir.val(a), data if i == 0 else b.add(data, 8 * i), ty=Ty.L)
+        return hdr
+
+    def int_list_append(self, op: IntListAppend) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        hdr = mir.val(op.args[0])
+        val = mir.val(op.args[1])
+        len_addr = b.add(hdr, 8)
+        ln = b.load(len_addr, ty=Ty.L)
+        cap = b.load(b.add(hdr, 16), ty=Ty.L)
+        grow, store_blk = mir.cont(cold=True), mir.cont()
+        b.jnz(b.cmp('csltl', ln, cap, ty=Ty.W), store_blk, grow)
+        b.block(grow, cold=True)
+        ok = check.not_none(b.call(
+            self._assets.helper('ll_raw_int_list_grow'),
+            [(Ty.L, hdr)],
+            ty=Ty.W,
+        ))
+        b.jnz(ok, store_blk, mir.oom())
+        b.block(store_blk)
+        data = b.load(hdr, ty=Ty.L)
+        b.store(val, b.add(data, b.shl(ln, 3)), ty=Ty.L)
+        b.store(b.add(ln, 1), len_addr, ty=Ty.L)
+        return None
+
+    def _int_list_elem_addr(
+            self,
+            hdr: MirValue,
+            idx_op: ta.Any,
+            *,
+            checked: bool,
+            non_neg: bool,
+            state: ta.Any,
+    ) -> MirValue:
+        mir = self._mir
+        b = mir.b
+        idx = mir.val(idx_op)
+        if not checked:
+            data = b.load(hdr, ty=Ty.L)
+            return b.add(data, b.shl(idx, 3))
+
+        ln = b.load(b.add(hdr, 8), ty=Ty.L)
+        if non_neg or (isinstance(idx_op, ConstInt) and idx_op.value >= 0):
+            eff_idx = idx
+        else:
+            neg, chk = mir.cont(cold=True), mir.cont()
+            blk_in = check.not_none(b.cur_block).label
+            b.jnz(b.cmp('csltl', idx, 0, ty=Ty.W), neg, chk)
+            b.block(neg, cold=True)
+            idx_adj = b.add(idx, ln)
+            b.jmp(chk)
+            b.block(chk)
+            eff_idx = b.tmp()
+            b.emit(MirPhi(eff_idx, Ty.L, ((blk_in, idx), (neg, idx_adj))))
+        self._guards.must(b.cmp('cultl', eff_idx, ln, ty=Ty.W), check.not_none(state))
+        data = b.load(hdr, ty=Ty.L)
+        return b.add(data, b.shl(eff_idx, 3))
+
+    def int_list_item(self, op: IntListItem) -> MirValue | None:
+        addr = self._int_list_elem_addr(
+            self._mir.val(op.args[0]),
+            op.args[1],
+            checked=op.checked,
+            non_neg=op.non_neg,
+            state=op.state,
+        )
+        return self._mir.b.load(addr, ty=Ty.L)
+
+    def int_list_store(self, op: IntListStore) -> MirValue | None:
+        addr = self._int_list_elem_addr(
+            self._mir.val(op.args[0]),
+            op.args[1],
+            checked=op.checked,
+            non_neg=op.non_neg,
+            state=op.state,
+        )
+        self._mir.b.store(self._mir.val(op.args[2]), addr, ty=Ty.L)
+        return None
+
+    def int_list_len(self, op: IntListLen) -> MirValue | None:
+        return self._mir.b.load(self._mir.b.add(self._mir.val(op.args[0]), 8), ty=Ty.L)
 
     def _emit_list_append_locked(
             self,
@@ -917,6 +1086,11 @@ def _tuple_item(lo: LowerRuleCtx, op: TupleItem) -> MirValue | None:
     return lo.builtins.seqs.tuple_item(op)
 
 
+@lowers(TupleIntItem)
+def _tuple_int_item(lo: LowerRuleCtx, op: TupleIntItem) -> MirValue | None:
+    return lo.builtins.seqs.tuple_int_item(op)
+
+
 @lowers(BuildTuple)
 def _build_tuple(lo: LowerRuleCtx, op: BuildTuple) -> MirValue | None:
     return lo.builtins.seqs.build_tuple(op)
@@ -960,6 +1134,31 @@ def _list_repeat(lo: LowerRuleCtx, op: ListRepeat) -> MirValue | None:
 @lowers(BuildList)
 def _build_list(lo: LowerRuleCtx, op: BuildList) -> MirValue | None:
     return lo.builtins.seqs.build_list(op)
+
+
+@lowers(BuildIntList)
+def _build_int_list(lo: LowerRuleCtx, op: BuildIntList) -> MirValue | None:
+    return lo.builtins.seqs.build_int_list(op)
+
+
+@lowers(IntListAppend)
+def _int_list_append(lo: LowerRuleCtx, op: IntListAppend) -> MirValue | None:
+    return lo.builtins.seqs.int_list_append(op)
+
+
+@lowers(IntListItem)
+def _int_list_item(lo: LowerRuleCtx, op: IntListItem) -> MirValue | None:
+    return lo.builtins.seqs.int_list_item(op)
+
+
+@lowers(IntListStore)
+def _int_list_store(lo: LowerRuleCtx, op: IntListStore) -> MirValue | None:
+    return lo.builtins.seqs.int_list_store(op)
+
+
+@lowers(IntListLen)
+def _int_list_len(lo: LowerRuleCtx, op: IntListLen) -> MirValue | None:
+    return lo.builtins.seqs.int_list_len(op)
 
 
 @lowers(ListAppend)

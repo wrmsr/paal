@@ -31,6 +31,7 @@ from ...ir.ops import StoreListInt
 from ...ir.ops import StoreLocal
 from ...ir.ops import SwapLocal
 from ...ir.ops import VirtualTupleIter
+from ...ir.ops import VirtualZipIter
 from ...ir.optraits import BORROWING_ARGS_OPS
 from ...ir.optraits import FRESH_OWNED_OPS
 from ...ir.optraits import is_virtual_ref_iter
@@ -201,7 +202,7 @@ def op_kills_src(op: Op, src: Value, src_kind: str | tuple[str, int]) -> bool:
     if is_virtual_ref_iter(op):
         return op.args[0] is src
 
-    if isinstance(op, VirtualTupleIter):
+    if isinstance(op, (VirtualTupleIter, VirtualZipIter)):
         return any(a is src for a in op.args)
 
     if not is_non_clobbering(op):

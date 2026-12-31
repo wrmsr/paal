@@ -47,6 +47,7 @@ from ..types import sr_steal
 from ..types import sr_try_new_compare_strong
 from ..types import sr_xclose
 from ..types import stack_alloc
+from ..types import store_i64
 from ..types import store_ptr
 from ..types import store_sr
 from ..types import stub_call
@@ -1252,6 +1253,67 @@ def ll_type_call3(cls: ptr, a0: ptr, a1: ptr, a2: ptr) -> ptr:
     return cpy.PyObject_Vectorcall(cls, args, u64(3), NULL)
 
 
+# Raw unboxed local `list[int]` buffer helpers (layout: data(0), len(8), cap(16), inline_buf[64](24), total=536B).
+# cpy: none (PAAL stack-inline RawIntList buffer growth via PyMem_Malloc/PyMem_Free)
+@mir_fn
+def ll_raw_int_list_grow(hdr: ptr) -> i32:
+    old_data: ptr = load_ptr(hdr, 0)
+    length: i64 = load_i64(hdr, 8)
+    cap: i64 = load_i64(hdr, 16)
+    new_cap: i64 = cap * 2
+    if unlikely(new_cap <= cap):
+        return i32(0)
+    new_data: ptr = cpy.PyMem_Malloc(u64(new_cap * 8))
+    if unlikely(new_data == NULL):
+        return i32(0)
+    i: i64 = 0
+    while i < length:
+        store_i64(new_data, i * 8, load_i64(old_data, i * 8))
+        i += 1
+    if old_data != hdr + 24:
+        cpy.PyMem_Free(old_data)
+    store_ptr(hdr, 0, new_data)
+    store_i64(hdr, 16, new_cap)
+    return i32(1)
+
+
+# cpy: none (PAAL stack-inline RawIntList buffer cleanup via PyMem_Free)
+@mir_fn
+def ll_raw_int_list_free_all(buf: ptr, count: i64) -> None:
+    i: i64 = 0
+    while i < count:
+        hdr: ptr = buf + i * 536
+        data: ptr = load_ptr(hdr, 0)
+        inl: ptr = hdr + 24
+        if data != NULL and data != inl:
+            store_ptr(hdr, 0, inl)
+            store_i64(hdr, 8, 0)
+            store_i64(hdr, 16, 64)
+            cpy.PyMem_Free(data)
+        i += 1
+
+
+# cpy: Objects/listobject.c:PyList_New, Objects/longobject.c:PyLong_FromSsize_t
+@mir_fn
+def ll_raw_int_list_mat(hdr: ptr) -> sr:
+    if hdr == NULL or u64(hdr) == u64(STACKREF_NULL):
+        return sr(STACKREF_NULL)
+    n: i64 = load_i64(hdr, 8)
+    lst: ptr = cpy.PyList_New(n)
+    if unlikely(lst == NULL):
+        return sr(0)
+    data: ptr = load_ptr(hdr, 0)
+    dst: ptr = PyList(lst).ob_item
+    i: i64 = 0
+    while i < n:
+        obj: ptr = cpy.PyLong_FromSsize_t(load_i64(data, i * 8))
+        if unlikely(obj == NULL):
+            return sr(0)
+        store_ptr(dst, i * 8, obj)
+        i += 1
+    return sr_steal(lst)
+
+
 ##
 # Registration
 
@@ -1280,3 +1342,6 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_type_call1', ll_type_call1)
     reg.register('ll_type_call2', ll_type_call2)
     reg.register('ll_type_call3', ll_type_call3)
+    reg.register('ll_raw_int_list_grow', ll_raw_int_list_grow)
+    reg.register('ll_raw_int_list_free_all', ll_raw_int_list_free_all)
+    reg.register('ll_raw_int_list_mat', ll_raw_int_list_mat)

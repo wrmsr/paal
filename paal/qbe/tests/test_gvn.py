@@ -233,3 +233,46 @@ export function l $dispatch(w %op, l %arg, l %base) {
     assert 'leaq (,' not in before_jmp
     # Dominating `%dom_a =l mul %arg, 13` in @start MUST still be CSE'd with `%u0` in @c0 (only one `$13` multiply).
     assert fn_asm.count('$13') == 1
+
+
+def test_gvn_rotate_unwraps_extuw() -> None:
+    """32-bit `or (extuw (shr.w x, 7)), (shl.w x, 25)` simplifies to a hardware 32-bit rotate on amd64 and arm64."""
+
+    import io
+
+    from .. import driver
+    from ..arch.amd64.targ import t_amd64_sysv
+    from ..arch.arm64.targ import t_arm64
+    from ..ir.options import CompileOptions
+
+    il = """
+export function l $rot32(l %x) {
+@start
+    %r =w shr %x, 7
+    %re =l extuw %r
+    %l =w shl %x, 25
+    %o =w or %re, %l
+    %res =l extuw %o
+    ret %res
+}
+
+export function l $rot32_swapped(l %x) {
+@start
+    %r =w shr %x, 11
+    %re =l extuw %r
+    %l =w shl %x, 21
+    %o =w or %l, %re
+    %res =l extuw %o
+    ret %res
+}
+"""
+    out_x64 = io.StringIO()
+    driver.Driver(t_amd64_sysv(), out_x64, options=CompileOptions(trusted_ir=False)).parse(io.StringIO(il), '<test>')
+    asm_x64 = out_x64.getvalue()
+    assert 'rorl $7' in asm_x64 or 'roll $25' in asm_x64, asm_x64
+    assert 'rorl $11' in asm_x64 or 'roll $21' in asm_x64, asm_x64
+
+    out_arm = io.StringIO()
+    driver.Driver(t_arm64(), out_arm, options=CompileOptions(trusted_ir=False)).parse(io.StringIO(il), '<test>')
+    asm_arm = out_arm.getvalue()
+    assert 'ror\tw' in asm_arm and '#7' in asm_arm and '#11' in asm_arm, asm_arm

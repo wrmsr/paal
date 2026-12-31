@@ -742,7 +742,10 @@ def test_loop_parallel_unpack_copies_and_tier1_str_join() -> None:
 
         drive(rotate_with_big_local, [(0x80000001, 2, 3, 4, 12), (0xFFFFFFFF, 5, 6, 7, 12)])
         g_rb = graph_of(rotate_with_big_local)
-        assert 'IntMask 0xffffffff' in g_rb, g_rb
+        assert (
+            'IntMask 0xffffffff' in g_rb or
+            ('IntWideChain exact_i64' in g_rb and 'IntWideChain wrap_u64' in g_rb)
+        ), g_rb
         # `a, b, c, d` + loop counter are unboxed `int` phis while `s0` stays boxed (zero deopts from compile #1).
         assert g_rb.count(':int = phi ') >= 5, g_rb
         assert _rt.get_code_state(rotate_with_big_local.__code__)['deopts'] == 0

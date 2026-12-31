@@ -66,6 +66,7 @@ from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
 from ..ir.optraits import HEAP_FREE_IR_OPS
 from ..ir.optraits import NON_CLOBBERING_IR_OPS
 from ..ir.optraits import NON_ESCAPING_USE_OPS
@@ -282,6 +283,8 @@ def is_shared_heap_for_iter(term: ForIter) -> bool:
         return False
     if isinstance(it, (VirtualSeqIter, VirtualEnumIter)):
         return it.kind not in _IMMUTABLE_ITEM_KINDS
+    if isinstance(it, VirtualZipIter):
+        return it.kind0 not in _IMMUTABLE_ITEM_KINDS or it.kind1 not in _IMMUTABLE_ITEM_KINDS
     if isinstance(it, (VirtualDictIter, VirtualSetIter)):
         return not it.frozen
     if isinstance(it, GetIter):

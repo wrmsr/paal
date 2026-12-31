@@ -87,6 +87,7 @@ from ..base import Pass
 from ..guards import is_non_clobbering
 from ..guards import is_shared_heap_for_iter
 from ..guards import is_shared_heap_op
+from ..refcounts.dups import borrow_locked_list_items
 from .acache import hoist_clobber_array_caches
 from .arraylocks import attach_array_locks
 from .arraylocks import emit_loop_array_unlocks
@@ -855,6 +856,8 @@ class HoistInvariants(Pass):
             changed = True
         if attach_array_locks(graph):
             changed = True
+            if borrow_locked_list_items(graph.reachable()):
+                changed = True
         if hoist_clobber_array_caches(graph, strict_heap=self._strict_heap):
             changed = True
         if elide_dead_materialize_locals(graph):

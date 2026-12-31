@@ -74,6 +74,7 @@ from ...ir.ops import StructPackInto
 from ...ir.ops import StructUnpackByteArray
 from ...ir.ops import UnpackList
 from ...ir.ops import VirtualRecord
+from ...ir.ops import ZipVal
 from ...ir.ops import op_landing
 from ...ir.values import Value
 from ..guards import is_non_clobbering
@@ -338,6 +339,7 @@ _OBJECT_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
     DictPop,
     StoreDictItem,
     DictIterVal,
+    ZipVal,
     BuildDict,
     StoreListInt,
     *_LIST_LOCK_UNSAFE_OPS,

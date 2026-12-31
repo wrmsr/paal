@@ -30,6 +30,8 @@ from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import VirtualValue
 from ..ir.optraits import is_virtual_composite
 from ..ir.optraits import is_virtual_ref_iter
@@ -160,6 +162,24 @@ class DeoptVirtualEmitter:
         if n_locks > 0 or eff_caches > 0:
             prog.unlock_arrays(v_lbuf, n_locks, v_cbuf, eff_caches, v_clr)
 
+    def emit_free_int_lists(self, prog: SiteProgram) -> None:
+        n_il = self._locks.int_list_count
+        if n_il > 0:
+            prog.free_int_lists(prog.val(check.not_none(self._locks.int_list_buf)), n_il)
+
+    def emit_materialize_int_list(
+            self,
+            prog: SiteProgram,
+            v: Value,
+            virt_cache: dict[Value, int] | None,
+    ) -> int:
+        if virt_cache is not None and v in virt_cache:
+            return prog.sr_op(virt_cache[v], SR_SUB_DUP)
+        res = prog.mat_int_list(self.hir_val(prog, v))
+        if virt_cache is not None:
+            virt_cache[v] = res
+        return res
+
     def emit_miss_targets(
             self,
             prog: SiteProgram,
@@ -197,6 +217,11 @@ class DeoptVirtualEmitter:
 
         if is_virtual_value(a):
             t = self.emit_materialize_virtual(prog, a, virt_cache)
+            elem_temps.append(t)
+            return t
+
+        if is_raw_int_list_val(a):
+            t = self.emit_materialize_int_list(prog, a, virt_cache)
             elem_temps.append(t)
             return t
 
@@ -344,6 +369,16 @@ class DeoptVirtualEmitter:
                     v_ref = self.emit_materialize_virtual(prog, v, virt_cache)
                     prog.flush_local_sr(index, v_ref)
 
+            elif is_raw_int_list_val(v):
+                if index in live:
+                    j_skip = prog.jump_if_zero_placeholder(self.hir_val(prog, live[index]))
+                    v_ref = self.emit_materialize_int_list(prog, v, None)
+                    prog.flush_local_sr(index, v_ref)
+                    prog.patch_jump(j_skip)
+                else:
+                    v_ref = self.emit_materialize_int_list(prog, v, virt_cache)
+                    prog.flush_local_sr(index, v_ref)
+
             elif v.rep is Rep.INT:
                 v_live = self.hir_val(prog, live[index]) if index in live else VREF_NONE
                 prog.flush_local_int(index, self.hir_val(prog, v), v_live)
@@ -365,7 +400,7 @@ class DeoptVirtualEmitter:
 
         live = dict(state.live)
         for index, v in state.pending:
-            if not is_virtual_composite(v):
+            if not is_virtual_composite(v) and not is_raw_int_list_val(v):
                 continue
             if index in live:
                 j_skip = prog.jump_if_zero_placeholder(self.hir_val(prog, live[index]))
@@ -392,10 +427,13 @@ class DeoptVirtualEmitter:
         if is_virtual_value(v):
             return self.emit_materialize_virtual(prog, v, virt_cache), STORE_MODE_RAW, True
 
+        if is_raw_int_list_val(v):
+            return self.emit_materialize_int_list(prog, v, virt_cache), STORE_MODE_RAW, True
+
         if is_virtual_ref_iter(v):
             return self.hir_val(prog, v.args[0]), STORE_MODE_RAW, False
 
-        if isinstance(v, (VirtualRangeIter, VirtualTupleIter)):
+        if isinstance(v, (VirtualRangeIter, VirtualTupleIter, VirtualZipIter)):
             return V_NONE_SR, STORE_MODE_RAW, False
 
         if v.rep is Rep.INT:
@@ -460,7 +498,7 @@ class DeoptVirtualEmitter:
                     out[('used', v)] = b.load(vi.set_used[v], ty=Ty.L)
                     out[('rem', v)] = b.load(vi.set_rem[v], ty=Ty.L)
 
-            elif isinstance(v, VirtualTupleIter):
+            elif isinstance(v, (VirtualTupleIter, VirtualZipIter)):
                 if ('idx', v) not in out:
                     out[('idx', v)] = b.load(vi.idx[v], ty=Ty.L)
 
@@ -596,6 +634,17 @@ class DeoptVirtualEmitter:
             t_it = prog.call_helper(
                 prog.const_addr(assets.address(helper_name)),
                 [t_tup, v_idx],
+                want_result=True,
+                oom_fatal=True,
+                wrap_sr_steal=True,
+            )
+            prog.store_frame(mir.nlp + depth, t_it, STORE_MODE_RAW)
+
+        elif isinstance(v, VirtualZipIter):
+            v_idx = prog.val(viter_loads[('idx', v)])
+            t_it = prog.call_helper(
+                prog.const_addr(assets.address('ll_make_zip2_iter_steal')),
+                [self.hir_val(prog, v.args[0]), self.hir_val(prog, v.args[1]), v_idx],
                 want_result=True,
                 oom_fatal=True,
                 wrap_sr_steal=True,

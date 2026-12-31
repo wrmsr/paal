@@ -23,6 +23,7 @@ from ..ir.ops import ByteArrayItem
 from ..ir.ops import BytesItem
 from ..ir.ops import BytesSliceToInt
 from ..ir.ops import BytesToInt
+from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
 from ..ir.ops import EnumIdx
@@ -31,8 +32,12 @@ from ..ir.ops import IntBinary
 from ..ir.ops import IntBitCount
 from ..ir.ops import IntBitLength
 from ..ir.ops import IntCompare
+from ..ir.ops import IntListItem
+from ..ir.ops import IntListLen
+from ..ir.ops import IntListStore
 from ..ir.ops import IntMask
 from ..ir.ops import IntWideChain
+from ..ir.ops import Item
 from ..ir.ops import Length
 from ..ir.ops import LoadMember
 from ..ir.ops import MaterializeLocal
@@ -47,6 +52,7 @@ from ..ir.ops import StructPack
 from ..ir.ops import StructPackInto
 from ..ir.ops import StructUnpackByteArray
 from ..ir.ops import StructUnpackBytes
+from ..ir.ops import TupleIntItem
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualRangeIter
 from ..ir.reps import Rep
@@ -266,6 +272,7 @@ class RangeCtx:
         'sym_ge',
         'sym_gt',
         'sym_le',
+        'il_elem_ranges',
         'changed',
     )
 
@@ -281,6 +288,7 @@ class RangeCtx:
             sym_ge: dict[Value, set[Value]],
             sym_gt: dict[Value, set[Value]],
             sym_le: dict[Value, set[Value]],
+            il_elem_ranges: ta.Mapping[Value, IntRange] = (),  # type: ignore[assignment]
     ) -> None:
         super().__init__()
 
@@ -294,6 +302,7 @@ class RangeCtx:
         self.sym_ge = sym_ge
         self.sym_gt = sym_gt
         self.sym_le = sym_le
+        self.il_elem_ranges: ta.Mapping[Value, IntRange] = il_elem_ranges or {}
         self.changed = False
 
     def range_of(self, v: Value) -> IntRange:
@@ -329,7 +338,7 @@ def _range_length(ctx: RangeCtx, op: Length) -> RangeResult:
 
 
 @_consts.on(group='consts')
-def _range_nonneg_s59(ctx: RangeCtx, op: ArrayLen | EnumIdx | BisectInt) -> RangeResult:
+def _range_nonneg_s59(ctx: RangeCtx, op: ArrayLen | EnumIdx | BisectInt | IntListLen) -> RangeResult:
     return (0, S59_MAX)
 
 
@@ -350,6 +359,8 @@ def _range_int_mask(ctx: RangeCtx, op: IntMask) -> RangeResult:
 
 @_consts.on(group='consts')
 def _range_int_wide_chain(ctx: RangeCtx, op: IntWideChain) -> RangeResult:
+    if op.mode == 'exact_i64':
+        return TOP_RANGE
     last_op, last_idx, _rev, last_c = op.steps[-1]
     if last_op == 'and':
         if last_idx < 0 and last_c is not None and 0 <= last_c <= S59_MAX:
@@ -379,12 +390,71 @@ def _range_str_ord_item(ctx: RangeCtx, op: StrOrdItem) -> RangeResult:
 
 
 @_consts.on(group='consts')
+def _range_tuple_int_item(ctx: RangeCtx, op: TupleIntItem) -> RangeResult:
+    tup = op.args[0].obj if isinstance(op.args[0], Const) and type(op.args[0].obj) is tuple else None
+    if tup is not None:
+        ilo, ihi = ctx.range_of(op.args[1])
+        if ilo >= 0 and not op.non_neg:
+            op.non_neg = True
+            ctx.changed = True
+        if op.checked and 0 <= ilo and ihi < len(tup):
+            op.checked = False
+            op.state = None
+            ctx.changed = True
+        return clamp_range(min(tup), max(tup))
+    return TOP_RANGE
+
+
+@_consts.on(group='consts')
+def _range_item_nonneg(ctx: RangeCtx, op: Item) -> RangeResult | None:
+    if not op.non_neg and op.kind in (list, tuple, str):
+        ilo, _ = ctx.range_of(op.args[1])
+        if ilo >= 0:
+            op.non_neg = True
+            ctx.changed = True
+    return None
+
+
+@_consts.on(group='consts')
+def _range_int_list_item(ctx: RangeCtx, op: IntListItem) -> RangeResult:
+    ilo, _ = ctx.range_of(op.args[1])
+    if ilo >= 0 and not op.non_neg:
+        op.non_neg = True
+        ctx.changed = True
+    return ctx.il_elem_ranges.get(op.args[0], TOP_RANGE)
+
+
+@_consts.on(group='consts')
+def _range_int_list_store(ctx: RangeCtx, op: IntListStore) -> RangeResult | None:
+    ilo, _ = ctx.range_of(op.args[1])
+    if ilo >= 0 and not op.non_neg:
+        op.non_neg = True
+        ctx.changed = True
+    return None
+
+
+@_consts.on(group='consts')
 def _range_byte_item(ctx: RangeCtx, op: BytesItem | ByteArrayItem) -> RangeResult:
     return (0, 255)
 
 
 @_consts.on(group='consts')
 def _range_bytes_to_int(ctx: RangeCtx, op: BytesToInt | BytesSliceToInt) -> RangeResult:
+    if isinstance(op, BytesSliceToInt) and op.none_mask == 0:
+        start_v = op.args[1]
+        stop_v = op.args[2]
+        slo, _ = ctx.range_of(start_v)
+        if slo >= 0:
+            span: int | None = None
+            if isinstance(start_v, ConstInt) and isinstance(stop_v, ConstInt):
+                span = max(0, stop_v.value - start_v.value)
+            elif isinstance(stop_v, IntBinary) and stop_v.op == 'add':
+                if stop_v.args[0] is start_v and isinstance(stop_v.args[1], ConstInt):
+                    span = max(0, stop_v.args[1].value)
+                elif stop_v.args[1] is start_v and isinstance(stop_v.args[0], ConstInt):
+                    span = max(0, stop_v.args[0].value)
+            if span is not None and 0 <= span <= 7:
+                return (0, (1 << (8 * span)) - 1)
     return (0, (1 << 56) - 1)
 
 
@@ -551,6 +621,16 @@ def _range_int_binary(ctx: RangeCtx, op: IntBinary) -> RangeResult:
     if op.checked and safe and op.op not in ('min', 'max', 'and', 'or', 'xor'):
         op.checked = False
         op.state = None
+        ctx.changed = True
+    if (
+        op.op == 'rshift' and
+        not op.checked and
+        not op.u32_shift and
+        0 <= ar[0] and
+        ar[1] <= 0xFFFFFFFF and
+        0 <= br[0] == br[1] < 32
+    ):
+        op.u32_shift = True
         ctx.changed = True
     return r
 
