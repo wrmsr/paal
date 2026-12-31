@@ -143,10 +143,15 @@ def _build_chained_fixups(
     max_page = max(by_page) + 1 if by_page else 0
     page_starts: list[int] = [0xFFFF] * max_page
     for pg, entries in by_page.items():
+        if entries[0][0] % 4 != 0:
+            raise LinkError(f'Mach-O chained fixup at __DATA+{entries[0][0]:#x} is not 4-byte aligned')
         page_starts[pg] = entries[0][0] % data_page_size
         for idx, (off, raw) in enumerate(entries):
             if idx + 1 < len(entries):
-                delta = (entries[idx + 1][0] - off) // 4
+                diff = entries[idx + 1][0] - off
+                if diff % 4 != 0:
+                    raise LinkError(f'Mach-O chained fixup at __DATA+{entries[idx + 1][0]:#x} is not 4-byte aligned')
+                delta = diff // 4
             else:
                 delta = 0
             # `next` occupies bits 51..62 (12 bits) in both DYLD_CHAINED_PTR_64_BIND and REBASE.
@@ -578,6 +583,13 @@ class MachoLinker(ObjectLinker):
         # 5. Compute load commands header size so __text starts safely past headers.
         has_stubs = bool(stub_syms)
         has_rodata = bool(merged_data[SectionKind.RODATA])
+        # Relocatable const data (containing ABS64 pointers, e.g. const string/method tables) must live in writable
+        # __DATA,__const so dyld can apply chained rebase/bind fixups under ASLR; pure const data stays in __TEXT.
+        rodata_in_data = has_rodata and any(
+            _is_abs64(r.kind) for _, sk, _, r in all_relocs if sk is SectionKind.RODATA
+        )
+        has_rodata_in_text = has_rodata and not rodata_in_data
+        has_rodata_in_data = has_rodata and rodata_in_data
         has_got = bool(got_keys)
         has_data = bool(merged_data[SectionKind.DATA])
         has_init = bool(merged_data[SectionKind.INIT_ARRAY])
@@ -587,9 +599,9 @@ class MachoLinker(ObjectLinker):
         has_tbss = merged_tbss_size > 0
         has_bss = merged_bss_size > 0
 
-        text_nsects = 1 + int(has_stubs) + int(has_rodata)
+        text_nsects = 1 + int(has_stubs) + int(has_rodata_in_text)
         data_nsects = (
-            int(has_got) + int(has_data) + int(has_init) + int(has_fini)
+            int(has_got) + int(has_rodata_in_data) + int(has_data) + int(has_init) + int(has_fini)
             + int(has_tlv_vars) + int(has_tdata) + int(has_tbss) + int(has_bss)
         )
 
@@ -637,7 +649,7 @@ class MachoLinker(ObjectLinker):
             text_cursor += stubs_size
 
         rodata_off = 0
-        if has_rodata:
+        if has_rodata_in_text:
             text_cursor = align_up(text_cursor, max(8, merged_align[SectionKind.RODATA]))
             rodata_off = text_cursor
             text_cursor += len(merged_data[SectionKind.RODATA])
@@ -654,6 +666,12 @@ class MachoLinker(ObjectLinker):
             dcur = align_up(dcur, 8)
             got_doff = dcur
             dcur += got_size
+
+        rodata_doff = 0
+        if has_rodata_in_data:
+            dcur = align_up(dcur, max(8, merged_align[SectionKind.RODATA]))
+            rodata_doff = dcur
+            dcur += len(merged_data[SectionKind.RODATA])
 
         data_doff = 0
         if has_data:
@@ -692,7 +710,7 @@ class MachoLinker(ObjectLinker):
 
         sec_vaddr: dict[SectionKind, int] = {
             SectionKind.TEXT: text_base + text_off,
-            SectionKind.RODATA: text_base + rodata_off,
+            SectionKind.RODATA: (data_vmaddr + rodata_doff) if has_rodata_in_data else (text_base + rodata_off),
             SectionKind.DATA: data_vmaddr + data_doff,
             SectionKind.INIT_ARRAY: data_vmaddr + init_doff,
             SectionKind.FINI_ARRAY: data_vmaddr + fini_doff,
@@ -736,13 +754,15 @@ class MachoLinker(ObjectLinker):
 
         # 8. Apply relocations & record __DATA ABS64 rebase/bind fixups.
         applier: Linker = Amd64Linker() if arch is Arch.AMD64 else Arm64Linker()
-        sec_data_doff = {
+        sec_data_doff: dict[SectionKind, int] = {
             SectionKind.DATA: data_doff,
             SectionKind.INIT_ARRAY: init_doff,
             SectionKind.FINI_ARRAY: fini_doff,
             SectionKind.TLV_VARS: tlv_vars_doff,
             SectionKind.TDATA: tdata_doff,
         }
+        if has_rodata_in_data:
+            sec_data_doff[SectionKind.RODATA] = rodata_doff
         for oi, sk, m_off, r in all_relocs:
             buf = merged_data[sk]
             field_va = sec_vaddr[sk] + m_off
@@ -769,7 +789,12 @@ class MachoLinker(ObjectLinker):
             if _is_abs64(r.kind) and sk in sec_data_doff:
                 doff = sec_data_doff[sk] + m_off
                 if r.symbol in import_idx:
-                    data_fixups.append((doff, (1 << 63) | (import_idx[r.symbol] & 0xFFFFFF)))
+                    if not (0 <= r.addend <= 0xFF):
+                        raise LinkError(
+                            f'Mach-O external ABS64 bind addend {r.addend} out of 8-bit range for {r.symbol!r}',
+                        )
+                    bind_word = (1 << 63) | ((r.addend & 0xFF) << 24) | (import_idx[r.symbol] & 0xFFFFFF)
+                    data_fixups.append((doff, bind_word))
                 else:
                     if r.is_local_symbol and (oi, r.symbol) in resolved_locals:
                         sym_va = resolved_locals[(oi, r.symbol)]
@@ -826,10 +851,13 @@ class MachoLinker(ObjectLinker):
         cur_si += 1
         if has_stubs:
             cur_si += 1
-        if has_rodata:
+        if has_rodata_in_text:
             sect_idx_map[SectionKind.RODATA] = cur_si
             cur_si += 1
         if has_got:
+            cur_si += 1
+        if has_rodata_in_data:
+            sect_idx_map[SectionKind.RODATA] = cur_si
             cur_si += 1
         if has_data:
             sect_idx_map[SectionKind.DATA] = cur_si
@@ -928,7 +956,7 @@ class MachoLinker(ObjectLinker):
                 '__stubs', '__TEXT', text_base + stubs_off, stubs_size, stubs_off, 4, 0, 0,
                 mc.S_SYMBOL_STUBS | mc.S_ATTR_PURE_INSTRUCTIONS | mc.S_ATTR_SOME_INSTRUCTIONS,
             ))
-        if has_rodata:
+        if has_rodata_in_text:
             text_sects.append(Section64(
                 '__const', '__TEXT', text_base + rodata_off, len(merged_data[SectionKind.RODATA]),
                 rodata_off, _log2_align(max(8, merged_align[SectionKind.RODATA])), 0, 0, mc.S_REGULAR,
@@ -946,6 +974,12 @@ class MachoLinker(ObjectLinker):
                 data_sects.append(Section64(
                     '__got', '__DATA', data_vmaddr + got_doff, got_size, data_file_off + got_doff, 3, 0, 0,
                     mc.S_NON_LAZY_SYMBOL_POINTERS,
+                ))
+            if has_rodata_in_data:
+                data_sects.append(Section64(
+                    '__const', '__DATA', data_vmaddr + rodata_doff, len(merged_data[SectionKind.RODATA]),
+                    data_file_off + rodata_doff, _log2_align(max(8, merged_align[SectionKind.RODATA])), 0, 0,
+                    mc.S_REGULAR,
                 ))
             if has_data:
                 data_sects.append(Section64(
@@ -1030,8 +1064,11 @@ class MachoLinker(ObjectLinker):
         out[text_off:text_off + len(merged_data[SectionKind.TEXT])] = merged_data[SectionKind.TEXT]
         if has_stubs:
             out[stubs_off:stubs_off + len(stubs_buf)] = stubs_buf
-        if has_rodata:
+        if has_rodata_in_text:
             out[rodata_off:rodata_off + len(merged_data[SectionKind.RODATA])] = merged_data[SectionKind.RODATA]
+        if has_rodata_in_data:
+            out[data_file_off + rodata_doff:data_file_off + rodata_doff + len(merged_data[SectionKind.RODATA])] = \
+                merged_data[SectionKind.RODATA]
         if has_data:
             out[data_file_off + data_doff:data_file_off + data_doff + len(merged_data[SectionKind.DATA])] = \
                 merged_data[SectionKind.DATA]

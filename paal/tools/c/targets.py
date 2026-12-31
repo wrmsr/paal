@@ -171,6 +171,7 @@ class TargetSpec:
             '__GNUC__': '4',
             '__GNUC_MINOR__': '2',
             '__GNUC_PATCHLEVEL__': '1',
+            '__GNUC_STDC_INLINE__': '1',
             '__LP64__': '1',
             '_LP64': '1',
             '__BYTE_ORDER__': byte_order,

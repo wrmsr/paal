@@ -451,6 +451,7 @@ class DeclLowerer:
         all_attrs = (*specs.attrs, *node.attrs, *_collect_declarator_attrs(node.declarator))
         is_always_inline = any(a.name in ('always_inline', '__always_inline__') for a in all_attrs)
         is_noinline = any(a.name in ('noinline', '__noinline__') for a in all_attrs)
+        is_gnu_inline = any(a.name in ('gnu_inline', '__gnu_inline__') for a in all_attrs)
         is_noreturn = (
             '_Noreturn' in specs.func_specs or
             any(a.name in ('noreturn', '__noreturn__') for a in all_attrs)
@@ -508,9 +509,22 @@ class DeclLowerer:
         elif is_cold:
             self._s.func_cold.add(ir_name)
 
-        # In C11, a bare `inline` function (without `static` or `extern`) has inline-only linkage;
-        # treating `static inline` as INTERNAL lets DeadGlobalStripPass drop unused header helpers.
-        if is_static or (is_inline and 'extern' not in storage):
+        # Inline linkage rules (C11 §6.7.4 + GNU `__attribute__((gnu_inline))`):
+        # - `static [inline]` -> INTERNAL
+        # - `extern inline __attribute__((gnu_inline))` -> INTERNAL (GNU inline-only, used by Apple/glibc headers)
+        # - bare `inline __attribute__((gnu_inline))` -> EXTERNAL/WEAK (GNU out-of-line definition)
+        # - C11 bare `inline` (without `extern` or `gnu_inline`) -> INTERNAL (inline-only)
+        # - C11 `extern inline` (without `gnu_inline`) -> EXTERNAL/WEAK
+        if is_static:
+            linkage = Linkage.INTERNAL
+        elif is_inline and is_gnu_inline:
+            if 'extern' in storage:
+                linkage = Linkage.INTERNAL
+            elif is_weak:
+                linkage = Linkage.WEAK
+            else:
+                linkage = Linkage.EXTERNAL
+        elif is_inline and 'extern' not in storage:
             linkage = Linkage.INTERNAL
         elif is_weak:
             linkage = Linkage.WEAK

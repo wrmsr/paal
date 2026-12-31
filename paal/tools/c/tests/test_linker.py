@@ -886,3 +886,77 @@ def test_darwin_mach_pragma_pack_and_os_log_shim(target_fn) -> None:
     m_exe = MachoReader().read(exe.data)
     assert m_exe.filetype == mc.MH_EXECUTE
     assert '_main' in {s.name for s in m_exe.symbols}
+
+
+@pytest.mark.parametrize('target_fn', [target_darwin_arm64, target_darwin_amd64])
+def test_darwin_gnu_inline_header_helpers_and_rodata_abs64_fixups(target_fn) -> None:
+    """
+    Verify:
+    1. `__GNUC_STDC_INLINE__` + `extern __inline __attribute__((__gnu_inline__))` header helpers (Apple `<math.h>`
+       `__inline_isfinitef` pattern) never collide across multiple TUs at `-O0` or `-O2`, while C11 `extern inline`
+       without `gnu_inline` still emits an external definition.
+    2. `MachoLinker` moves relocatable `RODATA` containing internal & external `ABS64` pointers (`const char *const[]`,
+       `const` function pointer tables referencing external libc symbols) into `__DATA,__const` with chained fixups.
+    """
+
+    header = """
+    #if !defined(__GNUC_STDC_INLINE__) || !__has_attribute(__gnu_inline__)
+    #error missing gnu_inline support
+    #endif
+
+    extern __inline __attribute__((__gnu_inline__, __always_inline__))
+    int __inline_isfinitef(float x) {
+        return x == x && __builtin_fabsf(x) != __builtin_inff();
+    }
+    """
+    tu1 = SourceInput(
+        'tu1.c',
+        header + """
+        extern int strcmp(const char *a, const char *b);
+        static int local_fn(int x) { return x + 7; }
+        static const char *const k_strs[] = { "alpha", "beta" };
+        static int (*const k_ext_tbl[])(const char *, const char *) = { strcmp };
+        static int (*const k_loc_tbl[])(int) = { local_fn };
+
+        extern inline int c11_exported_inline(int x) { return x * 2; }
+
+        int helper_tu1(float f) {
+            return __inline_isfinitef(f) + k_loc_tbl[0](1) + k_ext_tbl[0](k_strs[0], k_strs[1]);
+        }
+        """,
+    )
+    tu2 = SourceInput(
+        'tu2.c',
+        header + """
+        extern int helper_tu1(float f);
+        extern int c11_exported_inline(int x);
+
+        int main(void) {
+            return __inline_isfinitef(1.0f) + helper_tu1(2.0f) + c11_exported_inline(3);
+        }
+        """,
+    )
+
+    target = target_fn()
+    drv = CompilerDriver(verify_ir=True)
+
+    for opt_level in (0, 2):
+        ccfg = CompileConfig(target=target, optimize=OptimizeConfig(level=opt_level))
+        r1 = drv.compile_unit(tu1, config=ccfg)
+        r2 = drv.compile_unit(tu2, config=ccfg)
+        exe = drv.link_units(
+            [
+                LinkInput('tu1.o', raw_bytes=r1.object_bytes),
+                LinkInput('tu2.o', raw_bytes=r2.object_bytes),
+            ],
+            config=LinkConfig(target=target, crt_mode=CrtMode.NONE, libraries=()),
+        )
+        m_exe = MachoReader().read(exe.data)
+        assert m_exe.filetype == mc.MH_EXECUTE
+        sym_names = {s.name for s in m_exe.symbols}
+        assert '_main' in sym_names
+        assert '_c11_exported_inline' in sym_names
+        assert '___inline_isfinitef' not in sym_names
+        const_secs = [s for s in m_exe.sections if s.sectname == '__const']
+        assert len(const_secs) == 1
+        assert const_secs[0].segname == '__DATA'

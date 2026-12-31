@@ -72,6 +72,16 @@ _SUPPORTED_BUILTINS: frozenset[str] = frozenset({
     '__builtin_popcount',
     '__builtin_popcountl',
     '__builtin_popcountll',
+    '__builtin_fabsf',
+    '__builtin_fabs',
+    '__builtin_fabsl',
+    '__builtin_copysignf',
+    '__builtin_copysign',
+    '__builtin_copysignl',
+    '__builtin_isnan',
+    '__builtin_isinf',
+    '__builtin_isfinite',
+    '__builtin_object_size',
 })
 
 _SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
@@ -84,6 +94,7 @@ _SUPPORTED_ATTRIBUTES: frozenset[str] = frozenset({
     'deprecated',
     'destructor',
     'format',
+    'gnu_inline',
     'hot',
     'malloc',
     'may_alias',
@@ -196,7 +207,9 @@ class _PpSession:
             cur_file=lambda: self._cur_file,
             is_defined=self._is_macro_defined,
             has_builtin=lambda nm: nm in _SUPPORTED_BUILTINS,
-            has_attribute=lambda nm: nm in _SUPPORTED_ATTRIBUTES,
+            has_attribute=lambda nm: (
+                nm[2:-2] if (len(nm) > 4 and nm.startswith('__') and nm.endswith('__')) else nm
+            ) in _SUPPORTED_ATTRIBUTES,
             has_include=self._check_has_include,
         )
 
