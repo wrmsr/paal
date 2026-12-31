@@ -49,6 +49,7 @@ from ..sema.nodes import SContinue
 from ..sema.nodes import SCStr
 from ..sema.nodes import SDeref
 from ..sema.nodes import SDrop
+from ..sema.nodes import SEnumMatch
 from ..sema.nodes import SExpr
 from ..sema.nodes import SExprStmt
 from ..sema.nodes import SField
@@ -74,6 +75,7 @@ from ..sema.nodes import SVarDecl
 from ..sema.nodes import SWhile
 from ..sema.nodes import SWith
 from ..sema.nodes import SZeroInit
+from ..sema.types import S_U32
 from ..sema.types import S_VOID
 from ..sema.types import ArraySType
 from ..sema.types import PtrSType
@@ -265,6 +267,8 @@ class Llpy2Simulator:
             ('free', self._builtin_free),
             ('memcpy', self._builtin_memcpy),
             ('memset', self._builtin_memset),
+            ('strlen', self._builtin_strlen),
+            ('sched_yield', self._builtin_sched_yield),
         ):
             self._extern_hooks.setdefault(name, hook)
 
@@ -368,6 +372,23 @@ class Llpy2Simulator:
             b = int(byte_val) & 0xFF
             dreg.buf[dst.offset:dst.offset + n_int] = bytes([b]) * n_int
         return dst
+
+    def _builtin_strlen(self, s: SimPtr) -> int:
+        if s.is_null or s.region is None:
+            raise SimMemoryError('NULL pointer passed to strlen')
+
+        reg = s.region
+        if not reg.alive:
+            raise SimMemoryError(f'use-after-free/scope in strlen on {reg.name!r}')
+
+        idx = s.offset
+        while idx < reg.size and reg.buf[idx] != 0:
+            idx += 1
+
+        return idx - s.offset
+
+    def _builtin_sched_yield(self) -> int:
+        return 0
 
     def _init_global_region(self, sg: SGlobal) -> _SimRegion:
         sz = self._types.size_of(sg.ty)
@@ -666,6 +687,46 @@ class Llpy2Simulator:
                     self._exec_stmts(c.body, locals_map, frame_regions, alloc_local)
                     matched = True
                     break
+            if not matched and stmt.default_body is not None:
+                self._exec_stmts(stmt.default_body, locals_map, frame_regions, alloc_local)
+            return
+
+        if isinstance(stmt, SEnumMatch):
+            subj_p = check.isinstance(self._eval_expr(stmt.subject, locals_map, frame_regions), SimPtr)
+            tag_val = int(self._read_scalar(subj_p, S_U32))
+            matched = False
+
+            for arm in stmt.arms:
+                if arm.tag != tag_val:
+                    continue
+
+                matched = True
+                saved_binding: tuple[SimPtr, SType] | None = None
+                try:
+                    if arm.binding_name is not None and arm.binding_ty is not None:
+                        saved_binding = locals_map.get(arm.binding_name)
+                        pptr = SimPtr(
+                            subj_p.region,
+                            subj_p.offset + arm.payload_offset,
+                            arm.binding_ty,
+                            bound_lo=subj_p.bound_lo,
+                            bound_hi=subj_p.bound_hi,
+                        )
+                        pval = self._read_value(pptr, arm.binding_ty)
+                        bslot = alloc_local(arm.binding_name, arm.binding_ty)
+                        self._write_value(bslot, arm.binding_ty, pval)
+                        locals_map[arm.binding_name] = (bslot, arm.binding_ty)
+
+                    self._exec_stmts(arm.body, locals_map, frame_regions, alloc_local)
+                finally:
+                    if arm.binding_name is not None:
+                        if saved_binding is None:
+                            locals_map.pop(arm.binding_name, None)
+                        else:
+                            locals_map[arm.binding_name] = saved_binding
+
+                break
+
             if not matched and stmt.default_body is not None:
                 self._exec_stmts(stmt.default_body, locals_map, frame_regions, alloc_local)
             return

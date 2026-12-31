@@ -55,6 +55,7 @@ from ..sema.nodes import SConst
 from ..sema.nodes import SContinue
 from ..sema.nodes import SDeref
 from ..sema.nodes import SDrop
+from ..sema.nodes import SEnumMatch
 from ..sema.nodes import SExpr
 from ..sema.nodes import SExprStmt
 from ..sema.nodes import SField
@@ -80,6 +81,7 @@ from ..sema.nodes import SWhile
 from ..sema.nodes import SWith
 from ..sema.nodes import SZeroInit
 from ..sema.types import S_I64
+from ..sema.types import S_U32
 from ..sema.types import ArraySType
 from ..sema.types import AtomicSType
 from ..sema.types import PtrSType
@@ -683,6 +685,10 @@ class MirEmitter:
             self._switch(end_lbl)
             return
 
+        if isinstance(stmt, SEnumMatch):
+            self._emit_enum_match(stmt)
+            return
+
         if isinstance(stmt, SWith):
             self._raii_scopes.append([])
             saved_vars: dict[str, tuple[Temp, SType] | None] = {}
@@ -741,6 +747,71 @@ class MirEmitter:
             return
 
         raise LowerError(f'unsupported semantic statement in MirEmitter: {type(stmt).__name__}')
+
+    def _emit_enum_match(self, stmt: SEnumMatch) -> None:
+        b = self._cur_b()
+        subj_ptr = self._emit_expr(stmt.subject)
+        tag_val = self._convert(self._load_from_addr(subj_ptr, S_U32), S_U32, S_I64)
+
+        end_lbl = self._fresh_lbl('em_end_')
+        def_lbl = self._fresh_lbl('em_def_') if stmt.default_body is not None else end_lbl
+
+        arm_entries: list[tuple[str, ta.Any]] = []
+        checks: list[tuple[int, str]] = []
+        for arm in stmt.arms:
+            lbl = self._fresh_lbl(f'em_{arm.variant_name}_')
+            arm_entries.append((lbl, arm))
+            checks.append((arm.tag, lbl))
+
+        if not checks:
+            b.jmp(def_lbl)
+        else:
+            for ci, (tv, tgt_lbl) in enumerate(checks):
+                nxt_lbl = def_lbl if ci + 1 == len(checks) else self._fresh_lbl('em_sw_')
+                cm = b.cmp('ceql', tag_val, ScalarConst(tv), ty=Ty.W)
+                b.jnz(cm, tgt_lbl, nxt_lbl)
+                if ci + 1 < len(checks):
+                    self._switch(nxt_lbl)
+
+        for lbl, arm in arm_entries:
+            self._switch(lbl)
+            saved_binding: tuple[Temp, SType] | None = None
+
+            if arm.binding_name is not None and arm.binding_ty is not None:
+                saved_binding = self._locals.get(arm.binding_name)
+                bslot = self._alloc_entry(self._types.size_of(arm.binding_ty))
+                paddr = (
+                    subj_ptr if arm.payload_offset == 0
+                    else b.add(subj_ptr, ScalarConst(arm.payload_offset), ty=Ty.L)
+                )
+                pval = self._load_from_addr(paddr, arm.binding_ty)
+                self._store_to_addr(bslot, arm.binding_ty, pval, arm.binding_ty)
+                self._locals[arm.binding_name] = (bslot, arm.binding_ty)
+
+            for s in arm.body:
+                if self._terminated:
+                    break
+                self._emit_stmt(s)
+
+            if arm.binding_name is not None:
+                if saved_binding is None:
+                    self._locals.pop(arm.binding_name, None)
+                else:
+                    self._locals[arm.binding_name] = saved_binding
+
+            if not self._terminated:
+                b.jmp(end_lbl)
+
+        if stmt.default_body is not None:
+            self._switch(def_lbl)
+            for s in stmt.default_body:
+                if self._terminated:
+                    break
+                self._emit_stmt(s)
+            if not self._terminated:
+                b.jmp(end_lbl)
+
+        self._switch(end_lbl)
 
     ##
     # Expressions & lvalues.

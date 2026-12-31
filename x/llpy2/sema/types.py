@@ -13,6 +13,7 @@ from paal.tools.c.types import C_DOUBLE
 from paal.tools.c.types import C_FLOAT
 from paal.tools.c.types import C_LONG
 from paal.tools.c.types import C_SCHAR
+from paal.tools.c.types import C_UINT
 from paal.tools.c.types import C_ULONG
 from paal.tools.c.types import C_VOID
 from paal.tools.c.types import C_VOID_PTR
@@ -120,6 +121,7 @@ class StructSType(SType):
     borrow: bool = False
     region: bool = False
     is_union: bool = False
+    is_enum: bool = False
     type_args: tuple[SType, ...] = ()
     origin_name: str | None = None
 
@@ -138,6 +140,7 @@ class TypeParamSType(SType):
 S_VOID = VoidSType()
 S_BOOL = ScalarSType('bool_', C_BOOL)
 S_I8 = ScalarSType('i8', C_SCHAR)
+S_U32 = ScalarSType('u32', C_UINT)
 S_I64 = ScalarSType('i64', C_LONG)
 S_U64 = ScalarSType('u64', C_ULONG)
 S_F32 = ScalarSType('f32', C_FLOAT)
@@ -309,6 +312,22 @@ class SemaTypeSystem:
         self._generic_templates: dict[str, StructSpec] = {}
         self._inst_order: list[InstantiatedStruct] = []
         self._new_inst_callbacks: list[ta.Callable[[InstantiatedStruct], None]] = []
+        self._enum_stypes: dict[str, StructSType] = {}
+        self._enum_payload_stypes: dict[str, tuple[SType, ...]] = {}
+        self._enum_descriptor_resolver: ta.Callable[
+            [ta.Any, ta.Mapping[str, ta.Any], ta.Mapping[str, SType]],
+            SType | None,
+        ] | None = None
+
+    def set_enum_descriptor_resolver(
+            self,
+            fn: ta.Callable[[ta.Any, ta.Mapping[str, ta.Any], ta.Mapping[str, SType]], SType | None],
+    ) -> None:
+        self._enum_descriptor_resolver = fn
+
+    def register_enum_stype(self, stype: StructSType, payload_stypes: ta.Sequence[SType]) -> None:
+        self._enum_stypes[stype.name] = stype
+        self._enum_payload_stypes[stype.name] = tuple(payload_stypes)
 
     @property
     def records(self) -> RecordRegistry:
@@ -331,6 +350,10 @@ class SemaTypeSystem:
     def lookup_struct(self, name: str) -> StructSType | None:
         if (inst := self._inst_structs.get(name)) is not None:
             return inst.stype
+
+        if (est := self._enum_stypes.get(name)) is not None:
+            return est
+
         return self._c_records.get(name)
 
     def lookup_template(self, name: str) -> StructSpec | None:
@@ -357,6 +380,11 @@ class SemaTypeSystem:
         inst = self._inst_structs.get(struct_name)
         if inst is not None:
             return tuple(fty for _, _, fty in inst.fields)
+
+        ep = self._enum_payload_stypes.get(struct_name)
+        if ep is not None:
+            return ep
+
         return ()
 
     def field_info(self, st: StructSType, field_name: str) -> tuple[int, SType]:
@@ -625,9 +653,13 @@ class SemaTypeSystem:
             return FnPtrSType(SFuncSig(params=params, ret=ret, vararg=desc.vararg))
 
         if isinstance(desc, LlGenericAlias):
+            if self._enum_descriptor_resolver is not None:
+                if (enum_ty := self._enum_descriptor_resolver(desc, ns, type_env)) is not None:
+                    return enum_ty
+
             sp = get_struct_spec(desc.origin)
             if sp is None:
-                raise SemaError(f'generic alias origin {desc.origin!r} is not an @ll.struct')
+                raise SemaError(f'generic alias origin {desc.origin!r} is not an @ll.struct or @ll.enum')
             targs = tuple(self.descriptor_to_stype(a, ns, type_env, resolve_str_fn) for a in desc.args)
             return self.instantiate_struct(
                 sp,
@@ -635,6 +667,10 @@ class SemaTypeSystem:
                 ns,
                 lambda expr, lns, tenv: self.descriptor_to_stype(expr, lns, tenv, resolve_str_fn),
             ).stype
+
+        if self._enum_descriptor_resolver is not None:
+            if (enum_ty := self._enum_descriptor_resolver(desc, ns, type_env)) is not None:
+                return enum_ty
 
         if isinstance(desc, StructSpec):
             return self.instantiate_struct(

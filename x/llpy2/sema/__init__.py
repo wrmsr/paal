@@ -2,6 +2,10 @@
 from .builder import SemaBuilder
 from .builder import SIntrinsicSpec
 from .checker import OwnershipChecker
+from .enums import EnumInstantiator
+from .enums import EnumMatchValidator
+from .enums import InstantiatedEnum
+from .enums import InstantiatedVariant
 from .generics import TypeArgParamInfo
 from .generics import extract_fn_type_params
 from .generics import get_cached_ast
@@ -25,6 +29,8 @@ from .nodes import SContinue
 from .nodes import SCStr
 from .nodes import SDeref
 from .nodes import SDrop
+from .nodes import SEnumMatch
+from .nodes import SEnumMatchArm
 from .nodes import SExpr
 from .nodes import SExprStmt
 from .nodes import SField
@@ -64,6 +70,7 @@ from .types import S_F32
 from .types import S_F64
 from .types import S_I8
 from .types import S_I64
+from .types import S_U32
 from .types import S_U64
 from .types import S_VOID
 from .types import S_VOID_PTR

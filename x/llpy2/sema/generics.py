@@ -35,6 +35,10 @@ _AST_CACHE: dict[types.FunctionType, tuple[ast.FunctionDef, str]] = {}
 def get_cached_ast(fn: types.FunctionType) -> tuple[ast.FunctionDef, str]:
     """Parse and cache `(ast.FunctionDef, filename)` for a Python function object."""
 
+    attached = getattr(fn, '__llpy2_ast__', None)
+    if attached is not None:
+        return attached
+
     cached = _AST_CACHE.get(fn)
     if cached is not None:
         return cached

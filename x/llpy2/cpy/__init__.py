@@ -11,6 +11,14 @@ from .glue import CPYTHON_GLUE_STRUCTS
 from .glue import PyExtensionCompiler
 from .glue import PyExtensionGlueBuilder
 from .glue import probe_cpython_header
+from .middle import MIDDLE_CPYTHON_FUNCTIONS
+from .middle import MIDDLE_CPYTHON_MACROS
+from .middle import MIDDLE_CPYTHON_STRUCTS
+from .middle import MiddleConfig
+from .middle import MiddleError
+from .middle import MiddleExtensionCompiler
+from .middle import middle
+from .middle import probe_middle_cpython_header
 from .mir_intrinsics import CpyMirIntrinsicHook
 from .mir_intrinsics import cpy_decref
 from .mir_intrinsics import cpy_incref

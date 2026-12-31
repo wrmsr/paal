@@ -117,6 +117,7 @@ class SGlobalRef(SExpr):
     name: str
     extern: bool = False
     thread_local: bool = False
+    is_function: bool = False
     cval: int | float | bool | None = None
 
 
@@ -401,6 +402,26 @@ class SMatch(SStmt):
     span: SourceSpan
     subject: SExpr
     cases: tuple[SMatchCase, ...]
+    default_body: tuple[SStmt, ...] | None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SEnumMatchArm:
+    variant_name: str
+    tag: int
+    binding_name: str | None
+    binding_ty: SType | None
+    payload_offset: int
+    body: tuple[SStmt, ...]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SEnumMatch(SStmt):
+    span: SourceSpan
+    subject: SExpr
+    enum_ty: StructSType
+    via_ptr: bool
+    arms: tuple[SEnumMatchArm, ...]
     default_body: tuple[SStmt, ...] | None
 
 

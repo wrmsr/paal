@@ -44,6 +44,8 @@ from .errors import TypeAnnotationError
 
 T = ta.TypeVar('T')
 N = ta.TypeVar('N')
+P = ta.ParamSpec('P')
+R = ta.TypeVar('R')
 
 
 ##
@@ -176,10 +178,7 @@ if ta.TYPE_CHECKING:
 
         def __init__(self, value: T) -> None: ...
 
-    class FnPtr(ta.Generic[T]):
-        """Typed C function pointer (`Ret (*)(Params...)`)."""
-
-        def __call__(self, *args: ta.Any) -> ta.Any: ...
+    FnPtr: ta.TypeAlias = ta.Callable[P, R]
 
     SCALAR_TYPES: ta.Mapping[str, LlScalarType]
 
@@ -503,4 +502,3 @@ class LlTypeBridge:
             return self.to_ctype(val, ns)
 
         raise TypeAnnotationError(f'unsupported llpy2 type descriptor: {desc!r}')
-

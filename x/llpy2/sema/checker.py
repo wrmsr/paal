@@ -36,6 +36,7 @@ from .nodes import SCompare
 from .nodes import SContinue
 from .nodes import SDeref
 from .nodes import SDrop
+from .nodes import SEnumMatch
 from .nodes import SExpr
 from .nodes import SExprStmt
 from .nodes import SField
@@ -332,6 +333,21 @@ def _stmt_live_in(
             merged.update(_stmts_live_in(stmt.default_body, live_out, loop_break_live, loop_cont_live))
         else:
             merged.update(live_out)
+        _expr_reads(stmt.subject, merged)
+        return frozenset(merged)
+
+    if isinstance(stmt, SEnumMatch):
+        merged = set()
+
+        for arm in stmt.arms:
+            arm_in = set(_stmts_live_in(arm.body, live_out, loop_break_live, loop_cont_live))
+            if arm.binding_name is not None:
+                arm_in.discard(arm.binding_name)
+            merged.update(arm_in)
+
+        if stmt.default_body is not None:
+            merged.update(_stmts_live_in(stmt.default_body, live_out, loop_break_live, loop_cont_live))
+
         _expr_reads(stmt.subject, merged)
         return frozenset(merged)
 
@@ -696,6 +712,19 @@ class OwnershipChecker:
                 return env, True
             return _join_envs(out_envs), False
 
+        if isinstance(stmt, SEnumMatch):
+            return self._check_enum_match(
+                stmt,
+                env,
+                depth=depth,
+                live_after=live_after,
+                loop_break_live=loop_break_live,
+                loop_cont_live=loop_cont_live,
+                break_envs=break_envs,
+                cont_envs=cont_envs,
+                min_exit_depth=min_exit_depth,
+            )
+
         if isinstance(stmt, SWith):
             return self._check_with(
                 stmt,
@@ -709,6 +738,109 @@ class OwnershipChecker:
             )
 
         return env, False
+
+    def _check_enum_match(
+            self,
+            stmt: SEnumMatch,
+            env: dict[str, _VarInfo],
+            *,
+            depth: int,
+            live_after: frozenset[str],
+            loop_break_live: frozenset[str],
+            loop_cont_live: frozenset[str],
+            break_envs: list[dict[str, _VarInfo]] | None,
+            cont_envs: list[dict[str, _VarInfo]] | None,
+            min_exit_depth: int,
+    ) -> tuple[dict[str, _VarInfo], bool]:
+        binds_affine_payload = (
+            not stmt.via_ptr and
+            any(
+                arm.binding_name is not None and
+                arm.binding_ty is not None and
+                self._is_affine(arm.binding_ty)
+                for arm in stmt.arms
+            )
+        )
+
+        if (
+            binds_affine_payload and
+            self._is_affine(stmt.enum_ty) and
+            isinstance(stmt.subject, SVar)
+        ):
+            raise OwnershipError(
+                f'{self._loc(stmt.span)}: extracting affine payload from {stmt.subject.name!r} '
+                f'requires explicit `match move({stmt.subject.name}):`',
+            )
+
+        subj_origins = self._check_expr(
+            stmt.subject,
+            env,
+            live_after=live_after,
+            expect_move=binds_affine_payload and isinstance(stmt.subject, SMove),
+        )
+
+        out_envs: list[dict[str, _VarInfo]] = []
+        arm_depth = depth + 1
+
+        for arm in stmt.arms:
+            arm_env = _clone_env(env)
+            prev_binding: _VarInfo | None = None
+
+            if arm.binding_name is not None and arm.binding_ty is not None:
+                prev_binding = arm_env.get(arm.binding_name)
+                b_aff = (not stmt.via_ptr) and self._is_affine(arm.binding_ty)
+                b_bc = self._is_borrow_carrying(arm.binding_ty)
+                b_reg = is_region_st(arm.binding_ty)
+                arm_env[arm.binding_name] = _VarInfo(
+                    name=arm.binding_name,
+                    ty=arm.binding_ty,
+                    depth=arm_depth,
+                    is_affine=b_aff,
+                    is_borrow_carrying=b_bc,
+                    is_region=b_reg,
+                    origins=subj_origins if (b_bc or isinstance(arm.binding_ty, PtrSType)) else frozenset(),
+                )
+
+            c_env, c_term = self._check_stmts(
+                arm.body,
+                arm_env,
+                depth=arm_depth,
+                live_out=live_after,
+                loop_break_live=loop_break_live,
+                loop_cont_live=loop_cont_live,
+                break_envs=break_envs,
+                cont_envs=cont_envs,
+                min_exit_depth=min_exit_depth,
+            )
+
+            if not c_term:
+                self._check_no_leaks(c_env, min_depth=arm_depth, span=stmt.span)
+                if arm.binding_name is not None:
+                    if prev_binding is not None:
+                        c_env[arm.binding_name] = prev_binding.copy()
+                    else:
+                        c_env.pop(arm.binding_name, None)
+                out_envs.append(c_env)
+
+        if stmt.default_body is not None:
+            d_env, d_term = self._check_stmts(
+                stmt.default_body,
+                env,
+                depth=depth,
+                live_out=live_after,
+                loop_break_live=loop_break_live,
+                loop_cont_live=loop_cont_live,
+                break_envs=break_envs,
+                cont_envs=cont_envs,
+                min_exit_depth=min_exit_depth,
+            )
+            if not d_term:
+                out_envs.append(d_env)
+
+        if not out_envs:
+            return env, True
+
+        return _join_envs(out_envs), False
 
     def _check_loop(
             self,

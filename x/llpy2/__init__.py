@@ -49,6 +49,13 @@ from .decls import unlikely
 from .decls import zero_init
 from .driver import Llpy2Compiler
 from .driver import Llpy2CompileResult
+from .enums import EnumSpec
+from .enums import EnumVariantSpec
+from .enums import UnitVariant
+from .enums import Variant
+from .enums import enum
+from .enums import get_enum_spec
+from .enums import variant
 from .errors import BorrowError
 from .errors import CImportError
 from .errors import GlueError

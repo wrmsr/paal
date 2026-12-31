@@ -49,6 +49,7 @@ from paal.tools.c.ir import Reg
 from paal.tools.c.ir import Return
 from paal.tools.c.ir import ScalarKind
 from paal.tools.c.ir import ScalarType
+from paal.tools.c.ir import Store
 from paal.tools.c.ir import SymAddr
 from paal.tools.c.link import LinkInput
 from paal.tools.c.link import LinkOutput
@@ -263,7 +264,8 @@ class PyExtensionGlueBuilder:
         )
 
         # 2. Generate `PyType_Spec` + `tp_new`/`tp_dealloc`/methods/getsets for each `@cpy.pyclass`.
-        type_specs_to_reg: list[tuple[str, str]] = []  # (py_name, spec_sym)
+        existing_global_names = {g.name for g in ir_module.globals_}
+        type_specs_to_reg: list[tuple[str, str, str]] = []  # (py_name, spec_sym, type_var_sym)
         for cls_meta, basicsize in py_classes:
             spec_sym = self._emit_pyclass(
                 py_module_name=py_module_name,
@@ -276,7 +278,16 @@ class PyExtensionGlueBuilder:
                 extra_funcs=extra_funcs,
                 extra_externs=extra_externs,
             )
-            type_specs_to_reg.append((cls_meta.py_name, spec_sym))
+            type_var_sym = f'__llpy2_cls_type_{cls_meta.cls.__name__}'
+            if type_var_sym not in existing_global_names:
+                extra_globals.append(IrGlobal(
+                    name=type_var_sym,
+                    align=8,
+                    linkage=Linkage.INTERNAL,
+                    readonly=False,
+                    items=(DataZero(8),),
+                ))
+            type_specs_to_reg.append((cls_meta.py_name, spec_sym, type_var_sym))
 
         # 3. Emit `Py_mod_exec` (if any `@cpy.pyclass`es need registration) + `PyModuleDef_Slot[]`.
         exec_sym: str | None = None
@@ -711,7 +722,7 @@ class PyExtensionGlueBuilder:
             self,
             *,
             exec_sym: str,
-            type_specs: ta.Sequence[tuple[str, str]],
+            type_specs: ta.Sequence[tuple[str, str, str]],
             intern_str: ta.Callable[[str], str],
             externs: set[str],
     ) -> IrFunction:
@@ -727,7 +738,7 @@ class PyExtensionGlueBuilder:
         mod_reg = Reg('p_mod', IR_PTR)
         fail_lbl = fb.fresh_label('exec_fail_')
 
-        for py_name, spec_sym in type_specs:
+        for py_name, spec_sym, type_var_sym in type_specs:
             tp = fb.fresh_reg(IR_PTR, prefix=f'tp_{py_name}_')
             fb.emit(Call(
                 tp,
@@ -741,6 +752,7 @@ class PyExtensionGlueBuilder:
             fb.terminate(Branch(is_nonnull, ok_tp, fail_lbl))
 
             fb.switch_to(ok_tp)
+            fb.emit(Store(SymAddr(type_var_sym, extern=False), tp, IR_PTR))
             rc = fb.fresh_reg(IR_I32, prefix=f'add_{py_name}_')
             fb.emit(Call(
                 rc,

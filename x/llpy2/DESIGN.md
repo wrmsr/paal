@@ -248,3 +248,81 @@ Worth brainstorming carefully:
    - **Standalone Go-like native ELF64 binary (zero CPython):** `Arena` + `Vec[i64]` + `HashMap[u64, i64]` + `Slice[i64]` + generics + `match` + atomics links to **5,936 bytes (5.8 KB)** and matches `Llpy2Simulator` bit-for-bit.
    - **`paal/llpy` JIT parity:** `CpyMirIntrinsicHook` in `x/llpy2/cpy/mir_intrinsics.py` emits `paal.cpy.ops.*` MIR macros (`Incref`, `Decref`, `SrNew`, `SrClose`, `SrBorrow`, `SrAsObjBorrow`, `SrDup`, `SrTryNewCompare`) + `exact=` `ob_type` constant folding -> `paal.cpy.pipeline.legalize` -> `CodeMemory` with exact refcounts, while keeping core `x/llpy2` 100% CPython-free. Warm `mir_fib` compile latency: **~326 us/fn** (`build_sema`) + **~184 us/fn** (cached `SModule` -> `MirEmitter`), **~600 us/fn** uncached vs **~847 us/fn** via `CirEmitter -> passes -> IrToMirEmitter` (~1.41x uncached, ~4.6x with cached `SModule`).
    - **Free-threaded CPython 3.15.3t `.so` extension:** combines generic `Vec`/`HashMap`/`Arena`, affine `PyRef`, AND real per-thread Initial-Exec `thread_local` (`GOTTPOFF` + `DF_STATIC_TLS` via `pic=True`) across 4 concurrent threads with GIL disabled.
+
+---
+
+## 6. Architectural & Code Style Principles (Guice-Style Decomposition)
+
+As `x/llpy2` grows from prototype toward production infrastructure, all new code (and ongoing refactors of the
+initial `sema/builder.py`, `sema/checker.py`, and `backends/*.py`) follows `CODESTYLE.md`'s hexagonal,
+constructor-DI-ready design:
+
+- **Small, focused modules and classes:** Target <= 300 lines per class, <= 150 lines per method, and <= ~600 lines
+  per module before splitting into a subpackage (e.g. `sema/enums.py`, `cpy/middle/{spec,types,capi,refscope,lowering,
+  compiler}.py`).
+- **Explicit constructor injection, zero god objects:** Collaborators are passed as explicit keyword-only constructor
+  kwargs (with sensible defaults or `| None = None`). Never thread a single giant `Context`/`Config` bag through every
+  layer, and never reach through one dependency to grab another (no transitive dependencies).
+- **Zero mutable global state:** Avoid module-level mutable caches, registries, or thread-locals (especially critical
+  under free-threaded 3.15t where accidental cross-thread allocation causes permanent heap fragmentation).
+- **Readable spacing:** Always separate logical paragraphs and symmetric `if`/`elif` branches with blank lines.
+
+---
+
+## 7. Round-4 Design: Tagged Unions + Go-Like Stdlib & Middle-Language Layer
+
+### Track A: Tagged Unions (`@enum`), Exhaustive `match` & Go-Like Native Stdlib
+
+- **Syntax & static typing (`x/llpy2/enums.py` + `x/llpy2/sema/enums.py`):**
+  ```python
+  @enum
+  class Result[T, E]:
+      OK: Variant[T]
+      ERR: Variant[E]
+  ```
+  - Unit variants declare `NONE: UnitVariant` (or `Variant[void]`) and data variants declare `SOME: Variant[T]`.
+  - **Automatic ownership & region propagation:** An instantiated `@enum` is automatically `affine=True` if *any*
+    variant payload is affine (e.g. `Result[File, i32]`, `Option[Vec[u64]]`), and automatically `is_borrow=True` if
+    *any* payload is a borrow (`Option[Slice[u64]]`).
+- **C-ABI layout:** Lowered via `LayoutCalculator` to `struct { u32 _tag; union { payload_0; ... } _payload; }` (or
+  compact `u32 _tag` when all variants are unit variants). Identical layout across `CirEmitter`, `MirEmitter`, and
+  `Llpy2Simulator`.
+- **Exhaustive `match`:** `match res: case Result.OK(val): ... case Result.ERR(err): ...` checks completeness,
+  rejects duplicate or unknown variants and arity mismatches at compile time, and supports affine move-extraction
+  (`match move(res):`) in `OwnershipChecker`.
+- **Go-like native stdlib (`x/llpy2/std/`):**
+  - `Option[T]` (`option.py`), `Result[T, E]` (`result.py`),
+  - `Str` (borrowed UTF-8 view) & `StrBuf` (owned affine UTF-8 builder with NLL-checked `as_str()` and null-terminated
+    `as_cstr()`) (`str.py`),
+  - `File` (affine POSIX fd wrapper returning `Result[File, i32]` / `Result[i64, i32]` with RAII `close`) (`io.py`),
+  - `SpinMutex` + affine `SpinGuard` and `OsThread` (`pthread_create` / `pthread_join`) (`sync.py`).
+
+### Track B: Middle-Language Layer (`x/llpy2/cpy/middle/`)
+
+A strictly layered Cython/mypyc-style compiler sitting entirely inside `x/llpy2/cpy/middle/` (zero imports or awareness
+in core `x/llpy2`) that compiles hybrid static + dynamic Python functions (`@middle`) to native free-threaded `.so`
+extensions via `PyExtensionCompiler`:
+
+```
+  @middle def fn(xs: list, scale: i64, box: PointObj) -> object:
+          │
+          ▼  x.llpy2.cpy.middle.lowering.MiddleAstLowerer
+             (injected: MiddleTypeResolver, CapiCatalog, MiddleConfig)
+             + OwnedRefScopeTracker (lexical PyRef cleanup + safe-swap + exception unwind)
+          │
+          ▼  Explicit, RAII-safe x.llpy2 AST + FnSpec
+          │  (auto boxing/unboxing, list/dict/@pyclass fast paths, PyErr propagation)
+          ▼
+  PyExtensionCompiler -> SemaBuilder -> OwnershipChecker -> CirEmitter -> paal.qbe/asm -> .so
+```
+
+- **Automatic `PyRef` lifetime & zero-leak exception unwinding:** Every owned `object` local and intermediate temporary
+  is tracked in lexical cleanup scopes. On any C-API `NULL` return or `raise ValueError(...)`, every live owned
+  reference is deterministically `Py_DecRef`'d before returning `NULL`; reassignments (`acc = acc + prod`) compute the
+  new value first, check errors, `Py_DecRef` the old slot, and store the new reference.
+- **Static/dynamic boundary & fast paths:**
+  - Unboxed native `i64`/`f64`/`bool_` loops stay 100% native QBE code with automatic boxing/unboxing at dynamic edges.
+  - `list`-typed args emit `PyList_CheckExact` + direct `ob_size` / `ob_item[i]` fast paths with generic fallback.
+  - `dict`-typed args emit `PyDict_GetItemWithError` / `PyDict_SetItem` / `PyDict_Contains` fast paths.
+  - `@pyclass`-typed args emit `ob_type == <heap type>` guards + direct native C-struct field reads/writes with zero
+    `PyObject_GetAttrString` overhead.

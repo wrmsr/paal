@@ -86,6 +86,7 @@ from ..sema.nodes import SContinue
 from ..sema.nodes import SCStr
 from ..sema.nodes import SDeref
 from ..sema.nodes import SDrop
+from ..sema.nodes import SEnumMatch
 from ..sema.nodes import SExpr
 from ..sema.nodes import SExprStmt
 from ..sema.nodes import SField
@@ -112,6 +113,7 @@ from ..sema.nodes import SWhile
 from ..sema.nodes import SWith
 from ..sema.nodes import SZeroInit
 from ..sema.types import S_I64
+from ..sema.types import S_U32
 from ..sema.types import ArraySType
 from ..sema.types import AtomicSType
 from ..sema.types import PtrSType
@@ -524,6 +526,10 @@ class CirEmitter:
             fb.switch_to(end_lbl)
             return
 
+        if isinstance(stmt, SEnumMatch):
+            self._emit_enum_match(stmt)
+            return
+
         if isinstance(stmt, SWith):
             self._raii_scopes.append([])
             saved_vars: dict[str, tuple[Reg, SType] | None] = {}
@@ -583,6 +589,69 @@ class CirEmitter:
             return
 
         raise LowerError(f'unsupported semantic statement in CirEmitter: {type(stmt).__name__}')
+
+    def _emit_enum_match(self, stmt: SEnumMatch) -> None:
+        fb = self._cur_fb()
+        subj_ptr = self._emit_expr(stmt.subject)
+        tag_val = self._convert(self._load_from_addr(subj_ptr, S_U32), S_U32, S_I64)
+
+        end_lbl = fb.fresh_label('em_end_')
+        default_lbl = fb.fresh_label('em_def_') if stmt.default_body is not None else end_lbl
+
+        cases: list[tuple[int, str]] = []
+        arm_labels: list[tuple[str, ta.Any]] = []
+        for arm in stmt.arms:
+            lbl = fb.fresh_label(f'em_{arm.variant_name}_')
+            cases.append((arm.tag, lbl))
+            arm_labels.append((lbl, arm))
+
+        fb.terminate(Switch(tag_val, tuple(cases), default_lbl))
+
+        for lbl, arm in arm_labels:
+            fb.switch_to(lbl)
+            saved_binding: tuple[Reg, SType] | None = None
+
+            if arm.binding_name is not None and arm.binding_ty is not None:
+                saved_binding = self._locals.get(arm.binding_name)
+                b_cty = self._ctype(arm.binding_ty)
+                bslot = fb.alloca(
+                    self._layout.size_of(b_cty),
+                    self._layout.align_of(b_cty),
+                    prefix=f'v_{arm.binding_name}_',
+                )
+                if arm.payload_offset == 0:
+                    paddr: IrValue = subj_ptr
+                else:
+                    paddr = fb.fresh_reg(IR_PTR)
+                    fb.emit(PtrAdd(paddr, subj_ptr, IntConst(arm.payload_offset, IR_I64)))
+                pval = self._load_from_addr(paddr, arm.binding_ty)
+                self._store_to_addr(bslot, arm.binding_ty, pval, arm.binding_ty)
+                self._locals[arm.binding_name] = (bslot, arm.binding_ty)
+
+            for s in arm.body:
+                if fb.is_terminated:
+                    break
+                self._emit_stmt(s)
+
+            if arm.binding_name is not None:
+                if saved_binding is None:
+                    self._locals.pop(arm.binding_name, None)
+                else:
+                    self._locals[arm.binding_name] = saved_binding
+
+            if not fb.is_terminated:
+                fb.terminate(Jump(end_lbl))
+
+        if stmt.default_body is not None:
+            fb.switch_to(default_lbl)
+            for s in stmt.default_body:
+                if fb.is_terminated:
+                    break
+                self._emit_stmt(s)
+            if not fb.is_terminated:
+                fb.terminate(Jump(end_lbl))
+
+        fb.switch_to(end_lbl)
 
     ##
     # Expressions & lvalues.
@@ -678,6 +747,11 @@ class CirEmitter:
                     items=(DataBytes(raw),),
                 ))
             return SymAddr(sym, extern=False)
+
+        if isinstance(expr, SGlobalRef) and expr.is_function:
+            if expr.extern:
+                self._extern_syms.add(expr.name)
+            return SymAddr(expr.name, extern=expr.extern)
 
         if isinstance(expr, (SVar, SGlobalRef, SField, SIndex, SDeref)):
             addr, ty = self._emit_lval_addr(expr)

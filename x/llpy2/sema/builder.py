@@ -25,10 +25,16 @@ from ..decls import GlobalVar
 from ..decls import get_borrows_from
 from ..decls import get_fn_meta
 from ..decls import is_consume_method
+from ..enums import EnumSpec
+from ..enums import get_enum_spec
 from ..errors import SemaError
 from ..types import SCALAR_TYPES
+from ..types import LlGenericAlias
 from ..types import StructSpec
 from ..types import get_struct_spec
+from .enums import EnumInstantiator
+from .enums import EnumMatchValidator
+from .enums import InstantiatedEnum
 from .generics import TypeArgParamInfo
 from .generics import extract_fn_type_params
 from .generics import find_type_value_params
@@ -53,6 +59,8 @@ from .nodes import SContinue
 from .nodes import SCStr
 from .nodes import SDeref
 from .nodes import SDrop
+from .nodes import SEnumMatch
+from .nodes import SEnumMatchArm
 from .nodes import SExpr
 from .nodes import SExprStmt
 from .nodes import SField
@@ -90,6 +98,7 @@ from .types import S_BOOL
 from .types import S_CSTR
 from .types import S_F64
 from .types import S_I64
+from .types import S_U32
 from .types import S_U64
 from .types import S_VOID
 from .types import S_VOID_PTR
@@ -275,6 +284,15 @@ def _struct_module_ns(spec: StructSpec) -> dict[str, ta.Any]:
     return ns
 
 
+def _enum_module_ns(spec: EnumSpec) -> dict[str, ta.Any]:
+    mod = inspect.getmodule(spec.cls)
+    ns: dict[str, ta.Any] = dict(SCALAR_TYPES)
+    if mod is not None:
+        ns.update(vars(mod))
+    ns[spec.name] = spec.cls
+    return ns
+
+
 ##
 # Unified Semantic Builder.
 
@@ -298,6 +316,15 @@ class SemaBuilder:
             self._records = RecordRegistry()
         self._layout = LayoutCalculator(self._target, self._records)
         self._types = SemaTypeSystem(self._records, self._layout)
+        self._enums = EnumInstantiator(
+            records=self._records,
+            layout=self._layout,
+            to_ctype=self._types.to_ctype,
+            field_stypes_of=self._types.field_stypes_of,
+            on_instantiated=self._on_enum_instantiated,
+        )
+        self._match_validator = EnumMatchValidator()
+        self._types.set_enum_descriptor_resolver(self._resolve_enum_descriptor)
         self._intrinsics: dict[str, SIntrinsicSpec] = dict(intrinsics) if intrinsics else {}
 
         self._c_funcs: dict[str, SFuncSig] = {}
@@ -363,11 +390,17 @@ class SemaBuilder:
     ) -> SModule:
         """Build a complete, monomorphized `SModule` ready for ownership checking and codegen."""
 
-        # 1. Register explicit structs (instantiate non-generic now; register generic templates).
+        # 1. Register explicit structs and enums (instantiate non-generic now; register generic templates).
         for scls in structs:
+            if (esp := get_enum_spec(scls)) is not None:
+                self._enums.register_template(esp)
+                if not esp.type_params:
+                    self._instantiate_enum(esp, (), _enum_module_ns(esp))
+                continue
+
             sp = get_struct_spec(scls)
             if sp is None:
-                raise SemaError(f'{scls!r} is not decorated with @ll.struct')
+                raise SemaError(f'{scls!r} is not decorated with @ll.struct or @ll.enum')
             self._types.register_template(sp)
             if not sp.type_params:
                 self._instantiate_struct(sp, (), _struct_module_ns(sp))
@@ -437,6 +470,15 @@ class SemaBuilder:
                 fields=tuple(SStructField(name=fn_, offset=off, ty=fty) for fn_, off, fty in inst.fields),
             )
             for inst in self._types.instantiated_structs
+        ) + tuple(
+            SStruct(
+                name=einst.name,
+                stype=einst.stype,
+                size=einst.size,
+                align=einst.align,
+                fields=(SStructField(name='_tag', offset=0, ty=S_U32),),
+            )
+            for einst in self._enums.instantiated_enums
         )
 
         s_globals = tuple(self._globals[k] for k in self._globals_order)
@@ -471,6 +513,88 @@ class SemaBuilder:
             merged_ns,
             self._resolve_field_type_expr,
         )
+
+    def _instantiate_enum(
+            self,
+            spec: EnumSpec,
+            type_args: ta.Sequence[SType],
+            ns: ta.Mapping[str, ta.Any],
+    ) -> InstantiatedEnum:
+        merged_ns = _enum_module_ns(spec)
+        merged_ns.update(ns)
+        return self._enums.instantiate(
+            spec,
+            type_args,
+            merged_ns,
+            self._resolve_field_type_expr,
+        )
+
+    def _resolve_enum_descriptor(
+            self,
+            desc: ta.Any,
+            ns: ta.Mapping[str, ta.Any],
+            type_env: ta.Mapping[str, SType],
+    ) -> SType | None:
+        if isinstance(desc, LlGenericAlias):
+            if (esp := get_enum_spec(desc.origin)) is not None:
+                targs = tuple(self._resolve_descriptor(a, ns, type_env) for a in desc.args)
+                return self._instantiate_enum(esp, targs, ns).stype
+            return None
+
+        if isinstance(desc, EnumSpec):
+            return self._instantiate_enum(desc, (), ns).stype
+
+        if (esp := get_enum_spec(desc)) is not None:
+            if esp.type_params:
+                if all(tp in type_env for tp in esp.type_params):
+                    targs = tuple(type_env[tp] for tp in esp.type_params)
+                    return self._instantiate_enum(esp, targs, ns).stype
+                raise SemaError(f'generic enum {esp.name!r} used without type arguments')
+            return self._instantiate_enum(esp, (), ns).stype
+
+        origin = ta.get_origin(desc)
+        if origin is not None and (esp := get_enum_spec(origin)) is not None:
+            targs = tuple(self._resolve_descriptor(a, ns, type_env) for a in ta.get_args(desc))
+            return self._instantiate_enum(esp, targs, ns).stype
+
+        return None
+
+    def _on_enum_instantiated(self, inst: InstantiatedEnum) -> None:
+        """Register enum stype and auto-enqueue non-generic methods on a freshly instantiated enum."""
+
+        payload_tys = tuple(v.payload_ty for v in inst.variants if v.payload_ty is not None)
+        self._types.register_enum_stype(inst.stype, payload_tys)
+
+        self_ty: SType = RefSType(inst.stype, is_mut=False)
+        for mname in ('__enter__', '__exit__'):
+            mfn = inst.spec.methods.get(mname)
+            if not isinstance(mfn, pytypes.FunctionType):
+                continue
+
+            fdef, filename = get_cached_ast(mfn)
+            ns = _build_fn_ns(mfn)
+            ns[inst.spec.name] = inst.spec.cls
+
+            ir_name = f'{inst.name}__{mname}'
+            self._enqueue_fn(
+                ir_name=ir_name,
+                fn_obj=mfn,
+                fdef=fdef,
+                filename=filename,
+                ns=ns,
+                type_env=dict(inst.type_env),
+                meta=FnMeta(
+                    fn=mfn,
+                    export=False,
+                    inline=True,
+                    borrows_from=get_borrows_from(mfn),
+                    consumes_self=is_consume_method(mfn),
+                ),
+                fn_spec={},
+                is_method=True,
+                is_raii_exit=(mname == '__exit__'),
+                default_self_ty=self_ty,
+            )
 
     def _on_struct_instantiated(self, inst: InstantiatedStruct) -> None:
         """Auto-enqueue non-generic methods on a freshly instantiated concrete struct."""
@@ -730,6 +854,15 @@ class SemaBuilder:
                             return self._instantiate_struct(sp, targs, ns).stype
                         raise SemaError(f'generic struct {sp.name!r} used without type arguments')
                     return self._instantiate_struct(sp, (), ns).stype
+
+                if (esp := get_enum_spec(obj)) is not None:
+                    if esp.type_params:
+                        if all(tp in type_env for tp in esp.type_params):
+                            targs = tuple(type_env[tp] for tp in esp.type_params)
+                            return self._instantiate_enum(esp, targs, ns).stype
+                        raise SemaError(f'generic enum {esp.name!r} used without type arguments')
+                    return self._instantiate_enum(esp, (), ns).stype
+
                 return self._resolve_descriptor(obj, ns, type_env)
 
             if allow_unresolved_tparams:
@@ -836,6 +969,32 @@ class SemaBuilder:
                     )
                 return self._instantiate_struct(sp, targs, ns).stype
 
+            # Generic `@enum` specialization: `Option[i64]`, `Result[File, i32]`.
+            esp = self._lookup_enum_spec_expr(ann.value, ns)
+            if esp is not None:
+                slice_elts = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else [ann.slice]
+                targs = tuple(
+                    self._resolve_ann(
+                        el,
+                        ns,
+                        type_env,
+                        allow_unresolved_tparams=allow_unresolved_tparams,
+                    )
+                    for el in slice_elts
+                )
+                if allow_unresolved_tparams and any(self._contains_tparam(ta_) for ta_ in targs):
+                    dummy_ref = RecordRefType(record_id=-1, tag=esp.name, is_union=False)
+                    return StructSType(
+                        name=esp.name,
+                        record_ref=dummy_ref,
+                        affine=esp.affine,
+                        borrow=esp.borrow,
+                        is_enum=True,
+                        type_args=targs,
+                        origin_name=esp.name,
+                    )
+                return self._instantiate_enum(esp, targs, ns).stype
+
         try:
             desc = eval(compile(ast.Expression(ann), '<ann>', 'eval'), {}, dict(ns))  # noqa: S307
             return self._resolve_descriptor(desc, ns, type_env)
@@ -862,6 +1021,20 @@ class SemaBuilder:
             mod = ns.get(node.value.id)
             if isinstance(mod, pytypes.ModuleType) and hasattr(mod, node.attr):
                 return get_struct_spec(getattr(mod, node.attr))
+
+        return None
+
+    def _lookup_enum_spec_expr(self, node: ast.expr, ns: ta.Mapping[str, ta.Any]) -> EnumSpec | None:
+        if isinstance(node, ast.Name):
+            if (tmpl := self._enums.lookup_template(node.id)) is not None:
+                return tmpl
+            obj = ns.get(node.id)
+            return get_enum_spec(obj)
+
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            mod = ns.get(node.value.id)
+            if isinstance(mod, pytypes.ModuleType) and hasattr(mod, node.attr):
+                return get_enum_spec(getattr(mod, node.attr))
 
         return None
 
@@ -1177,8 +1350,16 @@ class SemaBuilder:
             body=body,
         )
 
-    def _build_match(self, stmt: ast.Match, sp: SourceSpan) -> SMatch:
+    def _build_match(self, stmt: ast.Match, sp: SourceSpan) -> SStmt:
         subj = self._build_expr(stmt.subject)
+        sty = strip_atomic_st(subj.ty)
+
+        if isinstance(sty, StructSType) and sty.is_enum:
+            return self._build_enum_match(stmt, subj, sty, via_ptr=False, sp=sp)
+
+        if isinstance(sty, (RefSType, PtrSType)) and isinstance(sty.elem, StructSType) and sty.elem.is_enum:
+            return self._build_enum_match(stmt, subj, sty.elem, via_ptr=True, sp=sp)
+
         cases: list[SMatchCase] = []
         default_body: tuple[SStmt, ...] | None = None
 
@@ -1192,6 +1373,153 @@ class SemaBuilder:
                 cases.append(SMatchCase(values=vals, body=body))
 
         return SMatch(span=sp, subject=subj, cases=tuple(cases), default_body=default_body)
+
+    def _build_enum_match(
+            self,
+            stmt: ast.Match,
+            subj: SExpr,
+            enum_st: StructSType,
+            *,
+            via_ptr: bool,
+            sp: SourceSpan,
+    ) -> SEnumMatch:
+        einst = self._enums.lookup_enum(enum_st.name)
+        if einst is None:
+            raise SemaError(f'{sp.fmt()}: enum metadata not found for {enum_st.name!r}')
+
+        arms: list[SEnumMatchArm] = []
+        seen_variants: list[str] = []
+        default_body: tuple[SStmt, ...] | None = None
+
+        for case in stmt.cases:
+            pat = case.pattern
+            case_sp = span_of(pat, self._cur_filename)
+
+            if isinstance(pat, ast.MatchAs) and pat.pattern is None and pat.name is None:
+                default_body = self._build_stmt_list(case.body)
+                continue
+
+            if isinstance(pat, ast.MatchValue) and isinstance(pat.value, ast.Attribute):
+                vname = self._validate_enum_pattern_head(pat.value, einst, case_sp)
+                vspec = einst.variant_by_name(vname)
+                if vspec is None:
+                    raise SemaError(f'{case_sp.fmt()}: enum {einst.spec.name!r} has no variant {vname!r}')
+                if not vspec.is_unit:
+                    raise SemaError(
+                        f'{case_sp.fmt()}: payload variant {einst.spec.name}.{vname} must be matched with '
+                        f'`case {einst.spec.name}.{vname}(val):` or `case {einst.spec.name}.{vname}(_):`',
+                    )
+                seen_variants.append(vname)
+                body = self._build_stmt_list(case.body)
+                arms.append(SEnumMatchArm(
+                    variant_name=vname,
+                    tag=vspec.tag,
+                    binding_name=None,
+                    binding_ty=None,
+                    payload_offset=0,
+                    body=body,
+                ))
+                continue
+
+            if isinstance(pat, ast.MatchClass) and isinstance(pat.cls, ast.Attribute):
+                vname = self._validate_enum_pattern_head(pat.cls, einst, case_sp)
+                vspec = einst.variant_by_name(vname)
+                if vspec is None:
+                    raise SemaError(f'{case_sp.fmt()}: enum {einst.spec.name!r} has no variant {vname!r}')
+
+                if vspec.is_unit:
+                    if pat.patterns or pat.kwd_patterns:
+                        raise SemaError(
+                            f'{case_sp.fmt()}: unit variant {einst.spec.name}.{vname}() takes no payload patterns',
+                        )
+                    seen_variants.append(vname)
+                    body = self._build_stmt_list(case.body)
+                    arms.append(SEnumMatchArm(
+                        variant_name=vname,
+                        tag=vspec.tag,
+                        binding_name=None,
+                        binding_ty=None,
+                        payload_offset=0,
+                        body=body,
+                    ))
+                    continue
+
+                if len(pat.patterns) != 1 or pat.kwd_patterns:
+                    raise SemaError(
+                        f'{case_sp.fmt()}: variant {einst.spec.name}.{vname}(val) expects exactly 1 payload pattern',
+                    )
+
+                subpat = pat.patterns[0]
+                if not (isinstance(subpat, ast.MatchAs) and subpat.pattern is None):
+                    raise SemaError(
+                        f'{case_sp.fmt()}: enum payload pattern must be a variable name or `_`',
+                    )
+
+                bname = subpat.name
+                bty = check.not_none(vspec.payload_ty)
+                saved_local = self._locals.get(bname) if bname is not None else None
+                if bname is not None:
+                    self._locals[bname] = bty
+
+                try:
+                    body = self._build_stmt_list(case.body)
+                finally:
+                    if bname is not None:
+                        if saved_local is None:
+                            self._locals.pop(bname, None)
+                        else:
+                            self._locals[bname] = saved_local
+
+                seen_variants.append(vname)
+                arms.append(SEnumMatchArm(
+                    variant_name=vname,
+                    tag=vspec.tag,
+                    binding_name=bname,
+                    binding_ty=bty if bname is not None else None,
+                    payload_offset=vspec.payload_offset,
+                    body=body,
+                ))
+                continue
+
+            raise SemaError(
+                f'{case_sp.fmt()}: unsupported enum match pattern {type(pat).__name__}; '
+                f'expected `{einst.spec.name}.VARIANT(...)` or `_`',
+            )
+
+        self._match_validator.validate(
+            enum_inst=einst,
+            seen_variants=seen_variants,
+            has_wildcard=(default_body is not None),
+            span=sp,
+        )
+
+        return SEnumMatch(
+            span=sp,
+            subject=subj,
+            enum_ty=enum_st,
+            via_ptr=via_ptr,
+            arms=tuple(arms),
+            default_body=default_body,
+        )
+
+    def _validate_enum_pattern_head(
+            self,
+            attr: ast.Attribute,
+            einst: InstantiatedEnum,
+            sp: SourceSpan,
+    ) -> str:
+        esp = self._lookup_enum_spec_expr(attr.value, self._cur_ns)
+        if esp is not None and esp.name != einst.spec.name:
+            raise SemaError(
+                f'{sp.fmt()}: match pattern refers to enum {esp.name!r}, expected {einst.spec.name!r}',
+            )
+
+        if esp is None and isinstance(attr.value, ast.Name) and attr.value.id != einst.spec.name:
+            raise SemaError(
+                f'{sp.fmt()}: match pattern refers to {attr.value.id!r}, expected enum {einst.spec.name!r}',
+            )
+
+        return attr.attr
 
     def _extract_match_ints(self, pat: ast.pattern) -> list[int]:
         if isinstance(pat, ast.MatchValue):
@@ -1375,6 +1703,32 @@ class SemaBuilder:
 
             if isinstance(obj, float):
                 return SConst(ty=S_F64, span=sp, value=obj, cval=obj)
+
+            if isinstance(obj, pytypes.FunctionType) and (fmeta := get_fn_meta(obj)) is not None:
+                ir_name = fmeta.symbol_name or fmeta.fn.__name__
+                if ir_name not in self._fn_sigs:
+                    fdef, filename = get_cached_ast(fmeta.fn)
+                    fns = _build_fn_ns(fmeta.fn)
+                    self._enqueue_fn(
+                        ir_name=ir_name,
+                        fn_obj=fmeta.fn,
+                        fdef=fdef,
+                        filename=filename,
+                        ns=fns,
+                        type_env={},
+                        meta=fmeta,
+                        fn_spec={},
+                        is_method=False,
+                        is_raii_exit=False,
+                        default_self_ty=None,
+                    )
+                sig = self._fn_sigs[ir_name][1]
+                return SGlobalRef(ty=FnPtrSType(sig), span=sp, name=ir_name, extern=False, is_function=True)
+
+            if isinstance(obj, ExternFn):
+                sig = self._register_extern_fn(obj, self._cur_ns)
+                self._extern_syms.add(obj.name)
+                return SGlobalRef(ty=FnPtrSType(sig), span=sp, name=obj.name, extern=True, is_function=True)
 
             raise SemaError(f'{sp.fmt()}: undeclared identifier in llpy2: {node.id!r}')
 
@@ -1563,6 +1917,11 @@ class SemaBuilder:
             if static_target is not None:
                 return self._build_static_method_call(static_target, node.func.attr, node.args, sp)
 
+            # 1b2. Enum variant constructor or static method (`Shape.CIRCLE(2.5)`, `Option[i64].some(42)`).
+            enum_target = self._try_resolve_static_enum_target(node.func.value)
+            if enum_target is not None:
+                return self._build_enum_attr_call(enum_target, node.func.attr, node.args, sp)
+
             # 1c. Instance method call (`box.bump(...)`, `v.push(...)`, `a.alloc_slice(u64, 16)`).
             obj_expr = self._build_expr(node.func.value)
             return self._build_instance_method_call(obj_expr, node.func.attr, node.args, sp)
@@ -1612,6 +1971,129 @@ class SemaBuilder:
                 return self._instantiate_struct(spec, targs, self._cur_ns)
 
         return None
+
+    def _try_resolve_static_enum_target(self, node: ast.expr) -> InstantiatedEnum | None:
+        if isinstance(node, ast.Name):
+            if node.id in self._locals or node.id in self._globals:
+                return None
+
+            if (esp := self._lookup_enum_spec_expr(node, self._cur_ns)) is not None:
+                if esp.type_params:
+                    if all(tp in self._cur_type_env for tp in esp.type_params):
+                        targs = tuple(self._cur_type_env[tp] for tp in esp.type_params)
+                        return self._instantiate_enum(esp, targs, self._cur_ns)
+                    raise SemaError(f'generic enum {esp.name!r} constructor/method needs explicit type arguments')
+                return self._instantiate_enum(esp, (), self._cur_ns)
+
+            return None
+
+        if isinstance(node, ast.Subscript):
+            if (esp := self._lookup_enum_spec_expr(node.value, self._cur_ns)) is not None:
+                slice_elts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+                targs = tuple(self._resolve_ann(el, self._cur_ns, self._cur_type_env) for el in slice_elts)
+                return self._instantiate_enum(esp, targs, self._cur_ns)
+
+        return None
+
+    def _build_enum_attr_call(
+            self,
+            einst: InstantiatedEnum,
+            attr_name: str,
+            raw_args: list[ast.expr],
+            sp: SourceSpan,
+    ) -> SExpr:
+        if (vspec := einst.variant_by_name(attr_name)) is not None:
+            field_inits: list[SFieldInit] = [
+                SFieldInit(
+                    name='_tag',
+                    offset=0,
+                    ty=S_U32,
+                    value=SConst(ty=S_U32, span=sp, value=vspec.tag, cval=vspec.tag),
+                ),
+            ]
+
+            if vspec.is_unit:
+                if raw_args:
+                    raise SemaError(f'{sp.fmt()}: unit variant {einst.name}.{attr_name}() takes no arguments')
+            else:
+                if len(raw_args) != 1:
+                    raise SemaError(
+                        f'{sp.fmt()}: variant {einst.name}.{attr_name}() expects 1 payload argument, '
+                        f'got {len(raw_args)}',
+                    )
+                pty = check.not_none(vspec.payload_ty)
+                pval = self._build_expr(raw_args[0])
+                field_inits.append(SFieldInit(
+                    name=attr_name,
+                    offset=vspec.payload_offset,
+                    ty=pty,
+                    value=pval,
+                ))
+
+            return SStructInit(
+                ty=einst.stype,
+                span=sp,
+                struct_name=einst.name,
+                field_inits=tuple(field_inits),
+            )
+
+        mfn = einst.spec.static_methods.get(attr_name)
+        if not isinstance(mfn, pytypes.FunctionType):
+            raise SemaError(f'{sp.fmt()}: enum {einst.name!r} has no variant or static method {attr_name!r}')
+
+        fdef, filename = get_cached_ast(mfn)
+        ns = _build_fn_ns(mfn)
+        ns[einst.spec.name] = einst.spec.cls
+
+        base_env = dict(einst.type_env)
+        extra_tparams = tuple(tp for tp in extract_fn_type_params(fdef, ns) if tp not in base_env)
+        tv_params = find_type_value_params(fdef, skip_first=False)
+
+        call_env, rt_args, skip_names, tv_aliases = self._bind_call_generics(
+            fdef=fdef,
+            ns=ns,
+            base_env=base_env,
+            extra_tparams=extra_tparams,
+            explicit_targs=(),
+            tv_params=tv_params,
+            raw_args=raw_args,
+            param_offset=0,
+            sp=sp,
+        )
+
+        extra_vals = tuple(call_env[tp] for tp in extra_tparams)
+        ir_name = mangle_generic(f'{einst.name}__{attr_name}', extra_vals)
+        sig = self._enqueue_fn(
+            ir_name=ir_name,
+            fn_obj=mfn,
+            fdef=fdef,
+            filename=filename,
+            ns=ns,
+            type_env=call_env,
+            meta=FnMeta(
+                fn=mfn,
+                export=False,
+                inline=True,
+                borrows_from=get_borrows_from(mfn),
+            ),
+            fn_spec={},
+            is_method=False,
+            is_raii_exit=False,
+            default_self_ty=None,
+            skip_param_names=skip_names,
+            type_param_aliases=tv_aliases,
+        )
+        entry = self._fn_sigs[ir_name]
+        return SCall(
+            ty=sig.ret,
+            span=sp,
+            callee_name=ir_name,
+            args=tuple(rt_args),
+            callee_sig=sig,
+            is_extern=False,
+            is_method=False,
+            borrows_from=entry[5],
+        )
 
     def _build_static_method_call(
             self,
@@ -1696,18 +2178,28 @@ class SemaBuilder:
             raise SemaError(f'{sp.fmt()}: cannot call method {method_name!r} on non-struct type {oty!r}')
 
         inst = self._types.get_instantiated(st.name)
-        if inst is None:
-            raise SemaError(f'{sp.fmt()}: struct {st.name!r} has no @ll.struct definition')
+        if inst is not None:
+            methods_map = inst.spec.methods
+            spec_name = inst.spec.name
+            spec_cls = inst.spec.cls
+            inst_type_env = inst.type_env
+        elif (einst := self._enums.lookup_enum(st.name)) is not None:
+            methods_map = einst.spec.methods
+            spec_name = einst.spec.name
+            spec_cls = einst.spec.cls
+            inst_type_env = einst.type_env
+        else:
+            raise SemaError(f'{sp.fmt()}: type {st.name!r} has no @ll.struct or @ll.enum definition')
 
-        mfn = inst.spec.methods.get(method_name)
+        mfn = methods_map.get(method_name)
         if not isinstance(mfn, pytypes.FunctionType):
-            raise SemaError(f'{sp.fmt()}: struct {st.name!r} has no method {method_name!r}')
+            raise SemaError(f'{sp.fmt()}: type {st.name!r} has no method {method_name!r}')
 
         fdef, filename = get_cached_ast(mfn)
         ns = _build_fn_ns(mfn)
-        ns[inst.spec.name] = inst.spec.cls
+        ns[spec_name] = spec_cls
 
-        base_env = dict(inst.type_env)
+        base_env = dict(inst_type_env)
         extra_tparams = tuple(tp for tp in extract_fn_type_params(fdef, ns) if tp not in base_env)
         tv_params = find_type_value_params(fdef, skip_first=True)
 
@@ -1749,6 +2241,26 @@ class SemaBuilder:
             all_args = (self_arg, *rt_args)
         else:
             ir_name = f'{st.name}__{method_name}'
+            if ir_name not in self._fn_sigs:
+                self._enqueue_fn(
+                    ir_name=ir_name,
+                    fn_obj=mfn,
+                    fdef=fdef,
+                    filename=filename,
+                    ns=ns,
+                    type_env=base_env,
+                    meta=FnMeta(
+                        fn=mfn,
+                        export=False,
+                        inline=True,
+                        borrows_from=get_borrows_from(mfn),
+                        consumes_self=is_consume_method(mfn),
+                    ),
+                    fn_spec={},
+                    is_method=True,
+                    is_raii_exit=(method_name == '__exit__'),
+                    default_self_ty=RefSType(st, is_mut=False),
+                )
             all_args = (self_arg, *(self._build_expr(a) for a in raw_args))
 
         ir_sym, sig, is_ext, consumes_self, mutates_self, borrows_from = self._fn_sigs[ir_name]
@@ -2323,6 +2835,14 @@ class SemaBuilder:
                 s,
                 subject=self._patch_expr(s.subject),
                 cases=tuple(dc.replace(c, body=self._patch_stmts(c.body)) for c in s.cases),
+                default_body=self._patch_stmts(s.default_body) if s.default_body is not None else None,
+            )
+
+        if isinstance(s, SEnumMatch):
+            return dc.replace(
+                s,
+                subject=self._patch_expr(s.subject),
+                arms=tuple(dc.replace(a, body=self._patch_stmts(a.body)) for a in s.arms),
                 default_body=self._patch_stmts(s.default_body) if s.default_body is not None else None,
             )
 

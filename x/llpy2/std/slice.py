@@ -30,6 +30,9 @@ class Slice[T]:
     def is_empty(self: Ref[Slice[T]]) -> bool_:
         return self.length == 0
 
+    def data(self: Ref[Slice[T]]) -> Ptr[T]:
+        return self.ptr
+
     def get(self: Ref[Slice[T]], idx: i64) -> T:
         return self.ptr[idx]
 
