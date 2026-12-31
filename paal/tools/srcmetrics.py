@@ -60,29 +60,29 @@ _SKIP_DIRS = frozenset([
     '.venv',
 ])
 
-_GENERATED = re.compile(r'^[ \t]*(?:#|//|/\*)[ \t]*@paal-generated\b', re.M)
+_GENERATED = re.compile(r'^[ \t]*(?:#|//|/\*)[ \t]*@paal-generated\b', re.MULTILINE)
 
 # Match quoted literals before comments so strings such as "https://..." do not hide real code. Raw C++ strings are
 # recognized too. JS template literals are treated as opaque strings; regex literals and template expressions are not
 # fully parsed.
-_QUOTED = r'''(?:"(?:\\.|[^"\\
+_QUOTED = r"""(?:"(?:\\.|[^"\\
 ])*"|'(?:\\.|[^'\\
-])*')'''
+])*')"""
 _RAW_CPP = r'R"(?P<delimiter>[^\s()\\]{0,16})\(.*?\)(?P=delimiter)"'
 _BLOCK_COMMENT = r'/\*.*?(?:\*/|\Z)'
 _LINE_COMMENT = r'//(?:\\\n|[^\n])*'
 
 _C_LIKE = re.compile(
     rf'{_RAW_CPP}|{_QUOTED}|(?P<comment>{_BLOCK_COMMENT}|{_LINE_COMMENT})',
-    re.S,
+    re.DOTALL,
 )
 _JS_REGEXP = r'(?:(?<=[(=,:;\[!&|?])|(?<=return))\s*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[a-zA-Z]*'
 _JS = re.compile(
     rf'{_JS_REGEXP}|`(?:\\.|[^`\\])*`|{_QUOTED}|(?P<comment>{_BLOCK_COMMENT}|{_LINE_COMMENT})',
-    re.S,
+    re.DOTALL,
 )
-_CSS = re.compile(rf'{_QUOTED}|(?P<comment>{_BLOCK_COMMENT})', re.S)
-_HTML = re.compile(r'(?P<comment><!--.*?(?:-->|\Z))', re.S)
+_CSS = re.compile(rf'{_QUOTED}|(?P<comment>{_BLOCK_COMMENT})', re.DOTALL)
+_HTML = re.compile(r'(?P<comment><!--.*?(?:-->|\Z))', re.DOTALL)
 
 
 ##
@@ -141,8 +141,8 @@ class Stats:
 
 
 def _lines(src: str) -> list[str]:
-    # Unlike splitlines(), this does not split on characters that Python's
-    # tokenizer treats as part of a source line (e.g. form feed).
+    # Unlike splitlines(), this does not split on characters that Python's tokenizer treats as part of a source line
+    # (e.g. form feed).
     if not src:
         return []
     return src.removesuffix('\n').split('\n')
@@ -178,8 +178,8 @@ def _python_code(src: str, warnings: list[str], path: str) -> list[str]:
     try:
         tree = ast.parse(src)
     except (SyntaxError, ValueError) as e:
-        # Running under an older Python than the package may prevent AST
-        # parsing. Comment tokens still count, but docstrings may count as code.
+        # Running under an older Python than the package may prevent AST parsing. Comment tokens still count, but
+        # docstrings may count as code.
         warnings.append(f'{path}: docstrings not classified: {e}')
         return masked
 
@@ -197,9 +197,9 @@ def _python_code(src: str, warnings: list[str], path: str) -> list[str]:
         start = (stmt.lineno, len(original[stmt.lineno - 1].encode('utf-8')[:stmt.col_offset].decode('utf-8')))
         end = (
             stmt.end_lineno,
-            len(original[stmt.end_lineno - 1].encode('utf-8')[:stmt.end_col_offset].decode('utf-8')),
+            len(original[stmt.end_lineno - 1].encode('utf-8')[:stmt.end_col_offset].decode('utf-8')),  # type: ignore
         )
-        _mask_span(masked, start, end)
+        _mask_span(masked, start, end)  # type: ignore
 
     return masked
 
@@ -242,8 +242,8 @@ def count_lines(src: str, lang: str, warnings: list[str], path: str) -> Lines:
 
 
 def _generated_paths(root: pathlib.Path) -> set[pathlib.Path]:
-    # Paal's managed .gitattributes block uses literal filenames. Consult it
-    # as well as in-file markers so the generated manifest is also classified.
+    # Paal's managed .gitattributes block uses literal filenames. Consult it as well as in-file markers so the generated
+    # manifest is also classified.
     for parent in (root, *root.parents):
         attrs = parent / '.gitattributes'
         if attrs.is_file():
@@ -268,8 +268,8 @@ def scan(
     warnings: list[str] = []
     duplicates = 0
 
-    # Sorted paths make the duplicate winner (and directory attribution)
-    # stable. Never recurse into symlinked directories or read symlinked files.
+    # Sorted paths make the duplicate winner (and directory attribution) stable. Never recurse into symlinked
+    # directories or read symlinked files.
     paths: list[pathlib.Path] = []
     for dp, dns, fns in os.walk(root):
         dns[:] = sorted(d for d in dns if d not in exclude_dirs)
@@ -331,7 +331,7 @@ def _table(title: str, groups: dict[str, Stats]) -> None:
     print(f'\n{title}')
     headers = ('Name', 'Files', 'Blank', 'Comment', 'Code', 'Generated', 'Non-gen')
     width = max(len(headers[0]), *(len(k) for k in groups))
-    fmt = '{:<'+str(width)+'}  {:>7}  {:>9}  {:>9}  {:>9}  {:>9}  {:>9}'
+    fmt = '{:<' + str(width) + '}  {:>7}  {:>9}  {:>9}  {:>9}  {:>9}  {:>9}'
     print(fmt.format(*headers))
     print('-' * len(fmt.format(*headers)))
     for k, st in groups.items():
@@ -344,9 +344,7 @@ def _table(title: str, groups: dict[str, Stats]) -> None:
 
 
 def _main() -> None:
-    default = pathlib.Path(__file__).resolve().parent.parent / 'paal'
-    if not default.is_dir():
-        default = pathlib.Path.cwd() / 'paal'
+    default = pathlib.Path.cwd()
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('root', nargs='?', type=pathlib.Path, default=default)
