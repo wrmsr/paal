@@ -81,7 +81,6 @@ gc_mark_bitmap_find_chunk(const MarkBitmap *bm, uint64_t key)
 }
 
 
-
 static bool
 mark_bitmap_grow_directory(MarkBitmap *bm, size_t new_cap)
 {
@@ -210,7 +209,6 @@ member_slot_ptr(PyObject *obj, const PyMemberDef *mp)
 }
 
 
-
 bool
 gc_marker_init(ConcurrentMarker *m, PyInterpreterState *interp, const KnownTypes *kt)
 {
@@ -239,7 +237,6 @@ gc_marker_free(ConcurrentMarker *m)
     pyobj_vec_free(&m->worklist);
     gc_mark_bitmap_free(&m->bitmap);
 }
-
 
 
 static inline void

@@ -1251,7 +1251,6 @@ deps_is_valid(uintptr_t addr)
 }
 
 
-
 // ABC / _SpecialGenericAlias one-time setup state (docs/60, 93, 97). All runtime lookup, caching, and isinstance /
 // issubclass / load_class fast paths live in pure-Python MIR stubs (`paal/llpy/typechecks.py`), which read this state
 // struct directly.

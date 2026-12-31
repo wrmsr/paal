@@ -218,7 +218,6 @@ gc_mark_freelist_chain(
 }
 
 
-
 void
 gc_sweep_page_unmarked_stw(
     mi_page_t *page,

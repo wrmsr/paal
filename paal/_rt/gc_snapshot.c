@@ -50,7 +50,6 @@ size_vec_vec_free_deep(SizeVecVec *vv)
 }
 
 
-
 static void
 foreign_map_free_deep(ForeignMap *m)
 {
