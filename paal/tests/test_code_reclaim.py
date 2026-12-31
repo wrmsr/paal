@@ -855,19 +855,27 @@ def test_set_unboxed_entry_replace_reclaims_cleanly() -> None:
 def test_code_memory_heap_type_refcount_and_size_overflow() -> None:
     """
     Regression (docs/145):
-    - `CodeMemory` dealloc must release its heap-type reference (`Py_DECREF(tp)`).
+    - `CodeMemory` dealloc must release its heap-type reference (`_Py_DECREF_TYPE(tp)`).
     - `CodeMemory(size)` must reject near-SIZE_MAX sizes that would wrap `map_size` to 0.
     """
 
-    gc.collect()
-    r0 = sys.getrefcount(_rt.CodeMemory)
+    # Drain multi-pass GC cascades from earlier tests in this xdist worker: PyCodeObject's tp_traverse cannot see
+    # CodeState->metadata inside opaque co_extra, so freeing an outer compiled function on pass 1 can release
+    # deferred-refcount pinned callees (and their CodeMemory instances) only on subsequent gc.collect() passes.
+    cls = _rt.CodeMemory
+    for _ in range(16):
+        if not gc.collect():
+            break
+
+    r0 = sys.getrefcount(cls)
     for _ in range(500):
-        cm = _rt.CodeMemory(64)
+        cm = cls(64)
         del cm
+
     gc.collect()
-    r1 = sys.getrefcount(_rt.CodeMemory)
+    r1 = sys.getrefcount(cls)
     assert r1 == r0, f'CodeMemory heap type refcount leaked: {r0} -> {r1}'
 
     for bad_sz in ((1 << 64) - 1, (1 << 64) - 4096, (1 << 63) - 1, (1 << 63) - 4095):
         with pytest.raises(OverflowError):
-            _rt.CodeMemory(bad_sz)
+            cls(bad_sz)

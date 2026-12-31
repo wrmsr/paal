@@ -3,6 +3,8 @@
 #include "registry.h"
 #include "vec.h"
 
+#include "internal/pycore_object.h"  // _Py_DECREF_TYPE
+
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,7 +67,7 @@ raw_words_dealloc(PyObject *obj)
 
     PyTypeObject *tp = Py_TYPE(obj);
     tp->tp_free(obj);
-    Py_DECREF(tp);
+    _Py_DECREF_TYPE(tp);
 }
 
 
@@ -654,7 +656,7 @@ profile_store_dealloc(PyObject *obj)
 
     PyTypeObject *tp = Py_TYPE(obj);
     tp->tp_free(obj);
-    Py_DECREF(tp);
+    _Py_DECREF_TYPE(tp);
 }
 
 

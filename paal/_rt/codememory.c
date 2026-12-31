@@ -24,6 +24,7 @@
 #include "vec.h"
 
 #include "internal/pycore_lock.h"  // PyMutex_LockFlags (the code arena)
+#include "internal/pycore_object.h"  // _Py_DECREF_TYPE
 
 
 #ifndef MAP_ANONYMOUS
@@ -1503,7 +1504,7 @@ code_memory_dealloc(PyObject *obj)
 
     PyTypeObject *tp = Py_TYPE(obj);
     tp->tp_free(obj);
-    Py_DECREF(tp);
+    _Py_DECREF_TYPE(tp);
 }
 
 
