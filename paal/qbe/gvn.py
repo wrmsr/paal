@@ -17,6 +17,7 @@ from . import util
 from .cfg import dom
 from .cfg import dom_spans
 from .cfg import fill_cfg
+from .cfg import fill_dom
 from .cfg import fill_loop
 from .cfg import reachesnotvia
 from .check import check
@@ -667,6 +668,198 @@ class _Gvn:
                 if not optab[i.op].pinned and self._gvndup(i, False) is i:
                     util.add_ins(s.ins, i)
 
+    @staticmethod
+    def _no_zeroval(_fn: Fn, _b: Blk, _r: Ref, _cls: int) -> tuple[bool, int]:
+        return False, 0
+
+    def _has_trivial_phi(self, fn: Fn) -> bool:
+        for n in range(fn.nblk):
+            b = fn.rpo[n]
+            p = b.phi
+            while p is not None:
+                r = R
+                trivial = True
+                for k in range(p.narg):
+                    a = p.arg[k]
+                    if not req(a, p.to):
+                        if req(r, R):
+                            r = a
+                        elif not req(a, r):
+                            trivial = False
+                            break
+
+                if trivial and not req(r, R):
+                    return True
+                p = p.link
+        return False
+
+    def _rebuildcfg_live(self, fn: Fn) -> None:
+        """
+        Rebuild CFG after folding constant branches in post-RPO cleanup, rescuing any pure instruction in newly
+        unreachable blocks that is still referenced by a surviving block (e.g. via pass-1 cross-block GVN).
+        """
+
+        nblk = fn.nblk
+        rpo = list(fn.rpo)
+        fill_cfg(fn)
+
+        live_tmps: set[int] = set()
+        for b in fn.rpo:
+            p = b.phi
+            while p is not None:
+                for a in p.arg:
+                    if ref_type(a) == RTMP and ref_val(a) >= TMP0:
+                        live_tmps.add(ref_val(a))
+                p = p.link
+
+            for i in b.ins:
+                if i.op == O.coldmap:
+                    for vr in fn.cold_sites[rsval(i.arg0)].vals:
+                        if ref_type(vr) == RTMP and ref_val(vr) >= TMP0:
+                            live_tmps.add(ref_val(vr))
+                else:
+                    if ref_type(i.arg0) == RTMP and ref_val(i.arg0) >= TMP0:
+                        live_tmps.add(ref_val(i.arg0))
+                    if ref_type(i.arg1) == RTMP and ref_val(i.arg1) >= TMP0:
+                        live_tmps.add(ref_val(i.arg1))
+
+            if ref_type(b.jmp.arg) == RTMP and ref_val(b.jmp.arg) >= TMP0:
+                live_tmps.add(ref_val(b.jmp.arg))
+
+        rescued: list[Ins] = []
+        for n in range(nblk - 1, -1, -1):
+            b = rpo[n]
+            if b.id != -1:
+                continue
+
+            for idx in range(len(b.ins) - 1, -1, -1):
+                i = b.ins[idx]
+                if (
+                        not optab[i.op].pinned and
+                        ref_type(i.to) == RTMP and
+                        ref_val(i.to) in live_tmps
+                ):
+                    rescued.append(i)
+                    if ref_type(i.arg0) == RTMP and ref_val(i.arg0) >= TMP0:
+                        live_tmps.add(ref_val(i.arg0))
+                    if ref_type(i.arg1) == RTMP and ref_val(i.arg1) >= TMP0:
+                        live_tmps.add(ref_val(i.arg1))
+
+        if rescued:
+            s = nn(fn.start)
+            for i in reversed(rescued):
+                util.add_ins(s.ins, i)
+
+    def _cleanup_trivial_phis(self, fn: Fn, *, cfg_rebuilt: bool) -> bool:
+        """
+        Eliminate trivial phis exposed by back-edge GVN deduplication or CFG folding, then locally re-normalize and
+        fold affected instructions and constant branches so post-GVN invariants (commutative constants in `arg1`,
+        two-constant ops folded, constant `jnz` lowered to `jmp`) always hold. Returns whether CFG was rebuilt.
+        """
+
+        if not self._has_trivial_phi(fn):
+            return False
+
+        rebuilt = False
+        need_dom = cfg_rebuilt
+        for _ in range(4):
+            if need_dom:
+                fill_dom(fn)
+                need_dom = False
+
+            fill_use(fn)
+
+            # Drop dead pure instructions (in particular unused ops rescued into `fn.start` by pass 1's `_rebuildcfg`
+            # whose operands lived in pruned blocks) using a local use-count array so `use_tag`/`use_obj` stay intact.
+            live_nuse = [t.nuse for t in fn.tmp]
+            dead_any = False
+            for n in range(fn.nblk - 1, -1, -1):
+                b = fn.rpo[n]
+                for idx in range(len(b.ins) - 1, -1, -1):
+                    i = b.ins[idx]
+                    if (
+                            i.op != _ONOP and
+                            PIN[i.op] == 0 and
+                            ref_type(i.to) == RTMP and
+                            (rv := ref_val(i.to)) >= TMP0 and
+                            live_nuse[rv] == 0
+                    ):
+                        if ref_type(i.arg0) == RTMP and (rv0 := ref_val(i.arg0)) >= TMP0:
+                            live_nuse[rv0] -= 1
+                        if ref_type(i.arg1) == RTMP and (rv1 := ref_val(i.arg1)) >= TMP0:
+                            live_nuse[rv1] -= 1
+                        nopify(i)
+                        dead_any = True
+
+            if dead_any:
+                fill_use(fn)
+
+            b_walk = fn.start
+            while b_walk is not None:
+                p = b_walk.phi
+                while p is not None:
+                    p.visit = 0
+                    p = p.link
+                b_walk = b_walk.link
+
+            changed = False
+            cfg_changed = False
+            for n in range(fn.nblk):
+                b = fn.rpo[n]
+                if b.phi is not None and self._dedupphi(fn, b):
+                    changed = True
+
+                for i in b.ins:
+                    if i.op == _ONOP:
+                        continue
+
+                    self._norm_commute(fn, i)
+                    if PIN[i.op] == 1:
+                        continue
+
+                    if self._simplify_cmp_ext(fn, b, i):
+                        changed = True
+                        continue
+
+                    r = copy.copyref(fn, b, i, self.con01, self._no_zeroval)
+                    if ref_type(r) != RTMP or ref_val(r) != 0:
+                        self._killins(fn, i, r)
+                        changed = True
+                        continue
+
+                    if ref_type(i.arg0) == RCON:
+                        r = foldref(self._ctx, fn, i)
+                        if ref_type(r) != RTMP or ref_val(r) != 0:
+                            self._killins(fn, i, r)
+                            changed = True
+                            continue
+
+                if b.jmp.type == J.jnz:
+                    if b.s1 is b.s2:
+                        b.s2 = None
+                        b.jmp.type = J.jmp
+                        b.jmp.arg = R
+                        cfg_changed = True
+                        changed = True
+                    elif (vv := is_con_bits(fn, b.jmp.arg)) is not None:
+                        if (vv & 0xFFFFFFFF) == 0:
+                            b.s1 = b.s2
+                        b.s2 = None
+                        b.jmp.type = J.jmp
+                        b.jmp.arg = R
+                        cfg_changed = True
+                        changed = True
+
+            if cfg_changed:
+                self._rebuildcfg_live(fn)
+                rebuilt = True
+                need_dom = True
+
+            if not changed:
+                break
+
+        return rebuilt
+
     def gvn_ex(self, fn: Fn) -> tuple[bool, bool]:
         """
         Requires rpo pred ssa use; recreates rpo preds when jumps fold; breaks use ssa (GCM fixes ssa).
@@ -717,43 +910,6 @@ class _Gvn:
                 self._dedupins(fn, b, i)
             self._dedupjmp(fn, b)
 
-        # Back-edge instructions deduplicated later in RPO can rewrite loop-header phi arguments to the phi itself
-        # (e.g. hoisted loads), leaving trivial phis that a second lightweight phi sweep eliminates cleanly.
-        post_phi_changed = False
-        while True:
-            phi_ch = False
-            for n in range(fn.nblk):
-                b = fn.rpo[n]
-                if b.phi is not None and self._dedupphi(fn, b):
-                    phi_ch = True
-                    post_phi_changed = True
-            if not phi_ch:
-                break
-
-        if post_phi_changed:
-            # Eliminating a phi to a constant can turn a downstream `jnz %phi` into a constant `jnz`, which `isel`
-            # expects GVN to have folded to `jmp`.
-            for n in range(fn.nblk):
-                b = fn.rpo[n]
-                if b.jmp.type != J.jnz:
-                    continue
-
-                if b.s1 is b.s2:
-                    b.s2 = None
-                    b.jmp.type = J.jmp
-                    b.jmp.arg = R
-                    self._cfg_changed = True
-                    continue
-
-                vv = is_con_bits(fn, b.jmp.arg)
-                if vv is not None:
-                    if (vv & 0xFFFFFFFF) == 0:
-                        b.s1 = b.s2
-                    b.s2 = None
-                    b.jmp.type = J.jmp
-                    b.jmp.arg = R
-                    self._cfg_changed = True
-
         # The queries above use the existing dominator tree, even as edges are folded. Rebuilding renumbers blocks.
         self._first, self._last = None, []
         self._branch_ranges = []
@@ -763,6 +919,9 @@ class _Gvn:
             self._rebuildcfg(fn)
         self._gvntbl = {}
         self._jnzs = {}
+
+        if self._cleanup_trivial_phis(fn, cfg_rebuilt=rebuilt_cfg):
+            rebuilt_cfg = True
 
         if self._ctx.debug['G']:
             sys.stderr.write('\n> After GVN:\n')

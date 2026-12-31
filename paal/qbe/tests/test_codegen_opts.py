@@ -1257,3 +1257,99 @@ export function l $loop_add_no_clone(l %n) {
         '}\n',
     )
     assert out.strip() == 'ok'
+
+
+def test_gvn_post_rpo_trivial_phi_folds_downstream_mul_and_jnz():
+    """
+    A loop phi made trivial to a constant by back-edge GVN deduplication must re-normalize and fold downstream
+    instructions (e.g. `mul 0, 48` -> `0`, `mul 0, %x` -> `0`, `jnz 0` -> `jmp`) instead of reaching amd64 `isel`
+    as an unencodable two-constant `imulq $0, %r`.
+    """
+
+    il = """
+export function l $loop_zero_phi_mul(l %n, l %x) {
+@start
+    jmp @head
+@head
+    %i =l phi @start 0, @body %i1
+    %z =l phi @start 0, @body %z_next
+    %acc =l phi @start 0, @body %acc1
+    %p =l mul %z, 48
+    %q =l mul %z, %x
+    %t =l add %p, %q
+    %acc1 =l add %acc, %t
+    %c =w csltl %i, %n
+    jnz %c, @body, @exit
+@body
+    %i1 =l add %i, 1
+    %z_next =l add %z, 0
+    jmp @head
+@exit
+    ret %acc1
+}
+export function l $loop_const_phi_jnz(l %n) {
+@start
+    jmp @head
+@head
+    %i =l phi @start 0, @latch %i1
+    %flag =w phi @start 1, @latch %flag_next
+    jnz %flag, @take, @skip
+@take
+    %i1 =l add %i, 1
+    jmp @latch
+@skip
+    ret 999
+@latch
+    %flag_next =w or %flag, 0
+    %c =w csltl %i1, %n
+    jnz %c, @head, @done
+@done
+    ret %i1
+}
+export function l $pruned_blk_dead_chain_with_trivial_phi(l %p, l %n) {
+@start
+    %zero =w copy 0
+    jnz %zero, @dead, @head
+@dead
+    %ld =w loadw %p
+    %m =w and %ld, 1
+    %nz =w cnew %m, 0
+    jmp @head
+@head
+    %i =l phi @start 0, @dead 0, @latch %i1
+    %k =w phi @start 1, @dead %nz, @latch %k_next
+    %c =w csltl %i, %n
+    jnz %c, @latch, @done
+@latch
+    %i1 =l add %i, 1
+    %k_next =w or %k, 0
+    jmp @head
+@done
+    %r =l extsw %k
+    ret %r
+}
+"""
+    asm_x = _compile_both_and_check_parity(il, 'amd64')
+    assert 'imul' not in asm_x, asm_x
+    _compile_both_and_check_parity(il, 'arm64')
+
+    if platform.machine() not in ('x86_64', 'AMD64') or shutil.which('cc') is None:
+        return
+
+    out = _run_native_amd64(
+        il,
+        '#include <stdint.h>\n'
+        '#include <stdio.h>\n'
+        'extern int64_t loop_zero_phi_mul(int64_t n, int64_t x);\n'
+        'extern int64_t loop_const_phi_jnz(int64_t n);\n'
+        'extern int64_t pruned_blk_dead_chain_with_trivial_phi(int32_t *p, int64_t n);\n'
+        'int main(void) {\n'
+        '  int32_t v = 7;\n'
+        '  if (loop_zero_phi_mul(10, 7) != 0) return 1;\n'
+        '  if (loop_const_phi_jnz(5) != 5) return 2;\n'
+        '  if (pruned_blk_dead_chain_with_trivial_phi(&v, 4) != 1) return 3;\n'
+        '  printf("ok\\n");\n'
+        '  return 0;\n'
+        '}\n',
+    )
+    assert out.strip() == 'ok'
