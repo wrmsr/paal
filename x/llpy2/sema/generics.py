@@ -161,12 +161,15 @@ def unify_stype(
         if isinstance(concrete, PtrSType):
             unify_stype(pattern.elem, concrete.elem, bindings, allow_ptr_ref_coerce=allow_ptr_ref_coerce)
             return
+
         if allow_ptr_ref_coerce and isinstance(concrete, RefSType):
             unify_stype(pattern.elem, concrete.elem, bindings, allow_ptr_ref_coerce=allow_ptr_ref_coerce)
             return
+
         if isinstance(concrete, ArraySType):
             unify_stype(pattern.elem, concrete.elem, bindings, allow_ptr_ref_coerce=allow_ptr_ref_coerce)
             return
+
         return
 
     if isinstance(pattern, RefSType):
@@ -189,11 +192,13 @@ def unify_stype(
         if (pattern.origin_name or pattern.name) == (concrete.origin_name or concrete.name):
             for pa, ca in zip(pattern.type_args, concrete.type_args):
                 unify_stype(pa, ca, bindings, allow_ptr_ref_coerce=allow_ptr_ref_coerce)
+
         return
 
     if isinstance(pattern, FnPtrSType) and isinstance(concrete, FnPtrSType):
         for (_, pp), (_, cp) in zip(pattern.sig.params, concrete.sig.params):
             unify_stype(pp, cp, bindings, allow_ptr_ref_coerce=allow_ptr_ref_coerce)
+
         unify_stype(pattern.sig.ret, concrete.sig.ret, bindings, allow_ptr_ref_coerce=allow_ptr_ref_coerce)
 
 

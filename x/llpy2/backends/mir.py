@@ -359,29 +359,39 @@ class MirEmitter:
 
     def _mir_ty(self, ty: SType) -> Ty | None:
         raw = strip_atomic_st(decay_st(ty))
+
         if isinstance(raw, VoidSType):
             return None
+
         if isinstance(raw, (PtrSType, RefSType)):
             return Ty.L
+
         if isinstance(raw, ScalarSType):
             cty = strip_atomic(raw.ctype)
+
             if isinstance(cty, FloatType):
                 return Ty.S if cty.kind is FloatKind.FLOAT else Ty.D
+
             if is_integer_type(cty):
                 return Ty.L if self._layout.size_of(cty) == 8 else Ty.W
+
             if isinstance(cty, PtrType):
                 return Ty.L
+
         if isinstance(raw, StructSType):
             return Ty.L  # stack slot pointer for aggregate values inside MIR
+
         raise LowerError(f'unsupported SType in MirEmitter: {ty!r}')
 
     def _load_op(self, ty: SType) -> str | None:
         raw = strip_atomic_st(ty)
         if not isinstance(raw, ScalarSType):
             return None
+
         cty = strip_atomic(raw.ctype)
         if not isinstance(cty, IntType):
             return None
+
         sz = self._layout.size_of(cty)
         if sz == 1:
             return 'loadsb' if cty.signed else 'loadub'
@@ -389,20 +399,24 @@ class MirEmitter:
             return 'loadsh' if cty.signed else 'loaduh'
         if sz == 4:
             return 'loadsw' if cty.signed else 'loaduw'
+
         return None
 
     def _store_op(self, ty: SType) -> str | None:
         raw = strip_atomic_st(ty)
         if not isinstance(raw, ScalarSType):
             return None
+
         cty = strip_atomic(raw.ctype)
         if not isinstance(cty, IntType):
             return None
+
         sz = self._layout.size_of(cty)
         if sz == 1:
             return 'storeb'
         if sz == 2:
             return 'storeh'
+
         return None
 
     def _is_signed(self, ty: SType) -> bool:
@@ -414,9 +428,11 @@ class MirEmitter:
 
     def _cmp_op(self, op: SCmpOp, ty: SType) -> str:
         raw = strip_atomic_st(decay_st(ty))
+
         if is_float_st(raw):
             mty = self._mir_ty(raw)
             suf = 's' if mty is Ty.S else 'd'
+
             return {
                 SCmpOp.EQ: f'ceq{suf}',
                 SCmpOp.NE: f'cne{suf}',
@@ -425,13 +441,16 @@ class MirEmitter:
                 SCmpOp.GT: f'cgt{suf}',
                 SCmpOp.GE: f'cge{suf}',
             }[op]
+
         mty = self._mir_ty(raw)
         suf = 'l' if mty is Ty.L else 'w'
         if op is SCmpOp.EQ:
             return f'ceq{suf}'
         if op is SCmpOp.NE:
             return f'cne{suf}'
+
         sign = 's' if self._is_signed(raw) else 'u'
+
         return {
             SCmpOp.LT: f'c{sign}lt{suf}',
             SCmpOp.LE: f'c{sign}le{suf}',
@@ -1016,24 +1035,34 @@ class MirEmitter:
 
         if op is SBinOpKind.ADD:
             return b.add(lc, rc, ty=mty)
+
         if op is SBinOpKind.SUB:
             return b.sub(lc, rc, ty=mty)
+
         if op is SBinOpKind.MUL:
             return b.mul(lc, rc, ty=mty)
+
         if op is SBinOpKind.DIV:
             return b.div(lc, rc, ty=mty) if (signed or is_float_st(out_ty)) else b.udiv(lc, rc, ty=mty)
+
         if op is SBinOpKind.REM:
             return b.rem(lc, rc, ty=mty) if signed else b.urem(lc, rc, ty=mty)
+
         if op is SBinOpKind.AND:
             return b.and_(lc, rc, ty=mty)
+
         if op is SBinOpKind.OR:
             return b.or_(lc, rc, ty=mty)
+
         if op is SBinOpKind.XOR:
             return b.xor(lc, rc, ty=mty)
+
         if op is SBinOpKind.SHL:
             return b.shl(lc, rc, ty=mty)
+
         if op is SBinOpKind.SHR:
             return b.sar(lc, rc, ty=mty) if signed else b.shr(lc, rc, ty=mty)
+
         raise LowerError(f'unsupported binop in MirEmitter: {op}')
 
     def _emit_atomic(self, expr: SAtomicOp) -> Value:
@@ -1061,10 +1090,13 @@ class MirEmitter:
     def _to_cond(self, val: Value, ty: SType) -> Value:
         b = self._cur_b()
         mty = check.not_none(self._mir_ty(decay_st(ty)))
+
         if mty is Ty.W:
             return b.cmp('cnew', val, ScalarConst(0), ty=Ty.W)
+
         if mty is Ty.L:
             return b.cmp('cnel', val, ScalarConst(0), ty=Ty.W)
+
         return b.cmp('cned', val, b.from_bits(Const(0)), ty=Ty.W)
 
     def _convert(self, val: Value, src_ty: SType, dst_ty: SType) -> Value:
@@ -1083,14 +1115,17 @@ class MirEmitter:
             return val
 
         b = self._cur_b()
+
         if sm is Ty.W and dm is Ty.L:
             d = b.tmp()
             b.emit(Conv(d, Ty.L, 'extsw' if self._is_signed(clean_src) else 'extuw', val))
             return d
+
         if sm is Ty.L and dm is Ty.W:
             d = b.tmp()
             b.emit(MirCopy(d, Ty.W, val))
             return d
+
         if dm is Ty.D and sm in (Ty.W, Ty.L):
             op = (
                 ('sltof' if self._is_signed(clean_src) else 'ultof')
@@ -1100,6 +1135,7 @@ class MirEmitter:
             d = b.tmp()
             b.emit(Conv(d, Ty.D, op, val))
             return d
+
         if sm is Ty.D and dm in (Ty.W, Ty.L):
             op = 'dtosi' if self._is_signed(clean_dst) else 'dtoui'
             d = b.tmp()

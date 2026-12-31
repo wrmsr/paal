@@ -332,10 +332,13 @@ class IrToMirEmitter:
                     raise LowerError(f'unsupported IR instruction for MIR emitter: {type(inst).__name__}')
 
             term = blk.term
+
             if isinstance(term, Jump):
                 b.jmp(lbl_map[term.target])
+
             elif isinstance(term, Branch):
                 b.jnz(v_of(term.cond), lbl_map[term.if_true], lbl_map[term.if_false])
+
             elif isinstance(term, Switch):
                 sv = v_of(term.value)
                 sty = _ir_val_scalar_ty(term.value)
@@ -348,6 +351,7 @@ class IrToMirEmitter:
                         b.block(nxt_lbl)
                 if not term.cases:
                     b.jmp(lbl_map[term.default])
+
             elif isinstance(term, Return):
                 ret_v: Value | None = v_of(term.value) if term.value is not None else None
                 if inline_exit is not None:
@@ -356,8 +360,10 @@ class IrToMirEmitter:
                     b.jmp(inline_exit)
                 else:
                     b.ret(ret_v)
+
             elif isinstance(term, Unreachable):
                 b.ret(None)
+
             else:
                 raise LowerError(f'unsupported IR terminator for MIR emitter: {type(term).__name__}')
 
@@ -374,30 +380,40 @@ def _emit_mir_binop(
 ) -> Temp:
     if op is BinOpKind.ADD:
         return b.add(lhs, rhs, ty=mty)
+
     if op is BinOpKind.SUB:
         return b.sub(lhs, rhs, ty=mty)
+
     if op is BinOpKind.MUL:
         return b.mul(lhs, rhs, ty=mty)
+
     if op is BinOpKind.DIV:
         if isinstance(ir_ty, ScalarType) and not ir_ty.is_signed and not ir_ty.is_float:
             return b.udiv(lhs, rhs, ty=mty)
         return b.div(lhs, rhs, ty=mty)
+
     if op is BinOpKind.REM:
         if isinstance(ir_ty, ScalarType) and not ir_ty.is_signed:
             return b.urem(lhs, rhs, ty=mty)
         return b.rem(lhs, rhs, ty=mty)
+
     if op is BinOpKind.AND:
         return b.and_(lhs, rhs, ty=mty)
+
     if op is BinOpKind.OR:
         return b.or_(lhs, rhs, ty=mty)
+
     if op is BinOpKind.XOR:
         return b.xor(lhs, rhs, ty=mty)
+
     if op is BinOpKind.SHL:
         return b.shl(lhs, rhs, ty=mty)
+
     if op is BinOpKind.SHR:
         if isinstance(ir_ty, ScalarType) and ir_ty.is_signed:
             return b.sar(lhs, rhs, ty=mty)
         return b.shr(lhs, rhs, ty=mty)
+
     raise LowerError(f'unsupported binop for MIR: {op}')
 
 
@@ -414,22 +430,28 @@ def _emit_mir_cast(
 
     sm = check.not_none(_ir_to_mir_ty(src_ty))
     dm = check.not_none(_ir_to_mir_ty(dst_ty))
+
     if sm is dm:
         return src
+
     if sm is Ty.W and dm is Ty.L:
         d = b.tmp()
         b.emit(Conv(d, Ty.L, 'extsw' if src_ty.is_signed else 'extuw', src))
         return d
+
     if sm is Ty.L and dm is Ty.W:
         return b.copy(src, ty=Ty.W)
+
     if dm is Ty.D and sm in (Ty.W, Ty.L):
         op = ('sltof' if src_ty.is_signed else 'ultof') if sm is Ty.L else ('swtof' if src_ty.is_signed else 'uwtof')
         d = b.tmp()
         b.emit(Conv(d, Ty.D, op, src))
         return d
+
     if sm is Ty.D and dm in (Ty.W, Ty.L):
         op = 'dtosi' if dst_ty.is_signed else 'dtoui'
         d = b.tmp()
         b.emit(Conv(d, dm, op, src))
         return d
+
     raise LowerError(f'unsupported MIR cast {src_ty!r} -> {dst_ty!r}')

@@ -489,9 +489,11 @@ class Llpy2Simulator:
             copy_reg = _SimRegion(sz, name=f'val:{ty.name}')
             copy_reg.buf[:sz] = reg.buf[ptr.offset:ptr.offset + sz]
             return SimPtr(copy_reg, 0, ty)
+
         if isinstance(ty, ArraySType):
             sz = self._types.size_of(ty)
             return SimPtr(ptr.region, ptr.offset, ty.elem, bound_lo=ptr.offset, bound_hi=ptr.offset + sz)
+
         return self._read_scalar(ptr, ty)
 
     def _write_value(self, ptr: SimPtr, ty: SType, val: ta.Any) -> None:
@@ -502,22 +504,30 @@ class Llpy2Simulator:
             sreg = self._check_access(sp, sz, f'copy({ty.name})')
             dreg.buf[ptr.offset:ptr.offset + sz] = sreg.buf[sp.offset:sp.offset + sz]
             return
+
         self._write_scalar(ptr, ty, val)
 
     def _convert(self, val: ta.Any, src_ty: SType, dst_ty: SType) -> ta.Any:
         clean_dst = strip_atomic_st(dst_ty)
+
         if isinstance(clean_dst, (StructSType, VoidSType)):
             return val
+
         if is_bool_st(clean_dst):
             return _is_truthy(val)
+
         if isinstance(clean_dst, (PtrSType, RefSType)):
             if isinstance(val, SimPtr):
                 return SimPtr(val.region, val.offset, clean_dst.elem, bound_lo=val.bound_lo, bound_hi=val.bound_hi)
+
             return self._int_to_ptr(int(val), clean_dst.elem)
+
         if is_float_st(clean_dst):
             return float(val)
+
         if isinstance(val, SimPtr):
             return _wrap_int(self._ptr_to_int(val), clean_dst, self._types)
+
         return _wrap_int(int(val), clean_dst, self._types)
 
     ##
@@ -876,13 +886,16 @@ class Llpy2Simulator:
 
         if isinstance(expr, SZeroInit):
             sz = self._types.size_of(expr.ty)
+
             if isinstance(expr.ty, (StructSType, ArraySType)):
                 reg = _SimRegion(sz, name='zero_init')
                 self._register_region(reg)
                 frame_regions.append(reg)
                 return SimPtr(reg, 0, expr.ty)
+
             if isinstance(expr.ty, (PtrSType, RefSType)):
                 return SimPtr(None, 0, expr.ty.elem)
+
             return 0.0 if is_float_st(expr.ty) else 0
 
         if isinstance(expr, SStackAlloc):
@@ -921,38 +934,54 @@ class Llpy2Simulator:
 
         if is_float_st(out_ty):
             a, b = float(lv), float(rv)
+
             if op is SBinOpKind.ADD:
                 return a + b
+
             if op is SBinOpKind.SUB:
                 return a - b
+
             if op is SBinOpKind.MUL:
                 return a * b
+
             if op is SBinOpKind.DIV:
                 return a / b
+
             raise Llpy2Error(f'unsupported float binop: {op}')
 
         a_i = _wrap_int(int(self._convert(lv, lty, out_ty)), out_ty, self._types)
         b_i = _wrap_int(int(self._convert(rv, rty, out_ty)), out_ty, self._types)
+
         if op is SBinOpKind.ADD:
             res = a_i + b_i
+
         elif op is SBinOpKind.SUB:
             res = a_i - b_i
+
         elif op is SBinOpKind.MUL:
             res = a_i * b_i
+
         elif op is SBinOpKind.DIV:
             res = _c_trunc_div(a_i, b_i)
+
         elif op is SBinOpKind.REM:
             res = _c_trunc_rem(a_i, b_i)
+
         elif op is SBinOpKind.AND:
             res = a_i & b_i
+
         elif op is SBinOpKind.OR:
             res = a_i | b_i
+
         elif op is SBinOpKind.XOR:
             res = a_i ^ b_i
+
         elif op is SBinOpKind.SHL:
             res = a_i << (b_i & 63)
+
         elif op is SBinOpKind.SHR:
             res = a_i >> (b_i & 63)
+
         else:
             raise Llpy2Error(f'unsupported int binop: {op}')
         return _wrap_int(res, out_ty, self._types)
@@ -960,16 +989,22 @@ class Llpy2Simulator:
     def _cmp_vals(self, op: SCmpOp, a: ta.Any, b: ta.Any) -> bool:
         if op is SCmpOp.EQ:
             return bool(a == b)
+
         if op is SCmpOp.NE:
             return bool(a != b)
+
         if op is SCmpOp.LT:
             return bool(a < b)
+
         if op is SCmpOp.LE:
             return bool(a <= b)
+
         if op is SCmpOp.GT:
             return bool(a > b)
+
         if op is SCmpOp.GE:
             return bool(a >= b)
+
         raise Llpy2Error(f'unsupported compare op: {op}')
 
     def _eval_atomic(

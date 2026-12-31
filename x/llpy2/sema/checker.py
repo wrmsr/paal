@@ -157,50 +157,67 @@ def _join_envs(envs: ta.Sequence[dict[str, _VarInfo]]) -> dict[str, _VarInfo]:
 def _expr_reads(expr: SExpr | None, acc: set[str]) -> None:
     if expr is None:
         return
+
     if isinstance(expr, SVar):
         acc.add(expr.name)
+
     elif isinstance(expr, SField):
         _expr_reads(expr.base, acc)
+
     elif isinstance(expr, SIndex):
         _expr_reads(expr.base, acc)
         _expr_reads(expr.index, acc)
+
     elif isinstance(expr, SDeref):
         _expr_reads(expr.ptr, acc)
+
     elif isinstance(expr, SAddrOf):
         _expr_reads(expr.target, acc)
+
     elif isinstance(expr, SUnary):
         _expr_reads(expr.operand, acc)
+
     elif isinstance(expr, SBinOp):
         _expr_reads(expr.lhs, acc)
         _expr_reads(expr.rhs, acc)
+
     elif isinstance(expr, SBoolOp):
         for v in expr.values:
             _expr_reads(v, acc)
+
     elif isinstance(expr, SCompare):
         for v in expr.operands:
             _expr_reads(v, acc)
+
     elif isinstance(expr, SIfExp):
         _expr_reads(expr.cond, acc)
         _expr_reads(expr.if_true, acc)
         _expr_reads(expr.if_false, acc)
+
     elif isinstance(expr, SCall):
         for a in expr.args:
             _expr_reads(a, acc)
+
     elif isinstance(expr, SIndirectCall):
         _expr_reads(expr.callee, acc)
         for a in expr.args:
             _expr_reads(a, acc)
+
     elif isinstance(expr, SStructInit):
         for fi in expr.field_inits:
             _expr_reads(fi.value, acc)
+
     elif isinstance(expr, SCast):
         _expr_reads(expr.value, acc)
+
     elif isinstance(expr, SAtomicOp):
         _expr_reads(expr.ptr, acc)
         _expr_reads(expr.value, acc)
         _expr_reads(expr.expected_ptr, acc)
+
     elif isinstance(expr, SMove):
         _expr_reads(expr.target, acc)
+
     elif isinstance(expr, SIntrinsicCall):
         for a in expr.args:
             _expr_reads(a, acc)
@@ -211,11 +228,14 @@ def _lval_reads_for_write(target: SExpr, acc: set[str]) -> None:
 
     if isinstance(target, SVar):
         return
+
     if isinstance(target, SField):
         _expr_reads(target.base, acc)
+
     elif isinstance(target, SIndex):
         _expr_reads(target.base, acc)
         _expr_reads(target.index, acc)
+
     elif isinstance(target, SDeref):
         _expr_reads(target.ptr, acc)
 
@@ -424,16 +444,22 @@ class OwnershipChecker:
     def _root_var(self, expr: SExpr) -> str | None:
         if isinstance(expr, SVar):
             return expr.name
+
         if isinstance(expr, SField):
             return self._root_var(expr.base)
+
         if isinstance(expr, SIndex):
             return self._root_var(expr.base)
+
         if isinstance(expr, SDeref):
             return self._root_var(expr.ptr)
+
         if isinstance(expr, SAddrOf):
             return self._root_var(expr.target)
+
         if isinstance(expr, SMove):
             return self._root_var(expr.target)
+
         return None
 
     ##
@@ -533,16 +559,20 @@ class OwnershipChecker:
                             f'{self._loc(stmt.span)}: cannot overwrite unconsumed affine variable '
                             f'{info.name!r} without moving or dropping it first',
                         )
+
                     self._check_not_borrowed(info.name, env, live_after, stmt.span, action='mutate')
                     if info.is_borrow_carrying:
                         self._check_region_fit(val_origins, info.depth, info.name, stmt.span)
                         info.origins = val_origins
                     elif isinstance(info.ty, PtrSType):
                         info.origins = val_origins
+
                     info.move = _MoveState(_MoveKind.LIVE)
+
             elif isinstance(stmt.target, SGlobalRef):
                 if self._is_borrow_carrying(stmt.target.ty):
                     self._check_region_fit(val_origins, 0, stmt.target.name, stmt.span)
+
             else:
                 self._check_lval_write(stmt.target, env, live_after, stmt.span)
                 if self._is_borrow_carrying(stmt.target.ty):

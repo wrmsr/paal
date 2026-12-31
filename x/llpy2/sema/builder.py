@@ -1086,10 +1086,13 @@ class SemaBuilder:
     def _root_var_name(self, expr: SExpr) -> str | None:
         if isinstance(expr, SVar):
             return expr.name
+
         if isinstance(expr, (SField, SIndex)):
             return self._root_var_name(expr.base)
+
         if isinstance(expr, SDeref):
             return self._root_var_name(expr.ptr)
+
         return None
 
     def _build_return(self, stmt: ast.Return, sp: SourceSpan) -> SReturn:
@@ -2254,15 +2257,20 @@ class SemaBuilder:
     def _make_cast(self, val: SExpr, dst_ty: SType, sp: SourceSpan) -> SExpr:
         to_bool = isinstance(dst_ty, ScalarSType) and dst_ty == S_BOOL
         cval = val.cval
+
         if cval is not None:
             if to_bool:
                 return SConst(ty=S_BOOL, span=sp, value=bool(cval), cval=bool(cval))
+
             if isinstance(dst_ty, ScalarSType) and is_int_st(dst_ty):
                 return SConst(ty=dst_ty, span=sp, value=int(cval), cval=int(cval))
+
             if isinstance(dst_ty, ScalarSType) and not is_int_st(dst_ty):
                 return SConst(ty=dst_ty, span=sp, value=float(cval), cval=float(cval))
+
             if isinstance(dst_ty, PtrSType):
                 return SConst(ty=dst_ty, span=sp, value=int(cval), is_addr=(int(cval) != 0), cval=int(cval))
+
         return SCast(ty=dst_ty, span=sp, value=val, to_bool=to_bool)
 
     ##
@@ -2277,14 +2285,19 @@ class SemaBuilder:
     def _patch_stmt(self, s: SStmt) -> SStmt:
         if isinstance(s, SExprStmt):
             return dc.replace(s, expr=self._patch_expr(s.expr))
+
         if isinstance(s, SVarDecl):
             return dc.replace(s, init=self._patch_expr(s.init) if s.init is not None else None)
+
         if isinstance(s, SAssign):
             return dc.replace(s, target=self._patch_expr(s.target), value=self._patch_expr(s.value))
+
         if isinstance(s, SAugAssign):
             return dc.replace(s, target=self._patch_expr(s.target), value=self._patch_expr(s.value))
+
         if isinstance(s, SReturn):
             return dc.replace(s, value=self._patch_expr(s.value) if s.value is not None else None)
+
         if isinstance(s, SIf):
             return dc.replace(
                 s,
@@ -2292,8 +2305,10 @@ class SemaBuilder:
                 body=self._patch_stmts(s.body),
                 orelse=self._patch_stmts(s.orelse),
             )
+
         if isinstance(s, SWhile):
             return dc.replace(s, cond=self._patch_expr(s.cond), body=self._patch_stmts(s.body))
+
         if isinstance(s, SForRange):
             return dc.replace(
                 s,
@@ -2302,6 +2317,7 @@ class SemaBuilder:
                 step=self._patch_expr(s.step),
                 body=self._patch_stmts(s.body),
             )
+
         if isinstance(s, SMatch):
             return dc.replace(
                 s,
@@ -2309,12 +2325,14 @@ class SemaBuilder:
                 cases=tuple(dc.replace(c, body=self._patch_stmts(c.body)) for c in s.cases),
                 default_body=self._patch_stmts(s.default_body) if s.default_body is not None else None,
             )
+
         if isinstance(s, SWith):
             return dc.replace(
                 s,
                 items=tuple(dc.replace(it, guard_expr=self._patch_expr(it.guard_expr)) for it in s.items),
                 body=self._patch_stmts(s.body),
             )
+
         return s
 
     def _patch_expr(self, e: SExpr) -> SExpr:
@@ -2324,24 +2342,34 @@ class SemaBuilder:
             if e.is_method and not mut and e.callee_name in self._defined_fns:
                 mut = self._defined_fns[e.callee_name].mutates_self
             return dc.replace(e, args=patched_args, mutates_self=mut)
+
         if isinstance(e, SIndirectCall):
             return dc.replace(e, callee=self._patch_expr(e.callee), args=tuple(self._patch_expr(a) for a in e.args))
+
         if isinstance(e, SField):
             return dc.replace(e, base=self._patch_expr(e.base))
+
         if isinstance(e, SIndex):
             return dc.replace(e, base=self._patch_expr(e.base), index=self._patch_expr(e.index))
+
         if isinstance(e, SDeref):
             return dc.replace(e, ptr=self._patch_expr(e.ptr))
+
         if isinstance(e, SAddrOf):
             return dc.replace(e, target=self._patch_expr(e.target))
+
         if isinstance(e, SUnary):
             return dc.replace(e, operand=self._patch_expr(e.operand))
+
         if isinstance(e, SBinOp):
             return dc.replace(e, lhs=self._patch_expr(e.lhs), rhs=self._patch_expr(e.rhs))
+
         if isinstance(e, SBoolOp):
             return dc.replace(e, values=tuple(self._patch_expr(v) for v in e.values))
+
         if isinstance(e, SCompare):
             return dc.replace(e, operands=tuple(self._patch_expr(v) for v in e.operands))
+
         if isinstance(e, SIfExp):
             return dc.replace(
                 e,
@@ -2349,13 +2377,16 @@ class SemaBuilder:
                 if_true=self._patch_expr(e.if_true),
                 if_false=self._patch_expr(e.if_false),
             )
+
         if isinstance(e, SStructInit):
             return dc.replace(
                 e,
                 field_inits=tuple(dc.replace(fi, value=self._patch_expr(fi.value)) for fi in e.field_inits),
             )
+
         if isinstance(e, SCast):
             return dc.replace(e, value=self._patch_expr(e.value))
+
         if isinstance(e, SAtomicOp):
             return dc.replace(
                 e,
@@ -2363,8 +2394,11 @@ class SemaBuilder:
                 value=self._patch_expr(e.value) if e.value is not None else None,
                 expected_ptr=self._patch_expr(e.expected_ptr) if e.expected_ptr is not None else None,
             )
+
         if isinstance(e, SMove):
             return dc.replace(e, target=self._patch_expr(e.target))
+
         if isinstance(e, SIntrinsicCall):
             return dc.replace(e, args=tuple(self._patch_expr(a) for a in e.args))
+
         return e

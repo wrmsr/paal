@@ -503,3 +503,4 @@ class LlTypeBridge:
             return self.to_ctype(val, ns)
 
         raise TypeAnnotationError(f'unsupported llpy2 type descriptor: {desc!r}')
+
