@@ -43,6 +43,7 @@ These points are the most frequently forgotten / violated pieces of advice, kept
   `frozenset`, `frozendict`, etc.
   - They can (and often should) be annotated via the more generic `ta.Sequence` / `ta.AbstractSet` / `ta.Mapping` rather
     than their actual impl types, but that's not the important part.
+- Do not use `__all__`, for anything, anywhere!
 - **Seriously, space out your code more! Blank lines between semantic chunks and branches of multi-span if statements!**
 
 

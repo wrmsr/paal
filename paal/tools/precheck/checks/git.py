@@ -3,7 +3,7 @@ import dataclasses as dc
 import shutil
 import typing as ta
 
-from .base import Precheck
+from ..base import Precheck
 
 
 ##

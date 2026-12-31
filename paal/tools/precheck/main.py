@@ -12,13 +12,14 @@ from ...utils.srccaches import TokensCache
 from ..imports import ImportAnalyzer
 from .base import Precheck
 from .base import PrecheckContext
-from .blanklines import BlankLinesPrecheck
 from .caches import DirWalkCache
-from .git import GitBlacklistPrecheck
-from .imports import RootRelativeImportPrecheck
-from .manifests import ManifestsPrecheck
-from .scripts import ScriptPrecheck
-from .unicode import UnicodePrecheck
+from .checks.blanklines import BlankLinesPrecheck
+from .checks.git import GitBlacklistPrecheck
+from .checks.imports import RootRelativeImportPrecheck
+from .checks.imports import TransitiveImportPrecheck
+from .checks.manifests import ManifestsPrecheck
+from .checks.scripts import ScriptPrecheck
+from .checks.unicode import UnicodePrecheck
 
 
 log = logs.get_module_logger(globals())
@@ -73,7 +74,7 @@ def _check_cmd(args) -> None:
         ManifestsPrecheck.Config(),
         RootRelativeImportPrecheck.Config(),
         ScriptPrecheck.Config(),
-        #TransitiveImportPrecheck.Config(),
+        *([TransitiveImportPrecheck.Config()] if False else []),
         UnicodePrecheck.Config(),
     ]
 

@@ -72,15 +72,52 @@ class CompileReport:
         return 0
 
 
-_BITOP_OPS = frozenset(('lshift', 'rshift', 'and', 'or', 'xor'))
+_BITOP_OPS = frozenset((
+    'lshift',
+    'rshift',
+    'and',
+    'or',
+    'xor',
+))
+
 _ARITH_REPROF_OPS = frozenset({
-    0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    0,
+    1,
+    2,
+    3,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
 })
 
 
 def collect_leave_sites(
         graph: Graph,
-) -> tuple[set[int], set[int], set[int], set[int], set[int]]:
+) -> tuple[
+    set[int],
+    set[int],
+    set[int],
+    set[int],
+    set[int],
+]:
     """
     Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
     how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
@@ -94,6 +131,7 @@ def collect_leave_sites(
     int_binary_sites: set[int] = set()
     bitop_int_sites: set[int] = set()
     inline_attr_sites: set[int] = set()
+
     for block in graph.reachable():
         for op in block.ops:
             if isinstance(op, Release) and op.quiet and not op.observed and op.state is not None:

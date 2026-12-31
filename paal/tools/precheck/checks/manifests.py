@@ -1,9 +1,9 @@
 import dataclasses as dc
 import typing as ta
 
-from ...utils.manifests.globals import global_manifest_loader
-from .base import Precheck
-from .base import PrecheckContext
+from ....utils.manifests.globals import global_manifest_loader
+from ..base import Precheck
+from ..base import PrecheckContext
 
 
 ##

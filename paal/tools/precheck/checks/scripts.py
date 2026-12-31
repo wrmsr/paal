@@ -3,11 +3,11 @@ import os
 import stat
 import typing as ta
 
-from ...utils.filecache import TextFileCache
-from .. import magic
-from ..imports import ImportAnalyzer
-from .base import Precheck
-from .base import PrecheckContext
+from ....utils.filecache import TextFileCache
+from ... import magic
+from ...imports import ImportAnalyzer
+from ..base import Precheck
+from ..base import PrecheckContext
 
 
 ##

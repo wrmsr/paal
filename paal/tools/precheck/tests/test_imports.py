@@ -7,10 +7,10 @@ import typing as ta
 from ....utils import inject as inj
 from ..base import Precheck
 from ..base import PrecheckContext
-from ..imports import RootRelativeImportPrecheck
-from ..imports import TransitiveImportPrecheck
+from ..checks.imports import RootRelativeImportPrecheck
+from ..checks.imports import TransitiveImportPrecheck
+from ..checks.scripts import ScriptPrecheck
 from ..main import bind_main
-from ..scripts import ScriptPrecheck
 
 
 ##

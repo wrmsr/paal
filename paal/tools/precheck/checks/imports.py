@@ -2,11 +2,11 @@ import dataclasses as dc
 import os.path
 import typing as ta
 
-from ...utils.srccaches import HeadersCache
-from ..imports import ImportAnalyzer
-from .base import Precheck
-from .base import PrecheckContext
-from .caches import DirWalkCache
+from ....utils.srccaches import HeadersCache
+from ...imports import ImportAnalyzer
+from ..base import Precheck
+from ..base import PrecheckContext
+from ..caches import DirWalkCache
 
 
 ##
