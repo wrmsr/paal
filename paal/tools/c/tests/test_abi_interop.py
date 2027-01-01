@@ -1873,8 +1873,13 @@ int main(void) {
     }
     { BfD r = fn_bfd(3, (BfD){2, 3, 5.5}, 1.25); h = m64(h, (uint64_t)r.a); h = mf64(h, r.d); }
     { DBf r = fn_dbf(2, (DBf){-7.25, 1, 2}, 0.5); h = mf64(h, r.d); h = m64(h, (uint64_t)r.b); }
+#ifndef PAAL_TEST_ZERO_BITFIELD_ABI
+#define PAAL_TEST_ZERO_BITFIELD_ABI 1
+#endif
+#if PAAL_TEST_ZERO_BITFIELD_ABI
     { FZeroF r = fn_fzerof(4, (FZeroF){1.5f, 2.5f}, 0.25); h = mf32(h, r.f); h = mf32(h, r.g); }
     { FLongZeroF r = fn_flzf(5, (FLongZeroF){3.5f, 4.5f}, 0.75); h = mf32(h, r.f); h = mf32(h, r.g); }
+#endif
     { PackCI r = fn_packci(3, (PackCI){-4, 1000}, 7.0); h = m64(h, (uint64_t)r.c); h = m64(h, (uint64_t)r.i); }
     { PackCF r = fn_packcf(2, (PackCF){5, -1.25f}, 2.5); h = m64(h, (uint64_t)r.c); h = mf32(h, r.f); }
     { PackCL r = fn_packcl(9, (PackCL){-2, 0x100000005LL}, 4.0); h = m64(h, (uint64_t)r.c); h = m64(h, (uint64_t)r.l); }
@@ -1908,6 +1913,24 @@ int main(void) {
 """
 
 
+def _gcc_has_sysv_zero_bitfield_abi() -> bool:
+    """
+    GCC < 12.1 misclassified structs with zero-width bitfields (`{ float f; int : 0; float g; }`) as INTEGER instead
+    of SSE on SysV AMD64 (GCC PR target/102024, fixed in GCC 12.1 to match the psABI and Clang).
+    """
+
+    macros = subprocess.check_output(['gcc', '-dM', '-E', '-x', 'c', '/dev/null'], text=True, timeout=10)
+    if '#define __clang__ ' in macros:
+        return True
+    for line in macros.splitlines():
+        if line.startswith('#define __GNUC__ '):
+            try:
+                return int(line.split()[2]) >= 12
+            except (IndexError, ValueError):
+                return True
+    return True
+
+
 @pytest.mark.skipif(not (_IS_LINUX_AMD64 and _HAS_GCC), reason='requires Linux amd64 with gcc')
 def test_sysv_struct_padding_packed_bitfield_abi_interop_with_gcc(tmp_path) -> None:
     """Verify SysV AMD64 ABI parity with GCC for padding-with-float, over-aligned, bitfield, and packed structs."""
@@ -1920,18 +1943,25 @@ def test_sysv_struct_padding_packed_bitfield_abi_interop_with_gcc(tmp_path) -> N
     with open(mai_c, 'w', encoding='utf-8') as f:
         f.write(_STRUCT_ABI_CLASSIFICATION_CALLER_C)
 
+    zero_bf_flag = '1' if _gcc_has_sysv_zero_bitfield_abi() else '0'
+    gcc_def = f'-DPAAL_TEST_ZERO_BITFIELD_ABI={zero_bf_flag}'
+
     gcc_cal_o = os.path.join(td, 'gcc_cal.o')
     gcc_mai_o = os.path.join(td, 'gcc_mai.o')
     gcc_exe = os.path.join(td, 'gcc_exe')
-    subprocess.run(['gcc', '-std=gnu11', '-O2', '-c', cal_c, '-o', gcc_cal_o], check=True)
-    subprocess.run(['gcc', '-std=gnu11', '-O2', '-c', mai_c, '-o', gcc_mai_o], check=True)
+    subprocess.run(['gcc', '-std=gnu11', '-O2', gcc_def, '-c', cal_c, '-o', gcc_cal_o], check=True)
+    subprocess.run(['gcc', '-std=gnu11', '-O2', gcc_def, '-c', mai_c, '-o', gcc_mai_o], check=True)
     subprocess.run(['gcc', '-O2', gcc_mai_o, gcc_cal_o, '-o', gcc_exe], check=True)
     gcc_out = subprocess.check_output([gcc_exe], text=True, timeout=10).strip()
 
     bundle = _probe_host_bundle()
     vfs = bundle.build_vfs()
     drv = CompilerDriver(verify_ir=True)
-    cfg = CompileConfig(target=bundle.target, preprocess=bundle.preprocess, optimize=OptimizeConfig(level=2))
+    pp = dc.replace(
+        bundle.preprocess,
+        defines=(*bundle.preprocess.defines, ('PAAL_TEST_ZERO_BITFIELD_ABI', zero_bf_flag)),
+    )
+    cfg = CompileConfig(target=bundle.target, preprocess=pp, optimize=OptimizeConfig(level=2))
     p_cal = drv.compile_unit(SourceInput(cal_c, _STRUCT_ABI_CLASSIFICATION_CALLEE_C), config=cfg, vfs=vfs)
     p_mai = drv.compile_unit(SourceInput(mai_c, _STRUCT_ABI_CLASSIFICATION_CALLER_C), config=cfg, vfs=vfs)
     with open(gcc_cal_o, 'rb') as f:

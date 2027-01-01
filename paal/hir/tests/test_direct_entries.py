@@ -1300,8 +1300,13 @@ def test_frameless_viter_loadstack_seven_args_and_zero_refcount_leak() -> None:
     want_oth = _drive_all([1, 2, 3], 10, 20, 30, other_inst)
 
     with _session():
-        for fn in (_sum_list, _sum_vtuple, _seven, _check_sub_and_len, _owned_stack_deopt):
-            drive(_drive_all, [([1, 2, 3], 10, 20, 30, sub_inst)], until=fn)
+        # Warm each callee directly before driving `_drive_all`, otherwise `_drive_all` can promote to Tier-2 and
+        # inline small callees like `_seven` before they finish promoting past `hir_first`.
+        drive(_sum_list, [([1, 2, 3], 3)], until=_sum_list)
+        drive(_sum_vtuple, [(10, 20, 30)], until=_sum_vtuple)
+        drive(_seven, [(10, 20, 30, 1, 2, 3, 4)], until=_seven)
+        drive(_check_sub_and_len, [(sub_inst, [1, 2, 3])], until=_check_sub_and_len)
+        drive(_owned_stack_deopt, [([1, 2, 3], 5)], until=_owned_stack_deopt)
         drive(_drive_all, [([1, 2, 3], 10, 20, 30, sub_inst)], until=_drive_all)
         assert wait_jit_idle()
         for fn in (_sum_list, _sum_vtuple, _seven, _check_sub_and_len, _owned_stack_deopt):
