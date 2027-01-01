@@ -139,7 +139,7 @@ def link_object_from_module(name: str, arch: Arch, mod: Module) -> LinkObject:
     local_names = {
         s.name for s in mod.symbols.values()
         if s.binding is SymbolBinding.LOCAL and isinstance(s.defn, SectionSymbolDef)
-    }
+    } | {f'$section${sec.kind.name}' for sec in mod.sections}
 
     sections: dict[SectionKind, LinkSection] = {}
     for sec in mod.sections:
@@ -162,7 +162,21 @@ def link_object_from_module(name: str, arch: Arch, mod: Module) -> LinkObject:
             entry_priorities=dict(sec.entry_priorities),
         )
 
-    syms: list[LinkSymbol] = []
+    syms: list[LinkSymbol] = [
+        LinkSymbol(
+            name=f'$section${sec.kind.name}',
+            section=sec.kind,
+            offset=0,
+            size=0,
+            alignment=1,
+            is_global=False,
+            is_weak=False,
+            is_func=False,
+            is_tls=sec.kind in (SectionKind.TDATA, SectionKind.TBSS),
+            is_hidden=True,
+        )
+        for sec in mod.sections
+    ]
     for sym in mod.symbols.values():
         if isinstance(sym.defn, SectionSymbolDef):
             sk = sym.defn.section.kind

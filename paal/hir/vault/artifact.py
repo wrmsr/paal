@@ -529,7 +529,12 @@ def _to_tree(obj: object) -> ta.Any:
     raise ArtifactFormatError(f'unserializable type: {tp}')
 
 
-def _from_tree(node: object) -> ta.Any:
+_MAX_TREE_DEPTH = 64
+
+
+def _from_tree(node: object, _depth: int = 0) -> ta.Any:
+    if _depth > _MAX_TREE_DEPTH:
+        raise ArtifactFormatError('maximum tree nesting depth exceeded')
     if type(node) is not tuple:
         if type(node) in _PRIMITIVE_TYPES:
             return node
@@ -547,9 +552,10 @@ def _from_tree(node: object) -> ta.Any:
 
     # Most records are leaves. Keep the validated tuple for these and recurse only for nested fields.
     fields = node[1:]
+    next_depth = _depth + 1
     for x in fields:
         if type(x) not in _PRIMITIVE_TYPES:
-            decoded = [v if type(v) in _PRIMITIVE_TYPES else _from_tree(v) for v in fields]
+            decoded = [v if type(v) in _PRIMITIVE_TYPES else _from_tree(v, next_depth) for v in fields]
             return _DC_CLASSES[idx](*decoded) if tag else tuple(decoded)
     return _DC_CLASSES[idx](*fields) if tag else fields
 
@@ -610,13 +616,27 @@ def encode_artifact(artifact: CachedArtifact, *, compress: bool = True) -> bytes
     return _pack_blob(1, artifact, compress=compress)
 
 
+def _check_artifact_shape(obj: object) -> CachedArtifact:
+    if (
+            not isinstance(obj, CachedArtifact) or
+            type(obj.epoch) is not str or
+            type(obj.code_digest) is not bytes or
+            not isinstance(obj.variant, VariantSpec) or
+            type(obj.variant.cpu_caps) is not int or
+            type(obj.text_bytes) is not bytes or
+            type(obj.pt_offset) is not int or
+            obj.pt_offset < 0 or
+            type(obj.patch_slots) is not tuple or
+            type(obj.validations) is not tuple
+    ):
+        raise ArtifactFormatError(f'malformed CachedArtifact: {type(obj).__name__}')
+    return obj
+
+
 def decode_artifact(data: bytes) -> CachedArtifact:
     """Verify magic/CRC32 and deserialize a `CachedArtifact`."""
 
-    obj = _unpack_blob(data, 1)
-    if not isinstance(obj, CachedArtifact):
-        raise ArtifactFormatError(f'expected CachedArtifact, got {type(obj)}')
-    return obj
+    return _check_artifact_shape(_unpack_blob(data, 1))
 
 
 def encode_variants(variants: ta.Sequence[CachedArtifact], *, compress: bool = True) -> bytes:
@@ -629,6 +649,6 @@ def decode_variants(data: bytes) -> tuple[CachedArtifact, ...]:
     """Verify magic/CRC32 and deserialize variant artifacts for one `CodeKey`."""
 
     obj = _unpack_blob(data, 2)
-    if type(obj) is not tuple or not all(isinstance(x, CachedArtifact) for x in obj):
+    if type(obj) is not tuple:
         raise ArtifactFormatError('expected tuple of CachedArtifact')
-    return obj
+    return tuple(_check_artifact_shape(x) for x in obj)

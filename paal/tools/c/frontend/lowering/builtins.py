@@ -236,6 +236,11 @@ class BuiltinLowerer:
             fb.emit(VaStart(ap_val))
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
+        if name == '__builtin_va_end':
+            if args:
+                self._lower_expr(args[0])
+            return TypedVal(IntConst(0, IR_I32), C_VOID)
+
         if name == '__builtin_va_copy':
             dst_lv = self._lower_lvalue(args[0])
             dst_ptr = self._va_list_ptr(args[0])

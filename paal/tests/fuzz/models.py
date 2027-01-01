@@ -376,6 +376,7 @@ class CoverageSample:
     bytecodes: tuple[str, ...] = ()
     vault_hits: int = 0
     vault_saves: int = 0
+    pass_chains: tuple[str, ...] = ()
     introspection: IntrospectionSample = dc.field(default_factory=IntrospectionSample)
 
     def to_dict(self) -> dict[str, ta.Any]:
@@ -392,6 +393,7 @@ class CoverageSample:
             'bytecodes': list(self.bytecodes),
             'vault_hits': self.vault_hits,
             'vault_saves': self.vault_saves,
+            'pass_chains': list(self.pass_chains),
             'introspection': self.introspection.to_dict(),
         }
 
@@ -411,6 +413,7 @@ class CoverageSample:
             bytecodes=tuple(str(x) for x in data.get('bytecodes', ())),
             vault_hits=int(data.get('vault_hits', 0)),
             vault_saves=int(data.get('vault_saves', 0)),
+            pass_chains=tuple(str(x) for x in data.get('pass_chains', ())),
             introspection=(
                 IntrospectionSample.from_dict(raw_intro)
                 if isinstance(raw_intro, ta.Mapping) else

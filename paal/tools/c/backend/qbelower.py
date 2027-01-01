@@ -6,6 +6,7 @@ from ....asm.arches import Arch
 from ....qbe.frontend import il
 from ....qbe.ir.ops import O
 from ....utils import check
+from ..configs import SymbolVisibility
 from ..errors import CodeGenError
 from ..ir import AggType
 from ..ir import Alloca
@@ -249,6 +250,7 @@ class IrToQbeLowerer:
         self._lbl_idx = 0
         self._arch: Arch = Arch.AMD64
         self._pic = False
+        self._interposable: frozenset[str] = frozenset()
         self._allow_memset_call = True
         self._allow_memcpy_call = True
         self._cur_fn_name = ''
@@ -270,6 +272,23 @@ class IrToQbeLowerer:
         self._pic = pic
         self._allow_memset_call = allow_memset_call
         self._allow_memcpy_call = allow_memcpy_call
+        is_darwin = mod.target.symbol_prefix == '_'
+        if pic and not is_darwin:
+            # In ELF shared objects (`-fPIC`), defined symbols with default visibility and external/weak/common
+            # linkage are interposable at runtime and must be addressed through the GOT (never PC32).
+            interposable: set[str] = set()
+            for g in mod.globals_:
+                if (
+                        g.linkage in (Linkage.EXTERNAL, Linkage.WEAK, Linkage.COMMON)
+                        and g.visibility is not SymbolVisibility.HIDDEN
+                ):
+                    interposable.add(g.name)
+            for fn in mod.functions:
+                if fn.linkage in (Linkage.EXTERNAL, Linkage.WEAK) and fn.visibility is not SymbolVisibility.HIDDEN:
+                    interposable.add(fn.name)
+            self._interposable = frozenset(interposable)
+        else:
+            self._interposable = frozenset()
         recs: list[il.Record] = []
         has_dbg = any(
             isinstance(inst, DbgLoc)
@@ -287,7 +306,6 @@ class IrToQbeLowerer:
         for fn in mod.functions:
             recs.extend(self._lower_function(fn))
 
-        is_darwin = mod.target.symbol_prefix == '_'
         ctors = sorted(
             (fn for fn in mod.functions if fn.is_constructor),
             key=lambda fn: (fn.constructor_priority is None, fn.constructor_priority or 0),
@@ -356,7 +374,10 @@ class IrToQbeLowerer:
         if g.section is not None:
             sec = f'"{g.section}"'
         elif g.readonly:
-            sec = '"__TEXT,__const"' if mod.target.symbol_prefix == '_' else '".rodata"'
+            # In PIC objects, read-only tables containing pointer relocations (`DataSymRef`) must land in writable
+            # `.data` rather than read-only `.rodata` / `__TEXT,__const` so dynamic linkers need no text/rodata relocs.
+            if not (self._pic and any(isinstance(it, DataSymRef) for it in g.items)):
+                sec = '"__TEXT,__const"' if mod.target.symbol_prefix == '_' else '".rodata"'
         lnk = il.Linkage(
             export=g.linkage in (Linkage.EXTERNAL, Linkage.WEAK),
             thread=g.thread_local,
@@ -393,7 +414,10 @@ class IrToQbeLowerer:
             return [il.DataItem(_qbe_data_size(item.size), il.Int(_to_s64(item.value)))]
         if isinstance(item, DataFloat):
             if item.size == 4:
-                bits = struct.unpack('<I', struct.pack('<f', item.value))[0]
+                try:
+                    bits = struct.unpack('<I', struct.pack('<f', item.value))[0]
+                except OverflowError:
+                    bits = 0xFF800000 if item.value < 0 else 0x7F800000
                 return [il.DataItem(il.Size.W, il.Int(_to_s64(bits)))]
             bits = struct.unpack('<Q', struct.pack('<d', item.value))[0]
             return [il.DataItem(il.Size.L, il.Int(_to_s64(bits)))]
@@ -476,13 +500,23 @@ class IrToQbeLowerer:
         if isinstance(v, SymAddr):
             return il.Global(
                 v.name,
-                extern=(v.extern or (v.thread_local and self._pic)),
+                extern=(v.extern or (v.thread_local and self._pic) or (v.name in self._interposable)),
                 thread=v.thread_local,
             )
         raise CodeGenError(f'unsupported IR value: {v!r}')
 
     def _lower_inst(self, inst: IrInst, out: list[il.Record]) -> None:
         if isinstance(inst, Alloca):
+            if inst.align > 16:
+                # QBE stack allocators guarantee at most 16-byte alignment (`alloc16`). Over-allocate by
+                # `align - 1` bytes and round the base pointer up to an `align`-byte boundary.
+                align = inst.align
+                raw_nm = self._fresh_tmp()
+                add_nm = self._fresh_tmp()
+                out.append(il.Ins(O.alloc16, (il.Int(inst.size + align - 1),), il.Def(raw_nm, il.Cls.L)))
+                out.append(il.Ins(O.add, (il.Temp(raw_nm), il.Int(align - 1)), il.Def(add_nm, il.Cls.L)))
+                out.append(il.Ins(O.and_, (il.Temp(add_nm), il.Int(-align)), il.Def(inst.result.name, il.Cls.L)))
+                return
             if inst.align >= 16:
                 op = O.alloc16
             elif inst.align >= 8:
@@ -493,6 +527,16 @@ class IrToQbeLowerer:
             return
 
         if isinstance(inst, DynAlloca):
+            if inst.align > 16:
+                align = inst.align
+                sz_nm = self._fresh_tmp()
+                raw_nm = self._fresh_tmp()
+                add_nm = self._fresh_tmp()
+                out.append(il.Ins(O.add, (self._val_operand(inst.size), il.Int(align - 1)), il.Def(sz_nm, il.Cls.L)))
+                out.append(il.Ins(O.alloc16, (il.Temp(sz_nm),), il.Def(raw_nm, il.Cls.L)))
+                out.append(il.Ins(O.add, (il.Temp(raw_nm), il.Int(align - 1)), il.Def(add_nm, il.Cls.L)))
+                out.append(il.Ins(O.and_, (il.Temp(add_nm), il.Int(-align)), il.Def(inst.result.name, il.Cls.L)))
+                return
             op = O.alloc16 if inst.align >= 16 else O.alloc8
             out.append(il.Ins(op, (self._val_operand(inst.size),), il.Def(inst.result.name, il.Cls.L)))
             return

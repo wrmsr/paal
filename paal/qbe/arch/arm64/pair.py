@@ -61,6 +61,7 @@ _PURE_STOP_OPS: ta.AbstractSet[int] = frozenset((
     O.salloc,
     O.swap,
     O.dbgloc,
+    O.jtaddr,
     *(op for op in range(NOP) if is_atomic_op(op)),
 ))
 

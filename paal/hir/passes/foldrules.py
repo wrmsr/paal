@@ -366,7 +366,9 @@ def _fold_truth_build_tuple(ctx: FoldCtx, op: Truth, a: ta.Annotated[BuildTuple,
     return ctx.emit_const_bool(bool(a.args))
 
 
-def _fold_truth_box_int(ctx: FoldCtx, op: Truth, a: ta.Annotated[BoxInt, STRIP_DUP]) -> FoldResult:
+def _fold_truth_box_int(ctx: FoldCtx, op: Truth, a: ta.Annotated[BoxInt, STRIP_DUP]) -> FoldResult | None:
+    if is_exact_i64_val(a.args[0]):
+        return None
     ci0 = ctx.emit_const_int(0)
     return ctx.emit(IntCompare, cond='ne', args=[a.args[0], ci0])
 
@@ -654,6 +656,8 @@ def _fold_unbox_number_box_float(ctx: FoldCtx, op: UnboxNumber, a: BoxFloat) -> 
 
 def _fold_unbox_number_box_int(ctx: FoldCtx, op: UnboxNumber, a: BoxInt) -> FoldResult | None:
     iv = a.args[0]
+    if is_exact_i64_val(iv):
+        return None
     if isinstance(iv, ConstInt):
         if abs(iv.value) <= _EXACT_FLOAT_INT:
             return ctx.emit_pinned_float(float(iv.value))
@@ -668,6 +672,8 @@ def _fold_unbox_number_mat(ctx: FoldCtx, op: UnboxNumber, a: MaterializeLocal) -
     if iv.rep is Rep.FLOAT:
         return iv
     if iv.rep is Rep.INT:
+        if is_exact_i64_val(iv):
+            return None
         if isinstance(iv, ConstInt):
             if abs(iv.value) <= _EXACT_FLOAT_INT:
                 return ctx.emit_pinned_float(float(iv.value))

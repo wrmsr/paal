@@ -317,6 +317,45 @@ def test_artifact_codec_and_corruption() -> None:
         assert decode_artifact(encode_artifact(a3, compress=comp)) == a3
 
 
+def test_artifact_deep_nesting_and_malformed_fields_fail_closed() -> None:
+    """Deeply nested trees and valid-CRC malformed `CachedArtifact` fields must fail closed cleanly."""
+
+    import marshal
+    import struct
+    import zlib
+
+    from ..artifact import _MAGIC
+    from ..loader import LoadError
+    from ..loader import materialize_artifact
+
+    def _crc_blob(payload: bytes) -> bytes:
+        return _MAGIC + struct.pack('<BBI', 1, 0, zlib.crc32(payload) & 0xFFFF_FFFF) + payload
+
+    # Deeply nested valid-CRC tuple -> ArtifactFormatError (never RecursionError).
+    deep: ta.Any = 1
+    for _ in range(120):
+        deep = (0, deep)
+    with pytest.raises(ArtifactFormatError):
+        decode_artifact(_crc_blob(marshal.dumps(deep, 4)))
+
+    # Valid-CRC CachedArtifact with wrong field types -> ArtifactFormatError.
+    art = _dummy_artifact()
+    tree = list(_to_tree(art))
+    for idx, bad_val in ((1, 123), (2, 'not_bytes'), (3, 'not_variant'), (4, 999), (5, -8)):
+        mut = list(tree)
+        mut[idx] = bad_val
+        with pytest.raises(ArtifactFormatError):
+            decode_artifact(_crc_blob(marshal.dumps(tuple(mut), 4)))
+
+    # Directly calling materialize_artifact with a malformed CachedArtifact -> LoadError (never AttributeError).
+    def _dummy(x: int) -> int:
+        return x + 1
+
+    bad_art = dc.replace(art, variant=ta.cast(ta.Any, 'bogus'))
+    with pytest.raises(LoadError):
+        materialize_artifact(bad_art, _dummy.__code__)
+
+
 def test_disk_store_variants_and_resilience() -> None:
     import os
 

@@ -111,10 +111,11 @@ def doblk(ra: _Rega, b: Blk, cur: RMap, pred_end: SavedMap | None = None) -> Non
                     rf = ra.rfree(cur, r)
                     if rf == -1:
                         check(not r < TMP0)  # not is_reg(i.to)
-                        if is_atomic_load(op):
-                            # Must-execute volatile/atomic loads need a real scratch destination register
-                            # disjoint from live-after registers (`spill` already budgeted `dead_to`).
+                        if is_atomic_load(op) or (not t_.lse and O.xaddb <= op <= O.xaddl):
+                            # Must-execute volatile/atomic loads and ARM64 LL/SC xadd need a real scratch
+                            # destination register disjoint from live-after registers (`spill` budgeted `keep_to`).
                             i.to = ra.ralloc(cur, r)
+                            rf = ref_val(i.to)
                             ra.rfree(cur, r)
 
                         elif is_atomic_rmw(op):
@@ -176,6 +177,12 @@ def doblk(ra: _Rega, b: Blk, cur: RMap, pred_end: SavedMap | None = None) -> Non
         t1 = ref_type(a1)
         v1 = ref_val(a1)
         if t0 != RMEM and t1 != RMEM:
+            early_clob = rf != -1 and not t_.lse and O.xchgb <= op <= O.xaddl
+            if early_clob:
+                if rf < 32:
+                    cur.rmask_lo = (cur.rmask_lo & U32_MASK) | (1 << rf)
+                else:
+                    cur.rmask_hi = (cur.rmask_hi & U32_MASK) | (1 << (rf - 32))
             has0 = t0 == RTMP and v0 != 0
             has1 = t1 == RTMP and v1 != 0
             if has0 and has1:
@@ -209,10 +216,16 @@ def doblk(ra: _Rega, b: Blk, cur: RMap, pred_end: SavedMap | None = None) -> Non
                 a1 = TMP(r1) if r1 != -1 else ra.ralloctry(cur, v1, False)
                 i.arg1 = a1
 
+            if early_clob:
+                if rf < 32:
+                    cur.rmask_lo = (cur.rmask_lo & U32_MASK) & (U32_MASK ^ (1 << rf))
+                else:
+                    cur.rmask_hi = (cur.rmask_hi & U32_MASK) & (U32_MASK ^ (1 << (rf - 32)))
+
             if op == copy and req(i.to, a0):
                 buf.curi += 1
 
-            if rf != -1 and (t := cur.w[rf]) != 0:
+            if not early_clob and rf != -1 and (t := cur.w[rf]) != 0:
                 if (
                         not (((cur.rmask_lo >> rf) & 1) if rf < 32 else ((cur.rmask_hi >> (rf - 32)) & 1)) and
                         ra.hint(t) == rf and

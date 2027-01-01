@@ -441,6 +441,7 @@ def build_graph(
         strict_heap: bool = True,
         relocating: bool = False,
         check_abort: ta.Callable[[], None] | None = None,
+        pass_trace_out: list[str] | None = None,
 ) -> Graph:
     """The graph of `code` as it is lowered: lifted, then every pass, verified after each."""
 
@@ -538,6 +539,8 @@ def build_graph(
                 check_abort()
             if p.run(graph):
                 changed_any = True
+                if pass_trace_out is not None:
+                    pass_trace_out.append(p.name)
                 if made.tier.speculates or passes is not None:
                     verify(graph)
         if changed_any and not made.tier.speculates and passes is None:
@@ -660,6 +663,7 @@ def generate(
         stage: Stage | None = None,
         ins_memos: InsMemos | None = None,
         diagnostics: diag.Diagnostics | None = None,
+        pass_trace_out: list[str] | None = None,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). Raises
@@ -695,6 +699,7 @@ def generate(
         direct_entries=direct_entries,
         strict_heap=strict_heap,
         check_abort=abort_cb,
+        pass_trace_out=pass_trace_out,
     )
     ast_cache = AstCache()
     owns_ins_memos = ins_memos is None
@@ -949,6 +954,7 @@ def compile_code(
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
     tier, spliced, site_plans = made.tier, made.spliced, made.site_plans
+    pass_trace: list[str] | None = [] if report_out is not None else None
     gen = generate(
         code,
         made,
@@ -963,6 +969,7 @@ def compile_code(
         stage=stage,
         ins_memos=ins_memos,
         diagnostics=diagnostics,
+        pass_trace_out=pass_trace,
     )
 
     frame_guards, site_leaves, int_binary_sites, bitop_int_sites, inline_attr_sites = collect_leave_sites(gen.graph)
@@ -985,6 +992,7 @@ def compile_code(
             frameless=fl_off is not None,
             leaves=gen.leaves,
             generic=gen.generic,
+            changed_passes=tuple(pass_trace) if pass_trace is not None else (),
         ))
 
     fl_code_bytes = len(gen.frameless_machine) if gen.frameless_machine is not None else 0

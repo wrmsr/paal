@@ -1511,7 +1511,7 @@ class ElfLinker(ObjectLinker):
             for sym in obj.symbols:
                 if sym.is_global or sym.is_common or sym.section is None:
                     continue
-                if not sym.name or sym.name.startswith(('__sec_', '.L')):
+                if not sym.name or sym.name.startswith(('__sec_', '.L', '$section$')):
                     continue
                 if sym.section not in sec_shndx or (oi, sym.name) not in resolved_locals:
                     continue

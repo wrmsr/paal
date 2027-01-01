@@ -696,7 +696,7 @@ class _Spill:
 
                 rt0 = ref_type(a0)
                 rt1 = ref_type(a1)
-                keep_to = tv >= TMP0 and rt1 == RMEM
+                keep_to = tv >= TMP0 and (rt1 == RMEM or (not t_.lse and O.xchgb <= i.op <= O.xaddl))
 
                 if tv != 0:  # not req(i.to, R)
                     if keep_to:

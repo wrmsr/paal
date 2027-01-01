@@ -514,22 +514,25 @@ class _StateMerger:
                 continue
             post = ps.objects.get(lb.vid)
             if post is not None and post.kind == 'virtual':
-                if lb.live_flag is not None:
+                p_entries = [(li, lb_i) for li, lb_i in ps.locals_.items() if lb_i.vid == lb.vid]
+                if any(lb_i.live_flag is not None for _, lb_i in p_entries):
                     tr.never_virtual_vids.add(lb.vid)
                     continue
+                p_locs = tuple(sorted(li for li, _ in p_entries))
                 self._step.materialize_object(
                     lb.vid,
                     p,
                     None,
                     ps,
                     state=None,
-                    into_locals=(lidx,),
+                    into_locals=p_locs,
                     is_edge_mat=True,
                     edge_target=blk,
                 )
-                ps.locals_.pop(lidx, None)
-                ps.slot_has_real.add(lidx)
-                merged.slot_has_real.add(lidx)
+                for li in p_locs:
+                    ps.locals_.pop(li, None)
+                    ps.slot_has_real.add(li)
+                    merged.slot_has_real.add(li)
             elif post is not None and post.kind == 'half_virtual':
                 if post.merge_block is not None:
                     vt.rejected_half_virtual.add((post.desc.alloc_op, post.merge_block))
@@ -590,7 +593,8 @@ class _StateMerger:
                         all(
                             o.desc.merge_key() == v_osts_l[0].desc.merge_key()  # type: ignore[union-attr]
                             for o in v_osts_l[1:]
-                        )
+                        ) and
+                        self._vids_exclusively_owned_for_merge(blk, live_preds, pred_states, merged, vids_seq)
                     ):
                         mv_vid = vt.alloc_vid(v_osts_l[0].desc, def_block=blk)  # type: ignore[union-attr]
                         mfields_l = self.merge_virtual_fields(
@@ -656,6 +660,35 @@ class _StateMerger:
                     if lb is not None and lb.nullable is not None:
                         tr.never_virtual_vids.add(lb.nullable.vid)
 
+    def _rollback_merge_effects(
+            self,
+            blk: Block,
+            n_phis: int,
+            n_phi_rw: int,
+            n_dead_phis: int,
+            n_couplings: int,
+            n_tr_coupled: int,
+    ) -> None:
+        eff = self._effects
+        vtable = self._vtable
+        tracker = self._tracker
+
+        for sp in eff.block_phis[blk][n_phis:]:
+            eff.placeholders.pop(sp.placeholder, None)
+        del eff.block_phis[blk][n_phis:]
+        del eff.block_phi_rewrites[blk][n_phi_rw:]
+        del eff.block_dead_phis[blk][n_dead_phis:]
+
+        stale_couplings = eff.block_merge_couplings[blk][n_couplings:]
+        if stale_couplings:
+            for mvid, _ in stale_couplings:
+                vtable.descs.pop(mvid, None)
+                vtable.vid_def_block.pop(mvid, None)
+                tracker.folded_vids.discard(mvid)
+                tracker.never_virtual_vids.discard(mvid)
+            del eff.block_merge_couplings[blk][n_couplings:]
+        del tracker.coupled_vids[n_tr_coupled:]
+
     def merge_predecessors(
             self,
             blk: Block,
@@ -665,34 +698,135 @@ class _StateMerger:
     ) -> VirtualState:
         """Merge abstract states from `live_preds` into a unified `VirtualState` at `blk`."""
 
-        merged = VirtualState()
-        pred_states = [self._effects.edge_out_state(p, blk) for p in live_preds]
+        eff = self._effects
+        tr = self._tracker
+        n_phis = len(eff.block_phis[blk])
+        n_phi_rw = len(eff.block_phi_rewrites[blk])
+        n_dead_phis = len(eff.block_dead_phis[blk])
+        n_couplings = len(eff.block_merge_couplings[blk])
+        n_tr_coupled = len(tr.coupled_vids)
+        edge_mat_no_local: set[tuple[Block, VId]] = set()
 
-        for ps in pred_states:
-            merged.slot_has_real.update(ps.slot_has_real)
+        while True:
+            merged = VirtualState()
+            pred_states = [eff.edge_out_state(p, blk) for p in live_preds]
 
-        self._merge_common_objects(blk, live_preds, pred_states, merged)
+            for ps in pred_states:
+                merged.slot_has_real.update(ps.slot_has_real)
 
-        common_aliases = set(pred_states[0].aliases.keys())
-        for ps in pred_states[1:]:
-            common_aliases &= set(ps.aliases.keys())
-        for val in common_aliases:
-            vids = {ps.aliases[val] for ps in pred_states}
-            if len(vids) == 1:
-                vid = next(iter(vids))
-                if vid in merged.objects:
-                    merged.aliases[val] = vid
+            self._merge_common_objects(blk, live_preds, pred_states, merged)
+            pre_kinds = {
+                vid: tuple(ps.objects[vid].kind if vid in ps.objects else None for ps in pred_states)
+                for vid in merged.objects
+            }
 
-        merged_vid_map: dict[tuple[VId, ...], VId] = {}
-        if not skip_ir_phis:
-            for phi in blk.phis:
-                self._merge_ir_phi(blk, phi, live_preds, pred_states, merged, merged_vid_map)
+            common_aliases = set(pred_states[0].aliases.keys())
+            for ps in pred_states[1:]:
+                common_aliases &= set(ps.aliases.keys())
+            for val in common_aliases:
+                vids = {ps.aliases[val] for ps in pred_states}
+                if len(vids) == 1:
+                    vid = next(iter(vids))
+                    if vid in merged.objects:
+                        merged.aliases[val] = vid
 
-        self._merge_locals(blk, live_preds, pred_states, merged, merged_vid_map)
-        return merged
+            merged_vid_map: dict[tuple[VId, ...], VId] = {}
+            if not skip_ir_phis:
+                for phi in blk.phis:
+                    self._merge_ir_phi(
+                        blk,
+                        phi,
+                        live_preds,
+                        pred_states,
+                        merged,
+                        merged_vid_map,
+                        edge_mat_no_local,
+                    )
+
+            self._merge_locals(blk, live_preds, pred_states, merged, merged_vid_map)
+
+            # If `_merge_ir_phi` or `_merge_locals` edge-materialized a `vid` (or nested virtual) that was already
+            # merged as virtual/half_virtual in `merged.objects`, re-run the merge on the updated predecessor states so
+            # `merged.objects`, earlier Phis, and locals see the true post-materialization state. Transitions are
+            # monotone (`virtual -> escaped`), so this converges in <= len(pre_kinds) + 1 iterations.
+            changed = any(
+                tuple(ps.objects[vid].kind if vid in ps.objects else None for ps in pred_states) != pk
+                for vid, pk in pre_kinds.items()
+            )
+            if not changed:
+                return merged
+
+            self._rollback_merge_effects(blk, n_phis, n_phi_rw, n_dead_phis, n_couplings, n_tr_coupled)
 
     ##
     # IR Phi classification
+
+    def _vids_exclusively_owned_for_merge(
+            self,
+            blk: Block,
+            live_preds: list[Block],
+            pred_states: list[VirtualState],
+            merged: VirtualState,
+            vids_seq: tuple[VId | None, ...],
+            *,
+            for_nullable: bool = False,
+    ) -> bool:
+        """
+        True iff merging source virtual `VId`s `vids_seq` into a fresh unified virtual at `blk` preserves exact
+        aliasing, mutation visibility, and object identity (`is`).
+
+        Allocating a fresh merged `VId` (or nullable wrapper `ObjState`) is sound only when no source `sv` already
+        survives independently in `merged.objects`, no source `sv` is referenced through another virtual object's
+        field slot or nullable entry on its predecessor edge, and every other IR `Phi` or live frame local at `blk`
+        touching any source `sv` shares the exact same `vids_seq`.
+        """
+
+        cfg = self._cfg
+        src_vids = {v for v in vids_seq if v is not None}
+        if not src_vids:
+            return False
+
+        if any(sv in merged.objects for sv in src_vids):
+            return False
+
+        for ps, sv in zip(pred_states, vids_seq):
+            if sv is None:
+                continue
+            for o in ps.objects.values():
+                if o.fields is not None:
+                    for sl in o.fields.values():
+                        if sl.vid == sv:
+                            return False
+            for ne in ps.nullables.values():
+                if ne.vid == sv:
+                    return False
+
+        pred_idx = {p: i for i, p in enumerate(blk.preds)}
+        for other_phi in blk.phis:
+            other_seq = tuple(
+                ps.aliases.get(other_phi.incoming[pred_idx[p]])
+                for p, ps in zip(live_preds, pred_states)
+            )
+            if any(ov in src_vids for ov in other_seq):
+                if other_seq != vids_seq:
+                    return False
+
+        all_locals: set[int] = set()
+        for ps in pred_states:
+            all_locals.update(ps.locals_.keys())
+        for lidx in all_locals:
+            if cfg.local_dead_at_block(lidx, blk):
+                continue
+            l_seq = tuple(
+                (lb.vid if lb.vid is not None else (lb.nullable.vid if lb.nullable is not None else None))
+                if (lb := ps.locals_.get(lidx)) is not None else None
+                for ps in pred_states
+            )
+            if any(lv in src_vids for lv in l_seq):
+                if for_nullable or l_seq != vids_seq:
+                    return False
+
+        return True
 
     def _try_merge_compatible_virtual_phi(
             self,
@@ -720,6 +854,9 @@ class _StateMerger:
             eff.block_dead_phis[blk].append((mv_vid, blk, phi))
             tr.folded_vids.add(mv_vid)
             return True
+
+        if not self._vids_exclusively_owned_for_merge(blk, live_preds, pred_states, merged, vids_seq):
+            return False
 
         v_osts_c = [ps.objects.get(v) for ps, v in zip(pred_states, vids_seq)]
         if not (
@@ -772,6 +909,11 @@ class _StateMerger:
         virt_indices = [i for i, v in enumerate(vids) if v is not None]
         none_indices = [i for i, v in enumerate(vids) if v is None and is_const_none(incs[i])]
         if len(virt_indices) + len(none_indices) != len(live_preds) or not none_indices:
+            return False
+
+        if not self._vids_exclusively_owned_for_merge(
+            blk, live_preds, pred_states, merged, tuple(vids), for_nullable=True,
+        ):
             return False
 
         v_osts = [pred_states[i].objects[vids[i]] for i in virt_indices]  # type: ignore[index]
@@ -866,6 +1008,7 @@ class _StateMerger:
             pred_states: list[VirtualState],
             merged: VirtualState,
             merged_vid_map: dict[tuple[VId, ...], VId],
+            edge_mat_no_local: set[tuple[Block, VId]],
     ) -> None:
         tr = self._tracker
         eff = self._effects
@@ -891,9 +1034,8 @@ class _StateMerger:
                     for p, ps, inc_i in zip(live_preds, pred_states, incs):
                         post = ps.objects.get(vid)
                         if post is not None and post.mat_val is not None:
-                            eff.block_phi_rewrites[blk].append(
-                                (vid, phi, p, post.mat_val, isinstance(inc_i, Dup)),
-                            )
+                            need_dup = (p, vid) not in edge_mat_no_local and isinstance(inc_i, Dup)
+                            eff.block_phi_rewrites[blk].append((vid, phi, p, post.mat_val, need_dup))
             return
 
         if phi.rep is Rep.REF and all(v is not None for v in vids):
@@ -910,6 +1052,8 @@ class _StateMerger:
                 ost = ps.objects.get(vid_m)
                 if ost is not None and ost.kind == 'virtual':
                     p_locs = tuple(sorted(li for li, lb in ps.locals_.items() if lb.vid == vid_m))
+                    if not p_locs:
+                        edge_mat_no_local.add((p, vid_m))
                     mval = self._step.materialize_object(
                         vid_m,
                         p,
@@ -928,7 +1072,9 @@ class _StateMerger:
                         (vid_m, phi, p, mval, bool(p_locs) and isinstance(inc, Dup)),
                     )
                 elif ost is not None and ost.kind == 'escaped' and ost.mat_val is not None:
-                    eff.block_phi_rewrites[blk].append((vid_m, phi, p, ost.mat_val, isinstance(inc, Dup)))
+                    eff.block_phi_rewrites[blk].append(
+                        (vid_m, phi, p, ost.mat_val, (p, vid_m) not in edge_mat_no_local and isinstance(inc, Dup)),
+                    )
             elif inc in ps.nullables:
                 tr.never_virtual_vids.add(ps.nullables[inc].vid)
 

@@ -198,6 +198,67 @@ def _cmd_oom(args: argparse.Namespace) -> int:
     return 1 if any(not r.ok for r in results) else 0
 
 
+def _cmd_emi(args: argparse.Namespace) -> int:
+    from .emi import run_emi_check
+
+    mode = resolve_mode(args.mode)
+    failures = 0
+    for i in range(int(args.cases)):
+        seed = int(args.seed) + i
+        case = generate_source_case(seed, profile=args.profile or None)
+        res = run_emi_check(case.source, seed * 31 + 7, mode=mode)
+        if not res.ok:
+            failures += 1
+            print(f'EMI FAIL seed={seed} profile={case.profile}: {res.detail}')
+    if not args.quiet:
+        print(f'EMI DONE: cases={args.cases} mode={args.mode} failures={failures}')
+    return 1 if failures else 0
+
+
+def _cmd_dumpling(args: argparse.Namespace) -> int:
+    from .dumpling import run_dumpling_campaign
+
+    mode = resolve_mode(args.mode)
+    scenarios = tuple(s.strip() for s in args.scenarios.split(',') if s.strip()) if args.scenarios else ()
+    results = run_dumpling_campaign(scenarios=scenarios, steps=int(args.steps), mode=mode)
+    failures = [r for r in results if not r.ok]
+    for f in failures:
+        print(f'DUMPLING FAIL {f.scenario}[step={f.trigger_step}]: {f.detail}')
+    if not args.quiet:
+        print(f'DUMPLING DONE: checks={len(results)} mode={args.mode} failures={len(failures)}')
+    return 1 if failures else 0
+
+
+def _cmd_stateful(args: argparse.Namespace) -> int:
+    from .stateful import BUILTIN_STATEFUL_MACHINES
+    from .stateful import run_stateful_machine
+
+    names = (
+        tuple(s.strip() for s in args.machines.split(',') if s.strip())
+        if args.machines else
+        tuple(BUILTIN_STATEFUL_MACHINES)
+    )
+    failures = 0
+    for name in names:
+        summary = run_stateful_machine(
+            BUILTIN_STATEFUL_MACHINES[name],
+            examples=int(args.examples),
+            steps_per_example=int(args.steps),
+            seed=int(args.seed),
+            shrink=not args.no_shrink,
+        )
+        if not summary.ok:
+            failures += len(summary.failures)
+            for fail in summary.failures:
+                print(
+                    f'STATEFUL FAIL {fail.machine} seed={fail.seed}: {fail.error} '
+                    f'(shrunk {len(fail.original_trace)} -> {len(fail.shrunk_trace)} steps: {fail.shrunk_trace})',
+                )
+        elif not args.quiet:
+            print(f'STATEFUL PASS {summary.machine}: examples={summary.examples_run} steps={summary.total_steps}')
+    return 1 if failures else 0
+
+
 def _cmd_replay(args: argparse.Namespace) -> int:
     case, mode_name = _load_case_and_mode(args.target, args.mode)
     mode = resolve_mode(
@@ -448,6 +509,30 @@ def build_parser() -> argparse.ArgumentParser:
     om.add_argument('--watchdog', type=float, default=8.0, help='in-process faulthandler watchdog seconds')
     om.add_argument('--quiet', action='store_true')
     om.set_defaults(func=_cmd_oom)
+
+    em = sub.add_parser('emi', help='run zero-dep Equivalence Modulo Inputs (EMI) metamorphic fuzzing')
+    em.add_argument('--cases', type=int, default=10, help='number of EMI seed cases (default: 10)')
+    em.add_argument('--seed', type=int, default=0, help='base RNG seed (default: 0)')
+    em.add_argument('--profile', default='', help='optional source profile filter')
+    em.add_argument('--mode', default='hir', help='engine mode (default: hir)')
+    em.add_argument('--quiet', action='store_true')
+    em.set_defaults(func=_cmd_emi)
+
+    dm = sub.add_parser('dumpling', help='run DUMPLING-style mid-flight forced-deopt frame-state verification')
+    dm.add_argument('--scenarios', default='', help='comma-separated scenario names (default: all)')
+    dm.add_argument('--steps', type=int, default=8, help='loop steps per scenario (default: 8)')
+    dm.add_argument('--mode', default='hir', help='engine mode (default: hir)')
+    dm.add_argument('--quiet', action='store_true')
+    dm.set_defaults(func=_cmd_dumpling)
+
+    sf = sub.add_parser('stateful', help='run zero-dep rule-based stateful property machines with delta shrinking')
+    sf.add_argument('--machines', default='', help='comma-separated machine names (default: all)')
+    sf.add_argument('--examples', type=int, default=10, help='examples per machine (default: 10)')
+    sf.add_argument('--steps', type=int, default=20, help='steps per example (default: 20)')
+    sf.add_argument('--seed', type=int, default=1, help='base RNG seed (default: 1)')
+    sf.add_argument('--no-shrink', action='store_true', help='disable ddmin trace shrinking')
+    sf.add_argument('--quiet', action='store_true')
+    sf.set_defaults(func=_cmd_stateful)
 
     rp = sub.add_parser('replay', help='replay a saved case.json or finding directory')
     rp.add_argument('target', help='path to finding directory or case.json')

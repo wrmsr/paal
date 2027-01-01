@@ -54,7 +54,9 @@ def _mem_samples(width):
         mem(base=find_register(C.GPR, 64, 3), disp=-8),
         mem(base=find_register(C.GPR, 64, 3), disp=0x1234),
         mem(base=find_register(C.GPR, 64, 1), index=find_register(C.GPR, 64, 2), scale=4, disp=8),
+        mem(base=find_register(C.GPR, 64, 8), index=find_register(C.GPR, 64, 12), scale=4, disp=16),  # r12 index
         mem(index=find_register(C.GPR, 64, 6), scale=8, disp=0x40),  # no base
+        mem(index=find_register(C.GPR, 64, 12), scale=8, disp=0x20),  # no base + r12 index
         rip(0x100),
     ]
 

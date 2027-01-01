@@ -13,12 +13,21 @@ from ..lite.relocations import RelocationKind
 DATA_ITEM_SIZES: ta.Mapping[str, int] = frozendict({
     '.byte': 1,
     '.short': 2,
+    '.hword': 2,
     '.value': 2,
     '.word': 2,
     '.int': 4,
     '.long': 4,
     '.quad': 8,
 })
+
+
+def data_item_size(arch: Arch, directive: str) -> int:
+    """Return byte width of a GAS data directive (`.word` is 4 bytes on ARM64, 2 bytes on AMD64)."""
+
+    if directive == '.word' and arch is Arch.ARM64:
+        return 4
+    return DATA_ITEM_SIZES[directive]
 
 
 def abs_kind(arch: Arch, size: int) -> RelocationKind:

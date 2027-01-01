@@ -36,6 +36,7 @@ _SUPPORTED_BUILTINS: frozenset[str] = frozenset({
     '__builtin_trap',
     '__builtin_choose_expr',
     '__builtin_va_start',
+    '__builtin_va_end',
     '__builtin_va_copy',
     '__builtin_va_arg',
     '__builtin_offsetof',

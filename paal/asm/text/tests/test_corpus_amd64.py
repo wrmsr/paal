@@ -90,3 +90,56 @@ def test_link_and_run(path, compiler):
         assert res.stdout.decode('utf-8', 'replace') == expected, f'stdout mismatch (exit {res.returncode})'
     else:
         assert res.returncode == 0, f'nonzero exit {res.returncode}: {res.stderr.decode("utf-8", "replace")}'
+
+
+def test_suffixed_and_bare_cmov_roundtrip() -> None:
+    """Suffixed `cmov<cc>{w,l,q}` must assemble identically to bare `cmov<cc>` without double-suffixing."""
+
+    from ...sections import SectionKind
+
+    bare = assemble_text(
+        '.text\ncmove %eax, %ecx\ncmovl %rax, %rcx\ncmovnge %ecx, %r10d\ncmovnl %ax, %dx\n',
+        Arch.AMD64,
+    )
+    suffixed = assemble_text(
+        '.text\ncmovel %eax, %ecx\ncmovlq %rax, %rcx\ncmovngel %ecx, %r10d\ncmovnlw %ax, %dx\n',
+        Arch.AMD64,
+    )
+    b0 = next(bytes(s.data) for s in bare.sections if s.kind is SectionKind.TEXT)
+    b1 = next(bytes(s.data) for s in suffixed.sections if s.kind is SectionKind.TEXT)
+    assert b0 == b1 and len(b0) > 0
+
+
+def test_label_difference_data_items_and_word_width() -> None:
+    """Same-section label differences (`.long .La - .Lb`) assemble cleanly and `.word` is 2 bytes on amd64."""
+
+    import struct
+
+    from ...sections import SectionKind
+
+    asm = (
+        '.text\n'
+        '.L0:\n'
+        '\tnop\n'
+        '\tnop\n'
+        '.L1:\n'
+        '\tret\n'
+        '.Ljt:\n'
+        '\t.long .L0 - .Ljt\n'
+        '\t.long .L1 - .Ljt\n'
+        '\t.long .L1 - .L0 + 5\n'
+        '\t.word 0x1234\n'
+        '\t.short 0x5678\n'
+    )
+    mod = assemble_text(asm, Arch.AMD64)
+    sec = next(s for s in mod.sections if s.kind is SectionKind.TEXT)
+    assert len(sec.relocations) == 0
+    # 2 nops (2B) + ret (1B) = .Ljt at offset 3; then 3 x 4B longs + 2 x 2B words = 19 bytes total.
+    assert len(sec.data) == 19
+    d0, d1, d2, w0, w1 = struct.unpack('<iiiHH', bytes(sec.data[3:]))
+    assert (d0, d1, d2, w0, w1) == (-3, -1, 7, 0x1234, 0x5678)
+
+    if find_tool('llvm-mc') is not None:
+        ours = ElfReader().read(ElfWriter(Arch.AMD64).write(mod))
+        ref = ElfReader().read(assemble_object(TRIPLE, asm))
+        assert ours.section_bytes('.text') == ref.section_bytes('.text')

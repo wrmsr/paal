@@ -61,7 +61,24 @@ def _mask_int(val: int, ty: ScalarType) -> int:
 
 
 def _trunc_f32(val: float) -> float:
-    return struct.unpack('<f', struct.pack('<f', val))[0]
+    try:
+        return struct.unpack('<f', struct.pack('<f', val))[0]
+    except OverflowError:
+        return math.copysign(math.inf, val)
+
+
+def _norm_float(v: FloatConst) -> float:
+    return _trunc_f32(v.value) if v.ty.kind is ScalarKind.F32 else v.value
+
+
+def _int_to_f32(val: int) -> float:
+    # Avoid binary64 double-rounding when narrowing >53-bit integers to binary32: round-to-odd at 53 bits first.
+    shift = abs(val).bit_length() - 53
+    if shift > 0:
+        mask = (1 << shift) - 1
+        if val & mask:
+            val = (val & ~mask) | (1 << shift)
+    return _trunc_f32(float(val))
 
 
 def _fold_binop(op: BinOpKind, lhs: IrValue, rhs: IrValue, res_ty: ScalarType) -> IrValue | None:
@@ -128,7 +145,7 @@ def _fold_binop(op: BinOpKind, lhs: IrValue, rhs: IrValue, res_ty: ScalarType) -
             return IntConst(_mask_int(ua >> sh, res_ty), res_ty)
 
     if isinstance(lhs, FloatConst) and isinstance(rhs, FloatConst) and res_ty.is_float:
-        fa, fb = lhs.value, rhs.value
+        fa, fb = _norm_float(lhs), _norm_float(rhs)
 
         if op is BinOpKind.ADD:
             r = fa + fb
@@ -245,7 +262,7 @@ def _fold_unary(op: UnaryOpKind, operand: IrValue, res_ty: ScalarType) -> IrValu
             return IntConst(v.bit_count(), res_ty)
 
     if isinstance(operand, FloatConst) and res_ty.is_float and op is UnaryOpKind.NEG:
-        fr = -operand.value
+        fr = -_norm_float(operand)
         return FloatConst(_trunc_f32(fr) if res_ty.kind is ScalarKind.F32 else fr, res_ty)
 
     return None
@@ -256,9 +273,10 @@ def _fold_cmp(pred: CmpPred, lhs: IrValue, rhs: IrValue) -> IrValue | None:
         a, b = lhs.value, rhs.value
 
     elif isinstance(lhs, FloatConst) and isinstance(rhs, FloatConst):
-        if math.isnan(lhs.value) or math.isnan(rhs.value):
+        fa, fb = _norm_float(lhs), _norm_float(rhs)
+        if math.isnan(fa) or math.isnan(fb):
             return IntConst(1 if pred is CmpPred.NE else 0, IR_I32)
-        a, b = lhs.value, rhs.value  # type: ignore[assignment]
+        a, b = fa, fb  # type: ignore[assignment]
 
     else:
         return None
@@ -290,7 +308,7 @@ def _fold_cast(src: IrValue, dst_ty: ScalarType, to_bool: bool) -> IrValue | Non
             return IntConst(1 if src.value != 0 else 0, dst_ty)
 
         if isinstance(src, FloatConst):
-            return IntConst(1 if src.value != 0.0 else 0, dst_ty)
+            return IntConst(1 if _norm_float(src) != 0.0 else 0, dst_ty)
 
         return None
 
@@ -299,15 +317,15 @@ def _fold_cast(src: IrValue, dst_ty: ScalarType, to_bool: bool) -> IrValue | Non
             return IntConst(_mask_int(src.value, dst_ty), dst_ty)
 
         if dst_ty.is_float:
-            f = float(src.value)
-            return FloatConst(_trunc_f32(f) if dst_ty.kind is ScalarKind.F32 else f, dst_ty)
+            return FloatConst(_int_to_f32(src.value) if dst_ty.kind is ScalarKind.F32 else float(src.value), dst_ty)
 
     if isinstance(src, FloatConst):
+        fv = _norm_float(src)
         if dst_ty.is_float:
-            return FloatConst(_trunc_f32(src.value) if dst_ty.kind is ScalarKind.F32 else float(src.value), dst_ty)
+            return FloatConst(_trunc_f32(fv) if dst_ty.kind is ScalarKind.F32 else float(fv), dst_ty)
 
-        if dst_ty.is_int and math.isfinite(src.value):
-            return IntConst(_mask_int(int(src.value), dst_ty), dst_ty)
+        if dst_ty.is_int and math.isfinite(fv):
+            return IntConst(_mask_int(int(fv), dst_ty), dst_ty)
 
     return None
 
@@ -640,9 +658,43 @@ class ConstantFoldingPass(IrPass):
                     tuple(_rewrite_inst(i, repl) for i in blk.insts),
                     _rewrite_term(blk.term, repl),
                 ))
-            return dc.replace(fn, blocks=tuple(final_blocks))
+            out_blocks = final_blocks
+        else:
+            out_blocks = new_blocks
 
-        if promoted_slots:
-            return dc.replace(fn, blocks=tuple(new_blocks))
+        # If constant branch/switch folding dropped any CFG edges, prune unreachable blocks and stale phi predecessors
+        # so the resulting IR stays valid even when `SimplifyCfgPass` is disabled.
+        if out_blocks and any(
+            nb.term.successors() != ob.term.successors()
+            for nb, ob in zip(out_blocks, fn.blocks)
+        ):
+            by_label = {b.label: b for b in out_blocks}
+            reachable: set[str] = {out_blocks[0].label}
+            q: collections.deque[str] = collections.deque([out_blocks[0].label])
+            while q:
+                cur = q.popleft()
+                for succ in by_label[cur].term.successors():
+                    if succ in by_label and succ not in reachable:
+                        reachable.add(succ)
+                        q.append(succ)
+            kept = [b for b in out_blocks if b.label in reachable]
+            preds: dict[str, set[str]] = {b.label: set() for b in kept}
+            for b in kept:
+                for succ in b.term.successors():
+                    if succ in preds:
+                        preds[succ].add(b.label)
+            out_blocks = [
+                IrBlock(
+                    b.label,
+                    tuple(
+                        dc.replace(inst, incoming=tuple((p, v) for p, v in inst.incoming if p in preds[b.label]))
+                        if isinstance(inst, Phi)
+                        else inst
+                        for inst in b.insts
+                    ),
+                    b.term,
+                )
+                for b in kept
+            ]
 
-        return dc.replace(fn, blocks=tuple(new_blocks))
+        return dc.replace(fn, blocks=tuple(out_blocks))

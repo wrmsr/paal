@@ -16,6 +16,7 @@ from ..arch.amd64.registers import Amd64Register
 from ..arch.amd64.registers import Amd64RegisterClass
 from ..arch.arm64.assembler import make_arm64_branch_patch
 from ..arch.arm64.encoding import encode_arm64
+from ..arch.arm64.operands import Arm64BtiKind
 from ..arch.arm64.operands import Arm64Condition
 from ..arches import Arch
 from ..buffers import CodeBuffer
@@ -26,6 +27,7 @@ from ..relocations import SymbolRefModifier
 from .amd64ops import Indirect
 from .amd64ops import parse_amd64_operands
 from .arm64ops import as_barrier
+from .arm64ops import as_bti_kind
 from .arm64ops import as_condition
 from .arm64ops import as_sysreg
 from .arm64ops import parse_arm64_operands
@@ -53,44 +55,49 @@ class TextBackend(Abstract):
         raise NotImplementedError
 
 
+_AMD64_CONDITIONS: tuple[str, ...] = (
+    'o',
+    'no',
+    'b',
+    'ae',
+    'e',
+    'ne',
+    'be',
+    'a',
+    's',
+    'ns',
+    'p',
+    'np',
+    'l',
+    'ge',
+    'le',
+    'g',
+    'c',
+    'nae',
+    'nb',
+    'nc',
+    'z',
+    'nz',
+    'na',
+    'nbe',
+    'pe',
+    'po',
+    'nge',
+    'nl',
+    'ng',
+    'nle',
+)
+
 _AMD64_BRANCHES: ta.AbstractSet[str] = frozenset([
     'callq',
     'call',
     'jmp',
     'jmpq',
-    *(f'j{p}' for p in (
-        'o',
-        'no',
-        'b',
-        'ae',
-        'e',
-        'ne',
-        'be',
-        'a',
-        's',
-        'ns',
-        'p',
-        'np',
-        'l',
-        'ge',
-        'le',
-        'g',
-        'c',
-        'nae',
-        'nb',
-        'nc',
-        'z',
-        'nz',
-        'na',
-        'nbe',
-        'pe',
-        'po',
-        'nge',
-        'nl',
-        'ng',
-        'nle',
-    )),
+    *(f'j{p}' for p in _AMD64_CONDITIONS),
 ])
+
+# Bare unsuffixed `cmov<cc>` mnemonics (100% disjoint from suffixed `cmov<cc>{w,l,q}` forms).
+_AMD64_BARE_CMOV: ta.AbstractSet[str] = frozenset(f'cmov{p}' for p in _AMD64_CONDITIONS)
 
 # the conditional jumps that relax (jmp + j<cc>); a call is always rel32
 _AMD64_RELAXING = frozenset(m for m in _AMD64_BRANCHES if m not in ('callq', 'call'))
@@ -268,10 +275,10 @@ class Amd64TextBackend(TextBackend):
         return True
 
     def _normalize_mnemonic(self, mnemonic: str, operands: list) -> str:
-        # gas infers the operand-size suffix from the register operands; qbe emits bare `mov` and bare `cmov<cc>`
-        # (the condition suffix overlaps the width letters, so cmov is always treated as unsuffixed here). Append
-        # the width suffix so they match the suffixed spec-table forms.
-        if mnemonic == 'mov' or mnemonic.startswith('cmov'):
+        # gas infers the operand-size suffix from the register operands; qbe emits bare `mov` and bare `cmov<cc>`.
+        # `_AMD64_BARE_CMOV` is disjoint from suffixed `cmov<cc>{w,l,q}`, so already-suffixed `cmov` forms pass
+        # straight through while bare `cmov<cc>` gets its operand-width suffix appended.
+        if mnemonic == 'mov' or mnemonic in _AMD64_BARE_CMOV:
             for o in operands:
                 if type(o) is Amd64Register and o.cls is _GPR_CLASS:
                     return mnemonic + _WIDTH_SUFFIX[o.width]
@@ -304,6 +311,7 @@ _ARM64_BRANCH_ALIASES: ta.Mapping[str, str] = frozendict({
 })
 
 _ARM64_LABEL_BRANCHES: ta.AbstractSet[str] = frozenset([
+    'adr',
     'b',
     'bl',
     'cbz',
@@ -349,6 +357,9 @@ class Arm64TextBackend(TextBackend):
                 elif mnemonic == 'dmb':
                     if (barrier := as_barrier(last.name)) is not None:
                         operands = [barrier]
+                elif mnemonic == 'bti':
+                    if (bti := as_bti_kind(last.name)) is not None:
+                        operands = [bti]
                 elif mnemonic == 'mrs':
                     if (sysreg := as_sysreg(last.name)) is not None:
                         operands = [*operands[:-1], sysreg]
@@ -358,6 +369,9 @@ class Arm64TextBackend(TextBackend):
                     if (lbl := same_section_label(last.name)) is not None:
                         self._emit_label_branch(buffer, mnemonic, operands[:-1], lbl, last.addend)
                         return
+
+        elif mnemonic == 'bti':
+            operands = [Arm64BtiKind.NONE]
 
         buffer.put(*encode_arm64(mnemonic, operands))
 

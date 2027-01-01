@@ -18,13 +18,23 @@ from ....ir.ops import BoxInt
 from ....ir.ops import CallRecord
 from ....ir.ops import CheckBreaker
 from ....ir.ops import Const
+from ....ir.ops import DeleteField
+from ....ir.ops import DictPop
 from ....ir.ops import Dup
+from ....ir.ops import ListAppend
+from ....ir.ops import ListExtend
+from ....ir.ops import ListReversePrefix
 from ....ir.ops import LoadField
 from ....ir.ops import LoadLocal
 from ....ir.ops import Null
 from ....ir.ops import Op
 from ....ir.ops import Release
 from ....ir.ops import Resumed
+from ....ir.ops import StoreDictItem
+from ....ir.ops import StoreField
+from ....ir.ops import StoreListInt
+from ....ir.ops import StoreListSlice
+from ....ir.ops import StoreMember
 from ....ir.ops import UnpackItem
 from ....ir.optraits import INIT_PURE_OPS
 from ....ir.optraits import VIRTUAL_LOOP_ITER_SET
@@ -55,6 +65,7 @@ from .model import DictDesc
 from .model import FieldKey
 from .model import FieldSlot
 from .model import ListDesc
+from .model import ObjectDesc
 from .model import ObjState
 from .model import RecordDesc
 from .model import TupleDesc
@@ -70,6 +81,10 @@ from .vtable import VirtualObjectTable
 
 
 ##
+
+
+_LIST_MUT_OPS = (ListAppend, ListExtend, ListReversePrefix, StoreListInt, StoreListSlice)
+_DICT_MUT_OPS = (StoreDictItem, DictPop)
 
 
 class _Stepper:
@@ -349,7 +364,7 @@ class _Stepper:
                 if ost.init_rewind_clean:
                     ost.init_rewind_clean = False
 
-        # Check clobbering effect on escaped objects' known fields and pending virtual locals.
+        # Check clobbering effect on escaped/half_virtual objects' known fields and pending virtual locals.
         is_pure_safe = (
             is_non_clobbering(op) or
             op_tp in (Resumed, BackEdge, CheckBreaker) or
@@ -358,17 +373,36 @@ class _Stepper:
         )
         if not is_pure_safe:
             self._handle_clobbering_op(blk, op, st)
+        elif (isinstance(op, StoreField) and not op.fresh) or isinstance(op, (StoreMember, DeleteField)):
+            self._clobber_mutable_objects(st, (AllocDesc, RecordDesc))
+        elif isinstance(op, _LIST_MUT_OPS):
+            self._clobber_mutable_objects(st, (ListDesc,))
+        elif isinstance(op, _DICT_MUT_OPS):
+            self._clobber_mutable_objects(st, (DictDesc,))
 
         self._record_state_snapshot(blk, op, st)
+
+    def _clobber_mutable_objects(
+            self,
+            st: VirtualState,
+            desc_types: tuple[type[ObjectDesc], ...] | None = None,
+    ) -> None:
+        for vid, ost in list(st.objects.items()):
+            if isinstance(ost.desc, TupleDesc):
+                continue
+            if desc_types is not None and not isinstance(ost.desc, desc_types):
+                continue
+            if ost.kind == 'escaped':
+                ost.clobbered = True
+                ost.fields = None
+            elif ost.kind == 'half_virtual':
+                self._materialize_half_virtual(vid, ost, st)
 
     def _handle_clobbering_op(self, blk: Block, op: Op, st: VirtualState) -> None:
         cfg = self._cfg
         tr = self._tracker
-        # Escaped mutable objects may be mutated by arbitrary calls / non-quiet finalizers.
-        for ost in st.objects.values():
-            if ost.kind == 'escaped' and not isinstance(ost.desc, TupleDesc):
-                ost.clobbered = True
-                ost.fields = None
+        # Escaped and half-virtual mutable objects may be mutated by arbitrary calls / non-quiet finalizers.
+        self._clobber_mutable_objects(st)
 
         # Non-observed `Release` always flushes `state.pending` on its slow path and closes any materialized
         # stack virtuals; other ops are allowed when `is_pending_safe_call` classifies them as `'fl'` (anywhere)
@@ -391,6 +425,8 @@ class _Stepper:
         )
         blk_loops = cfg.block_loops.get(blk, set())
         for lidx, lb in cfg.iter_live_virtual_locals(op.state, st.locals_):
+            if lidx not in st.locals_:
+                continue
             if lb.vid is not None:
                 ost_l = st.objects.get(lb.vid)
                 if ost_l is not None and ost_l.kind in ('virtual', 'half_virtual'):
@@ -402,14 +438,18 @@ class _Stepper:
                         self._materialize_half_virtual(lb.vid, ost_l, st)
                         continue
 
-                    if lb.live_flag is not None:
+                    bound_entries = [(li, lb_i) for li, lb_i in st.locals_.items() if lb_i.vid == lb.vid]
+                    if any(lb_i.live_flag is not None for _, lb_i in bound_entries):
                         tr.never_virtual_vids.add(lb.vid)
-                        st.locals_.pop(lidx, None)
+                        for li, _ in bound_entries:
+                            st.locals_.pop(li, None)
                         continue
 
-                    self.materialize_object(lb.vid, blk, op, st, state=op.state, into_locals=(lidx,))
-                    st.locals_.pop(lidx, None)
-                    st.slot_has_real.add(lidx)
+                    bound_locs = tuple(sorted(li for li, _ in bound_entries))
+                    self.materialize_object(lb.vid, blk, op, st, state=op.state, into_locals=bound_locs)
+                    for li in bound_locs:
+                        st.locals_.pop(li, None)
+                        st.slot_has_real.add(li)
             elif lb.nullable is not None:
                 if can_framed_here and not blk_loops:
                     continue
@@ -535,19 +575,25 @@ class _Stepper:
         if isinstance(term, (Yield, Send)):
             # Generators/coroutines suspend the entire frame: materialize all virtual locals & values
             for lidx, lb in list(st.locals_.items()):
+                if lidx not in st.locals_:
+                    continue
                 if lb.vid is not None:
                     ost = st.objects.get(lb.vid)
                     if ost is not None and ost.kind in ('virtual', 'half_virtual'):
                         if ost.kind == 'half_virtual':
                             self._materialize_half_virtual(lb.vid, ost, st)
                             continue
-                        if lb.live_flag is not None:
+                        bound_entries = [(li, lb_i) for li, lb_i in st.locals_.items() if lb_i.vid == lb.vid]
+                        if any(lb_i.live_flag is not None for _, lb_i in bound_entries):
                             tr.never_virtual_vids.add(lb.vid)
-                            st.locals_.pop(lidx, None)
+                            for li, _ in bound_entries:
+                                st.locals_.pop(li, None)
                             continue
-                        self.materialize_object(lb.vid, blk, None, st, state=term.state, into_locals=(lidx,))
-                        st.locals_.pop(lidx, None)
-                        st.slot_has_real.add(lidx)
+                        bound_locs = tuple(sorted(li for li, _ in bound_entries))
+                        self.materialize_object(lb.vid, blk, None, st, state=term.state, into_locals=bound_locs)
+                        for li in bound_locs:
+                            st.locals_.pop(li, None)
+                            st.slot_has_real.add(li)
                 elif lb.nullable is not None:
                     tr.never_virtual_vids.add(lb.nullable.vid)
                     st.locals_.pop(lidx, None)
@@ -673,6 +719,9 @@ class _Stepper:
         if ost.merge_block is not None:
             self._vtable.rejected_half_virtual.add((ost.desc.alloc_op, ost.merge_block))
         self._tracker.never_virtual_vids.add(vid)
+        ost.kind = 'escaped'
+        ost.clobbered = True
+        ost.fields = None
         for idx, lb in list(st.locals_.items()):
             if lb.vid == vid:
                 st.locals_.pop(idx, None)

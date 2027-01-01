@@ -16,8 +16,10 @@ import sys
 
 import pytest
 
+from ....asm.arch.amd64.relocationkinds import Amd64RelocationKind
 from ....asm.objfmts.macho import consts as mc
 from ....asm.objfmts.macho.reading import MachoReader
+from ....asm.sections import SectionKind
 from ....utils import dataclasses as dc
 from ..configs import CompileConfig
 from ..configs import CrtMode
@@ -28,9 +30,11 @@ from ..configs import PreprocessConfig
 from ..driver import CompilerDriver
 from ..driver import SourceInput
 from ..link import LinkInput
+from ..link.elfread import read_elf_relocatable
 from ..probe import HostToolchainProber
 from ..targets import target_darwin_amd64
 from ..targets import target_darwin_arm64
+from ..targets import target_linux_amd64
 from ..targets import target_linux_arm64
 
 
@@ -999,3 +1003,88 @@ def test_darwin_asm_label_no_double_underscore(target_fn) -> None:
     assert '_fopen$DARWIN_EXTSN' in exe_syms
     assert '__fopen$DARWIN_EXTSN' not in exe_syms
     assert 'raw_unprefixed_sym' in exe_syms
+
+
+def test_elf_pic_shared_interposable_globals_const_ptrs_and_eh_frame(tmp_path) -> None:
+    """
+    ELF `-fPIC` shared-library object invariants:
+    1. Same-TU default-visibility external globals and functions are interposable and MUST go through
+       `GOTPCREL` (never `PC32`) when addressed.
+    2. `const` tables containing symbol pointer relocations MUST land in writable `.data` (not `.rodata`),
+       while pure-data `const` tables remain in `.rodata`.
+    3. `.eh_frame` FDE `pc_begin` PC32 relocations MUST target the local `.text` section symbol, never an
+       interposable global function symbol (so GNU `ld -shared -Wl,--fatal-warnings` links cleanly).
+    """
+
+    src = """
+    int g_counter = 10;
+
+    int exported_fn(int x) {
+        return x + g_counter;
+    }
+
+    static const int k_pure_nums[] = { 1, 2, 3, 4 };
+    static int (*const k_fn_tbl[])(int) = { exported_fn };
+
+    void *get_exported_fn_addr(void) {
+        return (void *)exported_fn;
+    }
+
+    int call_via_tbl(int idx, int x) {
+        g_counter += k_pure_nums[idx & 3];
+        return k_fn_tbl[0](x);
+    }
+    """
+    target = target_linux_amd64()
+    drv = CompilerDriver(verify_ir=True)
+    res = drv.compile_unit(
+        SourceInput('pic_shared.c', src),
+        config=CompileConfig(target=target, optimize=OptimizeConfig(level=2), pic=True),
+    )
+    obj = read_elf_relocatable('pic_shared.o', res.object_bytes)
+
+    text_relocs = obj.sections[SectionKind.TEXT].relocs
+    assert not any(
+        r.kind is Amd64RelocationKind.PC32 and r.symbol in ('g_counter', 'exported_fn')
+        for r in text_relocs
+    ), text_relocs
+    assert any(r.kind is Amd64RelocationKind.GOTPCREL and r.symbol == 'g_counter' for r in text_relocs)
+    assert any(r.kind is Amd64RelocationKind.GOTPCREL and r.symbol == 'exported_fn' for r in text_relocs)
+
+    rodata = obj.sections.get(SectionKind.RODATA)
+    if rodata is not None:
+        assert rodata.relocs == (), rodata.relocs
+    data_sec = obj.sections[SectionKind.DATA]
+    assert any(r.symbol == 'exported_fn' for r in data_sec.relocs)
+
+    eh = obj.sections[SectionKind.EH_FRAME]
+    assert eh.relocs
+    assert all(r.is_local_symbol for r in eh.relocs), eh.relocs
+
+    # Pure-Python ElfLinker handles both raw `.o` bytes and in-memory `Module` (with `$section$TEXT` relocs).
+    lcfg = LinkConfig(
+        target=target,
+        output_kind=OutputKind.SHARED_LIB,
+        crt_mode=CrtMode.NONE,
+        soname='libpic_shared.so',
+        allow_undefined=True,
+        libraries=(),
+    )
+    so_bytes = drv.link_units([LinkInput('pic_shared.o', raw_bytes=res.object_bytes)], config=lcfg)
+    so_mod = drv.link_units([LinkInput('pic_shared.o', asm_module=res.unit.asm_module)], config=lcfg)
+    assert so_bytes.data[:4] == b'\x7fELF'
+    assert so_mod.data[:4] == b'\x7fELF'
+
+    gcc = shutil.which('gcc')
+    if _IS_LINUX_AMD64 and gcc is not None:
+        o_path = os.path.join(str(tmp_path), 'pic_shared.o')
+        so_path = os.path.join(str(tmp_path), 'libpic_shared.so')
+        with open(o_path, 'wb') as f:
+            f.write(res.object_bytes)
+        r = subprocess.run(
+            [gcc, '-shared', '-Wl,--fatal-warnings', '-o', so_path, o_path],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert r.returncode == 0, r.stderr

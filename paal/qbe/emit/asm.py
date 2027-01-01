@@ -590,15 +590,25 @@ class AsmOut:
             if options.emit_eh_frame:
                 pcrel = not target.apple
                 fdes: list[FdeSpec] = []
+                fstarts: dict[str, int] = {}
                 for f in self._functions:
                     fstart = frag.label_offsets[f.start]
                     fend = frag.label_offsets[f.end]
+                    fstarts[f.name] = fstart
                     evs = [(frag.label_offsets[lbl] - fstart, op) for lbl, op in f.cfi]
                     fdes.append(FdeSpec(symbol=f.name, size=max(0, fend - fstart), events=evs))
                 eh = encode_eh_frame(self._arch, fdes, pcrel_sdata4=pcrel)
                 if eh.data:
                     rkind = _pcrel32_kind(self._arch) if pcrel else _abs_kind(self._arch, 8)
-                    eh_relocs = [Relocation(off, rkind, sym, 0) for off, sym in eh.pc_begin_relocs]
+                    if pcrel:
+                        # Reference the local `.text` STT_SECTION symbol + offset (matching GCC/Clang) so ELF
+                        # `ld -shared` never rejects PC32 `.eh_frame` relocs against interposable global functions.
+                        eh_relocs = [
+                            Relocation(off, rkind, '$section$TEXT', fstarts[sym])
+                            for off, sym in eh.pc_begin_relocs
+                        ]
+                    else:
+                        eh_relocs = [Relocation(off, rkind, sym, 0) for off, sym in eh.pc_begin_relocs]
                     esec = self._module.section(SectionKind.EH_FRAME)
                     esec.request_alignment(8)
                     esec.put(eh.data, eh_relocs)

@@ -13626,7 +13626,7 @@ def _process_dataclass__e57cf223c6b8b88a201aef84f28751b30b7ae04e():
 
 
 @_register(
-    installer_sha1='4ac5ac5a7e867b4632580400dfdc285de17a640c',
+    installer_sha1='7e97560d320fcb1afc9227f61f3cee74b26ac20a',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -13639,21 +13639,23 @@ def _process_dataclass__e57cf223c6b8b88a201aef84f28751b30b7ae04e():
             " False, None), 'instance', 'missing', False), (('op_counts', True, True, None, True, False, None, False, N"
             "one), 'instance', 'missing', False), (('unchecked_int_ops', True, True, None, True, False, None, False, No"
             "ne), 'instance', 'missing', False), (('graph_text', True, True, None, True, False, None, False, None), 'in"
-            "stance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), "
-            "(False,), (False,), (None,), (None,)))"
+            "stance', 'missing', False), (('changed_passes', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False"
+            ",), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.runtime.packaging', 'CompileReport'),
     ),
 )
-def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
+def _process_dataclass__7e97560d320fcb1afc9227f61f3cee74b26ac20a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__changed_passes__ = __dc_gen__spec__.fields[10].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -13676,13 +13678,14 @@ def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
                     self.generic == other.generic and
                     self.op_counts == other.op_counts and
                     self.unchecked_int_ops == other.unchecked_int_ops and
-                    self.graph_text == other.graph_text
+                    self.graph_text == other.graph_text and
+                    self.changed_passes == other.changed_passes
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('qualname', 'tier', 'kind', 'code_bytes', 'frameless', 'leaves', 'generic', 'op_counts', 'unchecked_int_ops', 'graph_text'))
+        __dc_gen__frozen_field_names__ = frozenset(('qualname', 'tier', 'kind', 'code_bytes', 'frameless', 'leaves', 'generic', 'op_counts', 'unchecked_int_ops', 'graph_text', 'changed_passes'))
 
         def __setattr__(
             self,
@@ -13717,6 +13720,7 @@ def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
                 self.op_counts,
                 self.unchecked_int_ops,
                 self.graph_text,
+                self.changed_passes,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -13733,6 +13737,7 @@ def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
             op_counts,
             unchecked_int_ops,
             graph_text,
+            changed_passes=__dc_gen__init__default__changed_passes__,
         ):
             __dc_gen__object_setattr__(self, 'qualname', qualname)
             __dc_gen__object_setattr__(self, 'tier', tier)
@@ -13744,6 +13749,7 @@ def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
             __dc_gen__object_setattr__(self, 'op_counts', op_counts)
             __dc_gen__object_setattr__(self, 'unchecked_int_ops', unchecked_int_ops)
             __dc_gen__object_setattr__(self, 'graph_text', graph_text)
+            __dc_gen__object_setattr__(self, 'changed_passes', changed_passes)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -13762,6 +13768,7 @@ def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
                 'op_counts',
                 'unchecked_int_ops',
                 'graph_text',
+                'changed_passes',
             ),
             return_type=None,
         )
@@ -13779,7 +13786,8 @@ def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
                 f"generic={self.generic!r}, "
                 f"op_counts={self.op_counts!r}, "
                 f"unchecked_int_ops={self.unchecked_int_ops!r}, "
-                f"graph_text={self.graph_text!r}"
+                f"graph_text={self.graph_text!r}, "
+                f"changed_passes={self.changed_passes!r}"
                 ")"
             )
 

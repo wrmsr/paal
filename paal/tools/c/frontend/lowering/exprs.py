@@ -95,6 +95,7 @@ from ..literals import parse_char_literal
 from ..literals import parse_float_literal
 from ..literals import parse_int_literal
 from ..literals import parse_string_parts_typed
+from ..literals import trunc_f32
 from ..scopes import SymbolEntry
 from ..scopes import SymKind
 from .builtins import BuiltinLowerer
@@ -404,7 +405,10 @@ class ExprLowerer:
             return None
 
         ir_ty = self._s.typeconv.to_ir_scalar(clean_dst)
-        return TypedVal(FloatConst(sign * fval, ir_ty), clean_dst)
+        val = sign * fval
+        if clean_dst.kind is FloatKind.FLOAT:
+            val = trunc_f32(val)
+        return TypedVal(FloatConst(val, ir_ty), clean_dst)
 
     def lower_expr(self, node: ExprNode) -> TypedVal:
         if isinstance(node, IntLitExpr):
@@ -790,7 +794,30 @@ class ExprLowerer:
                 store_val = fb.fresh_reg(stor_ty)
                 fb.emit(Cast(store_val, combined, stor_ty))
             fb.emit(Store(lv.addr, store_val, stor_ty, volatile=is_volatile_type(lv.ty)))
-            return conv
+            if lv.bit_width >= ir_ty.bit_width:
+                return conv
+            reg_bits = 64 if (ir_ty.bit_width == 64 or stor_bytes == 8) else 32
+            if ir_ty.is_signed:
+                swide_ty = IR_I64 if reg_bits == 64 else IR_I32
+                sw_val: IrValue = conv.val
+                if conv.val.ir_type() != swide_ty:
+                    sw_val = fb.fresh_reg(swide_ty)
+                    fb.emit(Cast(sw_val, conv.val, swide_ty))
+                sh = reg_bits - lv.bit_width
+                t1 = fb.fresh_reg(swide_ty)
+                fb.emit(BinOp(t1, BinOpKind.SHL, sw_val, IntConst(sh, swide_ty)))
+                t2 = fb.fresh_reg(swide_ty)
+                fb.emit(BinOp(t2, BinOpKind.SHR, t1, IntConst(sh, swide_ty)))
+                out_sval: IrValue = t2
+                if ir_ty != swide_ty:
+                    out_sval = fb.fresh_reg(ir_ty)
+                    fb.emit(Cast(out_sval, t2, ir_ty))
+                return TypedVal(out_sval, conv.ty)
+            out_uval: IrValue = masked_new
+            if uwide_ty != ir_ty:
+                out_uval = fb.fresh_reg(ir_ty)
+                fb.emit(Cast(out_uval, masked_new, ir_ty))
+            return TypedVal(out_uval, conv.ty)
 
         fb.emit(Store(lv.addr, conv.val, ir_ty, volatile=is_volatile_type(lv.ty)))
         return conv
@@ -830,8 +857,8 @@ class ExprLowerer:
 
             old = self.load_lvalue(lv)
             new_val = self._emit_inc_dec(old, delta)
-            self.store_lvalue(lv, new_val)
-            return new_val if op in ('++', '--') else old
+            stored = self.store_lvalue(lv, new_val)
+            return stored if op in ('++', '--') else old
 
         if op == '!':
             if isinstance(node.operand, CallExpr):

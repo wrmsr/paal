@@ -4887,3 +4887,199 @@ def test_m3_pea_ctor_resumed_cuts_and_partial_escape_dtor_caps() -> None:
         lambda flag, n: partial_escape_tuple(flag, 'chk', n)[1],
         [(False, 7), (True, 8)],
     )
+
+
+def test_pea_merged_virtual_phi_preserves_aliasing_and_identity() -> None:
+    """
+    Regression: PEA `_try_merge_compatible_virtual_phi`, `_merge_locals`, and `_try_merge_nullable_phi` must not
+    create fresh merged virtuals (or overwrite a branch-surviving virtual) when any source virtual can still be
+    reached independently via another local/SSA alias after the merge.
+    """
+
+    class _Box:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    def dict_phi_mutation(flag: int) -> int:
+        a = {'k': 1}
+        b = {'k': 2}
+        d = a if flag else b
+        d['k'] = -999
+        return a['k']
+
+    def obj_phi_mutation(flag: int) -> int:
+        a = _Box(1)
+        b = _Box(2)
+        o = a if flag else b
+        o.x = -999
+        return a.x
+
+    def list_phi_identity(flag: int) -> bool:
+        a = [1, 2]
+        b = [3, 4]
+        xs = a if flag else b
+        return xs is a
+
+    def tuple_phi_identity(flag: int) -> bool:
+        a = (1, 2)
+        b = (3, 4)
+        t = a if flag else b
+        return t is a
+
+    def nullable_dict_phi_mutation(flag: int) -> int:
+        a = {'k': 1}
+        d = a if flag else None
+        if d is not None:
+            d['k'] = -999
+        return a['k']
+
+    def nullable_clobbers_common_box(flag: int) -> int:
+        a = _Box(1)
+        if flag:
+            p: _Box | None = a
+        else:
+            p = None
+            a.x = 42
+        return a.x + (p.x if p is not None else 0)
+
+    def two_phis_sharing_arm(flag: int) -> tuple[int, int]:
+        if flag:
+            x = _Box(1)
+            y = x
+        else:
+            x = _Box(2)
+            y = _Box(3)
+        x.x = 99
+        return (x.x, y.x)
+
+    check(dict_phi_mutation, [(1,), (0,)], [(1,), (0,)])
+    check(obj_phi_mutation, [(1,), (0,)], [(1,), (0,)])
+    check(list_phi_identity, [(1,), (0,)], [(1,), (0,)])
+    check(tuple_phi_identity, [(1,), (0,)], [(1,), (0,)])
+    check(nullable_dict_phi_mutation, [(1,), (0,)], [(1,), (0,)])
+    check(nullable_clobbers_common_box, [(1,), (0,)], [(1,), (0,)])
+    check(two_phis_sharing_arm, [(1,), (0,)], [(1,), (0,)])
+
+
+def test_pea_edge_materialization_reconciles_merged_and_clobbers_half_virtual() -> None:
+    """
+    Regression (BUG-42):
+    - When `_merge_ir_phi` or `_merge_locals` edge-materializes a virtual object already present in
+      `merged.objects`, `merge_predecessors` must reconcile `merged.objects` and all Phis/locals on the updated
+      predecessor states (and flush all locals bound to that `vid`, not only a single `lidx`).
+    - Clobbering calls and direct heap-mutating non-clobbering ops (`StoreField`, `StoreMember`, list/dict writes)
+      must reject/invalidate mutable `half_virtual` and `escaped` objects' cached fields.
+    """
+
+    class _SlottedBox:
+        __slots__ = ('a', 'b')
+
+        def __init__(self, a: int, b: int) -> None:
+            self.a = a
+            self.b = b
+
+    @pdc.dataclass(slots=True)
+    @pdc.class_options(no_gc=True, unboxed=True)
+    class _UnboxedBox:
+        x: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
+
+    esc_sink: list[_SlottedBox] = []
+
+    def mutate_sink() -> None:
+        if esc_sink:
+            esc_sink[-1].a = 777
+
+    def noop_call(v: int) -> int:
+        return v + 1
+
+    def aliased_phi_and_local_reconcile(flag: bool, n: int) -> int:
+        b1 = _SlottedBox(n, 1)
+        b2 = _SlottedBox(n + 2, 3)
+        if flag:
+            p = b1
+            q = b1
+        else:
+            p = b2
+            q = b1
+        p.a = p.a + 10
+        q.b = q.b + 5
+        return b1.a + b1.b + b2.a + b2.b + p.a + q.b
+
+    def half_virtual_clobbered_by_call(flag: bool, n: int) -> int:
+        esc_sink.clear()
+        b = _SlottedBox(n, 1)
+        if flag:
+            esc_sink.append(b)
+        mutate_sink()
+        return b.a + b.b
+
+    def half_virtual_clobbered_by_store_field(flag: bool, other: _SlottedBox, n: int) -> int:
+        b = _SlottedBox(n, 1)
+        if flag:
+            p = b
+        else:
+            p = other
+        p.a = 999
+        return b.a + b.b
+
+    def half_virtual_clobbered_by_list_append(flag: bool, other: list[int]) -> int:
+        xs = [1, 2, 3]
+        if flag:
+            p = xs
+        else:
+            p = other
+        p.append(99)
+        return len(xs) + xs[-1]
+
+    def half_virtual_clobbered_by_dict_store(flag: bool, other: dict[str, int]) -> int:
+        d = {'a': 1, 'b': 2}
+        if flag:
+            p = d
+        else:
+            p = other
+        p['a'] = 999
+        return d['a'] + d['b']
+
+    def half_virtual_clobbered_by_store_member(flag: bool, other: _UnboxedBox) -> int:
+        u = _UnboxedBox(x=1)
+        if flag:
+            p = u
+        else:
+            p = other
+        p.x = 999
+        return u.x
+
+    def aliased_locals_across_call(n: int) -> int:
+        a = _SlottedBox(n, 2)
+        b = a
+        k = noop_call(n)
+        b.a = b.a + k
+        return a.a + b.b
+
+    def _aliased_gen(n: int) -> ta.Generator[int, int, int]:
+        a = _SlottedBox(n, 2)
+        b = a
+        x = yield a.a
+        b.a = b.a + x
+        return a.a + b.b
+
+    def aliased_locals_across_yield(n: int) -> int:
+        g = _aliased_gen(n)
+        first = next(g)
+        try:
+            g.send(10)
+        except StopIteration as si:
+            return first + int(si.value)
+        return -1
+
+    check(aliased_phi_and_local_reconcile, [(True, 5), (False, 7)], [(True, 0), (False, 0)])
+    check(half_virtual_clobbered_by_call, [(True, 5), (False, 7)], [(True, 0)])
+    check(
+        half_virtual_clobbered_by_store_field,
+        [lambda: (True, _SlottedBox(0, 0), 5), lambda: (False, _SlottedBox(0, 0), 7)],
+    )
+    check(half_virtual_clobbered_by_list_append, [lambda: (True, [10]), lambda: (False, [10])])
+    check(half_virtual_clobbered_by_dict_store, [lambda: (True, {'a': 0}), lambda: (False, {'a': 0})])
+    check(half_virtual_clobbered_by_store_member, [lambda: (True, _UnboxedBox(x=0)), lambda: (False, _UnboxedBox(x=0))])
+    check(aliased_locals_across_call, [(5,), (10,)], [(0,)])
+    check(aliased_locals_across_yield, [(5,), (10,)], [(0,)])

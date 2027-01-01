@@ -290,9 +290,9 @@ def decode_rm_fast(
             raise DecodingError('truncated sib')
         sib = data[p]
         p += 1
-        idx_low = (sib >> 3) & 0b111
-        if idx_low != 0b100:
-            index = _GPR64_REGS[(rex_x << 3) | idx_low]
+        idx_num = (rex_x << 3) | ((sib >> 3) & 0b111)
+        if idx_num != 0b100:
+            index = _GPR64_REGS[idx_num]
             scale = 1 << (sib >> 6)
         base_low = sib & 0b111
         if base_low == 0b101 and mod == 0b00:

@@ -43,6 +43,11 @@ _T_AMD64_APPLE: dict[bool, Target] = {}
 _T_AMD64_WIN: dict[bool, Target] = {}
 
 
+# Upstream QBE's `ops.h` sets `lflag=1` on `ultof`/`stoui`/`dtoui`, but amd64 instruction selection lowers them into
+# multi-instruction integer ALU sequences (`and`/`shr`/`or`/`shl`/`add`/`sar`) that clobber EFLAGS.
+_AMD64_CLOBBERS_FLAGS: frozenset[str] = frozenset(('stoui', 'dtoui', 'ultof'))
+
+
 def amd64_op() -> tuple[Amd64Op, ...]:
     """The per-op amd64 columns of ops.h (qbe's amd64_op[])."""
 
@@ -54,7 +59,10 @@ def amd64_op() -> tuple[Amd64Op, ...]:
         cached = _AMD64_OP
         if cached is not None:
             return cached
-        res = (Amd64Op(0, 0, 0), *(Amd64Op(x[0], x[1], x[2]) for _, _, _, x, _ in ALL_OPS))
+        res = (
+            Amd64Op(0, 0, 0),
+            *(Amd64Op(x[0], x[1], 0 if name in _AMD64_CLOBBERS_FLAGS else x[2]) for name, _, _, x, _ in ALL_OPS),
+        )
         _AMD64_OP = res
         return res
 

@@ -619,3 +619,100 @@ def test_raw_int_list_backedge_deopt_on_pending_and_mat_oom() -> None:
             py_decref(ct.c_void_p(res & ~0x3))
             saw_ok = True
     assert saw_oom and saw_ok
+
+
+def test_raw_int_list_phi_aliased_element_ranges_sound():
+    """2-pass `IntList` element range analysis must propagate writes across `Phi`-aliased `BuildIntList` handles."""
+
+    def write_via_phi_read_orig(flag: int) -> int:
+        a = [1, 2, 3]
+        b = [4, 5, 6]
+        xs = a if flag else b
+        xs[0] = -999
+        v = a[0]
+        return 1 if v > 0 else v
+
+    def write_orig_read_via_phi(flag: int) -> int:
+        a = [1, 2, 3]
+        b = [4, 5, 6]
+        xs = a if flag else b
+        a[0] = -999
+        xs[1] = 10
+        v = xs[0]
+        return 777 if v == 10 else v
+
+    def loop_phi_alias(n: int) -> int:
+        a = [1, 2, 3]
+        b = [4, 5, 6]
+        s = 0
+        for i in range(n):
+            xs = a if (i & 1) == 0 else b
+            xs[0] = -999
+            v = a[0]
+            s += v if v < 0 else 777
+        return s
+
+    def dynamic_append_phi_alias(flag: int, n: int) -> int:
+        a: list[int] = []
+        b: list[int] = []
+        for i in range(n):
+            a.append(i)
+            b.append(i + 10)
+        xs = a if flag else b
+        xs[0] = -999
+        return a[0]
+
+    check(
+        write_via_phi_read_orig,
+        [(1,), (0,)],
+        [(1,), (0,)],
+    )
+    check(
+        write_orig_read_via_phi,
+        [(1,), (0,)],
+        [(1,), (0,)],
+    )
+    check(
+        loop_phi_alias,
+        [(4,), (1,)],
+        [(0,), (6,)],
+    )
+    check(
+        dynamic_append_phi_alias,
+        [(1, 3), (0, 3)],
+        [(1, 5), (0, 5)],
+    )
+
+
+def test_exact_i64_does_not_escape_into_truth_unbox_number_or_number_phi():
+    """`FoldConstants` / `foldphis` must not unwrap `BoxInt(exact_i64)` into `IntCompare`/`IntToFloat`/int `Phi`."""
+
+    def exact_i64_if_in_loop(n: int, x: int, y: int) -> int:
+        acc = 0
+        for i in range(n):
+            v = ((x << 32) | ((y + i) & 0xffffffff)) << 28
+            if v:
+                acc += 1
+            acc += (v & 0xff)
+        return acc
+
+    def exact_i64_float_add_in_loop(n: int, x: int, y: int) -> float:
+        s = 0.0
+        for i in range(n):
+            v = ((x << 32) | ((y + i) & 0xffffffff)) << 28
+            s += v + (v & 0xff)
+        return s
+
+    def exact_i64_branch_phi_in_loop(n: int, flag: int, x: int, y: int) -> int:
+        acc = 0
+        for i in range(n):
+            if flag:
+                v = ((x << 32) | ((y + i) & 0xffffffff)) << 28
+            else:
+                v = i + 1
+            acc += (v & 0xff) + (1 if v else 0)
+        return acc
+
+    check(exact_i64_if_in_loop, [(4, 1, 2), (4, 0, 0)], [(3, 2, 5), (1, 0, 0)])
+    check(exact_i64_float_add_in_loop, [(4, 1, 2), (4, 0, 0)], [(3, 2, 5)])
+    check(exact_i64_branch_phi_in_loop, [(4, 1, 1, 2), (4, 0, 1, 2)], [(3, 1, 0, 0), (3, 0, 2, 5)])

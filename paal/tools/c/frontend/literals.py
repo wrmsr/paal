@@ -1,4 +1,5 @@
 """C literal parsing (integers, characters, floats, and escaped narrow/wide string literals)."""
+import math
 import struct
 import typing as ta
 
@@ -267,6 +268,15 @@ def parse_int_literal(raw: str, target: TargetSpec) -> tuple[int, CType]:
     return val, C_ULONG
 
 
+def trunc_f32(val: float) -> float:
+    """Round a Python binary64 float to IEEE-754 binary32, saturating overflow to signed infinity."""
+
+    try:
+        return struct.unpack('<f', struct.pack('<f', val))[0]
+    except OverflowError:
+        return math.copysign(math.inf, val)
+
+
 def parse_float_literal(raw: str) -> tuple[float, CType]:
     s = raw.strip().replace("'", '')
     s_low = s.lower()
@@ -287,6 +297,7 @@ def parse_float_literal(raw: str) -> tuple[float, CType]:
             ty = sty
             s = s[:-len(sfx)]
             break
-    if s.startswith(('0x', '0X')):
-        return float.fromhex(s), ty
-    return float(s), ty
+    val = float.fromhex(s) if s.startswith(('0x', '0X')) else float(s)
+    if ty is C_FLOAT:
+        val = trunc_f32(val)
+    return val, ty

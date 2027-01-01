@@ -444,11 +444,12 @@ def _range_bytes_to_int(ctx: RangeCtx, op: BytesToInt | BytesSliceToInt) -> Rang
         start_v = op.args[1]
         stop_v = op.args[2]
         slo, _ = ctx.range_of(start_v)
-        if slo >= 0:
+        elo, _ = ctx.range_of(stop_v)
+        if slo >= 0 and elo >= 0:
             span: int | None = None
             if isinstance(start_v, ConstInt) and isinstance(stop_v, ConstInt):
                 span = max(0, stop_v.value - start_v.value)
-            elif isinstance(stop_v, IntBinary) and stop_v.op == 'add':
+            elif isinstance(stop_v, IntBinary) and stop_v.op == 'add' and not stop_v.wrapping:
                 if stop_v.args[0] is start_v and isinstance(stop_v.args[1], ConstInt):
                     span = max(0, stop_v.args[1].value)
                 elif stop_v.args[1] is start_v and isinstance(stop_v.args[0], ConstInt):

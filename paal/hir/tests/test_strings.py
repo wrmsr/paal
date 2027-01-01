@@ -717,3 +717,29 @@ def test_virtual_str_iter_and_enum() -> None:
             ('ab!cd', '!', 'err'),
         ],
     )
+
+
+def test_bytes_slice_to_int_negative_stop_range_sound():
+    """`_range_bytes_to_int` must not assume an empty slice `(0, 0)` when `start >= 0` and `stop < 0`."""
+
+    def const_neg_stop(b: bytes) -> int:
+        x = int.from_bytes(b[5:-1])
+        return 1 if x == 0 else x
+
+    def dynamic_neg_stop(b: bytes, i: int) -> int:
+        if i < 0:
+            return -1
+        x = int.from_bytes(b[i:i + (-6)])
+        return 1 if x == 0 else x
+
+    sample = b'\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a'
+    check(
+        const_neg_stop,
+        [(sample,), (b'\x00' * 8,)],
+        [(b'',), (b'\x01\x02\x03\x04\x05\x06',), (b'\xff' * 10,)],
+    )
+    check(
+        dynamic_neg_stop,
+        [(sample, 5), (sample, 10)],
+        [(sample, 0), (sample, 4), (sample, -1), (b'\x01\x02', 1)],
+    )

@@ -234,11 +234,13 @@ class _Arm64Emitfn(Arm64EmitBase):
                 s = '\tadrp\tR, S@tlvppage\n\tldr\tR, [R, S@tlvppageoff]\n'
             elif c.sym.type == SEXTTHR:
                 check(c.bits == 0)
+                # Use globally reserved IP1 (x17), or R18 (x18) when _emitcopy loads directly into IP1.
+                scr = 'x18' if rn == 'x17' else 'x17'
                 s = (
                     '\tmrs\tR, tpidr_el0\n'
-                    '\tadrp\tx16, :gottprel:S\n'
-                    '\tldr\tx16, [x16, #:gottprel_lo12:S]\n'
-                    '\tadd\tR, R, x16\n'
+                    f'\tadrp\t{scr}, :gottprel:S\n'
+                    f'\tldr\t{scr}, [{scr}, #:gottprel_lo12:S]\n'
+                    f'\tadd\tR, R, {scr}\n'
                 )
             else:
                 s = '\tmrs\tR, tpidr_el0\n\tadd\tR, R, #:tprel_hi12:SO, lsl #12\n\tadd\tR, R, #:tprel_lo12_nc:SO\n'
@@ -405,26 +407,33 @@ class _Arm64Emitfn(Arm64EmitBase):
         cid = self._emit_state[Cas0Key]
         self._emit_state[Cas0Key] = cid + 1
         la = f'{self._target.asloc}cas{cid}a'
-        r16 = 'x16' if k == KL else 'w16'
         r17 = 'x17' if k == KL else 'w17'
         if not is_add:
-            tail = '' if req(i.to, R) else f'\tmov\t{dst_s}, {r17}\n'
-            f.write(
-                f'{la}:\n'
-                f'\tldaxr{sfx}\t{r17}, [{addr_s}]\n'
-                f'\tstlxr{sfx}\tw16, {val_s}, [{addr_s}]\n'
-                f'\tcbnz\tw16, {la}\n'
-                f'{tail}',
-            )
+            if req(i.to, R):
+                # Dead xchg result: ldaxr still needed for acquire ordering; IP1 holds both old & status.
+                f.write(
+                    f'{la}:\n'
+                    f'\tldaxr{sfx}\t{r17}, [{addr_s}]\n'
+                    f'\tstlxr{sfx}\tw17, {val_s}, [{addr_s}]\n'
+                    f'\tcbnz\tw17, {la}\n',
+                )
+            else:
+                check(ref_val(i.to) != ref_val(i.arg0) and ref_val(i.to) != ref_val(i.arg1))
+                f.write(
+                    f'{la}:\n'
+                    f'\tldaxr{sfx}\t{dst_s}, [{addr_s}]\n'
+                    f'\tstlxr{sfx}\tw17, {val_s}, [{addr_s}]\n'
+                    f'\tcbnz\tw17, {la}\n',
+                )
         else:
-            tail = '' if req(i.to, R) else f'\tsub\t{dst_s}, {r16}, {val_s}\n'
+            check(not req(i.to, R) and ref_val(i.to) != ref_val(i.arg0) and ref_val(i.to) != ref_val(i.arg1))
             f.write(
                 f'{la}:\n'
                 f'\tldaxr{sfx}\t{r17}, [{addr_s}]\n'
-                f'\tadd\t{r16}, {r17}, {val_s}\n'
-                f'\tstlxr{sfx}\tw17, {r16}, [{addr_s}]\n'
+                f'\tadd\t{dst_s}, {r17}, {val_s}\n'
+                f'\tstlxr{sfx}\tw17, {dst_s}, [{addr_s}]\n'
                 f'\tcbnz\tw17, {la}\n'
-                f'{tail}',
+                f'\tsub\t{dst_s}, {dst_s}, {val_s}\n',
             )
 
     def _emit_xcmpxchg(self, i: Ins, e: Arm64EmitEnv) -> None:
@@ -444,17 +453,24 @@ class _Arm64Emitfn(Arm64EmitBase):
         loc = self._target.asloc
         la = f'{loc}cas{cid}a'
         lb = f'{loc}cas{cid}b'
+        lc = f'{loc}cas{cid}c'
         r17 = 'x17' if k == KL else 'w17'
         f.write(
             f'{la}:\n'
             f'\tldaxr{sfx}\t{r17}, [{addr_s}]\n'
             f'\tcmp\t{r17}, {r0}\n'
             f'\tb.ne\t{lb}\n'
-            f'\tstlxr{sfx}\tw16, {des_s}, [{addr_s}]\n'
-            f'\tcbnz\tw16, {la}\n'
+            f'\tstlxr{sfx}\tw17, {des_s}, [{addr_s}]\n'
+            f'\tcbnz\tw17, {la}\n'
+            f'\tb\t{lc}\n'
             f'{lb}:\n'
-            f'\tmov\t{r0}, {r17}\n',
+            f'\tmov\t{r0}, {r17}\n'
+            f'{lc}:\n',
         )
+
+    def _emit_jtaddr(self, i: Ins, e: Arm64EmitEnv) -> None:
+        check(is_reg(i.to))
+        nn(e.f).write(f'\tadr\t{rname(ref_val(i.to), KL)}, {self._target.asloc}jt{e.jt0 + rsval(i.arg0)}\n')
 
     def _emit_epilogue(self, e: Arm64EmitEnv, omit_fp: bool, rclob_plan: list[tuple[str, int, int, int]]) -> None:
         f = nn(e.f)
@@ -634,9 +650,10 @@ class _Arm64Emitfn(Arm64EmitBase):
             )
 
         jt0 = self._emit_state[Jt0Key]
-        jt_next = jt0
+        e.jt0 = jt0
+        max_jid = -1
         jtables: list[tuple[str, list[Blk]]] = []
-        jt_lbl_by_blk: dict[int, str] = {}
+        emitted_jts: set[int] = set()
         asloc = self._target.asloc
         bb0 = self._emit_state[Id0Key]
 
@@ -673,36 +690,22 @@ class _Arm64Emitfn(Arm64EmitBase):
                     self._emitins(item, e)
 
         def _emit_jmptab(tb: Blk) -> None:
-            nonlocal jt_next
-            rn = rname(self._jzreg(tb, KW, e), KW)
+            nonlocal max_jid
+            rn = rname(self._jzreg(tb, KL, e), KL)
+            f.write(f'\tbr\t{rn}\n')
+            jid = tb.jmp.bit
+            if jid > max_jid:
+                max_jid = jid
             tgts = tb.targets or []
+            jlbl = f'{asloc}jt{jt0 + jid}'
             if inline_jt:
-                jlbl = f'{asloc}jt{jt_next}'
-                jt_next += 1
-                f.write(
-                    f'\tadr\tx16, {jlbl}\n'
-                    f'\tmov\tw17, {rn}\n'
-                    f'\tldrsw\tx17, [x16, x17, lsl #2]\n'
-                    f'\tadd\tx16, x16, x17\n'
-                    f'\tbr\tx16\n',
-                )
                 f.write(f'{jlbl}:\n')
                 for t in tgts:
                     f.write(f'\t.word {asloc}{bb0 + self._bid(t)} - {jlbl}\n')
                 return
-            jlbl = jt_lbl_by_blk.get(id(tb), '')
-            if not jlbl:
-                jlbl = f'{asloc}jt{jt_next}'
-                jt_next += 1
-                jt_lbl_by_blk[id(tb)] = jlbl
+            if jid not in emitted_jts:
+                emitted_jts.add(jid)
                 jtables.append((jlbl, tgts))
-            f.write(
-                f'\tadr\tx16, {jlbl}\n'
-                f'\tmov\tw17, {rn}\n'
-                f'\tldrsw\tx17, [x16, x17, lsl #2]\n'
-                f'\tadd\tx16, x16, x17\n'
-                f'\tbr\tx16\n',
-            )
 
         def _emit_b_or_dup(dst: Blk | None) -> None:
             if dst is not None and id(dst) in dup_ids:
@@ -805,8 +808,8 @@ class _Arm64Emitfn(Arm64EmitBase):
                 f.write(f'{jlbl}:\n')
                 for tb in tgts:
                     f.write(f'\t.word {asloc}{bb0 + self._bid(tb)} - {jlbl}\n')
-        if jt_next != jt0:
-            self._emit_state[Jt0Key] = jt_next
+        if max_jid >= 0:
+            self._emit_state[Jt0Key] = jt0 + max_jid + 1
 
         if not self._target.apple:
             elf_emitfnfin(fn.name, out)

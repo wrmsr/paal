@@ -101,6 +101,7 @@ class Arm64EmitEnv:
         'pool',
         'pool_order',
         'use_pool',
+        'jt0',
     )
 
     def __init__(self, fn: Fn, f: ta.TextIO | None = None) -> None:
@@ -111,6 +112,7 @@ class Arm64EmitEnv:
         self.frame = 0
         self.padding = 0
         self.use_pool = False
+        self.jt0 = 0
         self.pool: dict[int, int] = {}
         self.pool_order: list[int] = []
 
@@ -566,6 +568,10 @@ class Arm64EmitBase(Abstract):
             self._emit_xcmpxchg(i, e)
             return
 
+        if i.op == O.jtaddr:
+            self._emit_jtaddr(i, e)
+            return
+
         if is_load(i.op):
             i = self._fixmem(i, 0, e)
 
@@ -818,4 +824,8 @@ class Arm64EmitBase(Abstract):
 
     @abc.abstractmethod
     def _emit_xcmpxchg(self, i: Ins, e: Arm64EmitEnv) -> None:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def _emit_jtaddr(self, i: Ins, e: Arm64EmitEnv) -> None:
         raise NotImplementedError

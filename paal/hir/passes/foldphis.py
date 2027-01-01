@@ -33,6 +33,7 @@ from ..ir.ops import Release
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxNumber
+from ..ir.ops import is_exact_i64_val
 from ..ir.ops import op_landing
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
@@ -467,7 +468,7 @@ def _classify_number_phi_incoming(
 
         if isinstance(inc, BoxFloat) and use_counts.get(inc, 0) == 1:
             kinds.append(('float', inc.args[0]))
-        elif isinstance(inc, BoxInt) and use_counts.get(inc, 0) == 1:
+        elif isinstance(inc, BoxInt) and use_counts.get(inc, 0) == 1 and not is_exact_i64_val(inc.args[0]):
             kinds.append(('int', inc.args[0]))
         elif isinstance(inc, Const) and type(inc.obj) is float and is_graph_immortal(graph, inc.obj):
             kinds.append(('cfloat', inc.obj))

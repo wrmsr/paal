@@ -240,6 +240,7 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
         self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
         self._lit_labels: dict[int, Label] = {}
+        self._jt_labels: dict[int, Label] = {}
 
         # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
         self._rec: bytes | None = None
@@ -253,6 +254,11 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
     def _lit_label(self, pid: int) -> Label:
         if (l := self._lit_labels.get(pid)) is None:
             l = self._lit_labels[pid] = Label()
+        return l
+
+    def _jt_label(self, jid: int) -> Label:
+        if (l := self._jt_labels.get(jid)) is None:
+            l = self._jt_labels[jid] = Label()
         return l
 
     def _emit_ops(self, mnemonic: str, operands: tuple[ta.Any, ...]) -> None:
@@ -380,10 +386,11 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
                 emit('ldr', rn, Arm64MemOffset(rn, SymbolRef(name, 0, SymbolRefModifier.TLVP_PAGEOFF)))
             elif c.sym.type == SEXTTHR:
                 check(c.bits == 0)
+                scr = Arm64Registers.X18 if rn is _X17 else _X17
                 emit('mrs', rn, Arm64SysReg.TPIDR_EL0)
-                emit('adrp', _X16, SymbolRef(name, 0, SymbolRefModifier.GOTTPREL_PAGE))
-                emit('ldr', _X16, Arm64MemOffset(_X16, SymbolRef(name, 0, SymbolRefModifier.GOTTPREL_LO12)))
-                emit('add', rn, rn, _X16)
+                emit('adrp', scr, SymbolRef(name, 0, SymbolRefModifier.GOTTPREL_PAGE))
+                emit('ldr', scr, Arm64MemOffset(scr, SymbolRef(name, 0, SymbolRefModifier.GOTTPREL_LO12)))
+                emit('add', rn, rn, scr)
             else:
                 emit('mrs', rn, Arm64SysReg.TPIDR_EL0)
                 emit('add', rn, rn, SymbolRef(name, c.bits, SymbolRefModifier.TPREL_HI12))
@@ -516,23 +523,22 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
         if self._target.lse:
             emit(('ldaddal' if is_add else 'swpal') + sfx, val_r, dst_r, addr_m)
             return
-        w16 = Arm64Registers.W16
         w17 = Arm64Registers.W17
-        r16 = Arm64Registers.X16 if k == KL else w16
         r17 = Arm64Registers.X17 if k == KL else w17
         if not is_add:
-            emit(f'ldaxr{sfx}', r17, addr_m)
-            emit(f'stlxr{sfx}', w16, val_r, addr_m)
-            emit('cbnz', w16, -8)
+            load_dst = r17 if req(i.to, R) else dst_r
             if not req(i.to, R):
-                emit('mov', dst_r, r17)
+                check(ref_val(i.to) != ref_val(i.arg0) and ref_val(i.to) != ref_val(i.arg1))
+            emit(f'ldaxr{sfx}', load_dst, addr_m)
+            emit(f'stlxr{sfx}', w17, val_r, addr_m)
+            emit('cbnz', w17, -8)
         else:
+            check(not req(i.to, R) and ref_val(i.to) != ref_val(i.arg0) and ref_val(i.to) != ref_val(i.arg1))
             emit(f'ldaxr{sfx}', r17, addr_m)
-            emit('add', r16, r17, val_r)
-            emit(f'stlxr{sfx}', w17, r16, addr_m)
+            emit('add', dst_r, r17, val_r)
+            emit(f'stlxr{sfx}', w17, dst_r, addr_m)
             emit('cbnz', w17, -12)
-            if not req(i.to, R):
-                emit('sub', dst_r, r16, val_r)
+            emit('sub', dst_r, dst_r, val_r)
 
     def _emit_xcmpxchg(self, i: Ins, e: Arm64EmitEnv) -> None:
         check(is_reg(i.arg0) and is_reg(i.arg1))
@@ -546,14 +552,20 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
         if self._target.lse:
             emit(f'casal{sfx}', r0, des_r, addr_m)
             return
-        w16 = Arm64Registers.W16
-        r17 = Arm64Registers.X17 if k == KL else Arm64Registers.W17
+        w17 = Arm64Registers.W17
+        r17 = Arm64Registers.X17 if k == KL else w17
         emit(f'ldaxr{sfx}', r17, addr_m)
         emit('cmp', r17, r0)
-        emit('b.ne', 12)
-        emit(f'stlxr{sfx}', w16, des_r, addr_m)
-        emit('cbnz', w16, -16)
+        emit('b.ne', 16)
+        emit(f'stlxr{sfx}', w17, des_r, addr_m)
+        emit('cbnz', w17, -16)
+        emit('b', 8)
         emit('mov', r0, r17)
+
+    def _emit_jtaddr(self, i: Ins, e: Arm64EmitEnv) -> None:
+        check(is_reg(i.to))
+        self._rec = None  # PC-relative patch: never memoize
+        self._asm.emit('adr', _reg(ref_val(i.to), KL), self._jt_label(rsval(i.arg0)))
 
     def _sp_add(self, mnemonic: str, n: int) -> None:
         # `add`/`sub sp, sp, n` for a frame adjustment: an immediate, or through x16 when it is too big for one
@@ -822,7 +834,7 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
         buf = asm.buffer
 
         jtables: list[tuple[Label, list[Blk]]] = []
-        jt_lbl_by_blk: dict[int, Label] = {}
+        emitted_jts: set[int] = set()
 
         def _emit_blk_body_asm(blk: Blk, *, skip_dbgloc: bool) -> None:
             run_data: bytearray | None = None
@@ -865,6 +877,11 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
                         emit('movz', Arm64Registers.W17, Arm64ShiftedImmediate(sid & 0xFFFF, 0))
                         emit('movk', Arm64Registers.W17, Arm64ShiftedImmediate(sid >> 16, 16))
                     asm.emit('b' if site.is_ret else 'bl', cm_labels[tramp_of_site[sidx]])
+                    run_data = None
+                    continue
+
+                if i.op == O.jtaddr:
+                    self._emit_jtaddr(i, e)
                     run_data = None
                     continue
 
@@ -913,15 +930,12 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
                 run_data = None
 
         def _emit_jmptab_asm(tb: Blk) -> None:
-            rn = _reg(self._jzreg(tb, KW, e), KW)
+            rn = _reg(self._jzreg(tb, KL, e), KL)
+            emit('br', rn)
+            jid = tb.jmp.bit
             tgts = tb.targets or []
+            jlbl = self._jt_label(jid)
             if inline_jt:
-                jlbl = Label()
-                asm.emit('adr', _X16, jlbl)
-                emit('mov', _W17, rn)
-                emit('ldrsw', _X17, Arm64MemReg(_X16, _X17, shift=2))
-                emit('add', _X16, _X16, _X17)
-                emit('br', _X16)
                 buf.bind(jlbl)
                 for t in tgts:
                     tlbl = self._label(t)
@@ -937,18 +951,9 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
                     buf.put_patch(4, _patch_jt_entry_inline)
                 return
 
-            jlbl_opt = jt_lbl_by_blk.get(id(tb))
-            if jlbl_opt is None:
-                jlbl = Label()
-                jt_lbl_by_blk[id(tb)] = jlbl
+            if jid not in emitted_jts:
+                emitted_jts.add(jid)
                 jtables.append((jlbl, tgts))
-            else:
-                jlbl = jlbl_opt
-            asm.emit('adr', _X16, jlbl)
-            emit('mov', _W17, rn)
-            emit('ldrsw', _X17, Arm64MemReg(_X16, _X17, shift=2))
-            emit('add', _X16, _X16, _X17)
-            emit('br', _X16)
 
         def _emit_b_or_dup_asm(dst: Blk | None) -> None:
             if dst is not None and id(dst) in dup_ids:

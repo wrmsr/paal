@@ -1814,7 +1814,7 @@ export function w $threaded_vm(l %ops, w %n) {
     assert any(s.data for s in mod_x.sections)
 
     vm_a = _compile_asm(vm_il, 'arm64')
-    assert vm_a.count('\tbr\tx16\n') >= 4, vm_a
+    assert vm_a.count('\tbr\tx') >= 4, vm_a
     assert vm_a.count(':\n\t.word ') == 1, vm_a
     mod_a = _compile_asmemit(vm_il, 'arm64')
     assert any(s.data for s in mod_a.sections)
@@ -1855,3 +1855,87 @@ export function w $threaded_vm(l %ops, w %n) {
         subprocess.run(['cc', '-O2', '-no-pie', c_p, obj_p, '-o', exe_p], check=True)
         res = subprocess.run([exe_p], capture_output=True, text=True, check=True)
         assert res.stdout.strip() == 'ok'
+
+
+def test_amd64_lflag_respects_eflags_clobbering_ultof_stoui_dtoui():
+    """
+    Regression (BUG-31): `ultof`, `stoui`, and `dtoui` expand on amd64 into multi-instruction integer ALU
+    sequences (`and`/`shr`/`or`/`shl`/`add`/`sar`) that clobber EFLAGS, so their `lflag` must be 0.
+    `_flagi` must not hoist a `test`/`cmp` flag-producer across `ultof`/`stoui`/`dtoui` for a trailing `jnz`.
+    """
+
+    il = """
+export function l $branch_across_ultof(l %a, l %u) {
+@start
+    %c1 =w csgel %a, -17
+    %c2 =w cslel %a, 76
+    %cond =w and %c1, %c2
+    %fd =d ultof %u
+    jnz %cond, @yes, @no
+@yes
+    %fi =l dtosi %fd
+    %r1 =l add %fi, 1000
+    ret %r1
+@no
+    %fi2 =l dtosi %fd
+    %r2 =l add %fi2, 2000
+    ret %r2
+}
+export function l $branch_across_dtoui(l %a, d %x) {
+@start
+    %c1 =w csgel %a, -10
+    %c2 =w cslel %a, 10
+    %cond =w and %c1, %c2
+    %u =l dtoui %x
+    jnz %cond, @yes, @no
+@yes
+    %r1 =l add %u, 100
+    ret %r1
+@no
+    %r2 =l add %u, 200
+    ret %r2
+}
+export function l $branch_across_stoui(l %a, s %x) {
+@start
+    %c1 =w csgel %a, -10
+    %c2 =w cslel %a, 10
+    %cond =w and %c1, %c2
+    %u =l stoui %x
+    jnz %cond, @yes, @no
+@yes
+    %r1 =l add %u, 300
+    ret %r1
+@no
+    %r2 =l add %u, 400
+    ret %r2
+}
+"""
+    _compile_both_and_check_parity(il, 'amd64')
+    _compile_both_and_check_parity(il, 'arm64')
+
+    if platform.machine() not in ('x86_64', 'AMD64') or shutil.which('cc') is None:
+        return
+
+    out = _run_native_amd64(
+        il,
+        '#include <stdint.h>\n'
+        '#include <stdio.h>\n'
+        'extern int64_t branch_across_ultof(int64_t a, uint64_t u);\n'
+        'extern int64_t branch_across_dtoui(int64_t a, double x);\n'
+        'extern int64_t branch_across_stoui(int64_t a, float x);\n'
+        'int main(void) {\n'
+        '  if (branch_across_ultof(0, 0ULL) != 1000) return 1;\n'
+        '  if (branch_across_ultof(0, 5ULL) != 1005) return 2;\n'
+        '  if (branch_across_ultof(100, 0ULL) != 2000) return 3;\n'
+        '  if (branch_across_dtoui(0, 0.0) != 100) return 4;\n'
+        '  if (branch_across_dtoui(0, 7.0) != 107) return 5;\n'
+        '  if (branch_across_dtoui(99, 0.0) != 200) return 6;\n'
+        '  if (branch_across_stoui(0, 0.0f) != 300) return 7;\n'
+        '  if (branch_across_stoui(0, 9.0f) != 309) return 8;\n'
+        '  if (branch_across_stoui(99, 0.0f) != 400) return 9;\n'
+        '  printf("ok\\n");\n'
+        '  return 0;\n'
+        '}\n',
+        textonly=True,
+    )
+    assert out.strip() == 'ok'

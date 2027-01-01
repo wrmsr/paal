@@ -7,6 +7,7 @@ relax exactly as a real assembler would; cross-section and external references b
 the first records which section each label lives in (so a branch can tell a same-section label from an external symbol),
 the second assembles.
 """
+import re
 import typing as ta
 
 from ...utils import check
@@ -30,13 +31,16 @@ from .amd64ops import unquote_name
 from .backends import Amd64TextBackend
 from .backends import Arm64TextBackend
 from .backends import TextBackend
-from .datakinds import DATA_ITEM_SIZES
 from .datakinds import abs_kind
+from .datakinds import data_item_size
 from .lexing import lex
 from .lexing import split_head
 
 
 ##
+
+
+_LABEL_DIFF_RE = re.compile(r'^([^\s+-]+)\s*-\s*([^\s+-]+)(?:\s*([+-])\s*(.+))?$')
 
 
 _BACKENDS: ta.Mapping[Arch, ta.Callable[[], TextBackend]] = frozendict({
@@ -229,6 +233,7 @@ class TextAssembler:
         elif head in (
                 '.byte',
                 '.short',
+                '.hword',
                 '.value',
                 '.word',
                 '.int',
@@ -310,9 +315,47 @@ class TextAssembler:
     def _data_items(self, head: str, rest: str) -> None:
         if self._ignoring or self._cur is None:
             return
-        size = DATA_ITEM_SIZES[head]
+        size = data_item_size(self._arch, head)
         for item in _split_top(rest):
             self._data_item(item.strip(), size)
+
+    def _try_emit_label_diff(self, st: _SecState, item: str, size: int) -> bool:
+        m = _LABEL_DIFF_RE.match(item)
+        if m is None:
+            return False
+        lhs = unquote_name(m.group(1))
+        rhs = unquote_name(m.group(2))
+        try:
+            int(rhs, 0)
+            return False  # `sym - imm` is a symbol-plus-offset relocation, not a label difference.
+        except ValueError:
+            pass
+        if self._label_section.get(lhs) is not st.kind or self._label_section.get(rhs) is not st.kind:
+            return False
+        addend = 0
+        if m.group(3) is not None and m.group(4) is not None:
+            try:
+                imm = int(m.group(4).strip(), 0)
+            except ValueError:
+                return False
+            addend = imm if m.group(3) == '+' else -imm
+        la = self._label(st, lhs)
+        lb = self._label(st, rhs)
+        mask = (1 << (size * 8)) - 1
+
+        def _patch_diff(
+                _pc: int,
+                resolve: ta.Callable[[Label], int],
+                _la: Label = la,
+                _lb: Label = lb,
+                _add: int = addend,
+                _sz: int = size,
+                _mask: int = mask,
+        ) -> bytes:
+            return ((resolve(_la) - resolve(_lb) + _add) & _mask).to_bytes(_sz, 'little')
+
+        st.buffer.put_patch(size, _patch_diff)
+        return True
 
     def _data_item(self, item: str, size: int) -> None:
         st = check.not_none(self._cur)
@@ -322,6 +365,8 @@ class TextAssembler:
             return
         except ValueError:
             pass
+        if self._try_emit_label_diff(st, item, size):
+            return
         # a symbol reference (sym, sym+off) -> an absolute relocation of this width
         ref = _parse_symbol(item)
         kind = abs_kind(self._arch, size)

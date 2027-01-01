@@ -186,6 +186,7 @@ def _clone_clean_report(report: CompileReport | None) -> CompileReport | None:
         op_counts=tuple((str(clone_clean(k)), int(v)) for k, v in report.op_counts),
         unchecked_int_ops=tuple((str(clone_clean(k)), int(v)) for k, v in report.unchecked_int_ops),
         graph_text=str(clone_clean(report.graph_text)),
+        changed_passes=tuple(str(clone_clean(p)) for p in report.changed_passes),
     )
 
 

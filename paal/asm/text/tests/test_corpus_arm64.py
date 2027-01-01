@@ -53,3 +53,57 @@ def test_object_matches_llvm(path):
         ob = ours.section_bytes(sec) if any(s.name == sec for s in ours.sections) else None
         rb = ref.section_bytes(sec) if any(s.name == sec for s in ref.sections) else None
         assert ob == rb, f'{sec} bytes differ from llvm-mc'
+
+
+def test_bti_text_assembly_roundtrip() -> None:
+    """All four arm64 `bti` forms (`bti`, `bti c`, `bti j`, `bti jc`) must assemble and decode identically."""
+
+    from ...arch.arm64.decoding import decode_arm64_instruction
+    from ...arch.arm64.encoding import encode_arm64_instruction
+    from ...arch.arm64.instructions import Arm64Instruction
+    from ...arch.arm64.operands import Arm64BtiKind
+    from ...sections import SectionKind
+
+    mod = assemble_text('.text\nbti\nbti c\nbti j\nbti jc\n', Arch.ARM64)
+    got = next(bytes(s.data) for s in mod.sections if s.kind is SectionKind.TEXT)
+    want = b''.join(
+        encode_arm64_instruction(Arm64Instruction('bti', (k,))).data
+        for k in (Arm64BtiKind.NONE, Arm64BtiKind.C, Arm64BtiKind.J, Arm64BtiKind.JC)
+    )
+    assert got == want
+    for i, k in enumerate((Arm64BtiKind.NONE, Arm64BtiKind.C, Arm64BtiKind.J, Arm64BtiKind.JC)):
+        assert decode_arm64_instruction(got[i * 4:(i + 1) * 4]) == Arm64Instruction('bti', (k,))
+
+
+def test_arm64_adr_label_and_4byte_word_label_diff() -> None:
+    """On arm64, `adr xN, label` patches cleanly, `.word` is 4 bytes (not 2), and label diffs resolve."""
+
+    import struct
+
+    from ...sections import SectionKind
+
+    asm = (
+        '.text\n'
+        '.L0:\n'
+        '\tadr x16, .Ljt\n'
+        '\tret\n'
+        '.L1:\n'
+        '\tret\n'
+        '.Ljt:\n'
+        '\t.word .L0 - .Ljt\n'
+        '\t.word .L1 - .Ljt\n'
+        '\t.word 0x11223344\n'
+        '\t.hword 0x5566\n'
+    )
+    mod = assemble_text(asm, Arch.ARM64)
+    sec = next(s for s in mod.sections if s.kind is SectionKind.TEXT)
+    assert len(sec.relocations) == 0
+    # 3 instructions (12B) + 3 x 4B .word + 1 x 2B .hword = 26 bytes.
+    assert len(sec.data) == 26
+    d0, d1, w0, h0 = struct.unpack('<iiIH', bytes(sec.data[12:]))
+    assert (d0, d1, w0, h0) == (-12, -4, 0x11223344, 0x5566)
+
+    if find_tool('llvm-mc') is not None:
+        ours = ElfReader().read(ElfWriter(Arch.ARM64).write(mod))
+        ref = ElfReader().read(assemble_object(TRIPLE, asm))
+        assert ours.section_bytes('.text') == ref.section_bytes('.text')

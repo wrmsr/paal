@@ -57,6 +57,7 @@ class _ExprParser:
         self._pos = 0
         self._filename = filename
         self._line = line
+        self._skip = 0
 
     def _peek(self) -> PpTok | None:
         return self._toks[self._pos] if self._pos < len(self._toks) else None
@@ -89,17 +90,38 @@ class _ExprParser:
         cond, _ = self._parse_lor()
         if not self._match('?'):
             return cond, _
-        tval, tu = self._parse_comma()
+        if cond == 0:
+            self._skip += 1
+            try:
+                tval, tu = self._parse_comma()
+            finally:
+                self._skip -= 1
+        else:
+            tval, tu = self._parse_comma()
         if not self._match(':'):
             raise PreprocessError('expected ":" in #if ternary', location=SourceLocation(self._filename, self._line))
-        fval, fu = self._parse_ternary()
+        if cond != 0:
+            self._skip += 1
+            try:
+                fval, fu = self._parse_ternary()
+            finally:
+                self._skip -= 1
+        else:
+            fval, fu = self._parse_ternary()
         u = tu or fu
         return _norm(tval if cond != 0 else fval, u)
 
     def _parse_lor(self) -> tuple[int, bool]:
         lv, lu = self._parse_land()
         while self._match('||'):
-            rv, _ = self._parse_land()
+            if lv != 0:
+                self._skip += 1
+                try:
+                    rv, _ = self._parse_land()
+                finally:
+                    self._skip -= 1
+            else:
+                rv, _ = self._parse_land()
             lv = 1 if (lv != 0 or rv != 0) else 0
             lu = False
         return lv, lu
@@ -107,7 +129,14 @@ class _ExprParser:
     def _parse_land(self) -> tuple[int, bool]:
         lv, lu = self._parse_bor()
         while self._match('&&'):
-            rv, _ = self._parse_bor()
+            if lv == 0:
+                self._skip += 1
+                try:
+                    rv, _ = self._parse_bor()
+                finally:
+                    self._skip -= 1
+            else:
+                rv, _ = self._parse_bor()
             lv = 1 if (lv != 0 and rv != 0) else 0
             lu = False
         return lv, lu
@@ -216,6 +245,9 @@ class _ExprParser:
                 lv, lu = _norm(a * b, u)
             elif op == '/':
                 if b == 0:
+                    if self._skip > 0:
+                        lv, lu = _norm(0, u)
+                        continue
                     raise PreprocessError(
                         'division by zero in #if',
                         location=SourceLocation(self._filename, self._line),
@@ -231,6 +263,9 @@ class _ExprParser:
 
             else:
                 if b == 0:
+                    if self._skip > 0:
+                        lv, lu = _norm(0, u)
+                        continue
                     raise PreprocessError('modulo by zero in #if', location=SourceLocation(self._filename, self._line))
 
                 if u:

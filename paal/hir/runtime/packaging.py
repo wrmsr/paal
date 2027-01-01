@@ -56,6 +56,7 @@ class CompileReport:
     op_counts: tuple[tuple[str, int], ...]
     unchecked_int_ops: tuple[tuple[str, int], ...]
     graph_text: str
+    changed_passes: tuple[str, ...] = ()
 
     def count(self, op_name: str) -> int:
         for k, v in self.op_counts:
@@ -339,6 +340,7 @@ def build_compile_report(
         frameless: bool,
         leaves: int,
         generic: int,
+        changed_passes: tuple[str, ...] = (),
 ) -> CompileReport:
     op_counts_d: dict[str, int] = {}
     unchk_d: dict[str, int] = {}
@@ -359,4 +361,5 @@ def build_compile_report(
         op_counts=tuple(sorted(op_counts_d.items())),
         unchecked_int_ops=tuple(sorted(unchk_d.items())),
         graph_text=format_graph(graph),
+        changed_passes=changed_passes,
     )

@@ -6,6 +6,7 @@ abstraction below. If paal's internal HIR/rote/vault APIs evolve or disappear, o
 (and degraded taps fall back gracefully without breaking core differential fuzzing).
 """
 import dataclasses as dc
+import hashlib
 import importlib
 import random
 import re
@@ -156,6 +157,7 @@ class EngineTap:
         self._hir_ops: set[str] = set()
         self._hir_pairs: set[str] = set()
         self._hir_tiers: set[str] = set()
+        self._pass_chains: set[str] = set()
         self._frameless_count = 0
         self._graph_dumps: list[str] = []
         self._errors_baseline: int = 0
@@ -180,9 +182,19 @@ class EngineTap:
         frameless = bool(getattr(report, 'frameless', False))
         gtext = str(getattr(report, 'graph_text', '') or '')
         pairs = _extract_op_pairs(gtext) if gtext else []
+        changed = tuple(str(p) for p in (getattr(report, 'changed_passes', ()) or ()))
+        p_feats: list[str] = []
+        if changed:
+            for pname in changed:
+                p_feats.append(f'pass:{pname}')
+            for idx in range(len(changed) - 1):
+                p_feats.append(f'ppair:{changed[idx]}->{changed[idx + 1]}')
+            digest = hashlib.sha256(','.join(changed).encode('ascii', errors='replace')).hexdigest()[:10]
+            p_feats.append(f'pchain:{digest}')
         with self._lock:
             self._hir_ops.update(ops)
             self._hir_pairs.update(pairs)
+            self._pass_chains.update(p_feats)
             if tier:
                 self._hir_tiers.add(tier)
             if frameless:
@@ -305,6 +317,7 @@ class EngineTap:
             self._hir_ops.clear()
             self._hir_pairs.clear()
             self._hir_tiers.clear()
+            self._pass_chains.clear()
             self._frameless_count = 0
             self._graph_dumps.clear()
         self._arena_baseline = snapshot_arena() if self._installed else ArenaSnapshot()
@@ -525,6 +538,7 @@ class EngineTap:
             hir_ops = tuple(sorted(self._hir_ops))
             hir_pairs = tuple(sorted(self._hir_pairs))
             hir_tiers = tuple(sorted(self._hir_tiers))
+            pass_chains = tuple(sorted(self._pass_chains))
             frameless_count = self._frameless_count
 
         intro = collect_introspection(targets, arena_before=self._arena_baseline) if self._installed else None
@@ -541,6 +555,7 @@ class EngineTap:
             bytecodes=tuple(sorted(bytecodes)),
             vault_hits=vault_hits,
             vault_saves=vault_saves,
+            pass_chains=pass_chains,
             introspection=intro if intro is not None else collect_introspection(()),
         )
 

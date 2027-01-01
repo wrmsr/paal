@@ -115,8 +115,14 @@ class _StaticImage:
         self.put_bytes(offset, (value & mask).to_bytes(size, 'little'))
 
     def put_float(self, offset: int, size: int, value: float) -> None:
-        fmt = '<f' if size == 4 else '<d'
-        self.put_bytes(offset, struct.pack(fmt, value))
+        if size == 4:
+            try:
+                raw = struct.pack('<f', value)
+            except OverflowError:
+                raw = struct.pack('<f', float('-inf') if value < 0 else float('inf'))
+            self.put_bytes(offset, raw)
+            return
+        self.put_bytes(offset, struct.pack('<d', value))
 
     def put_bitfield(
             self,

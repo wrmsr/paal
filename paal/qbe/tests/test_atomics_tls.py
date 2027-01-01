@@ -983,3 +983,153 @@ export function w $big_vararg(w %n, ...) {
     if dwarfdump is not None:
         v = subprocess.run([dwarfdump, '--verify', '--eh-frame', obj_path], capture_output=True, text=True, check=False)
         assert v.returncode == 0, v.stdout + v.stderr
+
+
+def test_arm64_llsc_high_pressure_and_tls_preserve_ip0(tmp_path):
+    """
+    ARM64 `lse=False` LL/SC atomics (`xadd`, `xchg`, `cmpxchg`) and `SEXTTHR` TLS must never clobber
+    allocatable `x16`/`w16` (`IP0`), must keep LL/SC destination disjoint from `val`/`addr`, and must match
+    between text and direct binary emitters.
+    """
+
+    import sys
+
+    # Verify SEXTTHR TLS does not use x16/w16.
+    t_tls = arm64_targ.t_arm64(lse=False)
+    sio_tls = io.StringIO()
+    drv_tls = Driver(t_tls, sio_tls)
+    drv_tls.parse(io.StringIO(_EXT_TLS_IL), '-')
+    nn(t_tls.emitfin)(t_tls, drv_tls.emit_state, sio_tls)
+    assert 'x16' not in sio_tls.getvalue()
+    assert 'x17' in sio_tls.getvalue()
+    _check_text_matches_asm(_EXT_TLS_IL, lambda: arm64_targ.t_arm64(lse=False), Arch.ARM64, AsmDialect.ELF)
+
+    # High-pressure LL/SC atomics holding 18 live values across xadd/xchg/cmpxchg (forcing w16 allocation).
+    hp_il = """
+export function w $hp_llsc(w %a, w %b, w %c, w %d) {
+@start
+\t%s0 =l alloc8 64
+\t%s1 =l add %s0, 8
+\t%s2 =l add %s0, 16
+\t%s3 =l add %s0, 24
+\t%pair =l add %s0, 32
+\tstorew %a, %s0
+\tstorew %b, %s1
+\tstorel 100, %s2
+\tstoreb 7, %s3
+\t%v0 =w add %a, 1
+\t%v1 =w add %b, 2
+\t%v2 =w add %c, 3
+\t%v3 =w add %d, 4
+\t%v4 =w add %v0, %v1
+\t%v5 =w add %v1, %v2
+\t%v6 =w add %v2, %v3
+\t%v7 =w add %v3, %v0
+\t%v8 =w add %v4, %v5
+\t%v9 =w add %v5, %v6
+\t%v10 =w add %v6, %v7
+\t%v11 =w add %v7, %v4
+\t%v12 =w add %v8, %v9
+\t%v13 =w add %v9, %v10
+\t%v14 =w add %v10, %v11
+\t%v15 =w add %v11, %v8
+\t%o0 =w xaddw %v1, %s0
+\t%dead0 =w xaddw 3, %s0
+\t%o1 =w xchgw %v2, %s1
+\t%dead1 =w xchgw 9, %s1
+\t%o2 =l xaddl 5, %s2
+\t%o3 =w xaddb 2, %s3
+\tstorew %v0, %pair
+\t%p1 =l add %pair, 4
+\tstorew %v3, %p1
+\t%o4 =w cmpxchgw %s0, %pair
+\t%cur0 =w loadw %s0
+\t%cur1 =w loadw %s1
+\t%cur2 =w loadw %s2
+\t%cur3 =w loadub %s3
+\t%m0 =w add %v0, %v1
+\t%m1 =w add %v2, %v3
+\t%m2 =w add %v4, %v5
+\t%m3 =w add %v6, %v7
+\t%m4 =w add %v8, %v9
+\t%m5 =w add %v10, %v11
+\t%m6 =w add %v12, %v13
+\t%m7 =w add %v14, %v15
+\t%acc0 =w add %m0, %m1
+\t%acc1 =w add %m2, %m3
+\t%acc2 =w add %m4, %m5
+\t%acc3 =w add %m6, %m7
+\t%acc4 =w add %acc0, %acc1
+\t%acc5 =w add %acc2, %acc3
+\t%acc6 =w add %acc4, %acc5
+\t%o2w =w copy %o2
+\t%r0 =w add %o0, %o1
+\t%r1 =w add %o2w, %o3
+\t%r2 =w add %o4, %cur0
+\t%r3 =w add %cur1, %cur2
+\t%r4 =w add %r0, %r1
+\t%r5 =w add %r2, %r3
+\t%r6 =w add %r4, %r5
+\t%r7 =w add %r6, %cur3
+\t%res =w add %acc6, %r7
+\tret %res
+}
+"""
+    for targ_fn, dialect in (
+        (lambda: arm64_targ.t_arm64(lse=False), AsmDialect.ELF),
+        (lambda: arm64_targ.t_arm64_apple(lse=False), AsmDialect.MACHO),
+    ):
+        _check_text_matches_asm(hp_il, targ_fn, Arch.ARM64, dialect)
+
+    qemu = shutil.which('qemu-aarch64')
+    ld = shutil.which('aarch64-linux-gnu-ld')
+    if qemu is None or ld is None or getattr(sys, 'platform') != 'linux':
+        return
+
+    # Compute expected result analytically in Python and verify against qemu-aarch64 LL/SC execution.
+    a, b, c, d = 10, 20, 30, 40
+    v0, v1, v2, v3 = a + 1, b + 2, c + 3, d + 4
+    v4, v5, v6, v7 = v0 + v1, v1 + v2, v2 + v3, v3 + v0
+    v8, v9, v10, v11 = v4 + v5, v5 + v6, v6 + v7, v7 + v4
+    v12, v13, v14, v15 = v8 + v9, v9 + v10, v10 + v11, v11 + v8
+    o0 = a
+    s0_val = a + v1 + 3
+    o1 = b
+    s1_val = 9
+    o2 = 100
+    s2_val = 105
+    o3 = 7
+    s3_val = 9
+    o4 = s0_val  # v0 != s0_val, so cmpxchgw fails and returns old s0_val
+    expected = (
+        v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11 + v12 + v13 + v14 + v15
+        + o0 + o1 + o2 + o3 + o4 + s0_val + s1_val + s2_val + s3_val
+    )
+
+    check_il = hp_il + f"""
+export function w $check_hp() {{
+@start
+\t%got =w call $hp_llsc(w {a}, w {b}, w {c}, w {d})
+\t%bad =w cnew %got, {expected}
+\tret %bad
+}}
+"""
+    stub = assemble_text(
+        '.text\n.globl _start\n_start:\n\tbl check_hp\n\tmov x8, #93\n\t.word 0xd4000001\n',
+        Arch.ARM64,
+    )
+    stub_o = os.path.join(str(tmp_path), 'hp_stub.o')
+    with open(stub_o, 'wb') as f:
+        f.write(ElfWriter(Arch.ARM64).write(stub))
+    for fast in (False, True):
+        target = arm64_targ.t_arm64(lse=False)
+        out = AsmOut(Arch.ARM64)
+        drv = Driver(target, None, asm=out, options=CompileOptions(fast=fast, verify_analyses=True))
+        drv.parse(io.StringIO(check_il), '-')
+        qbe_o = os.path.join(str(tmp_path), f'hp_qbe_{int(fast)}.o')
+        with open(qbe_o, 'wb') as f:
+            f.write(ElfWriter(Arch.ARM64).write(out.finish(target, drv.emit_state)))
+        exe_path = os.path.join(str(tmp_path), f'hp_llsc_{int(fast)}')
+        subprocess.run([ld, stub_o, qbe_o, '-o', exe_path, '-e', '_start'], check=True)
+        res = subprocess.run([qemu, exe_path], check=False, timeout=10)
+        assert res.returncode == 0, f'hp_llsc fast={fast} returned {res.returncode}'

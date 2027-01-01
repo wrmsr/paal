@@ -23,10 +23,12 @@ from ..ir.ops import BoolNot
 from ..ir.ops import BuildIntList
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
+from ..ir.ops import Dup
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntListAppend
 from ..ir.ops import IntListStore
+from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.reps import Rep
 from ..ir.values import Phi
@@ -502,31 +504,85 @@ class AnalyzeIntRanges(Pass):
         changed, def_range = _run_walk(il_elem_ranges)
 
         if has_int_lists:
-            # Sound element-range join from Pass 1 (which used TOP_RANGE for IntListItem): every write to a
-            # BuildIntList lies in the convex hull of Pass 1's def_range, giving an inductive invariant for Pass 2.
-            tightened: dict[Value, IntRange] = {}
+            # Sound element-range join from Pass 1 (which used TOP_RANGE for IntListItem): union-find all SSA
+            # aliases of each `BuildIntList` across `Phi` merges and `Dup`s, then take the convex hull of every
+            # initializer, append, and store across the equivalence class so Pass 2 is sound under aliasing.
+            parent: dict[Value, Value] = {}
+
+            def _uf_find(v: Value) -> Value:
+                root = v
+                while (p := parent.get(root, root)) is not root:
+                    root = p
+                cur_v = v
+                while (p := parent.get(cur_v, cur_v)) is not root:
+                    parent[cur_v] = root
+                    cur_v = p
+                return root
+
+            def _uf_union(a: Value, b: Value) -> None:
+                ra, rb = _uf_find(a), _uf_find(b)
+                if ra is not rb:
+                    parent[ra] = rb
+
+            il_vals: set[Value] = {op for b in order for op in b.ops if isinstance(op, BuildIntList)}
+            poisoned_vals: set[Value] = set()
+            grew = True
+            while grew:
+                grew = False
+                for b in order:
+                    for phi in b.phis:
+                        if any(inc in il_vals for inc in phi.incoming):
+                            if phi not in il_vals:
+                                il_vals.add(phi)
+                                grew = True
+                            for inc in phi.incoming:
+                                if isinstance(inc, Null):
+                                    continue
+                                if inc not in il_vals:
+                                    if isinstance(inc, (Phi, Dup)):
+                                        il_vals.add(inc)
+                                        grew = True
+                                    else:
+                                        poisoned_vals.add(phi)
+                                        continue
+                                _uf_union(phi, inc)
+                    for op in b.ops:
+                        if isinstance(op, Dup) and op.args[0] in il_vals:
+                            if op not in il_vals:
+                                il_vals.add(op)
+                                grew = True
+                            _uf_union(op, op.args[0])
+
+            poisoned_roots: set[Value] = {_uf_find(v) for v in poisoned_vals}
+            class_range: dict[Value, IntRange] = {}
+
+            def _join_elem(il: Value, a: Value) -> None:
+                root = _uf_find(il)
+                if root in poisoned_roots:
+                    return
+                r = (a.value, a.value) if type(a) is ConstInt else def_range.get(a, TOP_RANGE)
+                prev = class_range.get(root)
+                class_range[root] = r if prev is None else (min(prev[0], r[0]), max(prev[1], r[1]))
+
             for b in order:
                 for op in b.ops:
                     if isinstance(op, BuildIntList):
                         start_i = 1 if op.alt_slot >= 0 else 0
                         for a in op.args[start_i:]:
-                            r = (a.value, a.value) if type(a) is ConstInt else def_range.get(a, TOP_RANGE)
-                            prev = tightened.get(op)
-                            tightened[op] = r if prev is None else (min(prev[0], r[0]), max(prev[1], r[1]))
+                            _join_elem(op, a)
                     elif isinstance(op, IntListAppend):
-                        il = op.args[0]
-                        a = op.args[1]
-                        r = (a.value, a.value) if type(a) is ConstInt else def_range.get(a, TOP_RANGE)
-                        prev = tightened.get(il)
-                        tightened[il] = r if prev is None else (min(prev[0], r[0]), max(prev[1], r[1]))
+                        _join_elem(op.args[0], op.args[1])
                     elif isinstance(op, IntListStore):
-                        il = op.args[0]
-                        a = op.args[2]
-                        r = (a.value, a.value) if type(a) is ConstInt else def_range.get(a, TOP_RANGE)
-                        prev = tightened.get(il)
-                        tightened[il] = r if prev is None else (min(prev[0], r[0]), max(prev[1], r[1]))
+                        _join_elem(op.args[0], op.args[2])
 
-            useful = {il: r for il, r in tightened.items() if r != TOP_RANGE}
+            useful: dict[Value, IntRange] = {}
+            for v in il_vals:
+                root = _uf_find(v)
+                if root in poisoned_roots:
+                    continue
+                if (cr := class_range.get(root)) is not None and cr != TOP_RANGE:
+                    useful[v] = cr
+
             if useful:
                 changed2, _ = _run_walk(useful)
                 if changed2:

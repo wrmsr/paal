@@ -22,6 +22,22 @@ from .corpus import (
     render_repro_script,
 )
 
+from .dumpling import (
+    DUMPLING_SCENARIOS,
+    DumplingProbeSnapshot,
+    DumplingRunResult,
+    run_dumpling_campaign,
+    run_dumpling_scenario,
+)
+
+from .emi import (
+    EMI_STRATEGY_NAMES,
+    EmiCheckResult,
+    EmiMutationResult,
+    emi_mutate_source,
+    run_emi_check,
+)
+
 from .introspect import (
     ArenaSnapshot,
     IntrospectionSample,
@@ -78,4 +94,17 @@ from .sourcegen import (
     ProfileRegistry,
     SourceProfile,
     generate_source_case,
+)
+
+from .stateful import (
+    BUILTIN_STATEFUL_MACHINES,
+    ContainerPeaMachine,
+    DynamicMutationMachine,
+    GcParityMachine,
+    StatefulFailure,
+    StatefulSummary,
+    StateMachine,
+    StepOp,
+    run_stateful_machine,
+    shrink_trace,
 )

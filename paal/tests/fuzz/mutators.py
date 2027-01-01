@@ -25,6 +25,8 @@ from .bytecodeasm import AsmLabel
 from .bytecodeasm import BytecodeAssemblyError
 from .bytecodeasm import assemble_function
 from .bytecodeasm import decode_exception_table
+from .emi import EMI_STRATEGY_NAMES
+from .emi import emi_mutate_source
 from .models import BytecodeMutationSpec
 from .models import FuzzCase
 
@@ -56,6 +58,7 @@ LEGACY_AST_MUTATION_KINDS: tuple[str, ...] = (
 
 ALL_MUTATION_ARMS: tuple[str, ...] = (
     *(f'asttx:{name}' for name in AST_TRANSFORM_NAMES),
+    *(f'emi:{name}' for name in EMI_STRATEGY_NAMES),
     *(f'ast:{name}' for name in LEGACY_AST_MUTATION_KINDS),
     *(f'bc:{name}' for name in BYTECODE_MUTATION_KINDS),
 )
@@ -745,6 +748,22 @@ def mutate_case(
                         profile=case.profile,
                         origin=f'mut:asttx({applied_name})',
                         source=new_src,
+                        bytecode_mutations=case.bytecode_mutations,
+                        parent_id=case.case_id,
+                        mutation_arm=strategy,
+                    )
+                return None
+            if strategy.startswith('emi:'):
+                emi_name = strategy[4:]
+                res_emi = emi_mutate_source(case.source, seed, strategy=emi_name, max_mutations=1)
+                if res_emi is not None:
+                    return FuzzCase(
+                        case_id=f'mutemi_{case.profile}_{seed}',
+                        seed=seed,
+                        kind=case.kind,
+                        profile=case.profile,
+                        origin=f'mut:emi({emi_name})',
+                        source=res_emi.source,
                         bytecode_mutations=case.bytecode_mutations,
                         parent_id=case.case_id,
                         mutation_arm=strategy,

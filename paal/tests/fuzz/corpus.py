@@ -104,6 +104,7 @@ class CoverageTracker:
         self.hir_ops: set[str] = set()
         self.hir_op_pairs: set[str] = set()
         self.hir_tiers: set[str] = set()
+        self.pass_chains: set[str] = set()
         self.rote_forms: set[str] = set()
         self.bytecodes: set[str] = set()
         self.refused_reasons: set[str] = set()
@@ -124,6 +125,7 @@ class CoverageTracker:
         feats: list[str] = []
         feats.extend(f'op:{op}' for op in sample.hir_ops)
         feats.extend(f'pair:{p}' for p in sample.hir_op_pairs[:64])
+        feats.extend(f'opt:{p}' for p in sample.pass_chains[:64])
         feats.extend(f'rote:{f}' for f in sample.rote_forms)
         feats.extend(f'bc:{bc}' for bc in sample.bytecodes)
         feats.extend(f'ref:{r}' for r in sample.refused_reasons)
@@ -165,6 +167,12 @@ class CoverageTracker:
             if tier not in self.hir_tiers:
                 self.hir_tiers.add(tier)
                 new_features += 2
+        for pc in sample.pass_chains:
+            fk = f'opt:{pc}'
+            self.feature_freq[fk] = self.feature_freq.get(fk, 0) + 1
+            if pc not in self.pass_chains:
+                self.pass_chains.add(pc)
+                new_features += 3 if pc.startswith('pchain:') else 2
         for form in sample.rote_forms:
             fk = f'rote:{form}'
             self.feature_freq[fk] = self.feature_freq.get(fk, 0) + 1
@@ -217,6 +225,7 @@ class CoverageTracker:
             'hir_ops': len(self.hir_ops),
             'hir_op_pairs': len(self.hir_op_pairs),
             'hir_tiers': sorted(self.hir_tiers),
+            'pass_chains': len(self.pass_chains),
             'rote_forms': len(self.rote_forms),
             'bytecodes': len(self.bytecodes),
             'refused_reasons': sorted(self.refused_reasons),

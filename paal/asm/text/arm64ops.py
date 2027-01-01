@@ -7,6 +7,7 @@ relocation operators are recognized and rejected.
 import typing as ta
 
 from ..arch.arm64.operands import Arm64Barrier
+from ..arch.arm64.operands import Arm64BtiKind
 from ..arch.arm64.operands import Arm64Condition
 from ..arch.arm64.operands import Arm64MemOffset
 from ..arch.arm64.operands import Arm64MemPostIndex
@@ -71,6 +72,12 @@ _BARRIERS: ta.Mapping[str, Arm64Barrier] = frozendict({b.name.lower(): b for b i
 _SHIFTS: ta.Mapping[str, Arm64ShiftKind] = frozendict({s.name.lower(): s for s in Arm64ShiftKind})
 
 _SYSREGS: ta.Mapping[str, Arm64SysReg] = frozendict({s.name.lower(): s for s in Arm64SysReg})
+
+_BTI_KINDS: ta.Mapping[str, Arm64BtiKind] = frozendict({
+    'c': Arm64BtiKind.C,
+    'j': Arm64BtiKind.J,
+    'jc': Arm64BtiKind.JC,
+})
 
 # the ELF arm64 :modifier: relocation operators
 _RELOC_OPERATORS: ta.Mapping[str, SymbolRefModifier] = frozendict({
@@ -346,6 +353,10 @@ def as_barrier(name: str) -> Arm64Barrier | None:
 
 def as_sysreg(name: str) -> Arm64SysReg | None:
     return _SYSREGS.get(name.lower())
+
+
+def as_bti_kind(name: str) -> Arm64BtiKind | None:
+    return _BTI_KINDS.get(name.lower())
 
 
 def _looks_like_immediate(tok: str) -> bool:

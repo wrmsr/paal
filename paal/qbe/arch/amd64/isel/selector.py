@@ -877,6 +877,14 @@ class _Amd64Isel:
                 return i
 
             if LFLAG[op]:
+                ins_i = ins[i]
+                for arg in (ins_i.arg0, ins_i.arg1):
+                    if (sc := hascon(arg, fn)) is not None and sc.type == CADDR and (
+                        (sc.sym.type & STHR)
+                        or ((sc.sym.type & SEXT) and sc.bits != 0)
+                        or not fits_symbol_offset(sc.bits)
+                    ):
+                        return -1
                 continue
             return -1
 

@@ -156,8 +156,8 @@ def test_jmptab_compile_all_targets_with_verify_analyses(mk_target, arch, is_mac
         assert 'jmpq *' in asm_text
         assert '.long ' in asm_text
     else:
-        assert '\tadr\tx16,' in asm_text
-        assert '\tbr\tx16' in asm_text
+        assert '\tadr\tx' in asm_text
+        assert '\tbr\tx' in asm_text
         assert '.word ' in asm_text
 
     target_bin = mk_target()
@@ -231,4 +231,120 @@ def test_jmptab_native_amd64_execution(tmp_path):
     subprocess.run([cc, '-fPIE', '-pie', c_path, obj_path, '-o', exe_path], check=True)
     os.chmod(exe_path, os.stat(exe_path).st_mode | stat.S_IXUSR)
     res = subprocess.run([exe_path], check=False, timeout=10)
+    assert res.returncode == 0
+
+
+def test_jmptab_arm64_text_matches_asmemit_and_executes_under_qemu(tmp_path):
+    """
+    ARM64 `jmptab` must lower through regalloc (`O.jtaddr`), match between text and direct binary emitters, and
+    preserve all live registers (including allocatable `w16`/`x16`) across the jump table dispatch.
+    """
+
+    from ...asm.dialects import AsmDialect
+    from ...asm.linking import Arm64Linker
+    from ...asm.linking import link_module
+    from ...asm.text.parsing import assemble_text
+
+    src = _DISPATCH_IL + '\n' + _HIGH_PRESSURE_IL + '\n' + _CONST_FOLD_IL
+    for mk_target, dialect in (
+        (lambda: arm64_targ.t_arm64(lse=False), AsmDialect.ELF),
+        (arm64_targ.t_arm64_apple, AsmDialect.MACHO),
+    ):
+        recs = list(parse.parse_records(io.StringIO(src), 'jt_arm64.ssa'))
+        t_txt = mk_target()
+        sio = io.StringIO()
+        drv_t = Driver(t_txt, sio, options=CompileOptions(verify_analyses=True))
+        drv_t.build(recs, 'jt_arm64.ssa')
+        by_text = assemble_text(sio.getvalue(), Arch.ARM64, dialect=dialect)
+
+        t_asm = mk_target()
+        aout = AsmOut(Arch.ARM64)
+        drv_a = Driver(t_asm, None, asm=aout, options=CompileOptions(verify_analyses=True))
+        drv_a.build(recs, 'jt_arm64.ssa')
+        by_asm = aout.finish(t_asm, drv_a.emit_state, options=CompileOptions(verify_analyses=True))
+
+        wt = link_module(Arm64Linker(), by_text, base=0x400000)
+        wa = link_module(Arm64Linker(), by_asm, base=0x400000)
+        assert wa.data == wt.data
+
+    qemu = shutil.which('qemu-aarch64')
+    ld = shutil.which('aarch64-linux-gnu-ld')
+    if qemu is None or ld is None or getattr(sys, 'platform') != 'linux':
+        return
+
+    # Execute high-pressure ARM64 jmptab natively via qemu-aarch64 (no cross-libc required).
+    a, b, c, d, e = 1, 2, 3, 4, 5
+    v0, v1, v2, v3, v4 = a + 1, b + 2, c + 3, d + 4, e + 5
+    v5, v6, v7, v8, v9 = v0 + v1, v1 + v2, v2 + v3, v3 + v4, v4 + v0
+    v10, v11, v12, v13, v14 = v5 + v6, v6 + v7, v7 + v8, v8 + v9, v9 + v5
+    v15 = v10 + v11
+    exp0 = v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7
+    exp1 = v8 + v9 + v10 + v11 + v12 + v13 + v14 + v15
+    exp2 = v0 + v15 + v7
+    exp3 = v14 - v3 + v11
+    driver_il = src + f"""
+export function w $check_all() {{
+@start
+\t%r0 =w call $dispatch(w 0, w 5)
+\t%c0 =w cnew %r0, 15
+\tjnz %c0, @fail1, @ok1
+@ok1
+\t%r1 =w call $dispatch(w 4, w 5)
+\t%c1 =w cnew %r1, 47
+\tjnz %c1, @fail2, @ok2
+@ok2
+\t%r2 =w call $high_pressure(w 0, w 1, w 2, w 3, w 4, w 5)
+\t%c2 =w cnew %r2, {exp0}
+\tjnz %c2, @fail3, @ok3
+@ok3
+\t%r3 =w call $high_pressure(w 1, w 1, w 2, w 3, w 4, w 5)
+\t%c3 =w cnew %r3, {exp1}
+\tjnz %c3, @fail4, @ok4
+@ok4
+\t%r4 =w call $high_pressure(w 2, w 1, w 2, w 3, w 4, w 5)
+\t%c4 =w cnew %r4, {exp2}
+\tjnz %c4, @fail5, @ok5
+@ok5
+\t%r5 =w call $high_pressure(w 3, w 1, w 2, w 3, w 4, w 5)
+\t%c5 =w cnew %r5, {exp3}
+\tjnz %c5, @fail6, @ok6
+@ok6
+\t%r6 =w call $const_jt(w 12)
+\t%c6 =w cnew %r6, 42
+\tjnz %c6, @fail7, @ok7
+@ok7
+\tret 0
+@fail1
+\tret 1
+@fail2
+\tret 2
+@fail3
+\tret 3
+@fail4
+\tret 4
+@fail5
+\tret 5
+@fail6
+\tret 6
+@fail7
+\tret 7
+}}
+"""
+    target = arm64_targ.t_arm64(lse=False)
+    aout = AsmOut(Arch.ARM64)
+    drv = Driver(target, None, asm=aout, options=CompileOptions(verify_analyses=True))
+    drv.parse(io.StringIO(driver_il), 'jt_qemu.ssa')
+    qbe_o = os.path.join(str(tmp_path), 'jt_qbe.o')
+    with open(qbe_o, 'wb') as f:
+        f.write(ElfWriter(Arch.ARM64).write(aout.finish(target, drv.emit_state)))
+    stub = assemble_text(
+        '.text\n.globl _start\n_start:\n\tbl check_all\n\tmov x8, #93\n\t.word 0xd4000001\n',
+        Arch.ARM64,
+    )
+    stub_o = os.path.join(str(tmp_path), 'jt_stub.o')
+    with open(stub_o, 'wb') as f:
+        f.write(ElfWriter(Arch.ARM64).write(stub))
+    exe_path = os.path.join(str(tmp_path), 'jt_arm64')
+    subprocess.run([ld, stub_o, qbe_o, '-o', exe_path, '-e', '_start'], check=True)
+    res = subprocess.run([qemu, exe_path], check=False, timeout=10)
     assert res.returncode == 0

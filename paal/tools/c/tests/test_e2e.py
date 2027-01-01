@@ -1734,3 +1734,85 @@ def test_e2e_c23_features_and_checked_arithmetic(tmp_path) -> None:
     proc = _run_linked_exe(tmp_path, 'c23_e2e', linked.data)
     assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
     assert proc.stdout == 'c23_ok\n'
+
+
+@pytest.mark.parametrize('target_fn', [target_linux_amd64, target_linux_arm64])
+def test_builtin_va_end_and_has_builtin(target_fn) -> None:
+    """Freestanding `__builtin_va_end(ap)` and `__has_builtin(__builtin_va_end)` must lower without extern calls."""
+
+    src = """
+    #if !__has_builtin(__builtin_va_end)
+    #error "__has_builtin(__builtin_va_end) must be true"
+    #endif
+
+    static int sum_va(int n, ...) {
+        __builtin_va_list ap, ap2;
+        __builtin_va_start(ap, n);
+        __builtin_va_copy(ap2, ap);
+        int acc = 0;
+        for (int i = 0; i < n; i++) {
+            acc += __builtin_va_arg(ap, int);
+        }
+        int first = __builtin_va_arg(ap2, int);
+        __builtin_va_end(ap2);
+        __builtin_va_end(ap);
+        return acc + first;
+    }
+
+    int main(void) {
+        return sum_va(3, 10, 20, 30);
+    }
+    """
+    t = target_fn()
+    drv = CompilerDriver(verify_ir=True)
+    _, linked = drv.build_executable(
+        [SourceInput('va_end.c', src)],
+        compile_config=CompileConfig(target=t, optimize=OptimizeConfig(level=2)),
+        link_config=LinkConfig(target=t, libraries=(), crt_mode=CrtMode.BUILTIN_SYSCALL),
+    )
+    assert linked.data[:4] == b'\x7fELF'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_e2e_stack_over_alignment_alignas_32_and_64(tmp_path) -> None:
+    """Stack `_Alignas(32)` / `_Alignas(64)` locals and VLAs must align past QBE's 16-byte `alloc16` ceiling."""
+
+    src = r"""
+    #include <stdint.h>
+    #include <stdio.h>
+
+    __attribute__((noinline)) static int check_overaligned(int n) {
+        char pad = 1;
+        _Alignas(32) int s32 = 10 + n;
+        _Alignas(64) double s64[2] = { 1.5, 2.5 };
+        _Alignas(128) uint64_t s128 = 99ULL;
+        _Alignas(64) int vla64[n];
+        if (((uintptr_t)&s32 & 31u) != 0) return 1;
+        if (((uintptr_t)&s64[0] & 63u) != 0) return 2;
+        if (((uintptr_t)&s128 & 127u) != 0) return 3;
+        if (((uintptr_t)vla64 & 63u) != 0) return 4;
+        for (int i = 0; i < n; i++) vla64[i] = i + s32;
+        int sum = (int)pad + (int)(s64[0] + s64[1]) + (int)s128 + vla64[n - 1];
+        return sum == (1 + 4 + 99 + (10 + n + n - 1)) ? 0 : 5;
+    }
+
+    int main(void) {
+        for (int k = 1; k <= 7; k++) {
+            int rc = check_overaligned(k);
+            if (rc != 0) return rc;
+        }
+        printf("alignas_ok\n");
+        return 0;
+    }
+    """
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver(verify_ir=True)
+    for lvl in (0, 2):
+        _, linked = drv.build_with_bundle(
+            [SourceInput('overalign.c', src)],
+            bundle=bundle,
+            optimize=OptimizeConfig(level=lvl),
+        )
+        proc = _run_linked_exe(tmp_path, f'overalign_O{lvl}', linked.data)
+        assert proc.returncode == 0, f'O{lvl} rc={proc.returncode} stderr={proc.stderr!r}'
+        assert proc.stdout == 'alignas_ok\n'

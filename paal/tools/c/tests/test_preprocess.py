@@ -119,3 +119,26 @@ def test_native_pp_error_directive_and_nested_macros():
     t = target_linux_amd64()
     n_out = NativePreprocessor().preprocess(src, filename='t.c', target=t, config=cfg, vfs=vfs).source
     assert '((21) + (21))' in n_out
+
+
+def test_native_pp_if_short_circuit_skips_div_and_mod_by_zero():
+    src = """
+    #if (0 && (1 / 0)) || (1 || (1 / 0))
+    int ok_lor_land = 1;
+    #endif
+    #if (0 ? (1 / 0) : 7) == 7 && (1 ? 9 : (1 % 0)) == 9
+    int ok_ternary = 1;
+    #endif
+    #if (0 ? (1U / 0) : -1) > 0
+    int ok_ternary_unsigned_promo = 1;
+    #endif
+    """
+    out = _pp(src)
+    assert 'ok_lor_land = 1;' in out
+    assert 'ok_ternary = 1;' in out
+    assert 'ok_ternary_unsigned_promo = 1;' in out
+
+    with pytest.raises(PreprocessError, match='division by zero'):
+        _pp('#if (1 && (1 / 0))\nint x;\n#endif\n')
+    with pytest.raises(PreprocessError, match='modulo by zero'):
+        _pp('#if (0 ? 1 : (1 % 0))\nint x;\n#endif\n')

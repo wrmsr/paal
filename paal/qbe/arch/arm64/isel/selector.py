@@ -39,8 +39,10 @@ from ....ir.types import CISLE
 from ....ir.types import CISLT
 from ....ir.types import CON
 from ....ir.types import CON_Z
+from ....ir.types import INT
 from ....ir.types import KL
 from ....ir.types import KW
+from ....ir.types import MEM
 from ....ir.types import RCON
 from ....ir.types import RTMP
 from ....ir.types import SEXT
@@ -48,6 +50,7 @@ from ....ir.types import SLOT
 from ....ir.types import STHR
 from ....ir.types import TMP
 from ....ir.types import TMP0
+from ....ir.types import Addr
 from ....ir.types import Blk
 from ....ir.types import Con
 from ....ir.types import Fn
@@ -60,6 +63,7 @@ from ....ir.types import kbase
 from ....ir.types import kwide
 from ....ir.types import ref_type
 from ....ir.types import ref_val
+from ....ir.types import req
 from ....ir.types import rsval
 from ....ir.types import rtype
 from ....ir.util import ISCMP
@@ -125,6 +129,7 @@ class _Arm64Isel:
         self._options = options
         self._dumper = dumper
         self._check_abort = check_abort
+        self._next_jt = 0
 
     def _fixarg(self, r: Ref, k: int, phi: bool, fn: Fn) -> Ref:
         t_ = self._target
@@ -489,6 +494,9 @@ class _Arm64Isel:
 
         if kind == SNOP:
             return
+        if not self._target.lse and O.xaddb <= i.op <= O.xaddl and req(i.to, R):
+            # ARM64 LL/SC xadd needs a scratch destination register disjoint from val and addr.
+            i.to = new_tmp('rmw', KL if i.op == O.xaddl else KW, fn)
         curi = buf.curi - 1
         if -curi > len(buf.insb):
             buf.grow(-curi)
@@ -608,9 +616,25 @@ class _Arm64Isel:
                 b.s1 = targets[idx_v]
                 b.targets = None
                 return True
-            if rtype(r) != RTMP or ref_val(r) < TMP0 or fn.tmp[ref_val(r)].slot != -1:
-                r = self._fixarg(r, KW, True, fn)
-            b.jmp.arg = r
+            jt_id = self._next_jt
+            self._next_jt += 1
+            b.jmp.bit = jt_id
+            idx64 = new_tmp('jti', KL, fn)
+            base = new_tmp('jtb', KL, fn)
+            off = new_tmp('jto', KL, fn)
+            tgt = new_tmp('jtt', KL, fn)
+            m = Addr(offset=Con(type=CBITS, bits=0), base=base, index=idx64, scale=4)
+            fn.mem.append(m)
+            mref = MEM(len(fn.mem) - 1)
+            b.jmp.arg = tgt
+            # Emitted in reverse order because `isel` walks backwards into `buf.insb`.
+            emit(self._buf, O.add, KL, tgt, off, base)
+            emit(self._buf, O.loadsw, KL, off, mref, R)
+            emit(self._buf, O.jtaddr, KL, base, INT(jt_id), R)
+            emit(self._buf, O.extuw, KL, idx64, r, R)
+            i_ext = self._buf.insb[self._buf.curi]
+            if ref_type(r) != RTMP or fn.tmp[ref_val(r)].slot != -1:
+                i_ext.arg0 = self._fixarg(r, KW, False, fn)
             return False
         check(b.jmp.type == J.jnz)
         r = b.jmp.arg

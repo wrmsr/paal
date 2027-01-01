@@ -680,31 +680,28 @@ def materialize_artifact(
 ) -> LoadedCode:
     """Validate and materialize `artifact` for `code` into executable `_rt.CodeMemory` + metadata."""
 
-    tgt = target if target is not None else get_native_target()
-    _validate_artifact_header(
-        artifact,
-        code,
-        tgt,
-        direct_entries=direct_entries,
-        memory_model=memory_model,
-        verify_epoch=verify_epoch,
-        expected_digest=expected_digest,
-    )
-
-    ctx = ResolveContext(code, own_globals=own_globals, own_builtins=own_builtins)
-
-    # 1. Validate all assumptions BEFORE allocating any native resources.
-    try:
-        validate_all(artifact.validations, ctx)
-    except ValidationError as e:
-        raise LoadError(str(e)) from e
-
     # Track native allocations so any error releases them cleanly.
     active_deps: list[DepSet] = []
     record_tuple_cells: list[GlobalCacheCells] = []
     extra_pins: list[object] = []
 
     try:
+        tgt = target if target is not None else get_native_target()
+        _validate_artifact_header(
+            artifact,
+            code,
+            tgt,
+            direct_entries=direct_entries,
+            memory_model=memory_model,
+            verify_epoch=verify_epoch,
+            expected_digest=expected_digest,
+        )
+
+        ctx = ResolveContext(code, own_globals=own_globals, own_builtins=own_builtins)
+
+        # 1. Validate all assumptions BEFORE allocating any native resources.
+        validate_all(artifact.validations, ctx)
+
         if helpers_cache is not None:
             helpers = helpers_cache.get(
                 tgt,

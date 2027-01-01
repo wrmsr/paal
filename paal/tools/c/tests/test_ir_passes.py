@@ -541,7 +541,7 @@ def test_slice4a_unreachable_jmptab_bounds_and_computed_goto_tail_dup():
 
     for targ, indirect_tok, bounds_tok in (
         (target_linux_amd64(), '\tjmpq *', 'jae '),
-        (target_linux_arm64(), '\tbr\tx16\n', 'b.hs\t'),
+        (target_linux_arm64(), '\tbr\tx', 'b.hs\t'),
     ):
         cfg = CompileConfig(
             target=targ,
@@ -647,3 +647,147 @@ def test_inliner_cold_error_guard_single_site_loop_guard_and_long_double_lit_con
 
     # 3. tau_double lowered cleanly to f64 without erroring on the compile-time long double literal.
     assert 'tau_double' in fn_by_name
+
+
+def test_f32_overflow_and_i64_to_f32_single_rounding():
+    """Verify f32 constant overflow saturates to +/-inf and i64/u64->f32 avoids binary64 double-rounding."""
+
+    import math
+    import struct
+
+    from ..ir import FloatConst
+    from ..ir import Return
+
+    src = """
+    #include <stdint.h>
+
+    static float g_ovf_pos = 1e100;
+    static float g_ovf_neg = -1e100;
+
+    float mul_ovf(void) { return 1e30f * 1e30f; }
+    float neg_mul_ovf(void) { return -1e30f * 1e30f; }
+    float cast_ovf(void) { return (float)1e100; }
+    float i64_single_round(void) { return (float)0x400000bfffffffLL; }
+    float u64_single_round(void) { return (float)0x8000017fffffffffULL; }
+    float read_globals(void) { return g_ovf_pos + g_ovf_neg; }
+    """
+    drv = CompilerDriver(verify_ir=True)
+    cfg = CompileConfig(target=target_linux_amd64(), optimize=OptimizeConfig(level=1))
+    ir = drv.compile_to_ir(SourceInput('f32_edge.c', src), config=cfg)
+    fn_by_name = {f.name: f for f in ir.functions}
+
+    def _ret_f32(name: str) -> float:
+        fn = fn_by_name[name]
+        assert len(fn.blocks) == 1
+        term = fn.blocks[0].term
+        assert isinstance(term, Return) and isinstance(term.value, FloatConst)
+        return term.value.value
+
+    assert math.isinf(_ret_f32('mul_ovf')) and _ret_f32('mul_ovf') > 0
+    assert math.isinf(_ret_f32('neg_mul_ovf')) and _ret_f32('neg_mul_ovf') < 0
+    assert math.isinf(_ret_f32('cast_ovf')) and _ret_f32('cast_ovf') > 0
+    assert struct.pack('<f', _ret_f32('i64_single_round')).hex() == '0100805a'
+    assert struct.pack('<f', _ret_f32('u64_single_round')).hex() == '0100005f'
+
+    # Lowering static initializers + functions to QBE must also succeed cleanly.
+    qbe_recs = IrToQbeLowerer().lower(ir)
+    assert len(qbe_recs) > 0
+
+
+def test_f32_literal_rounding_and_bitfield_inc_assign_and_standalone_fold() -> None:
+    """
+    Regressions for C11 differential fuzzer findings:
+    - Float literals (`21.85f`) must be rounded to IEEE-754 binary32 at parse/fold time so `Cast(f32 -> f64)`
+      produces `(double)(float)21.85`, not `(double)21.85`.
+    - Bitfield `++`/`--`/`=`/`+=` expression results must be truncated/sign-extended to the bitfield's width.
+    - Standalone `ConstantFoldingPass` (without `SimplifyCfgPass`) must prune stale `Phi` predecessors when
+      folding a constant `Branch`/`Switch` into a `Jump`.
+    """
+
+    import os
+    import platform
+    import stat
+    import struct
+    import subprocess
+    import sys
+    import tempfile
+
+    from ..ir import FloatConst
+    from ..ir import Return
+    from ..ir.passes import ConstantFoldingPass
+    from ..probe import HostToolchainProber
+
+    src = """
+#include <stdint.h>
+
+struct Bf {
+    unsigned u : 9;
+    signed s : 3;
+};
+
+double promote_f32_lit(void) {
+    return (double)21.85f;
+}
+
+int bitfield_wrap_results(void) {
+    struct Bf b = { .u = 511U, .s = 3 };
+    unsigned r1 = ++b.u;
+    int r2 = ++b.s;
+    unsigned r3 = (b.u = 1000U);
+    int r4 = (b.s = 5);
+    unsigned r5 = (b.u += 50U);
+    return (int)(r1 == 0U && r2 == -4 && r3 == (1000U & 511U) && r4 == -3 && r5 == ((488U + 50U) & 511U));
+}
+
+int fold_const_branch_phi(int x) {
+    int y = (0 && (x + 1)) || (1 && (x > 0));
+    return y;
+}
+"""
+    drv = CompilerDriver(verify_ir=True)
+    cfg_o0 = CompileConfig(target=target_linux_amd64(), optimize=OptimizeConfig(level=0))
+    ir_o0 = drv.compile_to_ir(SourceInput('bf_f32.c', src), config=cfg_o0)
+    ir_fold_only = ConstantFoldingPass().run(ir_o0)
+    IrVerifier().verify_module(ir_fold_only)
+
+    # Standalone ConstantFoldingPass output must lower and parse in QBE without `predecessors not matched in phi`.
+    qbe_recs = IrToQbeLowerer().lower(ir_fold_only)
+    assert len(qbe_recs) > 0
+
+    # `promote_f32_lit` must fold to binary32-rounded `21.850000381469727`, not binary64 `21.85`.
+    fn_map = {fn.name: fn for fn in ir_fold_only.functions}
+    ret = fn_map['promote_f32_lit'].blocks[0].term
+    assert isinstance(ret, Return) and isinstance(ret.value, FloatConst)
+    want_d = struct.unpack('<f', struct.pack('<f', 21.85))[0]
+    assert ret.value.value == want_d and ret.value.value != 21.85
+
+    # End-to-end execution check on Linux amd64 host toolchain.
+    if sys.platform != 'linux' or platform.machine() not in ('x86_64', 'amd64'):
+        return
+
+    main_src = src + """
+int main(void) {
+    double d = promote_f32_lit();
+    union { double f; uint64_t u; } x;
+    x.f = d;
+    /* (double)(21.85f) == 0x4035d999a0000000ULL */
+    if (x.u != 0x4035d999a0000000ULL) return 1;
+    if (!bitfield_wrap_results()) return 2;
+    if (fold_const_branch_phi(5) != 1 || fold_const_branch_phi(-1) != 0) return 3;
+    return 0;
+}
+"""
+    bundle = HostToolchainProber().probe()
+    for opt in (
+        OptimizeConfig(level=0),
+        OptimizeConfig(level=2, simplify_cfg=False),
+        OptimizeConfig(level=2, unroll=True, rotate_loops=True),
+    ):
+        _, linked = drv.build_with_bundle([SourceInput('t.c', main_src)], bundle=bundle, optimize=opt)
+        with tempfile.TemporaryDirectory() as td:
+            exe = os.path.join(td, 't')
+            with open(exe, 'wb') as f:
+                f.write(linked.data)
+            os.chmod(exe, os.stat(exe).st_mode | stat.S_IXUSR)
+            r = subprocess.run([exe], capture_output=True, text=True, timeout=10, check=False)
+            assert r.returncode == 0, f'opt={opt} rc={r.returncode} stderr={r.stderr!r}'
