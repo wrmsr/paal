@@ -332,3 +332,195 @@ Command: `python -m paal.tools.bench.bench_pyperf --venv /tmp/paal-8h/venv-pyper
 | `0f69f287` | Add CPython 3.15 `test_dataclasses::test_no_types_no_typing_import` race to `soak.py:KNOWN` |
 | `ccdc189b` | Fix `BUG-13` (LICM-hoisted loop headers in `packaging.py`/`reloc.py`) and retirement-aware settlement in `oracle.py` |
 | `537dc63e` | Apply `/work/morevec.patch` (additional `amd64` AVX2 and `arm64` NEON vector ops in `paal/asm`) |
+
+---
+
+## 8. Part II - Final Pre-Release Patchset (`94ff030a`) Stress-Testing Extension
+
+- **Date:** 2026-12-31 `22:39Z` -> 2027-01-01 `~02:10Z` (~3.5 hours, all 48 vcores unlocked)
+- **Starting `HEAD`:** `94ff030a` (83 files changed, +5,014 / -414 on top of `537dc63e`)
+- **Ending `HEAD`:** `7f3668ca` (+ this doc commit; 5 clean commits on top of `94ff030a`)
+- **Host & Toolchains:** Same host (AMD Ryzen Threadripper 3960X, 24C/48T, Linux `x86_64`), rebuilt fresh PGO+LTO CPython `3.15.3t` (`--disable-gil --enable-optimizations --with-lto`, GCC 13.3.0), live 4-layer Clang-18 ASan+UBSan CPython `3.15.3t` + `_rt.so`, and `PAAL_BUILD_DEBUG=1` (`-UNDEBUG`) `_rt.so`.
+- **Verdict:** **Release-ready; NO rollback of `RawIntList` or any other `94ff030a` feature needed.** All 6 bugs (`BUG-14` through `BUG-19`, including both Darwin `/work/darfail.txt` failures) were root-caused and fixed cleanly without hacks, with direct regression tests. Full release matrices, live 4-layer Clang-18 ASan+UBSan, `-UNDEBUG`, **756/756** OOM probes (`576` release + `180` ASan+UBSan), **2,500/2,500** QBE differential seeds, `x/selfcompile.py --arch both` (**21,287 / 21,293 = 99.97%**), stdlib/hookless/Vault/torture soaks, and **1,989** 48-core fuzz runs/steps (**820,504 deopts**, **0 findings / 0 timeouts / 0 ASan or UBSan reports / 0 C `assert()` failures**) all passed. Quiet-box PGO+LTO benchmarks improved further: upstream `pyperformance` hit a new best **`0.652x`** geomean (`1.53x` faster than `ceval`, beating Part I's `0.663x` and `docs/134`'s `0.6762x`), `hirbench real` cut interpreter leaves by **9.4%**, and `bench_qbe self-accel dynamic` reached **`3.148s` (`5.40x`)**.
+
+### 8.1 `94ff030a` Focus Areas & `RawIntList` Soundness Verdict
+
+Targeted auditing and fuzzer expansion covered every subsystem landed in `94ff030a`:
+
+1. **`RawIntList` unboxed local `list[int]` (`paal/hir/passes/escape/fusions/intlists.py`, `paal/llpy/lib/lists.py`, `paal/_rt/hir_deopt_vm.c`):** stack/heap raw `int64_t` buffer lowering for confined `BuildIntList`/`IntListGet`/`IntListSet`, ping-pong buffer reuse, `OP_MAT_INT_LIST`/`OP_FREE_INT_LISTS` deopt VM materialization, and `pending_int_lists` tracking.
+2. **2-arg `VirtualZipIter` & `ZipVal` fusion (`paal/hir/passes/escape/fusions/`):** scalarized 2-argument `zip(a, b)` iteration over lists/tuples/ranges/raw-int-lists and `ZipVal` unpacking.
+3. **`TupleIntItem` constant int-tuple tables & `borrow_locked_list_items`:** read-only constant integer tuple table loads and borrowed locked list item pointers (`crypto_pyaes` / SHA-256 / lookup tables).
+4. **Expanded `FuseWideInts` (`exact_i64`, `wrap_u32` narrowing, hardware 32-bit rotate) & QBE GVN `extuw` rotate (`paal/qbe/opt/gvn/rewrites.py`).**
+5. **Same-block overwritten box-store elision (`paal/hir/passes/hoisting/boxelision.py:_rewrite_dup_mat_store_locals`) & 2-pass `IntList` element range analysis.**
+
+**`RawIntList` Soundness Verdict (Keep, Do Not Roll Back):**
+Audited confinement (`_verify_raw_int_list_confinement`), every `b.ret()` exit path (normal return, exception, deopt, and ping-pong reuse), `OP_MAT_INT_LIST`/`OP_FREE_INT_LISTS` in `hir_deopt_vm.c`, and `ll_raw_int_list_mat` under OOM and live 4-layer ASan+UBSan. The design is clean, principled, and well-confined; it required only two small, clean fixes (`BUG-14` OOM `Py_DecRef` and `BUG-16` `BackEdge.deopt_on_pending = True`) and survived 756/756 OOM probes, 755 white-box `--pass-oracle` cases, 96 live ASan+UBSan fuzz cases, 278 `-UNDEBUG` session steps, and 820,504 deopts with zero crashes, leaks, or mismatches.
+
+### 8.2 Part II Findings & Fixes (`BUG-14` through `BUG-19`)
+
+1. **`BUG-14` (HIGH, Refcount Leak on OOM in `ll_raw_int_list_mat`) - commit `72dbe440`:**
+   - **Root cause:** In `paal/llpy/lib/lists.py:1311`, when `PyLong_FromSsize_t` returned `NULL` mid-loop while materializing a `RawIntList` into a newly allocated `PyList`, the error path returned `NULL` without calling `cpy.Py_DecRef(lst)`, leaking the partially populated `PyList` and every already-inserted `PyLong`.
+   - **Fix:** Added `cpy.Py_DecRef(lst)` on the mid-loop OOM bailout path.
+   - **Regression test:** `test_raw_int_list_backedge_deopt_on_pending_and_mat_oom` in `paal/hir/tests/test_wide_intlists_zip.py` (drives `ll_raw_int_list_mat` directly via `ctypes.PYFUNCTYPE` under `_testcapi.set_nomemory`).
+
+2. **`BUG-15` (Test Update: `lower_core` Direct-Passthrough Root Count `65 -> 67`) - commit `72dbe440`:**
+   - **Root cause:** `94ff030a` added two direct-passthrough lowering rules to `lower_core`, bringing the root count from `65` to `67`.
+   - **Fix:** Updated `paal/hir/matching/tests/test_tree.py:140`.
+
+3. **`BUG-16` (MEDIUM, `RawIntList` Missing `BackEdge.deopt_on_pending = True`) - commit `72dbe440`:**
+   - **Root cause:** `paal/hir/passes/escape/fusions/intlists.py` attached pending `RawIntList` entries to `BackEdge` frame states without setting `BackEdge.deopt_on_pending = True`, so periodic 1024-trip QSBR/eval-breaker checks could materialize a throwaway `PyList` inside hot loops.
+   - **Fix:** Set `deopt_on_pending = True` when attaching pending `RawIntList` state onto `BackEdge` ops, matching `VirtualList`/`VirtualDict` semantics.
+   - **Regression test:** Verified via `build_graph` in `test_raw_int_list_backedge_deopt_on_pending_and_mat_oom`.
+
+4. **`BUG-17` (HIGH, Scalar Local `is`-Identity Broken by `_rewrite_dup_mat_store_locals`, Darwin `/work/darfail.txt` #1) - commit `afe9f41d`:**
+   - **Symptom:** `paal/tests/test_int_locals.py:309` (`test_which_object_a_name_is_bound_to`, `copied(1000, 2000)`) failed because `n = a; m = n; ... return n is m` returned `False` for non-small ints when `_rewrite_dup_mat_store_locals` replaced `StoreLocal(m, Dup(MaterializeLocal(n)))` with a fresh `BoxInt` even though `n` was still observed afterwards.
+   - **Fix:** Added `_src_local_killed_before_obs` in `paal/hir/passes/hoisting/boxelision.py`, gating the rewrite on `d` being the sole non-state use of `m` AND `m.index` being overwritten/rebound before any observation or leaving op in the same block. Preserves 100% of SHA-256 zero-boxing (`SHA-256 loop mats: []`) while restoring exact Python object identity.
+
+5. **`BUG-18` (Test Warmup: Untaken `rshift` `u32_shift` Branch in `test_jit.py`, Darwin `/work/darfail.txt` #2) - commit `afe9f41d`:**
+   - **Symptom:** `paal/hir/matching/tests/test_jit.py:241` saw 5 `Generic` ops in `range.IntBinary` because the new `u32_shift` branch for `rshift` was never taken during matcher warmup.
+   - **Fix:** Added `IntBinary(op='rshift', args=[c7, c32], checked=False)` to `range.IntBinary` warmup samples (`0` `Generic` ops).
+
+6. **`BUG-19` (MEDIUM, `wait_jit_idle` vs 50ms Eviction Livelock in `test_combined_stress.py`, Darwin `/work/darfail.txt` #3) - commit `7f3668ca`:**
+   - **Symptom:** `paal/tests/test_combined_stress.py::test_nogc_soa_reclaim_and_paal_gc_interleaved` livelocked on Darwin ARM64 (and reproduced on Linux with `evictions: 5, eviction_sweeps: 2`) during warmup when `drive_to_optimized` blocked inside `wait_jit_idle()` while the background reclaim worker's 0.25s sweep repeatedly evicted `build_and_sum` under `evict_idle_s=0.05`.
+   - **Fix:** Swept stale prior-test code before warmup and raised warmup `evict_idle_s=5.0` with a `512/384/256 KiB` budget while keeping the concurrent stress loop's explicit `_rt.sweep_code_cache(force=True)` every 10ms unchanged (`5/5` passed in 7.46s).
+   - **Harness note (`d6c93f78`):** Pre-warmed compiler module imports before starting the 8s faulthandler watchdog in `raw_intlist_and_zip_oom` (`paal/tests/fuzz/oom.py`) so cold-import latency under 48-core load cannot trip the OOM deadlock watchdog.
+
+### 8.3 Part II Darwin-Safe Fuzzer Cruelty Expansion (`2f5c405f`)
+
+- **Profile 17 (`paal/tests/fuzz/synthgen.py`):** `synth_raw_intlist_zip_boxelision` targeting inline/spilled `RawIntList`, ping-pong `BuildIntList`, `BackEdge` pending materialization, 2-arg `VirtualZipIter`/`ZipVal`, `TupleIntItem` constant tables, `wrap_u32` narrowing + rotate, and overwritten box-store elision with identity checks.
+- **AST Transform 33 (`paal/tests/fuzz/asttransforms.py`):** `raw_intlist_zip_boxelision_trap` injecting local `int`-list mutation + `zip` + identity/exception traps into arbitrary corpus cases.
+- **Polluter 13 (`paal/tests/fuzz/session.py`):** `raw_intlist_zip_boxelision_churn` stressing cross-step `RawIntList`/`VirtualZipIter` compilation, deopts, and reclaim.
+- **OOM Scenario 9 (`paal/tests/fuzz/oom.py`):** `raw_intlist_and_zip_oom` injecting `_testcapi.set_nomemory` across `RawIntList` materialization, `VirtualZipIter`, and `TupleIntItem` paths (all pure Python / Darwin-safe; `85/85` fuzz unit tests passing).
+
+### 8.4 Part II Test, Sanitizer, OOM, Soak & 48-Core Fuzzing Matrix
+
+#### Release Pytest, Cross-Arch, Sanitizers, `-UNDEBUG`, OOM & Soaks
+
+| Gate / Campaign | Result | Notes |
+|---|---|---|
+| Full repo `pytest -n 16 paal` (pre-`afe9f41d`) | **5,735 passed**, 216 skipped, 8 xfailed | Only pre-fix `BUG-17`/`BUG-18`; `paal/tests -n 16` on `d6c93f78` passed **729/729** (`3 skipped, 0 failed`) |
+| `pytest --engine rote -n 12 paal/tests` | **652 passed**, 80 skipped, **0 failed** | Clean |
+| `pytest --hookless -n 12 paal/tests` | **702 passed**, 29 skipped | Pre-`afe9f41d` `BUG-17` re-verified fixed under `--hookless` |
+| `pytest --hir-refs 8 -n 12` (targeted `94ff030a` + stress) | **91 / 91 passed** (+ 837/837 broad pass) | **0 refcount leaks** across 8x repetitions |
+| `x/selfcompile.py --arch both --jobs 48` | **21,287 / 21,293 (`99.97%`)**, **0 errors** | 6 expected refusals, 341.2s wall / 12,844.6 CPU-s (`_unbox_one_build_list` compiled cleanly for amd64+arm64) |
+| QBE differential fuzzer (`paal.qbe.tests.fuzz`) | **2,500 / 2,500 matched IL interpreter** | `amd64` text 500 + `--direct` 1,000 + `--direct --fast` 1,000; `test_gvn`/`test_simd`/`test_jit_arm64`: **21/21** |
+| `PAAL_FUZZ_SEEDS=150 paal/tests/test_fuzz_glue.py` | **306 / 306 passed** (3,000 runs) | 5m 44s, 0 failures |
+| Live 4-Layer Clang-18 ASan+UBSan (`94ff030a` + core) | **187 passed**, 2 skipped + `154/154` broad | **0 ASan/UBSan reports** (0 files in `asan_reports/`); `test_virtual_zip_iter_and_zip_val` passed solo in 7m 12s |
+| Live 4-Layer ASan+UBSan OOM (all 9 scenarios) | **180 / 180 probes PASSED** | **0 failures, 0 ASan/UBSan reports** (`174/180` + `6/6` `compile_enqueue` re-verified at 35s watchdog) |
+| Deep Release OOM (all 9 scenarios, `--max-k 64`) | **576 / 576 probes PASSED** | **756 / 756 total OOM probes** across release + live ASan+UBSan |
+| `PAAL_BUILD_DEBUG=1` (`-UNDEBUG`) Core | **183 / 183 passed** | **0 C `assert()` failures** |
+| Stdlib / Hookless / Cold->Warm Vault / Torture Soaks | **27/27** direct, **8/8** hookless, **6/6** Vault, **4/4** torture | **0 PAAL diffs** (Warm Vault hits: `test_json` 147, `test_dict` 74, `test_int` 67, `test_tuple` 64) |
+| Wave 6 final release gates (`HEAD=7f3668ca`) | **100% PASS** | `make cbb` (`asan=False, tsan=False, ubsan=False`, 30/30 helpers), Clang-18 `-U__linux__ -Wvla -Werror` (22/22 C files), `make clang-tidy`, `make fgc` (1,545 files), final regression `pytest -n 16` (**70/70 passed**) |
+
+#### Wave 4 48-Core Fuzzing Blitz (7/7 Lanes Exited `rc=0`, Zero Findings)
+
+| Lane | Duration / Slots | Modes & Flags | Runs / Steps | `ceval_skip` | HIR Ops / Pairs | FL / UB | Compiled | Deopts | Findings |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| **4A Multi-Mode** | 67m / 10s | 10 modes (`vault`/`reloc`/`rote`/`malformed`), AST `0.70`, `--forcing 0.35 --threads --depth-sweep --cross-arch` | **207 / 207 (`rc=0`)** | 0 | 179 / 391 | 1,059 / 1,181 | 21,547 | 140,100 | **0** (`0u/0t`) |
+| **4B Pass-Oracle** | 66m / 6s | 4 modes + `--pass-oracle --cross-arch`, AST `0.55` | **493 / 493 (`rc=0`)** | 0 | **187** / 391 | 1,388 / 1,162 | 20,728 | 118,651 | **0** (`0u/0t`) |
+| **4B-2 Pass-Oracle (`94ff`)** | 48m / 6s | 5 targeted profiles x 4 modes + `--pass-oracle --cross-arch`, AST `0.65` | **262 / 262 (`rc=0`)** | 0 | 125 / 205 | 1,040 / 846 | 10,748 | 91,825 | **0** (`0u/0t`) |
+| **4C Targeted (`94ff`)** | 76m / 8s | 5 targeted profiles x 8 modes, AST `0.80`, `--forcing 0.40 --threads --depth-sweep --cross-arch` | **152 / 152 (`rc=0`)** | 0 | 124 / 210 | 949 / 1,127 | 13,762 | 187,991 | **0** (`0u/0t`) |
+| **4D Sessions** | 48m / 10s | 8 modes, 40-step, polluter `0.40`, AST `0.55` | **501 steps / 20 sess (`rc=0`)** | 0 | 185 / 380 | 2,798 / 2,934 | 37,512 | 173,272 | **0** (`state_dep=0`) |
+| **4E Live ASan+UBSan** | 66m / 4s | Live 4-layer Clang-18 ASan+UBSan, 6 modes, AST `0.50`, `--timeout 240` | **96 / 96 (`rc=0`)** | 0 | 174 / 353 | 430 / 390 | 6,057 | 33,558 | **0** (**0 ASan/UBSan**) |
+| **4F `-UNDEBUG` Sessions** | 55m / 4s | `PAAL_BUILD_DEBUG=1`, 6 modes, 32-step, polluter `0.40`, AST `0.50` | **278 steps / 11 sess (`rc=0`)** | 0 | 185 / 372 | 1,541 / 1,241 | 15,856 | 75,107 | **0** (**0 C asserts**) |
+| **PART II TOTAL** | **7.1 lane-hrs** | **All modes + `--pass-oracle` + ASan+UBSan + `-UNDEBUG`** | **1,210 cases + 779 steps (1,989)** | **0** | **187 max / 391 max** | **9,205 / 8,881** | **126,210** | **820,504** | **0 findings, 0 timeouts, 0 sanitizer/assert hits** |
+
+### 8.5 Part II Quiet-Box Benchmarks (CPython 3.15.3t PGO+LTO, Linux `amd64`, `HEAD=7f3668ca`)
+
+All Part II benchmarks ran sequentially on a **100% idle box** (`0%` background load) in `/tmp/paal-3h/pgo-run` built cleanly from `7f3668ca` with CPython `3.15.3t` PGO+LTO (`--disable-gil --enable-optimizations --with-lto`, GCC 13.3.0 `-O3 -flto=auto`, release `paal/_rt.so`, 30/30 helpers) on AMD Ryzen Threadripper 3960X.
+
+#### `paal.gc.bench --section collect`
+
+| Workload | Stock GC (ms) | `paal.gc` (ms) | Part II (`7f3668ca`) | Part I (`537dc63e`) |
+|---|---:|---:|---:|---:|
+| `baseline_empty` | 0.85 | 0.44 | **1.9x** | 1.9x |
+| `doctree_250k` | 41.85 | 9.98 | **4.2x** | 4.4x |
+| `doctree_slots_250k` | 29.45 | 6.92 | **4.3x** | 4.2x |
+| `paal_ast_corpus` | 533.23 | 35.39 | **15.1x** | 15.2x |
+| `json_records` | 14.98 | 4.19 | **3.6x** | 3.5x |
+| `mixed_cycles` | 24.80 | 14.17 | **1.8x** | 1.8x |
+
+#### `x/hirbench.py` (`numeric`, `glue`, `glue2`, `game`, `real`)
+
+| Suite | Workload | `ceval` (ns) | `hir direct` (ns) | Part II (`7f3668ca`) | Part I (`537dc63e`) |
+|---|---|---:|---:|---:|---:|
+| `numeric` | `int_loop` | 155109 | 3542 | **0.02x** | 0.03x |
+| `numeric` | `float_loop` | 104775 | 3398 | **0.03x** | 0.03x |
+| `numeric` | `poly_chain` | 158520 | 3282 | **0.02x** | 0.02x |
+| `numeric` | `float_accum` | 99026 | 3267 | **0.03x** | 0.03x |
+| `numeric` | `nested_loop` | 161295 | 5370 | **0.03x** | 0.03x |
+| `numeric` | `counter_loop` | 99846 | 2610 | **0.03x** | 0.03x |
+| `numeric` | `method_loop` | 151745 | 5655 | **0.04x** | 0.04x |
+| `glue` | `attr_sum` | 4901 | 1400 | **0.29x** | 0.29x |
+| `glue` | `method_sum` | 8283 | 1432 | **0.17x** | 0.17x |
+| `glue` | `filter_map` | 9599 | 2035 | **0.21x** | 0.22x |
+| `glue` | `slots_dot` | 13292 | 2314 | **0.17x** | 0.18x |
+| `glue` | `bimorphic` | 12034 | 1330 | **0.11x** | 0.10x |
+| `glue` | `dict_get` | 8581 | 3621 | **0.42x** | 0.51x |
+| `glue` | `call_chain` | 20641 | 283 | **0.01x** | 0.01x |
+| `glue2` | `make_objects` | 26963 | 12666 | **0.47x** | 0.44x |
+| `glue2` | `kw_calls` | 14252 | 355 | **0.02x** | 0.03x |
+| `glue2` | `fstrings` | 30597 | 9070 | **0.30x** | 0.27x |
+| `glue2` | `dict_items` | 4775 | 1246 | **0.26x** | 0.23x |
+| `glue2` | `type_checks` | 10687 | 1408 | **0.13x** | 0.18x |
+| `glue2` | `abc_checks` | 139819 | 5126 | **0.04x** | 0.04x |
+| `glue2` | `gen_pipeline` | 23720 | 14146 | **0.60x** | 0.64x |
+| `glue2` | `await_chain` | 134304 | 36431 | **0.27x** | 0.26x |
+| `glue2` | `try_except` | 24032 | 4995 | **0.21x** | 0.22x |
+| `glue2` | `str_methods` | 20245 | 14625 | **0.72x** (`0.66x` hir) | 0.68x |
+| `glue2` | `attr_update` | 6476 | 2699 | **0.42x** | 0.45x |
+| `game` | `nbody` | 3073395 | 471232 | **0.15x** (`0.14x` hir) | 0.17x |
+| `game` | `fannkuch` | 6056696 | 908924 | **0.15x** | 0.16x |
+| `game` | `spectral_norm` | 3985760 | 140432 | **0.04x** (`140.4 us`) | 0.03x (`141.9 us`) |
+| `game` | `binary_trees` | 2012849 | 531786 | **0.26x** | 0.26x |
+| `game` | `fasta` | 973633 | 550003 | **0.56x** | 0.56x |
+| `game` | `mandelbrot` | 2609415 | 132922 | **0.05x** | 0.05x |
+| `game` | `ray_dc` | 1913090 | 165159 | **0.09x** (`165.2 us`) | 0.08x (`167.9 us`) |
+| `game` | `ray_nt` | 2131966 | 359489 | **0.17x** (solo check) | 0.16x (`356.3 us`) |
+| `game` | `records` | 802434 | 195322 | **0.24x** | 0.23x |
+| `game` | `scheduler` | 710683 | 291953 | **0.41x** | 0.39x |
+
+- **`x/hirbench.py real --columns "ceval,hir direct"`:** `2,487` compiles (`183` unprofitable refused, `0` errors), `1,582` `hir` + `278` `hir_first`, `11,716 KB` code, **`25,672` interpreter leaves** (down **-9.4%** from Part I's `28,327`!). Notable ratios: `btreemap 0.27x` (vs `0.28x`), `minitui 0.30x`, `goyaml 0.34x`, `minitui_pdcmark 0.40x`, `marshal 0.43x` (vs `0.50x`, **14% faster**), `reflect 0.45x` (vs `0.46x`), `qr 0.46x`, `dataclasses 0.47x`, `sql_render 0.47x`, `cbor 0.50x` (vs `0.52x`), `btreeseq 0.50x`, `json_stream 0.57x` (vs `0.58x`), `jq 0.58x`, `docwrap 0.63x` (vs `0.64x`), `abnf 0.65x` (vs `0.66x`), `jmespath 0.70x` (vs `0.71x`), `http_ping 0.71x`, `http_sha1 0.93x`.
+
+#### `bench_qbe` Plain & `self-accel` (`dynamic`)
+
+- **Plain (`python -m paal.tools.bench.bench_qbe --one-process --repeat 2`):** 43 cases, 189,867 IL lines, **`724,088` code bytes** (byte-identical), **`16.992 s`** (`0.089 ms/line`, **1.1% faster** than Part I's `17.178 s`).
+- **Self-accel (`paal.install(engine='hir', self_accel='dynamic', threshold=2, self_threshold=20, compile_workers=2)`, 5 rounds with `wait_jit_idle`):**
+  - Round 0 -> 4: **`21.904s -> 14.201s -> 8.958s -> 3.627s -> 3.148s`** (**5.40x speedup** over plain `16.992s`, byte-identical `724,088` bytes; **3.5% faster** than Part I's `3.262s`).
+
+#### Full Upstream `pyperformance` (Quiet Box, `7f3668ca`)
+
+Command: `python -m paal.tools.bench.bench_pyperf --venv /tmp/paal-3h/venv-pyperf --jobs 6 --compile-workers 3 --columns "ceval,hir direct" --json-out /tmp/paal-3h/final_pyperf.json` (`11m 33s` total wall time; `23,750` compiles / `9,224` opt / `61,720 KB` code / `73,954` deopts; `0` errors on all 98/99 benchmarks and all 119/119 ex-gc/startup sub-benchmarks).
+
+| Aggregate / Tag | Sub-benches | Part II (`7f3668ca`) | Part I (`537dc63e`) | `docs/134` (`adbd7bc6`) | Delta vs Part I |
+|---|---:|---:|---:|---:|---:|
+| **Geomean (ex-GC, ex-startup)** | **119** | **`0.652x` (`1.53x` faster)** | `0.663x` (`1.51x`) | `0.6762x` (`1.48x`) | **-1.7% faster** |
+| **Geomean (in-process)** | 121 | **`0.674x`** | `0.704x` | - | **-4.3% faster** |
+| **Geomean (all)** | 125 | **`0.709x`** | `0.738x` | - | **-3.9% faster** |
+| `tag:math` | 3 | **`0.456x`** | `0.459x` | `0.472x` | **-0.7%** |
+| `tag:other` (`untagged`) | 58 | **`0.510x`** | `0.563x` | `0.509x` (56) | **-9.4%** |
+| `tag:serialize` | 25 | **`0.856x`** | `0.861x` | `0.852x` | **-0.6%** |
+| `tag:asyncio` | 21 | `0.879x` | `0.863x` | `0.896x` | +1.9% |
+| `tag:regex` | 4 | **`0.917x`** | `1.010x` | `0.968x` | **-9.2%** |
+| `tag:template` | 4 | `1.007x` | `0.993x` | `0.903x` | +1.4% |
+| `tag:apps` | 7 | `1.357x` | `1.252x` | `1.063x` (6) | Includes `2to3` (`4.16x`) |
+
+Key sub-benchmark highlights on `7f3668ca` (`hir direct / ceval`):
+- `scimark_sor 0.0035x` (`494.8 us`), `logging_silent 0.01x`, `scimark_sparse_mat_mult 0.01x`, `scimark_lu 0.02x`, `scimark_fft 0.03x`, `spectral_norm 0.06x`, `coroutines 0.06x`, `scimark_monte_carlo 0.09x`, `fannkuch 0.17x`, `nbody 0.17x`, `richards 0.17x`, `richards_super 0.17x`, `crypto_pyaes 0.20x` (`19.71 ms` solo, down from `docs/134`'s `20.88 ms`), `raytrace 0.21x` solo (`70.36 ms`, `0.24x` under `--jobs 6`), `hexiom 0.25x`, `chaos 0.28x`, `btree 0.42x`, `unpickle_pure_python 0.44x` (vs `0.46x` Part I), `tomli_loads 0.46x`, `pickle_pure_python 0.50x`, `django_template 0.50x`, `deltablue 0.52x`, `pyflate 0.56x`, `nqueens 0.59x`, `regex_compile 0.69x`, `deepcopy 0.92x`, `dulwich_log 0.96x` (faster than `ceval`), `regex_effbot 0.96x`.
+
+### 8.6 Part II Follow-Up Observations (Non-Blocking)
+
+1. **`bm_gc_traversal` Async Compiler Thread Race (`assert collected == 0`):**
+   - Under `--compile-workers 3`, `bm_gc_traversal/run_benchmark.py:29` intermittently fails `assert collected is None or collected == 0` during `_settle_task`'s initial warmup call because background `jit-worker` threads concurrently lazily import `paal.hir` modules (creating transient type/MRO cycles collected between `bm_gc_traversal`'s two consecutive `gc.collect()` calls). Under `--compile-workers 0` (synchronous), `gc_traversal` passes cleanly (`21.45 ms`, 4 compiles, 0 deopts), and `gc_traversal` is already excluded from `geomean (ex-gc/startup)` (`_GC_BENCHMARKS`). Pre-importing `paal.hir` before `_settle_task`'s first call in `bench_pyperf.py` (or retrying `gc_traversal` after `wait_jit_idle`) is a clean post-release polish item.
+2. **`_unbox_one_build_list` Bytecode Size Under `self_accel`:**
+   - In `x/selfcompile.py --arch both`, `paal/hir/passes/escape/fusions/intlists.py:186 _unbox_one_build_list` is now the single largest compiler function (`14,256` bytecode bytes, `60,555` MIR ops, `383 KB` amd64, `121.4s` CPU across both arches). It compiles cleanly and runs fast once compiled, but splitting it into 2-3 cohesive phase helpers post-release would reduce background `self_accel` warmup latency on `bench_qbe`.
+
+### 8.7 Part II Commit Log (`94ff030a..HEAD`)
+
+| Commit | Summary |
+|---|---|
+| `72dbe440` | Fix `BUG-14` (`ll_raw_int_list_mat` OOM `Py_DecRef`), `BUG-15` (`test_tree.py` root count `65 -> 67`), `BUG-16` (`BackEdge.deopt_on_pending = True`) |
+| `2f5c405f` | Add Darwin-safe `RawIntList`/`VirtualZipIter`/boxelision fuzzer coverage (Profile 17, AST tx 33, Polluter 13, OOM scenario 9) + direct OOM/`BackEdge` regression test |
+| `afe9f41d` | Fix `BUG-17` (preserve scalar local identity in `_rewrite_dup_mat_store_locals`) and `BUG-18` (warm `rshift` `u32_shift` in `test_jit.py`) from Darwin `/work/darfail.txt` |
+| `d6c93f78` | Pre-warm compiler modules before `raw_intlist_and_zip_oom` 8s faulthandler watchdog |
+| `7f3668ca` | Fix `BUG-19` (`wait_jit_idle` vs 50ms eviction livelock in `test_nogc_soa_reclaim_and_paal_gc_interleaved`) from Darwin `/work/darfail.txt` |
