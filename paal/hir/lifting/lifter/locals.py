@@ -349,6 +349,7 @@ class LocalsLifter:
         cell = self._graph.emit_at(LoadLocal(index=instr.oparg))
         value = self._graph.emit_at(LoadField(
             args=[cell],
+            cls=types.CellType,
             offset=_CELL_REF,
             valid_offset=0,
             state=self._frames.frame_state_at(instr),
@@ -431,7 +432,13 @@ class LocalsLifter:
             return True
 
         where = self._graph.emit_at(Const(obj=cell))
-        value = self._graph.emit_at(LoadField(args=[where], offset=_CELL_REF, valid_offset=0, state=state))
+        value = self._graph.emit_at(LoadField(
+            args=[where],
+            cls=types.CellType,
+            offset=_CELL_REF,
+            valid_offset=0,
+            state=state,
+        ))
         self._frames.state.stack.append(Entry(value, owned=True))
         return True
 

@@ -382,7 +382,7 @@ class CallCLowering:
     #
     # LRU cache, builtins, map ctor, and record constructors
 
-    def call_lru_cache(self, op: CallLruCache) -> MirValue | None:
+    def call_lru_cache(self, op: CallLruCache, *, no_blocking_locks: bool = False) -> MirValue | None:
         mir = self._mir
         b = mir.b
         state = check.not_none(op.state)
@@ -398,6 +398,12 @@ class CallCLowering:
             ],
             exact=exact,
         ))
+        if no_blocking_locks:
+            # Never invoke blocking `ll_lru_cache_hit_locked` (`PyCriticalSection_Begin`) while an `ArrayBuf` /
+            # `ObjectLock` raw mutex slot exists on this frame: deopt cleanly on contention so locks release first.
+            self._guards.must(b.cmp('cnel', fast, 1, ty=Ty.W), state)
+            self._guards.must(b.cmp('cnel', fast, 0, ty=Ty.W), state)
+            return b.sr_steal(fast)
         fast_blk = check.not_none(b.cur_block).label
         contended = mir.cont(cold=True)
         done = mir.cont()
@@ -660,7 +666,7 @@ def _call_c(lo: LowerRuleCtx, op: CallC) -> MirValue | None:
 
 @lowers(CallLruCache)
 def _call_lru_cache(lo: LowerRuleCtx, op: CallLruCache) -> MirValue | None:
-    return lo.callc.call_lru_cache(op)
+    return lo.callc.call_lru_cache(op, no_blocking_locks=lo.locks.has_raw_locks)
 
 
 @lowers(CallMapCtor)

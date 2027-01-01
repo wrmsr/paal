@@ -43,6 +43,10 @@ from ..rtconsts import STR_TUPLE_NEW_ADDR
 from ..rtconsts import STR_TUPLE_NEW_HASH
 from ..types import NULL
 from ..types import ScalarInt
+from ..types import atomic_load_i8_relaxed
+from ..types import atomic_load_i16_relaxed
+from ..types import atomic_load_i32_relaxed
+from ..types import atomic_load_i64_relaxed
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u8_relaxed
@@ -61,8 +65,6 @@ from ..types import i32
 from ..types import i64
 from ..types import incref
 from ..types import likely
-from ..types import load_i8
-from ..types import load_i16
 from ..types import load_i32
 from ..types import load_i64
 from ..types import load_ptr
@@ -1606,12 +1608,12 @@ def _rt_dictkeys_get_index(keys: ptr, i: u64) -> i64:
     log2size: u8 = PyDictKeys(keys).dk_log2_size
     base: ptr = keys + DICTKEYS_INDICES_OFF
     if log2size < 8:
-        return i64(load_i8(base, i64(i)))
+        return i64(atomic_load_i8_relaxed(base, i64(i)))
     if log2size < 16:
-        return i64(load_i16(base, i64(i) * 2))
+        return i64(atomic_load_i16_relaxed(base, i64(i) * 2))
     if log2size < 32:
-        return i64(load_i32(base, i64(i) * 4))
-    return load_i64(base, i64(i) * 8)
+        return i64(atomic_load_i32_relaxed(base, i64(i) * 4))
+    return atomic_load_i64_relaxed(base, i64(i) * 8)
 
 
 # cpy: Include/internal/pycore_dict.h:_DK_ENTRIES

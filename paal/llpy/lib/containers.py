@@ -1706,6 +1706,7 @@ def _elem_fast_safe(el: ptr, tid: u64, min_local: u32) -> bool_:
 def _nl_init(nl: ptr) -> None:
     store_i64(nl, 0, 0)
     store_u64(nl, 8, u64(0xFFFFFFFF))
+    store_ptr(nl, 48, NULL)
 
 
 # cpy: Include/refcount.h:Py_DECREF, Include/internal/pycore_object.h:_Py_IsImmortal
@@ -1746,25 +1747,60 @@ def _nl_push(nl: ptr, el: ptr, tid: u64, fast_min: u32) -> bool_:
 
 # cpy: Include/refcount.h:Py_DECREF
 @mir_inline
+def _nl_push_slot(nl: ptr, slot: ptr, el: ptr, fill: ptr, tid: u64, fast_min: u32) -> bool_:
+    """Read-only slot check: defers at most one foreign-owner quiet close to `_nl_finish` so bailouts never mutate."""
+
+    if _nl_push(nl, el, tid, fast_min):
+        return True
+    if el != NULL and PyObj(el).ob_tid != tid and load_ptr(nl, 48) == NULL:
+        store_ptr(nl, 48, slot)
+        store_ptr(nl, 56, el)
+        store_ptr(nl, 64, fill)
+        return True
+    return False
+
+
+# cpy: Include/refcount.h:Py_DECREF
+@mir_inline
 def _nl_finish(nl: ptr) -> bool_:
     cnt: i64 = load_i64(nl, 0)
-    if cnt == 0:
-        return True
-    if load_u64(nl, 8) > u64(cnt):
-        return True
-    if cnt > 4:
+    if cnt != 0 and load_u64(nl, 8) <= u64(cnt):
+        if cnt > 4:
+            return False
+        i: i64 = 0
+        while i < cnt:
+            p: ptr = load_ptr(nl, 16 + i * 8)
+            mult: u32 = u32(1)
+            j: i64 = i + 1
+            while j < cnt:
+                if load_ptr(nl, 16 + j * 8) == p:
+                    mult = mult + u32(1)
+                j += 1
+            if PyObj(p).ob_ref_local <= mult:
+                return False
+            i += 1
+    f_slot: ptr = load_ptr(nl, 48)
+    if unlikely(f_slot != NULL):
+        if rt.rt_close_shared_quiet(load_ptr(nl, 56)) != 0:
+            return False
+        store_ptr(f_slot, 0, load_ptr(nl, 64))
+    return True
+
+
+# cpy: Objects/tupleobject.c:tuple_dealloc
+@mir_inline
+def _is_pure_leaf_tuple(tup: ptr) -> bool_:
+    n: i64 = PyTuple(tup).ob_size
+    if n > 8:
         return False
     i: i64 = 0
-    while i < cnt:
-        p: ptr = load_ptr(nl, 16 + i * 8)
-        mult: u32 = u32(1)
-        j: i64 = i + 1
-        while j < cnt:
-            if load_ptr(nl, 16 + j * 8) == p:
-                mult = mult + u32(1)
-            j += 1
-        if PyObj(p).ob_ref_local <= mult:
-            return False
+    while i < n:
+        el: ptr = PyTuple(tup).ob_item[i]
+        if el != NULL:
+            eo = PyObj(el)
+            if eo.ob_ref_local != u32(IMMORTAL_LOCAL):
+                if (eo.ob_gc_bits & u8(GC_BITS_DEFERRED)) == u8(0) and not _is_leaf_nofin_type(eo.ob_type):
+                    return False
         i += 1
     return True
 
@@ -1815,11 +1851,8 @@ def _nl_scan_dict_values(nl: ptr, vals: ptr, tid: u64, fast_min: u32) -> bool_:
     vi: i64 = 0
     while vi < cap:
         val_v: ptr = dv.values[vi]
-        if not _nl_push(nl, val_v, tid, fm):
-            if val_v != NULL and PyObj(val_v).ob_tid != tid and rt.rt_close_shared_quiet(val_v) == 0:
-                store_ptr(vals, DICTVALUES_VALUES_OFF + vi * 8, NONE_ADDR)
-            else:
-                return False
+        if not _nl_push_slot(nl, vals + DICTVALUES_VALUES_OFF + vi * 8, val_v, NONE_ADDR, tid, fm):
+            return False
         vi += 1
     return True
 
@@ -1846,11 +1879,11 @@ def _nl_scan_dict_keys(nl: ptr, keys: ptr, tid: u64, fast_min: u32) -> bool_:
         while ui < n:
             off_u: i64 = ui * DICT_UNICODE_ENTRY_SIZE + DICT_UNICODE_ENTRY_VAL_OFF
             val_u: ptr = load_ptr(entries, off_u)
-            if not _nl_push(nl, val_u, tid, fm_u):
-                if sole_keys and val_u != NULL and PyObj(val_u).ob_tid != tid and rt.rt_close_shared_quiet(val_u) == 0:
-                    store_ptr(entries, off_u, NONE_ADDR)
-                else:
+            if sole_keys:
+                if not _nl_push_slot(nl, entries + off_u, val_u, NONE_ADDR, tid, fm_u):
                     return False
+            elif not _nl_push(nl, val_u, tid, fm_u):
+                return False
             ui += 1
         return True
 
@@ -1860,12 +1893,13 @@ def _nl_scan_dict_keys(nl: ptr, keys: ptr, tid: u64, fast_min: u32) -> bool_:
         base_g: i64 = gi * DICT_KEY_ENTRY_SIZE
         if not _nl_push(nl, load_ptr(entries, base_g + DICT_KEY_ENTRY_KEY_OFF), tid, fm_g):
             return False
-        val_g: ptr = load_ptr(entries, base_g + DICT_KEY_ENTRY_VAL_OFF)
-        if not _nl_push(nl, val_g, tid, fm_g):
-            if sole_keys and val_g != NULL and PyObj(val_g).ob_tid != tid and rt.rt_close_shared_quiet(val_g) == 0:
-                store_ptr(entries, base_g + DICT_KEY_ENTRY_VAL_OFF, NONE_ADDR)
-            else:
+        off_gv: i64 = base_g + DICT_KEY_ENTRY_VAL_OFF
+        val_g: ptr = load_ptr(entries, off_gv)
+        if sole_keys:
+            if not _nl_push_slot(nl, entries + off_gv, val_g, NONE_ADDR, tid, fm_g):
                 return False
+        elif not _nl_push(nl, val_g, tid, fm_g):
+            return False
         gi += 1
     return True
 
@@ -1889,88 +1923,6 @@ def _is_simple_str_sub(el: ptr, tstate: ptr, tid: u64) -> bool_:
         et.tp_dictoffset == 0 and
         _type_decref_safe(etp, tstate, tid)
     )
-
-
-# cpy: Include/refcount.h:Py_DECREF
-@mir_inline
-def _close_unique_slot_quiet(obj: ptr, off: i64, tid: u64, fill: ptr) -> bool_:
-    val: ptr = load_ptr(obj, off)
-    if val == NULL:
-        return True
-    vo = PyObj(val)
-    vloc: u32 = vo.ob_ref_local
-    if vloc == u32(IMMORTAL_LOCAL):
-        return True
-    if vo.ob_tid == tid and vloc > u32(1):
-        vo.ob_ref_local = vloc - u32(1)
-        store_ptr(obj, off, fill)
-        return True
-    if vo.ob_tid != tid and rt.rt_close_shared_quiet(val) == 0:
-        store_ptr(obj, off, fill)
-        return True
-    vtp: ptr = vo.ob_type
-    if _is_leaf_nofin_type(vtp) or (vo.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0):
-        store_ptr(obj, off, fill)
-        cpy.Py_DecRef(val)
-        return True
-    if vtp == WEAKREF_TYPE_ADDR and _is_weakref_nocb(val):
-        store_ptr(obj, off, fill)
-        cpy.Py_DecRef(val)
-        return True
-    return False
-
-
-# cpy: Objects/listobject.c:list_dealloc
-@mir_inline
-def _close_list_elem_quiet(el: ptr, tstate: ptr, tid: u64) -> bool_:
-    if el == NULL:
-        return True
-    eo = PyObj(el)
-    eloc: u32 = eo.ob_ref_local
-    if eloc == u32(IMMORTAL_LOCAL):
-        return True
-    if eo.ob_tid == tid and eloc > u32(1):
-        eo.ob_ref_local = eloc - u32(1)
-        return True
-    if eo.ob_tid != tid and rt.rt_close_shared_quiet(el) == 0:
-        return True
-    etp: ptr = eo.ob_type
-    if _is_leaf_nofin_type(etp) or (eo.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0):
-        cpy.Py_DecRef(el)
-        return True
-    if etp == WEAKREF_TYPE_ADDR and _is_weakref_nocb(el):
-        cpy.Py_DecRef(el)
-        return True
-    if _is_unique_obj(el, tid):
-        if _is_simple_str_sub(el, tstate, tid):
-            _dealloc_unique(el)
-            return True
-        nl_c: ptr = stack_alloc(48)
-        if etp == TUPLE_TYPE_ADDR:
-            if PyTuple(el).ob_size == 0:
-                cpy.Py_DecRef(el)
-                return True
-            _nl_init(nl_c)
-            if _nl_scan_tuple(nl_c, el, tid, u32(0)) and _nl_finish(nl_c):
-                _dealloc_unique(el)
-                return True
-            return False
-        if etp == LIST_TYPE_ADDR:
-            if PyList(el).ob_size == 0:
-                _dealloc_unique(el)
-                return True
-            _nl_init(nl_c)
-            if _nl_scan_list(nl_c, el, tid, u32(0)) and _nl_finish(nl_c):
-                _dealloc_unique(el)
-                return True
-            return False
-        if etp == DICT_TYPE_ADDR:
-            _nl_init(nl_c)
-            if _nl_scan_dict(nl_c, el, tid, u32(0)) and _nl_finish(nl_c):
-                _dealloc_unique(el)
-                return True
-            return False
-    return False
 
 
 # cpy: Objects/dictobject.c:dict_dealloc, Objects/dictobject.c:dictkeys_decref
@@ -2080,7 +2032,7 @@ def ll_close_subtype_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
         if has_iv and t.tp_itemsize != 0:
             return 1
 
-    nl: ptr = stack_alloc(48)
+    nl: ptr = stack_alloc(72)
     _nl_init(nl)
 
     # Conservative upper bound across slots (<=16) + list/tuple/dict items (<=64) + mdict entries (<=64) = 144.
@@ -2114,7 +2066,7 @@ def ll_close_subtype_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
                         n_obj_slots += 1
                         if n_obj_slots > 16:
                             return 1
-                        if not _nl_push(nl, load_ptr(obj, moff), tid, sub_fm):
+                        if not _nl_push_slot(nl, obj + moff, load_ptr(obj, moff), NULL, tid, sub_fm):
                             return 1
                     mi += 1
                 n_members_total += nm
@@ -2173,34 +2125,33 @@ def ll_close_subtype_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
 # cpy: Modules/_collectionsmodule.c:dequeiter_dealloc
 @mir_fn
 def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
+    nl: ptr = stack_alloc(72)
     if tp == ACCUMULATE_TYPE_ADDR:
         if not _type_decref_safe(tp, tstate, tid):
             return 1
-        nl_a: ptr = stack_alloc(48)
-        _nl_init(nl_a)
+        _nl_init(nl)
         if (
-                _nl_push(nl_a, load_ptr(obj, ACCUMULATE_TOTAL_OFF), tid, u32(36)) and
-                _nl_scan_seq_iter_child(nl_a, load_ptr(obj, ACCUMULATE_IT_OFF), tid, u32(36)) and
-                _nl_push(nl_a, load_ptr(obj, ACCUMULATE_BINOP_OFF), tid, u32(36)) and
-                _nl_push(nl_a, load_ptr(obj, ACCUMULATE_INITIAL_OFF), tid, u32(36)) and
-                _nl_finish(nl_a)
+                _nl_push(nl, load_ptr(obj, ACCUMULATE_TOTAL_OFF), tid, u32(36)) and
+                _nl_scan_seq_iter_child(nl, load_ptr(obj, ACCUMULATE_IT_OFF), tid, u32(36)) and
+                _nl_push(nl, load_ptr(obj, ACCUMULATE_BINOP_OFF), tid, u32(36)) and
+                _nl_push(nl, load_ptr(obj, ACCUMULATE_INITIAL_OFF), tid, u32(36)) and
+                _nl_finish(nl)
         ):
             _dealloc_unique(obj)
             return 0
         return 1
 
     if tp == ENUM_TYPE_ADDR:
-        nl_e: ptr = stack_alloc(48)
-        _nl_init(nl_e)
-        if not _nl_scan_seq_iter_child(nl_e, load_ptr(obj, ENUM_SIT_OFF), tid, u32(36)):
+        _nl_init(nl)
+        if not _nl_scan_seq_iter_child(nl, load_ptr(obj, ENUM_SIT_OFF), tid, u32(36)):
             return 1
         eres: ptr = load_ptr(obj, ENUM_RESULT_OFF)
         if eres != NULL and _is_unique_obj(eres, tid) and PyObj(eres).ob_type == TUPLE_TYPE_ADDR:
-            if not _nl_scan_tuple(nl_e, eres, tid, u32(36)):
+            if not _nl_scan_tuple(nl, eres, tid, u32(36)):
                 return 1
-        elif not _nl_push(nl_e, eres, tid, u32(36)):
+        elif not _nl_push(nl, eres, tid, u32(36)):
             return 1
-        if _nl_push(nl_e, load_ptr(obj, ENUM_LONGINDEX_OFF), tid, u32(36)) and _nl_finish(nl_e):
+        if _nl_push(nl, load_ptr(obj, ENUM_LONGINDEX_OFF), tid, u32(36)) and _nl_finish(nl):
             _dealloc_unique(obj)
             return 0
         return 1
@@ -2212,15 +2163,14 @@ def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             return 0
         if rseq != NULL and _is_unique_obj(rseq, tid):
             rtp: ptr = PyObj(rseq).ob_type
-            nl_r: ptr = stack_alloc(48)
-            _nl_init(nl_r)
+            _nl_init(nl)
             if rtp == TUPLE_TYPE_ADDR:
-                if _nl_scan_tuple(nl_r, rseq, tid, u32(0)) and _nl_finish(nl_r):
+                if _nl_scan_tuple(nl, rseq, tid, u32(0)) and _nl_finish(nl):
                     _dealloc_unique(obj)
                     return 0
                 return 1
             if rtp == LIST_TYPE_ADDR:
-                if _nl_scan_list(nl_r, rseq, tid, u32(0)) and _nl_finish(nl_r):
+                if _nl_scan_list(nl, rseq, tid, u32(0)) and _nl_finish(nl):
                     _dealloc_unique(obj)
                     return 0
                 return 1
@@ -2229,12 +2179,11 @@ def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
     if tp == CHAIN_TYPE_ADDR:
         if not _type_decref_safe(tp, tstate, tid):
             return 1
-        nl_c: ptr = stack_alloc(48)
-        _nl_init(nl_c)
+        _nl_init(nl)
         if (
-                _nl_scan_seq_iter_child(nl_c, load_ptr(obj, CHAIN_SOURCE_OFF), tid, u32(64)) and
-                _nl_scan_seq_iter_child(nl_c, load_ptr(obj, CHAIN_ACTIVE_OFF), tid, u32(64)) and
-                _nl_finish(nl_c)
+                _nl_scan_seq_iter_child(nl, load_ptr(obj, CHAIN_SOURCE_OFF), tid, u32(64)) and
+                _nl_scan_seq_iter_child(nl, load_ptr(obj, CHAIN_ACTIVE_OFF), tid, u32(64)) and
+                _nl_finish(nl)
         ):
             _dealloc_unique(obj)
             return 0
@@ -2254,27 +2203,31 @@ def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             if _elem_fast_safe(cs, tid, cmin) and _elem_fast_safe(cm, tid, cmin):
                 _dealloc_unique(obj)
                 return 0
+            _nl_init(nl)
             if (
-                    _close_unique_slot_quiet(obj, CFUNCTION_SELF_OFF, tid, NULL) and
-                    _close_unique_slot_quiet(obj, CFUNCTION_MODULE_OFF, tid, NULL)
+                    _nl_push_slot(nl, obj + CFUNCTION_SELF_OFF, cs, NULL, tid, u32(2)) and
+                    _nl_push_slot(nl, obj + CFUNCTION_MODULE_OFF, cm, NULL, tid, u32(2)) and
+                    _nl_finish(nl)
             ):
                 _dealloc_unique(obj)
                 return 0
         return 1
 
     if tp == CONTEXT_TOKEN_TYPE_ADDR:
+        _nl_init(nl)
         if (
-                _close_unique_slot_quiet(obj, TOKEN_CTX_OFF, tid, NULL) and
-                _close_unique_slot_quiet(obj, TOKEN_VAR_OFF, tid, NULL) and
-                _close_unique_slot_quiet(obj, TOKEN_OLDVAL_OFF, tid, NULL)
+                _nl_push_slot(nl, obj + TOKEN_CTX_OFF, load_ptr(obj, TOKEN_CTX_OFF), NULL, tid, u32(3)) and
+                _nl_push_slot(nl, obj + TOKEN_VAR_OFF, load_ptr(obj, TOKEN_VAR_OFF), NULL, tid, u32(3)) and
+                _nl_push_slot(nl, obj + TOKEN_OLDVAL_OFF, load_ptr(obj, TOKEN_OLDVAL_OFF), NULL, tid, u32(3)) and
+                _nl_finish(nl)
         ):
             _dealloc_unique(obj)
             return 0
         return 1
 
     if tp == ZIP_TYPE_ADDR:
-        nl_z: ptr = stack_alloc(48)
-        _nl_init(nl_z)
+        # Up to 8 iterators x 32-element unique list/tuple + 32-element result tuple = 288 max child refs.
+        _nl_init(nl)
         zit: ptr = load_ptr(obj, ZIP_ITTUPLE_OFF)
         if zit != NULL and _is_unique_obj(zit, tid) and PyObj(zit).ob_type == TUPLE_TYPE_ADDR:
             zn: i64 = PyTuple(zit).ob_size
@@ -2282,18 +2235,18 @@ def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
                 return 1
             zi: i64 = 0
             while zi < zn:
-                if not _nl_scan_seq_iter_child(nl_z, PyTuple(zit).ob_item[zi], tid, u32(128)):
+                if not _nl_scan_seq_iter_child(nl, PyTuple(zit).ob_item[zi], tid, u32(288)):
                     return 1
                 zi += 1
-        elif not _nl_push(nl_z, zit, tid, u32(128)):
+        elif not _nl_push(nl, zit, tid, u32(288)):
             return 1
         zres: ptr = load_ptr(obj, ZIP_RESULT_OFF)
         if zres != NULL and _is_unique_obj(zres, tid) and PyObj(zres).ob_type == TUPLE_TYPE_ADDR:
-            if not _nl_scan_tuple(nl_z, zres, tid, u32(128)):
+            if not _nl_scan_tuple(nl, zres, tid, u32(288)):
                 return 1
-        elif not _nl_push(nl_z, zres, tid, u32(128)):
+        elif not _nl_push(nl, zres, tid, u32(288)):
             return 1
-        if _nl_finish(nl_z):
+        if _nl_finish(nl):
             _dealloc_unique(obj)
             return 0
         return 1
@@ -2318,9 +2271,10 @@ def ll_close_func_if_nofin(obj: ptr, tstate: ptr, tid: u64) -> i32:
     ):
         return 1
 
-    nl: ptr = stack_alloc(48)
+    nl: ptr = stack_alloc(72)
     _nl_init(nl)
-    fm_f: u32 = u32(96)
+    # 7 fixed fields + <=32 defaults + <=64 kwdefaults (k+v) + <=16 closure cells = 119 max child refs.
+    fm_f: u32 = u32(120)
     if not (
             _nl_push(nl, load_ptr(obj, FUNC_CODE_OFF), tid, fm_f) and
             _nl_push(nl, load_ptr(obj, FUNC_GLOBALS_OFF), tid, fm_f) and
@@ -2360,11 +2314,8 @@ def ll_close_func_if_nofin(obj: ptr, tstate: ptr, tid: u64) -> i32:
                 if not _nl_push(nl, cel, tid, fm_f):
                     if cel != NULL and _is_unique_obj(cel, tid) and PyObj(cel).ob_type == CELL_TYPE_ADDR:
                         cval: ptr = load_ptr(cel, CELL_REF_OFF)
-                        if not _nl_push(nl, cval, tid, fm_f):
-                            if cval != NULL and PyObj(cval).ob_tid != tid and rt.rt_close_shared_quiet(cval) == 0:
-                                store_ptr(cel, CELL_REF_OFF, NULL)
-                            else:
-                                return 1
+                        if not _nl_push_slot(nl, cel + CELL_REF_OFF, cval, NULL, tid, fm_f):
+                            return 1
                     else:
                         return 1
                 ci += 1
@@ -2383,7 +2334,7 @@ def ll_close_func_if_nofin(obj: ptr, tstate: ptr, tid: u64) -> i32:
 # cpy: Objects/iterobject.c:calliter_dealloc
 @mir_fn
 def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
-    nl: ptr = stack_alloc(48)
+    nl: ptr = stack_alloc(72)
 
     if tp == TUPLE_TYPE_ADDR:
         tn: i64 = PyTuple(obj).ob_size
@@ -2430,17 +2381,43 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             return 0
         items_l: ptr = lst.ob_item
         if items_l != NULL and ln <= 256:
-            li: i64 = ln - 1
-            while li >= 0:
+            _nl_init(nl)
+            # Outer elements (<=ln) + up to 4 nested unique containers (<=64 refs each) = ln + 256 max child refs.
+            fm_l: u32 = u32(ln + 256)
+            nested_l: i64 = 0
+            li: i64 = 0
+            while li < ln:
                 el_l: ptr = load_ptr(items_l, li * 8)
-                if not _close_list_elem_quiet(el_l, tstate, tid):
-                    lst.ob_size = li + 1
+                if not _nl_push_slot(nl, items_l + li * 8, el_l, NONE_ADDR, tid, fm_l):
+                    if el_l != NULL and _is_unique_obj(el_l, tid):
+                        if _is_simple_str_sub(el_l, tstate, tid):
+                            li += 1
+                            continue
+                        eltp: ptr = PyObj(el_l).ob_type
+                        if eltp == TUPLE_TYPE_ADDR and _is_pure_leaf_tuple(el_l):
+                            li += 1
+                            continue
+                        if eltp == LIST_TYPE_ADDR and PyList(el_l).ob_size == 0:
+                            li += 1
+                            continue
+                        if nested_l < 4:
+                            if eltp == TUPLE_TYPE_ADDR and _nl_scan_tuple(nl, el_l, tid, fm_l):
+                                nested_l += 1
+                                li += 1
+                                continue
+                            if eltp == LIST_TYPE_ADDR and _nl_scan_list(nl, el_l, tid, fm_l):
+                                nested_l += 1
+                                li += 1
+                                continue
+                            if eltp == DICT_TYPE_ADDR and _nl_scan_dict(nl, el_l, tid, fm_l):
+                                nested_l += 1
+                                li += 1
+                                continue
                     return 1
-                store_ptr(items_l, li * 8, NULL)
-                li -= 1
-            lst.ob_size = 0
-            _dealloc_unique(obj)
-            return 0
+                li += 1
+            if _nl_finish(nl):
+                _dealloc_unique(obj)
+                return 0
         return 1
 
     if tp == TUPLEITER_TYPE_ADDR:
@@ -2514,9 +2491,11 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             if _elem_fast_safe(mf, tid, mmin) and _elem_fast_safe(ms, tid, mmin):
                 _dealloc_unique(obj)
                 return 0
+            _nl_init(nl)
             if (
-                    _close_unique_slot_quiet(obj, METHOD_FUNC_OFF, tid, NONE_ADDR) and
-                    _close_unique_slot_quiet(obj, METHOD_SELF_OFF, tid, NULL)
+                    _nl_push_slot(nl, obj + METHOD_FUNC_OFF, mf, NONE_ADDR, tid, u32(2)) and
+                    _nl_push_slot(nl, obj + METHOD_SELF_OFF, ms, NULL, tid, u32(2)) and
+                    _nl_finish(nl)
             ):
                 _dealloc_unique(obj)
                 return 0
@@ -2529,9 +2508,11 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
         if _elem_fast_safe(wd, tid, wmin) and _elem_fast_safe(ws, tid, wmin):
             _dealloc_unique(obj)
             return 0
+        _nl_init(nl)
         if (
-                _close_unique_slot_quiet(obj, MW_DESCR_OFF, tid, NULL) and
-                _close_unique_slot_quiet(obj, MW_SELF_OFF, tid, NULL)
+                _nl_push_slot(nl, obj + MW_DESCR_OFF, wd, NULL, tid, u32(2)) and
+                _nl_push_slot(nl, obj + MW_SELF_OFF, ws, NULL, tid, u32(2)) and
+                _nl_finish(nl)
         ):
             _dealloc_unique(obj)
             return 0
@@ -2565,7 +2546,8 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
         return stub_call(ll_close_func_if_nofin, obj, tstate, tid)
 
     if tp == CELL_TYPE_ADDR:
-        if _close_unique_slot_quiet(obj, CELL_REF_OFF, tid, NULL):
+        _nl_init(nl)
+        if _nl_push_slot(nl, obj + CELL_REF_OFF, load_ptr(obj, CELL_REF_OFF), NULL, tid, u32(1)) and _nl_finish(nl):
             _dealloc_unique(obj)
             return 0
         return 1

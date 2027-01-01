@@ -23,11 +23,8 @@ from ...ir.ops import ArrayIntItem
 from ...ir.ops import ArrayLen
 from ...ir.ops import ArrayUnlock
 from ...ir.ops import BackEdge
-from ...ir.ops import ByteArrayExtend
-from ...ir.ops import ByteArrayExtendZero
 from ...ir.ops import CallC
 from ...ir.ops import Close
-from ...ir.ops import DeleteField
 from ...ir.ops import Generic
 from ...ir.ops import GetIter
 from ...ir.ops import GuardType
@@ -58,8 +55,9 @@ from ...ir.states import FrameState
 from ...ir.values import Value
 from ...lifting.tracking import type_in
 from ..guards import is_non_clobbering
+from .arraylocks import _COMMON_LOCK_UNSAFE_OPS
+from .arraylocks import _is_blocking_lock_op
 from .common import ARR
-from .common import ARRAY_MUT_OPS_TUPLE
 from .common import LOCAL_MUTATING_GENERIC_OPS
 from .common import VIRTUAL_ITERS
 from .common import dominates
@@ -558,6 +556,11 @@ def _acache_plan_loop(
     )
 
 
+_ACACHE_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = tuple(
+    cls for cls in _COMMON_LOCK_UNSAFE_OPS if cls not in (ArrayCacheLoad, ArrayCacheSuspend)
+)
+
+
 def _acache_is_clobber(op: Op, del_ops: set[Op], lo_s: int, cached_field_offs: set[int]) -> bool:
     if op in del_ops:
         return False
@@ -575,17 +578,14 @@ def _acache_is_clobber(op: Op, del_ops: set[Op], lo_s: int, cached_field_offs: s
     if isinstance(op, Release):
         return op.observed or not op.quiet
     if isinstance(op, CallC):
-        return not op.pure
+        return True
     if isinstance(op, StoreField):
-        return op.offset in cached_field_offs or not is_non_clobbering(op)
-    if isinstance(op, (
-            DeleteField,
-            ByteArrayExtend,
-            ByteArrayExtendZero,
-            StructPackInto,
-            StructUnpackByteArray,
-            *ARRAY_MUT_OPS_TUPLE,
-    )):
+        if op.offset in cached_field_offs or not is_non_clobbering(op):
+            return True
+        return not op.fresh and not op.slot and not (op.keeps and op.state is not None)
+    if isinstance(op, _ACACHE_LOCK_UNSAFE_OPS) or _is_blocking_lock_op(op):
+        return True
+    if isinstance(op, (StructPackInto, StructUnpackByteArray)):
         return True
     return not is_non_clobbering(op)
 
@@ -864,6 +864,14 @@ def _acache_commit_loop(
                         cur_v.update(to_load_list)
                         cur_m = True
                         b_mod = True
+                if (
+                        cur_m and
+                        isinstance(op, StoreField) and
+                        not op.fresh and
+                        not op.slot and
+                        not op.locked
+                ):
+                    op.trylock_only = True
                 new_ops_c.append(op)
         if b_mod:
             b.ops = new_ops_c

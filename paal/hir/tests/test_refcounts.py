@@ -2388,3 +2388,277 @@ def test_close_subtype_if_nofin_c_heap_types_and_member_slots() -> None:
             res = drop_box(box, 1)
             assert res == 1
             assert observed_locals == [1], f'{label}: frame local acc not visible on release: {observed_locals}'
+
+
+def test_close_nofin_zip_fast_min_and_no_bailout_mutation() -> None:
+    """
+    Regression tests for `ll_close_extra_if_nofin` / `ll_close_subtype_if_nofin` / `ll_close_unique_if_nofin`:
+    - `ZIP_TYPE_ADDR` must use `fast_min=288` (8 iterators x 32 items + 32 result items), so dropping a unique `zip`
+      holding >128 references to an object with `__del__` flushes pending frame locals before running `__del__`.
+    - `ll_close_*_if_nofin` must never mutate a container/instance/method/cell before committing to deallocation: on a
+      frameless `Generic:LOAD_ATTR` (`ll_getattr_site_frameless`) bailout where `ll_close_sr_if_nofin` returns 1, the
+      interpreter re-executes `LOAD_ATTR` on the owner, so a GC-merged (`ob_tid == 0`) or foreign-thread attribute must
+      never be overwritten with `None`.
+    """
+
+    import threading  # noqa: PLC0415
+
+    seen: list[tuple[str, int]] = []
+
+    class _ZipSpy:
+        def __del__(self) -> None:
+            f = sys._getframe(1)
+            seen.append((f.f_code.co_name, int(f.f_locals.get('acc', -999))))
+
+    class _HasDel:
+        def __del__(self) -> None:
+            pass
+
+    class _A:
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+    class _B:
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+    class _C:
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+    class _D:
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+    class _E:
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+    class _F:
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+    class _G:
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+    def _make_zip_box() -> list[ta.Any]:
+        w = _ZipSpy()
+        return [zip([w] * 32, [w] * 32, [w] * 32, [w] * 32, [w] * 32)]
+
+    def _make_nested_list_box() -> list[ta.Any]:
+        w = _ZipSpy()
+        return [[[w], [w]]]
+
+    def drop_in_loop(lsts: list[ta.Any], n: int) -> int:
+        acc = 0
+        for i in range(n):
+            acc += i
+        z = lsts.pop()
+        acc += 1000
+        z = None  # noqa: F841
+        return acc
+
+    def pop_dict_attr(d: dict[int, ta.Any], k: int) -> ta.Any:
+        return d.pop(k).a
+
+    def run_loop(dicts: list[dict[int, ta.Any]]) -> list[ta.Any]:
+        out: list[ta.Any] = []
+        for d in dicts:
+            out.append(pop_dict_attr(d, 0))
+        return out
+
+    # Single-threaded GC-merged (`ob_tid == 0`) object and live foreign-thread object.
+    merged_obj = object()
+    gc.collect()
+
+    ev_stop = threading.Event()
+    ev_ready = threading.Event()
+    live_foreign: list[ta.Any] = []
+
+    def _hold_foreign() -> None:
+        o = object()
+        live_foreign.append(o)
+        ev_ready.set()
+        ev_stop.wait()
+
+    t = threading.Thread(target=_hold_foreign)
+    t.start()
+    ev_ready.wait()
+    fv = live_foreign[0]
+    keep_extra = [fv, fv]
+    try:
+        rc_merged0 = sys.getrefcount(merged_obj)
+        rc_fv0 = sys.getrefcount(fv)
+        classes = (_A, _B, _C, _D, _E, _F, _G)
+        with hir_session(threshold=2):
+            drive(drop_in_loop, [([zip([1], [2])], 5), ([zip([1], [2])], 5)])
+            drive(pop_dict_attr, [({0: cls(1, 2)}, 0) for cls in classes] * 2)
+            drive(run_loop, [([{0: cls(1, 2)} for cls in classes],)] * 2)
+
+            seen.clear()
+            assert drop_in_loop(_make_zip_box(), 5) == 1010
+            assert seen == [('drop_in_loop', 1010)], seen
+
+            seen.clear()
+            assert drop_in_loop(_make_nested_list_box(), 5) == 1010
+            assert seen == [('drop_in_loop', 1010)], seen
+
+            res_f = run_loop([{0: _A(fv, _HasDel())}, {0: _A(fv, [0] * 33)}])
+            assert len(res_f) == 2 and all(r is fv for r in res_f), res_f
+
+            res_m = run_loop([{0: _A(merged_obj, _HasDel())}, {0: _A(merged_obj, [0] * 33)}])
+            assert len(res_m) == 2 and all(r is merged_obj for r in res_m), res_m
+
+            del res_f, res_m
+        gc.collect()
+        assert sys.getrefcount(merged_obj) == rc_merged0
+        assert sys.getrefcount(fv) == rc_fv0
+    finally:
+        del keep_extra
+        ev_stop.set()
+        t.join()
+
+
+def test_backedge_for_iter_and_release_handover_close_drops_and_owned_vrs() -> None:
+    """
+    Regression test for BUG-86:
+    1. `BackEdge.hand_over` (`loops.py`) must close `state.drops` and owned `VirtualRecord` fields before returning
+       `DEOPT_SENTINEL`.
+    2. `ForIter._unless_observed` (`loops.py`) must close `step.state.drops` and owned `VirtualRecord` fields on
+       both the `got` and `gone` handover exits before returning `DEOPT_SENTINEL`.
+    3. `Release` (`releases.py`) must track `is_made_stack_entry` (including `BuildIntList`) in `_release_slow` and
+       `_release_compact` eligibility, and close owned `VirtualRecord` fields in `_release_compact` handover.
+    """
+
+    from ... import _rt
+    from ...bytecode.decoding import decode
+    from ...cpy.conventions import DEOPT_SENTINEL
+    from ...cpy.ops import SrClose
+    from ...cpy.ops import SrXClose
+    from ...mir.nodes import Const as MirConst
+    from ...mir.nodes import Ret as MirRet
+    from ...symbols import SymbolTable
+    from ..ir.graphs import Block
+    from ..ir.graphs import ForIter
+    from ..ir.graphs import Graph
+    from ..ir.graphs import Jump
+    from ..ir.graphs import Return
+    from ..ir.ops import BackEdge
+    from ..ir.ops import BoxInt
+    from ..ir.ops import BuildIntList
+    from ..ir.ops import Close
+    from ..ir.ops import ConstInt
+    from ..ir.ops import LoadLocal
+    from ..ir.ops import Null
+    from ..ir.ops import Release
+    from ..ir.states import FrameState
+    from ..ir.states import StackEntry
+    from ..ir.verifying import verify
+    from ..lowering.inputs import LowerOptions
+    from ..lowering.inputs import LowerTarget
+    from ..lowering.mirlowering import Lowerer
+
+    def _f(it: ta.Any) -> int:
+        for _ in it:
+            pass
+        return 0
+
+    co = _f.__code__
+    dec = decode(co)
+    fi_ins = next(i for i in dec.instrs if i.opinfo.name == 'FOR_ITER')
+    jb_ins = next(i for i in dec.instrs if i.opinfo.name == 'JUMP_BACKWARD')
+    helpers = SymbolTable(_rt.get_helper_addrs())
+
+    def _deopt_ret_xclose_counts(g: Graph, *, fast: bool = False) -> list[int]:
+        ir = Lowerer(
+            LowerTarget(graph=g, code=co, helpers=helpers, name='bug86'),
+            LowerOptions(direct_entries=False, use_deps=False, fast=fast),
+        ).lower()
+        try:
+            out: list[int] = []
+            for blk in ir.blocks:
+                if (
+                    blk.cold and
+                    isinstance(blk.term, MirRet) and
+                    isinstance(blk.term.value, MirConst) and
+                    blk.term.value.value == DEOPT_SENTINEL
+                ):
+                    out.append(sum(isinstance(ins, SrXClose) for ins in blk.insts))
+            return out
+        finally:
+            ir.dispose()
+
+    # 1. BackEdge(deopt_on_pending=False) with state.drops=(bx,) must close bx on hand_over.
+    b0, b1, b2 = Block(number=0), Block(number=1), Block(number=2)
+    g1 = Graph(decoded=dec, nlocalsplus=co.co_nlocals, entry=b0, blocks=[b0, b1, b2])
+    ci1 = ta.cast(ConstInt, g1.add(ConstInt(value=10**9 + 7)))
+    bx1 = ta.cast(BoxInt, g1.add(BoxInt(args=[ci1])))
+    b0.ops.extend([ci1, bx1])
+    b0.term = Jump(target=b1)
+    b1.preds.append(b0)
+    st_be = FrameState(instr=jb_ins, drops=(bx1,), pending=((1, ci1),))
+    be1 = ta.cast(BackEdge, g1.add(BackEdge(instr=jb_ins, state=st_be, deopt_on_pending=False)))
+    b1.ops.append(be1)
+    b1.term = Jump(target=b2)
+    b2.preds.append(b1)
+    b2.ops.append(ta.cast(Close, g1.add(Close(args=[bx1]))))
+    b2.term = Return(value=ci1, owned=False)
+    verify(g1)
+    be_counts = _deopt_ret_xclose_counts(g1)
+    assert be_counts and all(c >= 1 for c in be_counts), be_counts
+
+    # 2. ForIter._unless_observed taken: (both got and gone exits) must close step.state.drops.
+    b0, b1, b2, b3 = Block(number=0), Block(number=1), Block(number=2), Block(number=3)
+    g2 = Graph(decoded=dec, nlocalsplus=co.co_nlocals, entry=b0, blocks=[b0, b1, b2, b3])
+    it_v = ta.cast(LoadLocal, g2.add(LoadLocal(index=0)))
+    nv = ta.cast(Null, g2.add(Null()))
+    ci2 = ta.cast(ConstInt, g2.add(ConstInt(value=10**9 + 9)))
+    bx2 = ta.cast(BoxInt, g2.add(BoxInt(args=[ci2])))
+    b0.ops.extend([it_v, nv, ci2, bx2])
+    b0.term = Jump(target=b1)
+    b1.preds.append(b0)
+    st_fi = FrameState(
+        instr=fi_ins,
+        stack=(StackEntry(it_v, False), StackEntry(nv, False)),
+        pending=((1, ci2),),
+        drops=(bx2,),
+    )
+    b1.term = ForIter(instr=fi_ins, state=st_fi, exhausted=b3, body=b2, exhausted_at=jb_ins, body_at=jb_ins)
+    b2.preds.append(b1)
+    b2.ops.append(ta.cast(Close, g2.add(Close(args=[bx2]))))
+    b2.term = Return(value=ci2, owned=False)
+    b3.preds.append(b1)
+    b3.ops.append(ta.cast(Close, g2.add(Close(args=[bx2]))))
+    b3.term = Return(value=ci2, owned=False)
+    verify(g2)
+    fi_counts = _deopt_ret_xclose_counts(g2)
+    assert len(fi_counts) == 2 and all(c >= 1 for c in fi_counts), fi_counts
+
+    # 3. Release with BuildIntList on state.stack must NOT pick _release_compact and must emit SrClose on back path.
+    b0 = Block(number=0)
+    g3 = Graph(decoded=dec, nlocalsplus=co.co_nlocals, entry=b0, blocks=[b0])
+    ci3 = ta.cast(ConstInt, g3.add(ConstInt(value=10**9 + 11)))
+    bx3 = ta.cast(BoxInt, g3.add(BoxInt(args=[ci3])))
+    il3 = ta.cast(BuildIntList, g3.add(BuildIntList(slot=0, alt_slot=-1, args=[ci3])))
+    st_rel = FrameState(instr=jb_ins, stack=(StackEntry(il3, True),))
+    rel3 = ta.cast(Release, g3.add(Release(at=jb_ins, args=[bx3], state=st_rel, check_frame=True, quiet=False)))
+    b0.ops.extend([ci3, bx3, il3, rel3])
+    b0.term = Return(value=ci3, owned=False)
+    verify(g3)
+    helpers_novm = SymbolTable({k: v for k, v in _rt.get_helper_addrs().items() if k != 'hir_deopt_vm'})
+    ir3 = Lowerer(
+        LowerTarget(graph=g3, code=co, helpers=helpers_novm, name='bug86_rel'),
+        LowerOptions(direct_entries=False, use_deps=False, fast=True),
+    ).lower()
+    try:
+        assert sum(isinstance(ins, SrClose) for blk in ir3.blocks for ins in blk.insts) >= 1
+    finally:
+        ir3.dispose()

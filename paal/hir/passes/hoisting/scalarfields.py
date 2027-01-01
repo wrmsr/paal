@@ -13,6 +13,7 @@ from ...ir.ops import BoxFloat
 from ...ir.ops import BoxInt
 from ...ir.ops import Close
 from ...ir.ops import DeleteField
+from ...ir.ops import GuardType
 from ...ir.ops import LoadField
 from ...ir.ops import Null
 from ...ir.ops import ObjectLock
@@ -124,7 +125,136 @@ def _val_has_other_uses(
     return False
 
 
-def _eliminate_direct_self_stores(order: list[Block]) -> bool:
+def _op_safe_for_field_proof(op: Op, *, allow_delete: bool) -> bool:
+    if not is_non_clobbering(op):
+        return False
+    if not allow_delete and isinstance(op, DeleteField):
+        return False
+    return True
+
+
+def _paths_clean_between(
+        b_src: Block,
+        idx_src: int,
+        b_dst: Block,
+        idx_dst: int,
+        *,
+        allow_delete: bool,
+) -> bool:
+    """
+    True iff every CFG path from just after `(b_src, idx_src)` to just before `(b_dst, idx_dst)` (where `b_src`
+    dominates `b_dst`) contains only non-clobbering ops (and no `DeleteField` when `not allow_delete`).
+    """
+
+    if b_src is b_dst:
+        if idx_src >= idx_dst:
+            return False
+        return all(_op_safe_for_field_proof(m, allow_delete=allow_delete) for m in b_dst.ops[idx_src + 1:idx_dst])
+
+    if not all(_op_safe_for_field_proof(m, allow_delete=allow_delete) for m in b_dst.ops[:idx_dst]):
+        return False
+    if not all(_op_safe_for_field_proof(m, allow_delete=allow_delete) for m in b_src.ops[idx_src + 1:]):
+        return False
+
+    seen: set[Block] = set()
+    stk: list[Block] = list(b_dst.preds)
+    while stk:
+        p = stk.pop()
+        if p in seen:
+            continue
+        seen.add(p)
+        if p is b_src:
+            continue
+        if not all(_op_safe_for_field_proof(m, allow_delete=allow_delete) for m in p.ops):
+            return False
+        stk.extend(p.preds)
+    return True
+
+
+def _self_store_proven_safe(
+        idom: dict[Block, Block | None],
+        lf: LoadField,
+        sf: StoreField,
+        b_lf: Block,
+        idx_lf: int,
+        b_ver: Block,
+        idx_ver: int,
+) -> bool:
+    """
+    A self-store `lf = LoadField(obj, off)` -> `sf = StoreField(obj, off, lf)` is only a semantic no-op when:
+    1. `lf` accesses the exact same instance storage kind (`(lf.valid_offset == 0) == sf.slot`) and never falls
+       back to a class default (`not lf.has_default`), landing pad, cold attr, or keys-version constant.
+    2. `(obj, off)` is already proven present (non-NULL on this instance) by a dominating non-default `LoadField`
+       or `StoreField` with no intervening clobber or `DeleteField` on any CFG path to `lf` (so deleting `lf`
+       cannot swallow `AttributeError` on missing attrs/slots or skip materializing an inherited class attr).
+    3. `sf`'s type-version guard is already guaranteed by a dominating `GuardType` or `StoreField` with matching
+       `version` (or `sf.version == 0`) with no intervening clobber on any CFG path to `(b_ver, idx_ver)`.
+    """
+
+    if (
+            lf.landing is not None or
+            lf.cold_attr or
+            lf.keys_version or
+            lf.has_default or
+            lf.offset != sf.offset or
+            (lf.valid_offset == 0) != sf.slot
+    ):
+        return False
+
+    base_obj = strip_dup(sf.args[0])
+    if strip_dup(lf.args[0]) is not base_obj:
+        return False
+
+    has_present = False
+    cur: Block | None = b_lf
+    while cur is not None and not has_present:
+        limit = idx_lf if cur is b_lf else len(cur.ops)
+        for j in range(limit - 1, -1, -1):
+            p = cur.ops[j]
+            if (
+                    isinstance(p, LoadField) and
+                    p.landing is None and
+                    not p.cold_attr and
+                    not p.keys_version and
+                    not p.has_default and
+                    p.offset == sf.offset and
+                    (p.valid_offset == 0) == sf.slot and
+                    strip_dup(p.args[0]) is base_obj
+            ) or (
+                    isinstance(p, StoreField) and
+                    p.offset == sf.offset and
+                    p.slot == sf.slot and
+                    strip_dup(p.args[0]) is base_obj
+            ):
+                if _paths_clean_between(cur, j, b_lf, idx_lf, allow_delete=False):
+                    has_present = True
+                    break
+        cur = idom.get(cur)
+
+    if not has_present:
+        return False
+
+    if sf.version == 0:
+        return True
+
+    cur = b_ver
+    while cur is not None:
+        limit = idx_ver if cur is b_ver else len(cur.ops)
+        for j in range(limit - 1, -1, -1):
+            g = cur.ops[j]
+            if (
+                    isinstance(g, (GuardType, StoreField)) and
+                    g.version == sf.version and
+                    strip_dup(g.args[0]) is base_obj
+            ):
+                if _paths_clean_between(cur, j, b_ver, idx_ver, allow_delete=True):
+                    return True
+        cur = idom.get(cur)
+
+    return False
+
+
+def _eliminate_direct_self_stores(order: list[Block], idom: dict[Block, Block | None]) -> bool:
     changed = False
     for b in order:
         i = 0
@@ -141,22 +271,16 @@ def _eliminate_direct_self_stores(order: list[Block]) -> bool:
                 continue
 
             lf = op.args[1]
-            if not (
-                    lf.landing is None and
-                    not lf.cold_attr and
-                    not lf.keys_version and
-                    lf.offset == op.offset and
-                    strip_dup(lf.args[0]) is strip_dup(op.args[0])
-            ):
-                i += 1
-                continue
-
             try:
                 i_lf = b.ops.index(lf)
             except ValueError:
                 i_lf = -1
 
             if not (0 <= i_lf < i):
+                i += 1
+                continue
+
+            if not _self_store_proven_safe(idom, lf, op, b, i_lf, b, i):
                 i += 1
                 continue
 
@@ -191,12 +315,13 @@ def _eliminate_direct_self_stores(order: list[Block]) -> bool:
 
                 ob.ops = new_ops
 
+            i = i_lf
             changed = True
 
     return changed
 
 
-def _eliminate_diamond_self_stores(graph: Graph, order: list[Block]) -> bool:
+def _eliminate_diamond_self_stores(graph: Graph, order: list[Block], idom: dict[Block, Block | None]) -> bool:
     changed = False
     for b_join in order:
         if len(b_join.preds) != 2 or not b_join.ops:
@@ -221,15 +346,11 @@ def _eliminate_diamond_self_stores(graph: Graph, order: list[Block]) -> bool:
             pred = b_join.preds[k]
             if (
                     isinstance(inc, LoadField) and
-                    inc.landing is None and
-                    not inc.cold_attr and
-                    not inc.keys_version and
-                    inc.offset == sf.offset and
-                    strip_dup(inc.args[0]) is strip_dup(sf.args[0]) and
                     isinstance(pred.term, Jump) and
                     pred.term.target is b_join and
                     pred.ops and
                     pred.ops[-1] is inc and
+                    _self_store_proven_safe(idom, inc, sf, pred, len(pred.ops) - 1, pred, len(pred.ops) - 1) and
                     not _val_has_other_uses(inc, order, ignore_ops=(inc,), ignore_phi=p_val)
             ):
                 self_idx = k
@@ -241,7 +362,7 @@ def _eliminate_diamond_self_stores(graph: Graph, order: list[Block]) -> bool:
         b_self = b_join.preds[self_idx]
         b_other = b_join.preds[other_idx]
         v_other = p_val.incoming[other_idx]
-        if not (isinstance(b_other.term, Jump) and b_other.term.target is b_join):
+        if b_self is b_other or not (isinstance(b_other.term, Jump) and b_other.term.target is b_join):
             continue
 
         # Ensure `sf.args[0]` (`obj`) and all values in `sf.state` (except `p_val`) are available at `b_other`
@@ -297,8 +418,10 @@ def eliminate_self_stores(graph: Graph) -> bool:
 
     if graph.observed:
         return False
-    changed = _eliminate_direct_self_stores(graph.reachable())
-    if _eliminate_diamond_self_stores(graph, graph.reachable()):
+    order = graph.reachable()
+    idom = dominators(order)
+    changed = _eliminate_direct_self_stores(order, idom)
+    if _eliminate_diamond_self_stores(graph, order, idom):
         changed = True
     return changed
 

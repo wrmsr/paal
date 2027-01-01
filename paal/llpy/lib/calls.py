@@ -115,6 +115,7 @@ LOAD_SPECIAL_OP: int = opcode.opmap['LOAD_SPECIAL']
 
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 FUNC_TYPE_ADDR: int = OBJ.function_type_addr
+FUNC_DEFAULTS_OFF: int = OBJ.function_defaults_offset
 METHOD_TYPE_ADDR: int = OBJ.method_type_addr
 METHOD_FUNC_OFF: int = OBJ.method_func_offset
 METHOD_SELF_OFF: int = OBJ.method_self_offset
@@ -507,7 +508,14 @@ def ll_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, co
     co = PyCode(code)
     argcount: i32 = co.co_argcount
     missing: i32 = argcount - total_args
-    defaults: ptr = PyFunction(func_obj).func_defaults
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+    def_slot: ptr = func_obj + FUNC_DEFAULTS_OFF
+    def_raw: ptr = atomic_load_ptr_acquire(def_slot)
+    defaults: ptr = NULL
+    if def_raw != NULL:
+        defaults = sr_try_new_compare_strong(def_slot, def_raw, tid)
+        if unlikely(defaults == NULL):
+            return rt.rt_call_py(tstate, caller, window, oparg)
     ndefaults: i64 = (
         PyTuple(defaults).ob_size
         if (defaults != NULL and PyObj(defaults).ob_type == ptr(TUPLE_TYPE_ADDR))
@@ -519,6 +527,8 @@ def ll_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, co
             co.co_kwonlyargcount != 0 or
             not _func_is_plain(func_obj),
     ):
+        if defaults != NULL:
+            decref(defaults, tid)
         return rt.rt_call_py(tstate, caller, window, oparg)
 
     args: ptr = window + i64(2 - has_self) * 8
@@ -536,20 +546,14 @@ def ll_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, co
             (ptr, code_state),
         )
         if gen != NULL:
+            if defaults != NULL:
+                decref(defaults, tid)
             return gen
-        # Re-read defaults after RT_MAKE_GEN_DIRECT_WINDOW_ADDR (could detach / run GC).
-        defaults = PyFunction(func_obj).func_defaults
-        ndefaults = (
-            PyTuple(defaults).ob_size
-            if (defaults != NULL and PyObj(defaults).ob_type == ptr(TUPLE_TYPE_ADDR))
-            else 0
-        )
-        if unlikely(i64(missing) > ndefaults):
-            return rt.rt_call_py(tstate, caller, window, oparg)
 
     if unlikely(not _has_stack_space(tstate, co.co_framesize)):
+        if defaults != NULL:
+            decref(defaults, tid)
         return rt.rt_call_py(tstate, caller, window, oparg)
-    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     callee: ptr = _ll_frame_push(tstate, func_sr, code, cs.framesize, cs.nlocalsplus, argcount, caller, tid)
     dst: ptr = callee + FRAME_LOCALSPLUS_OFF
     i: i64 = 0
@@ -566,6 +570,8 @@ def ll_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, co
         store_sr(dst, (n_args + j) * 8, sr_new(d_item, tid))
         j += 1
 
+    if defaults != NULL:
+        decref(defaults, tid)
     PyFrame(caller).stackpointer = window
     return call_ptr(ptr(RT_EVAL_PUSHED_FRAME_KNOWN_ADDR), ptr, (ptr, tstate), (ptr, callee), (ptr, code_state))
 
@@ -1761,9 +1767,9 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
         else:
             frame: ptr = cur + GEN_IFRAME_OFF
             resume_ip: ptr = load_ptr(frame, FRAME_INSTR_PTR_OFF)
-            op0: u8 = load_u8(resume_ip, 0)
-            op1: u8 = load_u8(resume_ip, 4)
-            op2: u8 = load_u8(resume_ip, 6)
+            op0: u8 = atomic_load_u8_relaxed(resume_ip, 0)
+            op1: u8 = atomic_load_u8_relaxed(resume_ip, 4)
+            op2: u8 = atomic_load_u8_relaxed(resume_ip, 6)
             if unlikely(
                     (op0 != u8(OP_RESUME) and op0 != u8(OP_RESUME_CHECK)) or
                     op1 != u8(OP_JUMP_BACKWARD_NO_INTERRUPT) or
@@ -1771,9 +1777,9 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
             ):
                 walking = False
             else:
-                jump_arg: i64 = i64(load_u8(resume_ip, 5))
+                jump_arg: i64 = i64(atomic_load_u8_relaxed(resume_ip, 5))
                 send_ip: ptr = resume_ip + 6 - jump_arg * 2
-                send_op: u8 = load_u8(send_ip, 0)
+                send_op: u8 = atomic_load_u8_relaxed(send_ip, 0)
                 if unlikely(send_op != u8(OP_SEND) and send_op != u8(OP_SEND_GEN)):
                     walking = False
                 else:
@@ -2007,18 +2013,18 @@ def ll_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     if unlikely(_code_has_local_monitors(tstate, code0)):
         return 2
     resume_ip: ptr = load_ptr(frame0, FRAME_INSTR_PTR_OFF)
-    op0: u8 = load_u8(resume_ip, 0)
-    op1: u8 = load_u8(resume_ip, 4)
-    op2: u8 = load_u8(resume_ip, 6)
+    op0: u8 = atomic_load_u8_relaxed(resume_ip, 0)
+    op1: u8 = atomic_load_u8_relaxed(resume_ip, 4)
+    op2: u8 = atomic_load_u8_relaxed(resume_ip, 6)
     if unlikely(
             (op0 != u8(OP_RESUME) and op0 != u8(OP_RESUME_CHECK)) or
             op1 != u8(OP_JUMP_BACKWARD_NO_INTERRUPT) or
             op2 != u8(OP_END_SEND),
     ):
         return 2
-    jump_arg: i64 = i64(load_u8(resume_ip, 5))
+    jump_arg: i64 = i64(atomic_load_u8_relaxed(resume_ip, 5))
     send_ip: ptr = resume_ip + 6 - jump_arg * 2
-    send_op: u8 = load_u8(send_ip, 0)
+    send_op: u8 = atomic_load_u8_relaxed(send_ip, 0)
     if unlikely(send_op != u8(OP_SEND) and send_op != u8(OP_SEND_GEN)):
         return 2
     sp0: ptr = load_ptr(frame0, FRAME_STACKPOINTER_OFF)
@@ -2713,6 +2719,7 @@ def ll_gen_sum_int(
             orig_depth: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
             if unlikely(
                     not has_native or
+                    i64(load_i32(gframe, FRAME_TLBC_INDEX_OFF)) != index or
                     _code_has_local_monitors(tstate, gcode) or
                     atomic_load_ptr_acquire(gcs + CODE_STATE_FAST_GEN_OFF) != gbody or
                     not _breaker_clean(tstate) or
@@ -2857,7 +2864,7 @@ def ll_check_pending(tstate: ptr) -> i64:
         # Defer pending interrupts immediately after `LOAD_SPECIAL` + `CALL` (e.g. `with cm:` `__enter__`
         # interrupted by SIGINT must enter the try-range so `__exit__` runs).
         ip: ptr = load_ptr(frame, FRAME_INSTR_PTR_OFF)
-        if load_u8(ip - 2, 0) != u8(LOAD_SPECIAL_OP):
+        if atomic_load_u8_relaxed(ip - 2, 0) != u8(LOAD_SPECIAL_OP):
             if cpy.Py_HandlePending(tstate) != 0:
                 return 0
 

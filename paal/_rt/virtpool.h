@@ -9,6 +9,7 @@
 #include "rt.h"
 #include "vec.h"
 
+#include "internal/pycore_gc.h"     // _PyObject_GC_IS_TRACKED, _PyObject_GC_TRACK, _PyObject_GC_UNTRACK
 #include "internal/pycore_tuple.h"  // _PyTuple_RESET_HASH_CACHE
 
 
@@ -106,6 +107,43 @@ virt_pool_get(PyThreadState *tstate)
 }
 
 
+static inline bool
+virt_obj_still_unique(PyObject *obj)
+{
+    return (
+        _Py_IsOwnedByCurrentThread(obj) &&
+        obj->ob_ref_local == 1 &&
+        _Py_atomic_load_ssize_relaxed(&obj->ob_ref_shared) == 0
+    );
+}
+
+static inline bool
+virt_dict_reusable(PyObject *obj)
+{
+    return (
+        virt_obj_still_unique(obj) &&
+        PyDict_GET_SIZE(obj) == 0 &&
+        (((PyDictObject *)obj)->_ma_watcher_tag & 0xff) == 0
+    );
+}
+
+static inline void
+virt_untrack_for_pool(PyObject *obj)
+{
+    if (_PyObject_GC_IS_TRACKED(obj)) {
+        _PyObject_GC_UNTRACK(obj);
+    }
+}
+
+static inline void
+virt_finish_tuple(PyObject *obj)
+{
+    if (!_PyObject_GC_IS_TRACKED(obj)) {
+        _PyObject_GC_TRACK(obj);
+    }
+}
+
+
 __attribute__((always_inline)) static inline PyObject *
 virt_take_empty_dict(PyThreadState *tstate, VirtPool **pool_p)
 {
@@ -115,8 +153,17 @@ virt_take_empty_dict(PyThreadState *tstate, VirtPool **pool_p)
         *pool_p = pool;
     }
 
-    if (pool != NULL && pool->n_dicts > 0) {
-        return pool->empty_dicts[--pool->n_dicts];
+    if (pool != NULL) {
+        while (pool->n_dicts > 0) {
+            PyObject *obj = pool->empty_dicts[--pool->n_dicts];
+            if (virt_dict_reusable(obj)) {
+                if (!_PyObject_GC_IS_TRACKED(obj)) {
+                    _PyObject_GC_TRACK(obj);
+                }
+                return obj;
+            }
+            Py_DECREF(obj);
+        }
     }
 
     return PyDict_New();
@@ -136,12 +183,16 @@ virt_take_tuple(PyThreadState *tstate, VirtPool **pool_p, Py_ssize_t n)
         if (pool != NULL) {
             int *cnt = (n == 1) ? &pool->n_tuples1 : &pool->n_tuples2;
             PyObject **arr = (n == 1) ? pool->tuples1 : pool->tuples2;
-            if (*cnt > 0) {
+            while (*cnt > 0) {
                 PyObject *obj = arr[--(*cnt)];
-                if (((PyTupleObject *)obj)->ob_hash != -1) {
-                    _PyTuple_RESET_HASH_CACHE(obj);
+                if (virt_obj_still_unique(obj)) {
+                    if (((PyTupleObject *)obj)->ob_hash != -1) {
+                        _PyTuple_RESET_HASH_CACHE(obj);
+                    }
+                    // Returned untracked; callers MUST call `virt_finish_tuple(obj)` after populating items.
+                    return obj;
                 }
-                return obj;
+                Py_DECREF(obj);
             }
         }
     }
@@ -185,10 +236,20 @@ virt_alloc(
     uint8_t kind = VIRT_KIND_DICT;
 
     if (tag == VIRT_EMPTY_DICT) {
-        if (borrowed && pool->n_dicts > 0) {
-            obj = pool->empty_dicts[--pool->n_dicts];
+        if (borrowed) {
+            while (pool->n_dicts > 0) {
+                PyObject *cand = pool->empty_dicts[--pool->n_dicts];
+                if (virt_dict_reusable(cand)) {
+                    if (!_PyObject_GC_IS_TRACKED(cand)) {
+                        _PyObject_GC_TRACK(cand);
+                    }
+                    obj = cand;
+                    break;
+                }
+                Py_DECREF(cand);
+            }
         }
-        else {
+        if (obj == NULL) {
             obj = PyDict_New();
             if (obj == NULL) {
                 return NULL;
@@ -204,11 +265,16 @@ virt_alloc(
         if (borrowed) {
             int *cnt = (k == 1) ? &pool->n_tuples1 : &pool->n_tuples2;
             PyObject **arr = (k == 1) ? pool->tuples1 : pool->tuples2;
-            if (*cnt > 0) {
-                obj = arr[--(*cnt)];
-                if (((PyTupleObject *)obj)->ob_hash != -1) {
-                    _PyTuple_RESET_HASH_CACHE(obj);
+            while (*cnt > 0) {
+                PyObject *cand = arr[--(*cnt)];
+                if (virt_obj_still_unique(cand)) {
+                    if (((PyTupleObject *)cand)->ob_hash != -1) {
+                        _PyTuple_RESET_HASH_CACHE(cand);
+                    }
+                    obj = cand;
+                    break;
                 }
+                Py_DECREF(cand);
             }
         }
 
@@ -223,6 +289,8 @@ virt_alloc(
             PyObject *elem = PyStackRef_AsPyObjectBorrow(values[(*extra_idx_p)++]);
             PyTuple_SET_ITEM(obj, j, Py_NewRef(elem));
         }
+
+        virt_finish_tuple(obj);
     }
 
     if (borrowed) {
@@ -251,13 +319,14 @@ virt_recycle_frame(VirtPool *pool, _PyInterpreterFrame *f)
         virt_pool_active_pop(pool);
         PyObject *obj = av.obj;
 
-        if (
-            _Py_IsOwnedByCurrentThread(obj) &&
-            obj->ob_ref_local == 1 &&
-            _Py_atomic_load_ssize_relaxed(&obj->ob_ref_shared) == 0
-        ) {
+        if (virt_obj_still_unique(obj)) {
             if (av.kind == VIRT_KIND_DICT) {
-                if (PyDict_GET_SIZE(obj) == 0 && pool->n_dicts < VIRT_POOL_CAP) {
+                if (
+                    PyDict_GET_SIZE(obj) == 0 &&
+                    (((PyDictObject *)obj)->_ma_watcher_tag & 0xff) == 0 &&
+                    pool->n_dicts < VIRT_POOL_CAP
+                ) {
+                    virt_untrack_for_pool(obj);
                     pool->empty_dicts[pool->n_dicts++] = obj;
                     continue;
                 }
@@ -268,6 +337,7 @@ virt_recycle_frame(VirtPool *pool, _PyInterpreterFrame *f)
                 PyObject **arr = (k == 1) ? pool->tuples1 : pool->tuples2;
 
                 if (*cnt < VIRT_POOL_CAP) {
+                    virt_untrack_for_pool(obj);
                     PyObject *old0 = PyTuple_GET_ITEM(obj, 0);
                     PyTuple_SET_ITEM(obj, 0, Py_None);
                     PyObject *old1 = NULL;

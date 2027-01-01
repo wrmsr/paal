@@ -244,13 +244,13 @@ class PyCode(CStruct):
 
 
 class PyFunction(CStruct):
-    func_code = Field(OBJ.function_code_offset, ptr)
+    func_code = Field(OBJ.function_code_offset, ptr, atomic='relaxed')
     func_globals = Field(OBJ.function_globals_offset, ptr)
-    func_defaults = Field(OBJ.function_defaults_offset, ptr)
-    func_closure = Field(OBJ.function_closure_offset, ptr)
+    func_defaults = Field(OBJ.function_defaults_offset, ptr, atomic='relaxed')
+    func_closure = Field(OBJ.function_closure_offset, ptr, atomic='relaxed')
     func_builtins = Field(OBJ.function_builtins_offset, ptr)
     func_qualname = Field(LL['function_qualname_offset'], ptr, atomic='relaxed')
-    func_version = Field(OBJ.function_version_offset, u32)
+    func_version = Field(OBJ.function_version_offset, u32, atomic='relaxed')
     vectorcall = Field(ENTRY['function_vectorcall_offset'], ptr, atomic='relaxed')
 
 

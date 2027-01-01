@@ -14,8 +14,6 @@ from ..ir.ops import Release
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import SwapLocal
-from ..ir.optraits import VIRTUAL_VALUE_OPS
-from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
 from .arraylocks import ArrayLocks
@@ -23,6 +21,7 @@ from .assets import RuntimeAssets
 from .depstracker import DepsTracker
 from .frameaddr import FrameAddressing
 from .framesync import FrameSync
+from .lowerrecords import is_made_stack_entry
 from .materializer import ValueMaterializer
 from .mirstate import MirEmitter
 
@@ -175,6 +174,7 @@ class ReleaseLowering:
             b.block(left, cold=True)
             self._locks.emit_unlock_all_array_locks()
             self._mat.materialize_viter_slots(state)
+            self._mat.close_owned_vrs(state)
             for v in state.drops:
                 b.sr_xclose(mir.val(v))
             for other in op.args[1:]:
@@ -287,11 +287,7 @@ class ReleaseLowering:
                     continue
                 form = mat.frame_form(entry, objects)
                 b.store(form, addr.slot(slot), ty=Ty.L)
-                if (
-                    entry.dup or
-                    type(entry.value) in VIRTUAL_VALUE_OPS or
-                    (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
-                ):
+                if is_made_stack_entry(entry):
                     made.append(form)
         finally:
             mat.end_virt_cache()
@@ -395,12 +391,7 @@ class ReleaseLowering:
             mir.force_side is None and
             not self._deps.deps.has_deps and
             not state.pending and
-            not any(
-                e.dup or
-                type(e.value) in VIRTUAL_VALUE_OPS or
-                (e.local is None and e.value.rep in (Rep.INT, Rep.FLOAT))
-                for e in state.stack
-            )
+            not any(is_made_stack_entry(e) for e in state.stack)
         ):
             self._release_compact(op, state, ref)
             return

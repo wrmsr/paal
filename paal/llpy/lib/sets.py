@@ -45,7 +45,6 @@ from .mappingcommon import SETENTRY_HASH_OFF
 from .mappingcommon import SETENTRY_KEY_OFF
 from .mappingcommon import SETENTRY_SIZE
 from .mappingcommon import STACKREF_NULL
-from .mappingcommon import TUPLE_TYPE_ADDR
 from .mappingcommon import _box_s59_for_set
 from .mappingcommon import compact_int_hash_fast
 from .mappingcommon import int_obj_eq_i64
@@ -151,7 +150,6 @@ def set_add_owned_kh(so_ptr: ptr, key: ptr, h: i64, tid: u64) -> i32:
             ek: ptr = load_ptr(entry, SETENTRY_KEY_OFF)
             if ek == NULL:
                 if (
-                    PyObj(key).ob_type == TUPLE_TYPE_ADDR and
                     (PyObj(key).ob_gc_bits & u8(GC_BITS_TRACKED)) != u8(0) and
                     (so.ob_gc_bits & u8(GC_BITS_TRACKED)) == u8(0)
                 ):

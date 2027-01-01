@@ -5,9 +5,12 @@ piece of code of its own that makes its frame - where the runtime made it, after
 is as real as the runtime's: what the callee does, raises, calls and leaves is held to the interpreter here, with
 the entry on.
 """
+import functools
+import gc
 import sys
 import threading
 import typing as ta
+import weakref
 
 import pytest
 
@@ -2622,7 +2625,7 @@ class PartialCallTarget:
     p_ph = functools.partial(fn3, functools.Placeholder, 10)
     p_ph2 = functools.partial(fn3, 5, functools.Placeholder, 9)
 
-    with _hir_session(threshold=2, compile_workers=1, call_stats=False):
+    with hir_session(threshold=3, direct_entries=True):
         # Warm targets and callers to Tier-2 optimizing so `try_direct_call_ready` and `call_map_ctor` fire.
         orig_base_call = mut_base.__call__
         orig_direct_call = mut_direct.__call__
@@ -2633,21 +2636,20 @@ class PartialCallTarget:
         sw_warm = swap_src()
         pc_warm = partial_call_target()
         p_pc_warm = functools.partial(pc_warm, 10)
+        targets = (
+            fn3, orig_direct_call, orig_base_call, swap_src.__call__,
+            orig_partial_call, map_list, map_tuple,
+        )
 
-        for _ in range(400):
-            fn3(1, 2, 3)
-            d_warm(0)
-            s_warm(0)
-            sw_warm(0)
-            pc_warm(10, 0)
-            map_list(p_warm, [0, 0])
-            map_tuple(p_warm, (0, 0))
-            if all(
-                (paal.get_compiled_metadata(fn) or {}).get('tier') == 'optimizing'
-                for fn in (fn3, orig_direct_call, orig_base_call, swap_src.__call__, orig_partial_call, map_list, map_tuple)
-            ):
-                break
-            time.sleep(0.01)
+        drive(fn3, [(1, 2, 3)], until=fn3)
+        drive(d_warm, [(0,)], until=orig_direct_call)
+        drive(s_warm, [(0,)], until=orig_base_call)
+        drive(sw_warm, [(0,)], until=swap_src.__call__)
+        drive(pc_warm, [(10, 0)], until=orig_partial_call)
+        drive(map_list, [(p_warm, [0, 0])], until=map_list)
+        drive(map_tuple, [(p_warm, (0, 0))], until=map_tuple)
+
+        assert all((api.get_compiled_metadata(fn) or {}).get('tier') == 'optimizing' for fn in targets)
 
         # BUG-67: functools.Placeholder in slot 0 or slot 1 on both list and tuple inputs.
         assert map_list(p_ph, [1, 2, 3]) == [(1, 10, 0), (2, 10, 0), (3, 10, 0)]
@@ -2675,3 +2677,117 @@ class PartialCallTarget:
         assert map_tuple(p_pc_warm, (1, 2, 3)) == (11, 7012, 7013)
         partial_call_target.__call__ = orig_partial_call
 
+
+def test_virt_pool_gc_tracking_and_uniqueness() -> None:
+    """
+    Regression tests for BUG-69 and BUG-70 in `VirtPool` (`paal/_rt/virtpool.h` / `paal/_rt/calls.c`):
+    - Pooled 1/2-tuples recycled into `VirtPool` are untracked while parked and MUST be re-tracked via
+      `virt_finish_tuple` once populated so cycles through `*args` remain GC-collectable after `gc.collect()`.
+    - Idle pooled tuples and empty `**kwargs` dicts must remain invisible to `gc.get_objects()` / concurrent GC
+      and verify uniqueness before reuse so live tuples cannot be mutated in place and `**kwargs` cannot be poisoned.
+    """
+
+    src = """
+class Box:
+    pass
+
+
+def varargs_direct(*args):
+    a = args[0]
+    if isinstance(a, Box):
+        a.t = args
+    s = 0
+    for i in range(4):
+        s += i
+    return (s, len(args), args[0])
+
+
+def varargs_spliced(*args):
+    a = args[0]
+    if isinstance(a, Box):
+        a.t = args
+    return args[0]
+
+
+def varkw_direct(**kw):
+    s = 0
+    for i in range(4):
+        s += i
+    return (s, dict(kw))
+
+
+def caller_1(x):
+    return varargs_direct(x)
+
+
+def caller_2(x, y):
+    return varargs_direct(x, y)
+
+
+def caller_spliced(x):
+    return varargs_spliced(x)
+
+
+def caller_kw():
+    return varkw_direct()
+"""
+    ns: dict[str, ta.Any] = {}
+    exec(src, ns)
+
+    box_cls = ns['Box']
+    varargs_direct = ns['varargs_direct']
+    varkw_direct = ns['varkw_direct']
+    caller_1 = ns['caller_1']
+    caller_2 = ns['caller_2']
+    caller_spliced = ns['caller_spliced']
+    caller_kw = ns['caller_kw']
+
+    with hir_session(threshold=3, direct_entries=True):
+        drive(caller_1, [(None,)], until=varargs_direct)
+        drive(caller_1, [(None,)], until=caller_1)
+        drive(caller_2, [(None, 1)], until=caller_2)
+        drive(caller_spliced, [(None,)], until=caller_spliced)
+        drive(caller_kw, [()], until=varkw_direct)
+        drive(caller_kw, [()], until=caller_kw)
+
+        targets = (varargs_direct, varkw_direct, caller_1, caller_2, caller_spliced, caller_kw)
+        assert all((api.get_compiled_metadata(fn) or {}).get('tier') == 'optimizing' for fn in targets)
+
+        # BUG-69: park 1-tuple & 2-tuple in VirtPool, run gc.collect(), then form cycles through `*args`.
+        caller_1(None)
+        caller_2(None, None)
+        caller_spliced(None)
+        gc.collect()
+
+        for fn, extra in ((caller_1, ()), (caller_2, (99,)), (caller_spliced, ())):
+            b = box_cls()
+            wr = weakref.ref(b)
+            fn(b, *extra)
+            assert gc.is_tracked(b.t), f'VirtPool tuple not GC-tracked for {fn.__name__}'
+            del b
+            gc.collect()
+            assert wr() is None, f'VirtPool cycle leaked for {fn.__name__}'
+
+        # BUG-70: parked VirtPool tuples and empty dicts must not leak to gc.get_objects() or be mutated/poisoned.
+        caller_1(None)
+        caller_2(None, None)
+        caller_kw()
+
+        snapped_t1 = [(t, t[0]) for t in gc.get_objects() if type(t) is tuple and len(t) == 1 and t[0] is None]
+        snapped_t2 = [
+            (t, t[0], t[1]) for t in gc.get_objects()
+            if type(t) is tuple and len(t) == 2 and t[0] is None and t[1] is None
+        ]
+        snapped_d = [d for d in gc.get_objects() if type(d) is dict and len(d) == 0]
+        try:
+            for d in snapped_d:
+                d['_virtpool_poison'] = 1
+
+            assert caller_1('fresh1') == (6, 1, 'fresh1')
+            assert caller_2('fresh2a', 'fresh2b') == (6, 2, 'fresh2a')
+            assert caller_kw() == (6, {})
+            assert all(t[0] is before for t, before in snapped_t1)
+            assert all(t[0] is b0 and t[1] is b1 for t, b0, b1 in snapped_t2)
+        finally:
+            for d in snapped_d:
+                d.pop('_virtpool_poison', None)

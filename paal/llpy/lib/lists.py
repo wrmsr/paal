@@ -302,6 +302,7 @@ def ll_list_item_status(lst: ptr, idx: i64, tid: u64) -> ptr:
 
     hdr = PyObj(lst)
     if likely(
+            hdr.ob_ref_local == u32(1) and
             hdr.ob_tid == tid and
             hdr.ob_ref_shared == i64(0) and
             atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0),
@@ -315,6 +316,20 @@ def ll_list_item_status(lst: ptr, idx: i64, tid: u64) -> ptr:
         item: ptr = load_ptr(l_obj.ob_item, idx * 8)
         incref(item, tid)
         return item
+
+    if likely(hdr.ob_tid == tid or (hdr.ob_gc_bits & GC_BITS_SHARED) != u8(0)):
+        l_obj_lf = PyList(lst)
+        sz_lf: i64 = l_obj_lf.ob_size
+        idx_lf: i64 = idx + sz_lf if idx < 0 else idx
+        if likely(u64(idx_lf) < u64(sz_lf)):
+            items_lf: ptr = atomic_load_ptr_acquire(lst + LIST_ITEMS_OFF)
+            if likely(items_lf != NULL and u64(idx_lf) < u64(load_i64(items_lf, -8))):
+                slot_lf: ptr = items_lf + idx_lf * 8
+                obj_lf: ptr = atomic_load_ptr_acquire(slot_lf)
+                if likely(obj_lf != NULL):
+                    got_lf: ptr = sr_try_new_compare_strong(slot_lf, obj_lf, tid)
+                    if likely(got_lf != NULL):
+                        return got_lf
 
     cs: ptr = stack_alloc(CS_SIZE)
     cpy.PyCriticalSection_Begin(cs, lst)

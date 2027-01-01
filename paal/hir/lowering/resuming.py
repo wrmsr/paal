@@ -35,6 +35,7 @@ from .entrymeta import FOR_ITER_STUB
 from .excpads import ExceptionPads
 from .frameaddr import FrameAddressing
 from .framesync import FrameSync
+from .guardsink import GuardDeoptSink
 from .loops import Step
 from .loops import for_iter
 from .materializer import ValueMaterializer
@@ -579,7 +580,7 @@ class CalleeResumer:
                 b.sr_close(vc)
         b.jmp(target_lbl)
 
-    def for_iter_callee(self, term: ForIter) -> None:
+    def for_iter_callee(self, term: ForIter, guards: GuardDeoptSink | None = None) -> None:
         mir = self._mir
         assets = self._assets
         pusher = self._pusher
@@ -592,6 +593,9 @@ class CalleeResumer:
         exhausted, body = mir.label(term.exhausted), mir.label(term.body)
 
         def callee_generic(iter_ref: MirValue) -> None:
+            if self._locks.has_raw_locks and guards is not None:
+                b.jmp(guards.leave(state))
+                return
             self.begin_call_out(state, aside=True)
             ac = check.not_none(mir.active_callee)
             mir.active_callee = None
@@ -640,6 +644,7 @@ class CalleeResumer:
             self._deps,
             self._locks,
             self._mat,
+            guards,
             Step(
                 instr=term.instr,
                 depth=term.instr.stack_depth,

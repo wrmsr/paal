@@ -544,3 +544,124 @@ def test_fuse_boxed_chain_preserves_duped_box_and_intermediates() -> None:
     verify(g2)
     FuseWideInts().run(g2)
     verify(g2)
+
+
+def test_fuse_boxed_chain_preserves_restated_first_state_and_does_not_hoist_box_across_leave() -> None:
+    """
+    Regression tests for `FuseWideInts._plan_boxed_chain_cleanup` (BUG-85):
+    1. When `can_leave=False` (constant-mask `wrap_u64`) but an intervening checked `IntBinary` is hoisted and
+       re-stated to `first_op.state`, any `BoxInt` leaf referenced by `first_op.state` must stay alive (`verify(g)`
+       used to fail with a dangling SSA reference).
+    2. An intervening owned `BoxInt` must never be hoisted before a leaving `IntWideChain(can_leave=True)` or
+       a subsequent restated `IntBinary`, since `first_op.state` does not list the newly hoisted `BoxInt` in
+       `drops` and leaving would silently leak the `PyLong` reference.
+    """
+
+    from ...bytecode.decoding import decode
+    from ..ir.graphs import Block
+    from ..ir.graphs import Graph
+    from ..ir.graphs import Return
+    from ..ir.ops import BoxInt
+    from ..ir.ops import Close
+    from ..ir.ops import Const
+    from ..ir.ops import ConstInt
+    from ..ir.ops import IntArithObj
+    from ..ir.ops import IntBinary
+    from ..ir.ops import IntMask
+    from ..ir.ops import IntWideChain
+    from ..ir.ops import Op
+    from ..ir.ops import UnboxInt
+    from ..ir.states import FrameState
+    from ..ir.states import StackEntry
+    from ..ir.verifying import verify
+    from ..passes.wideints import FuseWideInts
+
+    def _dummy(a: int, b: int) -> int:
+        return a + b
+
+    def _emit(g: Graph, blk: Block, op: Op) -> Op:
+        g.add(op)
+        blk.ops.append(op)
+        return op
+
+    dec = decode(_dummy.__code__)
+
+    # Case 1: can_leave=False wrap_u64 with intervening checked IntBinary restated to first_state referencing bx_a.
+    b0 = Block(number=0)
+    g1 = Graph(decoded=dec, nlocalsplus=2, entry=b0, blocks=[b0])
+    ua = _emit(g1, b0, ConstInt(value=7))
+    ub = _emit(g1, b0, ConstInt(value=11))
+    bx_a = _emit(g1, b0, BoxInt(args=[ua]))
+    k1 = _emit(g1, b0, Const(obj=6364136223846793005))
+    k2 = _emit(g1, b0, Const(obj=1442695040888963407))
+    st_first = FrameState(instr=dec.instrs[0], stack=(StackEntry(bx_a, False),))
+    st_mid = FrameState(instr=dec.instrs[0], drops=(bx_a,))
+    mul = _emit(g1, b0, IntArithObj(op='mul', args=[bx_a, k1], state=st_first))
+    mid_bin = _emit(g1, b0, IntBinary(op='add', args=[ua, ub], checked=True, state=st_mid))
+    add = _emit(g1, b0, IntArithObj(op='add', args=[mul, k2], state=st_mid))
+    msk = _emit(g1, b0, IntMask(mask=0xFFFF, args=[add], state=st_mid))
+    _emit(g1, b0, Close(args=[mul]))
+    _emit(g1, b0, Close(args=[add]))
+    _emit(g1, b0, Close(args=[bx_a]))
+    res = _emit(g1, b0, IntBinary(op='add', args=[msk, mid_bin], checked=False))
+    out = _emit(g1, b0, BoxInt(args=[res]))
+    b0.term = Return(value=out, owned=True)
+    verify(g1)
+    assert FuseWideInts().run(g1)
+    verify(g1)
+    assert any(isinstance(o, IntWideChain) for o in b0.ops)
+    assert bx_a in b0.ops
+
+    # Case 2: intervening owned BoxInt must NOT be hoisted before can_leave=True IntWideChain (dynamic mod).
+    b1 = Block(number=0)
+    g2 = Graph(decoded=dec, nlocalsplus=2, entry=b1, blocks=[b1])
+    ua2 = _emit(g2, b1, ConstInt(value=10**9))
+    um2 = _emit(g2, b1, ConstInt(value=0))
+    us2 = _emit(g2, b1, ConstInt(value=10**9 + 7))
+    bx_a2 = _emit(g2, b1, BoxInt(args=[ua2]))
+    bx_m2 = _emit(g2, b1, BoxInt(args=[um2]))
+    k1b = _emit(g2, b1, Const(obj=6364136223846793005))
+    st0 = FrameState(instr=dec.instrs[0])
+    mul2 = _emit(g2, b1, IntArithObj(op='mul', args=[bx_a2, k1b], state=st0))
+    bx_side = _emit(g2, b1, BoxInt(args=[us2]))
+    st1 = FrameState(instr=dec.instrs[0], drops=(bx_side,))
+    add2 = _emit(g2, b1, IntArithObj(op='add', args=[mul2, k1b], state=st1))
+    mod2 = _emit(g2, b1, IntArithObj(op='mod', args=[add2, bx_m2], state=st1))
+    ub2 = _emit(g2, b1, UnboxInt(args=[mod2], state=st1))
+    _emit(g2, b1, Close(args=[mul2]))
+    _emit(g2, b1, Close(args=[add2]))
+    _emit(g2, b1, Close(args=[mod2]))
+    _emit(g2, b1, Close(args=[bx_a2]))
+    _emit(g2, b1, Close(args=[bx_m2]))
+    _emit(g2, b1, Close(args=[bx_side]))
+    out2 = _emit(g2, b1, BoxInt(args=[ub2]))
+    b1.term = Return(value=out2, owned=True)
+    verify(g2)
+    assert not FuseWideInts().run(g2)
+    verify(g2)
+
+    # Case 3: intervening owned BoxInt followed by a checked IntBinary (restated to first_state) must NOT fuse.
+    b2 = Block(number=0)
+    g3 = Graph(decoded=dec, nlocalsplus=2, entry=b2, blocks=[b2])
+    ua3 = _emit(g3, b2, ConstInt(value=7))
+    ub3 = _emit(g3, b2, ConstInt(value=11))
+    us3 = _emit(g3, b2, ConstInt(value=10**9 + 9))
+    bx_a3 = _emit(g3, b2, BoxInt(args=[ua3]))
+    k1c = _emit(g3, b2, Const(obj=6364136223846793005))
+    k2c = _emit(g3, b2, Const(obj=1442695040888963407))
+    mul3 = _emit(g3, b2, IntArithObj(op='mul', args=[bx_a3, k1c], state=st0))
+    bx_side3 = _emit(g3, b2, BoxInt(args=[us3]))
+    st3 = FrameState(instr=dec.instrs[0], drops=(bx_side3,))
+    mid_bin3 = _emit(g3, b2, IntBinary(op='add', args=[ua3, ub3], checked=True, state=st3))
+    add3 = _emit(g3, b2, IntArithObj(op='add', args=[mul3, k2c], state=st3))
+    msk3 = _emit(g3, b2, IntMask(mask=0xFFFF, args=[add3], state=st3))
+    _emit(g3, b2, Close(args=[mul3]))
+    _emit(g3, b2, Close(args=[add3]))
+    _emit(g3, b2, Close(args=[bx_a3]))
+    _emit(g3, b2, Close(args=[bx_side3]))
+    res3 = _emit(g3, b2, IntBinary(op='add', args=[msk3, mid_bin3], checked=False))
+    out3 = _emit(g3, b2, BoxInt(args=[res3]))
+    b2.term = Return(value=out3, owned=True)
+    verify(g3)
+    assert not FuseWideInts().run(g3)
+    verify(g3)

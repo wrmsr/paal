@@ -75,12 +75,18 @@ def test_dumpling_mid_flight_deopt_frame_state_oracle() -> None:
 
 
 def test_adversarial_pea_and_wideint_stress_profiles_match_ceval() -> None:
-    """New zero-dep `pea_alias_escape` and `wideint_range_cliffs` profiles execute cleanly and match `ceval`."""
+    """Zero-dep adversarial stress profiles (Batches 1-5) execute cleanly and match `ceval`."""
 
     from ..models import CEVAL_MODE
     from ..oracle import execute_case
 
-    for prof in ('pea_alias_escape', 'wideint_range_cliffs'):
+    for prof in (
+        'pea_alias_escape',
+        'wideint_range_cliffs',
+        'metaclass_hostile_subclasses',
+        'py315_exotic_direct_mutations',
+        'hoist_pea_nofin_concurrency',
+    ):
         case = generate_source_case(1234, profile=prof)
         ref = execute_case(case, EngineTap(CEVAL_MODE))
         assert ref.ok and ref.phases is not None, (prof, ref.failure_detail)

@@ -194,7 +194,7 @@ class AttributeLowering:
             slot,
             b.load(slot, ty=Ty.L),
             strong=True,
-            owner=obj,
+            owner=None if (self._locks.array_cache_count > 0 and self._locks.array_lock_count == 0) else obj,
             lock_buf=self._locks.array_lock_buf,
             lock_count=self._locks.array_lock_count,
         )

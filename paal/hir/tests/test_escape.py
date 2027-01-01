@@ -5083,3 +5083,100 @@ def test_pea_edge_materialization_reconciles_merged_and_clobbers_half_virtual() 
     check(half_virtual_clobbered_by_store_member, [lambda: (True, _UnboxedBox(x=0)), lambda: (False, _UnboxedBox(x=0))])
     check(aliased_locals_across_call, [(5,), (10,)], [(0,)])
     check(aliased_locals_across_yield, [(5,), (10,)], [(0,)])
+
+
+def test_pea_pop_does_not_mutate_virtual_fields_when_slot_fold_bails() -> None:
+    """
+    When `_step_dict_pop` or `_step_call_c` (`list.pop`) tries to fold popping a nested virtual element whose
+    `_emit_slot_read_fold` returns `False` (e.g. inner `ObjState` escaped with `mat_val=None`), the rule returns
+    `None` so `_step_unhandled` materializes the outer container and runs the real pop. It must NOT mutate
+    `ost.fields` before `_emit_slot_read_fold` succeeds, or the materialized container would already be missing
+    the popped element!
+    """
+
+    from ...bytecode.decoding import decode  # noqa: PLC0415
+    from ..ir.graphs import Block  # noqa: PLC0415
+    from ..ir.graphs import Graph  # noqa: PLC0415
+    from ..ir.graphs import Return  # noqa: PLC0415
+    from ..ir.ops import BuildEmptyDict  # noqa: PLC0415
+    from ..ir.ops import BuildList  # noqa: PLC0415
+    from ..ir.ops import CallC  # noqa: PLC0415
+    from ..ir.ops import Const  # noqa: PLC0415
+    from ..ir.ops import DictPop  # noqa: PLC0415
+    from ..passes.escape.pea.analysis import _Analyzer  # noqa: PLC0415
+    from ..passes.escape.pea.model import DictDesc  # noqa: PLC0415
+    from ..passes.escape.pea.model import FieldSlot  # noqa: PLC0415
+    from ..passes.escape.pea.model import ListDesc  # noqa: PLC0415
+    from ..passes.escape.pea.model import ObjState  # noqa: PLC0415
+    from ..passes.escape.pea.model import VirtualState  # noqa: PLC0415
+    from ..passes.escape.pea.stepcommon import PeaStepCtx  # noqa: PLC0415
+    from ..passes.escape.pea.steprules_access import _step_call_c  # noqa: PLC0415
+    from ..passes.escape.pea.steprules_access import _step_dict_pop  # noqa: PLC0415
+
+    def _dummy() -> None:
+        return None
+
+    dec = decode(_dummy.__code__)
+    b = Block(number=0)
+    g = Graph(decoded=dec, nlocalsplus=0, entry=b)
+    try:
+        g.blocks.append(b)
+        c_a = ta.cast(ta.Any, g.add(Const(obj='a', type=str)))
+        c_b = ta.cast(ta.Any, g.add(Const(obj='b', type=str)))
+        c_99 = ta.cast(ta.Any, g.add(Const(obj=99, type=int)))
+        c_def = ta.cast(ta.Any, g.add(Const(obj='MISSING', type=str)))
+        c_inner = ta.cast(ta.Any, g.add(BuildList(args=[], owned=(), type=list)))
+        c_outer_d = ta.cast(ta.Any, g.add(BuildEmptyDict(type=dict)))
+        c_outer_l = ta.cast(ta.Any, g.add(BuildList(args=[c_99, c_inner], owned=(False, False), type=list)))
+        dp = ta.cast(DictPop, g.add(DictPop(args=[c_outer_d, c_b, c_def], has_default=True, type=object)))
+        c_pop_fn = ta.cast(ta.Any, g.add(Const(obj=list.pop, type=type(list.pop))))
+        lp = ta.cast(
+            CallC,
+            g.add(CallC(args=[c_pop_fn, c_outer_l], instr=dec.instrs[0], method=True, pure=False, type=object)),
+        )
+        b.ops.extend([c_a, c_b, c_99, c_def, c_inner, c_outer_d, c_outer_l, dp, c_pop_fn, lp])
+        b.term = Return(value=dp, owned=True)
+
+        ana = _Analyzer(g)
+        st = VirtualState()
+        st.objects[0] = ObjState(
+            vid=0,
+            desc=ListDesc(cls=list, alloc_op=c_inner, alloc_block=b, init_size=0),
+            kind='escaped',
+            fields=None,
+            mat_val=None,
+            clobbered=True,
+        )
+        st.objects[1] = ObjState(
+            vid=1,
+            desc=DictDesc(cls=dict, alloc_op=c_outer_d, alloc_block=b, init_size=0),
+            kind='virtual',
+            fields={
+                ('d', ('str', 'a')): FieldSlot(val=c_99, owned=False, meta=c_a),
+                ('d', ('str', 'b')): FieldSlot(val=c_inner, vid=0, owned=False, meta=c_b),
+            },
+            live_refs={c_outer_d},
+        )
+        st.aliases[c_outer_d] = 1
+        st.objects[2] = ObjState(
+            vid=2,
+            desc=ListDesc(cls=list, alloc_op=c_outer_l, alloc_block=b, init_size=2),
+            kind='virtual',
+            fields={
+                ('l', 0): FieldSlot(val=c_99, owned=False),
+                ('l', 1): FieldSlot(val=c_inner, vid=0, owned=False),
+            },
+            live_refs={c_outer_l},
+        )
+        st.aliases[c_outer_l] = 2
+
+        ctx = PeaStepCtx(ana.step, ana.cfg, ana.vtable, ana.tracker, ana.effects, b, st)
+        assert _step_dict_pop(ctx, dp) is None
+        assert st.objects[1].fields is not None
+        assert ('d', ('str', 'b')) in st.objects[1].fields
+
+        assert _step_call_c(ctx, lp) is None
+        assert st.objects[2].fields is not None
+        assert ('l', 1) in st.objects[2].fields
+    finally:
+        g.dispose()

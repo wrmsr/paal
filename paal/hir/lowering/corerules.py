@@ -586,22 +586,30 @@ def _lower_guard_unshadowed(lo: LowerRuleCtx, op: GuardUnshadowed) -> LowerResul
     obj = mir.obj(op.args[0])
     valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed')
     if op.managed_dict and op.attr:
-        inline_ok, slow_dict, done = mir.cont(), mir.cont(cold=True), mir.cont()
-        b.jnz(valid, inline_ok, slow_dict)
-        b.block(slow_dict, cold=True)
-        lacks = check.not_none(b.call(
-            lo.assets.helper('ll_managed_dict_lacks'),
-            [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, b.tid)],
-            ty=Ty.W,
-        ))
-        guards.must(lacks, state)
-        b.jmp(done)
-        b.block(inline_ok)
-        keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
-        keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
-        guards.must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
-        b.jmp(done)
-        b.block(done)
+        if lo.locks.has_raw_locks:
+            # Never call blocking `ll_managed_dict_lacks` (`ll_dict_probe_locked` -> `PyCriticalSection_Begin`) while
+            # a loop-scoped `ObjectLock`/`ArrayBuf`/`ArrayCache` lock slot exists on this frame: deopt cleanly first.
+            guards.must(valid, state)
+            keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
+            keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
+            guards.must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
+        else:
+            inline_ok, slow_dict, done = mir.cont(), mir.cont(cold=True), mir.cont()
+            b.jnz(valid, inline_ok, slow_dict)
+            b.block(slow_dict, cold=True)
+            lacks = check.not_none(b.call(
+                lo.assets.helper('ll_managed_dict_lacks'),
+                [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, b.tid)],
+                ty=Ty.W,
+            ))
+            guards.must(lacks, state)
+            b.jmp(done)
+            b.block(inline_ok)
+            keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
+            keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
+            guards.must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
+            b.jmp(done)
+            b.block(done)
     else:
         guards.must(valid, state)
         keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)

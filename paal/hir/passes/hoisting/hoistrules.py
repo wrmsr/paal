@@ -502,6 +502,7 @@ def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
     if arg is None:
         return False
     is_cell_load = (
+        op.cls is types.CellType and
         op.offset == CELL_REF and
         not op.attr and
         op.valid_offset == 0 and

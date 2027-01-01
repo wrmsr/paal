@@ -25,6 +25,7 @@ from ...ir.ops import ByteArrayExtendZero
 from ...ir.ops import ByteArrayItem
 from ...ir.ops import ByteArraySlice
 from ...ir.ops import CallC
+from ...ir.ops import CallRecord
 from ...ir.ops import Close
 from ...ir.ops import Compare
 from ...ir.ops import Contains
@@ -72,6 +73,7 @@ from ...ir.ops import StoreListInt
 from ...ir.ops import StoreListSlice
 from ...ir.ops import StructPackInto
 from ...ir.ops import StructUnpackByteArray
+from ...ir.ops import TupleSplice
 from ...ir.ops import UnpackList
 from ...ir.ops import VirtualRecord
 from ...ir.ops import ZipVal
@@ -329,10 +331,11 @@ _LIST_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
 )
 
 # Any op whose slow/fast path can acquire a blocking `PyMutex_Lock` (critical section / ABC lock) and therefore
-# cannot safely execute while a loop-scoped `ObjectLock` holds `owner->ob_mutex` (preventing AB-BA / self-deadlock).
-# (`StoreField` is validated explicitly in `is_object_lock_safe_body` because `fresh` / `keeps` stores are made
-# lock-held or non-blocking `trylock_only` by `finalize_object_locked_stores`.)
-_OBJECT_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
+# cannot safely execute while a raw loop/block-scoped `ObjectLock` or `ArrayBuf` lock slot holds an object's
+# `ob_mutex` (preventing single-thread self-deadlock and multi-thread AB-BA deadlock).
+# (`StoreField` is validated explicitly because non-fresh non-slot stores are made lock-held or non-blocking
+# `trylock_only`.)
+_COMMON_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
     DeleteField,
     DictItem,
     DictGet,
@@ -341,7 +344,7 @@ _OBJECT_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
     DictIterVal,
     ZipVal,
     BuildDict,
-    StoreListInt,
+    TupleSplice,
     *_LIST_LOCK_UNSAFE_OPS,
     SetAdd,
     SetDiscard,
@@ -361,19 +364,32 @@ _OBJECT_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
     *_ARRAY_LOCK_UNSAFE_OPS,
 )
 
+_OBJECT_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
+    StoreListInt,
+    *_COMMON_LOCK_UNSAFE_OPS,
+)
+
+
+def _is_blocking_lock_op(op: Op) -> bool:
+    if isinstance(op, Item) and op.kind is list and op.landing is not None:
+        return True
+    if isinstance(op, CallRecord) and op.ctor.kind == 'tuple':
+        return True
+    if isinstance(op, StoreField) and not op.fresh and not (op.keeps and op.state is not None):
+        return True
+    if isinstance(op, LoadField) and op.cold_attr:
+        return True
+    return False
+
 
 def is_object_lock_safe_body(body: set[Block]) -> bool:
     """True when `body` contains zero ops that can execute a blocking `PyMutex_Lock` while `ObjectLock` is held."""
 
     for b in body:
         for op in b.ops:
-            if isinstance(op, _OBJECT_LOCK_UNSAFE_OPS):
-                return False
-            if isinstance(op, StoreField) and not op.fresh and not (op.keeps and op.state is not None):
+            if isinstance(op, _OBJECT_LOCK_UNSAFE_OPS) or _is_blocking_lock_op(op):
                 return False
             if isinstance(op, Release) and (op.observed or not op.quiet):
-                return False
-            if isinstance(op, LoadField) and op.cold_attr:
                 return False
             if isinstance(op, StructUnpackByteArray) and len(op.args) != 4:
                 return False
@@ -434,15 +450,16 @@ def _is_array_lock_unsafe_op(op: Op, *, has_list_buf: bool = False) -> bool:
     if isinstance(op, StructPackInto):
         return len(op.args) != 4 + len(op.plan.fields)
 
-    if has_list_buf:
-        if isinstance(op, StoreListInt) and len(op.args) != 5:
-            return True
-        if isinstance(op, _LIST_LOCK_UNSAFE_OPS):
-            return True
-        if isinstance(op, Release) and (op.observed or op.state is None or op.state.callee is not None):
-            return True
+    if has_list_buf and isinstance(op, StoreListInt) and len(op.args) != 5:
+        return True
 
-    return isinstance(op, _ARRAY_LOCK_UNSAFE_OPS)
+    if isinstance(op, _COMMON_LOCK_UNSAFE_OPS) or _is_blocking_lock_op(op):
+        return True
+
+    if has_list_buf and isinstance(op, Release) and (op.observed or op.state is None or op.state.callee is not None):
+        return True
+
+    return False
 
 
 def _collect_uses_by_val(order: list[Block]) -> dict[Value, list[tuple[Block, Op | None]]]:
@@ -595,7 +612,11 @@ def _block_span_op_safe(op: Op, lst: Value) -> bool:
         return False
     if getattr(op, 'landing', None) is not None:
         return False
-    if isinstance(op, (_ARRAY_LOCK_UNSAFE_OPS, _LIST_LOCK_UNSAFE_OPS)):
+    if isinstance(op, _COMMON_LOCK_UNSAFE_OPS) or _is_blocking_lock_op(op):
+        return False
+    if isinstance(op, StructUnpackByteArray) and len(op.args) != 4:
+        return False
+    if isinstance(op, StructPackInto) and len(op.args) != 4 + len(op.plan.fields):
         return False
     if isinstance(op, (Close, Release)) and any(a is lst for a in op.args):
         return False
@@ -700,6 +721,8 @@ def _attach_block_list_locks(graph: Graph, order: list[Block]) -> bool:
                     opk.args.extend((lbuf, llen))
                 elif isinstance(opk, Release) and not opk.quiet:
                     opk.quiet = True
+                elif isinstance(opk, StoreField) and not opk.fresh and not opk.slot and not opk.locked:
+                    opk.trylock_only = True
             ops.insert(hi + 1, unlock)
             ops[lo:lo] = [lbuf, llen]
             changed = True
@@ -760,11 +783,12 @@ def attach_array_locks(graph: Graph) -> bool:
                     op.lock_slot = slot
                     locked.append((op.args[0], slot))
 
-                if has_list_buf:
-                    for b in body:
-                        for bop in b.ops:
-                            if isinstance(bop, Release) and not bop.quiet:
-                                bop.quiet = True
+                for b in body:
+                    for bop in b.ops:
+                        if has_list_buf and isinstance(bop, Release) and not bop.quiet:
+                            bop.quiet = True
+                        elif isinstance(bop, StoreField) and not bop.fresh and not bop.slot and not bop.locked:
+                            bop.trylock_only = True
 
                 for be in back_edges:
                     be.deopt_on_pending = True

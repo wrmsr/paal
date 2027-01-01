@@ -545,10 +545,17 @@ def _plan_boxed_chain_cleanup(
 
     first_op = block.ops[first_pos]
     first_state = first_op.state
-    if can_leave and first_state is None:
+    has_restate = any(
+        type(o) is IntBinary and o.state is not None
+        for o in block.ops[first_pos + 1:last_pos]
+    )
+    first_state_kept = can_leave or has_restate
+    if first_state_kept and first_state is None:
         return None
 
-    kept_state_vals: set[Value] = set(first_state.values()) if (can_leave and first_state is not None) else set()
+    kept_state_vals: set[Value] = (
+        set(first_state.values()) if (first_state_kept and first_state is not None) else set()
+    )
 
     block_close_counts: dict[Value, int] = {}
     for o in block.ops:
@@ -583,6 +590,7 @@ def _plan_boxed_chain_cleanup(
     hoist_ops: list[Op] = []
     hoisted_set: set[Op] = set()
     restate_ops: list[Op] = []
+    seen_hoisted_box = False
     for mid_i in range(first_pos + 1, last_pos):
         mid_op = block.ops[mid_i]
         if mid_op in remove_set:
@@ -599,7 +607,7 @@ def _plan_boxed_chain_cleanup(
             )
         ):
             if mid_op.state is not None:
-                if first_state is None:
+                if first_state is None or seen_hoisted_box:
                     return None
                 restate_ops.append(mid_op)
             hoist_ops.append(mid_op)
@@ -607,15 +615,17 @@ def _plan_boxed_chain_cleanup(
             continue
         if (
             type(mid_op) is BoxInt and
+            not can_leave and
             mid_op.args[0] not in remove_set and
             (mid_op.args[0] not in op_pos or op_pos[mid_op.args[0]] < first_pos or mid_op.args[0] in hoisted_set)
         ):
             hoist_ops.append(mid_op)
             hoisted_set.add(mid_op)
+            seen_hoisted_box = True
             continue
         return None
 
-    dropped_state_ops: set[Op] = (remove_set - {first_op}) | set(restate_ops) if can_leave else (
+    dropped_state_ops: set[Op] = (remove_set - {first_op}) | set(restate_ops) if first_state_kept else (
         remove_set | set(restate_ops)
     )
     if not _chain_state_uses_internal_only(dropped_state_ops, boxed_interm, state_uses):

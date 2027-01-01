@@ -2132,3 +2132,79 @@ def test_unboxed_divmod_virtual_tuple() -> None:
         [(47, 9), (100, 7)],
         [(-1, 9), (10, -3), (10, 0), (1 << 70, 9)],
     )
+
+
+def test_frozenset_binops_gc_track_non_tuple_tracked_keys() -> None:
+    """
+    Regression test: `set_add_owned_kh` (`paal/llpy/lib/sets.py`) previously only called `PyObject_GC_Track` on a
+    freshly allocated untracked `frozenset` when inserting a tracked `tuple`, skipping other GC-tracked pure keys
+    such as user class instances (`is_identity_key`) or tracked `int` subclasses. Resulting `frozenset`s from
+    `|`, `&`, `-`, `^` stayed untracked so reference cycles through them leaked forever.
+    """
+
+    import gc  # noqa: PLC0415
+    import weakref  # noqa: PLC0415
+
+    class _CycleNode:
+        def __init__(self) -> None:
+            self.ref: ta.Any = None
+
+    class _TrackedInt(int):
+        pass
+
+    def fs_or(a, b):
+        r = None
+        for _ in range(3):
+            r = a | b
+        return r
+
+    def fs_and(a, b):
+        r = None
+        for _ in range(3):
+            r = a & b
+        return r
+
+    def fs_sub(a, b):
+        r = None
+        for _ in range(3):
+            r = a - b
+        return r
+
+    def fs_xor(a, b):
+        r = None
+        for _ in range(3):
+            r = a ^ b
+        return r
+
+    with hir_session():
+        n0 = _CycleNode()
+        drive(fs_or, [(frozenset({1, 2}), frozenset({n0}))])
+        drive(fs_and, [(frozenset({n0, 1}), frozenset({n0, 2}))])
+        drive(fs_sub, [(frozenset({n0, 1}), frozenset({1}))])
+        drive(fs_xor, [(frozenset({n0, 1}), frozenset({1, 2}))])
+
+        for op_fn, mk_pair in (
+                (fs_or, lambda node: (frozenset(range(24)), frozenset({node}))),
+                (fs_and, lambda node: (frozenset({node, 1, 2}), frozenset({node, 2, 3}))),
+                (fs_sub, lambda node: (frozenset({node, 1, 2}), frozenset({1}))),
+                (fs_xor, lambda node: (frozenset({node, 1}), frozenset({1, 2}))),
+        ):
+            node = _CycleNode()
+            a, b = mk_pair(node)
+            res = op_fn(a, b)
+            assert type(res) is frozenset
+            assert node in res
+            assert gc.is_tracked(res), f'{op_fn.__name__} returned untracked frozenset containing _CycleNode'
+            node.ref = res
+            wr = weakref.ref(node)
+            del node, a, b, res
+            gc.collect()
+            assert wr() is None, f'{op_fn.__name__} leaked reference cycle via untracked frozenset'
+
+        # Tracked `int` subclass (`is_plain_int_key`) and pure atomic frozensets (must remain untracked).
+        ti = _TrackedInt(77)
+        res_ti = fs_and(frozenset({ti, 1}), frozenset({ti, 2}))
+        assert type(res_ti) is frozenset and ti in res_ti and gc.is_tracked(res_ti)
+
+        res_atom = fs_and(frozenset({1, 2, 3}), frozenset({2, 3, 4}))
+        assert res_atom == frozenset({2, 3}) and not gc.is_tracked(res_atom)

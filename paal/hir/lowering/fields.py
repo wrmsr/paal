@@ -74,9 +74,9 @@ class FieldLowering:
         guards = self._guards
         b = mir.b
         valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed')
-        if self._locks.array_lock_count > 0:
+        if self._locks.has_raw_locks:
             # Never invoke `ll_load_managed_dict` (which can call blocking `ll_dict_probe_locked`) while a loop-scoped
-            # `ObjectLock`/`ArrayBuf` lock slot exists on this frame: deopt cleanly so locks release first.
+            # `ObjectLock`/`ArrayBuf`/`ArrayCache` lock slot exists on this frame: deopt cleanly so locks release first.
             guards.must(valid, state)
         else:
             inline_ok = mir.cont()
@@ -186,7 +186,7 @@ class FieldLowering:
             slot,
             value,
             strong=True,
-            owner=obj,
+            owner=None if (self._locks.array_cache_count > 0 and self._locks.array_lock_count == 0) else obj,
             lock_buf=self._locks.array_lock_buf,
             lock_count=self._locks.array_lock_count,
         )
@@ -212,7 +212,7 @@ class FieldLowering:
             op.managed_dict and
             op.valid_offset > 0 and
             bool(op.attr) and
-            (self._locks.array_lock_count == 0 or bool(op.keys_version))
+            (not self._locks.has_raw_locks or bool(op.keys_version))
         )
         absent_lbl = mir.cont(cold=True) if op.landing is not None else ''
         empty_lbl = mir.cont(cold=True) if op.cold_attr else ''
@@ -277,7 +277,7 @@ class FieldLowering:
             slot,
             value,
             strong=True,
-            owner=obj,
+            owner=None if (self._locks.array_cache_count > 0 and self._locks.array_lock_count == 0) else obj,
             lock_buf=self._locks.array_lock_buf,
             lock_count=self._locks.array_lock_count,
         )
@@ -330,7 +330,7 @@ class FieldLowering:
             state.callee is None and
             self._callouts.frameless is None and
             mir.is_compact and
-            self._locks.array_lock_count == 0
+            not self._locks.has_raw_locks
         )
         read = mir.cont() if inline_refill else ''
         fast_imm, slow_cell, chk_nz, taken, done = (
@@ -391,7 +391,7 @@ class FieldLowering:
         allow_inline_refill = (
             state.callee is None and
             self._callouts.frameless is None and
-            self._locks.array_lock_count == 0
+            not self._locks.has_raw_locks
         )
         empty = mir.cont(cold=True) if allow_inline_refill else miss
         b.jmp(read)

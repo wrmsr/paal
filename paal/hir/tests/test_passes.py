@@ -2794,3 +2794,191 @@ def test_object_lock_cross_thread_load_field_no_deadlock() -> None:
             th.join(timeout=15.0)
         assert not th.is_alive()
         assert not errs, errs
+
+
+def test_eliminate_self_stores_preserves_missing_class_attr_and_deleted_semantics() -> None:
+    """
+    `eliminate_self_stores` must never drop `LoadField`/`StoreField` unless the field is already proven present on
+    the instance (and non-default) with no intervening clobber or `DeleteField`:
+    - Missing instance attrs and unset `__slots__` must still raise `AttributeError` on `o.x = o.x` and
+      `o.x = o.x if cond else v`.
+    - Inherited class attrs (`C.x = 42`) must still materialize `c.__dict__['x'] = 42` on `c.x = c.x` and
+      `c.x = c.x if cond else v` so subsequent `C.x = 999` leaves `c.x == 42`.
+    - A prior dominating load followed by `del b.x` (including along a loop back-edge) must not elide a subsequent
+      self-store.
+    - Legitimate `self.x = self.x if self.x > other.x else other.x` (`Pt.maximize`) still eliminates both arms.
+    """
+
+    class _Dyn:
+        def __init__(self, set_x: bool = True) -> None:
+            if set_x:
+                self.x = 1
+
+    class _Slot:
+        __slots__ = ('x',)
+
+        def __init__(self, set_x: bool = True) -> None:
+            if set_x:
+                self.x = 1
+
+    class _ClsAttr:
+        x = 42
+
+        def __init__(self, set_x: bool = True) -> None:
+            if set_x:
+                self.x = 1
+
+    class _ClsAttr2:
+        x = 42
+
+        def __init__(self, set_x: bool = True) -> None:
+            if set_x:
+                self.x = 1
+
+    class _Pt:
+        def __init__(self, x: float, y: float) -> None:
+            self.x = x
+            self.y = y
+
+        def maximize(self, other: _Pt) -> _Pt:
+            self.x = self.x if self.x > other.x else other.x
+            self.y = self.y if self.y > other.y else other.y
+            return self
+
+    def direct_dyn(o: _Dyn) -> None:
+        o.x = o.x
+
+    def diamond_dyn(o: _Dyn, cond: bool, v: int) -> None:
+        o.x = o.x if cond else v
+
+    def direct_slot(o: _Slot) -> None:
+        o.x = o.x
+
+    def diamond_slot(o: _Slot, cond: bool, v: int) -> None:
+        o.x = o.x if cond else v
+
+    def direct_cls(o: _ClsAttr) -> None:
+        o.x = o.x
+
+    def diamond_cls(o: _ClsAttr2, cond: bool, v: int) -> None:
+        o.x = o.x if cond else v
+
+    def loop_del_then_self_store(a: _Dyn, b: _Dyn, n: int) -> int:
+        s = a.x
+        for i in range(n):
+            a.x = a.x
+            if i == 0:
+                del b.x
+        return s
+
+    from ... import is_compiled  # noqa: PLC0415
+
+    with hir_session(threshold=2):
+        dw = _Dyn(True)
+        sw = _Slot(True)
+        cw1 = _ClsAttr(True)
+        cw2 = _ClsAttr2(True)
+        p1, p2 = _Pt(1.0, 2.0), _Pt(3.0, 0.5)
+        drive(direct_dyn, [(dw,)])
+        drive(diamond_dyn, [(dw, True, 2), (dw, False, 1)])
+        drive(direct_slot, [(sw,)])
+        drive(diamond_slot, [(sw, True, 2), (sw, False, 1)])
+        drive(direct_cls, [(cw1,)])
+        drive(diamond_cls, [(cw2, True, 2), (cw2, False, 1)])
+        drive(loop_del_then_self_store, [(_Dyn(True), _Dyn(True), 3)])
+        drive(_Pt.maximize, [(p1, p2)])
+
+        assert is_compiled(direct_dyn)
+        assert is_compiled(diamond_dyn)
+        assert is_compiled(direct_slot)
+        assert is_compiled(diamond_slot)
+        assert is_compiled(direct_cls)
+        assert is_compiled(diamond_cls)
+        assert is_compiled(loop_del_then_self_store)
+        assert is_compiled(_Pt.maximize)
+        # `_Pt.maximize` still eliminates BOTH the diamond (`x`) and direct (`y`) self-stores (only 2 StoreFields
+        # remain - one on each mutating arm - instead of 3, and `Null` feeds the diamond phi).
+        max_g = graph_of(_Pt.maximize)
+        assert max_g.count('StoreField') == 2 and 'Null' in max_g, max_g
+
+        with pytest.raises(AttributeError):
+            direct_dyn(_Dyn(False))
+        with pytest.raises(AttributeError):
+            diamond_dyn(_Dyn(False), True, 99)
+        with pytest.raises(AttributeError):
+            direct_slot(_Slot(False))
+        with pytest.raises(AttributeError):
+            diamond_slot(_Slot(False), True, 99)
+
+        c1 = _ClsAttr(False)
+        direct_cls(c1)
+        assert 'x' in c1.__dict__ and c1.__dict__['x'] == 42
+        _ClsAttr.x = 999
+        assert c1.x == 42
+
+        c2 = _ClsAttr2(False)
+        diamond_cls(c2, True, 777)
+        assert 'x' in c2.__dict__ and c2.__dict__['x'] == 42
+        _ClsAttr2.x = 999
+        assert c2.x == 42
+
+        aliased = _Dyn(True)
+        with pytest.raises(AttributeError):
+            loop_del_then_self_store(aliased, aliased, 2)
+
+
+def test_hoist_is_cell_load_does_not_hoist_unguarded_slot_at_cell_offset() -> None:
+    """
+    The first `__slots__` member of a user class lives at the same byte offset as `PyCellObject.ob_ref`
+    (`CELL_REF`). `_h_load_field`'s `is_cell_load` check must require `op.cls is types.CellType`, never guessing
+    from `op.offset == CELL_REF` on an arbitrary `LoadLocal` - otherwise a slot `LoadField` whose `GuardType`
+    could not hoist (e.g. because a later `del obj` excluded `obj` from `bound_locals`/`non_null`) hoists above
+    its `GuardType` into the loop preheader and segfaults when called with `n=0` and a non-slot object (such as an
+    `int` whose raw digits sit at `+CELL_REF`). Real closure cells must still hoist cleanly.
+    """
+
+    class _Slot0:
+        __slots__ = ('x',)
+
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    def slot_with_post_loop_del(obj: ta.Any, n: int, do_del: bool) -> int:
+        _ = obj
+        tot = 0
+        for _ in range(n):
+            tot += obj.x
+        if do_del:
+            del obj
+        return tot
+
+    def make_closure_loop(val: int) -> ta.Callable[[int], int]:
+        cell_v = val
+
+        def run(n: int) -> int:
+            tot = cell_v
+            for _ in range(n):
+                tot += cell_v
+            return tot
+
+        return run
+
+    with hir_session(threshold=2):
+        drive(slot_with_post_loop_del, [(_Slot0(10), 5, False), (_Slot0(20), 3, False)])
+        g_txt = graph_of(slot_with_post_loop_del)
+        # LoadField must remain inside the loop body AFTER GuardType, never hoisted into b0!
+        b0_txt = g_txt.split('\nb1:')[0]
+        assert 'LoadField' not in b0_txt, g_txt
+
+        # Calling with an integer (raw digits at +CELL_REF) and 0 iterations must return 0 cleanly, never segfault!
+        assert slot_with_post_loop_del(0x4141414141414141, 0, False) == 0
+        assert slot_with_post_loop_del(None, 0, True) == 0
+        assert slot_with_post_loop_del(_Slot0(7), 4, True) == 28
+
+        # Real closure cell load must still hoist into the preheader!
+        closure_fn = make_closure_loop(11)
+        drive(closure_fn, [(5,), (3,)])
+        cg_txt = graph_of(closure_fn)
+        assert 'LoadField' in cg_txt.split('\nb1:')[0], cg_txt
+        assert closure_fn(6) == 77
+        assert closure_fn(0) == 11

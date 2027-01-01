@@ -691,13 +691,11 @@ exec_direct_frame_var(
         if (
             kwdict != NULL &&
             frame->localsplus[kwdict_slot].bits == (uintptr_t)kwdict &&
-            _Py_IsOwnedByCurrentThread(kwdict) &&
-            kwdict->ob_ref_local == 1 &&
-            _Py_atomic_load_ssize_relaxed(&kwdict->ob_ref_shared) == 0 &&
-            PyDict_GET_SIZE(kwdict) == 0 &&
+            virt_dict_reusable(kwdict) &&
             pool->n_dicts < VIRT_POOL_CAP
         ) {
             frame->localsplus[kwdict_slot] = PyStackRef_NULL;
+            virt_untrack_for_pool(kwdict);
             pool->empty_dicts[pool->n_dicts++] = kwdict;
         }
 
@@ -705,15 +703,14 @@ exec_direct_frame_var(
             vargs != NULL &&
             (n_vargs == 1 || n_vargs == 2) &&
             frame->localsplus[vargs_slot].bits == (uintptr_t)vargs &&
-            _Py_IsOwnedByCurrentThread(vargs) &&
-            vargs->ob_ref_local == 1 &&
-            _Py_atomic_load_ssize_relaxed(&vargs->ob_ref_shared) == 0
+            virt_obj_still_unique(vargs)
         ) {
             int *cnt = (n_vargs == 1) ? &pool->n_tuples1 : &pool->n_tuples2;
             PyObject **arr = (n_vargs == 1) ? pool->tuples1 : pool->tuples2;
 
             if (*cnt < VIRT_POOL_CAP) {
                 frame->localsplus[vargs_slot] = PyStackRef_NULL;
+                virt_untrack_for_pool(vargs);
                 drop0 = PyTuple_GET_ITEM(vargs, 0);
                 PyTuple_SET_ITEM(vargs, 0, Py_None);
 
@@ -905,6 +902,7 @@ call_py(
                     for (int i = argcount; i < total_args; i++) {
                         PyTuple_SET_ITEM(vargs, i - argcount, PyStackRef_AsPyObjectSteal(args[i]));
                     }
+                    virt_finish_tuple(vargs);
                     vargs_slot = slot;
                     frame->localsplus[slot++] = PyStackRef_FromPyObjectSteal(vargs);
                 }
@@ -1031,6 +1029,7 @@ call_py(
                                 for (int i = argcount; i < total_args; i++) {
                                     PyTuple_SET_ITEM(vargs, i - argcount, PyStackRef_AsPyObjectSteal(args[i]));
                                 }
+                                virt_finish_tuple(vargs);
                                 vargs_slot = slot;
                                 frame->localsplus[slot++] = PyStackRef_FromPyObjectSteal(vargs);
                             }
@@ -1477,6 +1476,10 @@ fill_borrowed_args(
                     assert(vargs != NULL);
                     PyTuple_SET_ITEM(vargs, vdst++, Py_NewRef(items[i]));
                 }
+            }
+
+            if (plan->fast_varargs) {
+                virt_finish_tuple(vargs);
             }
 
             if (plan->missing > 0) {
@@ -2252,6 +2255,7 @@ call_ex_dict_fn(
             for (int i = start_i; i < nargs; i++) {
                 PyTuple_SET_ITEM(vargs, vdst++, Py_NewRef(items[i]));
             }
+            virt_finish_tuple(vargs);
 
             vargs_slot = slot;
             frame->localsplus[slot++] = PyStackRef_FromPyObjectSteal(vargs);

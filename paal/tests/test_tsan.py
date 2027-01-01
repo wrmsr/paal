@@ -1021,3 +1021,230 @@ def test_tsan_wave3_genexpr_and_unboxed_multi_ret() -> None:
             _run_threads(4, worker)
         finally:
             _TsanL1BRecDict.__init__ = orig_init  # type: ignore[method-assign]
+
+
+def test_tsan_rote_concurrent_monitoring_instrumentation() -> None:
+    """
+    Regression test (TSan): `paal.rote` executes adaptive sites against thread-local bytecode (`co_tlbc`), which
+    CPython's `sys.monitoring` (`_Py_Instrument` / `de_instrument`) patches concurrently from other threads via
+    `FT_ATOMIC_STORE_UINT8_RELAXED` (opcode) and `FT_ATOMIC_STORE_UINT16_RELAXED` (adaptive counter). Every opcode
+    and counter access in `rote/site.py`, `rote/stubs.py`, and `rote/uops/arith.py` must therefore be
+    `atomic='relaxed'` so concurrent monitoring toggles are 100% data-race-free under 3-layer TSan.
+    """
+
+    import sys  # noqa: PLC0415
+
+    class _Box:
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    def hot_rote(b: _Box, n: int) -> int:
+        acc = 0
+        s = 'a'
+        for i in range(n):
+            acc += b.v + i
+            s += 'x'
+        return acc + len(s)
+
+    tool = sys.monitoring.PROFILER_ID
+    if sys.monitoring.get_tool(tool) is not None:
+        pytest.skip('PROFILER_ID monitoring tool already in use')
+
+    iters = 120 if _TSAN else 400
+    box = _Box(7)
+    with jit_session(engine='rote', threshold=2):
+        _drive_tier2(hot_rote, lambda _i: hot_rote(box, 6))
+
+        sys.monitoring.use_tool_id(tool, 'paal-tsan-rote-mon')
+        try:
+            sys.monitoring.register_callback(tool, sys.monitoring.events.LINE, lambda _c, _l: None)
+            sys.monitoring.register_callback(tool, sys.monitoring.events.CALL, lambda _c, _o, _fn, _a: None)
+
+            def worker(tid: int) -> None:
+                if tid == 0:
+                    for i in range(iters // 2):
+                        if (i & 1) == 0:
+                            sys.monitoring.set_events(
+                                tool,
+                                sys.monitoring.events.LINE | sys.monitoring.events.CALL,
+                            )
+                        else:
+                            sys.monitoring.set_events(tool, 0)
+                else:
+                    for _ in range(iters):
+                        assert hot_rote(box, 6) == 64
+
+            _run_threads(4, worker)
+        finally:
+            sys.monitoring.set_events(tool, 0)
+            sys.monitoring.register_callback(tool, sys.monitoring.events.LINE, None)
+            sys.monitoring.register_callback(tool, sys.monitoring.events.CALL, None)
+            sys.monitoring.free_tool_id(tool)
+
+
+def test_tsan_hir_dict_probe0_and_list_item_status_concurrent() -> None:
+    """
+    Regression test (TSan):
+    1. All 6 `dict_probe0_*_inline` fast paths (`paal/llpy/lib/dicts.py`) read `dk_indices[i]` lock-free on shared
+       dicts and must use `atomic_load_i8/16/32_relaxed` to match `dictkeys_set_index`'s concurrent relaxed stores.
+    2. `ll_list_item_status` (`paal/llpy/lib/lists.py`, used for `try: lst[i] except IndexError:` landings) must not
+       read `ob_size`/`ob_item` unlocked on aliased (`ob_ref_local > 1`) lists that another thread can concurrently
+       clear/mutate through a shared container.
+    """
+
+    def reader_dicts(ds: dict[str, int], di: dict[int, int], k: str, n: int) -> int:
+        acc = 0
+        for i in range(n):
+            if k in ds:
+                try:
+                    acc += ds[k]
+                except KeyError:
+                    pass
+            ki = i & 3
+            if ki in di:
+                try:
+                    acc += di[ki]
+                except KeyError:
+                    pass
+        return acc
+
+    def reader_list_landing(holder: list[list[int]], n: int) -> int:
+        lst = holder[0]
+        acc = 0
+        for i in range(n):
+            try:
+                acc += lst[i & 3]
+            except IndexError:
+                acc += 1
+        return acc
+
+    ds: dict[str, int] = {'a': 1, 'b': 2, 'c': 3}
+    di: dict[int, int] = {0: 1, 1: 2, 2: 3, 3: 4}
+    shared_lst: list[int] = [10, 20, 30, 40]
+    holder: list[list[int]] = [shared_lst]
+
+    iters = 40 if _TSAN else 250
+    inner = 60 if _TSAN else 200
+    with jit_session(engine='hir', threshold=2):
+        _drive_tier2(reader_dicts, lambda _i: reader_dicts(ds, di, 'a', 8))
+        _drive_tier2(reader_list_landing, lambda _i: reader_list_landing(holder, 8))
+
+        def worker(tid: int) -> None:
+            if tid == 0:
+                for i in range(iters):
+                    ds.pop('a', None)
+                    ds['a'] = i
+                    di.pop(0, None)
+                    di[0] = i
+            elif tid == 1:
+                for i in range(iters):
+                    lst = holder[0]
+                    lst.clear()
+                    lst.extend([i, i + 1, i + 2, i + 3])
+            else:
+                for _ in range(iters):
+                    assert reader_dicts(ds, di, 'a', inner) >= 0
+                    assert reader_list_landing(holder, inner) >= 0
+
+        _run_threads(4, worker)
+
+
+def test_tsan_hir_yf_monitoring_and_defaults_mutation_concurrent() -> None:
+    """
+    Regression test (TSan):
+    1. `ll_yf_step`, `_paal_yf_step_deep`, and `ll_check_pending` (`paal/llpy/lib/calls.py`) read `co_tlbc`
+       opcode bytes (`atomic_load_u8_relaxed`) while other threads toggle `sys.monitoring` instrumentation.
+    2. `ll_call_known_defaults` (`paal/llpy/lib/calls.py`) acquires `func_defaults` via `atomic_load_ptr_acquire` +
+       `sr_try_new_compare_strong` so concurrent `fn.__defaults__` swaps never race or UAF the old defaults tuple.
+    """
+
+    import sys  # noqa: PLC0415
+
+    def inner_gen(n: int) -> ta.Iterator[int]:
+        i = 0
+        while i < n:
+            yield i
+            i += 1
+
+    def outer_yf(n: int) -> ta.Iterator[int]:
+        yield from inner_gen(n)
+
+    def sum_yf(n: int) -> int:
+        return sum(outer_yf(n))
+
+    def with_defaults(x: int, a: int = 1, b: int = 2) -> int:
+        return x + a + b
+
+    def call_defaults_loop(n: int) -> int:
+        acc = 0
+        for i in range(n):
+            acc += with_defaults(i)
+        return acc
+
+    tool = sys.monitoring.PROFILER_ID
+    use_mon = sys.monitoring.get_tool(tool) is None
+    iters = 30 if _TSAN else 200
+
+    with jit_session(engine='hir', threshold=2):
+        _drive_tier2(sum_yf, lambda _i: sum_yf(5))
+        _drive_tier2(call_defaults_loop, lambda _i: call_defaults_loop(6))
+
+        if use_mon:
+            sys.monitoring.use_tool_id(tool, 'paal-tsan-hir-yf-mon')
+            sys.monitoring.register_callback(tool, sys.monitoring.events.LINE, lambda _c, _l: None)
+        try:
+            def worker(tid: int) -> None:
+                if tid == 0 and use_mon:
+                    for i in range(iters):
+                        sys.monitoring.set_events(tool, sys.monitoring.events.LINE if (i & 1) == 0 else 0)
+                elif tid == 1:
+                    for i in range(iters):
+                        with_defaults.__defaults__ = (i & 3, (i + 1) & 3)
+                else:
+                    for _ in range(iters):
+                        assert sum_yf(6) == 15
+                        assert call_defaults_loop(6) >= 15
+
+            _run_threads(4, worker)
+        finally:
+            with_defaults.__defaults__ = (1, 2)
+            if use_mon:
+                sys.monitoring.set_events(tool, 0)
+                sys.monitoring.register_callback(tool, sys.monitoring.events.LINE, None)
+                sys.monitoring.free_tool_id(tool)
+
+
+def test_tsan_hir_load_global_concurrent_dict_mutation() -> None:
+    """
+    Stress lock-free `ll_load_global` -> `_rt_dictkeys_get_index` atomic relaxed `dk_indices` reads while another thread
+    concurrently inserts, overwrites, deletes, and resizes the function's shared globals dict.
+    """
+
+    ns: dict[str, ta.Any] = {'G0': 10, 'G1': 20, 'G2': 30}
+    exec(  # noqa: S102
+        'def read_globals(n):\n'
+        '    acc = 0\n'
+        '    for _ in range(n):\n'
+        '        acc += G0 + G1 + G2\n'
+        '    return acc\n',
+        ns,
+    )
+    read_globals = ns['read_globals']
+    iters = 40 if _TSAN else 300
+
+    with jit_session(engine='hir', threshold=2):
+        _drive_tier2(read_globals, lambda _i: read_globals(5))
+
+        def worker(tid: int) -> None:
+            if tid == 0:
+                for i in range(iters):
+                    k = f'dyn_{i & 63}'
+                    ns[k] = i
+                    ns['G0'] = 10
+                    if (i & 3) == 0:
+                        ns.pop(f'dyn_{(i - 16) & 63}', None)
+            else:
+                for _ in range(iters):
+                    assert read_globals(8) == 480
+
+        _run_threads(4, worker)

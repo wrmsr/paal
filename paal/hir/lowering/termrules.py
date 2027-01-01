@@ -70,6 +70,7 @@ def _vi_seq_or_enum(ctx: VirtualIterLowerCtx, vsi: VirtualSeqIter | VirtualEnumI
     vi = mir.viter
     mir.note(term.instr)
     is_arr_int = isinstance(vsi, VirtualSeqIter) and vsi.unboxed_int
+    need_leave = is_arr_int or (lo.locks.has_raw_locks and (vsi.kind is list or vsi.kind is None))
     lo.loops.for_iter_virtual(
         vsi.kind,
         mir.obj(vsi.args[0]),
@@ -81,7 +82,7 @@ def _vi_seq_or_enum(ctx: VirtualIterLowerCtx, vsi: VirtualSeqIter | VirtualEnumI
         reverse=isinstance(vsi, VirtualSeqIter) and vsi.reverse,
         end_home=vi.end.get(vsi) if isinstance(vsi, VirtualSeqIter) else None,
         range_idx_home=vi.range_idx_home if is_arr_int else None,
-        leave_lbl=lo.guards.leave(term.state) if is_arr_int else None,
+        leave_lbl=lo.guards.leave(term.state) if need_leave else None,
     )
 
 
@@ -172,6 +173,9 @@ def _vi_zip(ctx: VirtualIterLowerCtx, vzi: VirtualZipIter) -> None:
     term = ctx.term
     vi = mir.viter
     mir.note(term.instr)
+    need_leave = lo.locks.has_raw_locks and (
+        vzi.kind0 is list or vzi.kind0 is None or vzi.kind1 is list or vzi.kind1 is None
+    )
     lo.loops.for_iter_virtual_zip(
         vzi.kind0,
         mir.obj(vzi.args[0]),
@@ -182,6 +186,7 @@ def _vi_zip(ctx: VirtualIterLowerCtx, vzi: VirtualZipIter) -> None:
         check.not_none(vi.zip_val_home),
         mir.label(term.body),
         mir.label(term.exhausted),
+        leave_lbl=lo.guards.leave(term.state) if need_leave else None,
     )
 
 
@@ -277,7 +282,7 @@ def _t_for_iter(ctx: TermLowerCtx, term: ForIter) -> None:
     lo = ctx.lo
     mir = lo.mir
     if term.state.callee is not None:
-        lo.resuming.for_iter_callee(term)
+        lo.resuming.for_iter_callee(term, guards=lo.guards)
         return
 
     if term.viter is not None:

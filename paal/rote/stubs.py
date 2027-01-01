@@ -83,7 +83,7 @@ def _ran_out() -> FunctionBuilder:
     )
     counter, exits, patience, cs = b.param('counter'), b.param('exits'), b.param('patience'), b.param('cs')
     b.block('start')
-    value = b.load(counter, ty=Ty.W, op='loaduh')
+    value = b.load(counter, ty=Ty.W, op='loaduh', atomic='relaxed')
     b.jnz(b.cmp('ceqw', value, UNTRIED, ty=Ty.W), 'leave', 'rationed')
 
     b.block('rationed')
@@ -94,7 +94,7 @@ def _ran_out() -> FunctionBuilder:
     b.jmp('leave')
 
     b.block('wait')
-    b.store(LONGEST_BACKOFF, counter, ty=Ty.W, op='storeh')
+    b.store(LONGEST_BACKOFF, counter, ty=Ty.W, op='storeh', atomic='relaxed')
     patient = b.load(patience, ty=Ty.W, op='loadub', atomic='relaxed')
     b.jnz(patient, 'still', 'again')
     b.block('still')

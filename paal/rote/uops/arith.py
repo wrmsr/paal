@@ -115,7 +115,7 @@ def _binary_op_inplace_add_unicode(s: Site) -> None:
     # next_instr->op.arg: the local of that STORE_FAST (the specializer saw the instruction there; an index of one
     # byte, or another instruction would be first)
     store_fast = s.instr.offset + CODEUNIT * (1 + s.form.cache_units)
-    next_oparg = b.load(b.add(s.lo.bytecode, store_fast + 1), ty=Ty.L, op='loadub')
+    next_oparg = b.load(b.add(s.lo.bytecode, store_fast + 1), ty=Ty.L, op='loadub', atomic='relaxed')
     target = b.add(s.lo.local_slot(0), b.mul(next_oparg, WORD))
     local = b.load(target, ty=Ty.L)
     s.exit_if(b.cmp('cnel', s.obj(local), s.obj(left), ty=Ty.W))

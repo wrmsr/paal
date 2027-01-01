@@ -1735,3 +1735,118 @@ def test_l1b_vault_roundtrip_and_record_fail_closed(tmp_path) -> None:
             assert tup_info.ret_kind == UNBOXED_RET_MULTI and tup_info.multi_kind == UNBOXED_MULTI_TUPLE, data
             # `ub_record` is cached safely with `allow_record=False` -> must NEVER cache `UNBOXED_RET_MULTI` record!
             assert unpack_unboxed_sig_full(data['info']['ub_record']['sig']).ret_kind != UNBOXED_RET_MULTI, data
+
+
+@functools.cache
+def _bug84_cached(x: int) -> int:
+    return x * 3 + 1
+
+
+def test_raw_lock_blocking_op_exclusion_and_aliased_viter_no_deadlock() -> None:
+    """
+    BUG-84 regression: raw loop/block mutex slots (`ArrayBuf`, `ObjectLock`, `ArrayCache`) hold `ob_mutex` without a
+    `PyCriticalSection`, so blocking `PyCriticalSection_Begin`/`PyMutex_Lock` ops must never run while held:
+    - Aliased `for x in b: a[0] = acc` (`ArrayBuf('list')` + `VirtualSeqIter(list)`) and `zip(b, c)` on cross-thread
+      lists must deopt cleanly instead of single-thread self-deadlocking in `ll_list_viter_next`.
+    - `ArrayBuf` / `_attach_block_list_locks` exclude blocking `StoreDictItem`/`DictItem`/`SetAdd`, while allowing
+      `StoreField` via non-blocking `trylock_only=True`.
+    - `ObjectLock` + `CallLruCache` / `GuardUnshadowed` / `VirtualSeqIter(list)` remain fast and deadlock-free.
+    """
+
+    import array as _array  # noqa: PLC0415
+    import threading as _threading  # noqa: PLC0415
+
+    class _Obj:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+        def scale(self, v: int) -> int:
+            return v + self.x
+
+    def aliased_viter_list(a: list[float], b: list[float]) -> float:
+        acc = 0.0
+        for x in b:
+            a[0] = acc
+            acc += x
+        return acc
+
+    def aliased_vzip_list(a: list[float], b: list[float], c: list[float]) -> float:
+        acc = 0.0
+        for x, y in zip(b, c):
+            a[0] = acc
+            acc += x + y
+        return acc
+
+    def blk_list_dict(xs: list[float], d: dict[int, int]) -> float:
+        xs[0] = 1.0
+        d[0] = 1
+        xs[1] = 2.0
+        return xs[0]
+
+    def blk_list_obj(xs: list[float], o: _Obj) -> float:
+        xs[0] = 1.0
+        o.x = 7
+        xs[1] = 2.0
+        return xs[0] + o.x
+
+    def loop_arr_dict(arr: _array.array, d: dict[int, int], n: int) -> int:
+        acc = 0
+        for i in range(n):
+            arr[i & 1] = acc
+            d[0] = i
+            acc += arr[0]
+        return acc
+
+    def obj_lock_lru_and_list(o: _Obj, xs: list[int]) -> int:
+        acc = 0
+        for x in xs:
+            acc += o.x + _bug84_cached(x & 3)
+        return acc
+
+    # Create cross-thread lists (`ob_tid != main_tid`, `GC_BITS_SHARED == 0`) that trigger the cold slow path.
+    box: list[tuple[list[float], list[float], list[int]]] = []
+    t = _threading.Thread(target=lambda: box.append(([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [1, 2, 3, 4])))
+    t.start()
+    t.join()
+    xt_a, xt_z, xt_i = box[0]
+
+    with hir_session(threshold=3, direct_entries=True):
+        f_viter = _fresh(aliased_viter_list)
+        drive(f_viter, [([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])])
+        assert "ArrayBuf 'list'" in graph_of(f_viter), graph_of(f_viter)
+        assert f_viter(xt_a, xt_a) == 6.0
+        assert xt_a == [3.0, 2.0, 3.0]
+
+        f_vzip = _fresh(aliased_vzip_list)
+        drive(f_vzip, [([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [4.0, 5.0, 6.0])])
+        assert "ArrayBuf 'list'" in graph_of(f_vzip), graph_of(f_vzip)
+        assert f_vzip(xt_z, xt_z, xt_z) == 30.0
+        assert xt_z == [18.0, 5.0, 6.0]
+
+        f_bld = _fresh(blk_list_dict)
+        drive(f_bld, [([0.0, 0.0], {0: 0})])
+        assert 'ArrayBuf' not in graph_of(f_bld), graph_of(f_bld)
+        assert f_bld([0.0, 0.0], {0: 0}) == 1.0
+
+        f_lad = _fresh(loop_arr_dict)
+        drive(f_lad, [(_array.array('i', [1, 2]), {0: 0}, 8)])
+        assert 'lock=' not in graph_of(f_lad), graph_of(f_lad)
+        assert f_lad(_array.array('i', [1, 2]), {0: 0}, 8) == loop_arr_dict(_array.array('i', [1, 2]), {0: 0}, 8)
+
+        f_blo = _fresh(blk_list_obj)
+        o_in = _Obj(1)
+        drive(f_blo, [([0.0, 0.0], o_in)])
+        g_blo = graph_of(f_blo)
+        assert "ArrayBuf 'list'" in g_blo and 'trylock' in g_blo, g_blo
+        o_dict = _Obj(1)
+        _ = vars(o_dict)
+        assert f_blo([0.0, 0.0], o_dict) == 8.0 and o_dict.x == 7
+
+        f_lru = _fresh(obj_lock_lru_and_list)
+        drive(f_lru, [(_Obj(5), [1, 2, 3, 4])])
+        g_lru = graph_of(f_lru)
+        assert 'ObjectLock' in g_lru and 'CallLruCache' in g_lru, g_lru
+        o_lru = _Obj(5)
+        assert f_lru(o_lru, xt_i) == obj_lock_lru_and_list(o_lru, xt_i)
+        _ = vars(o_lru)
+        assert f_lru(o_lru, xt_i) == obj_lock_lru_and_list(o_lru, xt_i)

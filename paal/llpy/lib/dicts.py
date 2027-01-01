@@ -12,6 +12,9 @@ from ..layouts import PyTuple
 from ..layouts import PyUnicode
 from ..types import NULL
 from ..types import ScalarInt
+from ..types import atomic_load_i8_relaxed
+from ..types import atomic_load_i16_relaxed
+from ..types import atomic_load_i32_relaxed
 from ..types import atomic_load_i64_relaxed
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_u8_relaxed
@@ -23,8 +26,6 @@ from ..types import decref
 from ..types import i32
 from ..types import i64
 from ..types import incref
-from ..types import load_i8
-from ..types import load_i16
 from ..types import load_i32
 from ..types import load_i64
 from ..types import load_ptr
@@ -514,8 +515,11 @@ def dict_probe0_str_inline(
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
     ix: i64 = (
-        i64(load_i8(idx_base, i64(i))) if log2 < 8
-        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+        i64(atomic_load_i8_relaxed(idx_base, i64(i))) if log2 < 8
+        else (
+            i64(atomic_load_i16_relaxed(idx_base, i64(i) * 2)) if log2 < 16
+            else i64(atomic_load_i32_relaxed(idx_base, i64(i) * 4))
+        )
     )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
@@ -588,8 +592,11 @@ def dict_probe0_gen_inline(
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
     ix: i64 = (
-        i64(load_i8(idx_base, i64(i))) if log2 < 8
-        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+        i64(atomic_load_i8_relaxed(idx_base, i64(i))) if log2 < 8
+        else (
+            i64(atomic_load_i16_relaxed(idx_base, i64(i) * 2)) if log2 < 16
+            else i64(atomic_load_i32_relaxed(idx_base, i64(i) * 4))
+        )
     )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
@@ -679,8 +686,11 @@ def dict_probe0_contains_str_inline(
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
     ix: i64 = (
-        i64(load_i8(idx_base, i64(i))) if log2 < 8
-        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+        i64(atomic_load_i8_relaxed(idx_base, i64(i))) if log2 < 8
+        else (
+            i64(atomic_load_i16_relaxed(idx_base, i64(i) * 2)) if log2 < 16
+            else i64(atomic_load_i32_relaxed(idx_base, i64(i) * 4))
+        )
     )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
@@ -737,8 +747,11 @@ def dict_probe0_contains_gen_inline(
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
     ix: i64 = (
-        i64(load_i8(idx_base, i64(i))) if log2 < 8
-        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+        i64(atomic_load_i8_relaxed(idx_base, i64(i))) if log2 < 8
+        else (
+            i64(atomic_load_i16_relaxed(idx_base, i64(i) * 2)) if log2 < 16
+            else i64(atomic_load_i32_relaxed(idx_base, i64(i) * 4))
+        )
     )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
@@ -1710,8 +1723,11 @@ def dict_probe0_i64_inline(dict_obj: ptr, k: i64, tid: u64) -> ptr:
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
     ix: i64 = (
-        i64(load_i8(idx_base, i64(i))) if log2 < 8
-        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+        i64(atomic_load_i8_relaxed(idx_base, i64(i))) if log2 < 8
+        else (
+            i64(atomic_load_i16_relaxed(idx_base, i64(i) * 2)) if log2 < 16
+            else i64(atomic_load_i32_relaxed(idx_base, i64(i) * 4))
+        )
     )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
@@ -1784,8 +1800,11 @@ def dict_probe0_i64_contains_inline(dict_obj: ptr, k: i64, tid: u64) -> i32:
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
     ix: i64 = (
-        i64(load_i8(idx_base, i64(i))) if log2 < 8
-        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+        i64(atomic_load_i8_relaxed(idx_base, i64(i))) if log2 < 8
+        else (
+            i64(atomic_load_i16_relaxed(idx_base, i64(i) * 2)) if log2 < 16
+            else i64(atomic_load_i32_relaxed(idx_base, i64(i) * 4))
+        )
     )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):

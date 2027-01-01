@@ -56,6 +56,12 @@ class ArrayLocks(Abstract):
         raise NotImplementedError
 
     @property
+    def has_raw_locks(self) -> bool:
+        """True if this frame has any raw `ob_mutex` lock slots (`ArrayBuf`/`ObjectLock`) or `ArrayCache` slots."""
+
+        return self.array_lock_count > 0 or self.array_cache_count > 0
+
+    @property
     @abc.abstractmethod
     def array_cache_buf(self) -> Temp:
         raise NotImplementedError

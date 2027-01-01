@@ -441,7 +441,7 @@ def lower_site(
     done = lo.block()
 
     at = b.add(lo.bytecode, instr.offset)
-    op = b.load(at, ty=Ty.W, op='loadub')
+    op = b.load(at, ty=Ty.W, op='loadub', atomic='relaxed')
     for form in forms:
         this = lo.block()
         rest = lo.block(cold=True)
@@ -468,7 +468,7 @@ def lower_site(
         if supported(all_forms[n]) and all_forms[n] not in forms
     ] if len(forms) < max_forms else []
     if lacking:
-        op_l = b.load(at, ty=Ty.L, op='loadub')
+        op_l = b.load(at, ty=Ty.L, op='loadub', atomic='relaxed')
         word = b.load(b.add(b.copy(cells.opcode_set(lacking)), b.mul(b.shr(op_l, 6), 8)), ty=Ty.L)
         wanted = lo.block(cold=True)
         b.jnz(b.cmp('cnel', b.and_(b.shr(word, b.and_(op_l, 63)), 1), 0, ty=Ty.W), wanted, generic)
@@ -485,7 +485,7 @@ def lower_site(
         hopeless(lo, instr, generic)
 
     counter_addr = b.add(lo.bytecode, instr.offset + CODEUNIT)
-    counter = b.load(counter_addr, ty=Ty.W, op='loaduh')
+    counter = b.load(counter_addr, ty=Ty.W, op='loaduh', atomic='relaxed')
     ran_out = lo.block(cold=True)
     advance = lo.block(cold=True)
     b.jnz(b.cmp('cultw', counter, UNREACHABLE_BACKOFF, ty=Ty.W), ran_out, advance)
@@ -494,7 +494,7 @@ def lower_site(
     stuck = lo.block(cold=True)
     b.jnz(b.cmp('ceqw', counter, UNREACHABLE_BACKOFF, ty=Ty.W), generic, stuck)
     b.block(stuck)
-    b.store(b.sub(counter, 1 << BACKOFF_BITS, ty=Ty.W), counter_addr, ty=Ty.W, op='storeh')
+    b.store(b.sub(counter, 1 << BACKOFF_BITS, ty=Ty.W), counter_addr, ty=Ty.W, op='storeh', atomic='relaxed')
     b.jmp(generic)
 
     # where ceval would call the specializer

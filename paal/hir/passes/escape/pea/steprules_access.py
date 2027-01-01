@@ -438,18 +438,22 @@ def _step_call_c(ctx: PeaStepCtx, op: CallC) -> PeaStepResult | None:
     tr = ctx.tracker
     eff = ctx.effects
     popped = ost_p.fields[('l', idx_p)]
-    for j in range(idx_p, n_p - 1):
-        ost_p.fields[('l', j)] = ost_p.fields[('l', j + 1)]
-    del ost_p.fields[('l', n_p - 1)]
-    tr.vid_mutated_blocks.setdefault(vid_p, set()).add(blk)
 
     if vid_p in tr.vid_dtor_caps and popped.val in tr.vid_dtor_caps[vid_p]:
+        for j in range(idx_p, n_p - 1):
+            ost_p.fields[('l', j)] = ost_p.fields[('l', j + 1)]
+        del ost_p.fields[('l', n_p - 1)]
+        tr.vid_mutated_blocks.setdefault(vid_p, set()).add(blk)
         tr.vid_dtor_caps[vid_p].remove(popped.val)
         eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid_p, val=popped.val))
         tr.folded_vids.add(vid_p)
         return HANDLED
 
     if ctx.stepper._emit_slot_read_fold(blk, op, vid_p, popped, st, is_borrowed_read=False):  # noqa: SLF001
+        for j in range(idx_p, n_p - 1):
+            ost_p.fields[('l', j)] = ost_p.fields[('l', j + 1)]
+        del ost_p.fields[('l', n_p - 1)]
+        tr.vid_mutated_blocks.setdefault(vid_p, set()).add(blk)
         return HANDLED
     return None
 
@@ -681,15 +685,18 @@ def _step_dict_pop(ctx: PeaStepCtx, op: DictPop) -> PeaStepResult | None:
     eff = ctx.effects
     fk_p: FieldKey = ('d', ck)
     if fk_p in ost.fields:
-        popped_d = ost.fields.pop(fk_p)
-        tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
+        popped_d = ost.fields[fk_p]
         if vid in tr.vid_dtor_caps and popped_d.val in tr.vid_dtor_caps[vid]:
+            del ost.fields[fk_p]
+            tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
             tr.vid_dtor_caps[vid].remove(popped_d.val)
             eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=popped_d.val))
             tr.folded_vids.add(vid)
             return HANDLED
 
         if ctx.stepper._emit_slot_read_fold(blk, op, vid, popped_d, ctx.st, is_borrowed_read=False):  # noqa: SLF001
+            del ost.fields[fk_p]
+            tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
             return HANDLED
         return None
 

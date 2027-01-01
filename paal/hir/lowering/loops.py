@@ -357,6 +357,9 @@ def _unless_observed(
     locks.emit_unlock_all_array_locks()
     if step.state is not None:
         mat.materialize_viter_slots(step.state)
+        mat.close_owned_vrs(step.state)
+        for v in step.state.drops:
+            b.sr_xclose(mir.val(v))
     addr.set_sp(depth)
     b.set_instr_ptr(first.resume_offset)  # (past nothing: an EXTENDED_ARG prefix is re-read - docs/43)
     locks.emit_free_all_int_lists()
@@ -371,6 +374,7 @@ def for_iter(
         deps: DepsTracker,
         locks: ArrayLocks,
         mat: ValueMaterializer,
+        guards: GuardDeoptSink | None,
         step: Step,
 ) -> None:
     b = mir.b
@@ -429,6 +433,10 @@ def for_iter(
     b.block(generic, cold=step.kind in ('list', 'tuple', 'range'))
     if step.callee_generic is not None:
         step.callee_generic(iter_ref)
+    elif locks.has_raw_locks and step.state is not None and guards is not None:
+        # Never call `ll_for_iter` / `FOR_ITER_STUB` (which can run Python or block on `PyCriticalSection_Begin`)
+        # while a raw `ArrayBuf`/`ObjectLock`/`ArrayCache` mutex slot exists on this frame: deopt cleanly first.
+        b.jmp(guards.leave(step.state))
     else:
         addr.set_sp(step.depth)
         if step.flush is not None:
@@ -511,6 +519,7 @@ def _viter_list_step(
         enum_idx_home: Temp | None,
         reverse: bool = False,
         end_home: Temp | None = None,
+        leave_lbl: str | None = None,
 ) -> None:
     b = mir.b
     done = mir.cont()
@@ -524,7 +533,10 @@ def _viter_list_step(
     shared_bit = b.and_(
         b.load(b.add(seq_obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed'),
         _OBJ.gc_bits_shared, ty=Ty.W)
-    readable, slow = mir.cont(), mir.cont(cold=True)
+    readable = mir.cont()
+    # Never call blocking `ll_list_viter_next` (`PyCriticalSection_Begin`) while an `ArrayBuf`/`ObjectLock` raw mutex
+    # slot exists on this frame (prevents self-deadlock on aliased `for x in b: a[0] = ...` and AB-BA deadlocks).
+    slow = leave_lbl if leave_lbl is not None else mir.cont(cold=True)
     b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, slow)
 
     b.block(readable)
@@ -560,18 +572,19 @@ def _viter_list_step(
     b.store(ref, next_slot, ty=Ty.L)
     b.jmp(body)
 
-    b.block(slow, cold=True)
-    slow_item = check.not_none(b.call(
-        assets.helper('ll_list_viter_next'), [(Ty.L, seq_obj), (Ty.L, idx)], ty=Ty.L))
-    slow_got = mir.cont(cold=True)
-    b.jnz_nonnull(slow_item, slow_got, done)
+    if leave_lbl is None:
+        b.block(slow, cold=True)
+        slow_item = check.not_none(b.call(
+            assets.helper('ll_list_viter_next'), [(Ty.L, seq_obj), (Ty.L, idx)], ty=Ty.L))
+        slow_got = mir.cont(cold=True)
+        b.jnz_nonnull(slow_item, slow_got, done)
 
-    b.block(slow_got, cold=True)
-    if enum_idx_home is not None:
-        b.store(idx, enum_idx_home, ty=Ty.L)
-    b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
-    b.store(b.sr_steal(slow_item), next_slot, ty=Ty.L)
-    b.jmp(body)
+        b.block(slow_got, cold=True)
+        if enum_idx_home is not None:
+            b.store(idx, enum_idx_home, ty=Ty.L)
+        b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
+        b.store(b.sr_steal(slow_item), next_slot, ty=Ty.L)
+        b.jmp(body)
 
     b.block(done)
     b.store(-1, idx_home, ty=Ty.L)
@@ -585,6 +598,7 @@ def _viter_fetch_seq_item(
         seq_obj: MirValue,
         idx: MirValue,
         done_lbl: str,
+        leave_lbl: str | None = None,
 ) -> MirValue:
     """Fetch owned stackref `seq_obj[idx]` (for `tuple`, `list`, or polymorphic `None`); jumps to `done_lbl` if OOB."""
 
@@ -604,7 +618,8 @@ def _viter_fetch_seq_item(
             _OBJ.gc_bits_shared,
             ty=Ty.W,
         )
-        readable, slow = mir.cont(), mir.cont(cold=True)
+        readable = mir.cont()
+        slow = leave_lbl if leave_lbl is not None else mir.cont(cold=True)
         b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, slow)
 
         b.block(readable)
@@ -630,6 +645,12 @@ def _viter_fetch_seq_item(
 
         b.block(has_obj)
         ref_fast = b.sr_try_new_compare(item_addr, obj)
+        if leave_lbl is not None:
+            took = mir.cont()
+            b.jnz_nonnull(ref_fast, took, slow)
+            b.block(took)
+            return ref_fast
+
         took, got = mir.cont(), mir.cont()
         b.jnz_nonnull(ref_fast, took, slow)
 
@@ -661,11 +682,11 @@ def _viter_fetch_seq_item(
     is_list, is_tuple, got = mir.cont(), mir.cont(), mir.cont()
     b.jnz(b.cmp('ceql', tp, _OBJ.list_type_addr, ty=Ty.W), is_list, is_tuple)
     b.block(is_list)
-    ref_l = _viter_fetch_seq_item(mir, assets, list, seq_obj, idx, done_lbl)
+    ref_l = _viter_fetch_seq_item(mir, assets, list, seq_obj, idx, done_lbl, leave_lbl=leave_lbl)
     l_lbl = check.not_none(b.cur_block).label
     b.jmp(got)
     b.block(is_tuple)
-    ref_t = _viter_fetch_seq_item(mir, assets, tuple, seq_obj, idx, done_lbl)
+    ref_t = _viter_fetch_seq_item(mir, assets, tuple, seq_obj, idx, done_lbl, leave_lbl=leave_lbl)
     t_lbl = check.not_none(b.cur_block).label
     b.jmp(got)
     b.block(got)
@@ -949,6 +970,7 @@ class LoopLowering:
             self._deps,
             self._locks,
             self._mat,
+            self._guards,
             step,
         )
 
@@ -1019,6 +1041,7 @@ class LoopLowering:
                 enum_idx_home,
                 reverse,
                 end_home,
+                leave_lbl=leave_lbl,
             )
             return
 
@@ -1069,6 +1092,7 @@ class LoopLowering:
             exhausted,
             enum_idx_home,
             reverse,
+            leave_lbl=leave_lbl,
         )
         b.block(is_tuple)
         _viter_tuple_step(
@@ -1094,6 +1118,8 @@ class LoopLowering:
             zip_val_home: Temp,
             body: str,
             exhausted: str,
+            *,
+            leave_lbl: str | None = None,
     ) -> None:
         """
         Zero-allocation FOR_ITER for an escape-analyzed 2-argument `VirtualZipIter` (`list`, `tuple`, or polymorphic
@@ -1107,12 +1133,18 @@ class LoopLowering:
         idx = b.load(idx_home, ty=Ty.L)
         done = mir.cont()
         done1 = mir.cont()
-        ref0 = _viter_fetch_seq_item(mir, assets, kind0, seq0_obj, idx, done)
-        ref1 = _viter_fetch_seq_item(mir, assets, kind1, seq1_obj, idx, done1)
+        leave1 = mir.cont(cold=True) if (leave_lbl is not None and (kind1 is list or kind1 is None)) else None
+        ref0 = _viter_fetch_seq_item(mir, assets, kind0, seq0_obj, idx, done, leave_lbl=leave_lbl)
+        ref1 = _viter_fetch_seq_item(mir, assets, kind1, seq1_obj, idx, done1, leave_lbl=leave1)
         b.store(b.add(idx, 1), idx_home, ty=Ty.L)
         b.store(ref0, next_slot, ty=Ty.L)
         b.store(ref1, zip_val_home, ty=Ty.L)
         b.jmp(body)
+
+        if leave1 is not None:
+            b.block(leave1, cold=True)
+            b.sr_xclose(ref0)
+            b.jmp(check.not_none(leave_lbl))
 
         b.block(done1)
         b.sr_xclose(ref0)
@@ -1532,6 +1564,9 @@ class LoopLowering:
         # the frame is in order as it stands - the interpreter's, at this instruction (what was made for the stack's
         # numbers goes with it)
         self._mat.materialize_viter_slots(state)
+        self._mat.close_owned_vrs(state)
+        for v in state.drops:
+            b.sr_xclose(mir.val(v))
         b.set_instr_ptr(instr.resume_offset)
         self._locks.emit_free_all_int_lists()
         b.ret(DEOPT_SENTINEL)
