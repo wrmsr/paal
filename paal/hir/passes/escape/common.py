@@ -43,6 +43,7 @@ from ...ir.states import StackEntry
 from ...ir.values import Phi
 from ...ir.values import Value
 from ...lifting.tracking import NO_FINALIZER
+from ...lifting.tracking import type_in
 from ..guards import is_non_clobbering
 
 
@@ -529,7 +530,7 @@ def is_nofin_cls(c: type | None) -> bool:
 
     if c is None:
         return False
-    if c in NO_FINALIZER:
+    if type_in(c, NO_FINALIZER):
         return True
     return not any('__del__' in base.__dict__ for base in c.__mro__)
 
@@ -539,7 +540,7 @@ def is_nofin_noweakref_cls(c: type | None) -> bool:
 
     if c is None:
         return False
-    if c in NO_FINALIZER:
+    if type_in(c, NO_FINALIZER):
         return True
     return c.__weakrefoffset__ == 0 and not any('__del__' in base.__dict__ for base in c.__mro__)
 

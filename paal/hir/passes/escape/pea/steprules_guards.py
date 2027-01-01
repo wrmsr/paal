@@ -21,6 +21,7 @@ from ....ir.ops import TypeOf
 from ....ir.values import Value
 from ....lifting.tracking import IMMUTABLE_TYPES
 from ....lifting.tracking import NO_FINALIZER
+from ....lifting.tracking import type_in
 from ....matching import RuleBuilder
 from ....matching import RuleSet
 from .effects import FoldOp
@@ -53,7 +54,7 @@ _guards = RuleBuilder[PeaStepCtx, PeaStepResult](name='pea_guards')
 
 @_guards.on(group='guards')
 def _step_guard_type(ctx: PeaStepCtx, op: GuardType) -> PeaStepResult | None:
-    if ctx.tracker.dtor_cap_owners and op.cls in IMMUTABLE_TYPES and op.cls in NO_FINALIZER:
+    if ctx.tracker.dtor_cap_owners and type_in(op.cls, IMMUTABLE_TYPES) and type_in(op.cls, NO_FINALIZER):
         note_post_capture_nofin(ctx, op)
 
     st = ctx.st
@@ -68,7 +69,11 @@ def _step_guard_type(ctx: PeaStepCtx, op: GuardType) -> PeaStepResult | None:
         if ost is not None and ost.kind in ('virtual', 'half_virtual'):
             desc = ost.desc
             if desc.cls is op.cls:
-                if not op.version or op.version == desc.version or desc.cls in (tuple, list, dict):
+                if (
+                        not op.version or
+                        op.version == desc.version or
+                        desc.cls is tuple or desc.cls is list or desc.cls is dict
+                ):
                     eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
                 else:
                     ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
@@ -85,7 +90,11 @@ def _step_guard_type(ctx: PeaStepCtx, op: GuardType) -> PeaStepResult | None:
                 ost.kind == 'virtual' and
                 ost.desc.cls is op.cls and
                 op.cls is not type(None) and
-                (not op.version or op.version == ost.desc.version or op.cls in (tuple, list, dict))
+                (
+                    not op.version or
+                    op.version == ost.desc.version or
+                    op.cls is tuple or op.cls is list or op.cls is dict
+                )
         ):
             ctx.stepper._record_state_snapshot(blk, op, st, exclude_vid=entry.vid)  # noqa: SLF001
             eff.block_folds[blk].append(FoldOp(
@@ -240,7 +249,7 @@ def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
     tr = ctx.tracker
 
     # 1. Virtual dict membership query (`k in vdict`)
-    if len(op.args) == 2 and op.args[1] in st.aliases and op.kind in (None, dict):
+    if len(op.args) == 2 and op.args[1] in st.aliases and (op.kind is None or op.kind is dict):
         vid = st.aliases[op.args[1]]
         ost = st.objects.get(vid)
         if (
@@ -261,7 +270,7 @@ def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
     if (
             len(op.args) == 2 and
             op.args[1] in st.aliases and
-            op.kind in (None, tuple) and
+            (op.kind is None or op.kind is tuple) and
             op.state is not None
     ):
         vid = st.aliases[op.args[1]]
@@ -305,7 +314,7 @@ def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
                     return HANDLED
 
     # 2. Virtual 2-tuple key lookup (`(k0, k1) in dict_or_frozendict`)
-    if op.kind in (dict, frozendict):
+    if op.kind is dict or op.kind is frozendict:
         t = get_t2(st, op.args[0])
         if t is not None and op.args[1] is not op.args[0]:
             vid, r0, r1 = t
@@ -449,17 +458,17 @@ def _step_length(ctx: PeaStepCtx, op: Length) -> PeaStepResult | None:
     blk = ctx.blk
     eff = ctx.effects
     tr = ctx.tracker
-    if isinstance(ost.desc, TupleDesc) and op.kind in (None, tuple):
+    if isinstance(ost.desc, TupleDesc) and (op.kind is None or op.kind is tuple):
         eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_int', vid=vid, const_val=ost.desc.size))
         tr.folded_vids.add(vid)
         return HANDLED
 
-    if isinstance(ost.desc, ListDesc) and op.kind in (None, list):
+    if isinstance(ost.desc, ListDesc) and (op.kind is None or op.kind is list):
         eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_int', vid=vid, const_val=len(ost.fields)))
         tr.folded_vids.add(vid)
         return HANDLED
 
-    if isinstance(ost.desc, DictDesc) and op.kind in (None, dict):
+    if isinstance(ost.desc, DictDesc) and (op.kind is None or op.kind is dict):
         eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_int', vid=vid, const_val=len(ost.fields)))
         tr.folded_vids.add(vid)
         return HANDLED

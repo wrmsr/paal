@@ -9,6 +9,7 @@ import os.path
 import reprlib
 import sys
 import tempfile
+import types
 
 import pytest
 
@@ -198,6 +199,8 @@ def test_descriptor_and_frozenset_bindings():
     assert import_info(array.array.append) == ('array', 'array.append')
     assert import_info(collections.deque.popleft) == ('collections', 'deque.popleft')
     assert import_info(_SampleKey.make_default) == (__name__, '_SampleKey.make_default')
+    assert import_info(types.BuiltinFunctionType) == ('types', 'BuiltinFunctionType')
+    assert import_info(types.FunctionType) == ('types', 'FunctionType')
 
     bt = BindingTable()
     s_app = bt.bind('C', 'list_append', list.append)

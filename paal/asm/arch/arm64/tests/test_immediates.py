@@ -1,6 +1,7 @@
 import pytest
 
 from ....errors import DecodingError
+from ..decoding import decode_arm64_word
 from ..immediates import decode_logical_immediate
 from ..immediates import encode_logical_immediate
 from ..immediates import is_logical_immediate
@@ -77,3 +78,10 @@ def test_move_wide_preferred():
 def test_logimm_decode_rejects_garbage(width):
     with pytest.raises(DecodingError):
         decode_logical_immediate(0x03f, width=width)  # imms all-ones at esize 64 / oversize
+
+
+def test_mov_wide_32bit_rejects_hw_ge_2():
+    # 32-bit MOVZ/MOVN/MOVK (sf=0) with hw >= 2 (bit 22 set -> lsl #32 or #48) is unallocated in A64.
+    for word in (0x52c00000, 0x52e00000, 0x12c00000, 0x12e6ee6a, 0x72c00000, 0x72fef334):
+        with pytest.raises(DecodingError):
+            decode_arm64_word(word)

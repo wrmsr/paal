@@ -92,7 +92,6 @@ _AMD64_BRANCHES: ta.AbstractSet[str] = frozenset([
     'callq',
     'call',
     'jmp',
-    'jmpq',
     *(f'j{p}' for p in _AMD64_CONDITIONS),
 ])
 
@@ -142,7 +141,9 @@ class Amd64TextBackend(TextBackend):
                 lock = True
                 mnemonic = mnemonic[5:]
                 c0 = mnemonic[0] if mnemonic else ''
-            if mnemonic == 'mov' or (c0 == 'c' and mnemonic.startswith(('cmov', 'cvtsi2s'))):
+            if mnemonic == 'call':
+                mnemonic = 'callq'
+            elif mnemonic == 'mov' or (c0 == 'c' and mnemonic.startswith(('cmov', 'cvtsi2s'))):
                 mnemonic = self._normalize_mnemonic(mnemonic, operands)
 
         n = len(operands)
@@ -199,6 +200,8 @@ class Amd64TextBackend(TextBackend):
                     # a direct call/jump to an external symbol relocates through the PLT, as gas/llvm do
                     operands = [SymbolRef(o0.name, o0.addend, SymbolRefModifier.PLT)]
             elif t0 is Indirect:
+                if mnemonic == 'jmp':
+                    mnemonic = 'jmpq'
                 operands = [o0.operand]
                 o0 = operands[0]
                 t0 = type(o0)

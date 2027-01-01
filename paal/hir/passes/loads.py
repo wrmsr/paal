@@ -75,6 +75,7 @@ from ..ir.optraits import VIRTUAL_COMPOSITE_OPS
 from ..ir.optraits import is_virtual_ref_iter
 from ..ir.reps import Rep
 from ..ir.values import Value
+from ..lifting.tracking import type_in
 from ..matching import CompiledMatcher
 from .base import Pass
 from .guards import NON_CLOBBERING_TERMS
@@ -258,7 +259,7 @@ def _norm_cse_pair(a: Value, b: Value, repl: dict[Value, Value]) -> tuple[ta.Any
 
 
 def _cse_length(op: Length, repl: dict[Value, Value]) -> tuple[ta.Any, ...] | None:
-    return (Length, strip_dup(op.args[0])) if op.kind in IMMUTABLE_LEN_KINDS else None
+    return (Length, strip_dup(op.args[0])) if type_in(op.kind, IMMUTABLE_LEN_KINDS) else None
 
 
 def _cse_contains(op: Contains, repl: dict[Value, Value]) -> tuple[ta.Any, ...] | None:

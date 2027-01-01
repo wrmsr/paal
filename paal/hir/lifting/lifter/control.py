@@ -50,6 +50,8 @@ from ..tracking import UNBOUND
 from ..tracking import Entry
 from ..tracking import State
 from ..tracking import TypeFact
+from ..tracking import type_get
+from ..tracking import type_in
 from .controlrules import default_control_matcher
 from .locals import LocalsLifter
 
@@ -635,7 +637,7 @@ class ControlLifter:
                     pre_state = frames.frame_state(last)
             st.stack.pop()
             cond = graph.emit(IsNone(args=[top.value]))
-            if top.owned and frames.type_of(top) not in NO_FINALIZER:
+            if top.owned and not type_in(frames.type_of(top), NO_FINALIZER):
                 given_up = top.value
             elif cold_way is not None and top.owned and top.value.rep is Rep.REF:
                 close_on_hot = top.value
@@ -883,13 +885,13 @@ class ControlLifter:
                     block.label not in cfg.loop_reentered and
                     it_v.incoming and
                     (cand := it_v.incoming[0].type) is not None and
-                    cand in _ITER_ELEM_TYPES and
+                    type_get(_ITER_ELEM_TYPES, cand) is not None and
                     all(inc.type is cand for inc in it_v.incoming)
             ):
                 it_cls = cand
                 cfg.typed_loop_phis[it_v] = cand
             if it_cls is not None:
-                elem_cls = _ITER_ELEM_TYPES.get(it_cls)
+                elem_cls = type_get(_ITER_ELEM_TYPES, it_cls)
 
         item_v = graph.emit_at(
             LoadStack(depth=len(st.stack), non_null=True, type=elem_cls),

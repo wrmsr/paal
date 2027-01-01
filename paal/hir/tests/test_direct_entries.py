@@ -2545,3 +2545,133 @@ def mega_builtin_method(obj, arg):
         # Missing attribute raises AttributeError
         with pytest.raises(AttributeError):
             mega_method(no_calc(1), 5)
+
+
+def test_call_map_ctor_partial_placeholder_and_dunder_call_mutation() -> None:
+    """
+    Regression tests for BUG-67 and BUG-68 in `call_map_ctor`:
+    - `functools.partial` carrying `functools.Placeholder` in `args` must NOT bypass placeholder substitution.
+    - Callable instances (direct or wrapped in `functools.partial`) whose `type(inst).__call__`, base `__call__`,
+      or `inst.__class__` mutates mid-`map` must invalidate `map_ctor_direct_still_ok` and fall back cleanly.
+    """
+
+    src = """
+import functools
+
+
+def fn3(a, b, c=0):
+    return (a, b, c)
+
+
+def map_list(fn, xs):
+    return list(map(fn, xs))
+
+
+def map_tuple(fn, xs):
+    return tuple(map(fn, xs))
+
+
+class MutBase:
+    def __call__(self, x):
+        if x == 1:
+            MutBase.__call__ = lambda self, y: y + 500
+        return x + 1
+
+
+class MutSub(MutBase):
+    pass
+
+
+class MutDirect:
+    def __call__(self, x):
+        if x == 1:
+            MutDirect.__call__ = lambda self, y: y + 1000
+        return x + 1
+
+
+class SwapTarget:
+    def __call__(self, x):
+        return x + 9000
+
+
+class SwapSrc:
+    def __call__(self, x):
+        if x == 1:
+            self.__class__ = SwapTarget
+        return x + 1
+
+
+class PartialCallTarget:
+    def __call__(self, prefix, x):
+        if x == 1:
+            PartialCallTarget.__call__ = lambda self, p, y: p + y + 7000
+        return prefix + x
+"""
+    ns: dict[str, ta.Any] = {}
+    exec(src, ns)
+
+    fn3 = ns['fn3']
+    map_list = ns['map_list']
+    map_tuple = ns['map_tuple']
+    mut_base = ns['MutBase']
+    mut_sub = ns['MutSub']
+    mut_direct = ns['MutDirect']
+    swap_src = ns['SwapSrc']
+    partial_call_target = ns['PartialCallTarget']
+
+    p_ph = functools.partial(fn3, functools.Placeholder, 10)
+    p_ph2 = functools.partial(fn3, 5, functools.Placeholder, 9)
+
+    with _hir_session(threshold=2, compile_workers=1, call_stats=False):
+        # Warm targets and callers to Tier-2 optimizing so `try_direct_call_ready` and `call_map_ctor` fire.
+        orig_base_call = mut_base.__call__
+        orig_direct_call = mut_direct.__call__
+        orig_partial_call = partial_call_target.__call__
+        p_warm = functools.partial(fn3, 99, 10)
+        d_warm = mut_direct()
+        s_warm = mut_sub()
+        sw_warm = swap_src()
+        pc_warm = partial_call_target()
+        p_pc_warm = functools.partial(pc_warm, 10)
+
+        for _ in range(400):
+            fn3(1, 2, 3)
+            d_warm(0)
+            s_warm(0)
+            sw_warm(0)
+            pc_warm(10, 0)
+            map_list(p_warm, [0, 0])
+            map_tuple(p_warm, (0, 0))
+            if all(
+                (paal.get_compiled_metadata(fn) or {}).get('tier') == 'optimizing'
+                for fn in (fn3, orig_direct_call, orig_base_call, swap_src.__call__, orig_partial_call, map_list, map_tuple)
+            ):
+                break
+            time.sleep(0.01)
+
+        # BUG-67: functools.Placeholder in slot 0 or slot 1 on both list and tuple inputs.
+        assert map_list(p_ph, [1, 2, 3]) == [(1, 10, 0), (2, 10, 0), (3, 10, 0)]
+        assert map_tuple(p_ph, (1, 2, 3)) == ((1, 10, 0), (2, 10, 0), (3, 10, 0))
+        assert map_list(p_ph2, [1, 2, 3]) == [(5, 1, 9), (5, 2, 9), (5, 3, 9)]
+        assert map_tuple(p_ph2, (1, 2, 3)) == ((5, 1, 9), (5, 2, 9), (5, 3, 9))
+
+        # BUG-68: Direct class `__call__` reassignment mid-map (list & tuple).
+        assert map_list(mut_direct(), [1, 2, 3]) == [2, 1002, 1003]
+        mut_direct.__call__ = orig_direct_call
+        assert map_tuple(mut_direct(), (1, 2, 3)) == (2, 1002, 1003)
+        mut_direct.__call__ = orig_direct_call
+
+        # BUG-68: Base class `__call__` reassignment inherited by subclass mid-map.
+        assert map_list(mut_sub(), [1, 2, 3]) == [2, 502, 503]
+        mut_base.__call__ = orig_base_call
+
+        # BUG-68: Instance `__class__` swap mid-map (list & tuple).
+        assert map_list(swap_src(), [1, 2, 3]) == [2, 9002, 9003]
+        assert map_tuple(swap_src(), (1, 2, 3)) == (2, 9002, 9003)
+
+        # BUG-68: `functools.partial(callable_inst, prefix)` with `__call__` mutated mid-map.
+        assert map_list(p_pc_warm, [1, 2, 3]) == [11, 7012, 7013]
+        partial_call_target.__call__ = orig_partial_call
+        assert map_tuple(p_pc_warm, (1, 2, 3)) == (11, 7012, 7013)
+        partial_call_target.__call__ = orig_partial_call
+

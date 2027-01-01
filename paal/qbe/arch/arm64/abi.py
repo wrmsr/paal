@@ -179,16 +179,16 @@ class _Params:
 
 # layout of call's second argument (RCall)
 #
-#         13
-#  29 17 15 14 |    9    5   2  0
-#  |0..|cc|x|x|xxxx|xxxx|xxx|xx|                range
-#       |  | |    |    |   |  ` gp regs returned (0..2)
-#       |  | |    |    |   ` fp regs returned    (0..4)
-#       |  | |    |    ` gp regs passed          (0..8)
-#       |  | |     ` fp regs passed              (0..8)
-#       |  | ` indirect result register x8 used  (0..1)
-#       |  ` env pointer passed in x9            (0..1)
-#       ` calling convention (0=default, 1=preserve_gpr, 2=preserve_all)
+#  29    25      17 15 14 13    9    5   2  0
+#  |0..|xxxxxxxx|cc|x|x|xxxx|xxxx|xxx|xx|       range
+#       |        |  | |    |    |   |  ` gp regs returned (0..2)
+#       |        |  | |    |    |   ` fp regs returned    (0..4)
+#       |        |  | |    |    ` gp regs passed          (0..8)
+#       |        |  | |     ` fp regs passed              (0..8)
+#       |        |  | ` indirect result register x8 used  (0..1)
+#       |        |  ` env pointer passed in x9            (0..1)
+#       |        ` calling convention (0=default, 1=preserve_gpr, 2=preserve_all)
+#       ` skipped GP arg regs (bitmask over x0..x7 for AAPCS64 C.8 align-16 even-reg padding)
 
 
 _ARM64_RGLOB_MASK = (1 << FP) | (1 << SP) | (1 << IP1) | (1 << R18)
@@ -223,16 +223,13 @@ def arm64_argregs(r: Ref, p: list[int] | None) -> int:
     nfp = (ref_val(r) >> 9) & 15
     x8 = (ref_val(r) >> 13) & 1
     x9 = (ref_val(r) >> 14) & 1
+    skipped = (ref_val(r) >> 17) & 0xff
+    gp = ((1 << ngp) - 1) & ~skipped
     if p is not None:
-        p[0] = ngp + x8 + x9
+        p[0] = gp.bit_count() + x8 + x9
         p[1] = nfp
 
-    b = 0
-    for n in range(ngp):
-        b |= 1 << (R0 + n)
-    for n in range(nfp):
-        b |= 1 << (V0 + n)
-    return b | (x8 << R8) | (x9 << R9)
+    return (gp << R0) | (((1 << nfp) - 1) << V0) | (x8 << R8) | (x9 << R9)
 
 
 def arm64_callclobber(r: Ref, p: list[int] | None) -> int:
@@ -323,8 +320,8 @@ class _Arm64Abi:
         c.nfp = 0
         c.align = 8
 
-        if t.align > 3:
-            err('alignments larger than 8 are not supported')
+        if t.align > 4:
+            err('alignments larger than 16 are not supported')
 
         c.size = sz
         hfa_base = [KX]
@@ -351,6 +348,8 @@ class _Arm64Abi:
             c.cls[0] = KL
 
         else:
+            if t.align == 4:
+                c.align = 16
             n = 0
             while n < sz // 8:
                 c.reg[n] = gp[n]
@@ -412,6 +411,7 @@ class _Arm64Abi:
     def _argsclass(self, ins: list[Ins], i0: int, i1: int, carg: list[_Class]) -> int:
         va = False
         envc = 0
+        skipped = 0
         gpi = 0
         fpi = 0
         ngp = 8
@@ -463,9 +463,28 @@ class _Arm64Abi:
                     c.class_ |= _CSTK
 
             elif i.op in (O.parc, O.argc):
-                self._typclass(c, self._types[ref_val(i.arg0)], _GPREG[gpi:], _FPREG[fpi:])
-                if c.ngp <= ngp:
+                t = self._types[ref_val(i.arg0)]
+                self._typclass(c, t, _GPREG[gpi:], _FPREG[fpi:])
+                # AAPCS64 C.8 (standard ELF, not Apple ABI): a 16-byte-aligned non-HFA composite <= 16B
+                # aligns NGRN to the next even GPR (x0:x1, x2:x3, x4:x5, x6:x7) or goes wholly on the stack.
+                pad_gp = (
+                    1
+                    if (
+                        not self._apple
+                        and not c.ishfa
+                        and not (c.class_ & _CPTR)
+                        and c.align == 16
+                        and (gpi & 1)
+                    )
+                    else 0
+                )
+                if c.ngp + pad_gp <= ngp:
                     if c.nfp <= nfp:
+                        if pad_gp:
+                            skipped |= 1 << gpi
+                            gpi += 1
+                            ngp -= 1
+                            self._typclass(c, t, _GPREG[gpi:], _FPREG[fpi:])
                         ngp -= c.ngp
                         nfp -= c.nfp
                         gpi += c.ngp
@@ -489,7 +508,7 @@ class _Arm64Abi:
             else:
                 die('unreachable')
 
-        return envc << 14 | gpi << 5 | fpi << 9
+        return skipped << 17 | envc << 14 | gpi << 5 | fpi << 9
 
     def _stkblob(self, r: Ref, c: _Class, fn: Fn, ilp: list[Ins]) -> None:
         al = nn(c.t).align - 2  # NAlign == 3

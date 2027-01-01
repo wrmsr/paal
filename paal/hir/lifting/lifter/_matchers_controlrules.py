@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lifter_control' (fingerprint=97b62f9c37fdf0b4)."""
+"""Prebuilt compiled matcher for 'lifter_control' (fingerprint=e0e76e6c7cc3a129)."""
 import typing as ta
 
 from .controlrules import _r_branch as _h__r_branch
@@ -20,8 +20,8 @@ from .controlrules import _r_yield as _h__r_yield
 
 
 MATCHER_NAME: str = 'lifter_control'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '97b62f9c37fdf0b4cb04c4599166200615b794ad3b300b533d09cee53a80965b'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = 'e0e76e6c7cc3a12935d690a70f9b2b8dde405915e30c9a182863cfada4d35fa8'
 DISPATCH_BY: ta.Any = ('opinfo', 'control')
 RULE_NAMES: tuple[str, ...] = (
     '_r_next',

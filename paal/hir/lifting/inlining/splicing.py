@@ -58,6 +58,7 @@ from ..tracking import NotInlinedError
 from ..tracking import State
 from ..tracking import TypeFact
 from ..tracking import fixed_type
+from ..tracking import type_in
 from .common import CO_VARARGS
 from .common import CO_VARKEYWORDS
 from .common import NO_BOUND_SELF
@@ -278,7 +279,7 @@ def _prepare_splice_plan(
             return None
         vt_known = frames.known_type(req.varargs_tuple)
         if (
-            vt_known not in (tuple, list, None) or
+            (vt_known is not tuple and vt_known is not list and vt_known is not None) or
             (vt_known is list and scopes.inline is not None) or
             (vt_known is None and not _rt.type_version(tuple))
         ):
@@ -754,7 +755,7 @@ def _emit_resumed_exit(
                 if (
                     tf is None and
                     ev.type is not None and
-                    ev.type in IMMUTABLE_TYPES and
+                    type_in(ev.type, IMMUTABLE_TYPES) and
                     ev.type is not type(None)
                 ):
                     iv = _rt.type_version(ev.type)

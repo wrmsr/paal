@@ -57,6 +57,7 @@ from ...ir.optraits import NON_NULL_DEF_OPS
 from ...ir.states import FrameState
 from ...ir.values import Value
 from ...lifting.tracking import IMMUTABLE_TYPES
+from ...lifting.tracking import type_in
 from ...matching import RuleBuilder
 from ...matching import RuleSet
 from ...matching import define_matcher
@@ -207,7 +208,7 @@ class HoistLoopCtx:
                 facts.non_null.add(op)
             if isinstance(op, GuardType):
                 facts.guarded_types[op.args[0]] = (op.cls, op.version)
-                if op.cls in IMMUTABLE_TYPES:
+                if type_in(op.cls, IMMUTABLE_TYPES):
                     facts.imm_types[op.args[0]] = op.cls
             elif isinstance(op, GuardVersionSet):
                 facts.guarded_vsets.add(op.args[0])
@@ -434,7 +435,7 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
             cond_len := find_cond_len_field_uses(acc.cur_blk, acc.cur_idx, op, geom.body, geom.order, geom.idom)
     ) is not None:
         cl_gt, cl_len, cl_kill, cl_dops, cl_dleaves = cond_len
-        cl_mut_ok = cl_len.kind in IMMUTABLE_LEN_KINDS or muts.len_mut_ok(cl_len.kind)
+        cl_mut_ok = type_in(cl_len.kind, IMMUTABLE_LEN_KINDS) or muts.len_mut_ok(cl_len.kind)
         if cl_mut_ok and (geom.is_for_iter_loop or not feeds_loop_exit(cl_len, geom.body)):
             flkey: tuple[ta.Any, ...] = ('field_len', arg, op.offset, cl_len.kind)
             prev_fl = facts.pre_field_lens.get((strip_dup(arg), op.offset, cl_len.kind))
@@ -741,14 +742,14 @@ def _h_guard_type(ctx: HoistLoopCtx, op: GuardType) -> bool:
     muts, facts, acc = ctx.muts, ctx.facts, ctx.acc
     arg = op.args[0]
     base = ctx.invariant_base(arg)
-    if acc.doms_all_be and op.cls in IMMUTABLE_TYPES:
+    if acc.doms_all_be and type_in(op.cls, IMMUTABLE_TYPES):
         if base is not None and base in facts.non_null:
             op.args[0] = base
             return ctx.hoist_single(op, (GuardType, base, id(op.cls), op.version))
     elif (
             muts.frame_safe_ok and
             (
-                (acc.doms_all_be and (muts.nc_ok or op.cls in IMMUTABLE_OB_TYPE_CLASSES)) or
+                (acc.doms_all_be and (muts.nc_ok or type_in(op.cls, IMMUTABLE_OB_TYPE_CLASSES))) or
                 (muts.nc_ok and base is not None and facts.cond_gt_cands.get(base) == (op.cls, op.version))
             )
     ):
@@ -775,7 +776,7 @@ def _h_guard_type(ctx: HoistLoopCtx, op: GuardType) -> bool:
 def _h_length(ctx: HoistLoopCtx, op: Length) -> bool:
     geom, muts, facts, acc = ctx.geom, ctx.muts, ctx.facts, ctx.acc
     arg = op.args[0]
-    if op.kind in IMMUTABLE_LEN_KINDS:
+    if type_in(op.kind, IMMUTABLE_LEN_KINDS):
         if geom.is_invariant(arg) and facts.imm_types.get(arg) is op.kind:
             return ctx.hoist_single(op, (Length, arg, op.kind))
         return False
@@ -990,7 +991,10 @@ def _h_guard_global(ctx: HoistLoopCtx, op: GuardGlobal) -> bool:
     muts = ctx.muts
     if muts.nc_ok and not muts.has_dict_mut and (
             muts.heap_hoist_ok or
-            type(op.obj) in (type, types.FunctionType, types.BuiltinFunctionType, types.ModuleType, tuple, frozenset)
+            type_in(
+                type(op.obj),
+                (type, types.FunctionType, types.BuiltinFunctionType, types.ModuleType, tuple, frozenset),
+            )
     ):
         return ctx.hoist_single(
             op,
@@ -1002,15 +1006,16 @@ def _h_guard_global(ctx: HoistLoopCtx, op: GuardGlobal) -> bool:
 
 def _h_guard_cell(ctx: HoistLoopCtx, op: GuardCell) -> bool:
     muts, acc = ctx.muts, ctx.acc
+    otp = type(op.obj)
     if (
             muts.nc_ok and
             not muts.has_delete_field and
             CELL_REF not in muts.stored_offsets and
             (
                 muts.heap_hoist_ok or
-                type(op.obj) in (type, types.FunctionType, types.BuiltinFunctionType, types.ModuleType)
+                type_in(otp, (type, types.FunctionType, types.BuiltinFunctionType, types.ModuleType))
             ) and
-            (acc.doms_all_be or type(op.obj) in (type, types.FunctionType, types.BuiltinFunctionType))
+            (acc.doms_all_be or type_in(otp, (type, types.FunctionType, types.BuiltinFunctionType)))
     ):
         return ctx.hoist_single(op, (GuardCell, id(op.cell), id(op.obj)), nc_needed=True)
     return False

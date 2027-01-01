@@ -2702,6 +2702,7 @@ RT_HELPER("rt_call_ex", call_ex);
 
 
 static PyTypeObject *partial_type = NULL;
+static PyObject *partial_placeholder = NULL;
 static Py_ssize_t partial_func_off = -1;
 static Py_ssize_t partial_args_off = -1;
 static Py_ssize_t partial_kw_off = -1;
@@ -2759,11 +2760,24 @@ partial_setup(PyTypeObject *type)
         return false;
     }
 
+    PYREF ft_mod = PyImport_ImportModule("_functools");
+    if (ft_mod == NULL) {
+        PyErr_Clear();
+        return false;
+    }
+
+    PYREF ph = PyObject_GetAttrString(ft_mod, "Placeholder");
+    if (ph == NULL) {
+        PyErr_Clear();
+        return false;
+    }
+
     RUNTIME_LOCK_GUARD();
     if (partial_type == NULL) {
         partial_func_off = f_off;
         partial_args_off = a_off;
         partial_kw_off = k_off;
+        partial_placeholder = Py_NewRef(ph);
         Py_INCREF(type);
         _Py_atomic_store_ptr_release(&partial_type, type);
     }
@@ -2831,6 +2845,9 @@ typedef struct {
     PyObject *orig_p_func;
     PyObject *p_args;
     PyObject *orig_p_kw;
+    PyObject *dunder_inst;
+    PyTypeObject *orig_call_tp;
+    uint32_t orig_call_ver;
     bool direct_ok;
 } MapCtorDirectCtx;
 
@@ -2852,6 +2869,17 @@ map_ctor_direct_still_ok(MapCtorDirectCtx *c)
     ) {
         c->direct_ok = false;
         return false;
+    }
+
+    if (c->dunder_inst != NULL) {
+        if (
+            c->orig_call_ver == 0 ||
+            Py_TYPE(c->dunder_inst) != c->orig_call_tp ||
+            _Py_atomic_load_uint_relaxed(&c->orig_call_tp->tp_version_tag) != c->orig_call_ver
+        ) {
+            c->direct_ok = false;
+            return false;
+        }
     }
 
     if (c->is_partial) {
@@ -2908,19 +2936,36 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                 PyTuple_GET_SIZE(pa) <= 4 &&
                 (pk == NULL || (PyDict_CheckExact(pk) && PyDict_GET_SIZE(pk) == 0))
             ) {
-                inner = pf;
-                pyref_reset(&p_args_ref, Py_XNewRef(pa));
-                orig_p_func = pf;
-                orig_p_kw = pk;
-                prefix_items = _PyTuple_ITEMS(pa);
-                n_prefix = (int)(PyTuple_GET_SIZE(pa));
-                is_partial = true;
+                PyObject *const *pa_items = _PyTuple_ITEMS(pa);
+                Py_ssize_t pa_n = PyTuple_GET_SIZE(pa);
+                PyObject *ph = partial_placeholder;
+                bool has_placeholder = false;
+
+                for (Py_ssize_t j = 0; j < pa_n; j++) {
+                    if (pa_items[j] == ph) {
+                        has_placeholder = true;
+                        break;
+                    }
+                }
+
+                if (!has_placeholder) {
+                    inner = pf;
+                    pyref_reset(&p_args_ref, Py_XNewRef(pa));
+                    orig_p_func = pf;
+                    orig_p_kw = pk;
+                    prefix_items = pa_items;
+                    n_prefix = (int)(pa_n);
+                    is_partial = true;
+                }
             }
         }
 
         PyObject *target = inner;
         PyObject *self_obj = NULL;
         PYREF dunder_ref = NULL;
+        PyObject *dunder_inst = NULL;
+        PyTypeObject *orig_call_tp = NULL;
+        uint32_t orig_call_ver = 0;
 
         if (Py_TYPE(inner) == &PyMethod_Type) {
             target = ((PyMethodObject *)inner)->im_func;
@@ -2931,6 +2976,9 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
             if (dunder_ref) {
                 self_obj = inner;
                 target = dunder_ref;
+                dunder_inst = inner;
+                orig_call_tp = Py_TYPE(inner);
+                orig_call_ver = _Py_atomic_load_uint_relaxed(&orig_call_tp->tp_version_tag);
             }
         }
 
@@ -2957,13 +3005,16 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                     .plan = &plan,
                     .target = target,
                     .orig_code = (PyObject *)code,
-                    .orig_defaults = plan.defaults,
+                    .orig_defaults = ((PyFunctionObject *)target)->func_defaults,
                     .expected_ivers = _Py_atomic_load_uintptr_relaxed(&clean_ivers),
                     .is_partial = is_partial,
                     .fn_obj = fn_obj,
                     .orig_p_func = orig_p_func,
                     .p_args = p_args_ref,
                     .orig_p_kw = orig_p_kw,
+                    .dunder_inst = dunder_inst,
+                    .orig_call_tp = orig_call_tp,
+                    .orig_call_ver = orig_call_ver,
                     .direct_ok = true,
                 };
 

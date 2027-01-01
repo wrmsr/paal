@@ -214,7 +214,7 @@ def class_name(cls: type) -> str:
 
 def describe(obj: object) -> str:
     tp = type(obj)
-    if tp in _PLAIN_REPR:
+    if type(tp) is type and tp in _PLAIN_REPR:
         return repr(obj)[:40]
     if tp is types.FunctionType:
         return f'<function {ta.cast(types.FunctionType, obj).__qualname__}>'

@@ -618,8 +618,11 @@ class PackReader:
             meta_raw = _pread_exact(fd, arch_len + epoch_len, _HDR_STRUCT.size)
             if (zlib.crc32(hdr_raw[:_HDR_PREFIX.size] + meta_raw) & 0xFFFF_FFFF) != hdr_crc:
                 raise PackFormatError('header CRC32 mismatch')
-            arch = meta_raw[:arch_len].decode('utf-8')
-            epoch = meta_raw[arch_len:].decode('utf-8')
+            try:
+                arch = meta_raw[:arch_len].decode('utf-8')
+                epoch = meta_raw[arch_len:].decode('utf-8')
+            except UnicodeDecodeError as exc:
+                raise PackFormatError(f'invalid UTF-8 in pack header metadata: {exc}') from exc
 
             idx_stored = _pread_exact(fd, index_len, index_offset)
             if (zlib.crc32(idx_stored) & 0xFFFF_FFFF) != index_crc:

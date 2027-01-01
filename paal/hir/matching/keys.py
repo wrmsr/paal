@@ -37,7 +37,7 @@ from .rules import RuleSet
 ##
 
 
-MATCHER_FORMAT_VERSION = 2
+MATCHER_FORMAT_VERSION = 3
 
 
 @cached_nullary

@@ -19,6 +19,7 @@ from ...mir.nodes import Value as MirValue
 from ..ir.ops import Const
 from ..ir.reps import Rep
 from ..ir.values import Value
+from ..lifting.tracking import type_in
 from ..lowering.assets import RuntimeAssets
 from ..lowering.mirstate import MirEmitter
 from .tags import ARRAY_DBL
@@ -51,7 +52,7 @@ def is_pure_key_const_tuple(obj: object, depth: int = 0) -> bool:
         return False
     for el in obj:
         tp: ta.Any = type(el)
-        if tp in _PURE_CONST_LEAVES:
+        if type_in(tp, _PURE_CONST_LEAVES):
             continue
         if tp is tuple:
             if depth >= 2 or not is_pure_key_const_tuple(el, depth + 1):
@@ -128,7 +129,7 @@ def record_now(word: int, tp: type, *, big_int: bool = False, impure_tuple: bool
             if impure_tuple:
                 _rt.atomic_write_u64(word, IMPURE_TUPLE)
 
-        elif tp in (int, float) and cur in (id(int), id(float), NUMBER, BIG_INT):
+        elif (tp is int or tp is float) and cur in (id(int), id(float), NUMBER, BIG_INT):
             _rt.atomic_write_u64(word, NUMBER)
 
         elif tp is _array.array and cur in (id(_array.array), *ARRAY_INT_SENTINELS, ARRAY_DBL):

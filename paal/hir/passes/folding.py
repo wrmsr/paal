@@ -39,6 +39,7 @@ from ..ir.reps import Rep
 from ..ir.values import Phi
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
+from ..lifting.tracking import type_in
 from ..matching import CompiledMatcher
 from ..matching import FusionRuleSet
 from ..matching import RuleSet
@@ -265,7 +266,7 @@ class FoldConstants(Pass):
                             vt = phi_types.get(sv)
                         else:
                             vt = None
-                        if vt not in IMMUTABLE_TYPES:
+                        if not type_in(vt, IMMUTABLE_TYPES):
                             ok = False
                             break
                         if inferred is None:

@@ -247,7 +247,10 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
 
     def match(self, ctx: CtxT, node: ta.Any) -> ResT | None:
         key = type(node) if self.dispatch_by == 'type' else self._extract_key(node)
-        fn = self.table.get(key)
+        try:
+            fn = self.table.get(key)
+        except TypeError:
+            fn = None
         if fn is not None:
             return fn(ctx, node)
         fb = self.fallback
@@ -256,7 +259,10 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
         return None
 
     def match_key(self, ctx: CtxT, key: ta.Any, node: ta.Any) -> ResT | None:
-        fn = self.table.get(key)
+        try:
+            fn = self.table.get(key)
+        except TypeError:
+            fn = None
         if fn is not None:
             return fn(ctx, node)
         fb = self.fallback
@@ -266,7 +272,10 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
 
     def match_stateless(self, node: ta.Any) -> ResT | None:
         key = type(node) if self.dispatch_by == 'type' else self._extract_key(node)
-        fn = self.table.get(key)
+        try:
+            fn = self.table.get(key)
+        except TypeError:
+            fn = None
         if fn is not None:
             return fn(node)
         fb = self.fallback
@@ -275,7 +284,10 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
         return None
 
     def match_key_stateless(self, key: ta.Any, node: ta.Any) -> ResT | None:
-        fn = self.table.get(key)
+        try:
+            fn = self.table.get(key)
+        except TypeError:
+            fn = None
         if fn is not None:
             return fn(node)
         fb = self.fallback
@@ -284,7 +296,10 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
         return None
 
     def dispatch_for(self, key: ta.Any) -> ta.Callable[..., ResT | None] | None:
-        return self.table.get(key)
+        try:
+            return self.table.get(key)
+        except TypeError:
+            return None
 
     def render_pregen_module(self, *, target_module: str | None = None) -> str:
         return self.source.render_pregen_module(target_module=target_module)

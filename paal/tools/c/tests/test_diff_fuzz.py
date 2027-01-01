@@ -24,8 +24,12 @@ from ..configs import LinkConfig
 from ..configs import OptimizeConfig
 from ..driver import CompilerDriver
 from ..driver import SourceInput
+from ..errors import CCompilerError
 from ..link import LinkInput
 from ..probe import HostToolchainProber
+from ..targets import target_darwin_arm64
+from ..targets import target_linux_amd64
+from ..targets import target_linux_arm64
 
 
 ##
@@ -194,3 +198,95 @@ def test_mini_c11_differential_fuzz(tmp_path) -> None:
             assert got_run.stdout == ref_run.stdout, (
                 f'seed={seed} O{opt_level} mismatch:\n  ref={ref_run.stdout!r}\n  got={got_run.stdout!r}'
             )
+
+
+def test_mini_c11_abi_cafe_cross_target() -> None:
+    """Zero-dep Darwin-safe randomized C11 composite ABI codegen sweep across AMD64, Linux ARM64, and Darwin ARM64."""
+
+    rng = random.Random(51001)
+    prims = (
+        ('signed char', 1),
+        ('unsigned char', 1),
+        ('short', 2),
+        ('int', 4),
+        ('unsigned int', 4),
+        ('long long', 8),
+        ('float', 4),
+        ('double', 8),
+    )
+    decls = []
+    funcs = []
+    for idx in range(24):
+        tname = f'T{idx}'
+        is_union = rng.random() < 0.25
+        is_packed = (not is_union) and (rng.random() < 0.25)
+        fields = []
+        for fi in range(rng.randint(1, 4)):
+            pty, palign = rng.choice(prims)
+            if (not is_union) and rng.random() < 0.15 and pty in ('int', 'unsigned int'):
+                fields.append(f'{pty} f{fi} : {rng.randint(1, 15)};')
+            elif rng.random() < 0.20:
+                fields.append(f'{pty} f{fi}[{rng.randint(1, 3)}];')
+            else:
+                al = ''
+                if (not is_packed) and (not is_union) and rng.random() < 0.20:
+                    choices = [a for a in (4, 8, 16) if a >= palign]
+                    al = f'_Alignas({rng.choice(choices)}) '
+                fields.append(f'{al}{pty} f{fi};')
+        kw = 'union' if is_union else 'struct'
+        attr = ' __attribute__((packed))' if is_packed else ''
+        decls.append(f'typedef {kw}{attr} {{ {" ".join(fields)} }} {tname};')
+        funcs.append(
+            f'{tname} id_{tname}(long long p0, {tname} v, long long tail) {{ (void)p0; (void)tail; return v; }}',
+        )
+
+    src = '\n'.join(decls) + '\n' + '\n'.join(funcs) + '\n'
+    drv = CompilerDriver(verify_ir=True)
+    for targ in (target_linux_amd64(), target_linux_arm64(), target_darwin_arm64()):
+        res = drv.compile_unit(
+            SourceInput('abi_cafe.c', src),
+            config=CompileConfig(target=targ, optimize=OptimizeConfig(level=2)),
+        )
+        assert len(res.object_bytes) > 0
+
+
+def test_mini_c11_frontend_crash_fuzz() -> None:
+    """Zero-dep Darwin-safe frontend/preprocessor/parser/layout mutation fuzzer: only CCompilerError is allowed."""
+
+    drv = CompilerDriver(verify_ir=True)
+    cfg = CompileConfig(target=target_linux_amd64(), optimize=OptimizeConfig(level=1))
+
+    hostile_seeds = (
+        'struct S { struct S x; }; int f(void) { return sizeof(struct S); }\n',
+        'int a[-5];\n',
+        'int a[1000000000000000000LL];\n',
+        'struct B { int x : -3; };\n',
+        'int f(void) { return __builtin_clz(); }\n',
+        'int f(void) { return __builtin_memcpy(); }\n',
+        'int f(void) { return __atomic_load_n(); }\n',
+        '#define P(a, b) a ## b\n#if P(1, x)\nint x;\n#endif\n',
+        '#if 0 ? (1 / 0) : 1\nint ok = 1;\n#endif\n',
+        'typedef int T; T f(T x) { return x + 1; }\n',
+    )
+    tokens = (
+        'int', 'struct', 'union', 'enum', 'const', 'volatile', '_Alignas(16)', '(', ')', '{', '}', '[', ']', ';', ',',
+        ':', '0', '-1', '1x', 'a', 'b', '*', '&', '++', '+=', '?', '#if', '#define', '##',
+        '__builtin_ctz', '__atomic_fetch_add', 'sizeof', '_Generic', 'return',
+    )
+    rng = random.Random(51002)
+    cases = list(hostile_seeds)
+    for _ in range(140):
+        base = rng.choice(hostile_seeds)
+        if rng.random() < 0.5:
+            # Mutate a real seed
+            pos = rng.randrange(len(base))
+            mut = base[:pos] + rng.choice(tokens) + ' ' + base[pos:]
+        else:
+            mut = ' '.join(rng.choice(tokens) for _ in range(rng.randint(2, 16))) + '\n'
+        cases.append(mut)
+
+    for idx, src in enumerate(cases):
+        try:
+            drv.compile_unit(SourceInput(f'mut_{idx}.c', src), config=cfg)
+        except CCompilerError:
+            pass

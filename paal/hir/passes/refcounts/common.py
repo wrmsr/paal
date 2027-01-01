@@ -52,14 +52,14 @@ def is_pod_struct(cls: object) -> bool:
 
 
 # Exact types whose every instance is immortal in CPython 3.15.
-IMMORTAL_TYPES = (
+IMMORTAL_TYPES: frozenset[type] = frozenset((
     bool,
     type(None),
-)
+))
 
 # Non-None built-in scalar types with no finalizer: storing one into a field/list/dict slot almost always overwrites
 # another scalar (or None/immortal), making its Release safe to mark `quiet=True` (cold path checks NO_FINALIZER).
-SCALAR_NO_FIN = frozenset({
+SCALAR_NO_FIN: frozenset[type] = frozenset({
     int,
     float,
     str,

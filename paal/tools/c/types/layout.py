@@ -1,8 +1,10 @@
 """Target-dependent C11 ABI type layout calculator and arithmetic conversion rules."""
 import typing as ta
 
+from ....asm.arches import Arch
 from ....utils import dataclasses as dc
 from ..errors import TypeCheckError
+from ..targets import TargetOs
 from ..targets import TargetSpec
 from .model import C_DOUBLE
 from .model import C_FLOAT
@@ -89,6 +91,7 @@ class LayoutCalculator:
         self._target = target
         self._records = records
         self._cache: dict[int, RecordLayout] = {}
+        self._in_progress: set[int] = set()
 
     @property
     def target(self) -> TargetSpec:
@@ -174,7 +177,10 @@ class LayoutCalculator:
             if ty.length is None:
                 raise TypeCheckError('sizeof applied to incomplete array type')
 
-            return ty.length * self.size_of(ty.elem)
+            total = ty.length * self.size_of(ty.elem)
+            if total > 0x7FFFFFFFFFFFFFFF:
+                raise TypeCheckError(f'array size ({total} bytes) exceeds maximum object size')
+            return total
 
         if isinstance(ty, RecordRefType):
             return self.record_layout(ty.record_id).size
@@ -226,7 +232,14 @@ class LayoutCalculator:
         if not rdef.is_complete or rdef.fields is None:
             raise TypeCheckError(f'incomplete record type: {rdef.tag or "<anonymous>"}')
 
-        layout = self._compute_record_layout(rdef)
+        if record_id in self._in_progress:
+            raise TypeCheckError(f'recursive record type: {rdef.tag or "<anonymous>"}')
+
+        self._in_progress.add(record_id)
+        try:
+            layout = self._compute_record_layout(rdef)
+        finally:
+            self._in_progress.discard(record_id)
         self._cache[record_id] = layout
         return layout
 
@@ -238,17 +251,21 @@ class LayoutCalculator:
         max_align = 1
         packed = rdef.is_packed
         pack_align = rdef.pack_align
+        is_aapcs64_elf = self._target.arch is Arch.ARM64 and self._target.os is not TargetOs.DARWIN
 
         if rdef.is_union:
             max_size = 0
             for f in fields:
-                base_align = 1 if (packed or f.is_packed) else self.align_of(f.ty)
+                nat_align = self.align_of(f.ty)
+                base_align = 1 if (packed or f.is_packed) else nat_align
                 f_align = max(base_align, f.align_override) if f.align_override is not None else base_align
                 if pack_align is not None:
                     f_align = min(f_align, pack_align)
                 f_size = 0 if (isinstance(f.ty, ArrayType) and f.ty.length is None) else self.size_of(f.ty)
-                if f.bit_width is None or (f.bit_width > 0 and f.name is not None):
+                if f.bit_width is None or (f.bit_width > 0 and (f.name is not None or is_aapcs64_elf)):
                     max_align = max(max_align, f_align)
+                elif f.bit_width == 0 and is_aapcs64_elf:
+                    max_align = max(max_align, nat_align)
                 max_size = max(max_size, f_size)
                 fl = FieldLayout(
                     f.name,
@@ -278,11 +295,13 @@ class LayoutCalculator:
 
             if f.bit_width is not None:
                 if f.bit_width == 0:
-                    # Zero-width bitfield aligns to the next natural storage unit boundary (even under #pragma pack).
-                    zero_align = 1 if f_packed else nat_align
-                    bit_pos = align_up(bit_pos, zero_align * 8)
+                    # Zero-width bitfield aligns to the next natural storage unit boundary (even when packed).
+                    # On ELF AAPCS64 (not Apple Darwin), it also contributes natural alignment to the container.
+                    bit_pos = align_up(bit_pos, nat_align * 8)
+                    if is_aapcs64_elf:
+                        max_align = max(max_align, nat_align)
                     continue
-                if f.name is not None:
+                if f.name is not None or is_aapcs64_elf:
                     max_align = max(max_align, f_align)
                 bf_packed = f_packed or (pack_align is not None and f_size > pack_align)
                 if not bf_packed:

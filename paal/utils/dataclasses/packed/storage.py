@@ -329,6 +329,9 @@ def _emit_setitem_and_delitem(w: PyWriter, plan: PackedPlan, refs: set[Ref]) -> 
                 w.line('del dummy[idx]')
                 w.line('self._n = len(dummy)')
         with w.block('else:'):
+            with w.block(f'if isinstance(idx, {int_id}):'):
+                w.line('del self[int(idx)]')
+                w.line('return')
             w.line(
                 f'raise {type_err_id}(f"Packed indices must be integers or slices, not {{{type_id}(idx).__name__}}")',
             )
@@ -427,6 +430,12 @@ def _emit_mutations(w: PyWriter, plan: PackedPlan, refs: set[Ref]) -> None:
         with w.block('elif idx > n:'):
             w.line('idx = n')
         if stride > 0:
+            with w.block(f'if icls is {PACKED_VIEW_ATTR}:'):
+                w.line('vo = item._off')
+                w.line(f'raw_view = bytes(item._vec._buf[vo:vo + {stride}])')
+                if plan.has_objs:
+                    w.line('src = item._vec')
+                    w.line(f'si = vo // {stride}')
             with w.block('if n == self._cap:'):
                 w.line('self._grow()')
             with w.block('if idx < n:'):
@@ -435,15 +444,15 @@ def _emit_mutations(w: PyWriter, plan: PackedPlan, refs: set[Ref]) -> None:
             with w.block(f'if icls is {OWNER_CLS_IDENT}:'):
                 _emit_pack_owner(w, plan, 'off', 'item', refs)
             with w.block('else:'):
-                w.line('vo = item._off')
-                w.line(f'self._buf[off:off + {stride}] = item._vec._buf[vo:vo + {stride}]')
+                w.line(f'self._buf[off:off + {stride}] = raw_view')
         if plan.has_objs:
             with w.block(f'if icls is {OWNER_CLS_IDENT}:'):
                 for oc in plan.obj_cols:
                     w.line(f'self.{oc.col_attr}.insert(idx, item.{oc.slot_name})')
             with w.block('else:'):
-                w.line('src = item._vec')
-                w.line(f'si = item._off // {stride}' if stride > 0 else 'si = item._idx')
+                if stride == 0:
+                    w.line('src = item._vec')
+                    w.line('si = item._idx')
                 for oc in plan.obj_cols:
                     w.line(f'self.{oc.col_attr}.insert(idx, src.{oc.col_attr}[si])')
         w.line('self._n = n + 1')

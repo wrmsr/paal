@@ -136,7 +136,7 @@ class _Analysis:
 
 def _pure_sort_key(obj: object) -> tuple[int, ta.Any] | None:
     tp = type(obj)
-    rank = _PURE_KEY_SORT_RANK.get(tp)
+    rank = _PURE_KEY_SORT_RANK.get(tp) if type(tp) is type else None
     if rank is None:
         return None
     if tp is type(None):
@@ -187,7 +187,7 @@ def _encode_const_value(obj: object, sym: RefSymbolizer, *, depth: int = 0) -> O
             return None
         items: list[ObjRef] = []
         for elem in tup:
-            if type(elem) in _CONST_VALUE_TYPES:
+            if type(type(elem)) is type and type(elem) in _CONST_VALUE_TYPES:
                 eref = _encode_const_value(elem, sym, depth=depth + 1)
                 if eref is None:
                     return None
@@ -237,7 +237,7 @@ def _encode_const_value(obj: object, sym: RefSymbolizer, *, depth: int = 0) -> O
             kref = _encode_const_value(dk, sym, depth=depth + 1)
             if kref is None:
                 return None
-            if type(dv) in _CONST_VALUE_TYPES:
+            if type(type(dv)) is type and type(dv) in _CONST_VALUE_TYPES:
                 vref = _encode_const_value(dv, sym, depth=depth + 1)
                 if vref is None:
                     return None

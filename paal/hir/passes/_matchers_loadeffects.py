@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'forward_loads_effects' (fingerprint=00e4298af38006b8)."""
+"""Prebuilt compiled matcher for 'forward_loads_effects' (fingerprint=492cdee1e650e2a6)."""
 import typing as ta
 
 from ..ir.ops import ArrayAppendInt as _T_ArrayAppendInt
@@ -73,8 +73,8 @@ from .loadrules import _ef_virtual_tuple_iter as _h__ef_virtual_tuple_iter
 
 
 MATCHER_NAME: str = 'forward_loads_effects'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '00e4298af38006b81aa74389f96cf6961bfb6cf4628af0faeffa8f5ce9d448ee'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = '492cdee1e650e2a6dc1cc5c71889c4282e57537dc1011c0908a61d9760ada506'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_ef_store_member',

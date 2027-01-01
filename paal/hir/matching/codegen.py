@@ -224,6 +224,17 @@ class _FnEmitter:
             return syms[0]
         return '(' + ' | '.join(syms) + ')'
 
+    def _bind_identity(self, val: ta.Any) -> str:
+        # Only `None`, `True`, and `False` are guaranteed singletons safe to inline as literals for `is`.
+        # Any other value (e.g. `float`, `int`, `str`, `tuple`) must bind the exact object reference.
+        if val is None or type(val) is bool:
+            return repr(val)
+        if isinstance(val, type):
+            return self._bindings.bind_type(val)
+        if isinstance(val, enum.Enum) and val.name and val.name.isidentifier():
+            return self._bindings.bind('E', f'{type(val).__name__}_{val.name}', val)
+        return self._bindings.bind('C', _key_hint(val), val)
+
     def _render_test(
             self,
             t: Test,
@@ -252,7 +263,7 @@ class _FnEmitter:
         if isinstance(t, ValTest):
             v = self._ensure_path(t.path, env, args_env)
             if t.op == 'is':
-                rhs = self._bindings.bind_value(t.value)
+                rhs = self._bind_identity(t.value)
                 return f'{v} is {rhs}'
             if t.op == 'eq':
                 rhs = self._bindings.bind_value(t.value)
@@ -287,7 +298,7 @@ class _FnEmitter:
             if isinstance(inner, ValTest):
                 v = self._ensure_path(inner.path, env, args_env)
                 if inner.op == 'is':
-                    rhs = self._bindings.bind_value(inner.value)
+                    rhs = self._bind_identity(inner.value)
                     return f'{v} is not {rhs}'
                 if inner.op == 'eq':
                     rhs = self._bindings.bind_value(inner.value)
@@ -389,7 +400,7 @@ class _FnEmitter:
                     rhs = self._bindings.bind_type(br.key)
                     header = f'{kw} {disc_var} is {rhs}:'
                 elif node.kind == 'val_is':
-                    rhs = self._bindings.bind_value(br.key)
+                    rhs = self._bind_identity(br.key)
                     header = f'{kw} {disc_var} is {rhs}:'
                 else:
                     rhs = self._bindings.bind_value(br.key)

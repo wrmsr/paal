@@ -76,6 +76,7 @@ from ...ir.states import CalleeFrame
 from ...ir.states import FrameState
 from ...ir.states import StackEntry
 from ...ir.values import Value
+from ...lifting.tracking import type_in
 from ..guards import is_non_clobbering
 
 
@@ -114,7 +115,7 @@ HOIST_FLOAT_BINOPS = frozenset({
     'mul',
 })
 
-IMMUTABLE_LEN_KINDS = frozenset({
+IMMUTABLE_LEN_KINDS: frozenset[type] = frozenset({
     tuple,
     str,
     bytes,
@@ -697,20 +698,22 @@ def find_fused_bool(
 
 def dict_hoist_key(k: Value) -> tuple[ta.Any, ...]:
     if isinstance(k, Const):
-        if type(k.obj) in (str, int, bytes, bool):
-            return ('const', type(k.obj), k.obj)
-        if type(k.obj) is sentinel:
+        ktp = type(k.obj)
+        if type_in(ktp, (str, int, bytes, bool)):
+            return ('const', ktp, k.obj)
+        if ktp is sentinel:
             return ('const_id', id(k.obj))
     return ('val', k)
 
 
 def is_pure_dict_key(k: Value, key_type: type | None, imm_types: dict[Value, type]) -> bool:
     if isinstance(k, Const):
-        return type(k.obj) in (str, int, bytes, bool, sentinel)
+        return type_in(type(k.obj), (str, int, bytes, bool, sentinel))
+    it = imm_types.get(k)
     return (
-        key_type in (str, int, sentinel) or
-        imm_types.get(k) in (str, int, sentinel) or
-        k.type in (str, int, sentinel)
+        key_type is str or key_type is int or key_type is sentinel or
+        it is str or it is int or it is sentinel or
+        k.type is str or k.type is int or k.type is sentinel
     )
 
 
@@ -817,7 +820,7 @@ def is_frame_safe_loop(body: set[Block]) -> tuple[bool, list[BackEdge]]:
                             isinstance(term.state.stack[-2].value, VIRTUAL_ITERS) or
                             (
                                 isinstance(it := term.state.stack[-2].value, GetIter) and
-                                it.kind in (range, list, tuple, str, bytes)
+                                type_in(it.kind, (range, list, tuple, str, bytes))
                             )
                         )
                     )
@@ -974,7 +977,7 @@ def is_non_clobbering_loop(
                             isinstance(term.state.stack[-2].value, VIRTUAL_ITERS) or
                             (
                                 isinstance(it := term.state.stack[-2].value, GetIter) and
-                                it.kind in (range, list, tuple, str, bytes)
+                                type_in(it.kind, (range, list, tuple, str, bytes))
                             )
                         )
                     )

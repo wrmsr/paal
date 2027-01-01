@@ -589,7 +589,7 @@ _PRIM_KIND_TYPE: ta.Mapping[str, type] = frozendict({
 
 def _pure_key_token(obj: object) -> tuple[type, object] | None:
     tp = type(obj)
-    if tp not in _PURE_KEY_TYPES:
+    if type(tp) is not type or tp not in _PURE_KEY_TYPES:
         return None
     if tp is float:
         return (float, struct.pack('<d', ta.cast(float, obj)))

@@ -66,6 +66,7 @@ from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Value
+from ..lifting.tracking import type_in
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
@@ -74,7 +75,7 @@ from ..matching import define_matcher
 ##
 
 
-IMMUTABLE_LEN_KINDS = frozenset({
+IMMUTABLE_LEN_KINDS: frozenset[type] = frozenset({
     tuple,
     str,
     bytes,
@@ -131,13 +132,19 @@ def dict_key_sig(k: Value, key_type: type | None, *, strict: bool = False) -> Di
     if k.rep is Rep.INT:
         return ('val', k)
     if isinstance(k, Const):
-        if type(k.obj) in (str, int, bytes, bool):
-            return ('const', type(k.obj), k.obj)
-        if not strict or type(k.obj) in (type(None), type, sentinel):
+        ktp = type(k.obj)
+        if type_in(ktp, (str, int, bytes, bool)):
+            return ('const', ktp, k.obj)
+        if not strict or ktp is type(None) or ktp is type or ktp is sentinel:
             return ('const_id', id(k.obj))
         return None
 
-    if key_type in (str, int, sentinel) or k.type in (str, int, bytes, bool, sentinel):
+    if (
+            key_type is str or
+            key_type is int or
+            key_type is sentinel or
+            type_in(k.type, (str, int, bytes, bool, sentinel))
+    ):
         return ('val', k)
     return None
 
@@ -464,7 +471,7 @@ def _rd_type_of(ctx: MutForwardCtx, op: TypeOf) -> bool:
 
 @_rb_read.on()
 def _rd_length(ctx: MutForwardCtx, op: Length) -> bool:
-    if op.kind in IMMUTABLE_LEN_KINDS:
+    if type_in(op.kind, IMMUTABLE_LEN_KINDS):
         return False
     st = ctx.state
     obj = strip_dup(op.args[0])

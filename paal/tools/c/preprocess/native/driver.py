@@ -26,6 +26,8 @@ from .pptok import tokenize_pp
 ##
 
 
+_MAX_INCLUDE_DEPTH: int = 200
+
 _SUPPORTED_BUILTINS: frozenset[str] = frozenset({
     '__builtin_expect',
     '__builtin_expect_with_probability',
@@ -250,6 +252,11 @@ class _PpSession:
             self._define_simple(key, val)
 
     def process_file(self, source: str, filename: str, *, dir_index: int = -1) -> None:
+        if len(self._file_stack) >= _MAX_INCLUDE_DEPTH:
+            raise PreprocessError(
+                f'#include nested too deeply ({_MAX_INCLUDE_DEPTH})',
+                location=SourceLocation(self._cur_file, 1),
+            )
         prev_file = self._cur_file
         self._cur_file = filename
         self._file_stack.append((filename, dir_index))
@@ -337,7 +344,13 @@ class _PpSession:
                 elif dname == 'line':
                     exp = self._expander.expand(rest)
                     if exp and exp[0].kind is PpKind.NUMBER:
-                        new_ln = int(exp[0].text)
+                        try:
+                            new_ln = int(exp[0].text, 10)
+                        except ValueError as exc:
+                            raise PreprocessError(
+                                f'invalid #line number: {exp[0].text!r}',
+                                location=SourceLocation(filename, dline),
+                            ) from exc
                         new_fn = exp[1].text[1:-1] if len(exp) > 1 and exp[1].kind is PpKind.STRING else filename
                         self._emit_line_marker(new_ln, new_fn)
                         emitted_line = new_ln

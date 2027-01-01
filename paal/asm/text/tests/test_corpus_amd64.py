@@ -143,3 +143,57 @@ def test_label_difference_data_items_and_word_width() -> None:
         ours = ElfReader().read(ElfWriter(Arch.AMD64).write(mod))
         ref = ElfReader().read(assemble_object(TRIPLE, asm))
         assert ours.section_bytes('.text') == ref.section_bytes('.text')
+
+
+def test_bare_call_and_jmp_branch_aliases() -> None:
+    """Unsuffixed `call` and indirect `call *%rax`/`jmp *%rcx` match GAS/`llvm-mc`."""
+
+    from ...sections import SectionKind
+
+    asm = (
+        '.text\n'
+        'fn:\n'
+        '\tcall .Lloc\n'
+        '\tcall ext_sym\n'
+        '\tcall *%rax\n'
+        '\tjmp *%rcx\n'
+        '\tjmpq *%rdx\n'
+        '\tjmp .Lloc\n'
+        '\tjmp ext_sym\n'
+        '.Lloc:\n'
+        '\tret\n'
+    )
+    mod = assemble_text(asm, Arch.AMD64)
+    sec = next(s for s in mod.sections if s.kind is SectionKind.TEXT)
+    assert len(sec.data) > 0
+    if find_tool('llvm-mc') is not None:
+        ours = ElfReader().read(ElfWriter(Arch.AMD64).write(mod))
+        ref = ElfReader().read(assemble_object(TRIPLE, asm))
+        assert ours.section_bytes('.text') == ref.section_bytes('.text')
+
+
+def test_malformed_and_oversized_directives_fail_closed() -> None:
+    """Negative, non-power-of-two, or huge directives fail closed with AsmParseError."""
+
+    import pytest
+
+    from ...errors import AsmParseError
+
+    for bad in (
+        '.text\n.align 0\n',
+        '.text\n.align -8\n',
+        '.text\n.align 3\n',
+        '.text\n.align 999999999\n',
+        '.text\n.p2align -1\n',
+        '.text\n.p2align 100\n',
+        '.text\n.zero -5\n',
+        '.text\n.zero 999999999999\n',
+        '.text\n.space 999999999999\n',
+        '.text\n.fill -1, 1, 0\n',
+        '.text\n.fill 999999999999, 1, 0\n',
+        '.text\n.fill 4, 16, 0\n',
+        '.text\n.comm x, -1, 4\n',
+        '.text\n.comm x, 8, 3\n',
+    ):
+        with pytest.raises(AsmParseError):
+            assemble_text(bad, Arch.AMD64)

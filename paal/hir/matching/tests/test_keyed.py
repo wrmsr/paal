@@ -4,8 +4,10 @@ Tests for keyed root dispatch, C descriptor pregen bindings, guard hoisting, tra
 """
 import dataclasses as dc
 import io
+import random
 import types
 import typing as ta
+import warnings
 
 import pytest
 
@@ -26,10 +28,14 @@ from .. import AttrNotIn
 from .. import HasTrait
 from .. import PrebuiltLoader
 from .. import RuleBuilder
+from .. import and_pat
+from .. import any_pat
 from .. import attr_pat
 from .. import compile_matcher
+from .. import eq_pat
 from .. import has_trait_pat
 from .. import in_pat
+from .. import is_pat
 from .. import not_none_pat
 from .. import not_pat
 from .. import op_pat
@@ -338,3 +344,222 @@ def test_keyed_dispatch_scratch_thread_safety_and_errors() -> None:
 
     with pytest.raises(ValueError, match='colliding bool and int'):
         compile_matcher(rb_col.build())
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _Box:
+    a: object
+    b: object
+
+
+class _EvilListMeta(type):
+    def __hash__(cls) -> int:
+        return hash(list)
+
+    def __eq__(cls, other: object) -> bool:
+        return other is list or other is cls
+
+
+class _EvilList(metaclass=_EvilListMeta):
+    pass
+
+
+class _EvilFromBytesMeta(type):
+    def __hash__(cls) -> int:
+        return hash(int.from_bytes)
+
+    def __eq__(cls, other: object) -> bool:
+        return other == int.from_bytes or other is cls
+
+
+class _EvilFromBytes(metaclass=_EvilFromBytesMeta):
+    pass
+
+
+class _UnhashMeta(type):
+    __hash__ = None  # type: ignore[assignment]
+
+
+class _UnhashCls(metaclass=_UnhashMeta):
+    pass
+
+
+def test_keyed_identity_dispatch_switch_and_unhashable_keys() -> None:
+    t1 = (1, 2, 3)
+    t2 = tuple(range(1, 4))
+    t3 = tuple(range(1, 4))
+    assert t1 is not t2 and t2 is not t3 and t1 == t2 == t3
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', SyntaxWarning)
+
+        # 1. Identity keyed dispatch: `is_pat(True)` rejects `1`/`1.0`; distinct equal tuples stay distinct.
+        rb = RuleBuilder[None, str](name='id_keyed', pass_ctx=False, dispatch_by='a')
+        rb.match(attr_pat('a', is_pat(True)))(lambda op: 'is_true')
+        rb.match(attr_pat('a', is_pat(t1)))(lambda op: 'is_t1')
+        rb.match(attr_pat('a', is_pat(t2)))(lambda op: 'is_t2')
+        rb.match(any_pat())(lambda op: 'fb')
+        m = compile_matcher(rb.build())
+        assert m.match_stateless(_Box(True, 0)) == 'is_true'
+        assert m.match_stateless(_Box(1, 0)) == 'fb'
+        assert m.match_stateless(_Box(1.0, 0)) == 'fb'
+        assert m.match_stateless(_Box(t1, 0)) == 'is_t1'
+        assert m.match_stateless(_Box(t2, 0)) == 'is_t2'
+        assert m.match_stateless(_Box(t3, 0)) == 'fb'
+        assert m.match_stateless(_Box([1, 2], 0)) == 'fb'
+        assert m.match_stateless(_Box(_UnhashCls, 0)) == 'fb'
+        assert m.dispatch_for([1, 2]) is None
+
+        # 2. Multi-key `on_key(list, dict, set)` and bound C classmethod `on_key(int.from_bytes)` reject spoofing.
+        rb2 = RuleBuilder[None, str](name='ctor_keyed', pass_ctx=False, dispatch_by='a')
+
+        @rb2.on_key(list, dict, set)
+        def _h_c(op: _Box) -> str:
+            return f'ctor:{op.a.__name__}'  # type: ignore[attr-defined]
+
+        @rb2.on_key(int.from_bytes)
+        def _h_fb(op: _Box) -> str:
+            return 'from_bytes'
+
+        m2 = compile_matcher(rb2.build())
+        assert m2.match_stateless(_Box(list, 0)) == 'ctor:list'
+        assert m2.match_stateless(_Box(dict, 0)) == 'ctor:dict'
+        assert m2.match_stateless(_Box(_EvilList, 0)) is None
+        assert m2.match_stateless(_Box(_UnhashCls, 0)) is None
+        assert m2.match_stateless(_Box(int.from_bytes, 0)) == 'from_bytes'
+        assert m2.match_stateless(_Box(_EvilFromBytes, 0)) is None
+
+        # 3. `SwitchNode` `val_is` distinguishes `True` vs `1` and distinct equal tuples without collapsing.
+        rb3 = RuleBuilder[None, str](name='sw_is', pass_ctx=False)
+        rb3.match(op_pat(_Box, attrs={'a': is_pat(True), 'b': eq_pat(1)}))(lambda op: 'true_1')
+        rb3.match(op_pat(_Box, attrs={'a': is_pat(1), 'b': eq_pat(2)}))(lambda op: 'int1_2')
+        rb3.match(op_pat(_Box, attrs={'a': is_pat(t1), 'b': eq_pat(1)}))(lambda op: 't1_1')
+        rb3.match(op_pat(_Box, attrs={'a': is_pat(t2), 'b': eq_pat(1)}))(lambda op: 't2_1')
+        m3 = compile_matcher(rb3.build())
+        assert m3.match_stateless(_Box(True, 1)) == 'true_1'
+        assert m3.match_stateless(_Box(1, 1)) is None
+        assert m3.match_stateless(_Box(1, 2)) == 'int1_2'
+        assert m3.match_stateless(_Box(True, 2)) is None
+        assert m3.match_stateless(_Box(t1, 1)) == 't1_1'
+        assert m3.match_stateless(_Box(t2, 1)) == 't2_1'
+        assert m3.match_stateless(_Box(t3, 1)) is None
+
+        # 4. `SwitchNode` `val_eq` with fallible rule on `1` falls through to `1.0` and `True`.
+        rb4 = RuleBuilder[None, str](name='sw_eq_fall', pass_ctx=False)
+        rb4.match(op_pat(_Box, attrs={'a': eq_pat(1)}))(lambda op: 'r1' if op.b == 10 else None)
+        rb4.match(op_pat(_Box, attrs={'a': eq_pat(1.0)}))(lambda op: 'r1f' if op.b == 20 else None)
+        rb4.match(op_pat(_Box, attrs={'a': eq_pat(True)}))(lambda op: 'rT')
+        rb4.match(op_pat(_Box, attrs={'a': eq_pat(2)}))(lambda op: 'r2')
+        m4 = compile_matcher(rb4.build())
+        assert m4.match_stateless(_Box(1, 10)) == 'r1'
+        assert m4.match_stateless(_Box(1, 20)) == 'r1f'
+        assert m4.match_stateless(_Box(1, 30)) == 'rT'
+        assert m4.match_stateless(_Box(1.0, 20)) == 'r1f'
+        assert m4.match_stateless(_Box(True, 30)) == 'rT'
+        assert m4.match_stateless(_Box(2, 0)) == 'r2'
+
+        # 5. Unhashable rule keys in a keyed ruleset work via fallback without crashing compile.
+        lst_obj = [1, 2]
+        rb5 = RuleBuilder[None, str](name='unhash_rule', pass_ctx=False, dispatch_by='a')
+        rb5.match(attr_pat('a', is_pat(lst_obj)))(lambda op: 'exact_list')
+        rb5.match(attr_pat('a', eq_pat([1, 2])))(lambda op: 'eq_list')
+        rb5.match(attr_pat('a', eq_pat('ok')))(lambda op: 'ok')
+        m5 = compile_matcher(rb5.build())
+        assert m5.match_stateless(_Box(lst_obj, 0)) == 'exact_list'
+        assert m5.match_stateless(_Box([1, 2], 0)) == 'eq_list'
+        assert m5.match_stateless(_Box([3], 0)) is None
+        assert m5.match_stateless(_Box('ok', 0)) == 'ok'
+
+
+def test_decision_tree_randomized_differential_fuzz() -> None:
+    """Differential fuzz compiled Maranget decision trees against a linear reference interpreter."""
+
+    rng = random.Random(60601)
+    t_a, t_b = (7, 8), tuple(range(7, 9))
+    vals: list[object] = [
+        True, False, 0, 1, 2, 0.0, 1.0, 'x', 'y', None, t_a, t_b, list, dict, _EvilList, _UnhashCls, [1, 2],
+    ]
+
+    def _eval_atom(val: object, kind: str, target: object) -> bool:
+        if kind == 'is':
+            return val is target
+        if kind == 'eq':
+            return val == target
+        return True
+
+    def _mk_val_h(r_i: int, fb: object) -> ta.Callable[[ta.Any], str | None]:
+        return lambda op: f'r{r_i}' if (fb is None or op == fb) else None
+
+    def _mk_box_h(r_i: int, fb: object) -> ta.Callable[[ta.Any], str | None]:
+        return lambda op: f'r{r_i}' if (fb is None or op.b == fb) else None
+
+    def _mk_val_pred(k: str, t: object) -> ta.Callable[[ta.Any], bool]:
+        return lambda op: _eval_atom(op, k, t)
+
+    def _mk_box_pred(k1: str, v1: object, k2: str, v2: object) -> ta.Callable[[ta.Any], bool]:
+        return lambda op: _eval_atom(op.a, k1, v1) and _eval_atom(op.b, k2, v2)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', SyntaxWarning)
+        for seed in range(60):
+            db: ta.Any = rng.choice(('type', 'a', 'value'))
+            rb_f = RuleBuilder[None, str](name=f'fuzz_{seed}', pass_ctx=False, dispatch_by=db)
+            ref_rules: list[tuple[int, int, ta.Callable[[ta.Any], bool], ta.Callable[[ta.Any], str | None]]] = []
+            used_bi: set[tuple[str, int]] = set()
+            for ri in range(rng.randint(2, 8)):
+                prio = rng.randint(-2, 3)
+                fall_b = rng.choice((None, 0, 1, 'x'))
+                if db == 'value':
+                    kind = rng.choice(('is', 'eq', 'any'))
+                    target = rng.choice(vals)
+                    if kind != 'any' and isinstance(target, (bool, int)):
+                        iv = int(target)
+                        if ('b', iv) in used_bi and type(target) is int:
+                            continue
+                        if ('i', iv) in used_bi and type(target) is bool:
+                            continue
+                        used_bi.add(('b' if type(target) is bool else 'i', iv))
+                    pat: ta.Any = any_pat() if kind == 'any' else (is_pat(target) if kind == 'is' else eq_pat(target))
+                    h_fn = _mk_val_h(ri, fall_b)
+                    rb_f.match(pat, priority=prio)(h_fn)
+                    ref_rules.append((prio, ri, _mk_val_pred(kind, target), h_fn))
+                else:
+                    ka = rng.choice(('is', 'eq', 'any'))
+                    ta_v = rng.choice(vals)
+                    kb = rng.choice(('is', 'eq', 'any'))
+                    tb_v = rng.choice(vals)
+                    if db == 'a' and ka != 'any' and isinstance(ta_v, (bool, int)):
+                        iv = int(ta_v)
+                        if ('b', iv) in used_bi and type(ta_v) is int:
+                            continue
+                        if ('i', iv) in used_bi and type(ta_v) is bool:
+                            continue
+                        used_bi.add(('b' if type(ta_v) is bool else 'i', iv))
+                    pa = any_pat() if ka == 'any' else (is_pat(ta_v) if ka == 'is' else eq_pat(ta_v))
+                    pb = any_pat() if kb == 'any' else (is_pat(tb_v) if kb == 'is' else eq_pat(tb_v))
+                    pat = (
+                        and_pat(attr_pat('a', pa), attr_pat('b', pb))
+                        if db == 'a' else
+                        op_pat(_Box, attrs={'a': pa, 'b': pb})
+                    )
+                    h_fn2 = _mk_box_h(ri, fall_b)
+                    rb_f.match(pat, priority=prio)(h_fn2)
+                    ref_rules.append((prio, ri, _mk_box_pred(ka, ta_v, kb, tb_v), h_fn2))
+            try:
+                cm = compile_matcher(rb_f.build())
+            except ValueError as e:
+                if 'colliding bool and int' in str(e):
+                    continue
+                raise
+            ordered_ref = sorted(ref_rules, key=lambda x: (-x[0], x[1]))
+            for _ in range(120):
+                inp: ta.Any = rng.choice(vals) if db == 'value' else _Box(rng.choice(vals), rng.choice(vals))
+                got = cm.match_stateless(inp)
+                want: str | None = None
+                for _, _, pred_fn, h_call in ordered_ref:
+                    if pred_fn(inp):
+                        res = h_call(inp)
+                        if res is not None:
+                            want = res
+                            break
+                assert got == want, f'seed={seed} db={db} inp={inp!r}: got={got!r} want={want!r}'

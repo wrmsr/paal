@@ -31,6 +31,7 @@ from ..ir.optraits import DEFINITELY_NON_NULL_OPS
 from ..ir.reps import Rep
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
+from ..lifting.tracking import type_in
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
@@ -42,13 +43,13 @@ from ..matching import define_matcher
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda _o: False)
 
 
-_TUPLE2_KEY_TYPES = (
+_TUPLE2_KEY_TYPES: frozenset[type] = frozenset((
     str,
     int,
     bytes,
     bool,
     type(None),
-)
+))
 
 
 def strip_dup(v: Value) -> Value:
@@ -103,7 +104,7 @@ def _g_guard_is(ctx: ImmGuardCtx, op: GuardIs) -> bool:
 
 @_rb.on()
 def _g_guard_type(ctx: ImmGuardCtx, op: GuardType) -> bool:
-    if op.cls not in IMMUTABLE_TYPES:
+    if not type_in(op.cls, IMMUTABLE_TYPES):
         return False
     arg = strip_dup(op.args[0])
     if arg.type is op.cls or op.args[0].type is op.cls or ctx.seen_imm_cls.get(arg) is op.cls:
@@ -118,7 +119,7 @@ def _g_guard_type(ctx: ImmGuardCtx, op: GuardType) -> bool:
 @_rb.on()
 def _g_is_type_version(ctx: ImmGuardCtx, op: IsTypeVersion) -> bool:
     arg = strip_dup(op.args[0])
-    known_cls = arg.type if arg.type in IMMUTABLE_TYPES else ctx.seen_imm_cls.get(arg)
+    known_cls = arg.type if type_in(arg.type, IMMUTABLE_TYPES) else ctx.seen_imm_cls.get(arg)
     if known_cls is not None:
         folded = ta.cast(Op, ctx.graph.add(ConstBool(value=(known_cls is op.cls))))
         ctx.kept.append(folded)
@@ -131,7 +132,7 @@ def _g_is_type_version(ctx: ImmGuardCtx, op: IsTypeVersion) -> bool:
 @_rb.on()
 def _g_type_of(ctx: ImmGuardCtx, op: TypeOf) -> bool:
     arg = strip_dup(op.args[0])
-    known_cls = arg.type if arg.type in IMMUTABLE_TYPES else ctx.seen_imm_cls.get(arg)
+    known_cls = arg.type if type_in(arg.type, IMMUTABLE_TYPES) else ctx.seen_imm_cls.get(arg)
     if known_cls is not None and _is_immortal(known_cls):
         ctx.graph.pins.append(known_cls)
         folded = ta.cast(Op, ctx.graph.add(Const(obj=known_cls, type=type)))
@@ -180,18 +181,18 @@ def _g_keyed_container_op(
 ) -> bool:
     if op.key_type is None and op.args[1].rep is Rep.REF:
         karg = strip_dup(op.args[1])
-        kt = karg.type if karg.type in (str, int) else ctx.seen_imm_cls.get(karg)
-        if kt in (str, int):
+        kt = karg.type if (karg.type is str or karg.type is int) else ctx.seen_imm_cls.get(karg)
+        if kt is str or kt is int:
             op.key_type = kt
     return False
 
 
 @_rb.on()
 def _g_contains(ctx: ImmGuardCtx, op: Contains) -> bool:
-    if op.kind in (dict, frozendict, set, frozenset) and op.key_type is None:
+    if type_in(op.kind, (dict, frozendict, set, frozenset)) and op.key_type is None:
         karg = strip_dup(op.args[0])
-        kt = karg.type if karg.type in (str, int) else ctx.seen_imm_cls.get(karg)
-        if kt in (str, int):
+        kt = karg.type if (karg.type is str or karg.type is int) else ctx.seen_imm_cls.get(karg)
+        if kt is str or kt is int:
             op.key_type = kt
     return False
 
@@ -200,8 +201,8 @@ def _g_contains(ctx: ImmGuardCtx, op: Contains) -> bool:
 def _g_ord(ctx: ImmGuardCtx, op: Ord) -> bool:
     if op.kind is None:
         oarg = strip_dup(op.args[0])
-        ot = oarg.type if oarg.type in (str, bytes) else ctx.seen_imm_cls.get(oarg)
-        if ot in (str, bytes):
+        ot = oarg.type if (oarg.type is str or oarg.type is bytes) else ctx.seen_imm_cls.get(oarg)
+        if ot is str or ot is bytes:
             op.kind = ot
     return False
 
@@ -210,13 +211,13 @@ def _g_ord(ctx: ImmGuardCtx, op: Ord) -> bool:
 def _g_dict_lookup_tuple2(ctx: ImmGuardCtx, op: DictLookupTuple2) -> bool:
     if op.k0_cls is None:
         a0 = strip_dup(op.args[1])
-        t0 = a0.type if a0.type in _TUPLE2_KEY_TYPES else ctx.seen_imm_cls.get(a0)
-        if t0 in _TUPLE2_KEY_TYPES:
+        t0 = a0.type if type_in(a0.type, _TUPLE2_KEY_TYPES) else ctx.seen_imm_cls.get(a0)
+        if type_in(t0, _TUPLE2_KEY_TYPES):
             op.k0_cls = t0
     if op.k1_cls is None:
         a1 = strip_dup(op.args[2])
-        t1 = a1.type if a1.type in _TUPLE2_KEY_TYPES else ctx.seen_imm_cls.get(a1)
-        if t1 in _TUPLE2_KEY_TYPES:
+        t1 = a1.type if type_in(a1.type, _TUPLE2_KEY_TYPES) else ctx.seen_imm_cls.get(a1)
+        if type_in(t1, _TUPLE2_KEY_TYPES):
             op.k1_cls = t1
     return False
 
@@ -225,8 +226,8 @@ def _g_dict_lookup_tuple2(ctx: ImmGuardCtx, op: DictLookupTuple2) -> bool:
 def _g_call_lru_cache(ctx: ImmGuardCtx, op: CallLruCache) -> bool:
     if op.key_cls is None:
         karg = strip_dup(op.args[2])
-        kt = karg.type if karg.type in (str, int) else ctx.seen_imm_cls.get(karg)
-        if kt in (str, int):
+        kt = karg.type if (karg.type is str or karg.type is int) else ctx.seen_imm_cls.get(karg)
+        if kt is str or kt is int:
             op.key_cls = kt
     return False
 

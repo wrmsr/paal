@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=f8fc453207c85e47)."""
+"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=39a9ee5e742b2591)."""
 import typing as ta
 
 from ...ir.ops import AllocInstance as _T_AllocInstance
@@ -122,8 +122,8 @@ from .factrules import _f_unbox as _h__f_unbox
 
 
 MATCHER_NAME: str = 'hoist_entry_facts'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = 'f8fc453207c85e47ae3648803a2a76e53494e6538621a06756ffcd161286a35f'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = '39a9ee5e742b259119f1850351da7a4e9c1fd888dcafcf446e4167827d654ce4'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_f_non_null_def',

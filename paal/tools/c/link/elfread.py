@@ -281,10 +281,33 @@ def merge_priority_array_section(
     return out, max_align, slot_remap
 
 
+def _safe_elf_string(buf: bytes, off: int, name: str) -> str:
+    try:
+        return read_string(buf, off)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise LinkError(f'{name}: invalid ELF string table entry at offset {off}') from exc
+
+
+def _unpack_elf_header_and_shdrs(
+        name: str,
+        data: bytes,
+) -> tuple[Elf64Header, list[Elf64SectionHeader]]:
+    n = len(data)
+    try:
+        hdr = Elf64Header.unpack(data)
+    except Exception as exc:
+        raise LinkError(f'{name}: invalid ELF64 header: {exc}') from exc
+    if hdr.e_shoff + hdr.e_shnum * SHDR_SIZE > n:
+        raise LinkError(f'{name}: ELF section header table out of bounds')
+    shdrs = [Elf64SectionHeader.unpack_from(data, hdr.e_shoff + i * SHDR_SIZE) for i in range(hdr.e_shnum)]
+    return hdr, shdrs
+
+
 def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
     """Parse an ELF64 `ET_REL` `.o` object into a `LinkObject`."""
 
-    hdr = Elf64Header.unpack(data)
+    n = len(data)
+    hdr, shdrs = _unpack_elf_header_and_shdrs(name, data)
     if hdr.e_type != ec.ET_REL:
         raise LinkError(f'{name}: expected ET_REL object, got e_type={hdr.e_type}')
     if hdr.e_machine == ec.EM_X86_64:
@@ -296,10 +319,13 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
     else:
         raise LinkError(f'{name}: unsupported ELF e_machine={hdr.e_machine}')
 
-    shdrs = [Elf64SectionHeader.unpack_from(data, hdr.e_shoff + i * SHDR_SIZE) for i in range(hdr.e_shnum)]
+    if not (0 <= hdr.e_shstrndx < len(shdrs)):
+        raise LinkError(f'{name}: ELF e_shstrndx out of range: {hdr.e_shstrndx}')
     shstr_sh = shdrs[hdr.e_shstrndx]
+    if shstr_sh.sh_offset + shstr_sh.sh_size > n:
+        raise LinkError(f'{name}: ELF section string table out of bounds')
     shstr = data[shstr_sh.sh_offset:shstr_sh.sh_offset + shstr_sh.sh_size]
-    sh_names = [read_string(shstr, sh.sh_name) for sh in shdrs]
+    sh_names = [_safe_elf_string(shstr, sh.sh_name, name) for sh in shdrs]
 
     kind_bufs: dict[SectionKind, bytearray] = {}
     kind_sizes: dict[SectionKind, int] = {}
@@ -315,6 +341,8 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
         if sk is None:
             continue
         al = max(1, sh.sh_addralign)
+        if al > (1 << 24):
+            raise LinkError(f'{name}: section {sh_names[idx]!r} alignment too large: {al}')
         cur_sz = kind_sizes.get(sk, 0)
         pad = (-cur_sz) % al if al > 1 else 0
         off = cur_sz + pad
@@ -323,6 +351,8 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
         if sk.is_zerofill:
             kind_sizes[sk] = off + sh.sh_size
         else:
+            if sh.sh_offset + sh.sh_size > n:
+                raise LinkError(f'{name}: section {sh_names[idx]!r} data out of bounds')
             buf = kind_bufs.setdefault(sk, bytearray())
             buf.extend(bytes(pad))
             buf.extend(data[sh.sh_offset:sh.sh_offset + sh.sh_size])
@@ -339,14 +369,20 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
     weak_undefs: set[str] = set()
     if symtab_idx is not None:
         symtab = shdrs[symtab_idx]
+        if symtab.sh_offset + symtab.sh_size > n:
+            raise LinkError(f'{name}: ELF symbol table out of bounds')
+        if not (0 <= symtab.sh_link < len(shdrs)):
+            raise LinkError(f'{name}: ELF symtab sh_link out of range: {symtab.sh_link}')
         strtab = shdrs[symtab.sh_link]
+        if strtab.sh_offset + strtab.sh_size > n:
+            raise LinkError(f'{name}: ELF string table out of bounds')
         strdata = data[strtab.sh_offset:strtab.sh_offset + strtab.sh_size]
         count = symtab.sh_size // SYM_SIZE
         for i in range(count):
             es = Elf64Symbol.unpack_from(data, symtab.sh_offset + i * SYM_SIZE)
             stype = ec.st_type(es.st_info)
             binding = ec.st_binding(es.st_info)
-            sname = read_string(strdata, es.st_name) if es.st_name else ''
+            sname = _safe_elf_string(strdata, es.st_name, name) if es.st_name else ''
             if stype == ec.STT_SECTION and es.st_shndx < len(sh_names):
                 sname = f'__sec_{es.st_shndx}_{sh_names[es.st_shndx]}'
             raw_syms.append((sname, es))
@@ -388,6 +424,8 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
         placed = shndx_placement.get(sh.sh_info)
         if placed is None:
             continue
+        if sh.sh_offset + sh.sh_size > n:
+            raise LinkError(f'{name}: ELF relocation section out of bounds')
         sk, base_off = placed
         rlist = kind_relocs.setdefault(sk, [])
         skip_eh_section = False
@@ -401,6 +439,8 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
                     skip_eh_section = True
                     break
                 raise LinkError(f'{name}: unsupported ELF relocation type {rtype}')
+            if sym_i >= len(raw_syms):
+                raise LinkError(f'{name}: ELF relocation symbol index out of range: {sym_i}')
             sname, es = raw_syms[sym_i]
             is_loc = ec.st_binding(es.st_info) == ec.STB_LOCAL
             rlist.append(LinkReloc(
@@ -438,21 +478,29 @@ def read_elf_relocatable(name: str, data: bytes) -> LinkObject:
 def read_elf_shared_library(path: str, data: bytes) -> SharedLibraryInfo:
     """Read `DT_SONAME` and exported dynamic symbols from an ELF64 `ET_DYN` `.so` file."""
 
-    hdr = Elf64Header.unpack(data)
+    n = len(data)
+    hdr, shdrs = _unpack_elf_header_and_shdrs(path, data)
     if hdr.e_type != ec.ET_DYN:
         raise LinkError(f'{path}: expected ET_DYN shared library, got e_type={hdr.e_type}')
 
-    shdrs = [Elf64SectionHeader.unpack_from(data, hdr.e_shoff + i * SHDR_SIZE) for i in range(hdr.e_shnum)]
     dynsym_sh = next((sh for sh in shdrs if sh.sh_type == ec.SHT_DYNSYM), None)
     if dynsym_sh is None:
         return SharedLibraryInfo(path=path, soname=path.rsplit('/', 1)[-1], exported_symbols=frozenset())
 
+    if dynsym_sh.sh_offset + dynsym_sh.sh_size > n:
+        raise LinkError(f'{path}: ELF dynsym section out of bounds')
+    if not (0 <= dynsym_sh.sh_link < len(shdrs)):
+        raise LinkError(f'{path}: ELF dynsym sh_link out of range: {dynsym_sh.sh_link}')
     dynstr_sh = shdrs[dynsym_sh.sh_link]
+    if dynstr_sh.sh_offset + dynstr_sh.sh_size > n:
+        raise LinkError(f'{path}: ELF dynstr section out of bounds')
     dynstr = data[dynstr_sh.sh_offset:dynstr_sh.sh_offset + dynstr_sh.sh_size]
 
     soname = path.rsplit('/', 1)[-1]
     dyn_sh = next((sh for sh in shdrs if sh.sh_type == ec.SHT_DYNAMIC), None)
     if dyn_sh is not None:
+        if dyn_sh.sh_offset + dyn_sh.sh_size > n:
+            raise LinkError(f'{path}: ELF dynamic section out of bounds')
         off = dyn_sh.sh_offset
         end = off + dyn_sh.sh_size
         while off + DYN_SIZE <= end:
@@ -461,14 +509,20 @@ def read_elf_shared_library(path: str, data: bytes) -> SharedLibraryInfo:
             if dyn.d_tag == ec.DT_NULL:
                 break
             if dyn.d_tag == ec.DT_SONAME:
-                soname = read_string(dynstr, dyn.d_val)
+                soname = _safe_elf_string(dynstr, dyn.d_val, path)
                 break
 
     # Parse GNU symbol version definitions (SHT_GNU_VERDEF + SHT_GNU_VERSYM) so we bind to default `@@` versions.
     verdef_names: dict[int, str] = {}
     verdef_sh = next((sh for sh in shdrs if sh.sh_type == ec.SHT_GNU_VERDEF), None)
     if verdef_sh is not None and verdef_sh.sh_size > 0:
+        if verdef_sh.sh_offset + verdef_sh.sh_size > n:
+            raise LinkError(f'{path}: ELF verdef section out of bounds')
+        if not (0 <= verdef_sh.sh_link < len(shdrs)):
+            raise LinkError(f'{path}: ELF verdef sh_link out of range: {verdef_sh.sh_link}')
         vd_str_sh = shdrs[verdef_sh.sh_link]
+        if vd_str_sh.sh_offset + vd_str_sh.sh_size > n:
+            raise LinkError(f'{path}: ELF verdef string table out of bounds')
         vd_str = data[vd_str_sh.sh_offset:vd_str_sh.sh_offset + vd_str_sh.sh_size]
         vd_off = verdef_sh.sh_offset
         vd_end = vd_off + verdef_sh.sh_size
@@ -476,13 +530,17 @@ def read_elf_shared_library(path: str, data: bytes) -> SharedLibraryInfo:
             _vd_ver, _vd_flags, vd_ndx, vd_cnt, _vd_hash, vd_aux, vd_next = struct.unpack_from('<HHHHIII', data, vd_off)
             if vd_cnt > 0 and vd_off + vd_aux + 8 <= vd_end:
                 vda_name, _vda_next = struct.unpack_from('<II', data, vd_off + vd_aux)
-                verdef_names[vd_ndx] = read_string(vd_str, vda_name)
-            if vd_next == 0:
+                verdef_names[vd_ndx] = _safe_elf_string(vd_str, vda_name, path)
+            if vd_next < 20:
                 break
             vd_off += vd_next
 
     versym_sh = next((sh for sh in shdrs if sh.sh_type == ec.SHT_GNU_VERSYM), None)
-    versym_ok = versym_sh is not None and versym_sh.sh_size >= dynsym_sh.sh_size // SYM_SIZE * 2
+    versym_ok = (
+        versym_sh is not None and
+        versym_sh.sh_offset + versym_sh.sh_size <= n and
+        versym_sh.sh_size >= dynsym_sh.sh_size // SYM_SIZE * 2
+    )
     versym_off = versym_sh.sh_offset if (versym_ok and versym_sh is not None) else -1
 
     exported: set[str] = set()
@@ -496,7 +554,7 @@ def read_elf_shared_library(path: str, data: bytes) -> SharedLibraryInfo:
         if binding not in (ec.STB_GLOBAL, ec.STB_WEAK):
             continue
         if sym.st_name:
-            sname = read_string(dynstr, sym.st_name)
+            sname = _safe_elf_string(dynstr, sym.st_name, path)
             exported.add(sname)
             if versym_off >= 0:
                 ver_raw = struct.unpack_from('<H', data, versym_off + i * 2)[0]

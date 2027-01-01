@@ -638,3 +638,39 @@ def test_packed_replace_reversed() -> None:
         dst.replace_reversed(dst, -1)
     with pytest.raises(IndexError):
         dst.replace_reversed(dst, len(dst) + 1)
+
+
+def test_packed_insert_self_view_and_delitem_int_subclass() -> None:
+    """Regression test for BUG-59: self-view insert must snapshot before shift; __delitem__ accepts int subclasses."""
+
+    class _Idx(int):
+        pass
+
+    rows = [
+        _PackedRow(a=10 + k, b=20 + k, big=100 + k, flag=bool(k & 1), score=float(k), name=f'r{k}')
+        for k in range(4)
+    ]
+    pk = dc.Packed(_PackedRow, rows)
+    # Inserting a view pointing at or past `idx` must preserve both scalar and object fields of the viewed row.
+    pk.insert(0, pk[2])
+    expected = [rows[2], *rows]
+    assert pk.to_list() == expected
+
+    # POD self-view insert at idx == j and idx < j.
+    pod_rows = [_PackedPod(s32=k, u32=k * 5, f64=float(k) + 0.5) for k in range(4)]
+    pod = dc.Packed(_PackedPod, pod_rows)
+    pod.insert(1, pod[1])
+    pod.insert(0, pod[3])
+    assert pod.to_list() == [pod_rows[2], pod_rows[0], pod_rows[1], pod_rows[1], pod_rows[2], pod_rows[3]]
+
+    # __delitem__ must accept int subclasses (bool, IntEnum, custom int), matching __getitem__/__setitem__.
+    del pk[_Idx(1)]
+    del expected[1]
+    assert pk.to_list() == expected
+    del pk[True]
+    del expected[1]
+    assert pk.to_list() == expected
+
+    empty = dc.Packed(_PackedEmpty, [_PackedEmpty() for _ in range(3)])
+    del empty[_Idx(1)]
+    assert len(empty) == 2

@@ -38,6 +38,9 @@ _DICT_VIEW_MODES: ta.Mapping[object, tuple[int, type, bool]] = frozendict({
     frozendict.values: (1, type({}.values()), True),
     frozendict.items: (2, type({}.items()), True),
 })
+_DICT_VIEW_MODES_BY_ID: ta.Mapping[int, tuple[int, type, bool]] = frozendict({
+    id(k): v for k, v in _DICT_VIEW_MODES.items()
+})
 
 
 def virtualize_dict_iters(graph: Graph, order: list[Block]) -> bool:
@@ -48,7 +51,7 @@ def virtualize_dict_iters(graph: Graph, order: list[Block]) -> bool:
     """
 
     view_cands: list[tuple[Block, CallC, int, type, bool]] = [
-        (b, op, *_DICT_VIEW_MODES[op.args[0].obj])
+        (b, op, *_DICT_VIEW_MODES_BY_ID[id(op.args[0].obj)])
         for b in order
         for op in b.ops
         if (
@@ -58,7 +61,7 @@ def virtualize_dict_iters(graph: Graph, order: list[Block]) -> bool:
             op.target is not None and
             len(op.args) == 2 and
             isinstance(op.args[0], Const) and
-            op.args[0].obj in _DICT_VIEW_MODES
+            id(op.args[0].obj) in _DICT_VIEW_MODES_BY_ID
         )
     ]
     changed = False
@@ -70,7 +73,7 @@ def virtualize_dict_iters(graph: Graph, order: list[Block]) -> bool:
         (b, op)
         for b in order
         for op in b.ops
-        if isinstance(op, GetIter) and op.kind in (dict, frozendict)
+        if isinstance(op, GetIter) and (op.kind is dict or op.kind is frozendict)
     ]
     for def_block, gi in key_cands:
         if _try_virtualize_direct_container_iter(graph, order, def_block, gi, is_set=False):
@@ -89,7 +92,7 @@ def virtualize_set_iters(graph: Graph, order: list[Block]) -> bool:
         (b, op)
         for b in order
         for op in b.ops
-        if isinstance(op, GetIter) and op.kind in (set, frozenset)
+        if isinstance(op, GetIter) and (op.kind is set or op.kind is frozenset)
     ]
     changed = False
     for def_block, gi in cands:

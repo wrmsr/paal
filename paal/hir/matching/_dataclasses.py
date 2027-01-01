@@ -5795,21 +5795,21 @@ def _process_dataclass__5d0ed5e24b659e8e8e08191be023fd0f3b3a4d65():
 
 
 @_register(
-    installer_sha1='b5b0fa09f484e59191e355b494a8fee09123a83f',
+    installer_sha1='1354e3ce32a2c5685511d1794b47b7a2a465fd0c',
     spec_keys=(
         (
-            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False, False), ((('path', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('op', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('value', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ("
-            "'add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "(((True, True, False, False, False, True, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False, False), ((('path', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('op', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('value', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((True,), (), ("
+            "'none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.matching.tree', 'ValTest'),
     ),
 )
-def _process_dataclass__b5b0fa09f484e59191e355b494a8fee09123a83f():
+def _process_dataclass__1354e3ce32a2c5685511d1794b47b7a2a465fd0c():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5820,22 +5820,6 @@ def _process_dataclass__b5b0fa09f484e59191e355b494a8fee09123a83f():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-
-        def __eq__(
-            self,
-            other,
-        ):
-            if self is other:
-                return True
-            if other.__class__ is self.__class__:
-                return (
-                    self.path == other.path and
-                    self.op == other.op and
-                    self.value == other.value
-                )
-            return NotImplemented
-
-        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
         __dc_gen__frozen_field_names__ = frozenset(('path', 'op', 'value'))
 
@@ -5859,15 +5843,6 @@ def _process_dataclass__b5b0fa09f484e59191e355b494a8fee09123a83f():
             super(__class__, self).__delattr__(name)
 
         __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
-
-        def __hash__(self):
-            return hash((
-                self.path,
-                self.op,
-                self.value,
-            ))
-
-        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,

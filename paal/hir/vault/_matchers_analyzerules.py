@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'vault_analyze_op' (fingerprint=7b07a6670500f5ca)."""
+"""Prebuilt compiled matcher for 'vault_analyze_op' (fingerprint=a94748c372f0aa53)."""
 import typing as ta
 
 from ..ir.ops import AbcToken as _T_AbcToken
@@ -108,8 +108,8 @@ from .analyzerules import _an_virtual_record as _h__an_virtual_record
 
 
 MATCHER_NAME: str = 'vault_analyze_op'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '7b07a6670500f5caa3b7ef8d5b8cc63ab9b5666266ef629643913452146d45a9'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = 'a94748c372f0aa53ffae915dddf8b417a25e121f5482d895d0aa1ab13d571f7b'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_an_const_int',

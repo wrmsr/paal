@@ -47,6 +47,7 @@ from ...tracking import Entry
 from ...tracking import Inline
 from ...tracking import NotInlinedError
 from ...tracking import State
+from ...tracking import type_in
 from .planning import SET_PURE_STATIC
 from .planning import RetryFloatError
 from .planning import state_with_drops
@@ -92,7 +93,7 @@ def release_body_locals(
     refs: list[Value] = []
     for v_d in ctx_r.deferred:
         if not isinstance(v_d, (Const, Null, BoxBool)):
-            if frames.known_type(v_d) in NO_FINALIZER:
+            if type_in(frames.known_type(v_d), NO_FINALIZER):
                 graph.emit_at(Close(args=[v_d]))
             else:
                 refs.append(v_d)
@@ -101,7 +102,7 @@ def release_body_locals(
     for li in sorted(ctx_r.owned_locals):
         lv = st_r.locals[li]
         if isinstance(lv, Value) and lv.rep is Rep.REF and not isinstance(lv, (Const, Null, BoxBool)):
-            if frames.known_type(lv) in NO_FINALIZER:
+            if type_in(frames.known_type(lv), NO_FINALIZER):
                 graph.emit_at(Close(args=[lv]))
             else:
                 refs.append(lv)
@@ -194,7 +195,7 @@ class GenexprConsumer:
 
     def init_container(self, extra_drops: list[Value]) -> None:
         self._container = None
-        if self._reducer in (tuple, list):
+        if self._reducer is tuple or self._reducer is list:
             self._container = self._graph.emit_at(BuildList(args=[], owned=()))
             extra_drops.append(self._container)
 
@@ -203,7 +204,7 @@ class GenexprConsumer:
             extra_drops.append(self._container)
 
     def init_accumulators(self, sum_rep: Rep) -> tuple[Value | None, Value | None, Value | None]:
-        if self._reducer not in (sum, min, max):
+        if self._reducer is not sum and self._reducer is not min and self._reducer is not max:
             return None, None, None
 
         graph = self._graph
@@ -229,12 +230,12 @@ class GenexprConsumer:
         if v.rep is Rep.FLOAT:
             z_f = graph.emit_at(ConstFloat(obj=0.0))
             return graph.emit_at(FloatCompare(cond='ne', args=[v, z_f]))
-        if isinstance(v, Const) and type(v.obj) in (bool, int, float, str, type(None)):
+        if isinstance(v, Const) and type_in(type(v.obj), (bool, int, float, str, type(None))):
             return graph.emit_at(ConstBool(value=bool(v.obj)))
         kt_y = self._frames.known_type(v)
         if kt_y is bool:
             return graph.emit_at(IsTrue(args=[v]))
-        if kt_y in (int, float, str, list, tuple, dict, set, bytes):
+        if type_in(kt_y, (int, float, str, list, tuple, dict, set, bytes)):
             return graph.emit_at(Truth(kind=kt_y, args=[v]))
         return graph.emit_at(BoolOf(args=[v], state=leave_state))
 
@@ -277,7 +278,7 @@ class GenexprConsumer:
             self._emit_yield_next(hb_now, ctx_cur, y_entry, loop_state, active_d_own)
             return
 
-        if self._reducer in (tuple, list):
+        if self._reducer is tuple or self._reducer is list:
             if isinstance(y_entry.value, (VirtualBoundMethod, VirtualFunc)):
                 raise NotInlinedError('genexpr tuple/list bound method')
             obj_e = frames.as_object(y_entry)
@@ -403,7 +404,7 @@ class GenexprConsumer:
                 raise NotInlinedError('genexpr set unhashable virtual')
             obj_e = frames.as_object(y_entry)
             kt_s = frames.known_type(obj_e.value)
-            if kt_s is not None and kt_s not in SET_PURE_STATIC:
+            if kt_s is not None and not type_in(kt_s, SET_PURE_STATIC):
                 raise NotInlinedError('genexpr set non-pure static key')
             obj_state = yield_leave_state(
                 frames.state,
@@ -411,7 +412,7 @@ class GenexprConsumer:
                 loop_state,
                 obj_e.value if obj_e.owned and obj_e.value.rep is Rep.REF else None,
             )
-            key_t = kt_s if kt_s in (int, str) else None
+            key_t = kt_s if (kt_s is int or kt_s is str) else None
             graph.emit_at(SetAdd(
                 key_type=key_t,
                 args=[check.not_none(self._container), obj_e.value],
@@ -450,9 +451,9 @@ class GenexprConsumer:
         if isinstance(y_entry.value, VirtualTuple):
             raise NotInlinedError('genexpr numeric virtual tuple')
 
-        if self._reducer in (min, max):
+        if self._reducer is min or self._reducer is max:
             kt_m = frames.known_type(y_entry.value)
-            if y_entry.value.rep is Rep.REF and kt_m not in (int, float, None):
+            if y_entry.value.rep is Rep.REF and kt_m is not int and kt_m is not float and kt_m is not None:
                 raise NotInlinedError('genexpr minmax non-numeric static')
             if (
                 y_entry.value.rep is Rep.REF and
@@ -702,7 +703,7 @@ class GenexprConsumer:
             ex_b.term = Branch(cond=check.not_none(final_has), then=done_mm, orelse=empty_mm)
             return done_mm, check.not_none(final_acc)
 
-        if self._reducer in (set, list):
+        if self._reducer is set or self._reducer is list:
             return ex_b, check.not_none(self._container)
 
         if self._reducer is tuple:

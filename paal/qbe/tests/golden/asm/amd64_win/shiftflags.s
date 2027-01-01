@@ -3,7 +3,7 @@
 .globl shr
 shr:
 	endbr64
-	movq 40(%rsp), %rax
+	movl 40(%rsp), %eax
 	subl %r8d, %edx
 	movl %edx, (%rcx)
 	movl %eax, %ecx
@@ -24,7 +24,7 @@ Lbb3:
 .globl sar
 sar:
 	endbr64
-	movq 40(%rsp), %rax
+	movl 40(%rsp), %eax
 	subl %r8d, %edx
 	movl %edx, (%rcx)
 	movl %eax, %ecx
@@ -66,7 +66,7 @@ Lbb11:
 .globl zero
 zero:
 	endbr64
-	movq 40(%rsp), %rax
+	movl 40(%rsp), %eax
 	subl %r8d, %edx
 	movl %edx, (%rcx)
 	movl %eax, %ecx

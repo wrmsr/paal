@@ -8,6 +8,7 @@ Supports both pregen models shared across `paal`:
    per-class opaque runtime values without putting them in cache keys).
 """
 import abc
+import builtins
 import dataclasses as dc
 import enum
 import math
@@ -39,6 +40,17 @@ def inline_literal(val: ta.Any) -> str | None:
     if tp is float and math.isfinite(val):
         return repr(val)
     return None
+
+
+def _build_types_module_names() -> ta.Mapping[int, str]:
+    out: dict[int, str] = {}
+    for k, v in sorted(vars(types).items()):
+        if isinstance(v, type) and k.endswith('Type'):
+            out.setdefault(id(v), k)
+    return frozendict(out)
+
+
+_TYPES_MODULE_TYPE_NAMES: ta.Mapping[int, str] = _build_types_module_names()
 
 
 def import_info(obj: ta.Any) -> tuple[str | None, str | None]:
@@ -80,6 +92,11 @@ def import_info(obj: ta.Any) -> tuple[str | None, str | None]:
     mod = getattr(obj, '__module__', None)
     qn = getattr(obj, '__qualname__', None)
     if mod and qn and '<locals>' not in qn:
+        if mod == 'builtins' and isinstance(obj, type) and not hasattr(builtins, qn):
+            tname = _TYPES_MODULE_TYPE_NAMES.get(id(obj))
+            if tname is not None:
+                return 'types', tname
+            return None, None
         return mod, qn
 
     # C method/wrapper/getset/member descriptors (e.g. `list.append`, `object.__init__`, `io.BytesIO.read`,

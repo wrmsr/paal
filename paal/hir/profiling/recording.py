@@ -79,7 +79,7 @@ _TYPED_CALL_NAMES: frozenset[str] = frozenset({
     'chr',
 })
 
-_TYPED_CALL_OBJS: tuple[object, ...] = (
+_TYPED_CALL_OBJ_IDS: frozenset[int] = frozenset(id(obj) for obj in (
     builtins.abs,
     builtins.min,
     builtins.max,
@@ -90,12 +90,12 @@ _TYPED_CALL_OBJS: tuple[object, ...] = (
     math.cos,
     builtins.ord,
     builtins.chr,
-)
+))
 
 
 def _is_typed_call(scopes: LiftScopeStack, callee: object) -> bool:
     if isinstance(callee, Const):
-        return callee.obj in _TYPED_CALL_OBJS
+        return id(callee.obj) in _TYPED_CALL_OBJ_IDS
     if isinstance(callee, ReadGlobal):
         return callee.name in _TYPED_CALL_NAMES
 

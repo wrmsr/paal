@@ -356,18 +356,27 @@ class IrToQbeLowerer:
         return f'{prefix}{idx}'
 
     def _lower_typedef(self, td: IrTypeDef) -> il.TypeDef:
+        qbe_align = min(td.align, 16)
         if td.is_union:
             if td.variants:
                 qvariants = tuple(
                     tuple(il.TypeField(_qbe_field_size(f.ty), f.count) for f in v)
                     for v in td.variants
                 )
-                return il.TypeDef(name=td.name, variants=qvariants, align=td.align, union=True)
-            return il.TypeDef(name=td.name, align=td.align, dark_size=max(1, td.size))
+                if self._arch is Arch.AMD64 and 8 < td.size <= 16 and len(td.variants) == 1:
+                    raw_sz = sum(f.ty.byte_size * f.count for f in td.variants[0] if isinstance(f.ty, ScalarType))
+                    if raw_sz <= 8:
+                        qbe_align = 16
+                return il.TypeDef(name=td.name, variants=qvariants, align=qbe_align, union=True)
+            return il.TypeDef(name=td.name, align=qbe_align, dark_size=max(1, td.size))
         if not td.fields:
-            return il.TypeDef(name=td.name, align=td.align, dark_size=max(1, td.size))
+            return il.TypeDef(name=td.name, align=qbe_align, dark_size=max(1, td.size))
         fields = tuple(il.TypeField(_qbe_field_size(f.ty), f.count) for f in td.fields)
-        return il.TypeDef(name=td.name, variants=(fields,), align=td.align, union=False)
+        if self._arch is Arch.AMD64 and 8 < td.size <= 16:
+            raw_sz = sum(f.ty.byte_size * f.count for f in td.fields if isinstance(f.ty, ScalarType))
+            if raw_sz <= 8:
+                qbe_align = 16
+        return il.TypeDef(name=td.name, variants=(fields,), align=qbe_align, union=False)
 
     def _lower_global(self, g: IrGlobal, mod: IrModule) -> list[il.Record]:
         sec: str | None = None

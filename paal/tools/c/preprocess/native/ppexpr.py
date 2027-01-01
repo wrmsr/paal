@@ -36,14 +36,17 @@ def _parse_pp_int(raw: str) -> tuple[int, bool]:
             unsigned = True
         s = s[:-1]
     s = s.replace("'", '')
-    if s.startswith(('0x', '0X')):
-        val = int(s, 16)
-    elif s.startswith(('0b', '0B')):
-        val = int(s, 2)
-    elif len(s) > 1 and s.startswith('0'):
-        val = int(s, 8)
-    else:
-        val = int(s, 10)
+    try:
+        if s.startswith(('0x', '0X')):
+            val = int(s, 16)
+        elif s.startswith(('0b', '0B')):
+            val = int(s, 2)
+        elif len(s) > 1 and s.startswith('0'):
+            val = int(s, 8)
+        else:
+            val = int(s, 10)
+    except ValueError as exc:
+        raise PreprocessError(f'invalid integer constant in #if: {raw!r}') from exc
     if val >= _SIGN64:
         unsigned = True
     return _norm(val, unsigned)

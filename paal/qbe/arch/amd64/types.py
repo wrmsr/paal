@@ -47,6 +47,7 @@ XMM15 = 32
 NFPR = XMM14 - XMM0 + 1  # reserve XMM15
 NGPR = RSP - RAX + 1
 NFPS = NFPR
+NFPS_WIN = XMM5 - XMM0 + 1  # XMM0..XMM5 volatile; XMM6..XMM15 callee-saved on Win64
 
 NGPS_SYSV = R11 - RAX + 1
 NCLR_SYSV = R15 - RBX + 1

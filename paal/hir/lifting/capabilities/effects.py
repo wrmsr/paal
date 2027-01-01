@@ -27,6 +27,7 @@ from ..tracking import Entry
 from ..tracking import NotInlinedError
 from ..tracking import State
 from ..tracking import is_pending
+from ..tracking import type_in
 from .cfgstate import CfgState
 from .constants import _LOCAL_WRITERS
 from .framemodel import FrameStateModel
@@ -296,10 +297,10 @@ class StandardFrameEffects(FrameEffects):
             if v is None or isinstance(v, (Const, Null, BoxBool)):
                 continue
             kt = self._frames.known_type(v)
-            if kt in (bool, type(None)):
+            if kt is bool or kt is type(None):
                 continue
 
-            if kt in NO_FINALIZER or v in st.ints or v in st.floats:
+            if type_in(kt, NO_FINALIZER) or v in st.ints or v in st.floats:
                 self._graph.emit_at(Close(args=[v]))
             else:
                 refs.append(v)
@@ -360,7 +361,7 @@ class StandardFrameEffects(FrameEffects):
         entry = self._frames.state.stack.pop()
         if not entry.owned or entry.value.rep is not Rep.REF:
             pass
-        elif self._frames.type_of(entry) in NO_FINALIZER:
+        elif type_in(self._frames.type_of(entry), NO_FINALIZER):
             self._graph.emit_at(Close(args=[entry.value]))
         else:
             self.release(instr, [entry.value])

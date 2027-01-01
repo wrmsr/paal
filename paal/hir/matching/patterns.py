@@ -7,6 +7,7 @@ values to be identical (`a is b`).
 """
 import sys
 import threading
+import types
 import typing as ta
 
 from ...utils import check
@@ -470,8 +471,20 @@ def _is_leaf_type(cls: type) -> bool:
 
 
 def _literal_by_identity(v: ta.Any) -> bool:
-    if v is None or isinstance(v, (bool, type)):
+    if v is None or isinstance(v, (
+        bool,
+        type,
+        types.MethodDescriptorType,
+        types.ClassMethodDescriptorType,
+        types.WrapperDescriptorType,
+        types.FunctionType,
+    )):
         return True
+    if isinstance(v, types.BuiltinFunctionType):
+        # Module-level C builtins (`len`, `math.sqrt`, ...) are singletons, while bound C classmethods like
+        # `int.from_bytes` allocate a fresh wrapper per attribute access and must match by type + `==`.
+        self_obj = getattr(v, '__self__', None)
+        return self_obj is None or isinstance(self_obj, types.ModuleType)
     if (reps_mod := sys.modules.get(f'{_IR_PKG}.reps')) is not None and isinstance(v, reps_mod.Rep):
         return True
     return False

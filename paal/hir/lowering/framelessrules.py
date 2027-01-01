@@ -32,6 +32,7 @@ from ..ir.ops import Op
 from ..ir.ops import StoreField
 from ..ir.optraits import VIRTUAL_NON_RANGE_ITER_OPS
 from ..ir.reps import Rep
+from ..lifting.tracking import type_in
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
@@ -229,20 +230,20 @@ def _fa_call_builtin(ctx: FramelessAllowCtx, op: CallBuiltin) -> bool:
         return True
     if op.kind == 'len':
         return op.instr.offset not in ctx.despecialized
-    if op.kind in ('any', 'all') and len(op.args) >= 3 and op.args[2].type in (bytes, bytearray):
+    if op.kind in ('any', 'all') and len(op.args) >= 3 and (op.args[2].type is bytes or op.args[2].type is bytearray):
         return True
     if op.kind == 'bool1' and len(op.args) >= 3:
-        if op.args[2].type in _FRAMELESS_BOOL_TYPES:
+        if type_in(op.args[2].type, _FRAMELESS_BOOL_TYPES):
             return True
         return op.instr.offset not in ctx.despecialized
     if op.kind in ('tuple1', 'list1') and len(op.args) >= 3:
         arg_t = op.args[2].type
-        if arg_t in _FRAMELESS_SEQ_TYPES:
+        if type_in(arg_t, _FRAMELESS_SEQ_TYPES):
             return True
         return arg_t is None and op.instr.offset not in ctx.despecialized
     if op.kind == 'set1' and len(op.args) >= 3:
         arg_t = op.args[2].type
-        if arg_t in _FRAMELESS_SET_TYPES:
+        if type_in(arg_t, _FRAMELESS_SET_TYPES):
             return op.instr.offset not in ctx.despecialized
         return arg_t is None and op.instr.offset not in ctx.despecialized
     return False

@@ -32,6 +32,7 @@ from ...profiling.kinds.branches import Branches
 from ...profiling.kinds.operand_types import OperandTypes
 from ...profiling.kinds.receivers import Receivers
 from ..tracking import UNBOUND
+from ..tracking import type_get
 from .cfgstate import CfgState
 from .constants import _COLD_BRANCH_MIN
 from .constants import _COLD_CONST_RET_PRE
@@ -248,7 +249,10 @@ class StandardLandingBranchPolicy(LandingBranchPolicy):
                         isinstance(lv, Value) and
                         (
                             lv.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL) or
-                            self._frames.known_type(lv) in (int, float, str, bytes, bool, type(None))
+                            (
+                                type(lv_kt := self._frames.known_type(lv)) is type and
+                                lv_kt in (int, float, str, bytes, bool, type(None))
+                            )
                         )
                 ):
                     return None
@@ -604,4 +608,4 @@ class StandardLandingBranchPolicy(LandingBranchPolicy):
         seen = scopes.profile.operand_types(before[-1].offset)
         if seen is None or len(seen) != 1 or seen[0] is None:
             return None
-        return _LOOP_KINDS.get(seen[0])
+        return type_get(_LOOP_KINDS, seen[0])

@@ -74,6 +74,7 @@ from ..ir.reps import Rep
 from ..ir.traits import OpTraits
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
+from ..lifting.tracking import type_in
 from ..matching import CompiledMatcher
 from ..profiling.recording import Record
 from .base import Pass
@@ -92,11 +93,15 @@ _NON_CLOBBERING_MASK: int = int(OpTraits.NON_CLOBBERING)
 # Fail-closed allowlist of ops guaranteed never to read or write shared mutable heap (strict memory model).
 _HEAP_FREE_OPS: frozenset[type[Op]] = HEAP_FREE_IR_OPS | frozenset((Record,))
 _HEAP_FREE_MASK: int = int(OpTraits.HEAP_FREE)
-_IMMUTABLE_ITEM_KINDS = frozenset((tuple, str, bytes))
-_IMMUTABLE_LEN_KINDS = frozenset((tuple, str, bytes, frozenset, frozendict, range))
-_IMMUTABLE_TRUTH_KINDS = frozenset((tuple, str, bytes, frozenset, frozendict, range, int, float, bool))
-_IMMUTABLE_ITER_KINDS = frozenset((range, tuple, str, bytes))
-_STRUCTURAL_GUARD_TYPES = (type, types.FunctionType, types.BuiltinFunctionType, types.ModuleType)
+_IMMUTABLE_ITEM_KINDS: frozenset[type] = frozenset((tuple, str, bytes))
+_IMMUTABLE_LEN_KINDS: frozenset[type] = frozenset((tuple, str, bytes, frozenset, frozendict, range))
+_IMMUTABLE_TRUTH_KINDS: frozenset[type] = frozenset((
+    tuple, str, bytes, frozenset, frozendict, range, int, float, bool,
+))
+_IMMUTABLE_ITER_KINDS: frozenset[type] = frozenset((range, tuple, str, bytes))
+_STRUCTURAL_GUARD_TYPES: frozenset[type] = frozenset((
+    type, types.FunctionType, types.BuiltinFunctionType, types.ModuleType,
+))
 _MUTABLE_DATA_GUARD_KINDS = frozenset(('global_val', 'cell_val', 'fieldis', 'emptydict'))
 
 _NON_CLOBBERING_TERMS = NON_CLOBBERING_TERM_TYPES
@@ -151,7 +156,7 @@ def _k_guard_nodict(op: GuardNoDict) -> _GuardKey:
 
 
 def _k_guard_global(op: GuardGlobal) -> _GuardKey:
-    tag = 'global' if type(op.obj) in _STRUCTURAL_GUARD_TYPES else 'global_val'
+    tag = 'global' if type_in(type(op.obj), _STRUCTURAL_GUARD_TYPES) else 'global_val'
     return (tag, id(op.globals), id(op.builtins), op.global_name, id(op.obj))
 
 
@@ -168,7 +173,7 @@ def _k_guard_func(op: GuardFunction) -> _GuardKey:
 
 
 def _k_guard_cell(op: GuardCell) -> _GuardKey:
-    tag = 'cell' if type(op.obj) in _STRUCTURAL_GUARD_TYPES else 'cell_val'
+    tag = 'cell' if type_in(type(op.obj), _STRUCTURAL_GUARD_TYPES) else 'cell_val'
     return (tag, id(op.cell), id(op.obj))
 
 
@@ -250,22 +255,22 @@ def is_shared_heap_op(op: Op) -> bool:
         return not op.pure
 
     if isinstance(op, (GuardGlobal, GuardCell)):
-        return type(op.obj) not in _STRUCTURAL_GUARD_TYPES
+        return not type_in(type(op.obj), _STRUCTURAL_GUARD_TYPES)
 
     if isinstance(op, Item):
-        return op.kind not in _IMMUTABLE_ITEM_KINDS
+        return not type_in(op.kind, _IMMUTABLE_ITEM_KINDS)
 
     if isinstance(op, (DictItem, DictGet)):
         return not op.frozen
 
     if isinstance(op, (Contains, Length)):
-        return op.kind not in _IMMUTABLE_LEN_KINDS
+        return not type_in(op.kind, _IMMUTABLE_LEN_KINDS)
 
     if isinstance(op, Truth):
-        return op.kind not in _IMMUTABLE_TRUTH_KINDS
+        return not type_in(op.kind, _IMMUTABLE_TRUTH_KINDS)
 
     if isinstance(op, GetIter):
-        return op.kind not in _IMMUTABLE_ITER_KINDS
+        return not type_in(op.kind, _IMMUTABLE_ITER_KINDS)
 
     return True
 
@@ -282,13 +287,13 @@ def is_shared_heap_for_iter(term: ForIter) -> bool:
     if isinstance(it, (VirtualRangeIter, VirtualTupleIter)):
         return False
     if isinstance(it, (VirtualSeqIter, VirtualEnumIter)):
-        return it.kind not in _IMMUTABLE_ITEM_KINDS
+        return not type_in(it.kind, _IMMUTABLE_ITEM_KINDS)
     if isinstance(it, VirtualZipIter):
-        return it.kind0 not in _IMMUTABLE_ITEM_KINDS or it.kind1 not in _IMMUTABLE_ITEM_KINDS
+        return not type_in(it.kind0, _IMMUTABLE_ITEM_KINDS) or not type_in(it.kind1, _IMMUTABLE_ITEM_KINDS)
     if isinstance(it, (VirtualDictIter, VirtualSetIter)):
         return not it.frozen
     if isinstance(it, GetIter):
-        return it.kind not in _IMMUTABLE_ITER_KINDS
+        return not type_in(it.kind, _IMMUTABLE_ITER_KINDS)
     return True
 
 
@@ -312,7 +317,7 @@ def _infer_phi_immutable_types(b: Block, seen_imm_cls: dict[Value, type], added_
                 vt_p = type(sv_p.obj)
             else:
                 vt_p = seen_imm_cls.get(sv_p)
-            if vt_p not in IMMUTABLE_TYPES:
+            if not type_in(vt_p, IMMUTABLE_TYPES):
                 ok_p = False
                 break
             if inferred_p is None:

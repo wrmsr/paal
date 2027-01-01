@@ -81,11 +81,30 @@ class LenTest(Test):
     length: int
 
 
-@dc.dataclass(frozen=True, slots=True)
+@dc.dataclass(frozen=True, slots=True, eq=False)
 class ValTest(Test):
     path: Path
     op: ta.Literal['eq', 'is', 'in']
     value: ta.Any
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not ValTest:
+            return NotImplemented
+        if self.path != other.path or self.op != other.op:
+            return False
+        if self.op == 'is':
+            return self.value is other.value
+        if self.op == 'eq':
+            return type(self.value) is type(other.value) and (self.value is other.value or self.value == other.value)
+        return self.value == other.value
+
+    def __hash__(self) -> int:
+        if self.op == 'is':
+            return hash((self.path, 'is', id(self.value)))
+        try:
+            return hash((self.path, self.op, type(self.value), self.value))
+        except TypeError:
+            return hash((self.path, self.op, type(self.value)))
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -425,18 +444,25 @@ def _path_is_pure(path: Path) -> bool:
 def _switch_discriminator(t: Test) -> tuple[Path, SwitchKind, ta.Any] | None:
     if isinstance(t, TypeTest) and t.exact and len(t.types) == 1:
         return (t.path, 'type_is', t.types[0])
-    if isinstance(t, ValTest) and t.op in ('is', 'eq'):
+    if isinstance(t, ValTest) and t.op == 'is':
+        return (t.path, 'val_is', t.value)
+    if isinstance(t, ValTest) and t.op == 'eq':
         try:
             hash(t.value)
         except TypeError:
             return None
-        return (t.path, 'val_is' if t.op == 'is' else 'val_eq', t.value)
+        return (t.path, 'val_eq', t.value)
     return None
 
 
-def _switch_key_hash(val: ta.Any) -> tuple[type, ta.Any]:
-    # Prevent `True == 1` / `False == 0` collisions in switch buckets.
-    return (type(val), val)
+def _switch_key_hash(kind: SwitchKind, val: ta.Any) -> ta.Any:
+    # Identity switches (`type_is`/`val_is`) are pairwise disjoint iff object identities differ (so two distinct
+    # equal tuples or custom `__eq__` values never collapse into one branch). Equality switches (`val_eq`) are
+    # pairwise disjoint only across distinct `==` equivalence classes (so `1`, `1.0`, and `True` share one branch
+    # rather than letting a fallible `if x == 1:` shadow `elif x == 1.0:`).
+    if kind in ('type_is', 'val_is'):
+        return id(val)
+    return val
 
 
 def _strip_test(row: _Row, target: Test) -> _Row:
@@ -497,14 +523,14 @@ def _compile_rows(rows: ta.Sequence[_Row]) -> DecisionNode:
             continue
         d_path, d_kind, _ = disc
         prefix_len = 0
-        distinct: set[tuple[type, ta.Any]] = set()
+        distinct: set[ta.Any] = set()
         for r in rows:
             matched_t: Test | None = None
             for rt in r.tests:
                 rd = _switch_discriminator(rt)
                 if rd is not None and rd[0] == d_path and rd[1] == d_kind and _test_is_ready(rt, r.tests):
                     matched_t = rt
-                    distinct.add(_switch_key_hash(rd[2]))
+                    distinct.add(_switch_key_hash(d_kind, rd[2]))
                     break
             if matched_t is None:
                 break
@@ -519,7 +545,7 @@ def _compile_rows(rows: ta.Sequence[_Row]) -> DecisionNode:
 
     if best_switch is not None:
         _, _, s_path, s_kind, k = best_switch
-        grouped: dict[tuple[type, ta.Any], tuple[ta.Any, list[_Row]]] = {}
+        grouped: dict[ta.Any, tuple[ta.Any, list[_Row]]] = {}
         for r in rows[:k]:
             found_t: Test | None = None
             found_val: ta.Any = None
@@ -530,7 +556,7 @@ def _compile_rows(rows: ta.Sequence[_Row]) -> DecisionNode:
                     found_val = rd[2]
                     break
             check.not_none(found_t)
-            hk = _switch_key_hash(found_val)
+            hk = _switch_key_hash(s_kind, found_val)
             if hk not in grouped:
                 grouped[hk] = (found_val, [])
             grouped[hk][1].append(_strip_test(r, check.not_none(found_t)))
@@ -606,8 +632,14 @@ def _compile_keyed_ruleset(
             row_keys: tuple[ta.Any, ...] | None = None
             for t in tests:
                 if isinstance(t, ValTest) and t.path == dispatch_path and t.op in ('eq', 'is', 'in'):
+                    cand_keys = tuple(t.value) if t.op == 'in' else (t.value,)
+                    try:
+                        for ck in cand_keys:
+                            hash(ck)
+                    except TypeError:
+                        continue
                     key_test = t
-                    row_keys = tuple(t.value) if t.op == 'in' else (t.value,)
+                    row_keys = cand_keys
                     break
 
             row = _Row(
@@ -629,16 +661,22 @@ def _compile_keyed_ruleset(
         for row, rkeys, ktest in keyed_rows:
             if rkeys is None:
                 bucket.append(row)
-            elif any(rk == k and (type(rk) is bool) == (type(k) is bool) for rk in rkeys):
-                stripped = tuple(t for t in row.tests if t != ktest)
-                bucket.append(_Row(
-                    tests=stripped,
-                    arg_paths=row.arg_paths,
-                    rule_index=row.rule_index,
-                    infallible=row.infallible,
-                    root_types=None,
-                    root_exact=False,
-                ))
+            elif any(rk is k or (rk == k and (type(rk) is bool) == (type(k) is bool)) for rk in rkeys):
+                # Python dict lookup matches by `__hash__`/`__eq__`, NOT `is`: keep identity tests in the bucket
+                # so colliding equal values (e.g. `1` vs `True`, distinct equal tuples, or custom metaclasses
+                # with `__eq__`) cannot falsely match an `is_pat(...)` / identity-keyed rule.
+                if isinstance(ktest, ValTest) and ktest.op == 'is':
+                    bucket.append(row)
+                else:
+                    stripped = tuple(t for t in row.tests if t != ktest)
+                    bucket.append(_Row(
+                        tests=stripped,
+                        arg_paths=row.arg_paths,
+                        rule_index=row.rule_index,
+                        infallible=row.infallible,
+                        root_types=None,
+                        root_exact=False,
+                    ))
         if bucket:
             root_trees.append((k, _compile_rows(bucket)))
 

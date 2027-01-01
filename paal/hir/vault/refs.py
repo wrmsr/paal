@@ -206,7 +206,7 @@ def _build_singletons() -> tuple[dict[str, object], dict[int, str]]:
     for bname, bval in dict.copy(builtins.__dict__).items():
         if bname.startswith('__') and bname.endswith('__'):
             continue
-        if type(bval) in (types.BuiltinFunctionType, type):
+        if type(bval) is types.BuiltinFunctionType or type(bval) is type:
             items.append((f'builtin:{bname}', bval))
 
     by_name: dict[str, object] = {}

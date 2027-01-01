@@ -174,7 +174,7 @@ def _step_item(ctx: PeaStepCtx, op: Item) -> PeaStepResult | None:
         if idx is not None and 0 <= idx < desc.size:
             fk = ('t', idx)
 
-    elif isinstance(desc, ListDesc) and op.kind in (list, None) and len(op.args) == 2:
+    elif isinstance(desc, ListDesc) and (op.kind is list or op.kind is None) and len(op.args) == 2:
         n_lst = len(ost.fields)
         idx_l = const_int_val(op.args[1])
         if idx_l is not None:

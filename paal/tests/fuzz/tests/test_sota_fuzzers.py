@@ -66,12 +66,31 @@ def test_emi_mutations_preserve_semantics_and_match_jit() -> None:
 def test_dumpling_mid_flight_deopt_frame_state_oracle() -> None:
     """DUMPLING verifies reconstructed `f_locals`, exact types, `-0.0`, and alias identity at every deopt step."""
 
-    results = run_dumpling_campaign(steps=4, mode=HIR_MODE)
+    results = run_dumpling_campaign(steps=4, mode='hir')
     assert len(results) == len(DUMPLING_SCENARIOS) * 4
     for r in results:
         assert r.ok, f'{r.scenario}[step={r.trigger_step}]: {r.detail}'
         assert r.ceval_snapshot == r.jit_snapshot
         assert r.ceval_return == r.jit_return
+
+
+def test_adversarial_pea_and_wideint_stress_profiles_match_ceval() -> None:
+    """New zero-dep `pea_alias_escape` and `wideint_range_cliffs` profiles execute cleanly and match `ceval`."""
+
+    from ..models import CEVAL_MODE
+    from ..oracle import execute_case
+
+    for prof in ('pea_alias_escape', 'wideint_range_cliffs'):
+        case = generate_source_case(1234, profile=prof)
+        ref = execute_case(case, EngineTap(CEVAL_MODE))
+        assert ref.ok and ref.phases is not None, (prof, ref.failure_detail)
+        tap = EngineTap(HIR_MODE)
+        tap.install()
+        try:
+            got = execute_case(case, tap, expected=ref.phases, run_forcing=False)
+        finally:
+            tap.shutdown()
+        assert got.ok, (prof, got.failure_kind, got.failure_detail)
 
 
 def test_optfuzz_pass_path_coverage_feedback() -> None:

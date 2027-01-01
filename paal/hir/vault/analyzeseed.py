@@ -289,7 +289,7 @@ def _analyze_class_assumptions(ctx: AnalyzeCtx, graph: Graph) -> None:
             ctx.add_val(ClassAttrCheck(kind, cls_ref, attr))
             continue
 
-        if type(expected) in _CONST_VALUE_TYPES:
+        if type(type(expected)) is type and type(expected) in _CONST_VALUE_TYPES:
             exp_ref = _encode_const_value(expected, ctx.sym)
             if exp_ref is None:
                 raise UncacheableError('unvalidatable_class_attr', f'{kind}:{cls}.{attr}')

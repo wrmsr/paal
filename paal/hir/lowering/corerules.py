@@ -89,6 +89,7 @@ from ..ir.optraits import is_virtual_composite
 from ..ir.reps import Rep
 from ..ir.states import StackEntry
 from ..lifting.tracking import IMMUTABLE_TYPES
+from ..lifting.tracking import type_in
 from ..matching import CompiledMatcher
 from ..matching import RuleBuilder
 from ..matching import RuleSet
@@ -568,7 +569,7 @@ def _lower_guard_type(lo: LowerRuleCtx, op: GuardType) -> LowerResult | None:
     obj = mir.obj(op.args[0])
     tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
     state = check.not_none(op.state)
-    if op.cls in IMMUTABLE_TYPES or (op.cls.__flags__ & _IMMUTABLETYPE) or lo.deps.is_watched(op):
+    if type_in(op.cls, IMMUTABLE_TYPES) or (op.cls.__flags__ & _IMMUTABLETYPE) or lo.deps.is_watched(op):
         lo.guards.must_recording(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), op.args[0], obj, state)
     else:
         version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')

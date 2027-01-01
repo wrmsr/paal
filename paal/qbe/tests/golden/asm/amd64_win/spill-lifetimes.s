@@ -114,23 +114,23 @@ Lbb1:
 	subq $-32, %rsp
 	subq $128, %rsp
 	movq %rsp, %rdi
-	movq %r11, 120(%rdi)
+	movl %r11d, 120(%rdi)
 	movq -40(%rbp), %r11
 	movq %r11, 112(%rdi)
 	movl -28(%rbp), %r11d
-	movq %r11, 104(%rdi)
+	movl %r11d, 104(%rdi)
 	movq -24(%rbp), %r11
 	movq %r11, 96(%rdi)
 	movl -8(%rbp), %r11d
-	movq %r11, 88(%rdi)
+	movl %r11d, 88(%rdi)
 	movq -16(%rbp), %r11
 	movq %r11, 80(%rdi)
 	movl -4(%rbp), %r11d
-	movq %r11, 72(%rdi)
+	movl %r11d, 72(%rdi)
 	movq %r10, 64(%rdi)
-	movq %r15, 56(%rdi)
+	movl %r15d, 56(%rdi)
 	movq %r14, 48(%rdi)
-	movq %r13, 40(%rdi)
+	movl %r13d, 40(%rdi)
 	movq %rax, 32(%rdi)
 	callq consume
 	movq %rax, -80(%rbp)
@@ -232,25 +232,25 @@ Lbb1:
 	subq $-32, %rsp
 	subq $128, %rsp
 	movq %rsp, %rax
-	movq %rdi, 120(%rax)
+	movl %edi, 120(%rax)
 	movq -48(%rbp), %rdi
 	movq %rdi, 112(%rax)
 	movl -28(%rbp), %edi
-	movq %rdi, 104(%rax)
+	movl %edi, 104(%rax)
 	movq -40(%rbp), %rdi
 	movq %rdi, 96(%rax)
 	movl -8(%rbp), %edi
-	movq %rdi, 88(%rax)
+	movl %edi, 88(%rax)
 	movq -24(%rbp), %rdi
 	movq %rdi, 80(%rax)
 	movl -4(%rbp), %edi
-	movq %rdi, 72(%rax)
+	movl %edi, 72(%rax)
 	movq -16(%rbp), %rdi
 	movq %rdi, 64(%rax)
 	movl -84(%rbp), %edi
-	movq %r11, 56(%rax)
+	movl %r11d, 56(%rax)
 	movq %r10, 48(%rax)
-	movq %r15, 40(%rax)
+	movl %r15d, 40(%rax)
 	movq %r14, 32(%rax)
 	callq consume
 	subq $-128, %rsp

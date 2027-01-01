@@ -1244,7 +1244,13 @@ class GenexprFuser:
         after = caller.copy()
         operands = after.stack[len(after.stack) - self._window:]
         del after.stack[len(after.stack) - self._window:]
-        after.stack.append(Entry(res_v, owned=(self._reducer in (tuple, list, set, next))))
+        is_owned = (
+            self._reducer is tuple or
+            self._reducer is list or
+            self._reducer is set or
+            self._reducer is next
+        )
+        after.stack.append(Entry(res_v, owned=is_owned))
         graph.cur, frames.state = done_b, after
         self._effects.release(self._release_ins, [e.value for e in operands if e.owned and e.value.rep is Rep.REF])
         return True

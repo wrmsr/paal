@@ -51,6 +51,7 @@ _RE_PATTERN_MATCH: frozenset[object] = frozenset({
     re.Pattern.search,
     re.Pattern.fullmatch,
 })
+_RE_PATTERN_MATCH_IDS: frozenset[int] = frozenset(id(x) for x in _RE_PATTERN_MATCH)
 
 _ARRAY_PURE_TYPECODES: frozenset[str] = frozenset({
     'b',
@@ -345,6 +346,7 @@ def _build_pure_c_specs() -> ta.Mapping[object, PureCSpec]:
 
 
 PURE_C_SPECS: ta.Mapping[object, PureCSpec] = _build_pure_c_specs()
+_PURE_C_SPECS_BY_ID: ta.Mapping[int, PureCSpec] = frozendict({id(k): v for k, v in PURE_C_SPECS.items()})
 
 BOUND_PURE_C_SPECS: ta.Mapping[tuple[type, str], PureCSpec] = frozendict({
     (struct.Struct, 'pack'): PURE_C_SPECS[struct.Struct.pack],
@@ -364,12 +366,12 @@ def _check_arg_reqs(
     guards: list[tuple[int, tuple[type, ...]]] = []
     for idx, allowed in reqs:
         t = arg_types[idx]
-        if t in allowed:
+        if type(t) is type and t in allowed:
             continue
         if t is None and allow_guards:
             obs = observed_args[idx] if idx < len(observed_args) else None
             if obs is not None:
-                if obs.types == 1 and obs.cls is not None and obs.cls not in allowed:
+                if obs.types == 1 and obs.cls is not None and not (type(obs.cls) is type and obs.cls in allowed):
                     return None
                 if obs.types >= 2:
                     if obs.number:
@@ -399,14 +401,14 @@ def pure_c_info(
     `(mutates, ret_type, arg_guards)`. Otherwise return `None`.
     """
 
-    try:
-        spec = specs.get(obj)
-    except TypeError:
-        spec = None
+    if specs is PURE_C_SPECS:
+        spec = _PURE_C_SPECS_BY_ID.get(id(obj))
+    else:
+        spec = next((v for k, v in specs.items() if k is obj), None)
     if spec is None and (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr):
         self_t = type(getattr(obj, '__self__', None))
         bname = getattr(obj, '__name__', None)
-        if isinstance(bname, str):
+        if type(self_t) is type and isinstance(bname, str):
             spec = bound_specs.get((self_t, bname))
     if spec is None:
         return None
@@ -502,12 +504,28 @@ PURE_C_LL_HELPERS: ta.Mapping[tuple[object, int], str] = frozendict({
     (bytes.decode, 2): 'll_bytes_decode_utf8_2',
 })
 
+_PURE_C_LL_HELPERS_BY_ID: ta.Mapping[tuple[int, int], str] = frozendict({
+    (id(k), n): v for (k, n), v in PURE_C_LL_HELPERS.items()
+})
+
 NONPURE_C_LL_HELPERS: ta.Mapping[tuple[object, int], str] = frozendict({
     (str.join, 1): 'll_str_join_ts',
     (bytes.join, 1): 'll_bytes_join_ts',
     (types.CoroutineType.send, 1): 'll_gen_send',
     (types.GeneratorType.send, 1): 'll_gen_send',
 })
+_NONPURE_C_LL_HELPERS_BY_ID: ta.Mapping[tuple[int, int], str] = frozendict({
+    (id(k), n): v for (k, n), v in NONPURE_C_LL_HELPERS.items()
+})
+
+
+def pure_c_ll_helper(obj: object, nargs: int) -> str | None:
+    return _PURE_C_LL_HELPERS_BY_ID.get((id(obj), nargs))
+
+
+def nonpure_c_ll_helper(obj: object, nargs: int) -> str | None:
+    return _NONPURE_C_LL_HELPERS_BY_ID.get((id(obj), nargs))
+
 
 _LL_BUILTIN_1: ta.Mapping[object, str] = frozendict({
     builtins.all: 'all',
@@ -519,6 +537,7 @@ _LL_BUILTIN_1: ta.Mapping[object, str] = frozendict({
     builtins.set: 'set1',
     builtins.next: 'next1',
 })
+_LL_BUILTIN_1_BY_ID: ta.Mapping[int, str] = frozendict({id(k): v for k, v in _LL_BUILTIN_1.items()})
 
 _LL_KW_BUILTINS: ta.Mapping[tuple[object, bool, int, tuple[str, ...]], str] = frozendict({
     (builtins.min, False, 2, ('key',)): 'min_key',
@@ -532,11 +551,14 @@ _LL_KW_BUILTINS: ta.Mapping[tuple[object, bool, int, tuple[str, ...]], str] = fr
     (list.sort, True, 2, ('key', 'reverse')): 'list_sort_kr',
     (list.sort, True, 2, ('reverse', 'key')): 'list_sort_rk',
 })
+_LL_KW_BUILTINS_BY_ID: ta.Mapping[tuple[int, bool, int, tuple[str, ...]], str] = frozendict({
+    (id(k), hs, n, kw): v for (k, hs, n, kw), v in _LL_KW_BUILTINS.items()
+})
 
 
 def ll_builtin_kind(obj: object, nargs: int, arg0: Value | None) -> str | None:
     if nargs == 1:
-        kind = _LL_BUILTIN_1.get(obj)
+        kind = _LL_BUILTIN_1_BY_ID.get(id(obj))
         if kind is not None:
             return kind
         if obj is builtins.list or obj is builtins.tuple:
@@ -562,7 +584,10 @@ def ll_builtin_kind(obj: object, nargs: int, arg0: Value | None) -> str | None:
 def ll_kw_builtin_kind(obj: object, has_self: bool, nargs: int, kwnames: object) -> str | None:
     if type(kwnames) is not tuple:
         return None
-    return _LL_KW_BUILTINS.get((obj, has_self, nargs, kwnames))
+    try:
+        return _LL_KW_BUILTINS_BY_ID.get((id(obj), has_self, nargs, kwnames))
+    except TypeError:
+        return None
 
 
 def _build_pure_bound_ml_map() -> ta.Mapping[int, tuple[object, CTarget]]:
@@ -636,8 +661,8 @@ def is_truthy_or_none(v: Value) -> bool:
     """True when `v` is proven to be either `None` or an always-truthy builtin object (e.g. `re.Match`)."""
 
     if isinstance(v, CallC):
-        if v.bound_descr in _RE_PATTERN_MATCH:
+        if id(v.bound_descr) in _RE_PATTERN_MATCH_IDS:
             return True
-        if v.args and isinstance(v.args[0], Const) and v.args[0].obj in _RE_PATTERN_MATCH:
+        if v.args and isinstance(v.args[0], Const) and id(v.args[0].obj) in _RE_PATTERN_MATCH_IDS:
             return True
     return False

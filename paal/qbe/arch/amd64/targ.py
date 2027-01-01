@@ -23,6 +23,7 @@ from .sysv import amd64_sysv_callclobber
 from .sysv import amd64_sysv_retregs
 from .types import NFPR
 from .types import NFPS
+from .types import NFPS_WIN
 from .types import NGPR
 from .types import NGPS_SYSV
 from .types import NGPS_WIN
@@ -174,7 +175,7 @@ def t_amd64_win(*, popcnt: bool = False) -> Target:
             asloc='L',
             abi1=amd64_winabi_abi,
             rsave=AMD64_WINABI_RSAVE,
-            nrsave=(NGPS_WIN, NFPS),
+            nrsave=(NGPS_WIN, NFPS_WIN),
             retregs=amd64_winabi_retregs,
             argregs=amd64_winabi_argregs,
             emitfn=amd64_winabi_emitfn,

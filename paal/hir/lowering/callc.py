@@ -388,7 +388,7 @@ class CallCLowering:
         state = check.not_none(op.state)
         wrapper_val = b.copy(id(op.wrapper))
         key_obj = mir.obj(op.args[2])
-        exact = {'key': op.key_cls} if op.key_cls in (str, int) else None
+        exact = {'key': op.key_cls} if (op.key_cls is str or op.key_cls is int) else None
         fast = check.not_none(mir.emit_ll(
             _ll_lru_cache_hit_inline,
             [

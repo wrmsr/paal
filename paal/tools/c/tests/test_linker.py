@@ -9,14 +9,17 @@ Tests for pure-Python ELF64 & Mach-O linking:
 import ctypes
 import os
 import platform
+import random
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 
 import pytest
 
 from ....asm.arch.amd64.relocationkinds import Amd64RelocationKind
+from ....asm.objfmts.ar import read_ar_archive
 from ....asm.objfmts.macho import consts as mc
 from ....asm.objfmts.macho.reading import MachoReader
 from ....asm.sections import SectionKind
@@ -29,8 +32,11 @@ from ..configs import OutputKind
 from ..configs import PreprocessConfig
 from ..driver import CompilerDriver
 from ..driver import SourceInput
+from ..errors import LinkError
 from ..link import LinkInput
 from ..link.elfread import read_elf_relocatable
+from ..link.elfread import read_elf_shared_library
+from ..link.machoread import read_macho_relocatable
 from ..probe import HostToolchainProber
 from ..targets import target_darwin_amd64
 from ..targets import target_darwin_arm64
@@ -1088,3 +1094,110 @@ def test_elf_pic_shared_interposable_globals_const_ptrs_and_eh_frame(tmp_path) -
             check=False,
         )
         assert r.returncode == 0, r.stderr
+
+
+def test_corrupted_object_readers_raise_link_error():
+    src = 'int g = 7; int f(int x) { return x + g; }\n'
+    drv = CompilerDriver()
+    elf_o = drv.compile_unit(
+        SourceInput('t.c', src),
+        config=CompileConfig(target=target_linux_amd64()),
+    ).object_bytes
+    macho_o = drv.compile_unit(
+        SourceInput('t.c', src),
+        config=CompileConfig(target=target_darwin_arm64()),
+    ).object_bytes
+    elf_so = drv.link_units(
+        [LinkInput('t.o', raw_bytes=elf_o)],
+        config=LinkConfig(
+            target=target_linux_amd64(),
+            output_kind=OutputKind.SHARED_LIB,
+            crt_mode=CrtMode.NONE,
+            soname='libt.so',
+            allow_undefined=True,
+            libraries=(),
+        ),
+    ).data
+
+    for fn in (read_elf_relocatable, read_elf_shared_library, read_macho_relocatable):
+        for bad in (b'', b'\x00' * 32, b'\x7fELF' + b'\x00' * 64, b'\xcf\xfa\xed\xfe' + b'\x00' * 32):
+            with pytest.raises(LinkError):
+                fn('bad.bin', bad)
+
+    rng = random.Random(4803)
+    for fn, blob in (
+        (read_elf_relocatable, elf_o),
+        (read_elf_shared_library, elf_so),
+        (read_macho_relocatable, macho_o),
+    ):
+        for _ in range(120):
+            buf = bytearray(blob)
+            for _ in range(rng.randint(1, 4)):
+                idx = rng.randrange(len(buf))
+                buf[idx] ^= 1 << rng.randrange(8)
+            try:
+                fn('mut.bin', bytes(buf))
+            except LinkError:
+                pass
+
+
+def test_static_archive_symbol_index_sysv_and_bsd(tmp_path):
+    """Static `.a` archives include SysV `/` (ELF) and BSD `__.SYMDEF` (Mach-O) symbol indexes for system linkers."""
+
+    src1 = 'long ar_f1(long x) { return x * 3 + 7; }\n'
+    src2 = 'extern long ar_f1(long); long ar_f2(long x) { return ar_f1(x) + 100; }\n'
+    drv = CompilerDriver()
+
+    # 1. ELF archive: SysV `/` symbol index first + roundtrip + live GNU `ld`/`gcc` linking on Linux.
+    elf_tgt = target_linux_amd64()
+    elf_m1 = drv.compile_unit(SourceInput('m1.c', src1), config=CompileConfig(target=elf_tgt)).unit.asm_module
+    elf_b2 = drv.compile_unit(SourceInput('m2.c', src2), config=CompileConfig(target=elf_tgt)).object_bytes
+    elf_ar = drv.link_units(
+        [
+            LinkInput('m1.o', asm_module=elf_m1),
+            LinkInput('m2.o', raw_bytes=elf_b2),
+        ],
+        config=LinkConfig(target=elf_tgt, output_kind=OutputKind.STATIC_ARCHIVE, crt_mode=CrtMode.NONE, libraries=()),
+    ).data
+    assert elf_ar.startswith(b'!<arch>\n/               ')
+    nsyms = struct.unpack('>I', elf_ar[68:72])[0]
+    assert nsyms >= 2
+    assert b'ar_f1\x00' in elf_ar and b'ar_f2\x00' in elf_ar
+    members = read_ar_archive(elf_ar)
+    assert [n for n, _ in members] == ['m1.o', 'm2.o']
+
+    if _IS_LINUX_AMD64 and shutil.which('gcc') is not None:
+        ar_p = tmp_path / 'libpaal_idx.a'
+        ar_p.write_bytes(elf_ar)
+        main_p = tmp_path / 'main.c'
+        main_p.write_text(
+            '#include <stdio.h>\n'
+            'extern long ar_f2(long);\n'
+            'int main(void){ printf("%ld\\n", ar_f2(10)); return 0; }\n',
+        )
+        exe_p = tmp_path / 'exe_gcc'
+        proc = subprocess.run(
+            ['gcc', '-O2', str(main_p), str(ar_p), '-o', str(exe_p)],
+            capture_output=True, text=True, check=False,
+        )
+        assert proc.returncode == 0, f'gcc failed to link paal .a without ranlib: {proc.stderr}'
+        run = subprocess.run([str(exe_p)], capture_output=True, text=True, check=True)
+        assert run.stdout.strip() == '137'
+
+    # 2. Mach-O archive: BSD `__.SYMDEF` symbol index first + roundtrip.
+    mac_tgt = target_darwin_arm64()
+    mac_m1 = drv.compile_unit(SourceInput('m1.c', src1), config=CompileConfig(target=mac_tgt)).unit.asm_module
+    mac_b2 = drv.compile_unit(SourceInput('m2.c', src2), config=CompileConfig(target=mac_tgt)).object_bytes
+    mac_ar = drv.link_units(
+        [
+            LinkInput('m1.o', asm_module=mac_m1),
+            LinkInput('m2.o', raw_bytes=mac_b2),
+        ],
+        config=LinkConfig(target=mac_tgt, output_kind=OutputKind.STATIC_ARCHIVE, crt_mode=CrtMode.NONE, libraries=()),
+    ).data
+    assert mac_ar.startswith(b'!<arch>\n__.SYMDEF       ')
+    ranlib_bytes = struct.unpack('<I', mac_ar[68:72])[0]
+    assert ranlib_bytes >= 16
+    assert b'_ar_f1\x00' in mac_ar and b'_ar_f2\x00' in mac_ar
+    mac_members = read_ar_archive(mac_ar)
+    assert [n for n, _ in mac_members] == ['m1.o', 'm2.o']

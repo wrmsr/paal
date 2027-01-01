@@ -256,7 +256,7 @@ class AttributeRules:
     def _polymorphic_class(self, instr: DecodedInstr, owner: Entry, name: str, classes: tuple[type, ...]) -> bool:
         """Polymorphic inline cache (2 to 6 classes) for `cls.attr` when Receivers recorded distinct class objects."""
 
-        if len(classes) < 2 or len(set(classes)) != len(classes):
+        if len(classes) < 2 or len({id(c) for c in classes}) != len(classes):
             return False
         graph = self._graph
         scopes = self._scopes
@@ -307,7 +307,7 @@ class AttributeRules:
     ) -> bool:
         """Polymorphic inline cache (2 to 4 types) for LOAD_ATTR when Receivers recorded distinct instance types."""
 
-        if len(classes) < 2 or len(set(classes)) != len(classes):
+        if len(classes) < 2 or len({id(c) for c in classes}) != len(classes):
             return False
         versions = tuple(_rt.type_version(c) for c in classes)
         if not all(versions):

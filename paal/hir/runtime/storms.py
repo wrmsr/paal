@@ -33,6 +33,14 @@ def _recorded_profile(store: ProfileStore) -> ta.Any:
     return RecordedProfile(store)
 
 
+def _is_int_operand_types(ot: tuple[type, ...] | None) -> bool:
+    if ot is None:
+        return False
+    if len(ot) == 2:
+        return ot[0] is int and ot[1] is int
+    return len(ot) == 1 and ot[0] is int
+
+
 # Times a compile's code has left for the interpreter before something is done about it (the runtime asks again
 # every so many). What is done is said by where it left (the runtime counts leaves by the instruction the
 # interpreter went on from): an instruction that took a quarter of them is lifted as itself in the next compile -
@@ -327,7 +335,7 @@ class StormReviewer:
                     if (
                         off not in big_ints_now and
                         st_now['deopt_sites'].get(off, 0) - before_now.get(off, 0) >= 1 and
-                        rp_now.operand_types(off) in ((int, int), (int,))
+                        _is_int_operand_types(rp_now.operand_types(off))
                     )
                 )
                 if ovf:
@@ -524,7 +532,7 @@ class StormReviewer:
                         pname == PROBE_OPERAND_TYPES and
                         off in rs.int_binary_sites and
                         off not in rs.big_ints and
-                        (rp_now.operand_types(off) in ((int, int), (int,)) or rs.store.read(pname, off) == old)
+                        (_is_int_operand_types(rp_now.operand_types(off)) or rs.store.read(pname, off) == old)
                     ):
                         rs.big_ints |= {off}
 
@@ -942,7 +950,7 @@ class StormReviewer:
         direct_big = frozenset(
             off
             for off in (sites & rs.int_binary_sites)
-            if off not in rs.big_ints and rp_check.operand_types(off) in ((int, int), (int,))
+            if off not in rs.big_ints and _is_int_operand_types(rp_check.operand_types(off))
         )
         if not direct_big:
             return sites, False

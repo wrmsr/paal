@@ -22,8 +22,13 @@ from ..parsing import StringLitExpr
 from ..parsing import TernaryExpr
 from ..parsing import TypeNameNode
 from ..parsing import UnaryExpr
+from ..types import C_INT
+from ..types import C_UINT
+from ..types import C_ULLONG
+from ..types import C_USHORT
 from ..types import ArrayType
 from ..types import CType
+from ..types import IntType
 from ..types import LayoutCalculator
 from ..types import PtrType
 from ..types import RecordRefType
@@ -79,17 +84,48 @@ class ConstExprEvaluator:
         except TypeCheckError:
             return None
 
+    def _wrap_int(self, val: int, ty: IntType) -> int:
+        if ty.is_bool:
+            return 1 if val != 0 else 0
+        bits = self._layout.int_size(ty) * 8
+        mask = (1 << bits) - 1
+        raw = val & mask
+        if ty.signed and raw >= (1 << (bits - 1)):
+            return raw - (1 << bits)
+        return raw
+
+    def _infer_int_type_opt(self, node: ExprNode) -> IntType | None:
+        if self._infer_expr_type is None:
+            return None
+        try:
+            return as_int_type(strip_quals(self._infer_expr_type(node)))
+        except Exception:  # noqa: BLE001
+            return None
+
     def eval_int(self, node: ExprNode, *, allow_comma: bool = True) -> int:
+        return self.eval_int_typed(node, allow_comma=allow_comma)[0]
+
+    def eval_int_typed(self, node: ExprNode, *, allow_comma: bool = True) -> tuple[int, IntType]:
         if isinstance(node, IntLitExpr):
-            val, _ = parse_int_literal(node.raw, self._layout.target)
-            return val
+            val, ty = parse_int_literal(node.raw, self._layout.target)
+            it = as_int_type(ty) or C_INT
+            return self._wrap_int(val, it), it
 
         if isinstance(node, CharLitExpr):
-            return parse_char_literal(node.raw, char_signed=self._layout.target.char_signed)
+            val = parse_char_literal(node.raw, char_signed=self._layout.target.char_signed)
+            s = node.raw.strip()
+            if s.startswith("U'"):
+                ct = C_UINT
+            elif s.startswith("u'"):
+                ct = C_USHORT
+            else:
+                ct = C_INT
+            return self._wrap_int(val, ct), ct
 
         if isinstance(node, LabelAddrExpr):
             if self._resolve_label_addr is not None:
-                return self._resolve_label_addr(node.label)
+                pt = self._layout.ptrdiff_t()
+                return self._wrap_int(self._resolve_label_addr(node.label), pt), pt
             raise TypeCheckError(
                 f'label address &&{node.label} outside a function',
                 location=node.span.to_location(),
@@ -98,45 +134,52 @@ class ConstExprEvaluator:
         if isinstance(node, IdentExpr):
             sym = self._scopes.lookup_symbol(node.name)
             if sym is not None and sym.kind is SymKind.ENUM_CONST and sym.enum_value is not None:
-                return sym.enum_value
+                it = as_int_type(sym.ty) or C_INT
+                return self._wrap_int(sym.enum_value, it), it
             raise TypeCheckError(
                 f'non-constant identifier in constant expression: {node.name!r}',
                 location=node.span.to_location(),
             )
 
         if isinstance(node, SizeofExpr):
-            return self._eval_sizeof(node)
+            st = self._layout.size_t()
+            return self._wrap_int(self._eval_sizeof(node), st), st
 
         if isinstance(node, AlignofExpr):
-            return self._eval_alignof(node)
+            st = self._layout.size_t()
+            return self._wrap_int(self._eval_alignof(node), st), st
 
         if isinstance(node, BuiltinOffsetofExpr):
-            return self._eval_builtin_offsetof(node)
+            st = self._layout.size_t()
+            return self._wrap_int(self._eval_builtin_offsetof(node), st), st
 
         if isinstance(node, BuiltinTypesCompatExpr):
             ta_ty = strip_quals(self._resolve_type_name(node.type_a))
             tb_ty = strip_quals(self._resolve_type_name(node.type_b))
-            return 1 if types_compatible(ta_ty, tb_ty) else 0
+            return (1 if types_compatible(ta_ty, tb_ty) else 0), C_INT
 
         if isinstance(node, GenericExpr):
             if self._select_generic is None:
                 raise TypeCheckError('cannot evaluate _Generic in constant context', location=node.span.to_location())
-            return self.eval_int(self._select_generic(node), allow_comma=allow_comma)
+            return self.eval_int_typed(self._select_generic(node), allow_comma=allow_comma)
 
         if isinstance(node, UnaryExpr):
             if node.op == '&':
                 off = self._eval_zero_member_offset(node.operand)
                 if off is not None:
-                    return off
-            val = self.eval_int(node.operand, allow_comma=allow_comma)
-            if node.op == '+':
-                return val
-            if node.op == '-':
-                return -val
-            if node.op == '~':
-                return ~val
+                    st = self._layout.size_t()
+                    return self._wrap_int(off, st), st
+            val, ty = self.eval_int_typed(node.operand, allow_comma=allow_comma)
             if node.op == '!':
-                return 0 if val else 1
+                return (0 if val else 1), C_INT
+            pty = self._layout.promote_int(ty)
+            pv = self._wrap_int(val, pty)
+            if node.op == '+':
+                return pv, pty
+            if node.op == '-':
+                return self._wrap_int(-pv, pty), pty
+            if node.op == '~':
+                return self._wrap_int(~pv, pty), pty
             raise TypeCheckError(
                 f'unsupported unary operator in constant expression: {node.op!r}',
                 location=node.span.to_location(),
@@ -144,55 +187,78 @@ class ConstExprEvaluator:
 
         if isinstance(node, BinaryExpr):
             op = node.op
-            lhs = self.eval_int(node.left, allow_comma=allow_comma)
+            lv, lt = self.eval_int_typed(node.left, allow_comma=allow_comma)
             if op == '&&':
-                return 1 if (lhs != 0 and self.eval_int(node.right, allow_comma=allow_comma) != 0) else 0
+                ok = lv != 0 and self.eval_int_typed(node.right, allow_comma=allow_comma)[0] != 0
+                return (1 if ok else 0), C_INT
             if op == '||':
-                return 1 if (lhs != 0 or self.eval_int(node.right, allow_comma=allow_comma) != 0) else 0
-            rhs = self.eval_int(node.right, allow_comma=allow_comma)
+                ok = lv != 0 or self.eval_int_typed(node.right, allow_comma=allow_comma)[0] != 0
+                return (1 if ok else 0), C_INT
+            rv, rt = self.eval_int_typed(node.right, allow_comma=allow_comma)
+            if op in ('<<', '>>'):
+                pty = self._layout.promote_int(lt)
+                lv = self._wrap_int(lv, pty)
+                bits = self._layout.int_size(pty) * 8
+                if op == '<<':
+                    if rv < 0 or rv >= bits:
+                        return 0, pty
+                    return self._wrap_int(lv << rv, pty), pty
+                if rv < 0 or rv >= bits:
+                    return (-1 if (pty.signed and lv < 0) else 0), pty
+                if pty.signed:
+                    return self._wrap_int(lv >> rv, pty), pty
+                mask = (1 << bits) - 1
+                return self._wrap_int((lv & mask) >> rv, pty), pty
+
+            common = as_int_type(self._layout.usual_arith_type(lt, rt)) or C_INT
+            a = self._wrap_int(lv, common)
+            b = self._wrap_int(rv, common)
             if op == '+':
-                return lhs + rhs
+                return self._wrap_int(a + b, common), common
             if op == '-':
-                return lhs - rhs
+                return self._wrap_int(a - b, common), common
             if op == '*':
-                return lhs * rhs
+                return self._wrap_int(a * b, common), common
             if op == '/':
-                if rhs == 0:
+                if b == 0:
                     raise TypeCheckError('division by zero in constant expression', location=node.span.to_location())
 
-                q = abs(lhs) // abs(rhs)
-                return -q if (lhs < 0) != (rhs < 0) else q
+                if common.signed:
+                    q = abs(a) // abs(b)
+                    if (a < 0) != (b < 0):
+                        q = -q
+                    return self._wrap_int(q, common), common
+                return self._wrap_int(a // b, common), common
 
             if op == '%':
-                if rhs == 0:
+                if b == 0:
                     raise TypeCheckError('modulo by zero in constant expression', location=node.span.to_location())
 
-                q = abs(lhs) // abs(rhs)
-                if (lhs < 0) != (rhs < 0):
-                    q = -q
-                return lhs - q * rhs
+                if common.signed:
+                    q = abs(a) // abs(b)
+                    if (a < 0) != (b < 0):
+                        q = -q
+                    return self._wrap_int(a - q * b, common), common
+                return self._wrap_int(a % b, common), common
+
             if op == '&':
-                return lhs & rhs
+                return self._wrap_int(a & b, common), common
             if op == '|':
-                return lhs | rhs
+                return self._wrap_int(a | b, common), common
             if op == '^':
-                return lhs ^ rhs
-            if op == '<<':
-                return lhs << rhs
-            if op == '>>':
-                return lhs >> rhs
+                return self._wrap_int(a ^ b, common), common
             if op == '==':
-                return 1 if lhs == rhs else 0
+                return (1 if a == b else 0), C_INT
             if op == '!=':
-                return 1 if lhs != rhs else 0
+                return (1 if a != b else 0), C_INT
             if op == '<':
-                return 1 if lhs < rhs else 0
+                return (1 if a < b else 0), C_INT
             if op == '<=':
-                return 1 if lhs <= rhs else 0
+                return (1 if a <= b else 0), C_INT
             if op == '>':
-                return 1 if lhs > rhs else 0
+                return (1 if a > b else 0), C_INT
             if op == '>=':
-                return 1 if lhs >= rhs else 0
+                return (1 if a >= b else 0), C_INT
             raise TypeCheckError(
                 f'unsupported binary operator in constant expression: {op!r}',
                 location=node.span.to_location(),
@@ -204,32 +270,43 @@ class ConstExprEvaluator:
                     'comma expression is not a pure constant expression',
                     location=node.span.to_location(),
                 )
-            return self.eval_int(node.exprs[-1], allow_comma=allow_comma)
+            return self.eval_int_typed(node.exprs[-1], allow_comma=allow_comma)
 
         if isinstance(node, TernaryExpr):
-            cond = self.eval_int(node.cond, allow_comma=allow_comma)
+            cond, cty = self.eval_int_typed(node.cond, allow_comma=allow_comma)
             if cond != 0:
-                return cond if node.if_true is None else self.eval_int(node.if_true, allow_comma=allow_comma)
-            return self.eval_int(node.if_false, allow_comma=allow_comma)
+                if node.if_true is None:
+                    val, vty = cond, cty
+                else:
+                    val, vty = self.eval_int_typed(node.if_true, allow_comma=allow_comma)
+                other_ty = self._infer_int_type_opt(node.if_false)
+            else:
+                val, vty = self.eval_int_typed(node.if_false, allow_comma=allow_comma)
+                other_node = node.if_true if node.if_true is not None else node.cond
+                other_ty = self._infer_int_type_opt(other_node)
+            if other_ty is not None:
+                res_ty = as_int_type(self._layout.usual_arith_type(vty, other_ty)) or vty
+            else:
+                res_ty = self._layout.promote_int(vty)
+            return self._wrap_int(val, res_ty), res_ty
 
         if isinstance(node, CastExpr):
+            dst_ty = self._resolve_type_name(node.type_name)
+            dst_it = as_int_type(dst_ty)
             if isinstance(node.expr, UnaryExpr) and node.expr.op == '&':
                 off = self._eval_zero_member_offset(node.expr.operand)
                 if off is not None:
-                    return off
-            val = self.eval_int(node.expr, allow_comma=allow_comma)
-            dst_ty = self._resolve_type_name(node.type_name)
-            it = as_int_type(dst_ty)
-            if it is not None:
-                if it.is_bool:
-                    return 1 if val != 0 else 0
-                bits = self._layout.int_size(it) * 8
-                mask = (1 << bits) - 1
-                raw = val & mask
-                if it.signed and raw >= (1 << (bits - 1)):
-                    return raw - (1 << bits)
-                return raw
-            return val
+                    if dst_it is not None:
+                        return self._wrap_int(off, dst_it), dst_it
+                    st = self._layout.size_t()
+                    return self._wrap_int(off, st), st
+            val, vty = self.eval_int_typed(node.expr, allow_comma=allow_comma)
+            if dst_it is not None:
+                return self._wrap_int(val, dst_it), dst_it
+            if isinstance(dst_ty, PtrType):
+                st = self._layout.size_t()
+                return self._wrap_int(val, st), st
+            return val, vty
 
         if isinstance(node, CallExpr) and isinstance(node.callee, IdentExpr):
             bval = self._try_eval_builtin_call(node.callee.name, node.args, allow_comma=allow_comma)
@@ -244,52 +321,59 @@ class ConstExprEvaluator:
             args: ta.Sequence[ExprNode],
             *,
             allow_comma: bool,
-    ) -> int | None:
+    ) -> tuple[int, IntType] | None:
         if name == '__builtin_choose_expr' and len(args) >= 3:
             cond = self.eval_int(args[0], allow_comma=allow_comma)
-            return self.eval_int(args[1] if cond != 0 else args[2], allow_comma=allow_comma)
+            return self.eval_int_typed(args[1] if cond != 0 else args[2], allow_comma=allow_comma)
 
         if name in ('__builtin_expect', '__builtin_expect_with_probability') and args:
-            return self.eval_int(args[0], allow_comma=allow_comma)
+            return self.eval_int_typed(args[0], allow_comma=allow_comma)
 
         if name == '__builtin_constant_p' and args:
             try:
-                self.eval_int(args[0], allow_comma=allow_comma)
-                return 1
+                self.eval_int_typed(args[0], allow_comma=allow_comma)
+                return 1, C_INT
             except TypeCheckError:
-                return 0
+                return 0, C_INT
 
         if len(args) != 1:
             return None
 
         if name in ('__builtin_clz', '__builtin_clzl', '__builtin_clzll'):
-            bits = 64 if name.endswith(('l', 'll')) else 32
+            bits = self._builtin_bit_width(name)
             v = self.eval_int(args[0], allow_comma=allow_comma) & ((1 << bits) - 1)
-            return bits if v == 0 else bits - v.bit_length()
+            return (bits if v == 0 else bits - v.bit_length()), C_INT
 
         if name in ('__builtin_ctz', '__builtin_ctzl', '__builtin_ctzll'):
-            bits = 64 if name.endswith(('l', 'll')) else 32
+            bits = self._builtin_bit_width(name)
             v = self.eval_int(args[0], allow_comma=allow_comma) & ((1 << bits) - 1)
-            return bits if v == 0 else (v & -v).bit_length() - 1
+            return (bits if v == 0 else (v & -v).bit_length() - 1), C_INT
 
         if name in ('__builtin_popcount', '__builtin_popcountl', '__builtin_popcountll'):
-            bits = 64 if name.endswith(('l', 'll')) else 32
+            bits = self._builtin_bit_width(name)
             v = self.eval_int(args[0], allow_comma=allow_comma) & ((1 << bits) - 1)
-            return v.bit_count()
+            return v.bit_count(), C_INT
 
         if name == '__builtin_bswap16':
             v = self.eval_int(args[0], allow_comma=allow_comma) & 0xFFFF
-            return ((v & 0xFF) << 8) | (v >> 8)
+            return (((v & 0xFF) << 8) | (v >> 8)), C_USHORT
 
         if name == '__builtin_bswap32':
             v = self.eval_int(args[0], allow_comma=allow_comma) & 0xFFFFFFFF
-            return int.from_bytes(v.to_bytes(4, 'big'), 'little')
+            return int.from_bytes(v.to_bytes(4, 'big'), 'little'), C_UINT
 
         if name == '__builtin_bswap64':
             v = self.eval_int(args[0], allow_comma=allow_comma) & 0xFFFFFFFFFFFFFFFF
-            return int.from_bytes(v.to_bytes(8, 'big'), 'little')
+            return int.from_bytes(v.to_bytes(8, 'big'), 'little'), C_ULLONG
 
         return None
+
+    def _builtin_bit_width(self, name: str) -> int:
+        if name.endswith('ll'):
+            return 64
+        if name.endswith('l'):
+            return self._layout.target.long_size * 8
+        return self._layout.target.int_size * 8
 
     def _eval_sizeof(self, node: SizeofExpr) -> int:
         if isinstance(node.target, TypeNameNode):

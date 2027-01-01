@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'eliminate_immutable_guards' (fingerprint=260d6864524fbee7)."""
+"""Prebuilt compiled matcher for 'eliminate_immutable_guards' (fingerprint=a01561cd9f83ca76)."""
 import typing as ta
 
 from ..ir.ops import CallLruCache as _T_CallLruCache
@@ -42,8 +42,8 @@ from .guardrules import _g_unbox_scalar as _h__g_unbox_scalar
 
 
 MATCHER_NAME: str = 'eliminate_immutable_guards'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '260d6864524fbee7ae6a181342c1f39a4d293a9fd9d5232afc79d9930a88df6c'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = 'a01561cd9f83ca764234cfa9c6bf0bbe22f7f829969bdd24448388c18c64763b'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_g_guard_non_null',

@@ -1,4 +1,8 @@
+import pytest
+
 from ....dialects import AsmDialect
+from ....errors import DecodingError
+from ..decoding import decode_amd64_instruction as dec
 from ..encoding import encode_amd64_instruction as enc
 from ..instructions import Amd64Instruction as I  # noqa: N814
 from ..operands import mem
@@ -36,3 +40,10 @@ def test_printing():
     assert format_amd64_instruction(I('movq', (mem(base=R.RDI, index=R.RCX, scale=4), R.RAX))) == \
         'movq (%rdi,%rcx,4), %rax'
     assert format_amd64_instruction(I('leaq', (rip(0), R.RAX)), dialect=AsmDialect.ELF) == 'leaq 0(%rip), %rax'
+
+
+def test_decode_rejects_register_form_lea():
+    # Opcode 0x8d (lea) requires a memory ModRM (mod != 0b11); register forms are #UD on x86-64.
+    for raw in (b'\x8d\xc1', b'\x66\x8d\xc1', b'\x48\x8d\xc1', b'\x4b\x8d\xe4'):
+        with pytest.raises(DecodingError):
+            dec(raw)

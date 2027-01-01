@@ -82,12 +82,12 @@ from .builtinrules import default_builtin_plain_matcher
 from .methodrules import BuiltinCallSite
 from .methodrules import default_builtin_method_matcher
 from .purec import LL_BUILTIN_TYPES
-from .purec import NONPURE_C_LL_HELPERS
 from .purec import PURE_BOUND_ML_MAP
-from .purec import PURE_C_LL_HELPERS
 from .purec import ll_builtin_kind
 from .purec import ll_kw_builtin_kind
+from .purec import nonpure_c_ll_helper
 from .purec import pure_c_info
+from .purec import pure_c_ll_helper
 from .structcalls import StructCallRules
 
 
@@ -326,7 +326,9 @@ class CallRules:
             isinstance(callee, Const) and
             isinstance(receiver, Null) and
             (
-                callee.obj in (array.array, bytes, bytearray) or
+                callee.obj is array.array or
+                callee.obj is bytes or
+                callee.obj is bytearray or
                 (callee.obj is range and scopes.inline is None)
             )
         ):
@@ -363,7 +365,7 @@ class CallRules:
         then = scopes.after(instr)
         if target is None:
             graph.pin(callee.obj)
-        ll_helper = PURE_C_LL_HELPERS.get((callee.obj, nargs))
+        ll_helper = pure_c_ll_helper(callee.obj, nargs)
         result = graph.emit(CallC(
             method=pure_target.self_addr is None,
             target=pure_target,
@@ -451,7 +453,7 @@ class CallRules:
             target=btarget,
             pure=True,
             mutates=mutates,
-            ll_helper=PURE_C_LL_HELPERS.get((bdescr, nargs)),
+            ll_helper=pure_c_ll_helper(bdescr, nargs),
             arg_guards=arg_guards,
             bound_descr=bdescr,
             bound_ml=cal.addr,
@@ -496,13 +498,13 @@ class CallRules:
         if not (
             lst_e.value.rep is Rep.REF and
             not isinstance(lst_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) and
-            frames.known_type(lst_e.value) in (None, list, tuple) and
+            ((lst_kt := frames.known_type(lst_e.value)) is None or lst_kt is list or lst_kt is tuple) and
             (
                 x_e.value.rep is Rep.INT or
                 (
                     x_e.value.rep is Rep.REF and
                     not isinstance(x_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) and
-                    frames.known_type(x_e.value) in (None, int)
+                    ((x_kt := frames.known_type(x_e.value)) is None or x_kt is int)
                 )
             )
         ):
@@ -546,7 +548,7 @@ class CallRules:
             st.stack[idx] = frames.as_object(st.stack[idx])
         window = st.stack[base_idx:]
         arg_cls = frames.known_type(window[2].value)
-        if arg_cls not in (str, int):
+        if arg_cls is not str and arg_cls is not int:
             arg_cls = None
         then = self._scopes.after(instr)
         graph.pin(wobj)
@@ -624,7 +626,7 @@ class CallRules:
                 isinstance(callee, Const) and
                 has_self_pre is True and
                 nargs == 0 and
-                callee.obj in (list.sort, list.clear)
+                (callee.obj is list.sort or callee.obj is list.clear)
             ) and
             not (
                 isinstance(callee, Const) and
@@ -925,7 +927,7 @@ class CallRules:
 
         if target is not None:
             np_helper = (
-                NONPURE_C_LL_HELPERS.get((callee.obj, nargs))
+                nonpure_c_ll_helper(callee.obj, nargs)
                 if (isinstance(callee, Const) and target.self_addr is None) else None
             )
             landing_c = (
@@ -950,7 +952,8 @@ class CallRules:
 
         if c_plan is not None and (
             not isinstance(callee, Const) or
-            type(callee.obj) in (types.MethodDescriptorType, types.BuiltinFunctionType)
+            type(callee.obj) is types.MethodDescriptorType or
+            type(callee.obj) is types.BuiltinFunctionType
         ):
             return CallC(method=c_plan.kind == 'method', **common)
 
@@ -1011,7 +1014,7 @@ class CallRules:
                 return True
             if (
                 nargs == 2 and
-                callee.obj in (bisect.bisect_right, bisect.bisect_left) and
+                (callee.obj is bisect.bisect_right or callee.obj is bisect.bisect_left) and
                 (scopes.inline is None or scopes.inline.resumed is not None) and
                 self._try_bisect(instr, callee, n_in)
             ):
@@ -1148,7 +1151,7 @@ class CallRules:
             )
             py_hint = False
             if not vc and not policy.observed and isinstance(receiver, Null):
-                if callee.type in (types.FunctionType, types.MethodType):
+                if callee.type is types.FunctionType or callee.type is types.MethodType:
                     py_hint = True
                 elif (cal_h := scopes.profile.read(Callees, instr.offset)) is not None:
                     py_hint = (

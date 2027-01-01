@@ -1520,8 +1520,10 @@ def _call_ex_varargs_forward(
         caller_code.co_argcount + caller_code.co_kwonlyargcount
         if (caller_code.co_flags & CO_VARARGS) else -1
     )
+    args_kt = frames.known_type(args_v)
     arg_is_tuple_or_list = (
-        frames.known_type(args_v) in (tuple, list) or
+        args_kt is tuple or
+        args_kt is list or
         (isinstance(args_v, LoadLocal) and args_v.index == caller_va_idx)
     )
     if (

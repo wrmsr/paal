@@ -65,6 +65,7 @@ from ...capabilities.constants import _VIRTUAL_STACK_OPS
 from ...capabilities.framemodel import FrameStateModel
 from ...capabilities.policy import CompilePolicy
 from ...capabilities.scopes import LiftScopeStack
+from ...tracking import type_in
 
 
 ##
@@ -85,6 +86,7 @@ def _range_slot_offsets() -> tuple[int, int, int] | None:
 
 RANGE_OFFSETS: tuple[int, int, int] | None = _range_slot_offsets()
 FUSED_REDUCERS: tuple[object, ...] = (sum, any, all, tuple, set, min, max, next)
+FUSED_REDUCER_IDS: frozenset[int] = frozenset(id(r) for r in FUSED_REDUCERS)
 SET_PURE_STATIC: frozenset[type] = frozenset((int, str, bytes, bool, type(None), tuple))
 STATIC_TUPLE_MAX: int = 4
 STATIC_UNROLL_INSTR_BUDGET: int = 48
@@ -95,6 +97,7 @@ DICT_VIEW_METHODS: dict[object, tuple[type, int]] = {
     frozendict.keys: (frozendict, 0),
     frozendict.values: (frozendict, 1),
 }
+DICT_VIEW_METHODS_BY_ID: dict[int, tuple[type, int]] = {id(k): v for k, v in DICT_VIEW_METHODS.items()}
 
 # Pure, side-effect-free ops allowed inside 2-arg `next(<genexpr>, default)`'s default expression.
 # Every owned `Rep.REF` produced by these ops is either a `NO_FINALIZER` primitive (`int`/`float`/`bool`)
@@ -260,7 +263,7 @@ def detect_stage_spec(
         isinstance(src_val, CallC) and
         len(src_val.args) == 2 and
         isinstance(src_val.args[0], Const) and
-        (vm := DICT_VIEW_METHODS.get(src_val.args[0].obj)) is not None
+        (vm := DICT_VIEW_METHODS_BY_ID.get(id(src_val.args[0].obj))) is not None
     ):
         d_val = src_val.args[1]
         view_cls_c, view_mode_c = vm
@@ -285,7 +288,7 @@ def detect_stage_spec(
     def _from_cls(cls: type, ver: int) -> StageSpec:
         if cls is range:
             return StageSpec(kind='range_obj', src_val=src_val, seq_cls=range, need_guard_ver=ver)
-        if cls in (dict, frozendict):
+        if cls is dict or cls is frozendict:
             return StageSpec(
                 kind='dict_iter',
                 src_val=src_val,
@@ -297,21 +300,25 @@ def detect_stage_spec(
         return StageSpec(kind='seq', src_val=src_val, seq_cls=cls, need_guard_ver=ver)
 
     kt = frames.known_type(src_val)
-    if kt in allowed:
+    if type_in(kt, allowed):
         return _from_cls(kt, 0)
 
     if from_chain or from_zip:
-        if chain_seen_cls is not None and chain_seen_cls in allowed and (ver_c := _rt.type_version(chain_seen_cls)):
+        if (
+                chain_seen_cls is not None and
+                type_in(chain_seen_cls, allowed) and
+                (ver_c := _rt.type_version(chain_seen_cls))
+        ):
             return _from_cls(chain_seen_cls, ver_c)
         return None
 
     gen_prof = policy.profiles(gen_code) if policy.profiles is not None else None
     seen_it = gen_prof.operand_types(get_iter_ins.offset) if gen_prof is not None else None
-    if seen_it and (s0 := seen_it[0]) is not None and s0 in allowed and (ver := _rt.type_version(s0)):
+    if seen_it and (s0 := seen_it[0]) is not None and type_in(s0, allowed) and (ver := _rt.type_version(s0)):
         return _from_cls(s0, ver)
 
     hint_it = take_hints(gen_code).get(get_iter_ins.offset)
-    if hint_it and (h0 := hint_it[0]) is not None and h0 in allowed and (ver := _rt.type_version(h0)):
+    if hint_it and (h0 := hint_it[0]) is not None and type_in(h0, allowed) and (ver := _rt.type_version(h0)):
         return _from_cls(h0, ver)
 
     return None
@@ -514,7 +521,7 @@ def extract_prefix_sources(
             if len(st.stack) < 3:
                 return None
             m_val = st.stack[-2].value
-            if isinstance(m_val, Const) and (vm := DICT_VIEW_METHODS.get(m_val.obj)) is not None:
+            if isinstance(m_val, Const) and (vm := DICT_VIEW_METHODS_BY_ID.get(id(m_val.obj))) is not None:
                 return 3, 'direct', [(st.stack[-1].value, vm, None)]
             return None
 
@@ -556,7 +563,7 @@ def extract_prefix_sources(
         if len(st.stack) < src_win:
             return None
         m_val = st.stack[-2].value
-        if not (isinstance(m_val, Const) and (vm := DICT_VIEW_METHODS.get(m_val.obj)) is not None):
+        if not (isinstance(m_val, Const) and (vm := DICT_VIEW_METHODS_BY_ID.get(id(m_val.obj))) is not None):
             return None
         c_val = st.stack[-(3 + k)].value
         n_val = st.stack[-(2 + k)].value

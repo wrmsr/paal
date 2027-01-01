@@ -78,6 +78,7 @@ from ..plans import plan_dunder_method
 from ..tracking import Entry
 from ..tracking import State
 from ..tracking import TypeFact
+from ..tracking import type_in
 
 
 if ta.TYPE_CHECKING:
@@ -89,7 +90,10 @@ if ta.TYPE_CHECKING:
 ##
 
 
-_SLICE_OPS: ta.Mapping[type, tuple[type[BytesSlice | ByteArraySlice | TupleSlice | ListSlice], bool]] = frozendict({
+_SLICE_OPS: ta.Mapping[
+    type,
+    tuple[type[BytesSlice | ByteArraySlice | TupleSlice | ListSlice], bool],
+] = frozendict({
     bytes: (BytesSlice, True),
     bytearray: (ByteArraySlice, True),
     tuple: (TupleSlice, True),
@@ -152,7 +156,7 @@ class ArithLifter:
         if not isinstance(entry.value, Const):
             return None
         ct = type(entry.value.obj)
-        if ct in _IDENTITY_EQ_TYPES:
+        if type_in(ct, _IDENTITY_EQ_TYPES):
             return side, ct, 0
 
         if getattr(ct, '__eq__', None) is object.__eq__ and getattr(ct, '__ne__', None) is object.__ne__:
@@ -206,7 +210,7 @@ class ArithLifter:
     @staticmethod
     def is_poly_eq_safe_cls(tp: type) -> bool:
         return (
-            tp in _POLY_EQ_BUILTINS or
+            type_in(tp, _POLY_EQ_BUILTINS) or
             (
                 getattr(tp, '__eq__', None) is object.__eq__ and
                 getattr(tp, '__ne__', None) is object.__ne__
@@ -219,17 +223,23 @@ class ArithLifter:
             return False
         if rt is not None and not cls.is_poly_eq_safe_cls(rt):
             return False
-        if (lt is None and rt in _POLY_EQ_CONTAINER_SKIP) or (rt is None and lt in _POLY_EQ_CONTAINER_SKIP):
+        if (
+                (lt is None and type_in(rt, _POLY_EQ_CONTAINER_SKIP)) or
+                (rt is None and type_in(lt, _POLY_EQ_CONTAINER_SKIP))
+        ):
             return False
         if lt is not None and rt is not None:
-            if lt is rt and lt in _POLY_EQ_SAME_SKIP:
+            if lt is rt and type_in(lt, _POLY_EQ_SAME_SKIP):
                 return False
-            pair = {lt, rt}
             if (
-                    pair <= {bytes, bytearray} or
-                    pair <= {set, frozenset} or
-                    pair <= {dict, frozendict} or
-                    (float in pair and pair <= {int, bool, float})
+                    ((lt is bytes or lt is bytearray) and (rt is bytes or rt is bytearray)) or
+                    ((lt is set or lt is frozenset) and (rt is set or rt is frozenset)) or
+                    ((lt is dict or lt is frozendict) and (rt is dict or rt is frozendict)) or
+                    (
+                        (lt is float or rt is float) and
+                        (lt is int or lt is bool or lt is float) and
+                        (rt is int or rt is bool or rt is float)
+                    )
             ):
                 return False
         return True
@@ -648,8 +658,8 @@ class ArithLifter:
         set_op = _SET_BINOPS.get(instr.oparg)
         if (
                 set_op is not None and
-                lt in (set, frozenset) and
-                rt in (set, frozenset) and
+                (lt is set or lt is frozenset) and
+                (rt is set or rt is frozenset) and
                 not policy.observed and
                 self.exact_pair(left, right, lt, state, rhs_cls=rt)
         ):
@@ -683,7 +693,12 @@ class ArithLifter:
             self._finish_binary_num(left, right, res)
             return
 
-        if {lt, rt} <= {int, bool} and bool in (lt, rt) and op in ('add', 'sub', 'mul'):
+        if (
+                (lt is int or lt is bool) and
+                (rt is int or rt is bool) and
+                (lt is bool or rt is bool) and
+                op in ('add', 'sub', 'mul')
+        ):
             lv = self._int_or_bool_val(left, lt, state)
             rv = self._int_or_bool_val(right, rt, state)
             res = graph.emit(IntBinary(op=op, args=[lv, rv], state=state))
@@ -701,12 +716,12 @@ class ArithLifter:
         if (
                 instr.oparg in (5, 18) and
                 not policy.observed and
-                ((lt is str and rt in (int, None)) or (lt in (int, None) and rt is str))
+                ((lt is str and (rt is int or rt is None)) or ((lt is int or lt is None) and rt is str))
         ):
             self._binary_seq_repeat(instr, left, right, lt, str, StrRepeat, state)
             return
 
-        if {lt, rt} <= {int, float} and (float in (lt, rt) or op == 'div'):
+        if (lt is int or lt is float) and (rt is int or rt is float) and (lt is float or rt is float or op == 'div'):
             exact_div = op == 'div' and lt is int and rt is int
             res = graph.emit(FloatBinary(
                 op=op,
@@ -753,8 +768,8 @@ class ArithLifter:
         if (
                 nums is not None and
                 len(nums) == 2 and
-                (lt in (int, float) or nums[0]) and
-                (rt in (int, float) or nums[1]) and
+                (lt is int or lt is float or nums[0]) and
+                (rt is int or rt is float or nums[1]) and
                 _is_num_or_plain_ref(left) and
                 _is_num_or_plain_ref(right)
         ):
@@ -814,7 +829,7 @@ class ArithLifter:
 
         profiled = self._scopes.profile.operand_types(instr.offset) or (None, None, None)
         cls = frames.taken_for(container, profiled[0])
-        if cls not in (str, list, bytes, bytearray, tuple):
+        if not type_in(cls, (str, list, bytes, bytearray, tuple)):
             return False
 
         start_none = isinstance(start.value, Const) and start.value.obj is None
@@ -881,7 +896,10 @@ class ArithLifter:
         stop_none = isinstance(stop.value, Const) and stop.value.obj is None
         st_t = None if start_none else frames.taken_for(start, profiled[2] if profiled else None)
         sp_t = None if stop_none else frames.taken_for(stop, profiled[3] if profiled else None)
-        if (not start_none and st_t not in (None, int)) or (not stop_none and sp_t not in (None, int)):
+        if (
+                (not start_none and st_t is not None and st_t is not int) or
+                (not stop_none and sp_t is not None and sp_t is not int)
+        ):
             return False
 
         cls = frames.type_of(container)
@@ -1012,10 +1030,11 @@ class ArithLifter:
         frames = self._frames
         coercer = self._coercer
         st = frames.state
-        plain_hints = tuple(dict.fromkeys(
-            c_hint for c_hint in (lt, rt)
-            if c_hint is not None and c_hint not in (int, bool)
-        ))
+        plain_hints: list[type] = []
+        for c_hint in (lt, rt):
+            if c_hint is not None and c_hint is not int and c_hint is not bool:
+                if not any(h is c_hint for h in plain_hints):
+                    plain_hints.append(c_hint)
         vers: list[tuple[type, int]] = []
         for c_hint in plain_hints:
             ver = _rt.type_version(c_hint)
@@ -1053,12 +1072,12 @@ class ArithLifter:
             owned_sub = [
                 e.value
                 for e, tp in ((left, lt), (right, rt))
-                if e.owned and e.value.rep is Rep.REF and tp not in (int, bool)
+                if e.owned and e.value.rep is Rep.REF and tp is not int and tp is not bool
             ]
             if owned_sub:
                 st.stack.append(Entry(res))
                 for e, tp in ((left, lt), (right, rt)):
-                    if e.owned and e.value.rep is Rep.REF and tp in (int, bool):
+                    if e.owned and e.value.rep is Rep.REF and (tp is int or tp is bool):
                         coercer.release_number(e)
                 self._effects.release(instr, owned_sub)
             else:
@@ -1254,7 +1273,12 @@ class ArithLifter:
             self._compare_plain_int_subclasses(instr, cond, left, right, lt, rt, state)
             return
 
-        if cond is not None and {lt, rt} <= {int, float} and float in (lt, rt):
+        if (
+                cond is not None and
+                (lt is int or lt is float) and
+                (rt is int or rt is float) and
+                (lt is float or rt is float)
+        ):
             res = graph.emit(FloatCompare(
                 cond=cond,
                 args=[
@@ -1270,8 +1294,8 @@ class ArithLifter:
                 cond is not None and
                 nums is not None and
                 len(nums) == 2 and
-                (lt in (int, float) or nums[0]) and
-                (rt in (int, float) or nums[1]) and
+                (lt is int or lt is float or nums[0]) and
+                (rt is int or rt is float or nums[1]) and
                 _is_num_or_plain_ref(left) and
                 _is_num_or_plain_ref(right)
         ):
@@ -1309,8 +1333,8 @@ class ArithLifter:
 
         if (
                 cond is not None and
-                lt in (set, frozenset) and
-                rt in (set, frozenset) and
+                (lt is set or lt is frozenset) and
+                (rt is set or rt is frozenset) and
                 not self._policy.observed and
                 self.exact_pair(left, right, lt, state, rhs_cls=rt)
         ):
@@ -1346,7 +1370,7 @@ class ArithLifter:
                 cond in ('eq', 'ne') and
                 lt is not None and
                 lt is rt and
-                lt not in (int, float, str) and
+                lt is not int and lt is not float and lt is not str and
                 (
                     lt is sentinel or
                     (

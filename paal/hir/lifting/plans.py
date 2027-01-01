@@ -230,7 +230,7 @@ def plan_method_behind_dict(cls: type, name: str) -> LazyDictMethodPlan | None:
     if not _rt.has_generic_getattr(cls):
         return None
     member = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
-    if type(member) not in (types.FunctionType, types.MethodDescriptorType):
+    if type(member) is not types.FunctionType and type(member) is not types.MethodDescriptorType:
         return None  # (a data descriptor, a classmethod, a slot wrapper: not a plain method call)
     version = _rt.type_version(cls)
     if not version:
@@ -320,12 +320,15 @@ def plan_special_method(cls: type, name: str) -> SpecialMethodPlan | None:
     if found is None:
         return None
     ft = type(found)
-    if ft in (types.FunctionType, types.MethodDescriptorType, types.WrapperDescriptorType):
+    if ft is types.FunctionType or ft is types.MethodDescriptorType or ft is types.WrapperDescriptorType:
         member: object = found
         receiver = 'self'
 
-    elif ft is classmethod and type(found.__func__) in (
-            types.FunctionType, types.MethodDescriptorType, types.BuiltinFunctionType):
+    elif ft is classmethod and (
+            (fft := type(found.__func__)) is types.FunctionType or
+            fft is types.MethodDescriptorType or
+            fft is types.BuiltinFunctionType
+    ):
         member = found.__func__
         receiver = 'class'
 

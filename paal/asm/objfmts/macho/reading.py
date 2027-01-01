@@ -128,7 +128,13 @@ class MachoObject:
 
 class MachoReader:
     def read(self, data: bytes) -> MachoObject:
-        header = MachHeader.unpack(data)
+        n = len(data)
+        if n < HEADER_SIZE:
+            raise ObjectFormatError(f'truncated Mach-O header: {n} bytes')
+        try:
+            header = MachHeader.unpack(data)
+        except ValueError as exc:
+            raise ObjectFormatError(f'invalid Mach-O header: {exc}') from exc
         if header.filetype not in (consts.MH_OBJECT, consts.MH_EXECUTE, consts.MH_DYLIB):
             raise ObjectFormatError(f'unsupported Mach-O filetype: {header.filetype}')
         arch = _ARCH.get(header.cputype)
@@ -142,29 +148,48 @@ class MachoReader:
 
         off = HEADER_SIZE
         for _ in range(header.ncmds):
-            cmd, cmdsize = int.from_bytes(data[off:off + 4], 'little'), int.from_bytes(data[off + 4:off + 8], 'little')
+            if off + 8 > n:
+                raise ObjectFormatError(f'truncated Mach-O load command header at offset {off}')
+            cmd = int.from_bytes(data[off:off + 4], 'little')
+            cmdsize = int.from_bytes(data[off + 4:off + 8], 'little')
+            if cmdsize < 8 or off + cmdsize > n:
+                raise ObjectFormatError(f'invalid Mach-O load command size {cmdsize} at offset {off}')
             load_cmds.append(cmd)
             if cmd == consts.LC_SEGMENT_64:
+                if cmdsize < SEGMENT_SIZE:
+                    raise ObjectFormatError(f'truncated LC_SEGMENT_64 command ({cmdsize} bytes)')
                 nsects = int.from_bytes(data[off + 64:off + 68], 'little')
+                if SEGMENT_SIZE + nsects * SECTION_SIZE > cmdsize:
+                    raise ObjectFormatError(f'LC_SEGMENT_64 nsects={nsects} exceeds cmdsize={cmdsize}')
                 for i in range(nsects):
-                    sections.append(Section64.unpack_from(data, off + SEGMENT_SIZE + i * SECTION_SIZE))
+                    try:
+                        sections.append(Section64.unpack_from(data, off + SEGMENT_SIZE + i * SECTION_SIZE))
+                    except (UnicodeDecodeError, ValueError) as exc:
+                        raise ObjectFormatError(f'invalid Mach-O section header {i}: {exc}') from exc
             elif cmd == consts.LC_SYMTAB:
+                if cmdsize < 24:
+                    raise ObjectFormatError(f'truncated LC_SYMTAB command ({cmdsize} bytes)')
                 symbols, sym_names = self._read_symbols(data, off)
             off += cmdsize
 
-        read_sections = [
-            ReadMachoSection(
+        read_sections: list[ReadMachoSection] = []
+        for s in sections:
+            is_zf = (s.flags & 0xff) in (consts.S_ZEROFILL, consts.S_THREAD_LOCAL_ZEROFILL)
+            if is_zf:
+                sdata = b''
+            else:
+                if s.offset + s.size > n:
+                    raise ObjectFormatError(f'Mach-O section {s.sectname!r} data out of bounds')
+                sdata = data[s.offset:s.offset + s.size]
+            read_sections.append(ReadMachoSection(
                 s.sectname,
                 s.segname,
                 s.addr,
                 s.size,
                 s.flags,
-                b'' if (s.flags & 0xff) in (consts.S_ZEROFILL, consts.S_THREAD_LOCAL_ZEROFILL)
-                else data[s.offset:s.offset + s.size],
+                sdata,
                 s.align,
-            )
-            for s in sections
-        ]
+            ))
         relocations = self._read_relocations(data, sections, sym_names)
         return MachoObject(
             arch,
@@ -177,10 +202,15 @@ class MachoReader:
         )
 
     def _read_symbols(self, data: bytes, off: int) -> tuple[list[ReadMachoSymbol], list[str]]:
+        n = len(data)
         symoff = int.from_bytes(data[off + 8:off + 12], 'little')
         nsyms = int.from_bytes(data[off + 12:off + 16], 'little')
         stroff = int.from_bytes(data[off + 16:off + 20], 'little')
         strsize = int.from_bytes(data[off + 20:off + 24], 'little')
+        if symoff + nsyms * NLIST_SIZE > n:
+            raise ObjectFormatError(f'Mach-O symtab out of bounds (symoff={symoff}, nsyms={nsyms})')
+        if stroff + strsize > n:
+            raise ObjectFormatError(f'Mach-O strtab out of bounds (stroff={stroff}, strsize={strsize})')
         strtab = data[stroff:stroff + strsize]
 
         out: list[ReadMachoSymbol] = []
@@ -219,14 +249,22 @@ class MachoReader:
             sections: ta.Sequence[Section64],
             sym_names: ta.Sequence[str],
     ) -> dict[str, list[ReadMachoRelocation]]:
+        n = len(data)
         out: dict[str, list[ReadMachoRelocation]] = {}
         for s in sections:
             if s.nreloc == 0:
                 continue
+            if s.reloff + s.nreloc * RELOC_SIZE > n:
+                raise ObjectFormatError(f'Mach-O relocations for {s.sectname!r} out of bounds')
             relocs: list[ReadMachoRelocation] = []
             for i in range(s.nreloc):
                 ri = RelocationInfo.unpack_from(data, s.reloff + i * RELOC_SIZE)
-                symbol = sym_names[ri.r_symbolnum] if ri.r_extern else None
+                if ri.r_extern:
+                    if ri.r_symbolnum >= len(sym_names):
+                        raise ObjectFormatError(f'Mach-O relocation symbol index out of range: {ri.r_symbolnum}')
+                    symbol: str | None = sym_names[ri.r_symbolnum]
+                else:
+                    symbol = None
                 relocs.append(ReadMachoRelocation(
                     address=ri.r_address,
                     symbol=symbol,
@@ -243,5 +281,10 @@ class MachoReader:
 def _cstr(strtab: bytes, off: int) -> str:
     if off == 0 or off >= len(strtab):
         return ''
-    end = strtab.index(b'\x00', off)
-    return strtab[off:end].decode('utf-8')
+    end = strtab.find(b'\x00', off)
+    if end < 0:
+        raise ObjectFormatError(f'unterminated Mach-O string table entry at offset {off}')
+    try:
+        return strtab[off:end].decode('utf-8')
+    except UnicodeDecodeError as exc:
+        raise ObjectFormatError(f'invalid UTF-8 in Mach-O string table at offset {off}') from exc

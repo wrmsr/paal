@@ -20,6 +20,7 @@ from ...ir.ops import Dup
 from ...ir.ops import Item
 from ...ir.values import Phi
 from ...ir.values import Value
+from ...lifting.tracking import type_in
 from ..assets import RuntimeAssets
 from ..guardsink import GuardDeoptSink
 from ..mirstate import MirEmitter
@@ -334,7 +335,7 @@ class ContainsLowering:
             b.emit(MirPhi(rc, Ty.W, ((fast_blk, fast_rc), (slow_blk, slow_rc))))
             return b.cmp('ceqw' if op.negate else 'cnew', rc, 0, ty=Ty.W)
 
-        if ktp_s in SCALAR_PURE_KEYS:
+        if type_in(ktp_s, SCALAR_PURE_KEYS):
             home_s = mir.meet_w
             probe_s, done_s = mir.cont(), mir.cont()
             b.store(MirConst(1 if op.negate else 0), home_s, ty=Ty.W)
@@ -437,7 +438,7 @@ class ContainsLowering:
             rc = check.not_none(b.call(assets.helper('ll_contains_str'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
             return b.cmp('ceqw' if op.negate else 'cnew', rc, 0, ty=Ty.W)
 
-        if op.kind in (set, frozenset):
+        if op.kind is set or op.kind is frozenset:
             return self._contains_set(op, needle_v, needle, haystack, haystack_v)
 
         if op.kind is list:
@@ -449,7 +450,7 @@ class ContainsLowering:
             guards.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
             return b.cmp('ceqw' if op.negate else 'cnew', rc, 0, ty=Ty.W)
 
-        if op.kind in (dict, frozendict):
+        if op.kind is dict or op.kind is frozendict:
             return self._contains_dict(op, needle_v, needle, haystack)
 
         check.state(op.kind is None)

@@ -448,3 +448,16 @@ def test_soa_replace_reversed() -> None:
         dst.replace_reversed(dst, -1)
     with pytest.raises(IndexError):
         dst.replace_reversed(dst, len(dst) + 1)
+
+
+def test_soa_empty_delitem_int_subclass() -> None:
+    """Regression test for BUG-59: zero-column Soa.__delitem__ accepts int subclasses like __getitem__/__setitem__."""
+
+    class _Idx(int):
+        pass
+
+    empty = dc.Soa(_SoaEmpty, [_SoaEmpty() for _ in range(3)])
+    del empty[_Idx(1)]
+    assert len(empty) == 2
+    del empty[True]
+    assert len(empty) == 1

@@ -519,7 +519,7 @@ _PRIMITIVE_TYPES = frozenset({
 
 def _to_tree(obj: object) -> ta.Any:
     tp = type(obj)
-    if tp in _PRIMITIVE_TYPES:
+    if type(tp) is type and tp in _PRIMITIVE_TYPES:
         return obj
     if tp is tuple:
         return (0, *(_to_tree(x) for x in ta.cast('tuple[object, ...]', obj)))
@@ -536,7 +536,7 @@ def _from_tree(node: object, _depth: int = 0) -> ta.Any:
     if _depth > _MAX_TREE_DEPTH:
         raise ArtifactFormatError('maximum tree nesting depth exceeded')
     if type(node) is not tuple:
-        if type(node) in _PRIMITIVE_TYPES:
+        if type(type(node)) is type and type(node) in _PRIMITIVE_TYPES:
             return node
         raise ArtifactFormatError(f'unexpected serialized type: {type(node)}')
 
@@ -554,8 +554,11 @@ def _from_tree(node: object, _depth: int = 0) -> ta.Any:
     fields = node[1:]
     next_depth = _depth + 1
     for x in fields:
-        if type(x) not in _PRIMITIVE_TYPES:
-            decoded = [v if type(v) in _PRIMITIVE_TYPES else _from_tree(v, next_depth) for v in fields]
+        if type(type(x)) is not type or type(x) not in _PRIMITIVE_TYPES:
+            decoded = [
+                v if (type(type(v)) is type and type(v) in _PRIMITIVE_TYPES) else _from_tree(v, next_depth)
+                for v in fields
+            ]
             return _DC_CLASSES[idx](*decoded) if tag else tuple(decoded)
     return _DC_CLASSES[idx](*fields) if tag else fields
 

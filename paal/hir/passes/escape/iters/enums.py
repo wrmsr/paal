@@ -116,7 +116,7 @@ def _try_virtualize_enum_iter(graph: Graph, order: list[Block], def_block: Block
     if body_plans is None:
         return False
 
-    cls = seq.type if seq.type in (list, tuple, str) else None
+    cls = seq.type if (seq.type is list or seq.type is tuple or seq.type is str) else None
     if cls is None:
         idom = dominators(order)
         for b_gt in order:
@@ -125,7 +125,11 @@ def _try_virtualize_enum_iter(graph: Graph, order: list[Block], def_block: Block
             for o_gt in b_gt.ops:
                 if b_gt is def_block and o_gt is call_op:
                     break
-                if isinstance(o_gt, GuardType) and o_gt.args[0] is seq and o_gt.cls in (list, tuple, str):
+                if (
+                        isinstance(o_gt, GuardType) and
+                        o_gt.args[0] is seq and
+                        (o_gt.cls is list or o_gt.cls is tuple or o_gt.cls is str)
+                ):
                     cls = o_gt.cls
                     break
             if cls is not None:

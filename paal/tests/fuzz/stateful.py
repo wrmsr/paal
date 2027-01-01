@@ -457,7 +457,7 @@ class GcParityMachine(StateMachine):
 
         self._pgc = importlib.import_module('paal.gc')
         self._struct_cls = _rt.make_struct_type(
-            'StatefulGcStruct',
+            f'{__name__}.StatefulGcStruct',
             (object,),
             None,
             [('a', 'obj'), ('b', 'obj'), ('tag', 'i64')],

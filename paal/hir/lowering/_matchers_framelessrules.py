@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'frameless_op_allowed' (fingerprint=8442e2e7a9bb1cf9)."""
+"""Prebuilt compiled matcher for 'frameless_op_allowed' (fingerprint=16a3c0e30de31f8d)."""
 import typing as ta
 
 from ..ir.ops import Call as _T_Call
@@ -51,8 +51,8 @@ from .framelessrules import _fa_store_field as _h__fa_store_field
 
 
 MATCHER_NAME: str = 'frameless_op_allowed'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '8442e2e7a9bb1cf9b21ff18d68b421bf2f9a38ee2599bb51ebec9a1a58c44fc0'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = '16a3c0e30de31f8dd608f85586e61098160ec58f803e101a2e9e048664fc2b20'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_fa_disallow',

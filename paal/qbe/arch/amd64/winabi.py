@@ -44,6 +44,7 @@ from ...ir.types import rtype
 from ...ir.util import get_con
 from ...ir.util import idup
 from ...ir.util import new_tmp
+from ...opt.abi import load_aggregate
 from .types import R8
 from .types import R9
 from .types import R10
@@ -134,15 +135,6 @@ AMD64_WINABI_RSAVE = (
     XMM3,
     XMM4,
     XMM5,
-    XMM6,
-    XMM7,
-    XMM8,
-    XMM9,
-    XMM10,
-    XMM11,
-    XMM12,
-    XMM13,
-    XMM14,
 )
 AMD64_WINABI_RCLOB = (
     RBX,
@@ -152,6 +144,17 @@ AMD64_WINABI_RCLOB = (
     R15,
     RSI,
     RDI,
+)
+AMD64_WINABI_FCLOB = (
+    XMM6,
+    XMM7,
+    XMM8,
+    XMM9,
+    XMM10,
+    XMM11,
+    XMM12,
+    XMM13,
+    XMM14,
 )
 
 # layout of call's second argument (RCall)
@@ -170,10 +173,10 @@ def amd64_winabi_retregs(r: Ref, p: list[int] | None) -> int:
 
     b = 0
     num_int_returns = ref_val(r) & 1
-    num_float_returns = ref_val(r) & 2
-    if num_int_returns == 1:
+    num_float_returns = (ref_val(r) >> 1) & 1
+    if num_int_returns:
         b |= 1 << RAX
-    else:
+    if num_float_returns:
         b |= 1 << XMM0
 
     if p is not None:
@@ -351,7 +354,9 @@ class _Amd64WinabiAbi:
                 arg.cls = KL
                 if not by_copy and type_.size <= 4:
                     arg.cls = KW
-                arg.align = 3
+                if type_.align > 4:
+                    err('win abi cannot pass alignments > 16')
+                arg.align = max(3, type_.align)
                 arg.size = type_.size
 
             elif instr.op == O.arge:
@@ -413,6 +418,9 @@ class _Amd64WinabiAbi:
             is_struct_return = _type_is_by_copy(ret_type)
             if is_struct_return:
                 _assign_register_or_stack(reg_usage, ret_arg_class, is_float=False, by_copy=True)
+            if ret_type.align > 4:
+                err('win abi cannot pass alignments > 16')
+            ret_arg_class.align = max(3, ret_type.align)
             ret_arg_class.size = ret_type.size
 
         env = self._classify_arguments(reg_usage, ins, earliest, call_idx, arg_classes)
@@ -426,7 +434,7 @@ class _Amd64WinabiAbi:
             if arg.style == _APS_INLINE_ON_STACK:
                 if arg.align > 4:
                     err('win abi cannot pass alignments > 16')
-                stack_usage += arg.size
+                stack_usage += 8
 
             elif arg.style == _APS_COPY_AND_POINTER_ON_STACK:
                 stack_usage += 8
@@ -441,7 +449,8 @@ class _Amd64WinabiAbi:
         return_pad: Ins | None = None
         if is_struct_return:
             ret_pad_ref = new_tmp('abi.ret_pad', KL, func)
-            return_pad = Ins(O.alloc8, KL, ret_pad_ref, get_con(ret_arg_class.size, func), R)
+            ret_alloc = O.alloc4 + min(ret_arg_class.align - 2, 2)
+            return_pad = Ins(ret_alloc, KL, ret_pad_ref, get_con(ret_arg_class.size, func), R)
             pextra_alloc.append(return_pad)
             reg_usage.rax_returned = True
             emit(self._buf, O.copy, call_instr.cls, call_instr.to, TMP(RAX), R)
@@ -498,8 +507,8 @@ class _Amd64WinabiAbi:
                 reg_counter += 1
                 if instr.op == O.argc:
                     # A small struct being passed by value: the value in the instruction is a pointer, but it needs to
-                    # be loaded into the register.
-                    emit(self._buf, O.load, arg.cls, into, instr.arg1, R)
+                    # be loaded into the register without over-reading past arg.size.
+                    load_aggregate(self._buf, arg.cls, into, instr.arg1, arg.size, func)
                 else:
                     emit(self._buf, O.copy, instr.cls, into, instr.arg0, R)
 
@@ -507,21 +516,22 @@ class _Amd64WinabiAbi:
                 slot = new_tmp('abi.off', KL, func)
                 if instr.op == O.argc:
                     # A small struct, so it's not passed by copy, but the instruction is a pointer. So we need to copy
-                    # it into the stack slot. (Emitted backwards: store, then load.)
-                    smalltmp = new_tmp('abi.smalltmp', arg.cls, func)
+                    # it into the 8-byte stack slot. (Emitted backwards: store, then load.)
+                    smalltmp = new_tmp('abi.smalltmp', KL, func)
                     emit(self._buf, O.storel, 0, R, smalltmp, slot)
-                    emit(self._buf, O.load, arg.cls, smalltmp, instr.arg1, R)
+                    load_aggregate(self._buf, KL, smalltmp, instr.arg1, arg.size, func)
                 else:
-                    # Stash the value into the stack slot.
-                    emit(self._buf, O.storel, 0, R, instr.arg0, slot)
+                    # Stash the value into the 8-byte stack slot using the store matching its class.
+                    emit(self._buf, O.storew + instr.cls, 0, R, instr.arg0, slot)
 
                 emit(self._buf, O.add, KL, slot, arg_stack_slots, get_con(slot_offset, func))
-                slot_offset += arg.size
+                slot_offset += 8
 
             elif arg.style in (_APS_COPY_AND_POINTER_IN_REGISTER, _APS_COPY_AND_POINTER_ON_STACK):
                 # Alloca a space to copy into, and blit the value from the instr to the copied location.
                 copy_ref = new_tmp('abi.copy', KL, func)
-                arg_copy = Ins(O.alloc8, KL, copy_ref, get_con(arg.size, func), R)
+                copy_alloc = O.alloc4 + min(arg.align - 2, 2)
+                arg_copy = Ins(copy_alloc, KL, copy_ref, get_con(arg.size, func), R)
                 pextra_alloc.append(arg_copy)
                 emit(self._buf, O.blit1, 0, R, INT(arg.size), R)
                 emit(self._buf, O.blit0, 0, R, instr.arg1, copy_ref)
@@ -576,7 +586,7 @@ class _Amd64WinabiAbi:
                 emit(self._buf, O.blit1, 0, R, INT(type_.size), R)
                 emit(self._buf, O.blit0, 0, R, ret_arg, func.retr)
             else:
-                emit(self._buf, O.load, KL, TMP(RAX), ret_arg, R)
+                load_aggregate(self._buf, KL, TMP(RAX), ret_arg, type_.size, func)
 
             reg_usage.rax_returned = True
         else:
@@ -703,8 +713,8 @@ class _Amd64WinabiAbi:
                 if instr.op == O.parc:
                     arg.ref = new_tmp('abi', KL, func)
                     emit(self._buf, O.storel, 0, R, arg.ref, instr.to)
-                    emit(self._buf, O.copy, instr.cls, arg.ref, from_, R)
-                    emit(self._buf, O.alloc8, KL, instr.to, get_con(arg.size, func), R)
+                    emit(self._buf, O.copy, KL, arg.ref, from_, R)
+                    emit(self._buf, O.alloc8, KL, instr.to, get_con(8, func), R)
                 else:
                     emit(self._buf, O.copy, instr.cls, instr.to, from_, R)
 
@@ -712,10 +722,10 @@ class _Amd64WinabiAbi:
                 if instr.op == O.parc:
                     arg.ref = new_tmp('abi', KL, func)
                     emit(self._buf, O.storel, 0, R, arg.ref, instr.to)
-                    emit(self._buf, O.copy, instr.cls, arg.ref, SLOT(-slot_offset), R)
-                    emit(self._buf, O.alloc8, KL, instr.to, get_con(arg.size, func), R)
+                    emit(self._buf, O.load, KL, arg.ref, SLOT(-slot_offset), R)
+                    emit(self._buf, O.alloc8, KL, instr.to, get_con(8, func), R)
                 else:
-                    emit(self._buf, O.copy, KL, instr.to, SLOT(-slot_offset), R)
+                    emit(self._buf, O.load, instr.cls, instr.to, SLOT(-slot_offset), R)
 
                 slot_offset += 2
 

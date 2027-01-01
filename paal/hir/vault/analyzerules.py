@@ -68,6 +68,7 @@ from ..lifting.plans import plan_delete_via_object
 from ..lifting.plans import plan_method_behind_dict
 from ..lifting.subtypes import relocatable_version_mask
 from ..lifting.tracking import IMMUTABLE_TYPES
+from ..lifting.tracking import type_in
 from ..lowering.entrymeta import layout as entry_layout
 from ..matching import CompiledMatcher
 from ..matching import RuleBuilder
@@ -189,7 +190,7 @@ def _an_guard_cfunction(ctx: AnalyzeCtx, op: GuardCFunction) -> None:
 def _an_guard_type(ctx: AnalyzeCtx, op: GuardType) -> None:
     cls_ref = ctx.register_obj(op.cls)
     ctx.add_pin(cls_ref)
-    is_imm = op.cls in IMMUTABLE_TYPES or bool(op.cls.__flags__ & _IMMUTABLETYPE)
+    is_imm = type_in(op.cls, IMMUTABLE_TYPES) or bool(op.cls.__flags__ & _IMMUTABLETYPE)
     ctx.add_val(TypeCheck(cls_ref, require_immutable=is_imm))
     ctx.op_version_slots.setdefault(id(op), {})[op.version] = TypeVersionSlot(cls_ref)
 
@@ -205,7 +206,7 @@ def _an_guard_version_set(ctx: AnalyzeCtx, op: GuardVersionSet) -> None:
 def _an_is_type_version(ctx: AnalyzeCtx, op: IsTypeVersion) -> None:
     cls_ref = ctx.register_obj(op.cls)
     ctx.add_pin(cls_ref)
-    is_imm = op.cls in IMMUTABLE_TYPES
+    is_imm = type_in(op.cls, IMMUTABLE_TYPES)
     ctx.add_val(TypeCheck(cls_ref, require_immutable=is_imm))
     ctx.op_version_slots.setdefault(id(op), {})[op.version] = TypeVersionSlot(cls_ref)
 

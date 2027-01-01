@@ -22,7 +22,7 @@ test:
 	addq %rcx, %rax
 	subq $48, %rsp
 	movq %rsp, %rdx
-	movq $6, 40(%rdx)
+	movl $6, 40(%rdx)
 	leaq -32(%rbp), %rcx
 	movq %rcx, 32(%rdx)
 	movq -16(%rbp), %rcx

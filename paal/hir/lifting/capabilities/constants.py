@@ -131,7 +131,7 @@ _DUNDER_COMPARES: ta.Mapping[str, str] = frozendict({
     'ge': '__ge__',
 })
 
-_POLY_EQ_BUILTINS = frozenset({
+_POLY_EQ_BUILTINS: frozenset[type] = frozenset({
     type(None),
     str,
     int,
@@ -147,7 +147,7 @@ _POLY_EQ_BUILTINS = frozenset({
     frozenset,
 })
 
-_POLY_EQ_CONTAINER_SKIP = frozenset({
+_POLY_EQ_CONTAINER_SKIP: frozenset[type] = frozenset({
     list,
     dict,
     frozendict,
@@ -155,16 +155,16 @@ _POLY_EQ_CONTAINER_SKIP = frozenset({
     frozenset,
 })
 
-_POLY_EQ_SAME_SKIP = _POLY_EQ_CONTAINER_SKIP | {float}
+_POLY_EQ_SAME_SKIP: frozenset[type] = _POLY_EQ_CONTAINER_SKIP | {float}
 
-_IDENTITY_EQ_TYPES: tuple[type, ...] = (
+_IDENTITY_EQ_TYPES: frozenset[type] = frozenset((
     type,
     type(None),
     types.FunctionType,
     types.ModuleType,
     object,
     sentinel,
-)
+))
 
 _COMPACT_LIMIT = 1 << 59
 _EXACT_FLOAT_INT = 1 << 53

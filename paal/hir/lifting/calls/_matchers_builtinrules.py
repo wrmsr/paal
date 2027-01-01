@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'builtin_plain_calls' (fingerprint=ff93dffea3069292)."""
+"""Prebuilt compiled matcher for 'builtin_plain_calls' (fingerprint=2c8207105344cc8b)."""
 import typing as ta
 from _abc import get_cache_token as _C_get_cache_token
 from builtins import abs as _C_abs
@@ -31,6 +31,7 @@ from builtins import type as _T_type
 from math import cos as _C_cos
 from math import sin as _C_sin
 from math import sqrt as _C_sqrt
+from types import BuiltinFunctionType as _T_builtin_function_or_method
 from weakref import ReferenceType as _T_ReferenceType
 
 from .builtinrules import _p_abc_cache_token as _h__p_abc_cache_token
@@ -69,8 +70,8 @@ _C_int_from_bytes = _Q_int.from_bytes
 
 
 MATCHER_NAME: str = 'builtin_plain_calls'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = 'ff93dffea3069292b868330a2413c46d001b4f842515c1c5e99aab6b04ef555f'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = '2c8207105344cc8b4b6ebfb3adbf915d2dbfc63d531a5ce0439c679f334e8a65'
 DISPATCH_BY: ta.Any = ('obj',)
 RULE_NAMES: tuple[str, ...] = (
     '_p_object_getattribute',
@@ -102,218 +103,278 @@ RULE_NAMES: tuple[str, ...] = (
 
 
 def _match_object___getattribute__(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 2:
-        return _h__p_object_getattribute(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_object___getattribute__:
+        _f1 = op.nargs
+        if _f1 == 2:
+            return _h__p_object_getattribute(ctx, op)
     return None
 
 
 def _match_object___setattr__(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 3:
-        return _h__p_object_setattr(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_object___setattr__:
+        _f1 = op.nargs
+        if _f1 == 3:
+            return _h__p_object_setattr(ctx, op)
     return None
 
 
 def _match_object___delattr__(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 2:
-        return _h__p_object_delattr(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_object___delattr__:
+        _f1 = op.nargs
+        if _f1 == 2:
+            return _h__p_object_delattr(ctx, op)
     return None
 
 
 def _match_bool(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_bool(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_bool:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_bool(ctx, op)
     return None
 
 
 def _match_str(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_identity_ctor(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_str:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_identity_ctor(ctx, op)
     return None
 
 
 def _match_int(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_identity_ctor(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_int:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_identity_ctor(ctx, op)
     return None
 
 
 def _match_float(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_identity_ctor(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_float:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_identity_ctor(ctx, op)
     return None
 
 
 def _match_bytes(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_identity_ctor(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_bytes:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_identity_ctor(ctx, op)
     return None
 
 
 def _match_bytearray(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_identity_ctor(ctx, op)
-    elif _f0 == 0:
-        return _h__p_empty_bytearray(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_bytearray:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_identity_ctor(ctx, op)
+        elif _f1 == 0:
+            return _h__p_empty_bytearray(ctx, op)
     return None
 
 
 def _match_tuple(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_identity_ctor(ctx, op)
-    elif _f0 == 0:
-        return _h__p_empty_container(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_tuple:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_identity_ctor(ctx, op)
+        elif _f1 == 0:
+            return _h__p_empty_container(ctx, op)
     return None
 
 
 def _match_list(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 0:
-        return _h__p_empty_container(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_list:
+        _f1 = op.nargs
+        if _f1 == 0:
+            return _h__p_empty_container(ctx, op)
     return None
 
 
 def _match_dict(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 0:
-        return _h__p_empty_container(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_dict:
+        _f1 = op.nargs
+        if _f1 == 0:
+            return _h__p_empty_container(ctx, op)
     return None
 
 
 def _match_set(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 0:
-        return _h__p_empty_container(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_set:
+        _f1 = op.nargs
+        if _f1 == 0:
+            return _h__p_empty_container(ctx, op)
     return None
 
 
 def _match_sqrt(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_math_sqrt(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_sqrt:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_math_sqrt(ctx, op)
     return None
 
 
 def _match_sin(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_math_sin(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_sin:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_math_sin(ctx, op)
     return None
 
 
 def _match_cos(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_math_cos(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_cos:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_math_cos(ctx, op)
     return None
 
 
 def _match_abs(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_abs(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_abs:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_abs(ctx, op)
     return None
 
 
 def _match_min(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 2:
-        return _h__p_min2(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_min:
+        _f1 = op.nargs
+        if _f1 == 2:
+            return _h__p_min2(ctx, op)
     return None
 
 
 def _match_max(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 2:
-        return _h__p_max2(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_max:
+        _f1 = op.nargs
+        if _f1 == 2:
+            return _h__p_max2(ctx, op)
     return None
 
 
 def _match_divmod(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 2:
-        return _h__p_divmod(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_divmod:
+        _f1 = op.nargs
+        if _f1 == 2:
+            return _h__p_divmod(ctx, op)
     return None
 
 
 def _match_chr(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_chr(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_chr:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_chr(ctx, op)
     return None
 
 
 def _match_ord(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_ord(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_ord:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_ord(ctx, op)
     return None
 
 
 def _match_type(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_type(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_type:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_type(ctx, op)
     return None
 
 
 def _match_isinstance(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 2:
-        return _h__p_isinstance(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_isinstance:
+        _f1 = op.nargs
+        if _f1 == 2:
+            return _h__p_isinstance(ctx, op)
     return None
 
 
 def _match_issubclass(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 2:
-        return _h__p_issubclass(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_issubclass:
+        _f1 = op.nargs
+        if _f1 == 2:
+            return _h__p_issubclass(ctx, op)
     return None
 
 
 def _match_len(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_len(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_len:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_len(ctx, op)
     return None
 
 
 def _match_int_from_bytes(ctx, op):
-    _f0 = op.nargs
-    if _f0 in (1, 2):
-        return _h__p_int_from_bytes(ctx, op)
+    _f0 = op.obj
+    if type(_f0) is _T_builtin_function_or_method:
+        _f1 = op.nargs
+        if _f1 in (1, 2):
+            return _h__p_int_from_bytes(ctx, op)
     return None
 
 
 def _match_ReferenceType(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 1:
-        return _h__p_weakref_new(ctx, op)
+    _f0 = op.obj
+    if _f0 is _T_ReferenceType:
+        _f1 = op.nargs
+        if _f1 == 1:
+            return _h__p_weakref_new(ctx, op)
     return None
 
 
 def _match_getattr(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 2:
-        return _h__p_getattr(ctx, op)
-    elif _f0 == 3:
-        return _h__p_getattr_default(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_getattr:
+        _f1 = op.nargs
+        if _f1 == 2:
+            return _h__p_getattr(ctx, op)
+        elif _f1 == 3:
+            return _h__p_getattr_default(ctx, op)
     return None
 
 
 def _match_get_cache_token(ctx, op):
-    _f0 = op.nargs
-    if _f0 == 0:
-        return _h__p_abc_cache_token(ctx, op)
+    _f0 = op.obj
+    if _f0 is _C_get_cache_token:
+        _f1 = op.nargs
+        if _f1 == 0:
+            return _h__p_abc_cache_token(ctx, op)
     return None
 
 

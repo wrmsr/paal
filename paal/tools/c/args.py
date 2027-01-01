@@ -663,7 +663,10 @@ class GccArgParser:
     ) -> ParsedCommand:
         """Split a shell-quoted GCC/Clang command string and parse it into a `ParsedCommand`."""
 
-        tokens = shlex.split(cmdline)
+        try:
+            tokens = shlex.split(cmdline)
+        except ValueError as exc:
+            raise ConfigError(f'malformed compiler command line: {exc}') from exc
         if not tokens:
             raise ConfigError('empty compiler command line')
         program: str | None = None
@@ -719,7 +722,10 @@ class GccArgParser:
                 rsp_path = st.norm_path(tok[1:])
                 if not self._vfs.is_file(rsp_path):
                     raise ConfigError(f'response file not found: {rsp_path!r}')
-                nested = shlex.split(self._vfs.read_text(rsp_path))
+                try:
+                    nested = shlex.split(self._vfs.read_text(rsp_path))
+                except (ValueError, UnicodeDecodeError) as exc:
+                    raise ConfigError(f'malformed response file {rsp_path!r}: {exc}') from exc
                 out.extend(self._expand_response_files(nested, st=st, depth=depth + 1))
                 continue
             out.append(tok)

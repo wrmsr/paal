@@ -179,7 +179,8 @@ class StructCallRules:
             return False
         if isinstance(v, Const):
             return type(v.obj) is int and (allow_wide_ref or is_s59_int(v.obj))
-        return self._frames.known_type(v) in (None, int)
+        kt = self._frames.known_type(v)
+        return kt is None or kt is int
 
     def _can_field_arg(self, e: Entry, fkind: str) -> bool:
         v = e.value
@@ -204,7 +205,8 @@ class StructCallRules:
                         return False
                     return True
                 return False
-            return self._frames.known_type(v) in (None, float, int)
+            kt = self._frames.known_type(v)
+            return kt is None or kt is float or kt is int
 
         # bool ('?')
         if v.rep in (Rep.BOOL, Rep.INT):
@@ -247,7 +249,7 @@ class StructCallRules:
                 graph.pin(fobj)
                 return graph.emit(ConstFloat(obj=fobj))
             kt = self._frames.known_type(v)
-            return self._coercer.number_val(e, kt if kt in (float, int) else None, state)
+            return self._coercer.number_val(e, kt if (kt is float or kt is int) else None, state)
 
         # bool ('?')
         if v.rep is Rep.BOOL:
@@ -386,7 +388,7 @@ class StructCallRules:
             obs = self._observed_args(instr.offset, instr.oparg)
             seen_buf = obs[arg_start] if arg_start < len(obs) else None
             if seen_buf is not None:
-                if seen_buf.types != 1 or seen_buf.cls not in (bytes, bytearray):
+                if seen_buf.types != 1 or (seen_buf.cls is not bytes and seen_buf.cls is not bytearray):
                     return False
                 buf_cls = seen_buf.cls
             elif arg_start == 1 and self._scopes.profile.read(Callees, instr.offset) is not None:
@@ -395,7 +397,7 @@ class StructCallRules:
             else:
                 return False
 
-        if buf_cls not in (bytes, bytearray):
+        if buf_cls is not bytes and buf_cls is not bytearray:
             return False
         if buf_cls is bytearray and len(plan.fields) != 1:
             return False

@@ -29,6 +29,24 @@ from ..ir.values import Value
 ##
 
 
+_V = ta.TypeVar('_V')
+
+
+def type_in(cls: object, types_set: frozenset[type] | tuple[type, ...]) -> ta.TypeGuard[type]:
+    """
+    Membership check for static builtin type sets (`type(t) is type`) immune to custom metaclass `__hash__`/`__eq__`
+    while keeping the underlying `frozenset` exact for HIR self-acceleration.
+    """
+
+    return type(cls) is type and cls in types_set
+
+
+def type_get(table: ta.Mapping[type, _V], cls: object) -> _V | None:
+    """Lookup in a static builtin type mapping immune to custom metaclass `__hash__`/`__eq__`."""
+
+    return table.get(cls) if type(cls) is type else None
+
+
 class Unbound:
     """A local nothing has been bound to on any way here: its slot is empty."""
 
@@ -45,7 +63,7 @@ Local: ta.TypeAlias = Value | Unbound | Safe | None  # None: not known - the fra
 NUMBERS = (Rep.INT, Rep.FLOAT)
 
 # whose values are released without running anything (no weakref support, no arbitrary-object fields)
-NO_FINALIZER = (
+NO_FINALIZER: frozenset[type] = frozenset((
     int,
     float,
     bool,
@@ -56,7 +74,7 @@ NO_FINALIZER = (
     type(None),
     range,
     type(iter(range(0))),
-)
+))
 
 
 def is_pending(v: Local) -> bool:
@@ -150,7 +168,7 @@ class State:
         )
 
     def clear_types(self) -> None:
-        self.types = {k: v for k, v in self.types.items() if v.cls in IMMUTABLE_TYPES}
+        self.types = {k: v for k, v in self.types.items() if type_in(v.cls, IMMUTABLE_TYPES)}
         self.poly_types.clear()
 
     def number(self, v: Local) -> Rep | None:
@@ -173,10 +191,10 @@ class State:
             return True
         if not isinstance(v, Value):
             return False
-        if v.rep in NUMBERS or v.type in NO_FINALIZER or v in self.ints or v in self.floats:
+        if v.rep in NUMBERS or type_in(v.type, NO_FINALIZER) or v in self.ints or v in self.floats:
             return True
         tf = self.types.get(v)
-        return tf is not None and tf.cls in NO_FINALIZER
+        return tf is not None and type_in(tf.cls, NO_FINALIZER)
 
 
 class NotInlinedError(Exception):
@@ -242,7 +260,7 @@ _CMETHOD_TYPE: type = type(re.compile('').match)
 
 # static C builtin types that are immutable (Py_TPFLAGS_IMMUTABLETYPE) and non-heap: neither `__class__` on any
 # instance nor the class's own dict/version tag can ever change during the process's life.
-IMMUTABLE_TYPES = frozenset({
+IMMUTABLE_TYPES: frozenset[type] = frozenset({
     int,
     float,
     bool,
@@ -283,7 +301,7 @@ def fixed_type(obj: object) -> type | None:
     """
 
     tp = type(obj)
-    return tp if tp in _FIXED_TYPES else None
+    return tp if type_in(tp, _FIXED_TYPES) else None
 
 
 def is_definition(obj: object) -> bool:

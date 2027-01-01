@@ -64,6 +64,7 @@ from ...ir.reps import Rep
 from ...ir.values import Phi
 from ...ir.values import Value
 from ...lifting.tracking import NO_FINALIZER
+from ...lifting.tracking import type_in
 from ..guards import is_non_clobbering
 from .common import IMMORTAL_TYPES
 from .common import SCALAR_NO_FIN
@@ -154,14 +155,14 @@ def _add_branch_facts(
     s_arg, s_const = c_pair
     if dom_immortal is not None and added_imm is not None and imm_check(s_const.obj):
         _add_with_stripped(s_arg, immortal, dom_immortal, added_imm, dup_cache)
-    if type(s_const.obj) in NO_FINALIZER or imm_check(s_const.obj):
+    if type_in(type(s_const.obj), NO_FINALIZER) or imm_check(s_const.obj):
         _add_with_stripped(s_arg, pure_dtor, dom_pure, added_pure, dup_cache)
 
     s_base = strip_dup_cached(s_arg, dup_cache)
     if isinstance(s_base, TypeOf) and isinstance(s_const.obj, type):
-        if dom_immortal is not None and added_imm is not None and s_const.obj in IMMORTAL_TYPES:
+        if dom_immortal is not None and added_imm is not None and type_in(s_const.obj, IMMORTAL_TYPES):
             _add_with_stripped(s_base.args[0], immortal, dom_immortal, added_imm, dup_cache)
-        if s_const.obj in NO_FINALIZER:
+        if type_in(s_const.obj, NO_FINALIZER):
             _add_with_stripped(s_base.args[0], pure_dtor, dom_pure, added_pure, dup_cache)
 
 
@@ -187,7 +188,7 @@ def _record_op_pure_facts(
             if arg not in immortal and arg not in dom_immortal:
                 dom_immortal.add(arg)
                 added_imm.append(arg)
-        if type(op.obj) in NO_FINALIZER:
+        if type_in(type(op.obj), NO_FINALIZER):
             if strip_guard_arg:
                 _add_with_stripped(arg, pure_base, dom_pure, added_pure, dup_cache)
             elif arg not in pure_base and arg not in dom_pure:
@@ -197,14 +198,19 @@ def _record_op_pure_facts(
 
     if isinstance(op, GuardType):
         arg = op.args[0]
-        if scalar_no_fin is not None and (op.cls in SCALAR_NO_FIN or is_pod_struct(op.cls)):
+        if scalar_no_fin is not None and (type_in(op.cls, SCALAR_NO_FIN) or is_pod_struct(op.cls)):
             scalar_no_fin.add(arg)
             scalar_no_fin.add(strip_dup_cached(arg, dup_cache))
-        if immortal is not None and dom_immortal is not None and added_imm is not None and op.cls in IMMORTAL_TYPES:
+        if (
+            immortal is not None and
+            dom_immortal is not None and
+            added_imm is not None and
+            type_in(op.cls, IMMORTAL_TYPES)
+        ):
             if arg not in immortal and arg not in dom_immortal:
                 dom_immortal.add(arg)
                 added_imm.append(arg)
-        if op.cls in NO_FINALIZER:
+        if type_in(op.cls, NO_FINALIZER):
             if strip_guard_arg:
                 _add_with_stripped(arg, pure_base, dom_pure, added_pure, dup_cache)
             elif arg not in pure_base and arg not in dom_pure:
@@ -226,7 +232,7 @@ def _record_op_pure_facts(
 
     if isinstance(op, IntCompareObj):
         for raw_a, hint_c in ((op.args[0], op.cls_l), (op.args[1], op.cls_r)):
-            if hint_c in (int, bool):
+            if hint_c is int or hint_c is bool:
                 _add_with_stripped(raw_a, pure_base, dom_pure, added_pure, dup_cache)
         return True
 
@@ -362,14 +368,14 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
                 small_int_lo <= v.args[0].value < small_int_hi
         ):
             return True
-        return v.type in IMMORTAL_TYPES
+        return type_in(v.type, IMMORTAL_TYPES)
 
     def is_base_scalar(v: Value) -> bool:
-        if isinstance(v, BoxBool) or v.type in SCALAR_NO_FIN or type(v) in _BASE_SCALAR_OPS:
+        if isinstance(v, BoxBool) or type_in(v.type, SCALAR_NO_FIN) or type(v) in _BASE_SCALAR_OPS:
             return True
-        if isinstance(v, Const) and type(v.obj) in SCALAR_NO_FIN:
+        if isinstance(v, Const) and type_in(type(v.obj), SCALAR_NO_FIN):
             return True
-        return isinstance(v, Item) and v.kind in (str, bytes)
+        return isinstance(v, Item) and (v.kind is str or v.kind is bytes)
 
     def is_base_pod(v: Value) -> bool:
         if isinstance(v, AllocInstance) and is_pod_struct(v.cls):
@@ -379,11 +385,11 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
         return isinstance(v, Const) and is_pod_struct(type(v.obj))
 
     def is_base_pure(v: Value) -> bool:
-        if is_base_immortal(v) or is_base_scalar(v) or v.type in NO_FINALIZER:
+        if is_base_immortal(v) or is_base_scalar(v) or type_in(v.type, NO_FINALIZER):
             return True
-        if isinstance(v, Const) and type(v.obj) in NO_FINALIZER:
+        if isinstance(v, Const) and type_in(type(v.obj), NO_FINALIZER):
             return True
-        return isinstance(v, SetDiscard) and v.key_type in (str, int)
+        return isinstance(v, SetDiscard) and (v.key_type is str or v.key_type is int)
 
     idom = dominators(order)
     children: dict[Block, list[Block]] = {b: [] for b in order}
@@ -414,7 +420,10 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
             if len(fi.state.stack) >= 2 and b.ops[0].depth == len(fi.state.stack):
                 it_v = fi.state.stack[-2].value
                 if (
-                        (isinstance(it_v, GetIter) and it_v.kind in (range, str, bytes)) or
+                        (
+                            isinstance(it_v, GetIter) and
+                            (it_v.kind is range or it_v.kind is str or it_v.kind is bytes)
+                        ) or
                         (it_v.type is type(iter(range(0))))
                 ):
                     pure_dtor.add(b.ops[0])
@@ -422,12 +431,12 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
         for phi in b.phis:
             if phi.rep is Rep.REF:
                 all_phis.append((b, phi))
-                if phi.type in SCALAR_NO_FIN or is_pod_struct(phi.type):
+                if type_in(phi.type, SCALAR_NO_FIN) or is_pod_struct(phi.type):
                     scalar_no_fin.add(phi)
-                if phi.type in IMMORTAL_TYPES:
+                if type_in(phi.type, IMMORTAL_TYPES):
                     immortal.add(phi)
                     pure_dtor.add(phi)
-                elif phi.type in NO_FINALIZER:
+                elif type_in(phi.type, NO_FINALIZER):
                     pure_dtor.add(phi)
 
         is_exit_blk = can_infer_locals and isinstance(b.term, (Raise, Return))

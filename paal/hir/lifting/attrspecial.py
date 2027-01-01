@@ -133,7 +133,7 @@ class SpecialAttrRules:
         return True
 
     def _polymorphic_special(self, instr: DecodedInstr, owner: Entry, name: str, classes: tuple[type, ...]) -> bool:
-        if len(classes) < 2 or len(set(classes)) != len(classes):
+        if len(classes) < 2 or len({id(c) for c in classes}) != len(classes):
             return False
         versions = tuple(_rt.type_version(c) for c in classes)
         if not all(versions):
@@ -312,7 +312,7 @@ class SpecialAttrRules:
     ) -> bool:
         """2..6-way polymorphic inline cache for `LOAD_SUPER_ATTR` method form across receiver subclasses."""
 
-        if len(classes) < 2 or len(set(classes)) != len(classes):
+        if len(classes) < 2 or len({id(c) for c in classes}) != len(classes):
             return False
         versions = tuple(_rt.type_version(c) for c in classes)
         if not all(versions):

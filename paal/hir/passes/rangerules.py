@@ -407,7 +407,7 @@ def _range_tuple_int_item(ctx: RangeCtx, op: TupleIntItem) -> RangeResult:
 
 @_consts.on(group='consts')
 def _range_item_nonneg(ctx: RangeCtx, op: Item) -> RangeResult | None:
-    if not op.non_neg and op.kind in (list, tuple, str):
+    if not op.non_neg and (op.kind is list or op.kind is tuple or op.kind is str):
         ilo, _ = ctx.range_of(op.args[1])
         if ilo >= 0:
             op.non_neg = True

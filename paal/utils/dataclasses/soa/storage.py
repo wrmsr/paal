@@ -220,6 +220,9 @@ def _emit_setitem_and_delitem(w: PyWriter, cols: tuple[SoaCol, ...], refs: set[R
                 w.line('del dummy[idx]')
                 w.line('self._len = len(dummy)')
             with w.block('else:'):
+                with w.block(f'if isinstance(idx, {int_id}):'):
+                    w.line('del self[int(idx)]')
+                    w.line('return')
                 w.line(
                     f'raise {type_err_id}(f"Soa indices must be integers or slices, not {{{type_id}(idx).__name__}}")',
                 )

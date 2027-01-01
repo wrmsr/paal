@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'vault_flow_type' (fingerprint=ecf62dd2a774ab8b)."""
+"""Prebuilt compiled matcher for 'vault_flow_type' (fingerprint=5bfda240cec4ef25)."""
 import typing as ta
 
 from ..ir.ops import AllocInstance as _T_AllocInstance
@@ -33,8 +33,8 @@ from .flowtypes import _ft_store_local as _h__ft_store_local
 
 
 MATCHER_NAME: str = 'vault_flow_type'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = 'ecf62dd2a774ab8bb5f7930ba81c23d4581618ae96add9acd69765897ba28621'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = '5bfda240cec4ef25d1c2f2f59a0a365624ceaedaa9735633a2d2343257c592b2'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_ft_guard_type',

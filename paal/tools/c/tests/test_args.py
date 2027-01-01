@@ -633,3 +633,20 @@ def test_builtins_freestanding_and_cpu_cap_flags() -> None:
     assert cmd_host.compile_config.freestanding is False
     assert cmd_host.compile_config.optimize.expand_libc_builtins is True
     assert cmd_host.compile_config.optimize.disabled_builtins == frozenset()
+
+
+def test_malformed_command_and_response_file_raise_config_error(tmp_path):
+    with pytest.raises(ConfigError):
+        parse_gcc_command('gcc -DFOO="unclosed foo.c')
+
+    bad_q = tmp_path / 'bad_quote.rsp'
+    bad_q.write_text('-DFOO="unclosed\n', encoding='utf-8')
+    with pytest.raises(ConfigError):
+        parse_gcc_args([f'@{bad_q}', 'foo.c'])
+
+    cyc_a = tmp_path / 'a.rsp'
+    cyc_b = tmp_path / 'b.rsp'
+    cyc_a.write_text(f'-O2 @{cyc_b}\n', encoding='utf-8')
+    cyc_b.write_text(f'-g @{cyc_a}\n', encoding='utf-8')
+    with pytest.raises(ConfigError):
+        parse_gcc_args([f'@{cyc_a}', 'foo.c'])

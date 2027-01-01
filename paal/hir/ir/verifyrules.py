@@ -283,7 +283,10 @@ def _v_virtual_tuple_iter(op: VirtualTupleIter) -> None:
 def _v_virtual_zip_iter(op: VirtualZipIter) -> None:
     if len(op.args) != 2 or any(a.rep is not Rep.REF for a in op.args):
         raise VerifyError(f'{_what(op)} takes 2 REF arguments')
-    if op.kind0 not in (None, list, tuple) or op.kind1 not in (None, list, tuple):
+    if (
+            (op.kind0 is not None and op.kind0 is not list and op.kind0 is not tuple) or
+            (op.kind1 is not None and op.kind1 is not list and op.kind1 is not tuple)
+    ):
         raise VerifyError(f'{_what(op)} has invalid kinds ({op.kind0!r}, {op.kind1!r})')
 
 

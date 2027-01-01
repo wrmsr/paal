@@ -36,7 +36,7 @@ class ArrayTypeInferrer:
 
         scopes = self._scopes
         prof_elem = scopes.profile.operand_array_elem(instr.offset)
-        if prof_elem in (int, float):
+        if prof_elem is int or prof_elem is float:
             return prof_elem
 
         site = scopes.site(instr)
@@ -44,7 +44,7 @@ class ArrayTypeInferrer:
             return None
         block, idx = site
         k = self._array_consumer_kind(block, idx, 0)
-        if k in (int, float):
+        if k is int or k is float:
             return k
 
         c = container

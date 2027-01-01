@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_viter_for_iter' (fingerprint=cb3badf1e207e396)."""
+"""Prebuilt compiled matcher for 'lower_viter_for_iter' (fingerprint=43ba3f62f3fa6738)."""
 import typing as ta
 
 from ..ir.ops import VirtualDictIter as _T_VirtualDictIter
@@ -24,8 +24,8 @@ from .termrules import _vi_zip as _h__vi_zip
 
 
 MATCHER_NAME: str = 'lower_viter_for_iter'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = 'cb3badf1e207e396b12168b2b1c13ac13843d09452241e5433fba4904c495c75'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = '43ba3f62f3fa673805aba297681b384d534d8f1d019eb9c4ddca2c1e4040b93d'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_vi_seq_or_enum',

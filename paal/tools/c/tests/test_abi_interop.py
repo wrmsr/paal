@@ -32,8 +32,19 @@ from ..configs import OutputKind
 from ..driver import CompilerDriver
 from ..driver import SourceInput
 from ..errors import LinkError
+from ..ir import IR_F32
+from ..ir import IR_F64
+from ..ir import IR_U8
+from ..ir import IR_U64
+from ..ir import AggType
+from ..ir import IrModule
+from ..ir import IrTypeDef
+from ..ir import IrTypeField
 from ..link import LinkInput
 from ..probe import HostToolchainProber
+from ..targets import target_darwin_arm64
+from ..targets import target_linux_amd64
+from ..targets import target_linux_arm64
 
 
 _IS_LINUX_AMD64 = getattr(sys, 'platform') == 'linux' and platform.machine() in ('x86_64', 'amd64')
@@ -1725,3 +1736,306 @@ def test_pragma_pack_layout_parity_with_gcc(tmp_path) -> None:
     paal_out = subprocess.check_output([paal_exe], text=True, timeout=10)
 
     assert paal_out == gcc_out
+
+
+_STRUCT_ABI_CLASSIFICATION_HDR = r"""
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+typedef struct { float f; int64_t l; } MixFL;
+typedef struct { int64_t l; float f; } MixLF;
+typedef struct { float f; double d; } MixFD;
+typedef struct { double d; float f; } MixDF;
+typedef struct __attribute__((aligned(8))) { float f; } Al8F;
+typedef struct __attribute__((aligned(16))) { float f; } Al16F;
+typedef struct __attribute__((aligned(16))) { int32_t a; int32_t b; } Al16II;
+typedef struct { float f; _Alignas(8) float g; } FAl8F;
+typedef struct { float f; _Alignas(8) float g; int32_t k; } FAl8FK;
+typedef struct { int a : 4; int b : 4; double d; } BfD;
+typedef struct { double d; int a : 4; int b : 5; } DBf;
+typedef struct { float f; int : 0; float g; } FZeroF;
+typedef struct { float f; long : 0; float g; } FLongZeroF;
+typedef struct __attribute__((packed)) { int8_t c; int32_t i; } PackCI;
+typedef struct __attribute__((packed)) { int8_t c; float f; } PackCF;
+typedef struct __attribute__((packed)) { int8_t c; int64_t l; } PackCL;
+typedef struct __attribute__((packed)) { float f; double d; } PackFD;
+typedef struct __attribute__((packed)) { float f; float g; } PackFF;
+typedef struct __attribute__((packed)) { int32_t a; int16_t b; } PackIS;
+typedef struct __attribute__((packed)) { int64_t a; int8_t c; } PackLC;
+typedef struct __attribute__((packed)) { double d; int8_t c; } PackDC;
+typedef struct __attribute__((packed)) { double d; float f; int8_t c; } PackDFC;
+typedef struct { int8_t c; PackFF p; } CharPackFF;
+typedef union { PackCI p; int64_t l; } UPackL;
+typedef union { float f; MixFL s; } UFMix;
+typedef union { float a[2]; float b; } UF2F1;
+typedef struct { struct {} empty; float f; } EmptyF;
+typedef struct __attribute__((packed)) { int8_t f0; int : 0; } PackZeroBf;
+typedef struct __attribute__((packed)) { int8_t f0; int : 0; int8_t f1; } PackZeroBf2;
+
+_Static_assert(sizeof(PackZeroBf) == 4 && _Alignof(PackZeroBf) == 1, "PackZeroBf");
+_Static_assert(sizeof(PackZeroBf2) == 5 && _Alignof(PackZeroBf2) == 1, "PackZeroBf2");
+_Static_assert(offsetof(PackZeroBf2, f1) == 4, "PackZeroBf2.f1");
+"""
+
+_STRUCT_ABI_CLASSIFICATION_CALLEE_C = _STRUCT_ABI_CLASSIFICATION_HDR + r"""
+MixFL fn_mixfl(int64_t t, MixFL v, double d) { v.f += (float)d; v.l += t; return v; }
+MixLF fn_mixlf(int64_t t, MixLF v, double d) { v.l += t; v.f += (float)d; return v; }
+MixFD fn_mixfd(int64_t t, MixFD v, double d) { v.f += (float)t; v.d += d; return v; }
+MixDF fn_mixdf(int64_t t, MixDF v, double d) { v.d += d; v.f += (float)t; return v; }
+Al8F fn_al8f(int64_t t, Al8F v, double d) { v.f += (float)(t + d); return v; }
+Al16F fn_al16f(int64_t t, Al16F v, double d) { v.f += (float)(t + d); return v; }
+Al16II fn_al16ii(int64_t t, Al16II v, double d) { v.a += (int32_t)t; v.b += (int32_t)d; return v; }
+FAl8F fn_fal8f(int64_t t, FAl8F v, double d) { v.f += (float)t; v.g += (float)d; return v; }
+FAl8FK fn_fal8fk(int64_t t, FAl8FK v, double d) { v.f += (float)d; v.g += 1.5f; v.k += (int32_t)t; return v; }
+BfD fn_bfd(int64_t t, BfD v, double d) { v.a = (v.a + 1) & 7; v.d += d + (double)t; return v; }
+DBf fn_dbf(int64_t t, DBf v, double d) { v.d += d; v.b = (v.b + (int)t) & 7; return v; }
+FZeroF fn_fzerof(int64_t t, FZeroF v, double d) { v.f += (float)t; v.g += (float)d; return v; }
+FLongZeroF fn_flzf(int64_t t, FLongZeroF v, double d) { v.f += (float)t; v.g += (float)d; return v; }
+PackCI fn_packci(int64_t t, PackCI v, double d) { v.c += (int8_t)t; v.i += (int32_t)d; return v; }
+PackCF fn_packcf(int64_t t, PackCF v, double d) { v.c += (int8_t)t; v.f += (float)d; return v; }
+PackCL fn_packcl(int64_t t, PackCL v, double d) { v.c += (int8_t)t; v.l += (int64_t)d; return v; }
+PackFD fn_packfd(int64_t t, PackFD v, double d) { v.f += (float)t; v.d += d; return v; }
+PackFF fn_packff(int64_t t, PackFF v, double d) { v.f += (float)t; v.g += (float)d; return v; }
+PackIS fn_packis(int64_t t, PackIS v, double d) { v.a += (int32_t)t; v.b += (int16_t)d; return v; }
+PackLC fn_packlc(int64_t t, PackLC v, double d) { v.a += t; v.c += (int8_t)d; return v; }
+PackDC fn_packdc(int64_t t, PackDC v, double d) { v.d += d; v.c += (int8_t)t; return v; }
+PackDFC fn_packdfc(int64_t t, PackDFC v, double d) { v.d += d; v.f += 0.5f; v.c += (int8_t)t; return v; }
+CharPackFF fn_cpff(int64_t t, CharPackFF v, double d) { v.c += (int8_t)t; v.p.f += (float)d; v.p.g -= 1.0f; return v; }
+UPackL fn_upackl(int64_t t, UPackL v, double d) { v.l += t + (int64_t)d; return v; }
+UFMix fn_ufmix(int64_t t, UFMix v, double d) { v.s.f += (float)d; v.s.l += t; return v; }
+EmptyF fn_emptyf(int64_t t, EmptyF v, double d) { v.f += (float)(t + d); return v; }
+MixFL fn_mixfl_spill(
+    int64_t g1, int64_t g2, int64_t g3, int64_t g4, int64_t g5,
+    double x1, double x2, double x3, double x4, double x5, double x6, double x7,
+    MixFL v, int64_t gt, double xt
+) {
+    v.f += (float)(x1 + x2 + x3 + x4 + x5 + x6 + x7 + xt);
+    v.l += g1 + g2 + g3 + g4 + g5 + gt;
+    return v;
+}
+"""
+
+_STRUCT_ABI_CLASSIFICATION_CALLER_C = _STRUCT_ABI_CLASSIFICATION_HDR + r"""
+#include <stdio.h>
+
+extern MixFL fn_mixfl(int64_t, MixFL, double);
+extern MixLF fn_mixlf(int64_t, MixLF, double);
+extern MixFD fn_mixfd(int64_t, MixFD, double);
+extern MixDF fn_mixdf(int64_t, MixDF, double);
+extern Al8F fn_al8f(int64_t, Al8F, double);
+extern Al16F fn_al16f(int64_t, Al16F, double);
+extern Al16II fn_al16ii(int64_t, Al16II, double);
+extern FAl8F fn_fal8f(int64_t, FAl8F, double);
+extern FAl8FK fn_fal8fk(int64_t, FAl8FK, double);
+extern BfD fn_bfd(int64_t, BfD, double);
+extern DBf fn_dbf(int64_t, DBf, double);
+extern FZeroF fn_fzerof(int64_t, FZeroF, double);
+extern FLongZeroF fn_flzf(int64_t, FLongZeroF, double);
+extern PackCI fn_packci(int64_t, PackCI, double);
+extern PackCF fn_packcf(int64_t, PackCF, double);
+extern PackCL fn_packcl(int64_t, PackCL, double);
+extern PackFD fn_packfd(int64_t, PackFD, double);
+extern PackFF fn_packff(int64_t, PackFF, double);
+extern PackIS fn_packis(int64_t, PackIS, double);
+extern PackLC fn_packlc(int64_t, PackLC, double);
+extern PackDC fn_packdc(int64_t, PackDC, double);
+extern PackDFC fn_packdfc(int64_t, PackDFC, double);
+extern CharPackFF fn_cpff(int64_t, CharPackFF, double);
+extern UPackL fn_upackl(int64_t, UPackL, double);
+extern UFMix fn_ufmix(int64_t, UFMix, double);
+extern EmptyF fn_emptyf(int64_t, EmptyF, double);
+extern MixFL fn_mixfl_spill(
+    int64_t, int64_t, int64_t, int64_t, int64_t,
+    double, double, double, double, double, double, double,
+    MixFL, int64_t, double
+);
+
+static uint64_t m64(uint64_t h, uint64_t v) {
+    return h ^ (v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+}
+static uint64_t mf32(uint64_t h, float v) { uint32_t u = 0; memcpy(&u, &v, 4); return m64(h, u); }
+static uint64_t mf64(uint64_t h, double v) { uint64_t u = 0; memcpy(&u, &v, 8); return m64(h, u); }
+
+int main(void) {
+    uint64_t h = 0x123456789abcdef0ULL;
+    { MixFL r = fn_mixfl(7, (MixFL){3.5f, -9876543210LL}, 0.75); h = mf32(h, r.f); h = m64(h, (uint64_t)r.l); }
+    { MixLF r = fn_mixlf(9, (MixLF){123456789LL, -2.25f}, 1.5); h = m64(h, (uint64_t)r.l); h = mf32(h, r.f); }
+    { MixFD r = fn_mixfd(3, (MixFD){1.25f, -4.5}, 2.0); h = mf32(h, r.f); h = mf64(h, r.d); }
+    { MixDF r = fn_mixdf(5, (MixDF){6.5, -1.5f}, -0.25); h = mf64(h, r.d); h = mf32(h, r.f); }
+    { Al8F r = fn_al8f(2, (Al8F){4.25f}, 0.5); h = mf32(h, r.f); }
+    { Al16F r = fn_al16f(4, (Al16F){-3.5f}, 1.25); h = mf32(h, r.f); }
+    { Al16II r = fn_al16ii(6, (Al16II){10, 20}, 3.0); h = m64(h, (uint64_t)r.a); h = m64(h, (uint64_t)r.b); }
+    { FAl8F r = fn_fal8f(1, (FAl8F){1.0f, 2.0f}, 0.5); h = mf32(h, r.f); h = mf32(h, r.g); }
+    {
+        FAl8FK r = fn_fal8fk(8, (FAl8FK){2.5f, 3.5f, -9}, 1.25);
+        h = mf32(h, r.f); h = mf32(h, r.g); h = m64(h, (uint64_t)r.k);
+    }
+    { BfD r = fn_bfd(3, (BfD){2, 3, 5.5}, 1.25); h = m64(h, (uint64_t)r.a); h = mf64(h, r.d); }
+    { DBf r = fn_dbf(2, (DBf){-7.25, 1, 2}, 0.5); h = mf64(h, r.d); h = m64(h, (uint64_t)r.b); }
+    { FZeroF r = fn_fzerof(4, (FZeroF){1.5f, 2.5f}, 0.25); h = mf32(h, r.f); h = mf32(h, r.g); }
+    { FLongZeroF r = fn_flzf(5, (FLongZeroF){3.5f, 4.5f}, 0.75); h = mf32(h, r.f); h = mf32(h, r.g); }
+    { PackCI r = fn_packci(3, (PackCI){-4, 1000}, 7.0); h = m64(h, (uint64_t)r.c); h = m64(h, (uint64_t)r.i); }
+    { PackCF r = fn_packcf(2, (PackCF){5, -1.25f}, 2.5); h = m64(h, (uint64_t)r.c); h = mf32(h, r.f); }
+    { PackCL r = fn_packcl(9, (PackCL){-2, 0x100000005LL}, 4.0); h = m64(h, (uint64_t)r.c); h = m64(h, (uint64_t)r.l); }
+    { PackFD r = fn_packfd(1, (PackFD){2.5f, -8.25}, 3.5); h = mf32(h, r.f); h = mf64(h, r.d); }
+    { PackFF r = fn_packff(2, (PackFF){1.5f, -2.5f}, 0.5); h = mf32(h, r.f); h = mf32(h, r.g); }
+    { PackIS r = fn_packis(3, (PackIS){77, -12}, 5.0); h = m64(h, (uint64_t)r.a); h = m64(h, (uint64_t)r.b); }
+    { PackLC r = fn_packlc(4, (PackLC){-5555555LL, 9}, 2.0); h = m64(h, (uint64_t)r.a); h = m64(h, (uint64_t)r.c); }
+    { PackDC r = fn_packdc(5, (PackDC){9.5, -3}, 1.25); h = mf64(h, r.d); h = m64(h, (uint64_t)r.c); }
+    {
+        PackDFC r = fn_packdfc(6, (PackDFC){-4.25, 1.5f, 7}, 0.75);
+        h = mf64(h, r.d); h = mf32(h, r.f); h = m64(h, (uint64_t)r.c);
+    }
+    {
+        CharPackFF r = fn_cpff(2, (CharPackFF){3, {1.25f, 2.75f}}, 0.5);
+        h = m64(h, (uint64_t)r.c); h = mf32(h, r.p.f); h = mf32(h, r.p.g);
+    }
+    { UPackL u; u.l = 0x1122334455667788LL; UPackL r = fn_upackl(3, u, 4.0); h = m64(h, (uint64_t)r.l); }
+    {
+        UFMix u; memset(&u, 0, sizeof(u)); u.s.f = 2.5f; u.s.l = -77;
+        UFMix r = fn_ufmix(9, u, 1.5); h = mf32(h, r.s.f); h = m64(h, (uint64_t)r.s.l);
+    }
+    { EmptyF r = fn_emptyf(1, (EmptyF){ .f = 6.25f }, 2.5); h = mf32(h, r.f); }
+    {
+        MixFL r = fn_mixfl_spill(
+            1, 2, 3, 4, 5, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, (MixFL){1.25f, 99}, 11, 4.5);
+        h = mf32(h, r.f); h = m64(h, (uint64_t)r.l);
+    }
+    printf("struct_abi=%016llx\n", (unsigned long long)h);
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(not (_IS_LINUX_AMD64 and _HAS_GCC), reason='requires Linux amd64 with gcc')
+def test_sysv_struct_padding_packed_bitfield_abi_interop_with_gcc(tmp_path) -> None:
+    """Verify SysV AMD64 ABI parity with GCC for padding-with-float, over-aligned, bitfield, and packed structs."""
+
+    td = str(tmp_path)
+    cal_c = os.path.join(td, 'cal.c')
+    mai_c = os.path.join(td, 'mai.c')
+    with open(cal_c, 'w', encoding='utf-8') as f:
+        f.write(_STRUCT_ABI_CLASSIFICATION_CALLEE_C)
+    with open(mai_c, 'w', encoding='utf-8') as f:
+        f.write(_STRUCT_ABI_CLASSIFICATION_CALLER_C)
+
+    gcc_cal_o = os.path.join(td, 'gcc_cal.o')
+    gcc_mai_o = os.path.join(td, 'gcc_mai.o')
+    gcc_exe = os.path.join(td, 'gcc_exe')
+    subprocess.run(['gcc', '-std=gnu11', '-O2', '-c', cal_c, '-o', gcc_cal_o], check=True)
+    subprocess.run(['gcc', '-std=gnu11', '-O2', '-c', mai_c, '-o', gcc_mai_o], check=True)
+    subprocess.run(['gcc', '-O2', gcc_mai_o, gcc_cal_o, '-o', gcc_exe], check=True)
+    gcc_out = subprocess.check_output([gcc_exe], text=True, timeout=10).strip()
+
+    bundle = _probe_host_bundle()
+    vfs = bundle.build_vfs()
+    drv = CompilerDriver(verify_ir=True)
+    cfg = CompileConfig(target=bundle.target, preprocess=bundle.preprocess, optimize=OptimizeConfig(level=2))
+    p_cal = drv.compile_unit(SourceInput(cal_c, _STRUCT_ABI_CLASSIFICATION_CALLEE_C), config=cfg, vfs=vfs)
+    p_mai = drv.compile_unit(SourceInput(mai_c, _STRUCT_ABI_CLASSIFICATION_CALLER_C), config=cfg, vfs=vfs)
+    with open(gcc_cal_o, 'rb') as f:
+        gcc_cal_b = f.read()
+    with open(gcc_mai_o, 'rb') as f:
+        gcc_mai_b = f.read()
+
+    for label, objs in (
+        (
+            'paal_paal',
+            [LinkInput(name='m.o', raw_bytes=p_mai.object_bytes), LinkInput(name='c.o', raw_bytes=p_cal.object_bytes)],
+        ),
+        (
+            'gcc_paal',
+            [LinkInput(name='m.o', raw_bytes=gcc_mai_b), LinkInput(name='c.o', raw_bytes=p_cal.object_bytes)],
+        ),
+        (
+            'paal_gcc',
+            [LinkInput(name='m.o', raw_bytes=p_mai.object_bytes), LinkInput(name='c.o', raw_bytes=gcc_cal_b)],
+        ),
+    ):
+        linked = drv.link_units(objs, config=bundle.effective_link, vfs=vfs)
+        exe = os.path.join(td, f'exe_{label}')
+        _write_exec(exe, linked.data)
+        out = subprocess.check_output([exe], text=True, timeout=10).strip()
+        assert out == gcc_out, f'{label}: {out!r} != {gcc_out!r}'
+
+
+def test_cross_arch_typedef_abi_classification_and_packed_zero_bitfield() -> None:
+    """Darwin-safe check for SysV AMD64 & AAPCS64 canonical typedef classification and packed `:0` bitfield layout."""
+
+    src = """
+    typedef signed char int8_t;
+    typedef int int32_t;
+    typedef long long int64_t;
+    typedef struct { float f; int64_t l; } MixFL;
+    typedef struct { int64_t l; float f; } MixLF;
+    typedef struct __attribute__((aligned(16))) { float f; } Al16F;
+    typedef struct __attribute__((packed)) { int8_t c; int32_t i; } PackCI;
+    typedef struct __attribute__((packed)) { float f; float g; } PackFF;
+    typedef union { float a[2]; float b; } UF2F1;
+    typedef struct { float f; int : 0; float g; } FZeroF;
+    typedef struct __attribute__((packed)) { int8_t f0; int : 0; int8_t f1; } PackZeroBf2;
+    #if defined(__aarch64__) && !defined(__APPLE__)
+    _Static_assert(sizeof(PackZeroBf2) == 8 && _Alignof(PackZeroBf2) == 4, "PackZeroBf2 aapcs64");
+    #else
+    _Static_assert(sizeof(PackZeroBf2) == 5 && _Alignof(PackZeroBf2) == 1, "PackZeroBf2");
+    #endif
+    _Static_assert(__builtin_offsetof(PackZeroBf2, f1) == 4, "PackZeroBf2.f1");
+
+    typedef struct { _Alignas(16) int32_t a; int32_t b; } Al16II;
+
+    MixFL f_mixfl(MixFL x) { return x; }
+    MixLF f_mixlf(MixLF x) { return x; }
+    Al16F f_al16f(Al16F x) { return x; }
+    PackCI f_packci(PackCI x) { return x; }
+    PackFF f_packff(PackFF x) { return x; }
+    UF2F1 f_uf2f1(UF2F1 x) { return x; }
+    FZeroF f_fzerof(FZeroF x) { return x; }
+    int64_t f_al16_pad1(int64_t p0, Al16II v, int64_t tail) { return p0 + v.a + v.b + tail; }
+    int64_t f_al16_stkodd(
+        int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+        int64_t a4, int64_t a5, int64_t a6, int64_t a7,
+        int64_t s0, Al16II v, int64_t tail
+    ) {
+        return a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + s0 + v.a + v.b + tail;
+    }
+    """
+    drv = CompilerDriver(verify_ir=True)
+
+    def td_of(mod: IrModule, fn_name: str) -> IrTypeDef:
+        rty = next(fn.ret_ty for fn in mod.functions if fn.name == fn_name)
+        assert isinstance(rty, AggType)
+        return next(td for td in mod.typedefs if td.name == rty.name)
+
+    # 1. SysV AMD64 canonical eightbyte classification
+    mod_x64 = drv.compile_to_ir(SourceInput('abi.c', src), config=CompileConfig(target=target_linux_amd64()))
+    assert td_of(mod_x64, 'f_mixfl').fields == (IrTypeField(IR_F64, 1), IrTypeField(IR_U64, 1))
+    assert td_of(mod_x64, 'f_mixlf').fields == (IrTypeField(IR_U64, 1), IrTypeField(IR_F64, 1))
+    assert td_of(mod_x64, 'f_al16f').fields == (IrTypeField(IR_F64, 1),)
+    assert td_of(mod_x64, 'f_al16f').align == 16
+    assert td_of(mod_x64, 'f_packci').fields == ()  # Unaligned field -> MEMORY (dark) on SysV AMD64
+    assert td_of(mod_x64, 'f_packff').fields == (IrTypeField(IR_F32, 2),)
+    assert td_of(mod_x64, 'f_fzerof').fields == (IrTypeField(IR_F32, 2),)
+
+    # 2. ARM64 AAPCS64 HFA + GPR classification, align-16 even-GPR/stack ABI, & clean codegen (Linux & Darwin ARM64)
+    for is_darwin, targ in ((False, target_linux_arm64()), (True, target_darwin_arm64())):
+        mod_a64 = drv.compile_to_ir(SourceInput('abi.c', src), config=CompileConfig(target=targ))
+        assert td_of(mod_a64, 'f_mixfl').fields == (IrTypeField(IR_U8, 16),)
+        assert td_of(mod_a64, 'f_packci').fields == (IrTypeField(IR_U8, 5),)
+        assert td_of(mod_a64, 'f_packff').fields == (IrTypeField(IR_F32, 2),)
+        assert td_of(mod_a64, 'f_fzerof').fields == (IrTypeField(IR_F32, 2),)
+        assert td_of(mod_a64, 'f_uf2f1').variants == ((IrTypeField(IR_F32, 2),),)
+        obj = drv.compile_unit(
+            SourceInput('abi.c', src),
+            config=CompileConfig(target=targ, optimize=OptimizeConfig(level=2), emit_asm_text=True),
+        )
+        assert len(obj.object_bytes) > 0
+        asm = obj.unit.asm_text or ''
+        # Linux ELF AAPCS64 C.8 aligns 16-byte-aligned composites to an even GPR pair (x2:x3); Apple ARM64 uses x1:x2.
+        pad_lbl = '_f_al16_pad1:' if is_darwin else 'f_al16_pad1:'
+        pad_idx = asm.index(pad_lbl)
+        pad_body = asm[pad_idx:asm.index('ret', pad_idx)]
+        if is_darwin:
+            assert 'stp\tx1, x2,' in pad_body
+        else:
+            assert 'stp\tx2, x3,' in pad_body

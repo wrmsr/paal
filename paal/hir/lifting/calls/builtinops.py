@@ -76,6 +76,7 @@ from ..capabilities.scopes import LiftScopeStack
 from ..tracking import IMMUTABLE_TYPES
 from ..tracking import NUMBERS
 from ..tracking import Entry
+from ..tracking import type_in
 from .builtincontainers import BuiltinContainerEmitters
 from .builtincontainers import all_ref_args
 from .builtincontainers import observed_call_args
@@ -204,7 +205,11 @@ class BuiltinOpEmitters:
             st.stack.append(Entry(res_i))
             return True
 
-        if recv.value.rep is Rep.REF and recv.local is None and frames.known_type(recv.value) in (int, bool):
+        if (
+                recv.value.rep is Rep.REF and
+                recv.local is None and
+                ((rkt := frames.known_type(recv.value)) is int or rkt is bool)
+        ):
             res_i = self._graph.emit(op_cls(args=[recv.value], unboxed=False, state=frames.frame_state(instr)))
             del st.stack[-2:]
             st.stack.append(Entry(res_i))
@@ -228,7 +233,7 @@ class BuiltinOpEmitters:
         at = frames.taken_for(arg, seen[0] if seen else None)
         nums = prof.operand_numbers(instr.offset)
         is_num = bool(nums and nums[0])
-        if arg.value.rep not in (Rep.FLOAT, Rep.INT) and at not in (float, int) and not is_num:
+        if arg.value.rep not in (Rep.FLOAT, Rep.INT) and at is not float and at is not int and not is_num:
             return False
 
         state = frames.frame_state(instr)
@@ -258,7 +263,7 @@ class BuiltinOpEmitters:
         at = frames.taken_for(arg, seen[0] if seen else None)
         nums = prof.operand_numbers(instr.offset)
         is_num = bool(nums and nums[0])
-        if arg.value.rep not in (Rep.FLOAT, Rep.INT) and at not in (float, int) and not is_num:
+        if arg.value.rep not in (Rep.FLOAT, Rep.INT) and at is not float and at is not int and not is_num:
             return False
 
         state = frames.frame_state(instr)
@@ -396,7 +401,7 @@ class BuiltinOpEmitters:
         arg = st.stack[-1]
         seen = self._scopes.profile.operand_types(instr.offset)
         at = frames.taken_for(arg, seen[0] if seen else None)
-        if at is not None and at not in (str, bytes):
+        if at is not None and at is not str and at is not bytes:
             return False
 
         state = frames.frame_state(instr)
@@ -590,7 +595,7 @@ class BuiltinOpEmitters:
                 self._effects.release(instr, [v])
             return True
 
-        if cls in (bytes, bytearray) and seen_cls is int:
+        if (cls is bytes or cls is bytearray) and seen_cls is int:
             state = frames.frame_state(instr)
             u = graph.emit(UnboxInt(args=[v], state=state))
             res_b = graph.emit((BytesNew if cls is bytes else ByteArrayNew)(args=[u], state=state))
@@ -674,7 +679,7 @@ class BuiltinOpEmitters:
                 graph.emit(GuardIs(args=[x.value], obj=None, state=frames.frame_state(instr)))
                 cls = _NONE_TYPE
 
-            elif arg_cls is bool or (arg_cls is not None and arg_cls in TRUTHS):
+            elif arg_cls is bool or (arg_cls is not None and type_in(arg_cls, TRUTHS)):
                 ver = _rt.type_version(arg_cls)
                 if ver:
                     frames.guard_type(x.value, arg_cls, ver, frames.frame_state(instr))
@@ -692,7 +697,7 @@ class BuiltinOpEmitters:
                 self._effects.release(instr, [x.value])
             return True
 
-        if cls in TRUTHS:
+        if type_in(cls, TRUTHS):
             flag = graph.emit(Truth(kind=cls, args=[x.value]))
             del st.stack[-3:]
             st.stack.append(Entry(graph.emit(BoxBool(args=[flag]))))
@@ -934,7 +939,7 @@ class BuiltinOpEmitters:
                 )
                 if plain_target:
                     ans = issubclass(obj_t, target_cls)
-                    if ans or obj_t in IMMUTABLE_TYPES:
+                    if ans or type_in(obj_t, IMMUTABLE_TYPES):
                         answer = graph.emit(ConstBool(value=ans))
                         del st.stack[-4:]
                         st.stack.append(Entry(answer))

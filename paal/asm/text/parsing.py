@@ -225,7 +225,10 @@ class TextAssembler:
         ):
             self._align(int(rest.split(',', maxsplit=1)[0], 0))
         elif head == '.p2align':
-            self._align(1 << int(rest.split(',', maxsplit=1)[0], 0))
+            p2 = int(rest.split(',', maxsplit=1)[0], 0)
+            if p2 < 0 or p2 > 24:
+                raise AsmParseError(f'invalid .p2align exponent: {p2}')
+            self._align(1 << p2)
         elif head == '.type':
             self._type(rest)
         elif head == '.size':
@@ -282,6 +285,8 @@ class TextAssembler:
         self._cur = self._section(kind)
 
     def _align(self, alignment: int) -> None:
+        if alignment <= 0 or (alignment & (alignment - 1)) != 0 or alignment > (1 << 24):
+            raise AsmParseError(f'invalid alignment: {alignment}')
         if self._ignoring or self._cur is None:
             return
         self._cur.buffer.align(alignment, self._align_filler())
@@ -387,19 +392,29 @@ class TextAssembler:
         repeat = int(parts[0], 0)
         size = int(parts[1], 0) if len(parts) > 1 else 1
         value = int(parts[2], 0) if len(parts) > 2 else 0
+        if repeat < 0 or size < 0 or size > 8 or repeat * size > (256 * 1024 * 1024):
+            raise AsmParseError(f'invalid .fill arguments: repeat={repeat}, size={size}')
+        if repeat == 0 or size == 0:
+            return
         unit = (value & ((1 << (size * 8)) - 1)).to_bytes(size, 'little')
         self._cur.buffer.put(unit * repeat)
 
     def _zero(self, rest: str) -> None:
         if self._ignoring or self._cur is None:
             return
-        self._cur.buffer.put(bytes(int(rest.split(',', maxsplit=1)[0], 0)))
+        count = int(rest.split(',', maxsplit=1)[0], 0)
+        if count < 0 or count > (256 * 1024 * 1024):
+            raise AsmParseError(f'invalid zero/space size: {count}')
+        if count:
+            self._cur.buffer.put(bytes(count))
 
     def _comm(self, rest: str) -> None:
         parts = [p.strip() for p in rest.split(',')]
         name = parts[0]
         size = int(parts[1], 0)
         align = int(parts[2], 0) if len(parts) > 2 else 1
+        if size < 0 or align <= 0 or (align & (align - 1)) != 0 or align > (1 << 24):
+            raise AsmParseError(f'invalid .comm arguments: size={size}, align={align}')
         self._module.define_common_symbol(name, size, alignment=align)
 
     # finalization

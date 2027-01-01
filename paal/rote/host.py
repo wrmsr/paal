@@ -121,14 +121,14 @@ class Host:
             if type(val) is int:
                 return int if abs(val) < L.compact_value_limit else None
             tp = type(val)
-            return tp if tp in (float, str) else None
+            return tp if (tp is float or tp is str) else None
         consts = self._lo._consts
         if name == 'LOAD_CONST' and consts is not None:
             val = consts[instr.oparg]
             if type(val) is int:
                 return int if abs(val) < L.compact_value_limit else None
             tp = type(val)
-            return tp if tp in (float, str) else None
+            return tp if (tp is float or tp is str) else None
 
         return None
 

@@ -168,7 +168,7 @@ test:
 	movl 12(%rax), %eax
 	subq $48, %rsp
 	movq %rsp, %rcx
-	movq %rax, 32(%rcx)
+	movl %eax, 32(%rcx)
 	leaq fmt8(%rip), %rcx
 	callq printf
 	subq $-48, %rsp

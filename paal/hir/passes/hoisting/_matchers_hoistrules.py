@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'hoist_ops' (fingerprint=e069db9048bf3d1b)."""
+"""Prebuilt compiled matcher for 'hoist_ops' (fingerprint=226c8a46dfcf4921)."""
 import typing as ta
 
 from ...ir.ops import ArrayBuf as _T_ArrayBuf
@@ -84,8 +84,8 @@ from .hoistrules import _h_unbox as _h__h_unbox
 
 
 MATCHER_NAME: str = 'hoist_ops'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = 'e069db9048bf3d1b74e0e2810c4a147817df6e1f476f948586088a9cfbc7fcf1'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = '226c8a46dfcf492143927e842a5d1e4d44206296d8589e8ea1e617f764b88e43'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_h_tuple_item',

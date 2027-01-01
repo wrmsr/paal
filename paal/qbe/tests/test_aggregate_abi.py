@@ -366,3 +366,148 @@ export function w $sendstack{i}(l %p) {{
         + '\n    return 0;\n}\n',
     )
     _run(tmp_path, target, ''.join(q_parts), '\n'.join(c_parts), direct=direct, fast=fast)
+
+
+def test_amd64_win_abi_stack_floats_small_structs_and_xmm_callee_saved(tmp_path):
+    """Regression test for BUG-58 (amd64_win stack floats, 8B stack slots, safe small loads, retregs, XMM6..15)."""
+
+    import io
+    import platform
+    import shutil
+
+    from ..arch.amd64.targ import t_amd64_win
+    from ..arch.amd64.types import RAX
+    from ..arch.amd64.types import XMM0
+    from ..arch.amd64.winabi import amd64_winabi_retregs
+    from ..driver import Driver
+    from ..ir.check import nn
+    from ..ir.types import CALL
+
+    # 1. retregs must not mark XMM0 live on void CALL(0) and must report count 1 (not 2) for float return.
+    p = [0, 0]
+    assert amd64_winabi_retregs(CALL(0), p) == 0
+    assert p == [0, 0]
+    assert amd64_winabi_retregs(CALL(1), p) == (1 << RAX)
+    assert p == [1, 0]
+    assert amd64_winabi_retregs(CALL(2), p) == (1 << XMM0)
+    assert p == [0, 1]
+
+    # 2. Assembly checks (always run on Linux and Darwin):
+    il = """
+type :b1 = { b }
+type :b3 = { b, b, b }
+type :a16 = align 16 { l, l }
+
+export function d $q_stack_fp(l %a0, d %f1, :b1 %s2, s %f3, l %a4, :b1 %s5, d %f6, s %f7) {
+@start
+    %v2 =l loadub %s2
+    %v5 =l loadub %s5
+    %f3d =d exts %f3
+    %f7d =d exts %f7
+    %s0 =d add %f1, %f3d
+    %s1 =d add %s0, %f6
+    %s2d =d add %s1, %f7d
+    %i0 =l add %a0, %a4
+    %i1 =l add %i0, %v2
+    %i2 =l add %i1, %v5
+    %id =d sltof %i2
+    %r =d add %s2d, %id
+    ret %r
+}
+
+export function d $q_call_c_stack_fp(:b1 %x, :b3 %y, :a16 %z) {
+@start
+    %r1 =d call $c_stack_fp(l 10, d d_2.5, :b1 %x, s s_3.25, l 40, :b1 %x, d d_5.5, s s_6.25)
+    %r2 =:b1 call $c_ret_b1(:b1 %x)
+    %r3 =:b3 call $c_ret_b3(:b3 %y)
+    %r4 =:a16 call $c_ret_a16(:a16 %z)
+    %v2 =l loadub %r2
+    %v3 =l loadub %r3
+    %v4 =l loadl %r4
+    %sum =l add %v2, %v3
+    %sum2 =l add %sum, %v4
+    %sd =d sltof %sum2
+    %out =d add %r1, %sd
+    ret %out
+}
+
+export function d $q_leaf_xmm_clob(d %a0, d %a1, d %a2, d %a3, d %s4) {
+@start
+    %d0 =d add %a0, %s4
+    %d1 =d add %a1, %s4
+    %d2 =d mul %d0, %d1
+    %d3 =d sub %d2, %a2
+    %d4 =d div %d3, %a3
+    %d5 =d add %d4, %d0
+    %d6 =d add %d5, %d1
+    %d7 =d add %d6, %d2
+    %d8 =d add %d7, %d3
+    %d9 =d add %d8, %d4
+    %r0 =d add %d9, %d5
+    %r1 =d add %r0, %d6
+    %r2 =d add %r1, %d7
+    %r3 =d add %r2, %d8
+    ret %r3
+}
+"""
+    out = io.StringIO()
+    tgt = t_amd64_win()
+    drv = Driver(tgt, out, False)
+    drv.parse(io.StringIO(il), 'win_abi_test.ssa')
+    nn(tgt.emitfin)(tgt, drv.emit_state, out)
+    asm = out.getvalue()
+    # Stack double/float parameters must never be loaded into GPRs or used with GPR operands in addsd.
+    assert 'addsd %r' not in asm
+    assert 'movups %xmm6' in asm
+
+    # 3. Live native MS-ABI execution on Linux x86-64 when clang is available:
+    cc = shutil.which('clang-18') or shutil.which('clang')
+    if platform.system() != 'Linux' or platform.machine() != 'x86_64' or cc is None:
+        return
+
+    c = """
+#include <math.h>
+typedef struct { unsigned char a; } B1;
+typedef struct { unsigned char a, b, c; } B3;
+typedef struct __attribute__((aligned(16))) { long long a, b; } A16;
+
+extern __attribute__((ms_abi)) double q_stack_fp(long long, double, B1, float, long long, B1, double, float);
+extern __attribute__((ms_abi)) double q_call_c_stack_fp(B1, B3, A16);
+extern __attribute__((ms_abi)) double q_leaf_xmm_clob(double, double, double, double, double);
+
+__attribute__((ms_abi, noinline)) double c_stack_fp(
+        long long a0, double f1, B1 s2, float f3, long long a4, B1 s5, double f6, float f7) {
+    return (double)(a0 + a4 + s2.a + s5.a) + f1 + (double)f3 + f6 + (double)f7;
+}
+__attribute__((ms_abi, noinline)) B1 c_ret_b1(B1 x) { return x; }
+__attribute__((ms_abi, noinline)) B3 c_ret_b3(B3 x) { return x; }
+__attribute__((ms_abi, noinline)) A16 c_ret_a16(A16 x) { return x; }
+
+__attribute__((ms_abi, noinline)) int run_all(void) {
+    B1 x = {7};
+    B3 y = {11, 22, 33};
+    A16 z = {100, 200};
+    double g1 = q_stack_fp(10, 2.5, x, 3.25f, 40, x, 5.5, 6.25f);
+    if (fabs(g1 - 81.5) > 1e-9) return 1;
+    double g2 = q_call_c_stack_fp(x, y, z);
+    if (fabs(g2 - (81.5 + 7 + 11 + 100)) > 1e-9) return 2;
+
+    double x6=1.5, x7=2.5, x8=3.5, x9=4.5, x10=5.5, x11=6.5, x12=7.5, x13=8.5, x14=9.5, x15=10.5;
+    asm volatile("" : "+x"(x6), "+x"(x7), "+x"(x8), "+x"(x9), "+x"(x10),
+                      "+x"(x11), "+x"(x12), "+x"(x13), "+x"(x14), "+x"(x15));
+    double g3 = q_leaf_xmm_clob(1.0, 2.0, 3.0, 4.0, 5.5);
+    double sumx = x6+x7+x8+x9+x10+x11+x12+x13+x14+x15;
+    if (fabs(sumx - 60.0) > 1e-9) return 3;
+    if (g3 == 0.0) return 4;
+    return 0;
+}
+
+int main(void) { return run_all(); }
+"""
+    s_file = tmp_path / 'win.s'
+    c_file = tmp_path / 'driver.c'
+    exe = tmp_path / 'win.exe'
+    s_file.write_text(asm)
+    c_file.write_text(c)
+    subprocess.run([cc, '-O2', str(c_file), str(s_file), '-o', str(exe)], check=True)
+    subprocess.run([str(exe)], check=True, timeout=30)

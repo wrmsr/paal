@@ -220,6 +220,8 @@ class TypeResolver:
                 length: int | None = None
                 if node.size is not None:
                     length = self._eval_const(node.size)
+                    if length < 0:
+                        raise TypeCheckError(f'array size must be non-negative, got {length}')
                 cur = ArrayType(cur, length)
                 node = node.inner
 
@@ -363,6 +365,11 @@ class TypeResolver:
                     fty = self.resolve_decl(mem.specs, mem.declarator)
                     fname = declarator_name(mem.declarator)
                     bwidth = self._eval_const(mem.bit_width) if mem.bit_width is not None else None
+                    if bwidth is not None and bwidth < 0:
+                        raise TypeCheckError(
+                            f'bitfield width must be non-negative, got {bwidth}',
+                            location=mem.span.to_location(),
+                        )
                     f_align_ov = self.extract_align_override(mem.specs, mem.attrs)
                     f_packed = any(a.name == 'packed' for a in (*mem.specs.attrs, *mem.attrs))
                     fields.append(FieldDecl(

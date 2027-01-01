@@ -117,33 +117,53 @@ class ElfObject:
 
 class ElfReader:
     def read(self, data: bytes) -> ElfObject:
-        header = Elf64Header.unpack(data)
+        n = len(data)
+        try:
+            header = Elf64Header.unpack(data)
+        except Exception as exc:
+            if isinstance(exc, ObjectFormatError):
+                raise
+            raise ObjectFormatError(f'invalid ELF64 header: {exc}') from exc
         if header.e_type != consts.ET_REL:
             raise ObjectFormatError(f'unsupported ELF type: {header.e_type}')
         arch = _MACHINE_ARCH.get(header.e_machine)
         if arch is None:
             raise ObjectFormatError(f'unsupported ELF machine: {header.e_machine}')
+        if header.e_shoff + header.e_shnum * SHDR_SIZE > n:
+            raise ObjectFormatError(
+                f'ELF section header table out of bounds (shoff={header.e_shoff}, shnum={header.e_shnum})',
+            )
 
         shdrs = [
             Elf64SectionHeader.unpack_from(data, header.e_shoff + i * SHDR_SIZE)
             for i in range(header.e_shnum)
         ]
-        shstr = data[shdrs[header.e_shstrndx].sh_offset:][:shdrs[header.e_shstrndx].sh_size]
+        if not (0 <= header.e_shstrndx < len(shdrs)):
+            raise ObjectFormatError(f'ELF e_shstrndx out of range: {header.e_shstrndx}')
+        shstr_hdr = shdrs[header.e_shstrndx]
+        if shstr_hdr.sh_offset + shstr_hdr.sh_size > n:
+            raise ObjectFormatError('ELF section string table out of bounds')
+        shstr = data[shstr_hdr.sh_offset:shstr_hdr.sh_offset + shstr_hdr.sh_size]
 
         def sh_name(sh: Elf64SectionHeader) -> str:
-            return read_string(shstr, sh.sh_name)
+            try:
+                return read_string(shstr, sh.sh_name)
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ObjectFormatError(f'invalid ELF section name at offset {sh.sh_name}') from exc
 
         names = [sh_name(sh) for sh in shdrs]
 
-        sections = [
-            ReadSection(
-                names[i], sh.sh_type, sh.sh_flags,
-                b'' if sh.sh_type == consts.SHT_NOBITS else data[sh.sh_offset:sh.sh_offset + sh.sh_size],
-                sh.sh_addralign,
-            )
-            for i, sh in enumerate(shdrs)
-            if i != 0
-        ]
+        sections: list[ReadSection] = []
+        for i, sh in enumerate(shdrs):
+            if i == 0:
+                continue
+            if sh.sh_type == consts.SHT_NOBITS:
+                sdata = b''
+            else:
+                if sh.sh_offset + sh.sh_size > n:
+                    raise ObjectFormatError(f'ELF section {names[i]!r} data out of bounds')
+                sdata = data[sh.sh_offset:sh.sh_offset + sh.sh_size]
+            sections.append(ReadSection(names[i], sh.sh_type, sh.sh_flags, sdata, sh.sh_addralign))
 
         symbols, symbol_names = self._read_symbols(data, shdrs, names)
         relocations = self._read_relocations(data, shdrs, names, symbol_names)
@@ -156,11 +176,18 @@ class ElfReader:
             shdrs: ta.Sequence[Elf64SectionHeader],
             names: ta.Sequence[str],
     ) -> tuple[list[ReadSymbol], list[str]]:
+        n = len(data)
         symtab_idx = next((i for i, sh in enumerate(shdrs) if sh.sh_type == consts.SHT_SYMTAB), None)
         if symtab_idx is None:
             return [], []
         symtab = shdrs[symtab_idx]
+        if symtab.sh_offset + symtab.sh_size > n:
+            raise ObjectFormatError('ELF symbol table out of bounds')
+        if not (0 <= symtab.sh_link < len(shdrs)):
+            raise ObjectFormatError(f'ELF symtab sh_link out of range: {symtab.sh_link}')
         strtab = shdrs[symtab.sh_link]
+        if strtab.sh_offset + strtab.sh_size > n:
+            raise ObjectFormatError('ELF string table out of bounds')
         strdata = data[strtab.sh_offset:strtab.sh_offset + strtab.sh_size]
 
         out: list[ReadSymbol] = []
@@ -169,14 +196,21 @@ class ElfReader:
         for i in range(count):
             sym = Elf64Symbol.unpack_from(data, symtab.sh_offset + i * SYM_SIZE)
             stype = consts.st_type(sym.st_info)
-            name = read_string(strdata, sym.st_name) if sym.st_name else ''
+            try:
+                name = read_string(strdata, sym.st_name) if sym.st_name else ''
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ObjectFormatError(f'invalid ELF symbol name at offset {sym.st_name}') from exc
             if stype == consts.STT_SECTION:
+                if sym.st_shndx >= len(names):
+                    raise ObjectFormatError(f'ELF section symbol st_shndx out of range: {sym.st_shndx}')
                 name = names[sym.st_shndx]
             ordered_names.append(name)
             if i == 0:
                 continue
             section = None
             if sym.st_shndx not in (consts.SHN_UNDEF, consts.SHN_ABS, consts.SHN_COMMON):
+                if sym.st_shndx >= len(names):
+                    raise ObjectFormatError(f'ELF symbol st_shndx out of range: {sym.st_shndx}')
                 section = names[sym.st_shndx]
             out.append(ReadSymbol(
                 name=name,
@@ -196,17 +230,25 @@ class ElfReader:
             names: ta.Sequence[str],
             symbol_names: ta.Sequence[str],
     ) -> dict[str, list[ReadRelocation]]:
+        n = len(data)
         out: dict[str, list[ReadRelocation]] = {}
         for sh in shdrs:
             if sh.sh_type != consts.SHT_RELA:
                 continue
+            if sh.sh_info >= len(names):
+                raise ObjectFormatError(f'ELF rela sh_info out of range: {sh.sh_info}')
+            if sh.sh_offset + sh.sh_size > n:
+                raise ObjectFormatError(f'ELF rela section for {names[sh.sh_info]!r} out of bounds')
             target = names[sh.sh_info]
             relas: list[ReadRelocation] = []
             for i in range(sh.sh_size // RELA_SIZE):
                 rela = Elf64Rela.unpack_from(data, sh.sh_offset + i * RELA_SIZE)
+                sym_idx = consts.r_sym(rela.r_info)
+                if sym_idx >= len(symbol_names):
+                    raise ObjectFormatError(f'ELF rela symbol index out of range: {sym_idx}')
                 relas.append(ReadRelocation(
                     offset=rela.r_offset,
-                    symbol=symbol_names[consts.r_sym(rela.r_info)],
+                    symbol=symbol_names[sym_idx],
                     elf_type=consts.r_type(rela.r_info),
                     addend=rela.r_addend,
                 ))

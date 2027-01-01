@@ -68,7 +68,7 @@ from .fuser import (
 )
 
 from .planning import (
-    FUSED_REDUCERS,
+    FUSED_REDUCER_IDS,
     RetryFloatError,
     extract_prefix_sources,
     validate_genexpr_shape,
@@ -301,7 +301,7 @@ def try_fuse_genexpr(
     if default_instrs:
         if not (isinstance(reducer_v, Const) and reducer_v.obj is next):
             return False
-    elif not (isinstance(reducer_v, Const) and reducer_v.obj in FUSED_REDUCERS):
+    elif not (isinstance(reducer_v, Const) and id(reducer_v.obj) in FUSED_REDUCER_IDS):
         return False
     if reducer_v.obj is set and first_ins.offset in scopes.despecialized:
         return False

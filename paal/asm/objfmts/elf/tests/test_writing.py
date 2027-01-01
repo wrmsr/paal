@@ -3,6 +3,7 @@ ELF writer validation: structural (our object parsed back by our reader), and - 
 objects with both gcc and clang and running them on native amd64.
 """
 import platform
+import random
 
 import pytest
 
@@ -10,6 +11,7 @@ from ....arch.amd64.assembler import Amd64Assembler
 from ....arch.amd64.operands import mem
 from ....arch.amd64.operands import rip
 from ....arches import Arch
+from ....errors import ObjectFormatError
 from ....modules import Module
 from ....relocations import SymbolRef
 from ....relocations import SymbolRefModifier
@@ -90,3 +92,23 @@ def test_link_and_run_with_data_and_external_call(compiler):
     res = link_and_run(compiler, blob, driver)
     assert res.returncode == 0
     assert res.stdout.strip() == b'107'
+
+
+def test_corrupted_elf_raises_object_format_error():
+    blob = ElfWriter(Arch.AMD64).write(_add_module())
+    reader = ElfReader()
+
+    for bad in (b'', b'\x7fELF', blob[:40], b'\x00' * 128):
+        with pytest.raises(ObjectFormatError):
+            reader.read(bad)
+
+    rng = random.Random(4801)
+    for _ in range(150):
+        buf = bytearray(blob)
+        for _ in range(rng.randint(1, 4)):
+            idx = rng.randrange(len(buf))
+            buf[idx] ^= 1 << rng.randrange(8)
+        try:
+            reader.read(bytes(buf))
+        except ObjectFormatError:
+            pass

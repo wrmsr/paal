@@ -86,7 +86,7 @@ def can_unbox_for_member(frames: FrameStateModel, entry: Entry, kind: str) -> bo
                 return True
             return isinstance(v.obj, int) and -_COMPACT_LIMIT <= int(v.obj) < _COMPACT_LIMIT
         vt = frames.taken_for(entry, None)
-        return vt is None or vt in (int, bool) or _is_plain_int_subclass(vt)
+        return vt is None or vt is int or vt is bool or _is_plain_int_subclass(vt)
 
     if kind in MEMBER_FLOAT_KINDS:
         if v.rep in (Rep.FLOAT, Rep.INT, Rep.BOOL):
@@ -94,9 +94,10 @@ def can_unbox_for_member(frames: FrameStateModel, entry: Entry, kind: str) -> bo
         if v.rep is not Rep.REF:
             return False
         if isinstance(v, Const):
-            return type(v.obj) in (int, float, bool)
+            otp = type(v.obj)
+            return otp is int or otp is float or otp is bool
         vt = frames.taken_for(entry, None)
-        return vt is None or vt in (int, float, bool)
+        return vt is None or vt is int or vt is float or vt is bool
 
     return False
 

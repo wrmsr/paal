@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'pea_apply_fold_op' (fingerprint=57531afce3204b8d)."""
+"""Prebuilt compiled matcher for 'pea_apply_fold_op' (fingerprint=218f3f1dc0ff5eb9)."""
 import typing as ta
 
 from .foldoprules import _fo_checked_member as _h__fo_checked_member
@@ -30,8 +30,8 @@ from .foldoprules import _fo_tuple_contains as _h__fo_tuple_contains
 
 
 MATCHER_NAME: str = 'pea_apply_fold_op'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '57531afce3204b8d6411e2d071ebe3b14ea0e7a9d5bb5863f11bd42a72bc6666'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = '218f3f1dc0ff5eb93ac6a727d6ecfc24481f1797c135fecbc7804d25c9e39bcd'
 DISPATCH_BY: ta.Any = ('kind',)
 RULE_NAMES: tuple[str, ...] = (
     '_fo_delete',

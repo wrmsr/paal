@@ -16,6 +16,7 @@ import typing as ta
 
 from .models import HIR_MODE
 from .models import EngineMode
+from .models import resolve_mode
 from .oracle import canonicalize
 from .taps import EngineTap
 
@@ -243,13 +244,14 @@ def run_dumpling_scenario(
         scenario: str,
         *,
         steps: int = 8,
-        mode: EngineMode = HIR_MODE,
+        mode: EngineMode | str = HIR_MODE,
 ) -> list[DumplingRunResult]:
     """
     Compile `scenario` under `mode`, then trigger mid-flight deopt at every step `0..steps-1` and verify
     both reconstructed `f_locals` (exact types, `-0.0`, alias graph) and final return value against `ceval`.
     """
 
+    eff_mode = resolve_mode(mode) if isinstance(mode, str) else mode
     fn = DUMPLING_SCENARIOS[scenario]
     mutate_g = scenario == 'global_guard_mid_flight'
     results: list[DumplingRunResult] = []
@@ -264,12 +266,12 @@ def run_dumpling_scenario(
 
     # 2. Install JIT, warm `fn` with trigger disabled (`trigger_step = -1`) so the hot loop compiles cleanly
     #    with unboxed locals / virtual objects / watched guards intact, then fire deopt at each `k`!
-    tap = EngineTap(mode)
+    tap = EngineTap(eff_mode)
     tap.install()
     try:
         tap.begin_case()
         noop: ta.Callable[[int], None] = lambda _s: None
-        for _ in range(max(8, mode.threshold + 5)):
+        for _ in range(max(8, eff_mode.threshold + 5)):
             _reset_shared_state()
             tap.set_thread_disabled(False)
             try:
@@ -277,7 +279,7 @@ def run_dumpling_scenario(
             finally:
                 tap.set_thread_disabled(True)
         tap.wait_targets_or_idle([fn], timeout=10.0)
-        if mode.hookless:
+        if eff_mode.hookless:
             from ... import _rt
 
             _rt.swap_vectorcalls()
@@ -350,7 +352,7 @@ def run_dumpling_campaign(
         *,
         scenarios: ta.Sequence[str] = (),
         steps: int = 8,
-        mode: EngineMode = HIR_MODE,
+        mode: EngineMode | str = HIR_MODE,
 ) -> list[DumplingRunResult]:
     names = tuple(scenarios) if scenarios else tuple(DUMPLING_SCENARIOS)
     all_res: list[DumplingRunResult] = []

@@ -2,6 +2,8 @@
 .balign 16
 mandel:
 	endbr64
+	subq $16, %rsp
+	movups %xmm6, (%rsp)
 	movsd %xmm1, %xmm3
 	subsd "Lfp0"(%rip), %xmm3
 	xorpd %xmm2, %xmm2
@@ -27,6 +29,8 @@ Lbb1:
 	jle Lbb1
 	xorl %eax, %eax
 Lbb4:
+	movups (%rsp), %xmm6
+	addq $16, %rsp
 	ret
 /* end function mandel */
 
@@ -37,14 +41,16 @@ main:
 	endbr64
 	pushq %rbp
 	movq %rsp, %rbp
-	subq $16, %rsp
-	movsd "Lfp2"(%rip), %xmm1
-Lbb6:
-	movsd %xmm1, -16(%rbp)
-	movsd "Lfp2"(%rip), %xmm0
-Lbb7:
-	movsd %xmm0, -8(%rbp)
 	subq $32, %rsp
+	movups %xmm6, (%rsp)
+	movups %xmm7, 16(%rsp)
+	movsd "Lfp2"(%rip), %xmm7
+Lbb6:
+	movsd "Lfp2"(%rip), %xmm6
+Lbb7:
+	subq $32, %rsp
+	movsd %xmm7, %xmm1
+	movsd %xmm6, %xmm0
 	callq mandel
 	subq $-32, %rsp
 	testl %eax, %eax
@@ -52,34 +58,32 @@ Lbb7:
 	subq $32, %rsp
 	movl $42, %ecx
 	callq putchar
-	movsd -8(%rbp), %xmm0
-	movsd -16(%rbp), %xmm1
 	subq $-32, %rsp
 	jmp Lbb10
 Lbb9:
 	subq $32, %rsp
 	movl $32, %ecx
 	callq putchar
-	movsd -8(%rbp), %xmm0
-	movsd -16(%rbp), %xmm1
 	subq $-32, %rsp
 Lbb10:
-	addsd "Lfp4"(%rip), %xmm0
-	ucomisd "Lfp3"(%rip), %xmm0
+	addsd "Lfp4"(%rip), %xmm6
+	ucomisd "Lfp3"(%rip), %xmm6
 	ja Lbb11
 	jmp Lbb7
 Lbb11:
 	subq $32, %rsp
 	movl $10, %ecx
 	callq putchar
-	movsd -16(%rbp), %xmm1
 	subq $-32, %rsp
-	addsd "Lfp4"(%rip), %xmm1
-	ucomisd "Lfp3"(%rip), %xmm1
+	addsd "Lfp4"(%rip), %xmm7
+	ucomisd "Lfp3"(%rip), %xmm7
 	ja Lbb12
 	jmp Lbb6
 Lbb12:
 	xorl %eax, %eax
+	movups (%rsp), %xmm6
+	movups 16(%rsp), %xmm7
+	addq $32, %rsp
 	leave
 	ret
 /* end function main */

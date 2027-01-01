@@ -36,6 +36,7 @@ from ..ir.ops import StoreMember
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..lifting.tracking import IMMUTABLE_TYPES
+from ..lifting.tracking import type_in
 from .arraylocks import ArrayLocks
 from .assets import RuntimeAssets
 from .callouts import CallOutCoordinator
@@ -110,7 +111,7 @@ class AttributeLowering:
         mir = self._mir
         b = mir.b
         tp = b.load(b.add(mir.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
-        if op.cls in IMMUTABLE_TYPES or self._deps.is_watched(op):
+        if type_in(op.cls, IMMUTABLE_TYPES) or self._deps.is_watched(op):
             return b.cmp('ceql', tp, id(op.cls), ty=Ty.W)
         version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
         return b.cmp('ceqw', version, op.version, ty=Ty.W)

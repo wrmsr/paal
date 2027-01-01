@@ -63,6 +63,7 @@ from ..tracking import State
 from ..tracking import TypeFact
 from ..tracking import Unbound
 from ..tracking import is_pending
+from ..tracking import type_in
 
 
 if ta.TYPE_CHECKING:
@@ -256,8 +257,13 @@ class JoinAndLoopLifter:
                 not cprof.operand_big_int(p.offset)
         ):
             seen = cprof.operand_types(p.offset)
-            if seen is not None and len(seen) == 2 and set(seen) <= {int, float}:
-                if float in seen or aop == 'div':
+            if (
+                    seen is not None and
+                    len(seen) == 2 and
+                    (seen[0] is int or seen[0] is float) and
+                    (seen[1] is int or seen[1] is float)
+            ):
+                if seen[0] is float or seen[1] is float or aop == 'div':
                     return Rep.FLOAT
                 if aop in _INT_ARITH:
                     return Rep.INT
@@ -356,8 +362,8 @@ class JoinAndLoopLifter:
         if seen is None or len(seen) != 2:
             return None
 
-        if set(seen) <= {int, float}:
-            if float in seen or op == 'div':
+        if all(t is int or t is float for t in seen):
+            if any(t is float for t in seen) or op == 'div':
                 return Rep.FLOAT
             return Rep.INT if op in _INT_ARITH else None
 
@@ -365,9 +371,9 @@ class JoinAndLoopLifter:
         if (
                 nums is not None and
                 len(nums) == 2 and
-                (seen[0] in (int, float) or nums[0]) and
-                (seen[1] in (int, float) or nums[1]) and
-                (op == 'div' or float in seen)
+                (seen[0] is int or seen[0] is float or nums[0]) and
+                (seen[1] is int or seen[1] is float or nums[1]) and
+                (op == 'div' or any(t is float for t in seen))
         ):
             return Rep.FLOAT
 
@@ -400,10 +406,11 @@ class JoinAndLoopLifter:
             if prev.offset in scopes.big_ints:
                 return None
             seen_u = scopes.profile.operand_types(prev.offset)
-            if seen_u == (int,):
-                return Rep.INT
-            if seen_u == (float,):
-                return Rep.FLOAT
+            if seen_u is not None and len(seen_u) == 1:
+                if seen_u[0] is int:
+                    return Rep.INT
+                if seen_u[0] is float:
+                    return Rep.FLOAT
             return None
 
         if pname in ('LOAD_ATTR', 'CALL'):
@@ -596,7 +603,10 @@ class JoinAndLoopLifter:
                     if (
                         _INT_ONLY_OPS.get(arg) == 'and' and
                         (lhs == _TAG_MASK or rhs == _TAG_MASK) and
-                        prof.operand_types(instr.offset) in ((int, int), None)
+                        (
+                            (ot_and := prof.operand_types(instr.offset)) is None or
+                            (len(ot_and) == 2 and ot_and[0] is int and ot_and[1] is int)
+                        )
                     ):
                         stk.append((_TAG_ARITH, Rep.INT))
                     else:
@@ -608,7 +618,7 @@ class JoinAndLoopLifter:
                 top = pop1()
                 if instr.offset in scopes.big_ints or prof.operand_big_int(instr.offset) or top == _TAG_BIG:
                     stk.append(_TAG_BIG)
-                elif prof.operand_types(instr.offset) == (int,):
+                elif (ot_inv := prof.operand_types(instr.offset)) is not None and len(ot_inv) == 1 and ot_inv[0] is int:
                     stk.append((_TAG_ARITH, Rep.INT))
                 else:
                     stk.append(None)
@@ -618,9 +628,9 @@ class JoinAndLoopLifter:
                     stk.append(_TAG_BIG)
                 else:
                     seen_u = prof.operand_types(instr.offset)
-                    if seen_u == (int,):
+                    if seen_u is not None and len(seen_u) == 1 and seen_u[0] is int:
                         stk.append((_TAG_ARITH, Rep.INT))
-                    elif seen_u == (float,):
+                    elif seen_u is not None and len(seen_u) == 1 and seen_u[0] is float:
                         stk.append((_TAG_ARITH, Rep.FLOAT))
                     else:
                         stk.append(None)
@@ -968,7 +978,7 @@ class JoinAndLoopLifter:
                 tf = s.types.get(e.value) or s.types.get(inc_v)
                 if tf is None:
                     t_cls = inc_v.type or e.value.type
-                    if t_cls is not None and t_cls in IMMUTABLE_TYPES:
+                    if t_cls is not None and type_in(t_cls, IMMUTABLE_TYPES):
                         t_ver = _rt.type_version(t_cls)
                         if t_ver:
                             tf = TypeFact(t_cls, t_ver)
@@ -1302,7 +1312,7 @@ class JoinAndLoopLifter:
             {k: v for k, v in first.floats.items() if all(a.state.floats.get(k) is v for a in join.arrivals)},
             {
                 k: v for k, v in first.types.items()
-                if (v.cls in IMMUTABLE_TYPES if looping else True) and
+                if (type_in(v.cls, IMMUTABLE_TYPES) if looping else True) and
                 all(a.state.types.get(k) == v for a in join.arrivals)
             },
         )

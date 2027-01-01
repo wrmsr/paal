@@ -142,7 +142,7 @@ def inline_dict_hash(
                 return MirConst(h_int), False, True
             ktp = int
 
-        elif tp in (type, sentinel):
+        elif tp is type or tp is sentinel:
             if not mir.relocating:
                 return MirConst(hash(key_v.obj)), False, False
             ktp = tp
@@ -160,7 +160,7 @@ def inline_dict_hash(
         h = check.not_none(mir.emit_ll(_ll_int_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
         return h, False, True
 
-    if ktp in (type, sentinel):
+    if ktp is type or ktp is sentinel:
         h = check.not_none(mir.emit_ll(_ll_ptr_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
         return h, False, False
 

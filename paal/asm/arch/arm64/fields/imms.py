@@ -53,7 +53,7 @@ class MovImmField(Arm64OperandField):
 
     @property
     def bit_mask(self) -> int:
-        return (0xffff << 5) | (0b11 << 21)
+        return (0xffff << 5) | ((0b11 if self.width == 64 else 0b01) << 21)
 
     def _as_shifted(self, v: ta.Any) -> Arm64ShiftedImmediate | None:
         if isinstance(v, int) and not isinstance(v, bool):
@@ -94,7 +94,7 @@ class MovWideAliasField(Arm64OperandField):
 
     @property
     def bit_mask(self) -> int:
-        return (0xffff << 5) | (0b11 << 21)
+        return (0xffff << 5) | ((0b11 if self.width == 64 else 0b01) << 21)
 
     def _match(self, v: ta.Any) -> tuple[int, int] | None:
         if not isinstance(v, int) or isinstance(v, bool):

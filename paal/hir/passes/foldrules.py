@@ -87,6 +87,7 @@ from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
+from ..lifting.tracking import type_in
 from ..matching import STRIP_DUP
 from ..matching import AttrIn
 from ..matching import CompiledMatcher
@@ -122,7 +123,7 @@ _DISJOINT_IMMUTABLE_TYPES = (
     frozenset({object})
 )
 
-_TRUTH_CONST_TYPES = (
+_TRUTH_CONST_TYPES: frozenset[type] = frozenset((
     int,
     float,
     bool,
@@ -131,14 +132,14 @@ _TRUTH_CONST_TYPES = (
     tuple,
     frozenset,
     _NONE_TYPE,
-)
+))
 
-_LEN_CONST_TYPES = (
+_LEN_CONST_TYPES: frozenset[type] = frozenset((
     str,
     bytes,
     tuple,
     frozenset,
-)
+))
 
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
@@ -296,7 +297,7 @@ def _fold_is_same_disjoint_types(
             ta_ is not None and
             tb_ is not None and
             ta_ is not tb_ and
-            (ta_ in _DISJOINT_IMMUTABLE_TYPES or tb_ in _DISJOINT_IMMUTABLE_TYPES)
+            (type_in(ta_, _DISJOINT_IMMUTABLE_TYPES) or type_in(tb_, _DISJOINT_IMMUTABLE_TYPES))
     ):
         return ctx.emit_const_bool(False)
     return None
@@ -324,20 +325,20 @@ def _fold_is_true_const(ctx: FoldCtx, op: IsTrue, a: Const) -> FoldResult:
 
 def _fold_is_type_version_const(ctx: FoldCtx, op: IsTypeVersion, a: Const) -> FoldResult | None:
     tp = type(a.obj)
-    if tp in IMMUTABLE_TYPES:
+    if type_in(tp, IMMUTABLE_TYPES):
         return ctx.emit_const_bool(tp is op.cls)
     return None
 
 
 def _fold_is_type_version_typed(ctx: FoldCtx, op: IsTypeVersion, a: Value) -> FoldResult | None:
-    if a.type in IMMUTABLE_TYPES:
+    if type_in(a.type, IMMUTABLE_TYPES):
         return ctx.emit_const_bool(a.type is op.cls)
     return None
 
 
 def _fold_type_of(ctx: FoldCtx, op: TypeOf, a: ta.Annotated[Value, STRIP_DUP]) -> FoldResult | None:
     t_of = a.type if a.type is not None else (type(a.obj) if isinstance(a, Const) else None)
-    if t_of in IMMUTABLE_TYPES and _is_immortal(t_of):
+    if type_in(t_of, IMMUTABLE_TYPES) and _is_immortal(t_of):
         return ctx.emit_pinned_const(t_of, type)
     return None
 
@@ -379,7 +380,7 @@ def _fold_truth_box_float(ctx: FoldCtx, op: Truth, a: ta.Annotated[BoxFloat, STR
 
 
 def _fold_truth_const(ctx: FoldCtx, op: Truth, a: ta.Annotated[Const, STRIP_DUP]) -> FoldResult | None:
-    if type(a.obj) in _TRUTH_CONST_TYPES:
+    if type_in(type(a.obj), _TRUTH_CONST_TYPES):
         return ctx.emit_const_bool(bool(a.obj))
     return None
 
@@ -552,7 +553,7 @@ def _fold_length_build_tuple(ctx: FoldCtx, op: Length, a: BuildTuple) -> FoldRes
 
 def _fold_length_const(ctx: FoldCtx, op: Length, a: Const) -> FoldResult | None:
     obj = a.obj
-    if type(obj) in _LEN_CONST_TYPES and isinstance(obj, ta.Sized):
+    if type_in(type(obj), _LEN_CONST_TYPES) and isinstance(obj, ta.Sized):
         n = len(obj)
         if n < _COMPACT_LIMIT:
             return ctx.emit_const_int(n)
@@ -764,13 +765,16 @@ def _fold_guard_is_const(ctx: FoldCtx, op: GuardIs, a: Const) -> FoldResult | No
 
 
 def _fold_guard_type_known(ctx: FoldCtx, op: GuardType, a: Value) -> FoldResult | None:
-    if op.cls in IMMUTABLE_TYPES and (a.type is op.cls or _strip_dup(a).type is op.cls):
+    if type_in(op.cls, IMMUTABLE_TYPES) and (a.type is op.cls or _strip_dup(a).type is op.cls):
         return DROP_OP
     return None
 
 
 def _fold_guard_list_or_tuple(ctx: FoldCtx, op: GuardListOrTuple, a: Value) -> FoldResult | None:
-    if a.type in (list, tuple) or _strip_dup(a).type in (list, tuple):
+    if a.type is list or a.type is tuple:
+        return DROP_OP
+    st = _strip_dup(a).type
+    if st is list or st is tuple:
         return DROP_OP
     return None
 

@@ -142,3 +142,42 @@ def test_native_pp_if_short_circuit_skips_div_and_mod_by_zero():
         _pp('#if (1 && (1 / 0))\nint x;\n#endif\n')
     with pytest.raises(PreprocessError, match='modulo by zero'):
         _pp('#if (0 ? 1 : (1 % 0))\nint x;\n#endif\n')
+
+
+def test_native_pp_cyclic_include_and_invalid_line_directive():
+    with pytest.raises(PreprocessError, match='nested too deeply'):
+        _pp(
+            '#include "a.h"\n',
+            files={'/inc/a.h': b'#include "b.h"\n', '/inc/b.h': b'#include "a.h"\n'},
+            include_dirs=('/inc',),
+        )
+    with pytest.raises(PreprocessError, match='invalid #line'):
+        _pp('#line 1x\nint x;\n')
+
+
+def test_native_pp_empty_placemarker_pasting_and_stringify_c11():
+    # BUG-65: empty LHS / chained placemarker pasting must not drop placemarker before `##` or paste prior token.
+    src = r"""
+    #define CAT_RAW(a, b) a ## b
+    #define CAT(a, b) CAT_RAW(a, b)
+    #define CAT3_RAW(a, b, c) a ## b ## c
+    #define CAT3(a, b, c) CAT3_RAW(a, b, c)
+    #define PREF_CAT(a, b) int a ## b = 1
+    #define EMPTY
+    #define STR(x) #x
+    int x1 = CAT(EMPTY, baz);
+    int x2 = CAT(qux, EMPTY);
+    int x3 = CAT3(EMPTY, EMPTY, ok3);
+    PREF_CAT(, good_name);
+    PREF_CAT(EMPTY, raw_name);
+    const char *s1 = STR(hello "world" \n 'a' '\\' 123);
+    """
+    out = _pp(src)
+    assert '##' not in out
+    assert 'int x1 = baz;' in out
+    assert 'int x2 = qux;' in out
+    assert 'int x3 = ok3;' in out
+    assert 'int good_name = 1;' in out
+    assert 'int EMPTYraw_name = 1;' in out
+    # BUG-66: C11 6.10.3.2/2 only escapes `\` and `"` inside string/char literals, not bare `\n` tokens.
+    assert r'"hello \"world\" \n ' + r"'a' '\\\\' 123" + '"' in out

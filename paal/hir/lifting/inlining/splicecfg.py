@@ -57,6 +57,8 @@ from ..tracking import Local
 from ..tracking import NotInlinedError
 from ..tracking import State
 from ..tracking import TypeFact
+from ..tracking import type_get
+from ..tracking import type_in
 from .common import COMPACT_LIMIT
 from .common import ITER_ELEM_TYPES
 from .common import ITER_LOOP_KINDS
@@ -782,7 +784,7 @@ class _CfgSplicer:
                 k: v
                 for k, v in first_a.state.types.items()
                 if (
-                    (v.cls in IMMUTABLE_TYPES if looping else True) and
+                    (type_in(v.cls, IMMUTABLE_TYPES) if looping else True) and
                     all(a.state.types.get(k) == v for a in join.arrivals)
                 )
             },
@@ -851,10 +853,10 @@ class _CfgSplicer:
         kind = self._branches.loop_kind(last)
         it_v = st.stack[-2].value
         if kind is None:
-            if it_v.type is not None and it_v.type in ITER_LOOP_KINDS:
-                kind = ITER_LOOP_KINDS[it_v.type]
+            if (it_k := type_get(ITER_LOOP_KINDS, it_v.type)) is not None:
+                kind = it_k
             elif isinstance(it_v, Phi) and it_v.incoming and (in_t := it_v.incoming[0].type) is not None:
-                kind = ITER_LOOP_KINDS.get(in_t)
+                kind = type_get(ITER_LOOP_KINDS, in_t)
 
         it_cls_f = it_v.type
         if (
@@ -864,12 +866,12 @@ class _CfgSplicer:
             block.label in self._loop_members and
             it_v.incoming and
             (cand_f := it_v.incoming[0].type) is not None and
-            cand_f in ITER_ELEM_TYPES and
+            type_get(ITER_ELEM_TYPES, cand_f) is not None and
             all(inc.type is cand_f for inc in it_v.incoming)
         ):
             it_cls_f = cand_f
             self._typed_body_phis[it_v] = cand_f
-        elem_cls = ITER_ELEM_TYPES.get(it_cls_f) if it_cls_f is not None else None
+        elem_cls = type_get(ITER_ELEM_TYPES, it_cls_f) if it_cls_f is not None else None
 
         exhausted_label, body_label = block.successors
         body_state = st.copy()
@@ -961,7 +963,7 @@ class _CfgSplicer:
                 cond = graph.emit_at(IsNone(args=[top.value]))
 
             if top.owned:
-                if frames.type_of(top) in NO_FINALIZER:
+                if type_in(frames.type_of(top), NO_FINALIZER):
                     if cold_way is not None:
                         close_on_hot = top.value
                     else:

@@ -83,7 +83,7 @@ def _is_clean_for_iter(term: ta.Any) -> bool:
                     type(term.state.stack[-2].value) in VIRTUAL_REF_ITER_OPS or
                     (
                         isinstance(it_l := term.state.stack[-2].value, GetIter) and
-                        it_l.kind in (range, list, tuple, str, bytes)
+                        type(it_l.kind) is type and it_l.kind in (range, list, tuple, str, bytes)
                     )
                 )
             )
@@ -104,7 +104,7 @@ def _find_for_iter_seq_loads(order: list[Block]) -> dict[Value, tuple[str, Block
                 len(b.preds[0].term.state.stack) >= 2
         ):
             it_v = b.preds[0].term.state.stack[-2].value
-            if isinstance(it_v, VirtualSeqIter) and it_v.kind in (list, tuple):
+            if isinstance(it_v, VirtualSeqIter) and (it_v.kind is list or it_v.kind is tuple):
                 out[b.ops[0]] = ('list' if it_v.kind is list else 'tuple', b.preds[0])
     return out
 

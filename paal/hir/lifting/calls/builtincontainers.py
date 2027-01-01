@@ -71,6 +71,7 @@ from ..plans import plan_member_store
 from ..tracking import NUMBERS
 from ..tracking import SAFE
 from ..tracking import Entry
+from ..tracking import type_in
 
 
 if ta.TYPE_CHECKING:
@@ -100,7 +101,7 @@ _LENGTHS: frozenset[type] = frozenset({
 def _len_kind(c: type | None) -> type | None:
     if c is None:
         return None
-    if c in _LENGTHS:
+    if type_in(c, _LENGTHS):
         return c
     if issubclass(c, list) and getattr(c, '__len__', None) is list.__len__:
         return list
@@ -309,7 +310,8 @@ class BuiltinContainerEmitters:
             not issubclass(recv_cls, list) or
             not (
                 isinstance(st.stack[-1].value, VirtualTuple) or
-                frames.known_type(st.stack[-1].value) in (list, tuple)
+                (arg_kt := frames.known_type(st.stack[-1].value)) is list or
+                arg_kt is tuple
             )
         ):
             return False
@@ -373,16 +375,18 @@ class BuiltinContainerEmitters:
     def set_isdisjoint(self, instr: DecodedInstr) -> bool:
         frames = self._frames
         st = frames.state
+        recv_kt = frames.known_type(st.stack[-2].value)
+        arg_kt = frames.known_type(st.stack[-1].value)
         if (
             self._policy.observed or
             instr.offset in self._scopes.despecialized or
             st.stack[-2].value.rep is not Rep.REF or
             st.stack[-2].local is not None or
-            frames.known_type(st.stack[-2].value) not in (set, frozenset) or
+            (recv_kt is not set and recv_kt is not frozenset) or
             st.stack[-1].value.rep is not Rep.REF or
             st.stack[-1].local is not None or
             isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
-            frames.known_type(st.stack[-1].value) not in (None, set, frozenset)
+            (arg_kt is not None and arg_kt is not set and arg_kt is not frozenset)
         ):
             return False
 
@@ -399,16 +403,18 @@ class BuiltinContainerEmitters:
     def set_compare(self, instr: DecodedInstr, *, swap: bool) -> bool:
         frames = self._frames
         st = frames.state
+        recv_kt = frames.known_type(st.stack[-2].value)
+        arg_kt = frames.known_type(st.stack[-1].value)
         if (
             self._policy.observed or
             instr.offset in self._scopes.despecialized or
             st.stack[-2].value.rep is not Rep.REF or
             st.stack[-2].local is not None or
-            frames.known_type(st.stack[-2].value) not in (set, frozenset) or
+            (recv_kt is not set and recv_kt is not frozenset) or
             st.stack[-1].value.rep is not Rep.REF or
             st.stack[-1].local is not None or
             isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
-            frames.known_type(st.stack[-1].value) not in (None, set, frozenset)
+            (arg_kt is not None and arg_kt is not set and arg_kt is not frozenset)
         ):
             return False
 
@@ -428,16 +434,17 @@ class BuiltinContainerEmitters:
         frames = self._frames
         st = frames.state
         recv_kt = frames.known_type(st.stack[-2].value)
+        arg_kt = frames.known_type(st.stack[-1].value)
         if (
             self._policy.observed or
             instr.offset in self._scopes.despecialized or
             st.stack[-2].value.rep is not Rep.REF or
             st.stack[-2].local is not None or
-            recv_kt not in (set, frozenset) or
+            (recv_kt is not set and recv_kt is not frozenset) or
             st.stack[-1].value.rep is not Rep.REF or
             st.stack[-1].local is not None or
             isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
-            frames.known_type(st.stack[-1].value) not in (None, set, frozenset)
+            (arg_kt is not None and arg_kt is not set and arg_kt is not frozenset)
         ):
             return False
 

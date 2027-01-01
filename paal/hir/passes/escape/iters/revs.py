@@ -85,7 +85,7 @@ def _try_virtualize_reversed_iter(graph: Graph, order: list[Block], def_block: B
     ):
         return False
 
-    if seq.type is not None and seq.type not in (list, tuple):
+    if seq.type is not None and seq.type is not list and seq.type is not tuple:
         return False
 
     skip_ops: set[Op] = set()
@@ -102,7 +102,7 @@ def _try_virtualize_reversed_iter(graph: Graph, order: list[Block], def_block: B
         nxt = def_block.ops[k]
         if (
             isinstance(nxt, GuardType) and
-            nxt.cls in (_LIST_REV_ITER_TYPE, reversed) and
+            (nxt.cls is _LIST_REV_ITER_TYPE or nxt.cls is reversed) and
             nxt.args[0] is call_op
         ):
             skip_ops.add(nxt)
@@ -128,7 +128,7 @@ def _try_virtualize_reversed_iter(graph: Graph, order: list[Block], def_block: B
     if scan is None:
         return False
 
-    cls = seq.type if seq.type in (list, tuple) else None
+    cls = seq.type if (seq.type is list or seq.type is tuple) else None
     insert_ops: list[Op] = []
     if cls is None:
         insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq], state=st_call))))

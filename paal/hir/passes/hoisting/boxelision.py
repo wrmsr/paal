@@ -58,6 +58,7 @@ from ...ir.states import FrameState
 from ...ir.values import Phi
 from ...ir.values import Value
 from ...lifting.tracking import NO_FINALIZER
+from ...lifting.tracking import type_in
 from ..guards import is_non_clobbering
 from .common import VIRTUAL_ITERS
 from .common import dominates
@@ -219,8 +220,8 @@ def detach_loop_resumed_blocks(graph: Graph) -> bool:
                 rem = [phi.incoming[i] for i in keep_idxs]
                 if all(
                     isinstance(v, (BoxInt, BoxFloat, BoxBool, Null)) or
-                    (isinstance(v, Const) and type(v.obj) in NO_FINALIZER) or
-                    v.type in NO_FINALIZER
+                    (isinstance(v, Const) and type_in(type(v.obj), NO_FINALIZER)) or
+                    type_in(v.type, NO_FINALIZER)
                     for v in rem
                 ):
                     quiet_phis.add(phi)
@@ -1153,7 +1154,7 @@ def _scan_dead_mat_term(
                     isinstance(tst.stack[-2].value, VIRTUAL_ITERS) or
                     (
                         isinstance(it := tst.stack[-2].value, GetIter) and
-                        it.kind in (range, list, tuple, str, bytes)
+                        type_in(it.kind, (range, list, tuple, str, bytes))
                     )
                 ) or
                 any(li == idx and lv not in true_live for li, lv in tst.live)

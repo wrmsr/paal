@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=9e51e4d6bb855f7b)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=2e81907f87873291)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -120,8 +120,8 @@ from .verifyrules import _v_virtual_zip_iter as _h__v_virtual_zip_iter
 
 
 MATCHER_NAME: str = 'verify_ops'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = '9e51e4d6bb855f7bda19a5aaa7810bdb1e653bc90703550dc07b1bbb2c9e85eb'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = '2e81907f87873291d9c515e4901de5226204fc484117171bd06551e9786e0746'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',

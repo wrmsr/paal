@@ -11,11 +11,13 @@ f:
 	pushq %r15
 	pushq %rsi
 	pushq %rdi
+	subq $16, %rsp
+	movups %xmm15, (%rsp)
 	movl %ecx, %r14d
-	movl $0, 68(%rsp)
-	movl $0, 64(%rsp)
-	movl $0, 56(%rsp)
-	movl $0, 60(%rsp)
+	movl $0, 84(%rsp)
+	movl $0, 80(%rsp)
+	movl $0, 72(%rsp)
+	movl $0, 76(%rsp)
 	xorl %r13d, %r13d
 	xorl %r12d, %r12d
 	xorl %ebx, %ebx
@@ -41,38 +43,38 @@ Lbb1:
 	addl $10, %ebx
 	addl $11, %r12d
 	addl $12, %r13d
-	movl 60(%rsp), %r15d
+	movl 76(%rsp), %r15d
 	addl $13, %r15d
-	movl %r15d, 76(%rsp)
-	movl 56(%rsp), %r15d
+	movl %r15d, 92(%rsp)
+	movl 72(%rsp), %r15d
 	addl $14, %r15d
-	movl %r15d, 56(%rsp)
-	movl 64(%rsp), %r15d
+	movl %r15d, 72(%rsp)
+	movl 80(%rsp), %r15d
 	addl $15, %r15d
-	movl %r15d, 60(%rsp)
-	movl 68(%rsp), %r15d
+	movl %r15d, 76(%rsp)
+	movl 84(%rsp), %r15d
 	addl $16, %r15d
-	movl %r15d, 64(%rsp)
+	movl %r15d, 80(%rsp)
 	subl $1, %r14d
-	movl %r14d, 72(%rsp)
-	movl 56(%rsp), %r15d
-	movl 76(%rsp), %r14d
+	movl %r14d, 88(%rsp)
+	movl 72(%rsp), %r15d
+	movl 92(%rsp), %r14d
 	jz Lbb3
-	movss 64(%rsp), %xmm15
-	movss %xmm15, 68(%rsp)
-	movss 60(%rsp), %xmm15
-	movss %xmm15, 64(%rsp)
-	movl %r15d, 56(%rsp)
-	movl %r14d, 60(%rsp)
-	movl 72(%rsp), %r14d
+	movss 80(%rsp), %xmm15
+	movss %xmm15, 84(%rsp)
+	movss 76(%rsp), %xmm15
+	movss %xmm15, 80(%rsp)
+	movl %r15d, 72(%rsp)
+	movl %r14d, 76(%rsp)
+	movl 88(%rsp), %r14d
 	jmp Lbb1
 Lbb3:
 	addl %ecx, %eax
-	movl %eax, 68(%rsp)
-	movl 64(%rsp), %r15d
-	movl 60(%rsp), %eax
-	movl 56(%rsp), %ecx
-	addl 68(%rsp), %edx
+	movl %eax, 84(%rsp)
+	movl 80(%rsp), %r15d
+	movl 76(%rsp), %eax
+	movl 72(%rsp), %ecx
+	addl 84(%rsp), %edx
 	addl %esi, %edx
 	addl %edi, %edx
 	addl %r8d, %edx
@@ -86,6 +88,8 @@ Lbb3:
 	addl %edx, %ecx
 	addl %ecx, %eax
 	addl %r15d, %eax
+	movups (%rsp), %xmm15
+	addq $16, %rsp
 	popq %rdi
 	popq %rsi
 	popq %r15

@@ -392,14 +392,27 @@ class MachoLinker(ObjectLinker):
 
         if config.output_kind is OutputKind.STATIC_ARCHIVE:
             writer = MachoWriter(arch)
-            members = [
-                (
-                    (inp.name.rsplit('/', 1)[-1].rsplit('.', 1)[0] or f'obj{idx}') + '.o',
-                    writer.write(inp.asm_module) if inp.asm_module is not None else (inp.raw_bytes or b''),
-                )
-                for idx, inp in enumerate(inputs)
-            ]
-            return LinkOutput(data=write_ar_archive(members), entry_addr=0)
+            members: list[tuple[str, bytes]] = []
+            sym_index: list[tuple[str, int]] = []
+            for idx, inp in enumerate(inputs):
+                name = (inp.name.rsplit('/', 1)[-1].rsplit('.', 1)[0] or f'obj{idx}') + '.o'
+                if inp.asm_module is not None:
+                    raw = writer.write(inp.asm_module)
+                    obj = link_object_from_module(name, arch, inp.asm_module)
+                elif inp.raw_bytes is not None:
+                    raw = inp.raw_bytes
+                    obj = read_macho_relocatable(name, raw)
+                else:
+                    raise LinkError(f'Mach-O archive input {inp.name!r} has no content')
+                mem_idx = len(members)
+                members.append((name, raw))
+                for sym in obj.symbols:
+                    if sym.is_global:
+                        sym_index.append((sym.name, mem_idx))
+            return LinkOutput(
+                data=write_ar_archive(members, symbol_index=sym_index, bsd_symbol_index=True),
+                entry_addr=0,
+            )
 
         objects: list[LinkObject] = []
         archives: list[tuple[str, bytes]] = []

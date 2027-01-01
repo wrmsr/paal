@@ -27,6 +27,7 @@ from ....ir.ops import TupleCompare
 from ....ir.reps import Rep
 from ....ir.values import Phi
 from ....ir.values import Value
+from ....lifting.tracking import type_in
 from ....matching import RuleBuilder
 from ....matching import RuleSet
 from ....matching import define_matcher
@@ -45,7 +46,7 @@ if ta.TYPE_CHECKING:
 
 
 _VrCache: ta.TypeAlias = dict[tuple[VId, tuple[tuple[FieldKey, ta.Any], ...]], Op]
-_SAFE_TUPLE2_KEY_TYPES: tuple[type, ...] = (str, int, bytes, bool, type(None))
+_SAFE_TUPLE2_KEY_TYPES: frozenset[type] = frozenset((str, int, bytes, bool, type(None)))
 
 
 class FoldApplyCtx:
@@ -372,8 +373,8 @@ def _fo_tuple2_dict(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
         mode=mode,
         frozen=frozen,
         negate=negate,
-        k0_cls=rk0.type if rk0.type in _SAFE_TUPLE2_KEY_TYPES else None,
-        k1_cls=rk1.type if rk1.type in _SAFE_TUPLE2_KEY_TYPES else None,
+        k0_cls=rk0.type if type_in(rk0.type, _SAFE_TUPLE2_KEY_TYPES) else None,
+        k1_cls=rk1.type if type_in(rk1.type, _SAFE_TUPLE2_KEY_TYPES) else None,
         args=dl_args,
         state=st,
         rep=Rep.BOOL if mode == 'contains' else Rep.REF,
@@ -387,9 +388,14 @@ def _fo_tuple2_dict(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
 def _poly_eq_handles_identity(v: Value) -> bool:
     """True when `PolyEq` already treats `a is b` as equal (so a separate `IsSame` fast branch is redundant)."""
 
-    if v.type in (str, int, bool, bytes, type(None)):
+    if type(v.type) is type and v.type in (str, int, bool, bytes, type(None)):
         return True
-    return isinstance(v, Const) and (v.obj is None or type(v.obj) in (str, int, bool, bytes, type))
+    if isinstance(v, Const):
+        if v.obj is None:
+            return True
+        otp = type(v.obj)
+        return type(otp) is type and otp in (str, int, bool, bytes, type)
+    return False
 
 
 def _emit_poly_eq(

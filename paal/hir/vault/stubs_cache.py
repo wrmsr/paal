@@ -151,29 +151,42 @@ def decode_stub_bundle(raw: bytes) -> CachedStubBundle:
     except Exception as e:  # noqa: BLE001
         raise LoadError(f'corrupt stub bundle payload: {e}') from e
 
+    if not isinstance(meta, dict):
+        raise LoadError('corrupt stub bundle metadata: expected JSON object')
+
     pos = 4 + mlen
     parts: list[CachedStubPart] = []
-    for pd in meta['parts']:
-        tlen = int(pd['text_len'])
-        text = body[pos:pos + tlen]
-        if len(text) != tlen:
-            raise LoadError('truncated stub text')
-        pos += tlen
-        parts.append(CachedStubPart(
-            name=str(pd['name']),
-            text=text,
-            pt_offset=int(pd['pt_offset']),
-            patch_slots=tuple(_decode_slot(s) for s in pd['slots']),
-            arm64_relocs=tuple(Arm64RelocSpec(int(r[0]), str(r[1]), int(r[2])) for r in pd['relocs']),
-        ))
+    try:
+        raw_parts = meta['parts']
+        if not isinstance(raw_parts, list):
+            raise LoadError('corrupt stub bundle metadata: parts must be a list')
+        for pd in raw_parts:
+            if not isinstance(pd, dict):
+                raise LoadError('corrupt stub bundle part: expected JSON object')
+            tlen = int(pd['text_len'])
+            if tlen < 0 or pos + tlen > len(body):
+                raise LoadError('truncated stub text')
+            text = body[pos:pos + tlen]
+            pos += tlen
+            parts.append(CachedStubPart(
+                name=str(pd['name']),
+                text=text,
+                pt_offset=int(pd['pt_offset']),
+                patch_slots=tuple(_decode_slot(s) for s in pd['slots']),
+                arm64_relocs=tuple(Arm64RelocSpec(int(r[0]), str(r[1]), int(r[2])) for r in pd['relocs']),
+            ))
 
-    return CachedStubBundle(
-        epoch=str(meta['epoch']),
-        arch=str(meta['arch']),
-        code_extra_index=int(meta['code_extra_index']),
-        parts=tuple(parts),
-        cpu_caps=int(meta.get('cpu_caps', 0)),
-    )
+        return CachedStubBundle(
+            epoch=str(meta['epoch']),
+            arch=str(meta['arch']),
+            code_extra_index=int(meta['code_extra_index']),
+            parts=tuple(parts),
+            cpu_caps=int(meta.get('cpu_caps', 0)),
+        )
+    except LoadError:
+        raise
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise LoadError(f'corrupt stub bundle metadata: {exc}') from exc
 
 
 def build_relocatable_stubs(

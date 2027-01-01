@@ -49,6 +49,7 @@ from ...ir.types import R
 from ...ir.types import Ref
 from ...ir.types import Target
 from ...ir.types import is_reg
+from ...ir.types import kbase
 from ...ir.types import kwide
 from ...ir.types import ref_val
 from ...ir.types import req
@@ -609,7 +610,27 @@ class _Amd64WinabiEmitfn(_Amd64TextEmitBase):
             f += 2
         e.fsz = 4 * f + 8 * o
 
+    @staticmethod
+    def _winabi_uses_xmm15(fn: Fn, textonly: bool) -> bool:
+        b: Blk | None = fn.start
+        while b is not None:
+            for i in b.ins:
+                op = i.op
+                if op == O.div and req(i.to, i.arg1):
+                    return True
+                if op == O.sub and textonly and kbase(i.cls) == 1 and req(i.to, i.arg1) and not req(i.arg0, i.to):
+                    return True
+                if op == O.neg and textonly and kbase(i.cls) == 1:
+                    return True
+                if op == O.copy and rtype(i.to) == RSLOT and rtype(i.arg0) in (RSLOT, RMEM):
+                    return True
+                if op == O.swap and kbase(i.cls) == 1:
+                    return True
+            b = b.link
+        return False
+
     def amd64_winabi_emitfn(self, fn: Fn, f: ta.TextIO) -> None:
+        from .winabi import AMD64_WINABI_FCLOB
         from .winabi import AMD64_WINABI_RCLOB
 
         e = Amd64EmitEnv(fn, f)
@@ -637,6 +658,17 @@ class _Amd64WinabiEmitfn(_Amd64TextEmitBase):
                 self._emitf('pushq %L0', itmp, e)
                 e.nclob += 1
 
+        saved_xmms = [r for r in AMD64_WINABI_FCLOB if fn.reg & bit(r)]
+        if self._winabi_uses_xmm15(fn, self._options.textonly):
+            saved_xmms.append(XMM15)
+        if saved_xmms:
+            xbytes = len(saved_xmms) * 16
+            f.write(f'\tsubq ${xbytes}, %rsp\n')
+            for j, xr in enumerate(saved_xmms):
+                off = f'{j * 16}' if j else ''
+                f.write(f'\tmovups %xmm{xr - XMM0}, {off}(%rsp)\n')
+            e.nclob += len(saved_xmms) * 2
+
         jt_targets: set[int] = set()
         b_jt = fn.start
         while b_jt is not None:
@@ -663,6 +695,13 @@ class _Amd64WinabiEmitfn(_Amd64TextEmitBase):
             elif jt == J.ret0:
                 if fn.dynalloc:
                     f.write(f'\tmovq %rbp, %rsp\n\tsubq ${e.fsz + e.nclob * 8}, %rsp\n')
+
+                if saved_xmms:
+                    xbytes = len(saved_xmms) * 16
+                    for j, xr in enumerate(saved_xmms):
+                        off = f'{j * 16}' if j else ''
+                        f.write(f'\tmovups {off}(%rsp), %xmm{xr - XMM0}\n')
+                    f.write(f'\taddq ${xbytes}, %rsp\n')
 
                 for r in reversed(AMD64_WINABI_RCLOB):
                     if fn.reg & bit(r):

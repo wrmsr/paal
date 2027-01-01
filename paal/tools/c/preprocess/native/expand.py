@@ -7,7 +7,6 @@ from ...errors import PreprocessError
 from ...errors import SourceLocation
 from .pptok import PpKind
 from .pptok import PpTok
-from .pptok import render_pp_tokens
 from .pptok import tokenize_pp
 
 
@@ -25,8 +24,17 @@ class MacroDef:
 
 
 def _stringify(toks: ta.Sequence[PpTok], line: int, space: bool) -> PpTok:
-    raw = render_pp_tokens(toks).strip()
-    escaped = raw.replace('\\', '\\\\').replace('"', '\\"')
+    # C11 6.10.3.2/2: insert `\` before `"` and `\` only inside string literals and character constants;
+    # collapse any run of whitespace between tokens to a single space.
+    parts: list[str] = []
+    for idx, t in enumerate(toks):
+        if idx > 0 and t.space:
+            parts.append(' ')
+        if t.kind in (PpKind.STRING, PpKind.CHAR):
+            parts.append(t.text.replace('\\', '\\\\').replace('"', '\\"'))
+        else:
+            parts.append(t.text)
+    escaped = ''.join(parts).strip()
     return PpTok(PpKind.STRING, f'"{escaped}"', line, space=space)
 
 
@@ -432,10 +440,14 @@ class MacroExpander:
             if t.text == '##' and out and i + 1 < n:
                 lhs = out.pop()
                 rhs = toks[i + 1]
-                if lhs.kind is PpKind.OTHER and not lhs.text:
-                    if not (rhs.kind is PpKind.OTHER and not rhs.text):
-                        out.append(PpTok(rhs.kind, rhs.text, line, space=lhs.space, hide=rhs.hide | hide_add))
-                elif rhs.kind is PpKind.OTHER and not rhs.text:
+                lhs_empty = lhs.kind is PpKind.OTHER and not lhs.text
+                rhs_empty = rhs.kind is PpKind.OTHER and not rhs.text
+                if lhs_empty and rhs_empty:
+                    # Keep a placemarker so chained pastes like `EMPTY ## EMPTY ## x` remain well-formed.
+                    out.append(PpTok(PpKind.OTHER, '', line, space=lhs.space))
+                elif lhs_empty:
+                    out.append(PpTok(rhs.kind, rhs.text, line, space=lhs.space, hide=rhs.hide | hide_add))
+                elif rhs_empty:
                     out.append(PpTok(lhs.kind, lhs.text, line, space=lhs.space, hide=lhs.hide | hide_add))
                 else:
                     for pt in _paste(lhs, rhs):
@@ -443,11 +455,13 @@ class MacroExpander:
                 i += 2
                 continue
             if t.kind is PpKind.OTHER and not t.text:
+                # Retain placemarker until pasting completes so `EMPTY ## x` or `prefix EMPTY ## x` never mis-pastes.
+                out.append(PpTok(PpKind.OTHER, '', line, space=t.space))
                 i += 1
                 continue
             out.append(PpTok(t.kind, t.text, line, space=t.space, hide=t.hide | hide_add))
             i += 1
-        return out
+        return [t for t in out if not (t.kind is PpKind.OTHER and not t.text)]
 
     def _try_eval_if_operator(self, tok: PpTok, q: collections.deque[PpTok]) -> PpTok | None:
         name = tok.text

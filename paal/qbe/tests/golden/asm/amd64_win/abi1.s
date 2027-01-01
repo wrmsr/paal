@@ -46,12 +46,12 @@ test:
 	movq %rcx, -23(%rbp)
 	movq -59(%rbp), %rcx
 	movq %rcx, -15(%rbp)
-	movq $9, 72(%rax)
-	movq $8, 64(%rax)
-	movq $7, 56(%rax)
-	movq $6, 48(%rax)
-	movq $5, 40(%rax)
-	movq $4, 32(%rax)
+	movl $9, 72(%rax)
+	movl $8, 64(%rax)
+	movl $7, 56(%rax)
+	movl $6, 48(%rax)
+	movl $5, 40(%rax)
+	movl $4, 32(%rax)
 	movl $3, %r9d
 	movl $2, %r8d
 	movl $1, %edx

@@ -99,6 +99,7 @@ from .subtypes import is_plain_dict_subclass
 from .subtypes import plan_subtype_dict
 from .tracking import Entry
 from .tracking import TypeFact
+from .tracking import type_in
 
 
 if ta.TYPE_CHECKING:
@@ -149,8 +150,10 @@ _PURE_KEYS: frozenset[type] = frozenset({
 def is_pure_key_cls(cls: type | None) -> bool:
     if cls is None:
         return False
-    if cls in _PURE_KEYS or issubclass(cls, type):
+    if type_in(cls, _PURE_KEYS):
         return True
+    if issubclass(cls, type):
+        return cls.__hash__ is type.__hash__ and cls.__eq__ is object.__eq__
     if (
         issubclass(cls, int) and
         cls.__hash__ is int.__hash__ and
@@ -168,10 +171,20 @@ def is_pure_or_tuple_key_cls(cls: type | None) -> bool:
 
 
 def is_pure_eq_cls(cls: type | None) -> bool:
-    if is_pure_key_cls(cls):
+    if cls is None:
+        return False
+    if type_in(cls, _PURE_KEYS):
         return True
-    return cls is not None and getattr(cls, '__eq__', None) is object.__eq__ and \
+    if (
+        issubclass(cls, int) and
+        cls.__eq__ is int.__eq__ and
+        cls.__ne__ is int.__ne__
+    ):
+        return True
+    return (
+        getattr(cls, '__eq__', None) is object.__eq__ and
         getattr(cls, '__ne__', None) is object.__ne__
+    )
 
 
 _DICT_ITEMS_TYPE: type = type({}.items())
@@ -210,7 +223,7 @@ _ALWAYS_TRUE_STATIC: frozenset[type] = frozenset({
 def _is_always_true(cls: type) -> bool:
     """Whether every exact instance of `cls` is guaranteed truthy (`bool(x) is True`, runs no Python)."""
 
-    if cls in _ALWAYS_TRUE_STATIC:
+    if type_in(cls, _ALWAYS_TRUE_STATIC):
         return True
     if not (cls.__flags__ & _HEAPTYPE):
         return False
@@ -230,7 +243,7 @@ def _is_always_true(cls: type) -> bool:
 def _seq_subclass_base(cls: type | None, dunder: str) -> type | None:
     """Return `list` or `tuple` if `cls` is a strict subclass inheriting `base.<dunder>` unmodified."""
 
-    if cls is None or cls in (list, tuple):
+    if cls is None or cls is list or cls is tuple:
         return None
     if issubclass(cls, list) and getattr(cls, dunder, None) is getattr(list, dunder):
         return list
@@ -392,7 +405,7 @@ class BuiltinRules:
 
         if not self._exactly(container, kind, state):
             return False
-        if kind not in (dict, frozendict):
+        if kind is not dict and kind is not frozendict:
             self._graph.pin(kind)
             self._graph.record_class_assumption('plain_dict', kind, dunder)
         return True
@@ -432,7 +445,7 @@ class BuiltinRules:
 
         if (
             isinstance(v, Const) and
-            type(v.obj) in (
+            type_in(type(v.obj), (
                 int,
                 float,
                 bool,
@@ -442,7 +455,7 @@ class BuiltinRules:
                 frozenset,
                 frozendict,
                 type(None),
-            )
+            ))
         ):
             st.stack[-1] = Entry(graph.emit(ConstBool(value=bool(v.obj))))
             return True
@@ -459,15 +472,16 @@ class BuiltinRules:
 
         elif (
                 cls is not None and
-                cls not in (bool, int) and
+                cls is not bool and
+                cls is not int and
                 not isinstance(prof, InterpreterHints) and
                 frames.known_type(v) is None and
-                (cls in TRUTHS or _is_always_true(cls)) and
+                (type_in(cls, TRUTHS) or _is_always_true(cls)) and
                 self._polymorphic_truth(instr, top, (type(None), cls))
         ):
             return True
 
-        elif cls in TRUTHS and self._exactly(v, cls, state):
+        elif type_in(cls, TRUTHS) and self._exactly(v, cls, state):
             flag = graph.emit(Truth(kind=cls, args=[v]))
 
         elif (
@@ -495,9 +509,9 @@ class BuiltinRules:
     def _polymorphic_truth(self, instr: DecodedInstr, top: Entry, classes: tuple[type, ...]) -> bool:
         """Polymorphic inline cache (2..6 types) for TO_BOOL (e.g. `Tree | None`, `list | None`, `str | None`)."""
 
-        if len(classes) < 2 or len(set(classes)) != len(classes):
+        if len(classes) < 2 or len({id(c) for c in classes}) != len(classes):
             return False
-        if not all(c is type(None) or c is bool or c in TRUTHS or _is_always_true(c) for c in classes):
+        if not all(c is type(None) or c is bool or type_in(c, TRUTHS) or _is_always_true(c) for c in classes):
             return False
         versions = tuple(_rt.type_version(c) for c in classes)
         if not all(versions):
@@ -533,7 +547,7 @@ class BuiltinRules:
                 elif c is bool:
                     flag = graph.emit(BoolOf(args=[val], state=st_now))
 
-                elif c in TRUTHS:
+                elif type_in(c, TRUTHS):
                     if not checked:
                         frames.guard_type(val, c, v, st_now)
                     flag = graph.emit(Truth(kind=c, args=[val]))
@@ -625,7 +639,7 @@ class BuiltinRules:
 
         # `FOR_ITER_LIST` / `FOR_ITER_TUPLE` hints may come from a `GET_ITER` whose operand is a custom iterable
         # returning a list/tuple or a different branch; keep the hint for `ForIter.kind` only in `hir_first`.
-        if isinstance(prof, InterpreterHints) and seen and seen[0] in (list, tuple):
+        if isinstance(prof, InterpreterHints) and seen and (seen[0] is list or seen[0] is tuple):
             return False
         cls = frames.taken_for(top, seen[0] if seen else None)
         if cls is None:
@@ -642,14 +656,14 @@ class BuiltinRules:
             st.stack.append(Entry(graph.emit(Null()), owned=False))
             return True
 
-        iter_kind: type | None = cls if cls in _PURE_ITERS else _seq_subclass_base(cls, '__iter__')
+        iter_kind: type | None = cls if type_in(cls, _PURE_ITERS) else _seq_subclass_base(cls, '__iter__')
         if iter_kind is None:
             return self._make_gen_iter(instr, top, cls)
         state = frames.frame_state(instr)
         if not self._exactly(v, cls, state):
             return False
 
-        if cls in _SELF_ITERS:
+        if type_in(cls, _SELF_ITERS):
             if not top.owned:
                 st.stack[-1] = Entry(graph.emit(Dup(args=[v], type=cls)), owned=True)
             st.stack.append(Entry(graph.emit(Null()), owned=False))
@@ -673,12 +687,12 @@ class BuiltinRules:
 
     def _is_pure_frozenset_val(self, v: Value) -> bool:
         if isinstance(v, Const) and type(v.obj) is frozenset:
-            return all(type(elem) in _PURE_KEYS for elem in v.obj)
+            return all(type_in(type(elem), _PURE_KEYS) for elem in v.obj)
         if isinstance(v, Phi) and 2 <= len(v.incoming) <= 4:
             return all(
                 isinstance(inc, Const) and
                 type(inc.obj) is frozenset and
-                all(type(elem) in _PURE_KEYS for elem in inc.obj)
+                all(type_in(type(elem), _PURE_KEYS) for elem in inc.obj)
                 for inc in v.incoming
             )
         return False
@@ -926,7 +940,7 @@ class BuiltinRules:
                 return False
             idx_val = graph.emit(UnboxIntIndex(cls=idx_cls, args=[index.value], state=state))
         elif (
-            item_kind in (list, tuple) and
+            (item_kind is list or item_kind is tuple) and
             idx_cls is None and
             index.value.rep is Rep.REF and
             index.local is None and
@@ -993,7 +1007,7 @@ class BuiltinRules:
             (None, None)
         )
         kind = frames.taken_for(container, seen[0])
-        if kind in (dict, frozendict) or (kind is not None and is_plain_dict_subclass(kind, '__getitem__')):
+        if kind is dict or kind is frozendict or (kind is not None and is_plain_dict_subclass(kind, '__getitem__')):
             return self._subscript_dict(instr, container, index, kind, seen)
 
         if (
@@ -1003,7 +1017,7 @@ class BuiltinRules:
         ):
             return self._subscript_dict(instr, container, index, dict, seen, subtype_plan=dplan)
 
-        if kind in (bytes, bytearray) and frames.taken_for(index, seen[1]) is int:
+        if (kind is bytes or kind is bytearray) and frames.taken_for(index, seen[1]) is int:
             return self._subscript_bytes_or_ba(instr, container, index, kind)
 
         if kind is _ARRAY_TYPE and frames.taken_for(index, seen[1]) is int:
@@ -1011,8 +1025,8 @@ class BuiltinRules:
 
         if (
             kind is not None and
-            kind not in (dict, frozendict, bytes, bytearray, _ARRAY_TYPE) and
-            kind not in ITEMS and
+            not type_in(kind, (dict, frozendict, bytes, bytearray, _ARRAY_TYPE)) and
+            not type_in(kind, ITEMS) and
             policy.can_call_out(instr)
         ):
             dunder = plan_dunder_method(kind, '__getitem__')
@@ -1079,7 +1093,7 @@ class BuiltinRules:
                 return True
 
         if (
-            kind in (list, str, bytes, bytearray, tuple) and
+            type_in(kind, (list, str, bytes, bytearray, tuple)) and
             not policy.observed and
             isinstance(index.value, Const) and
             type(index.value.obj) is slice and
@@ -1088,7 +1102,7 @@ class BuiltinRules:
         ):
             return True
 
-        item_kind: type | None = kind if kind in ITEMS else _seq_subclass_base(kind, '__getitem__')
+        item_kind: type | None = kind if type_in(kind, ITEMS) else _seq_subclass_base(kind, '__getitem__')
         if kind is None or item_kind is None:
             return False
         return self._subscript_seq_item(instr, container, index, kind, item_kind, seen)
@@ -1127,11 +1141,11 @@ class BuiltinRules:
         )
         if nt is int and (needle.value.rep is Rep.INT or is_s59_const):
             set_cls: type | None = None
-            if known_h in (set, frozenset):
+            if known_h is set or known_h is frozenset:
                 set_cls = known_h
             elif self._is_pure_frozenset_val(haystack.value):
                 set_cls = frozenset
-            elif scopes.inline is None and ht in (set, frozenset) and self._exactly(haystack.value, ht, state):
+            elif scopes.inline is None and (ht is set or ht is frozenset) and self._exactly(haystack.value, ht, state):
                 set_cls = ht
 
             if set_cls is not None:
@@ -1152,14 +1166,18 @@ class BuiltinRules:
 
         if needle.value.rep is Rep.INT or (needle.local is None and is_s59_const):
             dict_cls: type | None = None
-            if known_h in (dict, frozendict):
+            if known_h is dict or known_h is frozendict:
                 dict_cls = known_h
             elif known_h is not None and is_plain_dict_subclass(known_h, '__contains__'):
                 if self._guard_dict_container(haystack.value, known_h, '__contains__', state):
                     dict_cls = dict
             elif (
                 scopes.inline is None and
-                (ht in (dict, frozendict) or (ht is not None and is_plain_dict_subclass(ht, '__contains__'))) and
+                (
+                    ht is dict or
+                    ht is frozendict or
+                    (ht is not None and is_plain_dict_subclass(ht, '__contains__'))
+                ) and
                 self._guard_dict_container(haystack.value, ht, '__contains__', state)
             ):
                 dict_cls = frozendict if ht is frozendict else dict
@@ -1213,7 +1231,7 @@ class BuiltinRules:
 
         dict_key_ok = is_pure_or_tuple_key_cls(nt) or poly_pure_key
         if dict_key_ok:
-            if known_h in (dict, frozendict):
+            if known_h is dict or known_h is frozendict:
                 ok = nt is None or self._guard_pure_key(needle.value, nt, state)
                 return (True, known_h) if ok else (False, None)
             if known_h is not None and is_plain_dict_subclass(known_h, '__contains__'):
@@ -1225,7 +1243,7 @@ class BuiltinRules:
             if (
                 (inline is None or ht is not None) and
                 (
-                    (inline is None and ht in (dict, frozendict)) or
+                    (inline is None and (ht is dict or ht is frozendict)) or
                     (ht is not None and is_plain_dict_subclass(ht, '__contains__'))
                 )
             ):
@@ -1250,7 +1268,7 @@ class BuiltinRules:
             ok = self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
             return (True, frozenset) if ok else (False, None)
 
-        if ht in (set, frozenset) and is_pure_or_tuple_key_cls(nt):
+        if (ht is set or ht is frozenset) and is_pure_or_tuple_key_cls(nt):
             if inline is not None:
                 return True, None
             ok = (
@@ -1298,7 +1316,7 @@ class BuiltinRules:
         if (
             inline is not None and
             (known_n is None or is_pure_eq_cls(known_n)) and
-            (known_h is None or known_h in (str, dict, frozendict, set, frozenset, tuple, list))
+            (known_h is None or type_in(known_h, (str, dict, frozendict, set, frozenset, tuple, list)))
         ):
             return True, None
 
@@ -1337,7 +1355,7 @@ class BuiltinRules:
         if (
             not policy.observed and
             ht is not None and
-            ht not in (str, dict, frozendict, set, frozenset, tuple, list) and
+            not type_in(ht, (str, dict, frozendict, set, frozenset, tuple, list)) and
             policy.can_call_out(instr)
         ):
             dunder = plan_dunder_method(ht, '__contains__')
@@ -1434,7 +1452,7 @@ class BuiltinRules:
         flag = graph.emit(Contains(
             kind=kind,
             negate=bool(instr.oparg & 1),
-            key_type=nt if kind in (dict, frozendict, set, frozenset, list) else None,
+            key_type=nt if type_in(kind, (dict, frozendict, set, frozenset, list)) else None,
             args=[needle.value, haystack.value],
             state=state,
         ))
@@ -1497,7 +1515,7 @@ class BuiltinRules:
             return False
         seen = self._scopes.profile.operand_types(instr.offset)
         cls = frames.taken_for(seq, seen[0] if seen else None)
-        if cls not in (tuple, list):
+        if cls is not tuple and cls is not list:
             return False
         state = frames.frame_state(instr)
         if not self._exactly(v, cls, state):
@@ -1588,7 +1606,7 @@ class BuiltinRules:
             return False
         seen_ext = scopes.profile.operand_types(instr.offset)
         seq_cls = frames.taken_for(seq_entry, seen_ext[0] if seen_ext else None)
-        if seq_cls is not None and seq_cls not in (list, tuple):
+        if seq_cls is not None and seq_cls is not list and seq_cls is not tuple:
             return False
         if seq_cls is None:
             seen_ext_raw = scopes.profile.read(OperandTypes, instr.offset)
@@ -1694,7 +1712,7 @@ class BuiltinRules:
         nums = scopes.profile.operand_numbers(instr.offset)
         val_num = bool(nums and len(nums) >= 1 and nums[0])
         if not (
-            val_t in (float, int) or
+            val_t is float or val_t is int or
             (
                 val_num and
                 value.local is None and
@@ -1713,7 +1731,7 @@ class BuiltinRules:
             self._graph.emit(StoreArrayInt(fmt=fmt_s, args=[container.value, idx, ival], state=state))
         else:
             fval = (
-                coercer.float_of(value, val_t, state) if val_t in (float, int) else
+                coercer.float_of(value, val_t, state) if (val_t is float or val_t is int) else
                 coercer.number_val(value, val_t, state)
             )
             self._graph.emit(StoreArrayDouble(args=[container.value, idx, fval], state=state))
@@ -1737,7 +1755,7 @@ class BuiltinRules:
         coercer = self._coercer
         st = frames.state
         ba_val_t = frames.taken_for(value, seen[0])
-        if ba_val_t not in (int, bool):
+        if ba_val_t is not int and ba_val_t is not bool:
             return False
         state = frames.frame_state(instr)
         if not self._exactly(container.value, bytearray, state):
@@ -1824,7 +1842,11 @@ class BuiltinRules:
         if kind is bytearray and frames.taken_for(index, seen[2]) is int:
             return self._store_subscript_bytearray(instr, value, container, index, seen)
 
-        if kind is not None and kind not in (dict, list, bytearray, _ARRAY_TYPE) and self._policy.can_call_out(instr):
+        if (
+                kind is not None and
+                not type_in(kind, (dict, list, bytearray, _ARRAY_TYPE)) and
+                self._policy.can_call_out(instr)
+        ):
             dunder = plan_dunder_method(kind, '__setitem__')
             idx_cls = frames.taken_for(index, seen[2])
             guard_other = (

@@ -832,3 +832,49 @@ def test_vault_io_does_not_call_builtins_open(tmp_path) -> None:
             ),
         )
         assert pack_path.endswith('.pvpack')
+
+
+def test_pack_reader_invalid_utf8_header_raises_pack_format_error(tmp_path) -> None:
+    import struct
+    import zlib
+
+    from ..epoch import CACHE_FORMAT_VERSION
+    from ..pack import _FTR_PREFIX
+    from ..pack import _HDR_PREFIX
+    from ..pack import PACK_MAGIC
+    from ..pack import PackFormatError
+    from ..pack import PackReader
+
+    for arch_b, epoch_b in ((b'\xff\xfe', b'e1'), (b'amd64', b'\x80\x81')):
+        hdr_p = _HDR_PREFIX.pack(PACK_MAGIC, CACHE_FORMAT_VERSION, 0, len(arch_b), len(epoch_b), 0, 1, 0)
+        hdr_crc = zlib.crc32(hdr_p + arch_b + epoch_b) & 0xFFFF_FFFF
+        hdr = hdr_p + struct.pack('<I', hdr_crc) + arch_b + epoch_b
+        idx_raw = struct.pack('<I', 0)
+        idx_crc = zlib.crc32(idx_raw) & 0xFFFF_FFFF
+        ftr_p = _FTR_PREFIX.pack(len(hdr), len(idx_raw), len(idx_raw), idx_crc, 0, 0, CACHE_FORMAT_VERSION)
+        ftr_crc = zlib.crc32(ftr_p) & 0xFFFF_FFFF
+        blob = hdr + idx_raw + ftr_p + struct.pack('<I8s', ftr_crc, PACK_MAGIC)
+        p = tmp_path / 'bad_utf8.pvpack'
+        p.write_bytes(blob)
+        with pytest.raises(PackFormatError):
+            PackReader(str(p))
+
+
+def test_decode_stub_bundle_malformed_schema_raises_load_error() -> None:
+    import json
+    import struct
+    import zlib
+
+    from ..loader import LoadError
+    from ..stubs_cache import _MAGIC
+    from ..stubs_cache import decode_stub_bundle
+
+    bad_metas: tuple[ta.Any, ...] = ([], {'parts': 'bad'}, {'parts': [{'text_len': -1}]}, {'parts': []})
+    for meta_obj in bad_metas:
+        mb = json.dumps(meta_obj).encode('utf-8')
+        body = struct.pack('<I', len(mb)) + mb
+        payload = zlib.compress(body, level=1)
+        crc = zlib.crc32(payload) & 0xFFFF_FFFF
+        raw = _MAGIC + struct.pack('<II', len(payload), crc) + payload
+        with pytest.raises(LoadError):
+            decode_stub_bundle(raw)

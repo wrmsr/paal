@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'quiet_release_effects' (fingerprint=cac220e5316dfcbb)."""
+"""Prebuilt compiled matcher for 'quiet_release_effects' (fingerprint=e892bc0ce2c130d4)."""
 import typing as ta
 
 from ...ir.ops import BuildDict as _T_BuildDict
@@ -72,8 +72,8 @@ from .quietrules import _q_virtual_tuple_iter as _h__q_virtual_tuple_iter
 
 
 MATCHER_NAME: str = 'quiet_release_effects'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = 'cac220e5316dfcbbf37b3fd8f6a3688eaeb7016164bc2b48686614dc9021933f'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = 'e892bc0ce2c130d4d3dd1333705c9bf0303f1a67f84cf6a533ce099c2a84fec4'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_q_load_stack',

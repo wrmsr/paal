@@ -234,17 +234,20 @@ def parse_int_literal(raw: str, target: TargetSpec) -> tuple[int, CType]:
 
     s_clean = s.replace("'", '')
     is_decimal = True
-    if s_clean.startswith(('0x', '0X')):
-        val = int(s_clean, 16)
-        is_decimal = False
-    elif s_clean.startswith(('0b', '0B')):
-        val = int(s_clean, 2)
-        is_decimal = False
-    elif len(s_clean) > 1 and s_clean.startswith('0'):
-        val = int(s_clean, 8)
-        is_decimal = False
-    else:
-        val = int(s_clean, 10)
+    try:
+        if s_clean.startswith(('0x', '0X')):
+            val = int(s_clean, 16)
+            is_decimal = False
+        elif s_clean.startswith(('0b', '0B')):
+            val = int(s_clean, 2)
+            is_decimal = False
+        elif len(s_clean) > 1 and s_clean.startswith('0'):
+            val = int(s_clean, 8)
+            is_decimal = False
+        else:
+            val = int(s_clean, 10)
+    except ValueError as exc:
+        raise LowerError(f'invalid integer literal: {raw!r}') from exc
 
     # C11 6.4.4.1 integer constant typing rules for LP64.
     int_max = (1 << (target.int_size * 8 - 1)) - 1
@@ -297,7 +300,10 @@ def parse_float_literal(raw: str) -> tuple[float, CType]:
             ty = sty
             s = s[:-len(sfx)]
             break
-    val = float.fromhex(s) if s.startswith(('0x', '0X')) else float(s)
+    try:
+        val = float.fromhex(s) if s.startswith(('0x', '0X')) else float(s)
+    except ValueError as exc:
+        raise LowerError(f'invalid floating-point literal: {raw!r}') from exc
     if ty is C_FLOAT:
         val = trunc_f32(val)
     return val, ty

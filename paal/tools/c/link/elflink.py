@@ -274,17 +274,25 @@ class ElfLinker(ObjectLinker):
     def _build_archive(self, inputs: ta.Sequence[LinkInput], arch: Arch) -> LinkOutput:
         writer = ElfWriter(arch)
         members: list[tuple[str, bytes]] = []
+        sym_index: list[tuple[str, int]] = []
         for idx, inp in enumerate(inputs):
             name = inp.name.rsplit('/', 1)[-1] or f'obj{idx}.o'
             if not name.endswith('.o'):
                 name = name.rsplit('.', 1)[0] + '.o'
             if inp.asm_module is not None:
-                members.append((name, writer.write(inp.asm_module)))
+                raw = writer.write(inp.asm_module)
+                obj = link_object_from_module(name, arch, inp.asm_module)
             elif inp.raw_bytes is not None:
-                members.append((name, inp.raw_bytes))
+                raw = inp.raw_bytes
+                obj = read_elf_relocatable(name, raw)
             else:
                 raise LinkError(f'archive input {inp.name!r} has no content')
-        return LinkOutput(data=write_ar_archive(members), entry_addr=0)
+            mem_idx = len(members)
+            members.append((name, raw))
+            for sym in obj.symbols:
+                if sym.is_global:
+                    sym_index.append((sym.name, mem_idx))
+        return LinkOutput(data=write_ar_archive(members, symbol_index=sym_index), entry_addr=0)
 
     def _link_objects(  # noqa: C901, PLR0912, PLR0915
             self,

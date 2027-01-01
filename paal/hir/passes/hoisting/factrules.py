@@ -24,6 +24,7 @@ from ...ir.optraits import NON_NULL_DEF_OPS
 from ...ir.optraits import PROVES_NON_NULL_ARG0_OPS
 from ...ir.values import Value
 from ...lifting.tracking import IMMUTABLE_TYPES
+from ...lifting.tracking import type_in
 from ...matching import CompiledMatcher
 from ...matching import RuleBuilder
 from ...matching import RuleSet
@@ -129,7 +130,7 @@ def _f_guard_type(ctx: EntryFactCtx, op: GuardType) -> None:
     a0 = op.args[0]
     ctx.non_null.add(a0)
     ctx.guarded_types[a0] = (op.cls, op.version)
-    if op.cls in IMMUTABLE_TYPES:
+    if type_in(op.cls, IMMUTABLE_TYPES):
         ctx.imm_types[a0] = op.cls
 
 
@@ -218,7 +219,7 @@ def _clear_mutable_guards(
     # Built-in C types in `IMMUTABLE_OB_TYPE_CLASSES` (e.g. `array.array`, `list`, `dict`, `bytearray`) have
     # immutable `ob_type` and `tp_version_tag`, so calls cannot invalidate their `GuardType`.
     if guarded_types:
-        stale = [k for k, (cls, _) in guarded_types.items() if cls not in IMMUTABLE_OB_TYPE_CLASSES]
+        stale = [k for k, (cls, _) in guarded_types.items() if not type_in(cls, IMMUTABLE_OB_TYPE_CLASSES)]
         for k in stale:
             del guarded_types[k]
     guarded_vsets.clear()
@@ -258,13 +259,13 @@ def entry_facts(
                 _clear_mutable_guards(guarded_types, guarded_vsets)
 
         for phi in b.phis:
-            if phi.type is not None and phi.type in IMMUTABLE_TYPES:
+            if phi.type is not None and type_in(phi.type, IMMUTABLE_TYPES):
                 imm_types[phi] = phi.type
 
         for op in b.ops:
             if not is_non_clobbering(op):
                 _clear_mutable_guards(guarded_types, guarded_vsets)
-            if op.type is not None and op.type in IMMUTABLE_TYPES:
+            if op.type is not None and type_in(op.type, IMMUTABLE_TYPES):
                 imm_types[op] = op.type
 
             fn = dispatch.get(type(op))

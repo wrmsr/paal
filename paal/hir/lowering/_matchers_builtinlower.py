@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_call_builtin_framed' (fingerprint=e07d76c65d017c00)."""
+"""Prebuilt compiled matcher for 'lower_call_builtin_framed' (fingerprint=d902ddf79cbb4493)."""
 import typing as ta
 
 from .builtinlower import _fr_all_any as _h__fr_all_any
@@ -25,8 +25,8 @@ from .builtinlower import _fr_weakref_new as _h__fr_weakref_new
 
 
 MATCHER_NAME: str = 'lower_call_builtin_framed'
-IMPLEMENTATION_KEY: str = '76dc52ccc072cbe88bf27c5a1481693329b6629650f49ff70ebd1232f6bc182b'
-FINGERPRINT: str = 'e07d76c65d017c00b86bd89245a4122ff6e9099dce876cf35c597f733771136a'
+IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
+FINGERPRINT: str = 'd902ddf79cbb449333f497f6cfddfaa7eed85ea2b31ba3836155d6e8cc211b27'
 DISPATCH_BY: ta.Any = ('kind',)
 RULE_NAMES: tuple[str, ...] = (
     '_fr_len',

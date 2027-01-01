@@ -4,6 +4,7 @@ import os
 from ....asm.arch.amd64.relocationkinds import Amd64RelocationKind
 from ....asm.arch.arm64.lite.fields import Arm64RelocationKind
 from ....asm.arches import Arch
+from ....asm.errors import ObjectFormatError
 from ....asm.lite.relocations import RelocationKind
 from ....asm.objfmts.ar import AR_MAGIC
 from ....asm.objfmts.ar import read_ar_archive
@@ -64,18 +65,25 @@ def _arm64_pageoff12_kind(insn: int) -> Arm64RelocationKind:
     )[size]
 
 
-def _read_s32(buf: bytes | bytearray, off: int) -> int:
+def _read_s32(buf: bytes | bytearray, off: int, name: str) -> int:
+    if off < 0 or off + 4 > len(buf):
+        raise LinkError(f'Mach-O relocation offset {off} out of bounds in {name!r}')
     return int.from_bytes(buf[off:off + 4], 'little', signed=True)
 
 
-def _read_s64(buf: bytes | bytearray, off: int) -> int:
+def _read_s64(buf: bytes | bytearray, off: int, name: str) -> int:
+    if off < 0 or off + 8 > len(buf):
+        raise LinkError(f'Mach-O relocation offset {off} out of bounds in {name!r}')
     return int.from_bytes(buf[off:off + 8], 'little', signed=True)
 
 
 def read_macho_relocatable(name: str, data: bytes) -> LinkObject:
     """Parse a Mach-O 64-bit `MH_OBJECT` (`.o`) byte image into a `LinkObject`."""
 
-    obj = MachoReader().read(data)
+    try:
+        obj = MachoReader().read(data)
+    except (ObjectFormatError, ValueError) as exc:
+        raise LinkError(f'invalid Mach-O object {name!r}: {exc}') from exc
     arch = obj.machine_arch
 
     sec_kinds: list[SectionKind | None] = [_macho_section_kind(s) for s in obj.sections]
@@ -130,19 +138,19 @@ def read_macho_relocatable(name: str, data: bytes) -> LinkObject:
             if arch is Arch.AMD64:
                 if rr.macho_type == mc.X86_64_RELOC_UNSIGNED and rr.length == 3:
                     kind = Amd64RelocationKind.ABS64
-                    addend = _read_s64(sec_buf, rr.address)
+                    addend = _read_s64(sec_buf, rr.address, name)
                     sec_buf[rr.address:rr.address + 8] = bytes(8)
                 elif rr.macho_type == mc.X86_64_RELOC_BRANCH:
                     kind = Amd64RelocationKind.PLT32
-                    addend = _read_s32(sec_buf, rr.address) - 4
+                    addend = _read_s32(sec_buf, rr.address, name) - 4
                     sec_buf[rr.address:rr.address + 4] = bytes(4)
                 elif rr.macho_type in (mc.X86_64_RELOC_GOT_LOAD, mc.X86_64_RELOC_GOT):
                     kind = Amd64RelocationKind.GOTPCREL
-                    addend = _read_s32(sec_buf, rr.address) - 4
+                    addend = _read_s32(sec_buf, rr.address, name) - 4
                     sec_buf[rr.address:rr.address + 4] = bytes(4)
                 elif rr.macho_type == mc.X86_64_RELOC_TLV:
                     kind = Amd64RelocationKind.TLVP
-                    addend = _read_s32(sec_buf, rr.address) - 4
+                    addend = _read_s32(sec_buf, rr.address, name) - 4
                     sec_buf[rr.address:rr.address + 4] = bytes(4)
                 elif rr.macho_type in (
                     mc.X86_64_RELOC_SIGNED,
@@ -157,7 +165,7 @@ def read_macho_relocatable(name: str, data: bytes) -> LinkObject:
                         mc.X86_64_RELOC_SIGNED_4: 4,
                     }[rr.macho_type]
                     kind = Amd64RelocationKind.PC32
-                    inplace = _read_s32(sec_buf, rr.address)
+                    inplace = _read_s32(sec_buf, rr.address, name)
                     if not rr.extern:
                         # In-place holds (target_vmaddr - (field_vmaddr + 4 + extra_imm)); recover target_sec_off.
                         field_vm = sec_addrs[idx_0] + rr.address
@@ -173,7 +181,7 @@ def read_macho_relocatable(name: str, data: bytes) -> LinkObject:
                 pending_addend = None
                 if rr.macho_type == mc.ARM64_RELOC_UNSIGNED and rr.length == 3:
                     kind = Arm64RelocationKind.ABS64
-                    inplace64 = _read_s64(sec_buf, rr.address)
+                    inplace64 = _read_s64(sec_buf, rr.address, name)
                     if not rr.extern:
                         addend = inplace64 - sec_addrs[rr.value - 1]
                     else:
@@ -184,6 +192,8 @@ def read_macho_relocatable(name: str, data: bytes) -> LinkObject:
                 elif rr.macho_type == mc.ARM64_RELOC_PAGE21:
                     kind = Arm64RelocationKind.ADR_PAGE21
                 elif rr.macho_type == mc.ARM64_RELOC_PAGEOFF12:
+                    if rr.address < 0 or rr.address + 4 > len(sec_buf):
+                        raise LinkError(f'Mach-O relocation offset {rr.address} out of bounds in {name!r}')
                     insn = int.from_bytes(sec_buf[rr.address:rr.address + 4], 'little')
                     kind = _arm64_pageoff12_kind(insn)
                 elif rr.macho_type == mc.ARM64_RELOC_GOT_LOAD_PAGE21:
@@ -205,6 +215,8 @@ def read_macho_relocatable(name: str, data: bytes) -> LinkObject:
                 is_local_symbol=is_local,
             ))
 
+        if rsec.align > 30:
+            raise LinkError(f'Mach-O section {rsec.sectname!r} alignment 2^{rsec.align} too large in {name!r}')
         sections[sk] = LinkSection(
             kind=sk,
             data=b'' if sk.is_zerofill else bytes(sec_buf),

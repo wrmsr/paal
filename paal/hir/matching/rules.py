@@ -498,6 +498,19 @@ def _build_rule_from_pat(
     )
 
 
+def _key_const_pat(k: ta.Any) -> Pat:
+    if _literal_by_identity(k):
+        return ConstPat(value=k, by_identity=True)
+    if isinstance(k, types.BuiltinFunctionType):
+        # Bound C classmethods (e.g. `int.from_bytes`) allocate a fresh wrapper per lookup so `is` would fail,
+        # while guarding exact `type(x) is BuiltinFunctionType` still blocks user-class `__eq__` spoofing.
+        return AndPat(pats=(
+            TypePat(types=(types.BuiltinFunctionType,), exact=True),
+            ConstPat(value=k, by_identity=False),
+        ))
+    return ConstPat(value=k, by_identity=False)
+
+
 def _wrap_dispatch_key(
         dispatch_by: DispatchBy,
         keys: tuple[ta.Any, ...],
@@ -506,8 +519,9 @@ def _wrap_dispatch_key(
     check.arg(dispatch_by != 'type', 'Keyed rules require dispatch_by != "type"')
     check.arg(len(keys) > 0, 'Keyed rule requires at least one key')
     if len(keys) == 1:
-        k = keys[0]
-        kpat: Pat = ConstPat(value=k, by_identity=_literal_by_identity(k))
+        kpat: Pat = _key_const_pat(keys[0])
+    elif any(_literal_by_identity(k) or isinstance(k, types.BuiltinFunctionType) for k in keys):
+        kpat = OrPat(alts=tuple(_key_const_pat(k) for k in keys))
     else:
         kpat = InPat(values=keys)
     if dispatch_by == 'value':

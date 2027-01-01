@@ -484,7 +484,7 @@ def _is_supported_tuple2_lookup(op: Op, bt: BuildTuple) -> bool:
         ) or
         (
             isinstance(op, Contains) and
-            op.kind in (dict, frozendict) and
+            (op.kind is dict or op.kind is frozendict) and
             op.args[0] is bt and
             op.args[1] is not bt
         )
@@ -610,7 +610,7 @@ def _rewrite_tuple2_lookup_op(
             state=tstate,
         )))
 
-    if isinstance(op, Contains) and op.kind in (dict, frozendict) and op.args[0] is bt:
+    if isinstance(op, Contains) and (op.kind is dict or op.kind is frozendict) and op.args[0] is bt:
         tstate = replace_virtual_tuple_state(op.state, bt, vt, stolen) if op.state is not None else None
         return ta.cast(Op, graph.add(DictLookupTuple2(
             mode='contains',
@@ -636,8 +636,9 @@ def _commit_tuple2_dict_lookup(
 ) -> None:
     vt = ta.cast(Op, graph.add(VirtualTuple(args=list(bt.args))))
     stolen = [a for a, own in zip(bt.args, bt.owned) if own]
-    k0_cls = bt.args[0].type if bt.args[0].type in (str, int, bytes, bool, type(None)) else None
-    k1_cls = bt.args[1].type if bt.args[1].type in (str, int, bytes, bool, type(None)) else None
+    t0, t1 = bt.args[0].type, bt.args[1].type
+    k0_cls = t0 if (type(t0) is type and t0 in (str, int, bytes, bool, type(None))) else None
+    k1_cls = t1 if (type(t1) is type and t1 in (str, int, bytes, bool, type(None))) else None
     repl: dict[Value, Value] = {}
 
     b_def.ops[i_def] = vt

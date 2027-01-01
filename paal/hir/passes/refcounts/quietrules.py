@@ -47,6 +47,7 @@ from ...ir.reps import Rep
 from ...ir.values import Phi
 from ...ir.values import Value
 from ...lifting.tracking import NO_FINALIZER
+from ...lifting.tracking import type_in
 from ...matching import RuleBuilder
 from ...matching import RuleSet
 from ...matching import define_matcher
@@ -295,7 +296,7 @@ def _q_unbox(ctx: QuietCtx, op: UnboxInt | UnboxFloat | UnboxNumber) -> None:
 
 @_rb.on()
 def _q_guard_type(ctx: QuietCtx, op: GuardType) -> None:
-    if op.cls not in NO_FINALIZER and not is_pod_struct(op.cls):
+    if not type_in(op.cls, NO_FINALIZER) and not is_pod_struct(op.cls):
         return
     src_g = ctx.base(op.args[0])
     if (

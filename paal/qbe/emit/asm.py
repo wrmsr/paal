@@ -405,7 +405,7 @@ class AsmOut:
             symbol_name(target, d.name),
             kind,
             sec.size,
-            binding=SymbolBinding.GLOBAL if lnk.export else SymbolBinding.LOCAL,
+            binding=SymbolBinding.GLOBAL if (lnk.export or lnk.common) else SymbolBinding.LOCAL,
         )
         return sec
 
@@ -420,7 +420,10 @@ class AsmOut:
             if lnk.common:
                 if self._zero == -1:
                     die('invalid common data definition')
-                self._module.define_common_symbol(symbol_name(target, d.name), self._zero, alignment=lnk.align or 1)
+                if self._zero > 0:
+                    self._module.define_common_symbol(symbol_name(target, d.name), self._zero, alignment=lnk.align or 1)
+                else:
+                    self._define(target, d, _lnk_section(target, lnk, SectionKind.BSS))
 
             elif self._zero != -1:
                 kind = _lnk_section(target, lnk, SectionKind.BSS)

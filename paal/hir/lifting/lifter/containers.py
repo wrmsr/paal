@@ -67,6 +67,7 @@ from ..tracking import NUMBERS
 from ..tracking import Entry
 from ..tracking import fixed_type
 from ..tracking import is_definition
+from ..tracking import type_in
 from .arith import ArithLifter
 from .locals import LocalsLifter
 
@@ -147,7 +148,7 @@ class ContainerAndOpLifter:
         const_scalar_tuple = (
             type(found) is tuple and
             len(found) <= 256 and
-            all(type(x) in (int, float, str, bytes, bool, type(None)) for x in found)
+            all(type_in(type(x), (int, float, str, bytes, bool, type(None))) for x in found)
         )
         const_struct = type(found) is struct.Struct
         if (
@@ -513,7 +514,7 @@ class ContainerAndOpLifter:
 
         if 1 <= n <= 8 and len(st.stack) >= 2 * n:
             raw_kv = st.stack[len(st.stack) - 2 * n:]
-            if all(frames.type_of(raw_kv[2 * ki]) in (str, int, bytes, bool, type(None)) for ki in range(n)):
+            if all(type_in(frames.type_of(raw_kv[2 * ki]), (str, int, bytes, bool, type(None))) for ki in range(n)):
                 taken_kv = [frames.boxed(e) for e in raw_kv]
                 del st.stack[len(st.stack) - 2 * n:]
                 made_bd = graph.emit(BuildDict(
@@ -564,9 +565,9 @@ class ContainerAndOpLifter:
                     step_t = frames.taken_for(step, None)
                     if (
                             c_cls is list and
-                            (start_none or st_t in (None, int)) and
-                            (stop_none or sp_t in (None, int)) and
-                            step_t in (None, int) and
+                            (start_none or st_t is None or st_t is int) and
+                            (stop_none or sp_t is None or sp_t is int) and
+                            (step_t is None or step_t is int) and
                             (ver := _rt.type_version(list))
                     ):
                         state = frames.frame_state(instr)
@@ -919,9 +920,9 @@ class ContainerAndOpLifter:
     ) -> bool:
         if lt is not None and rt is not None and lt is not rt:
             return True
-        if (lt in IMMUTABLE_TYPES or lt is object) and isinstance(rv, Const) and type(rv.obj) is not lt:
+        if (type_in(lt, IMMUTABLE_TYPES) or lt is object) and isinstance(rv, Const) and type(rv.obj) is not lt:
             return True
-        if (rt in IMMUTABLE_TYPES or rt is object) and isinstance(lv, Const) and type(lv.obj) is not rt:
+        if (type_in(rt, IMMUTABLE_TYPES) or rt is object) and isinstance(lv, Const) and type(lv.obj) is not rt:
             return True
         if include_object_const:
             if lt is not None and lt is not object and isinstance(rv, Const) and type(rv.obj) is object:

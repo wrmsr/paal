@@ -377,7 +377,7 @@ def _add_test_imul_and_bitops(b: _Builder) -> None:
 
 
 def _add_control_xchg_and_misc(b: _Builder) -> None:
-    # lea (memory source only)
+    # lea (memory source only; ModRM.mod == 0b11 is architecturally #UD)
     for suffix, width, prefixes, rex_w, opsize16 in _GPR_WIDTHS:
         if width == 8:
             continue
@@ -388,6 +388,7 @@ def _add_control_xchg_and_misc(b: _Builder) -> None:
             prefixes=prefixes,
             rex_w=rex_w,
             opsize16=opsize16,
+            require_mod_mem=True,
         )
 
     # zero/sign extension (movzx/movsx); AT&T spelling encodes both source and dest widths

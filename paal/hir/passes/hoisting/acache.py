@@ -56,6 +56,7 @@ from ...ir.ops import op_landing
 from ...ir.optraits import is_array_item_op
 from ...ir.states import FrameState
 from ...ir.values import Value
+from ...lifting.tracking import type_in
 from ..guards import is_non_clobbering
 from .common import ARR
 from .common import ARRAY_MUT_OPS_TUPLE
@@ -993,7 +994,7 @@ def hoist_clobber_array_caches(graph: Graph, *, strict_heap: bool = True) -> boo
                         isinstance(ft_st.stack[-2].value, VIRTUAL_ITERS) or
                         (
                             isinstance(it := ft_st.stack[-2].value, GetIter) and
-                            it.kind in (range, list, tuple, str, bytes)
+                            type_in(it.kind, (range, list, tuple, str, bytes))
                         )
                     )
             ):

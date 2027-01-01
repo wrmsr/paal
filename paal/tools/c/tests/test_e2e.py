@@ -25,6 +25,7 @@ from ..configs import SymbolVisibility
 from ..driver import CompilerDriver
 from ..driver import SourceInput
 from ..errors import LowerError
+from ..errors import PreprocessError
 from ..errors import TypeCheckError
 from ..link import LinkInput
 from ..probe import HostToolchainProber
@@ -1236,6 +1237,29 @@ def test_unsupported_scalar_types_and_frame_address_diagnostics():
     )
 
 
+def test_frontend_malformed_inputs_fail_closed() -> None:
+    """
+    Malformed recursive structs, negative/oversized arrays, under-arity builtins, and bad `#if` tokens fail closed.
+    """
+
+    drv = CompilerDriver()
+    cfg = CompileConfig(target=target_linux_amd64())
+
+    for snippet, exc_cls, match in (
+        ('struct S { struct S s; }; int f(struct S x) { return 0; }', TypeCheckError, 'recursive record'),
+        ('int a[-5];', TypeCheckError, 'non-negative'),
+        ('int a[1ULL << 62];', TypeCheckError, 'maximum object size'),
+        ('struct S { int x : -1; };', TypeCheckError, 'non-negative'),
+        ('int f(void) { return __builtin_expect(); }', TypeCheckError, 'argument'),
+        ('int f(void) { return __builtin_clz(); }', TypeCheckError, 'argument'),
+        ('int f(void) { return __builtin_choose_expr(1, 2); }', TypeCheckError, 'argument'),
+        ('int f(void) { return __atomic_load_n(); }', TypeCheckError, 'argument'),
+        ('#define M(x) x ## y\n#if M(1)\nint x;\n#endif\n', PreprocessError, 'invalid integer'),
+    ):
+        with pytest.raises(exc_cls, match=match):
+            drv.compile_unit(SourceInput('bad.c', snippet), config=cfg)
+
+
 @pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
 def test_e2e_slice3_ptr_diff_mem_builtins_bitops_and_loop_rotation(tmp_path) -> None:
     """End-to-end runtime verification of all Slice 3 C lowering & QBE optimizations."""
@@ -1816,3 +1840,59 @@ def test_e2e_stack_over_alignment_alignas_32_and_64(tmp_path) -> None:
         proc = _run_linked_exe(tmp_path, f'overalign_O{lvl}', linked.data)
         assert proc.returncode == 0, f'O{lvl} rc={proc.returncode} stderr={proc.stderr!r}'
         assert proc.stdout == 'alignas_ok\n'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+def test_e2e_constexpr_c11_unsigned_and_promotions(tmp_path) -> None:
+    """C11 constant expressions must apply integer promotions, usual arithmetic conversions, and unsigned wrap."""
+
+    src = r"""
+    #include <stdint.h>
+    #include <stdio.h>
+
+    enum {
+        E_UWRAP = (0U - 1U) > 0,
+        E_URSH = (~0U) >> 1,
+        E_UAC = (-1 < 1U),
+        E_UADD = (0xFFFFFFFFU + 1U) == 0,
+        E_USH = (1U << 31) >> 31,
+        E_SZT = (sizeof(int) > -1),
+        E_TERN = ((1 ? -1 : 1U) > 0),
+        E_PROM_ADD = (((unsigned char)255 + (unsigned char)1) == 256),
+        E_PROM_SUB = (((unsigned short)0 - (unsigned short)1) < 0),
+        E_UDIV = (((unsigned int)-1) / 2U == 0x7FFFFFFFU),
+        E_SDIV = ((-10) / 3 == -3),
+        E_SREM = ((-10) % 3 == -1),
+        E_UREM = ((-1U) % 10U == 5U),
+        E_ULLSH = ((1ULL << 63) >> 63 == 1ULL),
+        E_SRSH = (((int64_t)-1) >> 1 == -1),
+        E_UNOT = ((~0ULL) > 0),
+    };
+
+    _Static_assert((0U - 1U) > 0, "unsigned wrap");
+    _Static_assert((~0U) >> 1 == 0x7FFFFFFFU, "unsigned logical rshift");
+    _Static_assert((-1 < 1U) == 0, "usual arithmetic conversion");
+    _Static_assert((sizeof(int) > -1) == 0, "sizeof is size_t");
+    _Static_assert((1 ? -1 : 1U) > 0, "ternary usual arithmetic conversion");
+
+    int a1[(0U - 1U) > 0 ? 7 : 3];
+    int a2[(-1 < 1U) ? 11 : 5];
+    int a3[(sizeof(int) > -1) ? 13 : 9];
+
+    int main(void) {
+        printf(
+            "%d %u %d %d %u %d %d %d %d %d %d %d %d %d %d %d %zu %zu %zu\n",
+            E_UWRAP, (unsigned)E_URSH, E_UAC, E_UADD, (unsigned)E_USH,
+            E_SZT, E_TERN, E_PROM_ADD, E_PROM_SUB, E_UDIV, E_SDIV, E_SREM,
+            E_UREM, E_ULLSH, E_SRSH, E_UNOT,
+            sizeof(a1) / sizeof(int), sizeof(a2) / sizeof(int), sizeof(a3) / sizeof(int)
+        );
+        return 0;
+    }
+    """
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver(verify_ir=True)
+    _, linked = drv.build_with_bundle([SourceInput('ce_uac.c', src)], bundle=bundle)
+    proc = _run_linked_exe(tmp_path, 'ce_uac', linked.data)
+    assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
+    assert proc.stdout == '1 2147483647 0 1 1 0 1 1 1 1 1 1 1 1 1 1 7 5 9\n'

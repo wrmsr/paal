@@ -119,7 +119,7 @@ class AnalyzeCtx:
     def validate_const_or_dynamic_slot(self, obj: object, ref: ObjRef, err_tag: str) -> None:
         if isinstance(ref, _IMMUTABLE_SELF_VALID_REFS):
             return
-        if type(obj) in _CONST_VALUE_TYPES:
+        if type(type(obj)) is type and type(obj) in _CONST_VALUE_TYPES:
             eval_ref = _encode_const_value(obj, self.sym)
             if eval_ref is None:
                 raise UncacheableError(err_tag, type(obj).__name__)
@@ -174,7 +174,7 @@ def _cls_candidate_attrs(cls: type, graph_names: ta.Sequence[str]) -> list[str]:
         slots = td.get('__slots__')
         if type(slots) is str:
             add(slots)
-        elif type(slots) in (tuple, list):
+        elif type(slots) is tuple or type(slots) is list:
             for s in slots:
                 add(s)
 

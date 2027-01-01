@@ -223,6 +223,19 @@ class BuiltinLowerer:
 
         return None
 
+    def _require_args(
+            self,
+            name: str,
+            args: ta.Sequence[ExprNode],
+            min_args: int,
+            span: SourceSpan,
+    ) -> None:
+        if len(args) < min_args:
+            raise TypeCheckError(
+                f'{name} requires at least {min_args} argument(s), got {len(args)}',
+                location=span.to_location(),
+            )
+
     def try_lower_call(
             self,
             name: str,
@@ -232,6 +245,7 @@ class BuiltinLowerer:
         fb = self._s.cur_fb()
 
         if name == '__builtin_va_start':
+            self._require_args(name, args, 1, span)
             ap_val = self._va_list_ptr(args[0])
             fb.emit(VaStart(ap_val))
             return TypedVal(IntConst(0, IR_I32), C_VOID)
@@ -242,6 +256,7 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name == '__builtin_va_copy':
+            self._require_args(name, args, 2, span)
             dst_lv = self._lower_lvalue(args[0])
             dst_ptr = self._va_list_ptr(args[0])
             src_ptr = self._va_list_ptr(args[1])
@@ -253,6 +268,7 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name in ('__builtin_expect', '__builtin_expect_with_probability'):
+            self._require_args(name, args, 2, span)
             return self._s.convert(self._lower_expr(args[0]), C_LONG)
 
         if name == '__builtin_unreachable':
@@ -266,9 +282,11 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name == '__builtin___clear_cache':
+            self._require_args(name, args, 2, span)
             return self._lower_clear_cache(args)
 
         if name == '__builtin_assume_aligned':
+            self._require_args(name, args, 1, span)
             return self._s.convert(self._lower_expr(args[0]), C_VOID_PTR)
 
         if name == '__builtin_thread_pointer':
@@ -302,15 +320,19 @@ class BuiltinLowerer:
             return TypedVal(FloatConst(float('nan'), IR_F64), C_DOUBLE)
 
         if name in ('__builtin_signbit', '__builtin_signbitf', '__builtin_signbitl'):
+            self._require_args(name, args, 1, span)
             return self._lower_signbit(name, args[0])
 
         if name in ('__builtin_fabsf', '__builtin_fabs', '__builtin_fabsl'):
+            self._require_args(name, args, 1, span)
             return self._lower_fabs(name, args[0])
 
         if name in ('__builtin_copysignf', '__builtin_copysign', '__builtin_copysignl'):
+            self._require_args(name, args, 2, span)
             return self._lower_copysign(name, args[0], args[1])
 
         if name in ('__builtin_isnan', '__builtin_isinf', '__builtin_isfinite'):
+            self._require_args(name, args, 1, span)
             return self._lower_fp_classify(name, args[0])
 
         if name == '__builtin_object_size':
@@ -320,6 +342,7 @@ class BuiltinLowerer:
             return TypedVal(IntConst(val, IR_U64), C_ULONG)
 
         if name == '__builtin_alloca':
+            self._require_args(name, args, 1, span)
             sz_tv = self._s.convert(self._lower_expr(args[0]), C_LONG)
             reg = fb.fresh_reg(IR_PTR, prefix='alloca_')
             fb.emit(DynAlloca(reg, sz_tv.val, 16))
@@ -330,6 +353,7 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name == '__builtin_choose_expr':
+            self._require_args(name, args, 3, span)
             cond = self._s.const_eval.eval_int(args[0])
             return self._lower_expr(args[1] if cond != 0 else args[2])
 
@@ -352,18 +376,23 @@ class BuiltinLowerer:
                 return expanded
 
         if name in ('__builtin_bswap16', '__builtin_bswap32', '__builtin_bswap64'):
+            self._require_args(name, args, 1, span)
             return self._lower_bswap(name, args[0])
 
         if name in ('__builtin_clz', '__builtin_clzl', '__builtin_clzll'):
+            self._require_args(name, args, 1, span)
             return self._lower_bitcount('clz', name, args[0])
 
         if name in ('__builtin_ctz', '__builtin_ctzl', '__builtin_ctzll'):
+            self._require_args(name, args, 1, span)
             return self._lower_bitcount('ctz', name, args[0])
 
         if name in ('__builtin_popcount', '__builtin_popcountl', '__builtin_popcountll'):
+            self._require_args(name, args, 1, span)
             return self._lower_bitcount('popcount', name, args[0])
 
         if name in ('__builtin_add_overflow', '__builtin_sub_overflow', '__builtin_mul_overflow'):
+            self._require_args(name, args, 3, span)
             return self._lower_arith_overflow(name, args, span)
 
         return self._try_lower_atomic(name, args, span)
@@ -560,6 +589,7 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name == '__atomic_load_n':
+            self._require_args(name, args, 1, span)
             ptr_tv = self._lower_expr(args[0])
             pty = decay_type(ptr_tv.ty)
             if not isinstance(pty, PtrType):
@@ -574,6 +604,7 @@ class BuiltinLowerer:
             return TypedVal(res, val_cty)
 
         if name == '__atomic_load':
+            self._require_args(name, args, 2, span)
             ptr_tv = self._lower_expr(args[0])
             ret_tv = self._lower_expr(args[1])
             pty = decay_type(ptr_tv.ty)
@@ -590,6 +621,7 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name == '__atomic_store_n':
+            self._require_args(name, args, 2, span)
             ptr_tv = self._lower_expr(args[0])
             pty = decay_type(ptr_tv.ty)
             if not isinstance(pty, PtrType):
@@ -604,6 +636,7 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name == '__atomic_store':
+            self._require_args(name, args, 2, span)
             ptr_tv = self._lower_expr(args[0])
             valp_tv = self._lower_expr(args[1])
             pty = decay_type(ptr_tv.ty)
@@ -620,6 +653,7 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name == '__atomic_exchange':
+            self._require_args(name, args, 3, span)
             ptr_tv = self._lower_expr(args[0])
             valp_tv = self._lower_expr(args[1])
             retp_tv = self._lower_expr(args[2])
@@ -637,6 +671,7 @@ class BuiltinLowerer:
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
         if name in ATOMIC_RMW_BUILTINS:
+            self._require_args(name, args, 2, span)
             ptr_tv = self._lower_expr(args[0])
             pty = decay_type(ptr_tv.ty)
             if not isinstance(pty, PtrType):
@@ -650,6 +685,7 @@ class BuiltinLowerer:
             return TypedVal(res, val_cty)
 
         if name in ('__atomic_compare_exchange_n', '__atomic_compare_exchange'):
+            self._require_args(name, args, 3, span)
             ptr_tv = self._lower_expr(args[0])
             exp_tv = self._lower_expr(args[1])
             pty = decay_type(ptr_tv.ty)

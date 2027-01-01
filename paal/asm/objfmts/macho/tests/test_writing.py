@@ -3,6 +3,9 @@ Mach-O writer validation: round-trip through our reader, and a structural differ
 equivalent source (header, sections, symbols, and relocation records must match - we cannot execute Darwin output on
 Linux, so byte-level execution is left to the user's machine; here llvm-mc is the structural oracle).
 """
+import random
+import struct
+
 import pytest
 
 from ....arch.amd64.assembler import Amd64Assembler
@@ -12,6 +15,7 @@ from ....arch.arm64.assembler import Arm64Assembler
 from ....arch.arm64.lite.fields import Arm64RelocationKind
 from ....arch.arm64.operands import Arm64MemOffset
 from ....arches import Arch
+from ....errors import ObjectFormatError
 from ....lite.errors import RelocationError
 from ....modules import Module
 from ....relocations import Relocation
@@ -260,3 +264,39 @@ def test_common_symbols_match_llvm(arch, triple):
     assert not syms['_b'].defined and syms['_b'].value == 64 and syms['_b'].common_align == 16
     assert not syms['_h'].defined and syms['_h'].value == 8 and syms['_h'].common_align == 8
     assert any(r.symbol == '_a' for r in obj.relocations('__text'))
+
+
+def test_corrupted_macho_raises_object_format_error():
+    a = Amd64Assembler()
+    a.ret()
+    m = Module()
+    m.place_fragment('_f', a.finish(), binding=SymbolBinding.GLOBAL)
+    blob = MachoWriter(Arch.AMD64).write(m)
+    reader = MachoReader()
+
+    for bad in (b'', b'\xcf\xfa\xed\xfe', blob[:16], b'\x00' * 64):
+        with pytest.raises(ObjectFormatError):
+            reader.read(bad)
+
+    # Corrupted ncmds=0xFFFFFFFF must not hang or OOM.
+    bad_ncmds = bytearray(blob)
+    struct.pack_into('<I', bad_ncmds, 16, 0xFFFFFFFF)
+    with pytest.raises(ObjectFormatError):
+        reader.read(bytes(bad_ncmds))
+
+    # Corrupted cmdsize=0 must not infinite-loop.
+    bad_cmdsize = bytearray(blob)
+    struct.pack_into('<I', bad_cmdsize, HEADER_SIZE + 4, 0)
+    with pytest.raises(ObjectFormatError):
+        reader.read(bytes(bad_cmdsize))
+
+    rng = random.Random(4802)
+    for _ in range(150):
+        buf = bytearray(blob)
+        for _ in range(rng.randint(1, 4)):
+            idx = rng.randrange(len(buf))
+            buf[idx] ^= 1 << rng.randrange(8)
+        try:
+            reader.read(bytes(buf))
+        except ObjectFormatError:
+            pass

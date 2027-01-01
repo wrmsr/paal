@@ -74,7 +74,7 @@ def _infer_seq_cls(
         call_op: Call,
         seq: Value,
 ) -> type | None:
-    if seq.type in (list, tuple):
+    if seq.type is list or seq.type is tuple:
         return seq.type
     for b_gt in order:
         if not doms(idom, b_gt, def_block):
@@ -82,7 +82,7 @@ def _infer_seq_cls(
         for o_gt in b_gt.ops:
             if b_gt is def_block and o_gt is call_op:
                 break
-            if isinstance(o_gt, GuardType) and o_gt.args[0] is seq and o_gt.cls in (list, tuple):
+            if isinstance(o_gt, GuardType) and o_gt.args[0] is seq and (o_gt.cls is list or o_gt.cls is tuple):
                 return o_gt.cls
     return None
 
@@ -169,9 +169,9 @@ def _try_virtualize_zip_iter(graph: Graph, order: list[Block], def_block: Block,
     ):
         return False
 
-    if seq0.type is not None and seq0.type not in (list, tuple):
+    if seq0.type is not None and seq0.type is not list and seq0.type is not tuple:
         return False
-    if seq1.type is not None and seq1.type not in (list, tuple):
+    if seq1.type is not None and seq1.type is not list and seq1.type is not tuple:
         return False
 
     # Collect post-call ops to remove: optional adjacent CheckBreaker / GuardNoFrameObject, plus
@@ -210,9 +210,11 @@ def _try_virtualize_zip_iter(graph: Graph, order: list[Block], def_block: Block,
     if any(p.ti0.borrowed or p.ti1.borrowed for p in body_plans):
         return False
 
-    idom = dominators(order) if (seq0.type not in (list, tuple) or seq1.type not in (list, tuple)) else {}
-    cls0 = seq0.type if seq0.type in (list, tuple) else _infer_seq_cls(order, idom, def_block, call_op, seq0)
-    cls1 = seq1.type if seq1.type in (list, tuple) else _infer_seq_cls(order, idom, def_block, call_op, seq1)
+    s0_lt = seq0.type is list or seq0.type is tuple
+    s1_lt = seq1.type is list or seq1.type is tuple
+    idom = dominators(order) if (not s0_lt or not s1_lt) else {}
+    cls0 = seq0.type if s0_lt else _infer_seq_cls(order, idom, def_block, call_op, seq0)
+    cls1 = seq1.type if s1_lt else _infer_seq_cls(order, idom, def_block, call_op, seq1)
 
     # Emit both type guards BEFORE any Dup so a guard miss leaves `st_call` with original ownership intact.
     insert_ops: list[Op] = []
