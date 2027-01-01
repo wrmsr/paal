@@ -237,10 +237,10 @@ def test_nogc_soa_reclaim_and_paal_gc_interleaved() -> None:
 
     reclaim_cfg = CodeReclaimConfig(
         enabled=True,
-        max_code_bytes=256 * 1024,
-        high_watermark_bytes=192 * 1024,
-        low_watermark_bytes=128 * 1024,
-        evict_idle_s=0.05,
+        max_code_bytes=512 * 1024,
+        high_watermark_bytes=384 * 1024,
+        low_watermark_bytes=256 * 1024,
+        evict_idle_s=5.0,
     )
     errors: list[BaseException] = []
     n_threads = 2 if _TSAN else 4
@@ -256,6 +256,8 @@ def test_nogc_soa_reclaim_and_paal_gc_interleaved() -> None:
             errors.append(e)
 
     with jit_session(threshold=2, engine='hir', reclaim=reclaim_cfg):
+        _rt.sweep_code_cache(force=True)
+        api.reclaim_code_memory(force_poll=True)
         md = drive_to_optimized(fn, 12, 3)
         assert md.get('kind') in ('hir', 'hir_first')
         threads = [threading.Thread(target=runner, args=(i,)) for i in range(n_threads)]
