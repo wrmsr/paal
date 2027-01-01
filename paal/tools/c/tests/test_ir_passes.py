@@ -762,7 +762,7 @@ int fold_const_branch_phi(int x) {
     assert ret.value.value == want_d and ret.value.value != 21.85
 
     # End-to-end execution check on Linux amd64 host toolchain.
-    if sys.platform != 'linux' or platform.machine() not in ('x86_64', 'amd64'):
+    if getattr(sys, 'platform') != 'linux' or platform.machine() not in ('x86_64', 'amd64'):
         return
 
     main_src = src + """
