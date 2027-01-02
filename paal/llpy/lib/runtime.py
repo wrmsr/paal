@@ -272,6 +272,10 @@ SEEN_ARRAY_INT_I: int = 13
 SEEN_ARRAY_INT_U32: int = 15
 SEEN_ARRAY_INT_Q: int = 17
 SEEN_ARRAY_INT_B: int = 19
+SEEN_ARRAY_FLT: int = 21
+SEEN_ARRAY_INT_H: int = 23
+SEEN_ARRAY_INT_U16: int = 25
+SEEN_ARRAY_FLOAT: int = 27
 LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG['both_compact_limit'] // 2)
 
 _ARR = array_layout()
@@ -281,11 +285,14 @@ ARR_DESCR_OFF: int = _ARR.ob_descr_offset if _ARR is not None else 0
 ARR_DESCR_TC_OFF: int = _ARR.descr_typecode_offset if _ARR is not None else 0
 ARR_SIZEOF_C_LONG: int = _ARR.sizeof_c_long if _ARR is not None else 0
 CH_d: int = ord('d')
+CH_f: int = ord('f')
 CH_i: int = ord('i')
 CH_q: int = ord('q')
 CH_l: int = ord('l')
 CH_I: int = ord('I')
 CH_B: int = ord('B')
+CH_h: int = ord('h')
+CH_H: int = ord('H')
 
 
 ##
@@ -496,7 +503,11 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                     u64(SEEN_ARRAY_INT_U32),
                     u64(SEEN_ARRAY_INT_Q),
                     u64(SEEN_ARRAY_INT_B),
+                    u64(SEEN_ARRAY_INT_H),
+                    u64(SEEN_ARRAY_INT_U16),
                     u64(SEEN_ARRAY_DBL),
+                    u64(SEEN_ARRAY_FLT),
+                    u64(SEEN_ARRAY_FLOAT),
             ):
                 note_val = u64(ARRAY_TYPE_ADDR)
             elif value == u64(SEEN_IMPURE_TUPLE):
@@ -537,6 +548,8 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                         u64(SEEN_ARRAY_INT_U32),
                         u64(SEEN_ARRAY_INT_Q),
                         u64(SEEN_ARRAY_INT_B),
+                        u64(SEEN_ARRAY_INT_H),
+                        u64(SEEN_ARRAY_INT_U16),
                     ) and
                     value in (
                         u64(SEEN_ARRAY_INT),
@@ -544,10 +557,21 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                         u64(SEEN_ARRAY_INT_U32),
                         u64(SEEN_ARRAY_INT_Q),
                         u64(SEEN_ARRAY_INT_B),
+                        u64(SEEN_ARRAY_INT_H),
+                        u64(SEEN_ARRAY_INT_U16),
                     )
             ):
                 if cur != u64(SEEN_ARRAY_INT):
                     atomic_store_u64_relaxed(word, u64(SEEN_ARRAY_INT))
+                return
+
+            if (
+                    ARR_VALID == 1 and
+                    cur in (u64(SEEN_ARRAY_DBL), u64(SEEN_ARRAY_FLT), u64(SEEN_ARRAY_FLOAT)) and
+                    value in (u64(SEEN_ARRAY_DBL), u64(SEEN_ARRAY_FLT), u64(SEEN_ARRAY_FLOAT))
+            ):
+                if cur != u64(SEEN_ARRAY_FLOAT):
+                    atomic_store_u64_relaxed(word, u64(SEEN_ARRAY_FLOAT))
                 return
 
             if (
@@ -559,7 +583,11 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                         u64(SEEN_ARRAY_INT_U32),
                         u64(SEEN_ARRAY_INT_Q),
                         u64(SEEN_ARRAY_INT_B),
+                        u64(SEEN_ARRAY_INT_H),
+                        u64(SEEN_ARRAY_INT_U16),
                         u64(SEEN_ARRAY_DBL),
+                        u64(SEEN_ARRAY_FLT),
+                        u64(SEEN_ARRAY_FLOAT),
                     ) and
                     value in (
                         u64(ARRAY_TYPE_ADDR),
@@ -568,7 +596,11 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                         u64(SEEN_ARRAY_INT_U32),
                         u64(SEEN_ARRAY_INT_Q),
                         u64(SEEN_ARRAY_INT_B),
+                        u64(SEEN_ARRAY_INT_H),
+                        u64(SEEN_ARRAY_INT_U16),
                         u64(SEEN_ARRAY_DBL),
+                        u64(SEEN_ARRAY_FLT),
+                        u64(SEEN_ARRAY_FLOAT),
                     )
             ):
                 if cur != u64(ARRAY_TYPE_ADDR):
@@ -1371,6 +1403,8 @@ def ll_profile_seen_operand(word: ptr, obj: ptr) -> None:
         tc: i32 = i32(load_u8(load_ptr(obj, ARR_DESCR_OFF), ARR_DESCR_TC_OFF))
         if tc == CH_d:
             tp = u64(SEEN_ARRAY_DBL)
+        elif tc == CH_f:
+            tp = u64(SEEN_ARRAY_FLT)
         elif tc == CH_i:
             tp = u64(SEEN_ARRAY_INT_I)
         elif tc == CH_I:
@@ -1379,6 +1413,10 @@ def ll_profile_seen_operand(word: ptr, obj: ptr) -> None:
             tp = u64(SEEN_ARRAY_INT_Q)
         elif tc == CH_B:
             tp = u64(SEEN_ARRAY_INT_B)
+        elif tc == CH_h:
+            tp = u64(SEEN_ARRAY_INT_H)
+        elif tc == CH_H:
+            tp = u64(SEEN_ARRAY_INT_U16)
         elif tc == CH_l:
             tp = u64(SEEN_ARRAY_INT)
     elif tp == u64(TUPLE_TYPE_ADDR):

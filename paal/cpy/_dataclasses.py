@@ -145,7 +145,7 @@ def _process_dataclass__dda27eb7715d6903f4c99508774c3a9ef4a07a88():
 
 
 @_register(
-    installer_sha1='9a701ca56af4619354dbf133dc0f5d4961ed2a1f',
+    installer_sha1='34d1b87da33e253eb78c53c1971bf0a4bf2987e3',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -157,20 +157,21 @@ def _process_dataclass__dda27eb7715d6903f4c99508774c3a9ef4a07a88():
             "ports_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('descr_"
             "typecode_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('des"
             "cr_itemsize_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "sizeof_c_int', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('sizeof"
-            "_c_long', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('sizeof_c_lo"
-            "ng_long', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('arrayiter_i"
-            "ndex_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('arrayit"
-            "er_ao_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), "
-            "((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,))"
-            ")"
+            "sizeof_c_short', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('size"
+            "of_c_int', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('sizeof_c_l"
+            "ong', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('sizeof_c_long_l"
+            "ong', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('sizeof_c_float'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('arrayiter_index_off"
+            "set', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('arrayiter_ao_of"
+            "fset', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,"
+            "), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.cpy.layout', 'ArrayLayout'),
     ),
 )
-def _process_dataclass__9a701ca56af4619354dbf133dc0f5d4961ed2a1f():
+def _process_dataclass__34d1b87da33e253eb78c53c1971bf0a4bf2987e3():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -198,9 +199,11 @@ def _process_dataclass__9a701ca56af4619354dbf133dc0f5d4961ed2a1f():
                     self.ob_exports_offset == other.ob_exports_offset and
                     self.descr_typecode_offset == other.descr_typecode_offset and
                     self.descr_itemsize_offset == other.descr_itemsize_offset and
+                    self.sizeof_c_short == other.sizeof_c_short and
                     self.sizeof_c_int == other.sizeof_c_int and
                     self.sizeof_c_long == other.sizeof_c_long and
                     self.sizeof_c_long_long == other.sizeof_c_long_long and
+                    self.sizeof_c_float == other.sizeof_c_float and
                     self.arrayiter_index_offset == other.arrayiter_index_offset and
                     self.arrayiter_ao_offset == other.arrayiter_ao_offset
                 )
@@ -208,7 +211,7 @@ def _process_dataclass__9a701ca56af4619354dbf133dc0f5d4961ed2a1f():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('valid', 'ob_size_offset', 'ob_item_offset', 'allocated_offset', 'ob_descr_offset', 'ob_exports_offset', 'descr_typecode_offset', 'descr_itemsize_offset', 'sizeof_c_int', 'sizeof_c_long', 'sizeof_c_long_long', 'arrayiter_index_offset', 'arrayiter_ao_offset'))
+        __dc_gen__frozen_field_names__ = frozenset(('valid', 'ob_size_offset', 'ob_item_offset', 'allocated_offset', 'ob_descr_offset', 'ob_exports_offset', 'descr_typecode_offset', 'descr_itemsize_offset', 'sizeof_c_short', 'sizeof_c_int', 'sizeof_c_long', 'sizeof_c_long_long', 'sizeof_c_float', 'arrayiter_index_offset', 'arrayiter_ao_offset'))
 
         def __setattr__(
             self,
@@ -241,9 +244,11 @@ def _process_dataclass__9a701ca56af4619354dbf133dc0f5d4961ed2a1f():
                 self.ob_exports_offset,
                 self.descr_typecode_offset,
                 self.descr_itemsize_offset,
+                self.sizeof_c_short,
                 self.sizeof_c_int,
                 self.sizeof_c_long,
                 self.sizeof_c_long_long,
+                self.sizeof_c_float,
                 self.arrayiter_index_offset,
                 self.arrayiter_ao_offset,
             ))
@@ -260,9 +265,11 @@ def _process_dataclass__9a701ca56af4619354dbf133dc0f5d4961ed2a1f():
             ob_exports_offset,
             descr_typecode_offset,
             descr_itemsize_offset,
+            sizeof_c_short,
             sizeof_c_int,
             sizeof_c_long,
             sizeof_c_long_long,
+            sizeof_c_float,
             arrayiter_index_offset,
             arrayiter_ao_offset,
         ):
@@ -274,9 +281,11 @@ def _process_dataclass__9a701ca56af4619354dbf133dc0f5d4961ed2a1f():
             __dc_gen__object_setattr__(self, 'ob_exports_offset', ob_exports_offset)
             __dc_gen__object_setattr__(self, 'descr_typecode_offset', descr_typecode_offset)
             __dc_gen__object_setattr__(self, 'descr_itemsize_offset', descr_itemsize_offset)
+            __dc_gen__object_setattr__(self, 'sizeof_c_short', sizeof_c_short)
             __dc_gen__object_setattr__(self, 'sizeof_c_int', sizeof_c_int)
             __dc_gen__object_setattr__(self, 'sizeof_c_long', sizeof_c_long)
             __dc_gen__object_setattr__(self, 'sizeof_c_long_long', sizeof_c_long_long)
+            __dc_gen__object_setattr__(self, 'sizeof_c_float', sizeof_c_float)
             __dc_gen__object_setattr__(self, 'arrayiter_index_offset', arrayiter_index_offset)
             __dc_gen__object_setattr__(self, 'arrayiter_ao_offset', arrayiter_ao_offset)
 
@@ -295,9 +304,11 @@ def _process_dataclass__9a701ca56af4619354dbf133dc0f5d4961ed2a1f():
                 'ob_exports_offset',
                 'descr_typecode_offset',
                 'descr_itemsize_offset',
+                'sizeof_c_short',
                 'sizeof_c_int',
                 'sizeof_c_long',
                 'sizeof_c_long_long',
+                'sizeof_c_float',
                 'arrayiter_index_offset',
                 'arrayiter_ao_offset',
             ),
@@ -316,9 +327,11 @@ def _process_dataclass__9a701ca56af4619354dbf133dc0f5d4961ed2a1f():
                 f"ob_exports_offset={self.ob_exports_offset!r}, "
                 f"descr_typecode_offset={self.descr_typecode_offset!r}, "
                 f"descr_itemsize_offset={self.descr_itemsize_offset!r}, "
+                f"sizeof_c_short={self.sizeof_c_short!r}, "
                 f"sizeof_c_int={self.sizeof_c_int!r}, "
                 f"sizeof_c_long={self.sizeof_c_long!r}, "
                 f"sizeof_c_long_long={self.sizeof_c_long_long!r}, "
+                f"sizeof_c_float={self.sizeof_c_float!r}, "
                 f"arrayiter_index_offset={self.arrayiter_index_offset!r}, "
                 f"arrayiter_ao_offset={self.arrayiter_ao_offset!r}"
                 ")"

@@ -284,6 +284,27 @@ class CallRules:
                 observed=False,
             )
         else:
+            if (
+                not policy.observed and
+                scopes.inline is None and
+                isinstance(callee_kw, Const) and
+                callee_kw.obj is zip and
+                isinstance(recv_kw, Null) and
+                instr.oparg == 3 and
+                isinstance(kw_names, Const) and
+                kw_names.obj == ('strict',)
+            ):
+                zip_obs = self._ops.observed_call_args(instr.offset, 2)
+                if zip_obs:
+                    zip_st = frames.frame_state(instr)
+                    for zj, zent in enumerate(window[2:4]):
+                        if (
+                            zj < len(zip_obs) and
+                            (zseen := zip_obs[zj]) is not None and
+                            zseen.one in _ZIP_SPEC_TYPES and
+                            frames.known_type(zent.value) is None
+                        ):
+                            frames.guard_type(zent.value, zseen.one, 0, zip_st)
             op_kw = Call(
                 args=[e.value for e in window],
                 instr=instr,

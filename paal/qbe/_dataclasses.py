@@ -9555,7 +9555,7 @@ def _process_dataclass__01677c0d505477f4819137704018c87dc729b656():
 
 
 @_register(
-    installer_sha1='76a93aebf5e57f1974b0ccc2709b1f13bb3068e0',
+    installer_sha1='195bd737ecb51beebc0ad3ba63edfa21f71b2dae',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -9566,15 +9566,18 @@ def _process_dataclass__01677c0d505477f4819137704018c87dc729b656():
             "e, None), 'instance', 'value', False), (('vop', True, True, None, True, False, None, False, None), 'instan"
             "ce', 'value', False), (('shift_n', True, True, None, True, False, None, False, None), 'instance', 'value',"
             " False), (('va0', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('va1',"
-            " True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ("
-            "'set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            " True, True, None, True, False, None, False, None), 'instance', 'value', False), (('mem_bytes', True, True"
+            ", None, True, False, None, False, None), 'instance', 'value', False), (('rep', True, True, None, True, Fal"
+            "se, None, False, None), 'instance', 'value', False), (('off_c', True, True, None, True, False, None, False"
+            ", None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), Fals"
+            "e, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.opt.vect', '_Ii'),
     ),
 )
-def _process_dataclass__76a93aebf5e57f1974b0ccc2709b1f13bb3068e0():
+def _process_dataclass__195bd737ecb51beebc0ad3ba63edfa21f71b2dae():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9583,6 +9586,9 @@ def _process_dataclass__76a93aebf5e57f1974b0ccc2709b1f13bb3068e0():
     ):
         __dc_gen__init__default__aff__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__mem_bytes__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__off_c__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[10].default
         __dc_gen__init__default__shift_n__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__step__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__v__ = __dc_gen__spec__.fields[3].default
@@ -9609,7 +9615,10 @@ def _process_dataclass__76a93aebf5e57f1974b0ccc2709b1f13bb3068e0():
                     self.vop == other.vop and
                     self.shift_n == other.shift_n and
                     self.va0 == other.va0 and
-                    self.va1 == other.va1
+                    self.va1 == other.va1 and
+                    self.mem_bytes == other.mem_bytes and
+                    self.rep == other.rep and
+                    self.off_c == other.off_c
                 )
             return NotImplemented
 
@@ -9628,6 +9637,9 @@ def _process_dataclass__76a93aebf5e57f1974b0ccc2709b1f13bb3068e0():
             shift_n=__dc_gen__init__default__shift_n__,
             va0=__dc_gen__init__default__va0__,
             va1=__dc_gen__init__default__va1__,
+            mem_bytes=__dc_gen__init__default__mem_bytes__,
+            rep=__dc_gen__init__default__rep__,
+            off_c=__dc_gen__init__default__off_c__,
         ):
             self.kind = kind
             self.aff = aff
@@ -9638,6 +9650,9 @@ def _process_dataclass__76a93aebf5e57f1974b0ccc2709b1f13bb3068e0():
             self.shift_n = shift_n
             self.va0 = va0
             self.va1 = va1
+            self.mem_bytes = mem_bytes
+            self.rep = rep
+            self.off_c = off_c
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -9655,6 +9670,9 @@ def _process_dataclass__76a93aebf5e57f1974b0ccc2709b1f13bb3068e0():
                 'shift_n',
                 'va0',
                 'va1',
+                'mem_bytes',
+                'rep',
+                'off_c',
             ),
             return_type=None,
         )
@@ -9671,7 +9689,10 @@ def _process_dataclass__76a93aebf5e57f1974b0ccc2709b1f13bb3068e0():
                 f"vop={self.vop!r}, "
                 f"shift_n={self.shift_n!r}, "
                 f"va0={self.va0!r}, "
-                f"va1={self.va1!r}"
+                f"va1={self.va1!r}, "
+                f"mem_bytes={self.mem_bytes!r}, "
+                f"rep={self.rep!r}, "
+                f"off_c={self.off_c!r}"
                 ")"
             )
 

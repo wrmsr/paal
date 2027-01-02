@@ -12,10 +12,12 @@ from ....ir.graphs import Return
 from ....ir.graphs import Send
 from ....ir.graphs import Yield
 from ....ir.graphs import dominators
+from ....ir.ops import BoxFloat
 from ....ir.ops import BoxInt
 from ....ir.ops import BuildList
 from ....ir.ops import BuildTuple
 from ....ir.ops import Close
+from ....ir.ops import FloatIterVal
 from ....ir.ops import Generic
 from ....ir.ops import GuardTupleLen
 from ....ir.ops import GuardType
@@ -402,6 +404,18 @@ def rewrite_range_body_loads(graph: Graph, body_loads: list[tuple[Block, LoadSta
         rbox = ta.cast(Op, graph.add(BoxInt(args=[ridx])))
         body.ops[0:1] = [ridx, rbox]
         repl_items[item_op] = rbox
+    graph.replace(repl_items)
+
+
+def rewrite_float_iter_body_loads(graph: Graph, body_loads: list[tuple[Block, LoadStack]]) -> None:
+    """Rewrite each `ForIter` body's initial `LoadStack` into `FloatIterVal -> BoxFloat`."""
+
+    repl_items: dict[Value, Value] = {}
+    for body, item_op in body_loads:
+        fval = ta.cast(Op, graph.add(FloatIterVal()))
+        fbox = ta.cast(Op, graph.add(BoxFloat(args=[fval])))
+        body.ops[0:1] = [fval, fbox]
+        repl_items[item_op] = fbox
     graph.replace(repl_items)
 
 

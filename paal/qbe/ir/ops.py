@@ -242,7 +242,26 @@ class O(enum.IntEnum):
 
     # Internal vector ops (class is KV for vector results; element type is carried by the opcode).
     vload = enum.auto()
+    vloadzxbw = enum.auto()
+    vloadsxbw = enum.auto()
+    vloadzxbd = enum.auto()
+    vloadsxbd = enum.auto()
+    vloadzxwd = enum.auto()
+    vloadsxwd = enum.auto()
+    vloadzxbq = enum.auto()
+    vloadsxbq = enum.auto()
+    vloadzxwq = enum.auto()
+    vloadsxwq = enum.auto()
+    vloadzxdq = enum.auto()
+    vloadsxdq = enum.auto()
+    vloadsd = enum.auto()
     vstore = enum.auto()
+    vstorehb = enum.auto()
+    vstoredb = enum.auto()
+    vstoredh = enum.auto()
+    vstoreqw = enum.auto()
+    vstoreqh = enum.auto()
+    vstoreds = enum.auto()
     vsplatl = enum.auto()
     vsplatd = enum.auto()
     vsplatw = enum.auto()
@@ -292,7 +311,17 @@ class O(enum.IntEnum):
     vnegb = enum.auto()
     vnegd = enum.auto()
     vnegs = enum.auto()
+    vabsd = enum.auto()
+    vabss = enum.auto()
+    vabsl = enum.auto()
+    vabsw = enum.auto()
+    vabsh = enum.auto()
+    vabsb = enum.auto()
     vsqrtd = enum.auto()
+    vswtofs = enum.auto()
+    vstosiw = enum.auto()
+    vswtofd = enum.auto()
+    vdtosiw = enum.auto()
     vshll = enum.auto()
     vshrl = enum.auto()
     vshlw = enum.auto()
@@ -630,7 +659,26 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('xorm', 'wleemmee', '0000000001', (0, 1, 0), 0),
     ('xxorm', 'wleemmee', '0000000001', (0, 1, 0), 0),
     ('vload', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadzxbw', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadsxbw', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadzxbd', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadsxbd', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadzxwd', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadsxwd', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadzxbq', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadsxbq', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadzxwq', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadsxwq', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadzxdq', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadsxdq', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vloadsd', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
     ('vstore', _tv(KW, 'v', 'm'), '0000000001', (0, 0, 1), 0),
+    ('vstorehb', _tv(KW, 'v', 'm'), '0000000001', (0, 0, 1), 0),
+    ('vstoredb', _tv(KW, 'v', 'm'), '0000000001', (0, 0, 1), 0),
+    ('vstoredh', _tv(KW, 'v', 'm'), '0000000001', (0, 0, 1), 0),
+    ('vstoreqw', _tv(KW, 'v', 'm'), '0000000001', (0, 0, 1), 0),
+    ('vstoreqh', _tv(KW, 'v', 'm'), '0000000001', (0, 0, 1), 0),
+    ('vstoreds', _tv(KW, 'v', 'm'), '0000000001', (0, 0, 1), 0),
     ('vsplatl', _tv(KV, 'l', 'x'), '0000000000', (0, 0, 1), 0),
     ('vsplatd', _tv(KV, 'd', 'x'), '0000000000', (0, 0, 1), 0),
     ('vsplatw', _tv(KV, 'w', 'x'), '0000000000', (0, 0, 1), 0),
@@ -680,7 +728,17 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('vnegb', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vnegd', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vnegs', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vabsd', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vabss', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vabsl', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vabsw', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vabsh', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vabsb', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vsqrtd', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vswtofs', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vstosiw', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vswtofd', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vdtosiw', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vshll', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
     ('vshrl', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
     ('vshlw', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
@@ -798,6 +856,22 @@ def is_load(o: int) -> bool:
 
 def is_vec(o: int) -> bool:
     return O.vload <= o <= O.vget0
+
+
+def is_vload(o: int) -> bool:
+    return O.vload <= o <= O.vloadsd
+
+
+def is_vstore(o: int) -> bool:
+    return O.vstore <= o <= O.vstoreds
+
+
+def is_vabs(o: int) -> bool:
+    return O.vabsd <= o <= O.vabsb
+
+
+def is_vcvt(o: int) -> bool:
+    return O.vswtofs <= o <= O.vdtosiw
 
 
 def is_vred(o: int) -> bool:

@@ -15,6 +15,8 @@ from ..ir.ops import J
 from ..ir.ops import O
 from ..ir.ops import is_load
 from ..ir.ops import is_store
+from ..ir.ops import is_vload
+from ..ir.ops import is_vstore
 from ..ir.types import ABOT
 from ..ir.types import ACON
 from ..ir.types import AESC
@@ -222,8 +224,10 @@ def _noresult(i: Ins, fn: Fn) -> None:
 
 # Per op: whether an instruction lets its first argument escape, its second (when it has no result, or one of unknown
 # provenance); and the bytes a store writes (0: not a store).
-_ESC0: ta.Sequence[bool] = tuple(not is_load(op) and op not in (O.blit0, O.vload) for op in range(NOP))
-_ESC1: ta.Sequence[bool] = tuple(not is_store(op) and op not in (O.argc, O.blit0, O.vstore) for op in range(NOP))
+_ESC0: ta.Sequence[bool] = tuple(not is_load(op) and not is_vload(op) and op != O.blit0 for op in range(NOP))
+_ESC1: ta.Sequence[bool] = tuple(
+    not is_store(op) and not is_vstore(op) and op not in (O.argc, O.blit0) for op in range(NOP)
+)
 _STORE_SIZES: ta.Mapping[int, int] = frozendict({
     O.storeb: 1,
     O.storeh: 2,
@@ -232,6 +236,12 @@ _STORE_SIZES: ta.Mapping[int, int] = frozendict({
     O.storel: 8,
     O.stored: 8,
     O.vstore: 16,
+    O.vstorehb: 8,
+    O.vstoredb: 4,
+    O.vstoredh: 8,
+    O.vstoreqw: 8,
+    O.vstoreqh: 4,
+    O.vstoreds: 8,
 })
 STORESZ: ta.Sequence[int] = tuple(_STORE_SIZES.get(op, 0) for op in range(NOP))
 

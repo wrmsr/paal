@@ -2,10 +2,11 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=7e9a53597affe102)."""
+"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=14f1eeb85569e37a)."""
 import typing as ta
 
 from ..ir.ops import ArrayAppendInt as _T_ArrayAppendInt
+from ..ir.ops import ArrayIntItem as _T_ArrayIntItem
 from ..ir.ops import ArrayLen as _T_ArrayLen
 from ..ir.ops import BisectInt as _T_BisectInt
 from ..ir.ops import BoolToInt as _T_BoolToInt
@@ -49,6 +50,7 @@ from ..ir.ops import UnboxInt as _T_UnboxInt
 from ..ir.ops import ZipVal as _T_ZipVal
 from ..ir.reps import Rep as _Q_Rep
 from .rangerules import _range_array_append_int as _h__range_array_append_int
+from .rangerules import _range_array_int_item as _h__range_array_int_item
 from .rangerules import _range_bit_count as _h__range_bit_count
 from .rangerules import _range_bit_length as _h__range_bit_length
 from .rangerules import _range_bool_to_int as _h__range_bool_to_int
@@ -93,7 +95,7 @@ _E_Rep_INT = _Q_Rep.INT
 
 MATCHER_NAME: str = 'analyze_int_ranges'
 IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
-FINGERPRINT: str = '7e9a53597affe102cbeeaf78a5be653fde062346973d76d4cb23ac3f7cec902b'
+FINGERPRINT: str = '14f1eeb85569e37ac38b79a1a455fefb24afa46d78a97808bec031d5a2d31f2c'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_range_const_int',
@@ -114,6 +116,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_range_int_list_reduce',
     '_range_int_list_store',
     '_range_byte_item',
+    '_range_array_int_item',
     '_range_bytes_to_int',
     '_range_load_member',
     '_range_struct_check_offset',
@@ -214,6 +217,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IntListStore: _h__range_int_list_store,
     _T_BytesItem: _h__range_byte_item,
     _T_ByteArrayItem: _h__range_byte_item,
+    _T_ArrayIntItem: _h__range_array_int_item,
     _T_BytesToInt: _h__range_bytes_to_int,
     _T_BytesSliceToInt: _h__range_bytes_to_int,
     _T_LoadMember: _match_LoadMember,

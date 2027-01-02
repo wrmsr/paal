@@ -20,6 +20,7 @@ from ...mir.backend import function_to_asm
 from ...symbols import SymbolTable
 from ...targets import CPU_CAP_AMD64_AVX2
 from ...targets import Target
+from ...utils import dataclasses as dc
 from ..lowering.inputs import LowerOptions
 from ..lowering.inputs import LowerTarget
 from ..lowering.mirlowering import Lowerer
@@ -583,6 +584,569 @@ def test_vault_relocatable_autovec_and_mt_stress() -> None:
             threading.Thread(target=worker_da),
             threading.Thread(target=resizer),
         ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30.0)
+            assert not t.is_alive()
+        assert not errs, errs
+
+
+@dc.dataclass(slots=True)
+@dc.class_options(no_gc=True, unboxed=True, soa=True)
+class _Vec3Soa:
+    x: float = dc.field(default=0.0) | dc.field_options(unboxed='f64')
+    y: float = dc.field(default=0.0) | dc.field_options(unboxed='f64')
+    z: float = dc.field(default=0.0) | dc.field_options(unboxed='f64')
+
+
+def test_phase6_containers_and_mixed_width_codegen() -> None:
+    """Verify AVX2, SSE2, ARM64 NEON, and dual-path parity for bytes, array f/h/H/q, RawList, SoA, and mixed-width."""
+
+    def bytes_xor(bs: bytes, out: bytearray, n: int) -> None:
+        for i in range(n):
+            out[i] = bs[i] ^ 0x55
+
+    def add_f32(a: array.array, b: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = a[i] + b[i]
+
+    def avg_i16(a: array.array, b: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = (a[i] + b[i]) >> 1
+
+    def sat_add_i16(a: array.array, b: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = min(max(a[i] + b[i], -32768), 32767)
+
+    def xor_u16(a: array.array, b: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = a[i] ^ b[i]
+
+    def xor_i64(a: array.array, b: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = a[i] ^ b[i]
+
+    def raw_float_fma(n: int) -> float:
+        a = [1.5] * n
+        b = [2.5] * n
+        for i in range(n):
+            a[i] = a[i] * 2.0 + b[i]
+        return a[n - 1]
+
+    def raw_int_xor(n: int) -> int:
+        a = [10] * n
+        b = [25] * n
+        for i in range(n):
+            a[i] = a[i] ^ b[i]
+        return a[n - 1]
+
+    def soa_row_add(s: ta.Any, n: int) -> None:
+        for i in range(n):
+            s[i].z = s[i].x + s[i].y
+
+    def soa_row_scale_y(s: ta.Any, n: int) -> None:
+        for i in range(n):
+            s[i].z = s[i].y * 2.0
+
+    def mixed_i32_to_f64(ai: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = ai[i] * 2.0
+
+    def mixed_bytes_to_f32(bs: bytes, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = bs[i] * 0.5
+
+    def u8_mul_shr(a: bytearray, b: bytearray, out: bytearray, n: int) -> None:
+        for i in range(n):
+            out[i] = (a[i] * b[i]) >> 8
+
+    with hir_session(threshold=2):
+        bs = bytes(i % 256 for i in range(128))
+        ba1 = bytearray(i % 256 for i in range(128))
+        ba2 = bytearray((i * 3 + 7) % 256 for i in range(128))
+        ba_out = bytearray(128)
+        af = array.array('f', [float(i + 1) for i in range(128)])
+        bf = array.array('f', [float(i + 2) for i in range(128)])
+        cf = array.array('f', [0.0] * 128)
+        ah = array.array('h', [((i * 131) % 60000) - 30000 for i in range(128)])
+        bh = array.array('h', [((i * 97) % 60000) - 30000 for i in range(128)])
+        ch = array.array('h', [0] * 128)
+        a_u16 = array.array('H', [(i * 313) & 0xFFFF for i in range(128)])
+        b_u16 = array.array('H', [(i * 197) & 0xFFFF for i in range(128)])
+        c_u16 = array.array('H', [0] * 128)
+        ai = array.array('i', [i * 17 - 500 for i in range(128)])
+        aq = array.array('q', [i * 1000003 for i in range(128)])
+        bq = array.array('q', [i * 999983 for i in range(128)])
+        cq = array.array('q', [0] * 128)
+        ad = array.array('d', [0.0] * 128)
+        soa = dc.Soa(_Vec3Soa)
+        for i in range(128):
+            soa.append(_Vec3Soa(float(i), float(i + 1), 0.0))
+
+        specs: list[tuple[ta.Callable[..., ta.Any], tuple[ta.Any, ...], str, str, str]] = [
+            (bytes_xor, (bs, ba_out, 128), 'vpxor', 'pxor', '\teor\t'),
+            (add_f32, (af, bf, cf, 128), 'vcvtps2pd', 'cvtps2pd', '\tfcvt'),
+            (avg_i16, (ah, bh, ch, 128), 'vpmovsxwd', 'vpsrad', '\tsshr\t'),
+            (sat_add_i16, (ah, bh, ch, 128), 'vpmaxsd', 'vpminsd', '\tsmax\t'),
+            (xor_u16, (a_u16, b_u16, c_u16, 128), 'vpxor', 'pxor', '\teor\t'),
+            (xor_i64, (aq, bq, cq, 128), 'vpxor', 'pxor', '\teor\t'),
+            (raw_float_fma, (128,), 'vmulpd', 'mulpd', '\tfmul\t'),
+            (raw_int_xor, (128,), 'vpxor', 'pxor', '\teor\t'),
+            (soa_row_add, (soa, 128), 'vaddpd', 'addpd', '\tfadd\t'),
+            (soa_row_scale_y, (soa, 128), 'vmulpd', 'mulpd', '\tfmul\t'),
+            (mixed_i32_to_f64, (ai, ad, 128), 'vcvtdq2pd', 'cvtdq2pd', '\tscvtf\t'),
+            (mixed_bytes_to_f32, (bs, cf, 128), 'vcvtpd2ps', 'cvtpd2ps', '\tfcvt'),
+            (u8_mul_shr, (ba1, ba2, ba_out, 128), 'vpmovzxbw', 'vpmullw', '\tmul\t'),
+        ]
+
+        for fn, args, avx2_op, sse2_or_avx2_op, arm64_op in specs:
+            drive(fn, [args])
+            asm_avx2 = _compile_asm_and_check_dual_path(fn, 'amd64', cpu_caps=CPU_CAP_AMD64_AVX2)
+            assert avx2_op in asm_avx2 and '%ymm' in asm_avx2, (fn.__name__, avx2_op)
+            asm_sse2 = _compile_asm_and_check_dual_path(fn, 'amd64', cpu_caps=0)
+            if sse2_or_avx2_op.startswith('v'):
+                assert sse2_or_avx2_op in asm_avx2, (fn.__name__, sse2_or_avx2_op)
+            else:
+                assert sse2_or_avx2_op in asm_sse2, (fn.__name__, sse2_or_avx2_op)
+            asm_arm64 = _compile_asm_and_check_dual_path(fn, 'arm64', cpu_caps=0)
+            assert arm64_op in asm_arm64, (fn.__name__, arm64_op)
+
+
+def test_phase6_idioms_sqrt_abs_widening_iters_stencils_codegen() -> None:
+    """Verify AVX2, SSE2, ARM64 NEON, and dual-path parity for sqrt, abs, widening sums, seq/zip iters, and stencils."""
+
+    def sqrt_abs_d(a: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = math.sqrt(abs(a[i]))
+
+    def sqrt_raw_d(a: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = math.sqrt(a[i])
+
+    def abs_i16_to_u16(a: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = abs(a[i])
+
+    def abs_i32_to_u32(a: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = abs(a[i])
+
+    def widen_sum_ba(a: bytearray, n: int) -> int:
+        s = 0
+        for i in range(n):
+            s += a[i]
+        return s
+
+    def widen_sum_i16(a: array.array, n: int) -> int:
+        s = 0
+        for i in range(n):
+            s += a[i]
+        return s
+
+    def widen_sum_i32(a: array.array, n: int) -> int:
+        s = 0
+        for i in range(n):
+            s += a[i]
+        return s
+
+    def seq_sum_bytes(bs: bytes) -> int:
+        s = 0
+        for x in bs:
+            s += x
+        return s
+
+    def seq_sum_arr_i(a: array.array) -> int:
+        s = 0
+        for x in a:
+            s += x
+        return s
+
+    def zip_xor_bytes(a: bytes, b: bytes) -> int:
+        s = 0
+        for x, y in zip(a, b):
+            s += x ^ y
+        return s
+
+    def zip_strict_xor_bytes(a: bytes, b: bytes) -> int:
+        s = 0
+        for x, y in zip(a, b, strict=True):
+            s += x ^ y
+        return s
+
+    def zip_xor_arr_i(a: array.array, b: array.array) -> int:
+        s = 0
+        for x, y in zip(a, b):
+            s += x ^ y
+        return s
+
+    def stencil3_d(a: array.array, out: array.array, n: int) -> None:
+        for i in range(1, n - 1):
+            out[i] = a[i - 1] + a[i] + a[i + 1]
+
+    with hir_session(threshold=2):
+        bs1 = bytes(i % 256 for i in range(128))
+        bs2 = bytes((i * 5 + 1) % 256 for i in range(128))
+        ba = bytearray(bs1)
+        ad = array.array('d', [float(i + 1) for i in range(128)])
+        bd = array.array('d', [0.0] * 128)
+        ah = array.array('h', [((i * 131) % 60000) - 30000 for i in range(128)])
+        a_u16 = array.array('H', [0] * 128)
+        ai = array.array('i', [i * 17 - 500 for i in range(128)])
+        bi = array.array('i', [i * 13 + 77 for i in range(128)])
+        a_u32 = array.array('I', [0] * 128)
+
+        specs: list[tuple[ta.Callable[..., ta.Any], tuple[ta.Any, ...], str, str, str]] = [
+            (sqrt_abs_d, (ad, bd, 128), 'vsqrtpd', 'sqrtpd', '\tfsqrt\t'),
+            (sqrt_raw_d, (ad, bd, 128), 'vsqrtpd', 'sqrtpd', '\tfsqrt\t'),
+            (abs_i16_to_u16, (ah, a_u16, 128), 'vpabsw', 'psubw', '\tabs\t'),
+            (abs_i32_to_u32, (ai, a_u32, 128), 'vpabsd', 'psubd', '\tabs\t'),
+            (widen_sum_ba, (ba, 128), 'vpmovzxbd', 'paddd', '\taddv\t'),
+            (widen_sum_i16, (ah, 128), 'vpmovsxwd', 'paddd', '\taddv\t'),
+            (widen_sum_i32, (ai, 128), 'vpmovsxdq', 'paddq', '\tsxtl\t'),
+            (seq_sum_bytes, (bs1,), 'vpmovzxbd', 'paddd', '\taddv\t'),
+            (seq_sum_arr_i, (ai,), 'vpmovsxdq', 'paddq', '\tsxtl\t'),
+            (zip_xor_bytes, (bs1, bs2), 'vpxor', 'pxor', '\teor\t'),
+            (zip_strict_xor_bytes, (bs1, bs2), 'vpxor', 'pxor', '\teor\t'),
+            (zip_xor_arr_i, (ai, bi), 'vpxor', 'pxor', '\teor\t'),
+            (stencil3_d, (ad, bd, 128), 'vaddpd', 'addpd', '\tfadd\t'),
+        ]
+
+        for fn, args, avx2_op, sse2_op, arm64_op in specs:
+            drive(fn, [args])
+            asm_avx2 = _compile_asm_and_check_dual_path(fn, 'amd64', cpu_caps=CPU_CAP_AMD64_AVX2)
+            assert avx2_op in asm_avx2 and '%ymm' in asm_avx2, (fn.__name__, avx2_op)
+            asm_sse2 = _compile_asm_and_check_dual_path(fn, 'amd64', cpu_caps=0)
+            assert sse2_op in asm_sse2, (fn.__name__, sse2_op)
+            asm_arm64 = _compile_asm_and_check_dual_path(fn, 'arm64', cpu_caps=0)
+            assert arm64_op in asm_arm64, (fn.__name__, arm64_op)
+
+
+def test_phase6_semantics_edge_cases_exceptions_and_leaves() -> None:
+    """
+    Verify exact Python semantics across all Phase 6 features:
+    - `math.sqrt` (-0.0, NaN, inf, exact ValueError index + partial in-place mutation prefix)
+    - `abs` (-0.0, INT16_MIN -> u16, INT32_MIN -> u32, INT32_MIN -> i32 OverflowError)
+    - `array('q')` full 64-bit signed values outside s59
+    - Unwrapped widening sums crossing s59 -> Python BigInt (both pure and with stores)
+    - `VirtualSeqIter` & `VirtualZipIter` across lengths, polymorphic typecodes, aliasing, and `strict=True` ValueError
+    - Stencils: disjoint, in-place RAW dependence, negative wrap-around `a[-1]`, and OOB IndexError
+    - `dc.Soa[T]` row loops + OOB IndexError + forced-leave parity via `check()`
+    """
+
+    def sqrt_inplace(a: array.array, n: int) -> None:
+        for i in range(n):
+            a[i] = math.sqrt(a[i])
+
+    def abs_f(a: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = abs(a[i])
+
+    def abs_h_to_u16(a: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = abs(a[i])
+
+    def abs_i_to_u32(a: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = abs(a[i])
+
+    def abs_i_to_i(a: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = abs(a[i])
+
+    def xor_q(a: array.array, b: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = a[i] ^ b[i]
+
+    def sum_widen_from(a: array.array, n: int, init: int) -> int:
+        s = init
+        for i in range(n):
+            s += a[i]
+        return s
+
+    def sum_widen_and_copy(a: array.array, out: array.array, n: int, init: int) -> int:
+        s = init
+        for i in range(n):
+            x = a[i]
+            out[i] = x
+            s += x
+        return s
+
+    def seq_sum_arr(a: array.array) -> int:
+        s = 0
+        for x in a:
+            s += x
+        return s
+
+    def seq_sum_flt(a: array.array) -> float:
+        s = 0.0
+        for x in a:
+            s += x
+        return s
+
+    def zip_dot_flt(a: array.array, b: array.array) -> float:
+        s = 0.0
+        for x, y in zip(a, b):
+            s += x * y
+        return s
+
+    def zip_strict_sum(a: bytes, b: bytes) -> int:
+        s = 0
+        for x, y in zip(a, b, strict=True):
+            s += x ^ y
+        return s
+
+    def stencil_add(a: array.array, out: array.array, start: int, stop: int) -> None:
+        for i in range(start, stop):
+            out[i] = a[i - 1] + a[i] + a[i + 1]
+
+    def soa_row(s: ta.Any, n: int) -> None:
+        for i in range(n):
+            s[i].z = s[i].x + s[i].y
+
+    with hir_session(threshold=2):
+        # 1. `math.sqrt`: -0.0, NaN, inf, chunk boundaries, and exact in-place ValueError prefix!
+        drive(sqrt_inplace, [(array.array('d', [float(i) for i in range(64)]), 64)])
+        special = array.array('d', [-0.0, 0.0, 4.0, float('inf'), float('nan'), 9.0, 16.0, 25.0] * 10)
+        sqrt_inplace(special, len(special))
+        assert math.copysign(1.0, special[0]) == -1.0 and special[0] == 0.0
+        assert math.copysign(1.0, special[1]) == 1.0 and special[1] == 0.0
+        assert special[2] == 2.0 and math.isinf(special[3]) and math.isnan(special[4])
+
+        bad_cases = [
+            (64, 0), (64, 1), (64, 17), (64, 63),
+            (4200, 4095), (4200, 4096), (4200, 4097), (4200, 4199),
+        ]
+        for n, bad_idx in bad_cases:
+            orig = [float(i + 1) for i in range(n)]
+            orig[bad_idx] = -2.25
+            got = array.array('d', orig)
+            with pytest.raises(ValueError, match='nonnegative'):
+                sqrt_inplace(got, n)
+            expected = [math.sqrt(orig[i]) if i < bad_idx else orig[i] for i in range(n)]
+            assert list(got) == expected, (n, bad_idx)
+
+        # 2. `abs`: float (-0.0, -inf, -nan) & int (INT16_MIN, INT32_MIN + OverflowError)
+        drive(abs_f, [(array.array('d', [-1.0] * 64), array.array('d', [0.0] * 64), 64)])
+        fa_in = array.array('d', [-0.0, -float('inf'), -float('nan'), -3.5, 4.25] * 20)
+        fa_out = array.array('d', [0.0] * len(fa_in))
+        abs_f(fa_in, fa_out, len(fa_in))
+        assert math.copysign(1.0, fa_out[0]) == 1.0 and fa_out[0] == 0.0
+        assert fa_out[1] == float('inf') and math.isnan(fa_out[2]) and math.copysign(1.0, fa_out[2]) == 1.0
+        assert fa_out[3] == 3.5 and fa_out[4] == 4.25
+
+        drive(abs_h_to_u16, [(array.array('h', [-1] * 64), array.array('H', [0] * 64), 64)])
+        ah_edge = array.array('h', [-32768, -32767, -1, 0, 1, 32767] * 30)
+        au16_out = array.array('H', [0] * len(ah_edge))
+        abs_h_to_u16(ah_edge, au16_out, len(ah_edge))
+        assert list(au16_out) == [abs(x) for x in ah_edge]
+
+        drive(abs_i_to_u32, [(array.array('i', [-1] * 64), array.array('I', [0] * 64), 64)])
+        ai_edge = array.array('i', [-(1 << 31), -(1 << 31) + 1, -1, 0, 1, (1 << 31) - 1] * 30)
+        au32_out = array.array('I', [0] * len(ai_edge))
+        abs_i_to_u32(ai_edge, au32_out, len(ai_edge))
+        assert list(au32_out) == [abs(x) for x in ai_edge]
+
+        drive(abs_i_to_i, [(array.array('i', [-1] * 64), array.array('i', [0] * 64), 64)])
+        ai_ovf = array.array('i', [1, -5, -(1 << 31), 7] * 16)
+        ai_ovf_out = array.array('i', [0] * len(ai_ovf))
+        with pytest.raises(OverflowError):
+            abs_i_to_i(ai_ovf, ai_ovf_out, len(ai_ovf))
+
+        # 3. `array('q')` full 64-bit values outside s59 across chunk boundaries!
+        drive(xor_q, [(array.array('q', [1] * 64), array.array('q', [2] * 64), array.array('q', [0] * 64), 64)])
+        q_vals = [-(1 << 63), -(1 << 62) + 7, -1, 0, 1, (1 << 62) + 12345, (1 << 63) - 1]
+        for n in (0, 1, 2, 7, 65, 4150):
+            qa = array.array('q', [q_vals[i % len(q_vals)] for i in range(n)])
+            qb = array.array('q', [q_vals[(i * 3 + 2) % len(q_vals)] for i in range(n)])
+            qo = array.array('q', [0] * n)
+            xor_q(qa, qb, qo, n)
+            assert list(qo) == [qa[i] ^ qb[i] for i in range(n)], n
+
+        # 4. Widening sums crossing s59 -> BigInt (pure + with stores)!
+        ai_big = array.array('i', [100_000] * 4500)
+        drive(sum_widen_from, [(ai_big, 64, 0)])
+        for init in (0, (1 << 58) - 500_000, -(1 << 58) + 500_000, (1 << 60)):
+            assert sum_widen_from(ai_big, len(ai_big), init) == init + sum(ai_big)
+
+        ao_big = array.array('i', [0] * 4500)
+        drive(sum_widen_and_copy, [(ai_big, ao_big, 64, 0)])
+        ao_big[:] = array.array('i', [0] * 4500)
+        got_s = sum_widen_and_copy(ai_big, ao_big, len(ai_big), (1 << 58) - 250_000)
+        assert got_s == (1 << 58) - 250_000 + sum(ai_big)
+        assert list(ao_big) == list(ai_big)
+
+        # 5. `VirtualSeqIter` & `VirtualZipIter`: polymorphic typecodes, edge lengths, aliasing, strict=True!
+        drive(seq_sum_arr, [(array.array('i', list(range(64))),)])
+        for tc, vals in (
+            ('B', [i % 256 for i in range(4200)]),
+            ('h', [((i * 131) % 60000) - 30000 for i in range(4200)]),
+            ('H', [(i * 313) & 0xFFFF for i in range(4200)]),
+            ('i', [i * 17 - 1000 for i in range(4200)]),
+            ('I', [i * 97 for i in range(4200)]),
+            ('q', [i * 1000003 for i in range(128)]),
+        ):
+            for n in (0, 1, 2, 7, 64, len(vals)):
+                arr = array.array(tc, vals[:n])
+                assert seq_sum_arr(arr) == sum(vals[:n]), (tc, n)
+
+        drive(seq_sum_flt, [(array.array('d', [1.25] * 64),)])
+        for tc in ('d', 'f'):
+            for n in (0, 1, 2, 17, 4200):
+                f_arr = array.array(tc, [float((i % 13) - 6) * 0.5 for i in range(n)])
+                assert seq_sum_flt(f_arr) == sum(f_arr), (tc, n)
+
+        drive(zip_dot_flt, [(array.array('d', [1.5] * 64), array.array('d', [2.5] * 64))])
+        for tc in ('d', 'f'):
+            a1 = array.array(tc, [float((i % 7) - 3) * 0.25 for i in range(4200)])
+            b1 = array.array(tc, [float((i % 11) - 5) * 0.5 for i in range(4150)])
+            assert zip_dot_flt(a1, b1) == sum(x * y for x, y in zip(a1, b1))
+            assert zip_dot_flt(a1, a1) == sum(x * y for x, y in zip(a1, a1))
+
+        drive(zip_strict_sum, [(bytes(64), bytes(64))])
+        for n in (0, 1, 2, 31, 4096, 4097, 4300):
+            x1 = bytes(i % 256 for i in range(n))
+            x2 = bytes((i * 7 + 3) % 256 for i in range(n))
+            assert zip_strict_sum(x1, x2) == sum(a ^ b for a, b in zip(x1, x2, strict=True))
+        for n1, n2 in ((10, 9), (9, 10), (4200, 4199), (4199, 4200), (0, 1), (1, 0)):
+            with pytest.raises(ValueError, match=r'zip\(\) argument'):
+                zip_strict_sum(bytes(n1), bytes(n2))
+
+        # 6. Stencils: disjoint, in-place RAW dependence, negative wrap-around `a[-1]`, and OOB!
+        drive(stencil_add, [(array.array('d', [float(i) for i in range(64)]), array.array('d', [0.0] * 64), 1, 63)])
+        src_s = array.array('d', [float((i * 7) % 19) * 0.5 for i in range(4200)])
+        out_s = array.array('d', [0.0] * 4200)
+        stencil_add(src_s, out_s, 1, 4199)
+        exp_s = [0.0] + [src_s[i - 1] + src_s[i] + src_s[i + 1] for i in range(1, 4199)] + [0.0]
+        assert list(out_s) == exp_s
+
+        # In-place RAW dependence (`a is out`) must match exact sequential Python!
+        ip_got = array.array('d', [float(i % 7) * 0.25 for i in range(128)])
+        ip_exp = list(ip_got)
+        stencil_add(ip_got, ip_got, 1, 127)
+        for i in range(1, 127):
+            ip_exp[i] = ip_exp[i - 1] + ip_exp[i] + ip_exp[i + 1]
+        assert list(ip_got) == ip_exp
+
+        # `start == 0` hits Python negative wrap-around `a[-1]`.
+        wrap_src = array.array('d', [float(i + 1) for i in range(64)])
+        wrap_out = array.array('d', [0.0] * 64)
+        stencil_add(wrap_src, wrap_out, 0, 63)
+        assert wrap_out[0] == wrap_src[-1] + wrap_src[0] + wrap_src[1]
+
+        # OOB `a[i + 1]` raises exact IndexError after writing prefix.
+        short_src = array.array('d', [1.0] * 20)
+        short_out = array.array('d', [0.0] * 20)
+        with pytest.raises(IndexError):
+            stencil_add(short_src, short_out, 1, 20)
+        assert list(short_out[:19]) == [0.0] + [3.0] * 18 and short_out[19] == 0.0
+
+        # 7. `dc.Soa[T]` row loop + OOB IndexError + forced-leave parity via `check()`.
+        soa = dc.Soa(_Vec3Soa)
+        for i in range(4200):
+            soa.append(_Vec3Soa(float(i), float(i * 2 + 1), 0.0))
+        drive(soa_row, [(soa, 64)])
+        soa_row(soa, 4200)
+        assert [soa[i].z for i in (0, 1, 63, 4095, 4096, 4199)] == [
+            float(i) + float(i * 2 + 1) for i in (0, 1, 63, 4095, 4096, 4199)
+        ]
+        with pytest.raises(IndexError):
+            soa_row(soa, 4201)
+
+    # Forced-leave parity checks across Phase 6 loops!
+    check(
+        zip_strict_sum,
+        [(bytes(i % 256 for i in range(32)), bytes((i * 3) % 256 for i in range(32)))],
+    )
+    check(
+        lambda: sum_widen_from(array.array('i', list(range(32))), 32, 0),
+        [()],
+    )
+
+
+def test_phase6_vault_reloc_and_mt_iter_stress() -> None:
+    """Verify Vault relocatable compilation + 3.15t MT contention on unlocked VirtualSeqIter/VirtualZipIter arrays."""
+
+    def sqrt_d_v(a: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = math.sqrt(a[i])
+
+    def zip_i_mt(a: array.array, b: array.array) -> int:
+        s = 0
+        for x, y in zip(a, b):
+            s += x ^ y
+        return s
+
+    def seq_i_mt(a: array.array) -> int:
+        s = 0
+        for x in a:
+            s += x
+        return s
+
+    def add_f_v(a: array.array, b: array.array, out: array.array, n: int) -> None:
+        for i in range(n):
+            out[i] = a[i] + b[i]
+
+    def soa_row_v(s: ta.Any, n: int) -> None:
+        for i in range(n):
+            s[i].z = s[i].x + s[i].y
+
+    with hir_session(threshold=2):
+        ad = array.array('d', [float(i + 1) for i in range(128)])
+        bd = array.array('d', [0.0] * 128)
+        af = array.array('f', [float(i + 1) for i in range(128)])
+        bf = array.array('f', [float(i + 2) for i in range(128)])
+        cf = array.array('f', [0.0] * 128)
+        ai = array.array('i', [i * 17 - 500 for i in range(512)])
+        bi = array.array('i', [i * 13 + 77 for i in range(512)])
+        soa = dc.Soa(_Vec3Soa)
+        for i in range(128):
+            soa.append(_Vec3Soa(float(i), float(i + 1), 0.0))
+
+        drive(sqrt_d_v, [(ad, bd, 128)])
+        drive(zip_i_mt, [(ai, bi)])
+        drive(seq_i_mt, [(ai,)])
+        drive(add_f_v, [(af, bf, cf, 128)])
+        drive(soa_row_v, [(soa, 128)])
+
+        for fn in (sqrt_d_v, zip_i_mt, seq_i_mt, add_f_v, soa_row_v):
+            md = get_compiled_metadata(fn)
+            assert md is not None
+            made = made_from(md)
+            art_x64 = compile_relocatable(
+                fn.__code__,
+                made,
+                target=Target('amd64', 'linux', CPU_CAP_AMD64_AVX2),
+            )
+            assert len(art_x64.text_bytes) > 0
+            art_a64 = compile_relocatable(
+                fn.__code__,
+                made,
+                target=Target('arm64', 'linux', 0),
+            )
+            assert len(art_a64.text_bytes) > 0
+
+        # Free-threaded 3.15t MT contention stress on unlocked VirtualSeqIter / VirtualZipIter arrays
+        # (including aliased `zip(ai, ai)` contending on `ob_mutex` via `casb` + `PyMutex_Unlock`).
+        exp_zip = sum(x ^ y for x, y in zip(ai, bi))
+        exp_seq = sum(ai)
+        errs: list[BaseException] = []
+        bar = threading.Barrier(4)
+
+        def worker(tid: int) -> None:
+            try:
+                bar.wait(timeout=10.0)
+                for k in range(300):
+                    if (tid + k) % 3 == 0:
+                        assert zip_i_mt(ai, bi) == exp_zip
+                    elif (tid + k) % 3 == 1:
+                        assert zip_i_mt(ai, ai) == 0
+                    else:
+                        assert seq_i_mt(ai) == exp_seq
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
         for t in threads:
             t.start()
         for t in threads:

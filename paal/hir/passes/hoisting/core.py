@@ -388,16 +388,20 @@ def _hoist_array_views(
         for op in b.ops:
             tc = ''
             op_fmt = ''
-            if isinstance(op, ArrayDoubleItem) and len(op.args) == 2:
-                tc = 'd'
-            elif isinstance(op, StoreArrayDouble) and len(op.args) == 3:
-                tc = 'd'
+            if isinstance(op, ArrayDoubleItem) and len(op.args) == 2 and (op.fmt == 'd' or ARR.sizeof_c_float == 4):
+                tc = op.fmt
+            elif isinstance(op, StoreArrayDouble) and len(op.args) == 3 and (op.fmt == 'd' or ARR.sizeof_c_float == 4):
+                tc = op.fmt
             elif isinstance(op, ArrayIntItem) and len(op.args) == 2 and ARR.sizeof_c_int == 4:
                 tc = 'i'
                 op_fmt = op.fmt or unified_fmt.get(op.args[0], '')
+                if op_fmt in ('h', 'H') and ARR.sizeof_c_short != 2:
+                    tc = ''
             elif isinstance(op, StoreArrayInt) and len(op.args) == 3 and ARR.sizeof_c_int == 4:
                 tc = 'i'
                 op_fmt = op.fmt or unified_fmt.get(op.args[0], '')
+                if op_fmt in ('h', 'H') and ARR.sizeof_c_short != 2:
+                    tc = ''
 
             if not tc:
                 continue

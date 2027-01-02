@@ -20,6 +20,8 @@ from ..ir.ops import is_arg
 from ..ir.ops import is_load
 from ..ir.ops import is_ret
 from ..ir.ops import is_store
+from ..ir.ops import is_vload
+from ..ir.ops import is_vstore
 from ..ir.ops import optab
 from ..ir.types import ABOT
 from ..ir.types import ALOC
@@ -362,8 +364,8 @@ _MSTORE = 3
 _MBLIT0 = 4
 _MEMKIND: ta.Sequence[int] = tuple(
     _MARGC if op == O.argc else
-    _MLOAD if is_load(op) or op == O.vload else
-    _MSTORE if is_store(op) or op == O.vstore else
+    _MLOAD if is_load(op) or is_vload(op) else
+    _MSTORE if is_store(op) or is_vstore(op) else
     _MBLIT0 if op == O.blit0 else
     _MXXX
     for op in range(NOP)

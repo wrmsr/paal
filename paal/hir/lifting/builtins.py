@@ -845,10 +845,12 @@ class BuiltinRules:
         idx_v = self._coercer.int_of(index, state)
         if elem_cls is int:
             tc = self._scopes.profile.operand_array_tc(instr.offset, 0)
-            fmt = tc if tc in ('i', 'I', 'q', 'B') else ''
+            fmt = tc if tc in ('i', 'I', 'q', 'B', 'h', 'H') else ''
             item_v: Value = self._graph.emit(ArrayIntItem(fmt=fmt, args=[container.value, idx_v], state=state))
         else:
-            item_v = self._graph.emit(ArrayDoubleItem(args=[container.value, idx_v], state=state))
+            tc_f = self._scopes.profile.operand_array_tc(instr.offset, 0)
+            fmt_f = 'f' if tc_f == 'f' else 'd'
+            item_v = self._graph.emit(ArrayDoubleItem(fmt=fmt_f, args=[container.value, idx_v], state=state))
         del st.stack[-2:]
         st.stack.append(Entry(item_v))
         self._effects.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
@@ -1727,14 +1729,16 @@ class BuiltinRules:
         if val_t is int and not val_num:
             ival = coercer.int_of(value, state)
             tc_s = scopes.profile.operand_array_tc(instr.offset, 1)
-            fmt_s = tc_s if tc_s in ('i', 'I', 'q', 'B') else ''
+            fmt_s = tc_s if tc_s in ('i', 'I', 'q', 'B', 'h', 'H') else ''
             self._graph.emit(StoreArrayInt(fmt=fmt_s, args=[container.value, idx, ival], state=state))
         else:
             fval = (
                 coercer.float_of(value, val_t, state) if (val_t is float or val_t is int) else
                 coercer.number_val(value, val_t, state)
             )
-            self._graph.emit(StoreArrayDouble(args=[container.value, idx, fval], state=state))
+            tc_sf = scopes.profile.operand_array_tc(instr.offset, 1)
+            fmt_sf = 'f' if tc_sf == 'f' else 'd'
+            self._graph.emit(StoreArrayDouble(fmt=fmt_sf, args=[container.value, idx, fval], state=state))
 
         del st.stack[-3:]
         if scopes.inline is not None:

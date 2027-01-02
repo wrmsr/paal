@@ -1,4 +1,4 @@
-"""Sequence iterator virtualization (`tuple`, `list`, `bytes`, `str`, integer `array.array`)."""
+"""Sequence iterator virtualization (`tuple`, `list`, `bytes`, `str`, int/float `array.array`)."""
 import array
 import typing as ta
 
@@ -19,8 +19,10 @@ from ....ir.ops import UnboxFloat
 from ....ir.ops import UnboxInt
 from ....ir.ops import UnboxNumber
 from ....ir.ops import VirtualSeqIter
+from ....ir.reps import Rep
 from ....ir.values import Value
 from .common import find_steal_kill_after
+from .common import rewrite_float_iter_body_loads
 from .common import rewrite_iter_holders
 from .common import rewrite_range_body_loads
 from .common import scan_iter_uses
@@ -53,14 +55,14 @@ def virtualize_seq_iters(graph: Graph, order: list[Block]) -> bool:
     return changed
 
 
-def _collect_array_int_body_loads(
+def _collect_seq_unboxed_loads(
         order: list[Block],
         for_iters: list[ForIter],
-) -> list[tuple[Block, LoadStack]] | None:
-    if not (_ARR.valid and _ARR.sizeof_c_int == 4 and _ARR.sizeof_c_long_long == 8):
-        return None
-
-    array_body_loads: list[tuple[Block, LoadStack]] = []
+        *,
+        allow_int: bool,
+        allow_float: bool,
+) -> tuple[Rep, list[tuple[Block, LoadStack]]] | None:
+    body_loads: list[tuple[Block, LoadStack]] = []
     item_vals: set[Value] = set()
     item_locals: set[int] = set()
 
@@ -71,7 +73,7 @@ def _collect_array_int_body_loads(
         item_op = body.ops[0]
         if not isinstance(item_op, LoadStack) or item_op.depth != len(fi.state.stack):
             return None
-        array_body_loads.append((body, item_op))
+        body_loads.append((body, item_op))
         item_vals.add(item_op)
         if (
             len(body.ops) >= 2 and
@@ -80,7 +82,7 @@ def _collect_array_int_body_loads(
         ):
             item_locals.add(body.ops[1].index)
 
-    # Expand to Dup / LoadLocal aliases of the yielded element and require int (not float) consumption.
+    # Expand to Dup / LoadLocal aliases of the yielded element and check unbox kind.
     for b in order:
         for op in b.ops:
             if isinstance(op, Dup) and op.args[0] in item_vals:
@@ -89,16 +91,21 @@ def _collect_array_int_body_loads(
                 item_vals.add(op)
 
     has_unbox_int = False
+    has_unbox_float = False
     for b in order:
         for op in b.ops:
-            if isinstance(op, (UnboxFloat, UnboxNumber)) and op.args[0] in item_vals:
+            if isinstance(op, UnboxNumber) and op.args[0] in item_vals:
                 return None
             if isinstance(op, UnboxInt) and op.args[0] in item_vals:
                 has_unbox_int = True
+            elif isinstance(op, UnboxFloat) and op.args[0] in item_vals:
+                has_unbox_float = True
 
-    if not has_unbox_int:
-        return None
-    return array_body_loads
+    if has_unbox_int and not has_unbox_float and allow_int:
+        return Rep.INT, body_loads
+    if has_unbox_float and not has_unbox_int and allow_float:
+        return Rep.FLOAT, body_loads
+    return None
 
 
 def _try_virtualize_seq_iter(graph: Graph, order: list[Block], def_block: Block, gi: GetIter) -> bool:
@@ -122,25 +129,49 @@ def _try_virtualize_seq_iter(graph: Graph, order: list[Block], def_block: Block,
     if scan is None:
         return False
 
-    array_body_loads: list[tuple[Block, LoadStack]] = []
+    unboxed_rep: Rep | None = None
+    unboxed_body_loads: list[tuple[Block, LoadStack]] = []
     if gi.kind is array.array:
-        checked_loads = _collect_array_int_body_loads(order, scan.for_iters)
-        if checked_loads is None:
+        if not _ARR.valid:
             return False
-        array_body_loads = checked_loads
+        checked = _collect_seq_unboxed_loads(
+            order,
+            scan.for_iters,
+            allow_int=(_ARR.sizeof_c_int == 4 and _ARR.sizeof_c_long_long == 8),
+            allow_float=True,
+        )
+        if checked is None:
+            return False
+        unboxed_rep, unboxed_body_loads = checked
+    elif gi.kind is bytes:
+        checked = _collect_seq_unboxed_loads(
+            order,
+            scan.for_iters,
+            allow_int=True,
+            allow_float=False,
+        )
+        if checked is not None:
+            unboxed_rep, unboxed_body_loads = checked
 
-    unboxed_int = gi.kind is array.array
+    unboxed_int = unboxed_rep is Rep.INT
+    unboxed_float = unboxed_rep is Rep.FLOAT
     if steal_next is not None:
         seq_own = seq
         del def_block.ops[steal_idx]
         vsi = ta.cast(Op, graph.add(VirtualSeqIter(
-            kind=gi.kind, unboxed_int=unboxed_int, args=[seq_own],
+            kind=gi.kind,
+            unboxed_int=unboxed_int,
+            unboxed_float=unboxed_float,
+            args=[seq_own],
         )))
         def_block.ops[i_def] = vsi
     else:
         seq_own = ta.cast(Op, graph.add(Dup(args=[seq], type=gi.kind)))
         vsi = ta.cast(Op, graph.add(VirtualSeqIter(
-            kind=gi.kind, unboxed_int=unboxed_int, args=[seq_own],
+            kind=gi.kind,
+            unboxed_int=unboxed_int,
+            unboxed_float=unboxed_float,
+            args=[seq_own],
         )))
         def_block.ops[i_def:i_def + 1] = [seq_own, vsi]
 
@@ -148,7 +179,10 @@ def _try_virtualize_seq_iter(graph: Graph, order: list[Block], def_block: Block,
         kop.args = [seq_own if a is gi else a for a in kop.args]
 
     rewrite_iter_holders(graph, gi, vsi, scan.state_holders)
-    if array_body_loads:
-        rewrite_range_body_loads(graph, array_body_loads)
+    if unboxed_body_loads:
+        if unboxed_float:
+            rewrite_float_iter_body_loads(graph, unboxed_body_loads)
+        else:
+            rewrite_range_body_loads(graph, unboxed_body_loads)
 
     return True

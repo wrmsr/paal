@@ -149,7 +149,7 @@ class Recorder:
             else:
                 self._call_depth_names.pop((blk, base), None)
 
-        elif opname == 'CALL' and instr.oparg in (1, 2):
+        elif (opname == 'CALL' and instr.oparg in (1, 2)) or (opname == 'CALL_KW' and instr.oparg == 3):
             is_typed = (
                 self._call_depth_names.pop((blk, base), None) is not None or
                 (base >= 0 and _is_typed_call(scopes, stack[base].value))
@@ -164,7 +164,7 @@ class Recorder:
             places = probe.watches(instr)
             if places is None or (places and base < 0):
                 continue
-            if probe.name == 'operand_types' and opname == 'CALL' and not is_typed:
+            if probe.name == 'operand_types' and opname in ('CALL', 'CALL_KW') and not is_typed:
                 continue
             seen = [stack[base + place].value for place in places]
             if any(isinstance(v, Null) for v in seen):

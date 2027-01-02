@@ -67,11 +67,13 @@ from .emitbase import JZERO
 from .emitbase import LOGICAL_OPS
 from .emitbase import V31
 from .emitbase import VEC_BIN_OPS
+from .emitbase import VEC_LOAD_WIDEN
 from .emitbase import VEC_RED_BIT8_OPS
 from .emitbase import VEC_RED_BIT16_OPS
 from .emitbase import VEC_RED_BIT32_OPS
 from .emitbase import VEC_RED_INT_OPS
 from .emitbase import VEC_SHIFT_OPS
+from .emitbase import VEC_STORE_NARROW
 from .emitbase import VEC_UNARY_OPS
 from .emitbase import Arm64EmitBase
 from .emitbase import Arm64EmitEnv
@@ -613,6 +615,52 @@ class _Arm64Emitfn(Arm64EmitBase):
         if (un := VEC_UNARY_OPS.get(op)) is not None:
             mnem, arr = un
             f.write(f'\t{mnem}\tv{vreg_idx(i.to)}.{arr}, v{vreg_idx(i.arg0)}.{arr}\n')
+            return
+
+        if (wld := VEC_LOAD_WIDEN.get(op)) is not None:
+            check(is_reg(i.arg0))
+            sz, steps = wld
+            d = vreg_idx(i.to)
+            addr = rname(ref_val(i.arg0), KL)
+            if sz == 8:
+                f.write(f'\tldr\td{d}, [{addr}]\n')
+            elif sz == 4:
+                f.write(f'\tldr\ts{d}, [{addr}]\n')
+            else:
+                f.write(f'\tldrh\tw17, [{addr}]\n\tfmov\ts{d}, w17\n')
+            for mnem, dst_arr, src_arr in steps:
+                f.write(f'\t{mnem}\tv{d}.{dst_arr}, v{d}.{src_arr}\n')
+            return
+
+        if (nst := VEC_STORE_NARROW.get(op)) is not None:
+            check(is_reg(i.arg1))
+            sz, steps = nst
+            src_idx = vreg_idx(i.arg0)
+            addr = rname(ref_val(i.arg1), KL)
+            for mnem, dst_arr, src_arr in steps:
+                f.write(f'\t{mnem}\tv31.{dst_arr}, v{src_idx}.{src_arr}\n')
+                src_idx = 31
+            f.write(f'\tstr\t{"d" if sz == 8 else "s"}31, [{addr}]\n')
+            return
+
+        if op == O.vswtofd:
+            d = vreg_idx(i.to)
+            s = vreg_idx(i.arg0)
+            f.write(
+                f'\txtn\tv31.2s, v{s}.2d\n'
+                f'\tsxtl\tv31.2d, v31.2s\n'
+                f'\tscvtf\tv{d}.2d, v31.2d\n',
+            )
+            return
+
+        if op == O.vdtosiw:
+            d = vreg_idx(i.to)
+            s = vreg_idx(i.arg0)
+            f.write(
+                f'\tfcvtzs\tv31.2d, v{s}.2d\n'
+                f'\txtn\tv31.2s, v31.2d\n'
+                f'\tsxtl\tv{d}.2d, v31.2s\n',
+            )
             return
 
         if (sh := VEC_SHIFT_OPS.get(op)) is not None:

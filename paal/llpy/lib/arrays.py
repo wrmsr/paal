@@ -19,6 +19,7 @@ from ..types import bool_
 from ..types import call_ptr
 from ..types import cpy
 from ..types import decref
+from ..types import f32
 from ..types import f64
 from ..types import i8
 from ..types import i16
@@ -26,6 +27,7 @@ from ..types import i32
 from ..types import i64
 from ..types import incref
 from ..types import likely
+from ..types import load_f32
 from ..types import load_f64
 from ..types import load_i8
 from ..types import load_i16
@@ -41,6 +43,7 @@ from ..types import mutex_unlock
 from ..types import ptr
 from ..types import sr_try_new_compare_strong
 from ..types import stack_alloc
+from ..types import store_f32
 from ..types import store_f64
 from ..types import store_i8
 from ..types import store_i16
@@ -86,12 +89,14 @@ SIZEOF_INT: int = LL['sizeof_int']
 SIZEOF_LONG: int = LL['sizeof_long']
 SIZEOF_LONGLONG: int = LL['sizeof_longlong']
 SIZEOF_SHORT: int = LL['sizeof_short']
+SIZEOF_FLOAT: int = _ARR_LAY.sizeof_c_float
 INT_MIN: int = LL['int_min']
 INT_MAX: int = LL['int_max']
 LONG_MIN: int = LL['long_min']
 LONG_MAX: int = LL['long_max']
 COMPACT_INT_LIMIT: int = ScalarInt(1 << 59)
 CH_d: int = ord('d')
+CH_f: int = ord('f')
 CH_i: int = ord('i')
 CH_l: int = ord('l')
 CH_q: int = ord('q')
@@ -126,12 +131,16 @@ def ll_array_get_double(arr: ptr, idx: i64, out: ptr) -> i32:
         if unlikely(not mutex_trylock(arr)):
             cpy.PyMutex_Lock(arr + OB_MUTEX_OFF)
         ok_f: i32 = 0
-        if load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF) == CH_d:
+        tc_f: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+        if tc_f == CH_d or tc_f == CH_f:  # noqa: SIM109
             nf: i64 = load_i64(arr, ARR_SIZE_OFF)
             if idx < 0:
                 idx += nf
             if u64(idx) < u64(nf):
-                store_f64(out, load_f64(load_ptr(arr, ARR_ITEM_OFF), idx * 8))
+                if tc_f == CH_d:
+                    store_f64(out, load_f64(load_ptr(arr, ARR_ITEM_OFF), idx * 8))
+                else:
+                    store_f64(out, f64(load_f32(load_ptr(arr, ARR_ITEM_OFF), idx * 4)))
                 ok_f = 1
         mutex_unlock(arr)
         return ok_f
@@ -144,14 +153,23 @@ def ll_array_get_double(arr: ptr, idx: i64, out: ptr) -> i32:
     view = PyBuffer(view_p)
     ok: i32 = 0
     fmt: ptr = view.format
-    if view.ndim == i32(1) and fmt != NULL and load_u8(fmt, 0) == CH_d and load_u8(fmt, 1) == 0 and view.itemsize == 8:
-        n: i64 = view.len >> 3
-        if idx < 0:
-            idx += n
+    if view.ndim == i32(1) and fmt != NULL and load_u8(fmt, 1) == 0:
+        if load_u8(fmt, 0) == CH_d and view.itemsize == 8:
+            n: i64 = view.len >> 3
+            if idx < 0:
+                idx += n
 
-        if u64(idx) < u64(n):
-            store_f64(out, load_f64(view.buf, idx * 8))
-            ok = 1
+            if u64(idx) < u64(n):
+                store_f64(out, load_f64(view.buf, idx * 8))
+                ok = 1
+        elif load_u8(fmt, 0) == CH_f and view.itemsize == 4:
+            nf2: i64 = view.len >> 2
+            if idx < 0:
+                idx += nf2
+
+            if u64(idx) < u64(nf2):
+                store_f64(out, f64(load_f32(view.buf, idx * 4)))
+                ok = 1
 
     cpy.PyBuffer_Release(view_p)
     return ok
@@ -164,12 +182,16 @@ def ll_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
         if unlikely(not mutex_trylock(arr)):
             cpy.PyMutex_Lock(arr + OB_MUTEX_OFF)
         ok_f: i32 = 0
-        if load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF) == CH_d:
+        tc_f: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+        if tc_f == CH_d or tc_f == CH_f:  # noqa: SIM109
             nf: i64 = load_i64(arr, ARR_SIZE_OFF)
             if idx < 0:
                 idx += nf
             if u64(idx) < u64(nf):
-                store_f64(load_ptr(arr, ARR_ITEM_OFF), idx * 8, val)
+                if tc_f == CH_d:
+                    store_f64(load_ptr(arr, ARR_ITEM_OFF), idx * 8, val)
+                else:
+                    store_f32(load_ptr(arr, ARR_ITEM_OFF), idx * 4, f32(val))
                 ok_f = 1
         mutex_unlock(arr)
         return ok_f
@@ -182,21 +204,23 @@ def ll_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
     view = PyBuffer(view_p)
     ok: i32 = 0
     fmt: ptr = view.format
-    if (
-            view.ndim == i32(1) and
-            view.readonly == 0 and
-            fmt != NULL and
-            load_u8(fmt, 0) == CH_d and
-            load_u8(fmt, 1) == 0 and
-            view.itemsize == 8
-    ):
-        n: i64 = view.len >> 3
-        if idx < 0:
-            idx += n
+    if view.ndim == i32(1) and view.readonly == 0 and fmt != NULL and load_u8(fmt, 1) == 0:
+        if load_u8(fmt, 0) == CH_d and view.itemsize == 8:
+            n: i64 = view.len >> 3
+            if idx < 0:
+                idx += n
 
-        if u64(idx) < u64(n):
-            store_f64(view.buf, idx * 8, val)
-            ok = 1
+            if u64(idx) < u64(n):
+                store_f64(view.buf, idx * 8, val)
+                ok = 1
+        elif load_u8(fmt, 0) == CH_f and view.itemsize == 4:
+            nf2: i64 = view.len >> 2
+            if idx < 0:
+                idx += nf2
+
+            if u64(idx) < u64(nf2):
+                store_f32(view.buf, idx * 4, f32(val))
+                ok = 1
 
     cpy.PyBuffer_Release(view_p)
     return ok
@@ -344,6 +368,9 @@ def ll_array_set_int(arr: ptr, idx: i64, val: i64) -> i32:
                 ok_f = 1
             elif tc == CH_d:
                 store_f64(buf_f, idx * 8, f64(val))
+                ok_f = 1
+            elif tc == CH_f:
+                store_f32(buf_f, idx * 4, f32(val))
                 ok_f = 1
         mutex_unlock(arr)
         return ok_f
@@ -564,6 +591,32 @@ def ll_array_viter_next_int(arr: ptr, idx: i64, out: ptr) -> i32:
     return -1
 
 
+# cpy: Modules/arraymodule.c:arrayiter_next
+@mir_fn
+def ll_array_viter_next_double(arr: ptr, idx: i64, out: ptr) -> i32:
+    # Returns: 1 = item stored to `*out`, 0 = exhausted, -1 = leave to interpreter (unsupported tc / lock).
+    if unlikely(idx < 0):
+        return i32(0)
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+        nf: i64 = load_i64(arr, ARR_SIZE_OFF)
+        if u64(idx) >= u64(nf):
+            mutex_unlock(arr)
+            return i32(0)
+        buf_f: ptr = load_ptr(arr, ARR_ITEM_OFF)
+        tc: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+        rc: i32 = i32(-1)
+        if tc == CH_d:
+            store_f64(out, load_f64(buf_f, idx * 8))
+            rc = i32(1)
+        elif tc == CH_f and SIZEOF_FLOAT == 4:
+            store_f64(out, f64(load_f32(buf_f, idx * 4)))
+            rc = i32(1)
+        mutex_unlock(arr)
+        return rc
+
+    return i32(-1)
+
+
 # cpy: Modules/arraymodule.c:arrayiter_next, Objects/floatobject.c:PyFloat_FromDouble
 # cpy: Objects/longobject.c:PyLong_FromSsize_t
 @mir_fn
@@ -578,8 +631,8 @@ def ll_array_viter_next_obj(arr: ptr, idx: i64, out: ptr) -> i32:
             return i32(0)
         buf_f: ptr = load_ptr(arr, ARR_ITEM_OFF)
         tc: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
-        if tc == CH_d:
-            dv: f64 = load_f64(buf_f, idx * 8)
+        if tc == CH_d or (tc == CH_f and SIZEOF_FLOAT == 4):
+            dv: f64 = load_f64(buf_f, idx * 8) if tc == CH_d else f64(load_f32(buf_f, idx * 4))
             mutex_unlock(arr)
             fobj: ptr = cpy.PyFloat_FromDouble(dv)
             if unlikely(fobj == NULL):
@@ -979,6 +1032,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_array_append_int', ll_array_append_int)
     reg.register('ll_array_pop_int', ll_array_pop_int)
     reg.register('ll_array_viter_next_int', ll_array_viter_next_int)
+    reg.register('ll_array_viter_next_double', ll_array_viter_next_double)
     reg.register('ll_array_viter_next_obj', ll_array_viter_next_obj)
     reg.register('ll_lock_array_slot', ll_lock_array_slot)
     reg.register('ll_acquire_array_inline', ll_acquire_array_inline)

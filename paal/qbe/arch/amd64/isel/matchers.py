@@ -12,7 +12,9 @@ from ....ir.ops import is_ext
 from ....ir.ops import is_load
 from ....ir.ops import is_store
 from ....ir.ops import is_vec
+from ....ir.ops import is_vload
 from ....ir.ops import is_vred
+from ....ir.ops import is_vstore
 from ....ir.ops import is_xsel
 from ....ir.types import CADDR
 from ....ir.types import CBITS
@@ -217,9 +219,9 @@ def _selkind(op: int) -> int:
         return SCMPXCHG
     if op == O.nop:
         return SNOP
-    if is_store(op) or op == O.vstore or is_atomic_store(op):
+    if is_store(op) or is_vstore(op) or is_atomic_store(op):
         return SSTORE
-    if is_load(op) or op == O.vload or is_atomic_load(op):
+    if is_load(op) or is_vload(op) or is_atomic_load(op):
         return SLOAD
     if O.vsplatl <= op <= O.vsplatb:
         return SVSPLAT
@@ -284,7 +286,7 @@ ZFLAG: ta.Sequence[bool] = tuple(bool(o.zflag) for o in amd64_op())
 LFLAG: ta.Sequence[bool] = tuple(bool(o.lflag) for o in amd64_op())
 SHIFTS: ta.AbstractSet[int] = frozenset((O.shl, O.shr, O.sar))
 MEM_CLOBBER: ta.Sequence[bool] = tuple(
-    is_store(op) or op == O.vstore or is_atomic_op(op) or op in (
+    is_store(op) or is_vstore(op) or is_atomic_op(op) or op in (
         O.call,
         O.coldmap,
         O.salloc,

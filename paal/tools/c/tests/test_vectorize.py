@@ -524,3 +524,189 @@ def test_c_extended_loops_live_execution(use_avx2):
             assert [fc[i] for i in range(n)] == [max(fa[i], 0.0) for i in range(n)]
     finally:
         exe.close()
+
+
+_MIXED_C_SRC = """
+typedef unsigned char u8;
+typedef signed char i8;
+typedef short i16;
+typedef unsigned short u16;
+typedef long long i64;
+
+int sum_u8_i32_c(u8 *a, int n) {
+    int s = 0;
+    for (int i = 0; i < n; i++) s += a[i];
+    return s;
+}
+
+i64 sum_i16_i64_c(i16 *a, int n) {
+    i64 s = 0;
+    for (int i = 0; i < n; i++) s += a[i];
+    return s;
+}
+
+double sum_f32_f64_c(float *a, int n) {
+    double s = 0.0;
+    for (int i = 0; i < n; i++) s += (double)a[i];
+    return s;
+}
+
+void avg_i16_c(i16 *a, i16 *b, i16 *out, int n) {
+    for (int i = 0; i < n; i++) {
+        out[i] = (i16)((a[i] + b[i]) >> 1);
+    }
+}
+
+void sat_add_i16_c(i16 *a, i16 *b, i16 *out, int n) {
+    for (int i = 0; i < n; i++) {
+        int s = a[i] + b[i];
+        int t = s > -32768 ? s : -32768;
+        out[i] = (i16)(t < 32767 ? t : 32767);
+    }
+}
+
+void u8_mul_hi_c(u8 *a, u8 *b, u8 *out, int n) {
+    for (int i = 0; i < n; i++) {
+        out[i] = (u8)((a[i] * b[i]) >> 8);
+    }
+}
+
+void abs_i32_c(int *a, int *out, int n) {
+    for (int i = 0; i < n; i++) {
+        int x = a[i];
+        out[i] = x < 0 ? -x : x;
+    }
+}
+
+void i32_to_f64_c(int *a, double *out, int n) {
+    for (int i = 0; i < n; i++) {
+        out[i] = (double)a[i] * 0.25;
+    }
+}
+
+void stencil_i32_c(int *a, int *out, int n) {
+    for (int i = 1; i < n - 1; i++) {
+        out[i] = a[i - 1] + a[i] + a[i + 1];
+    }
+}
+
+void stencil_i32_long_c(int *a, int *out, long n) {
+    for (long i = 1; i < n - 1; i++) {
+        out[i] = a[i - 1] + a[i] * 5 + a[i + 1];
+    }
+}
+"""
+
+
+@pytest.mark.parametrize(('label', 'targ_fn', 'caps', 'expect_toks'), [
+    ('amd64_sse2', target_linux_amd64, 0, ('paddd', 'paddq', 'cvtps2pd', 'cvtdq2pd', 'packssdw', 'packuswb')),
+    (
+        'amd64_avx2',
+        target_linux_amd64,
+        CPU_CAP_AMD64_AVX2,
+        ('vpmovzxbd', 'vpmovsxwq', 'vcvtps2pd', 'vpmovsxwd', 'vpmovzxbw', 'vpabsd', 'vcvtdq2pd'),
+    ),
+    ('arm64_neon', target_linux_arm64, 0, ('uxtl\tv', 'sxtl\tv', 'fcvtl\tv', 'xtn\tv', 'abs\tv', 'scvtf\tv')),
+])
+def test_c_mixed_width_widening_abs_stencil_codegen(label, targ_fn, caps, expect_toks):
+    drv = CompilerDriver()
+    res = drv.compile_unit(
+        SourceInput('mixed.c', _MIXED_C_SRC),
+        config=CompileConfig(
+            target=targ_fn(),
+            target_cpu_caps=caps,
+            optimize=OptimizeConfig(level=2, vectorize=True, vectorize_fast_math=True),
+            emit_asm_text=True,
+        ),
+    )
+    asm = res.unit.asm_text or ''
+    for tok in expect_toks:
+        assert tok in asm, f'{label} missing {tok!r}'
+
+
+@pytest.mark.skipif(host_target().qbe_target != 'amd64_sysv', reason='native amd64_sysv C JIT execution')
+@pytest.mark.parametrize('use_avx2', [False, True])
+def test_c_mixed_width_widening_abs_stencil_live(use_avx2):
+    if use_avx2 and not (host_cpu_caps('amd64') & CPU_CAP_AMD64_AVX2):
+        pytest.skip('host CPU does not advertise AVX2')
+    drv = CompilerDriver()
+    cfg = CompileConfig(
+        target=target_linux_amd64(),
+        target_cpu_caps=CPU_CAP_AMD64_AVX2 if use_avx2 else 0,
+        optimize=OptimizeConfig(level=2, vectorize=True, vectorize_fast_math=True),
+    )
+    res = drv.compile_unit(SourceInput('mixed.c', _MIXED_C_SRC), config=cfg)
+    mod = res.unit.asm_module
+    probe = link_module(Amd64Linker(), mod, base=0)
+    exe = map_executable(bytes(len(probe.data)))
+    try:
+        img = link_module(Amd64Linker(), mod, base=exe.address)
+        exe.write(img.data, 0)
+        p = ct.c_void_p
+        sum_u8 = ct.CFUNCTYPE(ct.c_int32, p, ct.c_int32)(img.address_of('sum_u8_i32_c'))
+        sum_i16 = ct.CFUNCTYPE(ct.c_int64, p, ct.c_int32)(img.address_of('sum_i16_i64_c'))
+        sum_f32 = ct.CFUNCTYPE(ct.c_double, p, ct.c_int32)(img.address_of('sum_f32_f64_c'))
+        avg_i16 = ct.CFUNCTYPE(None, p, p, p, ct.c_int32)(img.address_of('avg_i16_c'))
+        sat_i16 = ct.CFUNCTYPE(None, p, p, p, ct.c_int32)(img.address_of('sat_add_i16_c'))
+        u8_mul = ct.CFUNCTYPE(None, p, p, p, ct.c_int32)(img.address_of('u8_mul_hi_c'))
+        abs_i32 = ct.CFUNCTYPE(None, p, p, ct.c_int32)(img.address_of('abs_i32_c'))
+        i32_f64 = ct.CFUNCTYPE(None, p, p, ct.c_int32)(img.address_of('i32_to_f64_c'))
+        stencil = ct.CFUNCTYPE(None, p, p, ct.c_int32)(img.address_of('stencil_i32_c'))
+        stencil_l = ct.CFUNCTYPE(None, p, p, ct.c_int64)(img.address_of('stencil_i32_long_c'))
+
+        def s16(v: int) -> int:
+            v &= 0xFFFF
+            return v - 0x10000 if v >= 0x8000 else v
+
+        for n in (0, 1, 2, 7, 8, 9, 15, 16, 17, 33, 65):
+            ua = (ct.c_uint8 * 72)(*[(i * 37 + 19) & 0xFF for i in range(72)])
+            ub = (ct.c_uint8 * 72)(*[(i * 71 + 13) & 0xFF for i in range(72)])
+            assert sum_u8(ct.addressof(ua), n) == sum(ua[i] for i in range(n))
+
+            ha = (ct.c_int16 * 72)(*[s16(i * 4123 - 25000) for i in range(72)])
+            hb = (ct.c_int16 * 72)(*[s16(i * 5311 - 20000) for i in range(72)])
+            assert sum_i16(ct.addressof(ha), n) == sum(ha[i] for i in range(n))
+
+            fa = (ct.c_float * 72)(*[float((i % 11) - 5) * 0.25 for i in range(72)])
+            assert sum_f32(ct.addressof(fa), n) == sum(float(fa[i]) for i in range(n))
+
+            ho = (ct.c_int16 * 72)()
+            avg_i16(ct.addressof(ha), ct.addressof(hb), ct.addressof(ho), n)
+            assert [ho[i] for i in range(n)] == [s16((ha[i] + hb[i]) >> 1) for i in range(n)]
+
+            so = (ct.c_int16 * 72)()
+            sat_i16(ct.addressof(ha), ct.addressof(hb), ct.addressof(so), n)
+            assert [so[i] for i in range(n)] == [max(-32768, min(32767, ha[i] + hb[i])) for i in range(n)]
+
+            mo = (ct.c_uint8 * 72)()
+            u8_mul(ct.addressof(ua), ct.addressof(ub), ct.addressof(mo), n)
+            assert [mo[i] for i in range(n)] == [((ua[i] * ub[i]) >> 8) & 0xFF for i in range(n)]
+
+            ia = (ct.c_int32 * 72)(*[-(1 << 31) if i == 3 else (i - 30) * 123456 for i in range(72)])
+            ao = (ct.c_int32 * 72)()
+            abs_i32(ct.addressof(ia), ct.addressof(ao), n)
+            assert [ao[i] for i in range(n)] == [x if x == -(1 << 31) else abs(x) for x in [ia[i] for i in range(n)]]
+
+            do = (ct.c_double * 72)()
+            i32_f64(ct.addressof(ia), ct.addressof(do), n)
+            assert [do[i] for i in range(n)] == [float(ia[i]) * 0.25 for i in range(n)]
+
+            sto = (ct.c_int32 * 72)(*([555] * 72))
+            stencil(ct.addressof(ia), ct.addressof(sto), n)
+            for i in range(1, max(1, n - 1)):
+                assert sto[i] == ct.c_int32(ia[i - 1] + ia[i] + ia[i + 1]).value
+
+            stl = (ct.c_int32 * 72)(*([555] * 72))
+            stencil_l(ct.addressof(ia), ct.addressof(stl), n)
+            for i in range(1, max(1, n - 1)):
+                assert stl[i] == ct.c_int32(ia[i - 1] + ia[i] * 5 + ia[i + 1]).value
+
+            # In-place RAW overlap on 64-bit stencil IV must match sequential C.
+            ip_l = (ct.c_int32 * 72)(*[ia[i] for i in range(72)])
+            exp_l = [ia[i] for i in range(72)]
+            stencil_l(ct.addressof(ip_l), ct.addressof(ip_l), n)
+            for i in range(1, max(1, n - 1)):
+                exp_l[i] = ct.c_int32(exp_l[i - 1] + exp_l[i] * 5 + exp_l[i + 1]).value
+            assert [ip_l[i] for i in range(72)] == exp_l
+    finally:
+        exe.close()

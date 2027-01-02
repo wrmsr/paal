@@ -185,7 +185,7 @@ class LowerRuleCtx:
                 from .stripmining import emit_strip_mined_loop  # noqa: PLC0415
 
                 mir.b.jmp(sm.guard_lbl)
-                emit_strip_mined_loop(mir, sm)
+                emit_strip_mined_loop(self, sm)
                 return
             if (sm := sm_plan.by_backedge.get((block, target))) is not None:
                 mir.b.jnz(

@@ -22,6 +22,8 @@ from ..ir.ops import O
 from ..ir.ops import is_alloc
 from ..ir.ops import is_load
 from ..ir.ops import is_store
+from ..ir.ops import is_vload
+from ..ir.ops import is_vstore
 from ..ir.ops import optab
 from ..ir.types import RTMP
 from ..ir.types import UINS
@@ -71,7 +73,7 @@ PIN: ta.Sequence[int] = tuple(
 
 # Per op, likewise: a pinned instruction that can be eliminated if unused.
 _ELIM: ta.Sequence[int] = tuple(
-    1 if is_load(op) or op == O.vload or is_alloc(op) else
+    1 if is_load(op) or is_vload(op) or is_alloc(op) else
     2 if op in (
         O.div,
         O.rem,
@@ -84,8 +86,8 @@ _ELIM: ta.Sequence[int] = tuple(
 
 # Per op: the argument that is an address _sink looks at (a load's first, a store's second), or -1.
 _ADDRARG: ta.Sequence[int] = tuple(
-    0 if is_load(op) or op == O.vload else
-    1 if is_store(op) or op == O.vstore else
+    0 if is_load(op) or is_vload(op) else
+    1 if is_store(op) or is_vstore(op) else
     -1
     for op in range(NOP)
 )

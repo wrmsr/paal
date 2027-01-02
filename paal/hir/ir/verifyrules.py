@@ -689,6 +689,13 @@ def _v_array_item(op: ArrayDoubleItem | ArrayIntItem) -> None:
             op.args[2].fmt != op.fmt
     ):
         raise VerifyError(f'{_what(op)} fmt {op.fmt!r} != ArrayBuf fmt {op.args[2].fmt!r}')
+    if (
+            isinstance(op, ArrayDoubleItem) and
+            len(op.args) == 4 and
+            isinstance(op.args[2], ArrayBuf) and
+            op.args[2].typecode != op.fmt
+    ):
+        raise VerifyError(f'{_what(op)} fmt {op.fmt!r} != ArrayBuf typecode {op.args[2].typecode!r}')
 
 
 @_rb.on()
@@ -699,6 +706,8 @@ def _v_store_array_double(op: StoreArrayDouble) -> None:
     )
     if len(op.args) not in (3, 5) or any(a.rep is not r for a, r in zip(op.args, want_sd)):
         raise VerifyError(f'{_what(op)} takes (REF, INT, FLOAT[, INT, INT]), has {[a.rep for a in op.args]}')
+    if len(op.args) == 5 and isinstance(op.args[3], ArrayBuf) and op.args[3].typecode != op.fmt:
+        raise VerifyError(f'{_what(op)} fmt {op.fmt!r} != ArrayBuf typecode {op.args[3].typecode!r}')
 
 
 @_rb.on()

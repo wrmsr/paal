@@ -96,20 +96,31 @@ _XPHI = 1  # phi of the loop header
 _XINS = 2  # instruction of the loop body
 _XSEL = 3  # FP min/max diamond phi of the loop tail
 
-_KSKIP = 1     # nop, dbgloc, exit compare, matched min/max compare or sel0
+_KSKIP = 1     # nop, dbgloc, exit compare, matched min/max/abs helpers
 _KSCAL = 2     # affine in the inductions; stays scalar (addresses)
 _KIVN = 3      # induction increment
-_KLOAD = 4     # consecutive 64/32/16/8-bit load
-_KSTORE = 5    # consecutive 64/32/16/8-bit store
+_KLOAD = 4     # consecutive 64/32/16/8-bit (or widening) load
+_KSTORE = 5    # consecutive 64/32/16/8-bit (or narrowing) store
 _KVEC = 6      # widened lane arithmetic (binary or unary)
-_KVPASS = 7    # 16/8-bit extu*/exts* pass-through inside a narrow vector loop
+_KVPASS = 7    # pass-through ext/trunc inside a vector loop
 _KVSHIFT = 8   # constant-count lane shift
 _KVMINMAX = 9  # widened sel1 integer min/max
+_KVUNARY = 10  # pattern-matched unary vector op (abs, fp neg, in-reg convert)
+_KVEXT = 11    # in-register narrow sign/zero extension inside a wider lane loop
 
 _MAX_PHIS = 16
 _MAX_CHECKS = 12
 _MAX_SPLATS = 16
 _MAX_LOOP_WEIGHT = 10_000_000
+
+# Sub-lane value representation tags for KW/KS values inside a wider (lane_bytes == 8) vector loop.
+_REP_NATIVE = 0
+_REP_LO32 = 1   # KW in low 32 bits of 64-bit lane; upper 32 bits unspecified
+_REP_S32 = 2    # KW sign-extended in 64-bit lane
+_REP_U32 = 4    # KW zero-extended in 64-bit lane
+_REP_SU32 = 6   # KW non-negative <= 0x7FFFFFFF (both sign- and zero-extended in 64-bit lane)
+_REP_F32D = 8   # KS already widened to f64 via vloadsd (only consumed by exts)
+_REP_F64S = 16  # KS marker for truncd(KD) (only consumed by stores -> vstoreds)
 
 _VEC_OP_64: ta.Mapping[tuple[int, int], int] = frozendict({
     (O.add, KL): O.vaddl,
@@ -199,7 +210,117 @@ _STORE_CLS: ta.Mapping[int, int] = frozendict({
 _INT_SIGNED_ORD = frozenset((CISLT, CISLE, CISGT, CISGE))
 _INT_UNSIGNED_ORD = frozenset((CIULT, CIULE, CIUGT, CIUGE))
 _FP_ORD = frozenset((NCMPI + CFLT, NCMPI + CFLE, NCMPI + CFGT, NCMPI + CFGE))
-_VEC_KINDS = frozenset((_KLOAD, _KVEC, _KVPASS, _KVSHIFT, _KVMINMAX))
+_VEC_KINDS = frozenset((_KLOAD, _KVEC, _KVPASS, _KVSHIFT, _KVMINMAX, _KVUNARY, _KVEXT))
+
+_KW_MODULAR_OPS = frozenset((O.add, O.sub, O.and_, O.or_, O.xor, O.neg))
+
+_STORE_MEM_BYTES: ta.Mapping[int, int] = frozendict({
+    O.storel: 8,
+    O.stored: 8,
+    O.storew: 4,
+    O.stores: 4,
+    O.storeh: 2,
+    O.storeb: 1,
+})
+
+
+def _load_mem_bytes(op: int, cls: int) -> int:
+    if op == O.load:
+        if cls in (KL, KD):
+            return 8
+        if cls in (KW, KS):
+            return 4
+        return 0
+    if op in (O.loadsw, O.loaduw) and cls in (KW, KL):
+        return 4
+    if op in (O.loadsh, O.loaduh) and cls in (KW, KL):
+        return 2
+    if op in (O.loadsb, O.loadub) and cls in (KW, KL):
+        return 1
+    return 0
+
+
+def _widen_load_info(op: int, cls: int, lane_bytes: int, *, prefer_u32: bool = False) -> tuple[int, int]:
+    """Return `(vload_op, rep)` for a scalar load widened into `lane_bytes` lanes, or `(0, 0)`."""
+
+    if lane_bytes == 8:
+        if op == O.load and cls in (KL, KD):
+            return O.vload, _REP_NATIVE
+        if op == O.load and cls == KS:
+            return O.vloadsd, _REP_F32D
+        if op == O.load and cls == KW:
+            return (O.vloadzxdq, _REP_U32) if prefer_u32 else (O.vloadsxdq, _REP_S32)
+        if op == O.loadub:
+            return O.vloadzxbq, (_REP_NATIVE if cls == KL else _REP_SU32)
+        if op == O.loadsb:
+            return O.vloadsxbq, (_REP_NATIVE if cls == KL else _REP_S32)
+        if op == O.loaduh:
+            return O.vloadzxwq, (_REP_NATIVE if cls == KL else _REP_SU32)
+        if op == O.loadsh:
+            return O.vloadsxwq, (_REP_NATIVE if cls == KL else _REP_S32)
+        if op == O.loaduw:
+            return O.vloadzxdq, (_REP_NATIVE if cls == KL else _REP_U32)
+        if op == O.loadsw:
+            return O.vloadsxdq, (_REP_NATIVE if cls == KL else _REP_S32)
+        return 0, 0
+
+    if lane_bytes == 4:
+        if (op == O.load and cls in (KW, KS)) or (op in (O.loadsw, O.loaduw) and cls == KW):
+            return O.vload, _REP_NATIVE
+        if op == O.loadub and cls == KW:
+            return O.vloadzxbd, _REP_NATIVE
+        if op == O.loadsb and cls == KW:
+            return O.vloadsxbd, _REP_NATIVE
+        if op == O.loaduh and cls == KW:
+            return O.vloadzxwd, _REP_NATIVE
+        if op == O.loadsh and cls == KW:
+            return O.vloadsxwd, _REP_NATIVE
+        return 0, 0
+
+    if lane_bytes == 2:
+        if op in (O.loaduh, O.loadsh) and cls == KW:
+            return O.vload, _REP_NATIVE
+        if op == O.loadub and cls == KW:
+            return O.vloadzxbw, _REP_NATIVE
+        if op == O.loadsb and cls == KW:
+            return O.vloadsxbw, _REP_NATIVE
+        return 0, 0
+
+    if lane_bytes == 1 and op in (O.loadub, O.loadsb) and cls == KW:
+        return O.vload, _REP_NATIVE
+    return 0, 0
+
+
+def _narrow_store_op(op: int, lane_bytes: int) -> int:
+    """Return vector store opcode for scalar store `op` from `lane_bytes` lanes, or `0`."""
+
+    if lane_bytes == 8:
+        if op in (O.storel, O.stored):
+            return O.vstore
+        if op == O.storew:
+            return O.vstoreqw
+        if op == O.storeh:
+            return O.vstoreqh
+        if op == O.stores:
+            return O.vstoreds
+        return 0
+    if lane_bytes == 4:
+        if op in (O.storew, O.stores):
+            return O.vstore
+        if op == O.storeh:
+            return O.vstoredh
+        if op == O.storeb:
+            return O.vstoredb
+        return 0
+    if lane_bytes == 2:
+        if op == O.storeh:
+            return O.vstore
+        if op == O.storeb:
+            return O.vstorehb
+        return 0
+    if lane_bytes == 1 and op == O.storeb:
+        return O.vstore
+    return 0
 
 
 def _vecop(op: int, k: int, elem_bytes: int, has_vmulw: bool) -> int:
@@ -273,6 +394,9 @@ class _Ii:
     shift_n: int = 0
     va0: Ref = R
     va1: Ref = R
+    mem_bytes: int = 0
+    rep: int = 0
+    off_c: int = 0
 
 
 @dc.dataclass(slots=True)
@@ -315,12 +439,16 @@ class _Vectorizer:
         self._head_nins: int = 0
         self._guard: Blk = self._loop
         self._vpre: Blk = self._loop
+        self._vloop: Blk = self._loop
         self._pi: list[_Pi] = []
         self._ii: list[_Ii] = []
         self._fp_sels: list[_FpSel] = []
         self._ctrl: _Pi | None = None
         self._ctrl_cc: int = 0
         self._ctrl_ext: int = 0
+        self._ctrl_off_min: int = 0
+        self._ctrl_off_max: int = 0
+        self._ctrl_init_l: Ref = R
         self._splats: list[tuple[Ref, int, Ref]] = []
         self._why: str = ''
         self._dbg_hdr: bool = False
@@ -411,16 +539,40 @@ class _Vectorizer:
 
         elif op in (O.extsw, O.extuw):
             ctrl = self._ctrl
-            if ctrl is None or ctrl.p.cls != KW or not req(ins.arg0, ctrl.p.to):
+            if ctrl is None or ctrl.p.cls != KW:
                 return False, 0
+            off_c = 0
+            if not req(ins.arg0, ctrl.p.to):
+                if self._whr(ins.arg0) != _XINS:
+                    return False, 0
+                oi = self._body_ins[self._idx[ref_val(ins.arg0)]]
+                if oi.cls != KW or oi.op not in (O.add, O.sub):
+                    return False, 0
+                if req(oi.arg0, ctrl.p.to) and (cb := is_con_bits(self._fn, oi.arg1)) is not None:
+                    off_c = -wrap32(cb) if oi.op == O.sub else wrap32(cb)
+                elif oi.op == O.add and req(oi.arg1, ctrl.p.to) and (cb := is_con_bits(self._fn, oi.arg0)) is not None:
+                    off_c = wrap32(cb)
+                else:
+                    return False, 0
+                if not -64 <= off_c <= 64:
+                    return False, 0
             if op == O.extsw:
                 if self._ctrl_cc not in (CISLT, CINE) or self._ctrl_ext not in (0, O.extsw):
+                    return False, 0
+                if off_c != 0 and self._ctrl_cc != CISLT:
                     return False, 0
                 self._ctrl_ext = O.extsw
             else:
                 if self._ctrl_cc not in (CIULT, CINE) or self._ctrl_ext not in (0, O.extuw):
                     return False, 0
+                if off_c != 0 and self._ctrl_cc != CIULT:
+                    return False, 0
                 self._ctrl_ext = O.extuw
+            x.off_c = off_c
+            if off_c < self._ctrl_off_min:
+                self._ctrl_off_min = off_c
+            if off_c > self._ctrl_off_max:
+                self._ctrl_off_max = off_c
             st = ctrl.step
 
         else:
@@ -430,7 +582,42 @@ class _Vectorizer:
         x.step = st
         return True, st
 
-    def _vecarg(self, r: Ref, k: int, i: Ins | None) -> bool:
+    def _in_loop_bids(self) -> tuple[int, ...]:
+        blk_l = self._loop
+        tail = self._tail
+        return (blk_l.id,) if tail is blk_l else (blk_l.id, tail.id)
+
+    def _all_in_loop_uses_are(self, r: Ref, pred: ta.Callable[[Ins], bool]) -> bool:
+        if ref_type(r) != RTMP or ref_val(r) < TMP0:
+            return False
+        t = self._fn.tmp[ref_val(r)]
+        if t.nuse == 0:
+            return False
+        bids = self._in_loop_bids()
+        use_tag = self._fn.use_tag
+        use_obj = self._fn.use_obj
+        found = 0
+        for uidx in range(t.use_off, t.use_off + t.nuse):
+            tag = use_tag[uidx]
+            if (tag & USE_BID_MASK) not in bids:
+                continue
+            if (tag >> USE_TY_SHIFT) != UINS:
+                return False
+            ui = use_obj[uidx]
+            if ui is None or not pred(ta.cast(Ins, ui)):
+                return False
+            found += 1
+        return found > 0
+
+    def _ref_rep(self, r: Ref, k: int) -> int:
+        w = self._whr(r)
+        if w == _XINS:
+            return self._ii[self._idx[ref_val(r)]].rep
+        if w == _XOUT and self._elem_bytes == 8 and k == KW:
+            return _REP_S32
+        return _REP_NATIVE
+
+    def _vecarg(self, r: Ref, k: int, i: Ins | None, *, allow_rep: int = _REP_NATIVE) -> bool:
         """Whether `r` is a legal operand of element class `k` for widened instruction `i`."""
 
         if req(r, R):
@@ -454,49 +641,96 @@ class _Vectorizer:
             x = self._ii[iidx]
             if x.kind not in _VEC_KINDS:
                 return False
-            return self._body_ins[iidx].cls == k
+            if self._body_ins[iidx].cls != k:
+                return False
+            if x.rep == _REP_NATIVE:
+                return True
+            if allow_rep == -1:
+                return x.rep not in (_REP_F32D, _REP_F64S)
+            return bool(x.rep & allow_rep)
         return False
 
-    def _infer_elem_bytes(self) -> int:
-        """Infer a uniform element width in bytes (`8`, `4`, `2`, or `1`) across all loads/stores in `@L`, or `0`."""
+    def _candidate_lane_widths(self) -> list[int]:
+        """Collect candidate vector lane widths (narrowest valid width first) for the current loop."""
 
-        eb = 0
+        max_mem = 0
+        min_lane = 1
+        has_64 = False
         for i in self._body_ins:
             op = i.op
-            cur = 0
             if is_load(op):
-                if op == O.load and i.cls in (KL, KD):
-                    cur = 8
-                elif (op == O.load and i.cls in (KW, KS)) or (op in (O.loadsw, O.loaduw) and i.cls == KW):
-                    cur = 4
-                elif op in (O.loaduh, O.loadsh) and i.cls == KW:
-                    cur = 2
-                elif op in (O.loadub, O.loadsb) and i.cls == KW:
-                    cur = 1
-                else:
+                mb = _load_mem_bytes(op, i.cls)
+                if not mb:
                     self._why = 'load is not a consecutive 64/32/16/8-bit load'
-                    return 0
+                    return []
+                if mb > max_mem:
+                    max_mem = mb
+                if i.cls in (KL, KD):
+                    min_lane = max(min_lane, 8)
+                    has_64 = True
             elif is_store(op):
-                if op in (O.storel, O.stored):
-                    cur = 8
-                elif op in (O.storew, O.stores):
-                    cur = 4
-                elif op == O.storeh:
-                    cur = 2
-                elif op == O.storeb:
-                    cur = 1
-                else:
+                mb = _STORE_MEM_BYTES.get(op, 0)
+                if not mb:
                     self._why = 'store is not a consecutive 64/32/16/8-bit store'
-                    return 0
-            if cur:
-                if eb == 0:
-                    eb = cur
-                elif eb != cur:
-                    self._why = 'mixed element widths in loop'
-                    return 0
-        if eb == 0:
+                    return []
+                if mb > max_mem:
+                    max_mem = mb
+                if mb == 8:
+                    has_64 = True
+            elif op in (O.exts, O.truncd, O.dtosi, O.sqrtd):
+                min_lane = max(min_lane, 8)
+                has_64 = True
+            elif op == O.swtof:
+                if i.cls == KD:
+                    min_lane = max(min_lane, 8)
+                    has_64 = True
+                elif i.cls == KS:
+                    min_lane = max(min_lane, 4)
+            elif op == O.stosi:
+                min_lane = max(min_lane, 4)
+            elif op in (O.extsw, O.extuw):
+                has_64 = True
+
+        if max_mem == 0:
             self._why = 'no memory access to widen'
-        return eb
+            return []
+
+        # Inspect header phis for non-IV reduction widths (e.g. i32/i64/f64 sum over narrow elements).
+        tail = self._tail
+        p = self._loop.phi
+        while p is not None:
+            if p.narg == 2:
+                a = 0 if p.blk[0] is tail else 1
+                if p.blk[a] is tail:
+                    nxt = p.arg[a]
+                    if ref_type(nxt) == RTMP and ref_val(nxt) >= TMP0:
+                        ni = self._fn.tmp[ref_val(nxt)].def_
+                        is_iv = (
+                            ni is not None and
+                            p.cls in (KL, KW) and
+                            ni.cls == p.cls and
+                            ni.op == O.add and
+                            (
+                                (req(ni.arg0, p.to) and is_con_bits(self._fn, ni.arg1) is not None) or
+                                (req(ni.arg1, p.to) and is_con_bits(self._fn, ni.arg0) is not None)
+                            )
+                        )
+                        if not is_iv:
+                            if p.cls in (KL, KD):
+                                min_lane = max(min_lane, 8)
+                                has_64 = True
+                            elif p.cls == KS:
+                                min_lane = max(min_lane, 4)
+                            elif p.cls == KW and ni is not None and ni.op == O.add:
+                                # Unwrapped KW add reduction requires 32-bit lanes.
+                                min_lane = max(min_lane, 4)
+            p = p.link
+
+        lo = max(max_mem, min_lane)
+        cands = [w for w in (1, 2, 4) if w >= lo]
+        if lo <= 8 and (lo == 8 or has_64):
+            cands.append(8)
+        return cands
 
     def _is_u8(self, r: Ref) -> bool:
         """Whether `r` is provably an unsigned 8-bit value (`0..255`, upper 24 bits zero)."""
@@ -551,7 +785,9 @@ class _Vectorizer:
         if w == _XINS:
             iidx = self._idx[ref_val(r)]
             ins = self._body_ins[iidx]
-            if ins.op in (O.loaduh, O.extuh):
+            if ins.op in (O.loadub, O.extub, O.loaduh, O.extuh):
+                return True
+            if ins.op in (O.add, O.mul) and self._is_u8(ins.arg0) and self._is_u8(ins.arg1):
                 return True
             if ins.op == O.and_:
                 if (cb := is_con_bits(self._fn, ins.arg1)) is not None and 0 <= (cb & 0xFFFFFFFF) <= 0xFFFF:
@@ -565,7 +801,11 @@ class _Vectorizer:
                 cb = is_con_bits(self._fn, ins.arg1)
                 if cb is not None and 1 <= (cb & 31) < 16:
                     return self._is_u16(ins.arg0)
-            if self._ii[iidx].vop in (O.vminuh, O.vmaxuh):
+            if ins.op == O.sar:
+                cb = is_con_bits(self._fn, ins.arg1)
+                if cb is not None and 1 <= (cb & 31) < 16:
+                    return self._is_u16(ins.arg0)
+            if self._ii[iidx].vop in (O.vminuh, O.vmaxuh, O.vminub, O.vmaxub):
                 return True
         return False
 
@@ -580,13 +820,20 @@ class _Vectorizer:
         if w == _XINS:
             iidx = self._idx[ref_val(r)]
             ins = self._body_ins[iidx]
-            if ins.op in (O.loadsh, O.extsh):
+            if ins.op in (O.loadub, O.extub, O.loadsb, O.extsb, O.loadsh, O.extsh):
+                return True
+            if ins.op in (O.add, O.sub):
+                if (self._is_u8(ins.arg0) or self._is_s8(ins.arg0)) and (
+                        self._is_u8(ins.arg1) or self._is_s8(ins.arg1)
+                ):
+                    return True
+            if ins.op == O.mul and self._is_s8(ins.arg0) and self._is_s8(ins.arg1):
                 return True
             if ins.op == O.sar:
                 cb = is_con_bits(self._fn, ins.arg1)
                 if cb is not None and 1 <= (cb & 31) < 16:
                     return self._is_s16(ins.arg0)
-            if self._ii[iidx].vop in (O.vminsh, O.vmaxsh):
+            if self._ii[iidx].vop in (O.vminsh, O.vmaxsh, O.vminsb, O.vmaxsb, O.vminub, O.vmaxub):
                 return True
         return False
 
@@ -690,20 +937,86 @@ class _Vectorizer:
                 return O.vshlh, n
             if op == O.shr and self._is_u16(i.arg0):
                 return O.vshrh, n
-            if op == O.sar and self._is_s16(i.arg0):
-                return O.vsarh, n
+            if op == O.sar:
+                if self._is_u16(i.arg0):
+                    return O.vshrh, n
+                if self._is_s16(i.arg0):
+                    return O.vsarh, n
             return 0, 0
         return 0, 0
 
-    def _prescan_sel_minmax(self, ci: Ins, elem_bytes: int, has_vmulw: bool) -> None:
-        """Recognize `cmp; sel0; sel1...` integer min/max idioms in `@L` before main body classification."""
+    def _is_neg_of(self, r: Ref, x: Ref, k: int) -> int:
+        """If `r` is `-x` (a `neg x` or `sub 0, x` loop ins of class `k`), return its body index, else `-1`."""
 
-        if elem_bytes not in (1, 2, 4):
-            return
+        if self._whr(r) != _XINS:
+            return -1
+        idx = self._idx[ref_val(r)]
+        ni = self._body_ins[idx]
+        if ni.cls != k:
+            return -1
+        if ni.op == O.neg and req(ni.arg0, x):
+            return idx
+        if ni.op == O.sub and req(ni.arg1, x) and (cb := is_con_bits(self._fn, ni.arg0)) is not None and cb == 0:
+            return idx
+        return -1
+
+    def _match_sel_int_abs(
+            self,
+            ck: int,
+            cc: int,
+            a: Ref,
+            b: Ref,
+            tval: Ref,
+            fval: Ref,
+            elem_bytes: int,
+    ) -> tuple[int, Ref, int]:
+        """Match `cmp(x, 0); sel0; sel1(-x, x)` as integer vector abs; returns `(vop, x_ref, neg_idx)`."""
+
+        if cc not in _INT_SIGNED_ORD:
+            return 0, R, -1
+        ca = is_con_bits(self._fn, a)
+        cb = is_con_bits(self._fn, b)
+        if cb is not None and (wrap32(cb) if ck == KW else cb) == 0:
+            x = a
+        elif ca is not None and (wrap32(ca) if ck == KW else ca) == 0:
+            x = b
+            cc = cmpop(cc)
+        else:
+            return 0, R, -1
+
+        ux = self._unwrap_narrow_ext(x, elem_bytes) if ck == KW else x
+        if cc in (CISLT, CISLE):
+            neg_idx = self._is_neg_of(tval, x, ck)
+            if neg_idx < 0 and not req(ux, x):
+                neg_idx = self._is_neg_of(tval, ux, ck)
+            if neg_idx < 0 or not (req(fval, x) or req(self._unwrap_narrow_ext(fval, elem_bytes), ux)):
+                return 0, R, -1
+        else:
+            neg_idx = self._is_neg_of(fval, x, ck)
+            if neg_idx < 0 and not req(ux, x):
+                neg_idx = self._is_neg_of(fval, ux, ck)
+            if neg_idx < 0 or not (req(tval, x) or req(self._unwrap_narrow_ext(tval, elem_bytes), ux)):
+                return 0, R, -1
+
+        if ck == KL and elem_bytes == 8:
+            return O.vabsl, x, neg_idx
+        if ck == KW and elem_bytes == 4:
+            return O.vabsw, x, neg_idx
+        if ck == KW and elem_bytes == 2 and self._is_s16(ux):
+            return O.vabsh, ux, neg_idx
+        if ck == KW and elem_bytes == 1 and self._is_s8(ux):
+            return O.vabsb, ux, neg_idx
+        return 0, R, -1
+
+    def _prescan_patterns(self, ci: Ins, elem_bytes: int, has_vmulw: bool) -> None:  # noqa: C901
+        """Recognize `sel` integer min/max/abs, bit-hack integer abs, and bit-cast FP abs/neg before main scan."""
+
         body = self._body_ins
         nins = len(body)
         fn = self._fn
         fp_cmp = self._fp_cmp
+
+        # 1. `cmp; sel0; sel1...` -> integer min/max or integer abs
         n = 0
         while n < nins:
             i = body[n]
@@ -727,38 +1040,142 @@ class _Vectorizer:
                 n = m
                 continue
             ok_c, ck_c, cc_c = is_cmp(cmp_i.op)
-            if not ok_c or ck_c != KW or (cc_c not in _INT_SIGNED_ORD and cc_c not in _INT_UNSIGNED_ORD):
+            if not ok_c or ck_c not in (KW, KL) or (cc_c not in _INT_SIGNED_ORD and cc_c not in _INT_UNSIGNED_ORD):
                 n = m
                 continue
-            matched: list[tuple[int, int, Ref, Ref]] = []
+            matched_mm: list[tuple[int, int, int, Ref, Ref, int]] = []
             for sidx in range(n + 1, m):
                 si = body[sidx]
-                if si.cls != KW or self._whr(si.to) != _XINS:
-                    matched.clear()
+                if si.cls != ck_c or self._whr(si.to) != _XINS:
+                    matched_mm.clear()
                     break
-                vop, va0, va1 = self._match_int_minmax_vop(
-                    cc_c,
-                    cmp_i.arg0,
-                    cmp_i.arg1,
-                    si.arg0,
-                    si.arg1,
-                    elem_bytes,
-                    has_vmulw,
+                abs_vop, abs_x, neg_idx = self._match_sel_int_abs(
+                    ck_c, cc_c, cmp_i.arg0, cmp_i.arg1, si.arg0, si.arg1, elem_bytes,
                 )
-                if not vop:
-                    matched.clear()
-                    break
-                matched.append((sidx, vop, va0, va1))
-            if matched:
+                if abs_vop:
+                    matched_mm.append((sidx, _KVUNARY, abs_vop, abs_x, R, neg_idx))
+                    continue
+                if ck_c == KW and elem_bytes in (1, 2, 4):
+                    vop, va0, va1 = self._match_int_minmax_vop(
+                        cc_c, cmp_i.arg0, cmp_i.arg1, si.arg0, si.arg1, elem_bytes, has_vmulw,
+                    )
+                    if vop:
+                        matched_mm.append((sidx, _KVMINMAX, vop, va0, va1, -1))
+                        continue
+                matched_mm.clear()
+                break
+            if matched_mm:
                 self._ii[cidx].kind = _KSKIP
                 self._ii[n].kind = _KSKIP
-                for sidx, vop, va0, va1 in matched:
+                for sidx, kind, vop, va0, va1, neg_idx in matched_mm:
                     xs = self._ii[sidx]
-                    xs.kind = _KVMINMAX
+                    xs.kind = kind
                     xs.vop = vop
                     xs.va0 = va0
                     xs.va1 = va1
+                    if neg_idx >= 0 and fn.tmp[ref_val(body[neg_idx].to)].nuse == 1:
+                        self._ii[neg_idx].kind = _KSKIP
             n = m
+
+        # 2. Branchless bit-hack integer abs: `m = sar x, W-1; t = xor x, m; r = sub t, m`
+        for n in range(nins):
+            i = body[n]
+            if self._ii[n].kind != 0 or i.op != O.sub or i.cls not in (KW, KL):
+                continue
+            if self._whr(i.arg0) != _XINS or self._whr(i.arg1) != _XINS:
+                continue
+            tidx = self._idx[ref_val(i.arg0)]
+            midx = self._idx[ref_val(i.arg1)]
+            ti = body[tidx]
+            mi = body[midx]
+            if ti.op != O.xor or ti.cls != i.cls or mi.op != O.sar or mi.cls != i.cls:
+                continue
+            if self._ii[tidx].kind != 0 or self._ii[midx].kind != 0:
+                continue
+            if req(ti.arg0, mi.to):
+                x_ref = ti.arg1
+            elif req(ti.arg1, mi.to):
+                x_ref = ti.arg0
+            else:
+                continue
+            if not req(mi.arg0, x_ref):
+                continue
+            sh = is_con_bits(fn, mi.arg1)
+            if sh is None:
+                continue
+            if fn.tmp[ref_val(ti.to)].nuse != 1 or fn.tmp[ref_val(mi.to)].nuse != 2:
+                continue
+            if i.cls == KL and elem_bytes == 8 and (sh & 63) == 63:
+                vop = O.vabsl
+                vx = x_ref
+            elif i.cls == KW and elem_bytes == 4 and (sh & 31) == 31:
+                vop = O.vabsw
+                vx = x_ref
+            elif i.cls == KW and elem_bytes == 2 and (sh & 31) in (15, 31) and self._is_s16(x_ref):
+                vop = O.vabsh
+                vx = x_ref
+            elif i.cls == KW and elem_bytes == 1 and (sh & 31) in (7, 31) and self._is_s8(x_ref):
+                vop = O.vabsb
+                vx = x_ref
+            else:
+                continue
+            self._ii[midx].kind = _KSKIP
+            self._ii[tidx].kind = _KSKIP
+            xn = self._ii[n]
+            xn.kind = _KVUNARY
+            xn.vop = vop
+            xn.va0 = vx
+
+        # 3. Bit-cast FP abs / neg: `b = cast x; m = and/xor b, mask; r = cast m`
+        for n in range(nins):
+            i = body[n]
+            if self._ii[n].kind != 0 or i.op != O.cast or i.cls not in (KD, KS):
+                continue
+            if (i.cls == KD and elem_bytes != 8) or (i.cls == KS and elem_bytes != 4):
+                continue
+            if self._whr(i.arg0) != _XINS:
+                continue
+            midx = self._idx[ref_val(i.arg0)]
+            mi = body[midx]
+            icls = KL if i.cls == KD else KW
+            if mi.cls != icls or mi.op not in (O.and_, O.xor) or self._ii[midx].kind != 0:
+                continue
+            if fn.tmp[ref_val(mi.to)].nuse != 1:
+                continue
+            b_ref, c_ref = mi.arg0, mi.arg1
+            if ref_type(b_ref) == RCON:
+                b_ref, c_ref = c_ref, b_ref
+            cb = is_con_bits(fn, c_ref)
+            if cb is None or self._whr(b_ref) != _XINS:
+                continue
+            bidx = self._idx[ref_val(b_ref)]
+            bi = body[bidx]
+            if bi.op != O.cast or bi.cls != icls or self._ii[bidx].kind != 0:
+                continue
+            if fn.tmp[ref_val(bi.to)].nuse != 1:
+                continue
+            if i.cls == KD:
+                u = cb & 0xFFFFFFFFFFFFFFFF
+                if mi.op == O.and_ and u == 0x7FFFFFFFFFFFFFFF:
+                    vop = O.vabsd
+                elif mi.op == O.xor and u == 0x8000000000000000:
+                    vop = O.vnegd
+                else:
+                    continue
+            else:
+                u = cb & 0xFFFFFFFF
+                if mi.op == O.and_ and u == 0x7FFFFFFF:
+                    vop = O.vabss
+                elif mi.op == O.xor and u == 0x80000000:
+                    vop = O.vnegs
+                else:
+                    continue
+            self._ii[bidx].kind = _KSKIP
+            self._ii[midx].kind = _KSKIP
+            xn = self._ii[n]
+            xn.kind = _KVUNARY
+            xn.vop = vop
+            xn.va0 = bi.arg0
 
     def _classify_phis(self, elem_bytes: int) -> bool:
         fn = self._fn
@@ -909,12 +1326,21 @@ class _Vectorizer:
         x = self._ii[iidx]
         if req(x.v0, R):
             ins = self._body_ins[iidx]
-            a0 = self._first(ins.arg0)
-            if ins.op == O.copy:
-                x.v0 = a0
+            if ins.op in (O.extsw, O.extuw) and self._ctrl is not None and self._ctrl.p.cls == KW:
+                if x.off_c != 0:
+                    x.v0 = self._emit_ins(self._guard, O.add, KL, self._ctrl_init_l, get_con(x.off_c, self._fn))
+                elif req(ins.arg0, self._ctrl.p.to):
+                    x.v0 = self._ctrl_init_l
+                else:
+                    a0 = self._first(ins.arg0)
+                    x.v0 = self._emit_ins(self._guard, ins.op, ins.cls, a0, R)
             else:
-                a1 = R if req(ins.arg1, R) else self._first(ins.arg1)
-                x.v0 = self._emit_ins(self._guard, ins.op, ins.cls, a0, a1)
+                a0 = self._first(ins.arg0)
+                if ins.op == O.copy:
+                    x.v0 = a0
+                else:
+                    a1 = R if req(ins.arg1, R) else self._first(ins.arg1)
+                    x.v0 = self._emit_ins(self._guard, ins.op, ins.cls, a0, a1)
         return x.v0
 
     def _smap(self, r: Ref) -> Ref:
@@ -926,10 +1352,23 @@ class _Vectorizer:
             check(not req(v, R))
             return v
         if w == _XINS:
-            v = self._ii[self._idx[ref_val(r)]].v
-            check(not req(v, R))
-            return v
+            x = self._ii[self._idx[ref_val(r)]]
+            if x.kind == _KIVN and req(x.v, R):
+                # An address expression CSE'd with an IV increment (`i + 1` / `p + stride`) still means
+                # one scalar step ahead of the current vector base, not `vf` steps ahead.
+                q_iv = next(q for q in self._pi if req(q.next_, r))
+                x.v = self._emit_ins(self._vloop, O.add, KL, q_iv.vphi, get_con(wrap64(q_iv.step), self._fn))
+            check(not req(x.v, R))
+            return x.v
         return r
+
+    def _splat_key_op(self, k: int) -> int:
+        if self._elem_bytes == 8:
+            if k == KW:
+                return O.vsplatl
+            if k == KS:
+                return O.vsplatd
+        return _splatop(k, self._elem_bytes)
 
     def _vmap(self, r: Ref, k: int) -> Ref:
         if req(r, R):
@@ -937,12 +1376,21 @@ class _Vectorizer:
         w = self._whr(r)
         if w in (_XPHI, _XINS, _XSEL):
             return self._smap(r)
-        sop = _splatop(k, self._elem_bytes)
+        src = r
+        sop: int
+        if self._elem_bytes == 8 and k == KW:
+            src = self._emit_ins(self._vpre, O.extsw, KL, r, R)
+            sop = O.vsplatl
+        elif self._elem_bytes == 8 and k == KS:
+            src = self._emit_ins(self._vpre, O.exts, KD, r, R)
+            sop = O.vsplatd
+        else:
+            sop = _splatop(k, self._elem_bytes)
         for sr, sk, sv in self._splats:
-            if req(sr, r) and sk == sop:
+            if req(sr, src) and sk == sop:
                 return sv
-        v = self._emit_ins(self._vpre, sop, KV, r, R)
-        self._splats.append((r, sop, v))
+        v = self._emit_ins(self._vpre, sop, KV, src, R)
+        self._splats.append((src, sop, v))
         return v
 
     def _mkblk(self, sfx: str) -> Blk:
@@ -1034,14 +1482,40 @@ class _Vectorizer:
         self._fp_sels = sels
         return True
 
-    def _try_loop(self) -> bool:  # noqa: C901
+    def _clear_loop_state(self) -> None:
+        b = self._loop
+        p = b.phi
+        while p is not None:
+            pv = ref_val(p.to)
+            if pv < self._ntmp0:
+                self._where[pv] = _XOUT
+            p = p.link
+        if self._tail is not b:
+            p = self._tail.phi
+            while p is not None:
+                pv = ref_val(p.to)
+                if pv < self._ntmp0:
+                    self._where[pv] = _XOUT
+                p = p.link
+        for i in self._body_ins:
+            if ref_type(i.to) == RTMP:
+                tv = ref_val(i.to)
+                if tv < self._ntmp0:
+                    self._where[tv] = _XOUT
+
+    def _try_loop(self, elem_bytes: int) -> bool:  # noqa: C901
         fn = self._fn
         blk_l = self._loop
         tail = self._tail
         vbytes = self._target.vbytes
+        self._elem_bytes = elem_bytes
+        self._ii = [_Ii() for _ in range(len(self._body_ins))]
         self._ctrl = None
         self._ctrl_cc = 0
         self._ctrl_ext = 0
+        self._ctrl_off_min = 0
+        self._ctrl_off_max = 0
+        self._ctrl_init_l = R
         self._fp_sels = []
 
         # 1. Shape of the loop: rotated loop with one preheader and one back-edge from `tail` to `blk_l`.
@@ -1054,11 +1528,6 @@ class _Vectorizer:
         if pred is blk_l or pred is tail:
             return False
 
-        # 1b. Determine uniform element width (8, 4, 2, or 1 bytes) across all memory ops in the loop.
-        elem_bytes = self._infer_elem_bytes()
-        if not elem_bytes:
-            return False
-        self._elem_bytes = elem_bytes
         vf = vbytes // elem_bytes
 
         # 2. Classify phis (inductions and reductions).
@@ -1101,7 +1570,7 @@ class _Vectorizer:
         if ck == KW:
             if ctrl.step != 1:
                 return False
-        elif ctrl.step not in (1, elem_bytes):
+        elif ctrl.step not in (1, 2, 4, 8):
             return False
         if cc not in (CISLT, CIULT, CINE):
             return False
@@ -1114,7 +1583,7 @@ class _Vectorizer:
         nmem = 0
         has_vmulw = self._target.has_vmulw
         splat_keys: set[tuple[Ref, int]] = set()
-        self._prescan_sel_minmax(ci, elem_bytes, has_vmulw)
+        self._prescan_patterns(ci, elem_bytes, has_vmulw)
         nins = len(self._body_ins)
         for n, i in enumerate(self._body_ins):
             if n == self._head_nins and self._fp_cmp is not None:
@@ -1131,29 +1600,66 @@ class _Vectorizer:
                 if not self._vecarg(x.va0, KW, i) or not self._vecarg(x.va1, KW, i):
                     return False
                 if self._whr(x.va0) == _XOUT:
-                    splat_keys.add((x.va0, _splatop(KW, elem_bytes)))
+                    splat_keys.add((x.va0, self._splat_key_op(KW)))
                 if self._whr(x.va1) == _XOUT:
-                    splat_keys.add((x.va1, _splatop(KW, elem_bytes)))
+                    splat_keys.add((x.va1, self._splat_key_op(KW)))
+                continue
+            if x.kind == _KVUNARY:
+                self._why = 'operation or operand cannot be widened'
+                if not self._vecarg(x.va0, i.cls, i):
+                    return False
+                if self._whr(x.va0) == _XOUT:
+                    splat_keys.add((x.va0, self._splat_key_op(i.cls)))
                 continue
             if is_store(op):
                 self._why = 'store is not a consecutive 64/32/16/8-bit store'
+                mb = _STORE_MEM_BYTES.get(op, 0)
+                st_vop = _narrow_store_op(op, elem_bytes)
+                if not mb or not st_vop:
+                    return False
                 k = _STORE_CLS[op]
                 ok_aff, st = self._affine(i.arg1)
-                if not ok_aff or st != elem_bytes:
+                if not ok_aff or st != mb:
                     return False
-                if not self._vecarg(i.arg0, k, i):
-                    return False
+                if elem_bytes == 8 and op == O.stores:
+                    if not self._vecarg(i.arg0, KS, i, allow_rep=_REP_F64S):
+                        return False
+                elif elem_bytes == 8 and k == KW:
+                    if not self._vecarg(i.arg0, KW, i, allow_rep=-1):
+                        return False
+                else:
+                    if not self._vecarg(i.arg0, k, i):
+                        return False
                 if self._whr(i.arg0) == _XOUT:
-                    splat_keys.add((i.arg0, _splatop(k, elem_bytes)))
+                    splat_keys.add((i.arg0, self._splat_key_op(k)))
                 x.kind = _KSTORE
+                x.vop = st_vop
+                x.mem_bytes = mb
                 nmem += 1
                 continue
             if is_load(op):
                 self._why = 'load is not a consecutive 64/32/16/8-bit load'
+                mb = _load_mem_bytes(op, i.cls)
+                if not mb:
+                    return False
                 ok_aff, st = self._affine(i.arg0)
-                if not ok_aff or st != elem_bytes:
+                if not ok_aff or st != mb:
+                    return False
+                prefer_u32 = (
+                    elem_bytes == 8 and
+                    op == O.load and
+                    i.cls == KW and
+                    self._all_in_loop_uses_are(i.to, lambda u: u.op == O.extuw)
+                )
+                ld_vop, rep = _widen_load_info(op, i.cls, elem_bytes, prefer_u32=prefer_u32)
+                if not ld_vop:
+                    return False
+                if rep == _REP_F32D and not self._all_in_loop_uses_are(i.to, lambda u: u.op == O.exts):
                     return False
                 x.kind = _KLOAD
+                x.vop = ld_vop
+                x.mem_bytes = mb
+                x.rep = rep
                 nmem += 1
                 continue
             self._why = 'instruction has no result'
@@ -1166,36 +1672,180 @@ class _Vectorizer:
             if ok_aff:
                 x.kind = _KSCAL
                 continue
-            self._why = 'operation or operand cannot be widened'
+            # A KW `ctrl.p.to +/- c` used solely by affine `extsw`/`extuw` stencil addressing stays skipped.
             if (
-                    (elem_bytes == 1 and op in (O.extub, O.extsb) and i.cls == KW) or
-                    (elem_bytes == 2 and op in (O.extuh, O.extsh) and i.cls == KW)
+                    ctrl.p.cls == KW and
+                    i.cls == KW and
+                    op in (O.add, O.sub) and
+                    self._all_in_loop_uses_are(i.to, lambda u: u.op in (O.extsw, O.extuw))
             ):
+                oc = None
+                if req(i.arg0, ctrl.p.to) and (cb := is_con_bits(fn, i.arg1)) is not None:
+                    oc = -wrap32(cb) if op == O.sub else wrap32(cb)
+                elif op == O.add and req(i.arg1, ctrl.p.to) and (cb := is_con_bits(fn, i.arg0)) is not None:
+                    oc = wrap32(cb)
+                if oc is not None and -64 <= oc <= 64:
+                    x.kind = _KSKIP
+                    continue
+            self._why = 'operation or operand cannot be widened'
+
+            # Widening/narrowing conversions & sub-word extensions.
+            if elem_bytes == 8:
+                if op == O.exts and i.cls == KD:
+                    if not self._vecarg(i.arg0, KS, i, allow_rep=_REP_F32D):
+                        return False
+                    x.kind = _KVPASS
+                    continue
+                if op == O.truncd and i.cls == KS:
+                    if not self._vecarg(i.arg0, KD, i):
+                        return False
+                    if not self._all_in_loop_uses_are(i.to, lambda u: u.op == O.stores and req(u.arg0, i.to)):
+                        return False
+                    if self._whr(i.arg0) == _XOUT:
+                        splat_keys.add((i.arg0, self._splat_key_op(KD)))
+                    x.kind = _KVPASS
+                    x.rep = _REP_F64S
+                    continue
+                if op == O.extsw and i.cls == KL:
+                    if not self._vecarg(i.arg0, KW, i, allow_rep=_REP_S32):
+                        return False
+                    if self._whr(i.arg0) == _XOUT:
+                        splat_keys.add((i.arg0, self._splat_key_op(KW)))
+                    x.kind = _KVPASS
+                    continue
+                if op == O.extuw and i.cls == KL:
+                    if not self._vecarg(i.arg0, KW, i, allow_rep=_REP_U32):
+                        return False
+                    if self._whr(i.arg0) == _XOUT:
+                        splat_keys.add((i.arg0, self._splat_key_op(KW)))
+                    x.kind = _KVPASS
+                    continue
+                if op == O.swtof and i.cls == KD:
+                    if not self._vecarg(i.arg0, KW, i, allow_rep=-1):
+                        return False
+                    if self._whr(i.arg0) == _XOUT:
+                        splat_keys.add((i.arg0, self._splat_key_op(KW)))
+                    x.kind = _KVUNARY
+                    x.vop = O.vswtofd
+                    x.va0 = i.arg0
+                    continue
+                if op == O.dtosi and i.cls == KW:
+                    if not self._vecarg(i.arg0, KD, i):
+                        return False
+                    if self._whr(i.arg0) == _XOUT:
+                        splat_keys.add((i.arg0, self._splat_key_op(KD)))
+                    x.kind = _KVUNARY
+                    x.vop = O.vdtosiw
+                    x.va0 = i.arg0
+                    x.rep = _REP_S32
+                    continue
+                if op in (O.extub, O.extuh) and i.cls in (KW, KL):
+                    ok_ext = self._is_u8(i.arg0) if op == O.extub else self._is_u16(i.arg0)
+                    if ok_ext and self._vecarg(i.arg0, KW, i, allow_rep=_REP_U32):
+                        x.kind = _KVPASS
+                        x.rep = _REP_NATIVE if i.cls == KL else _REP_SU32
+                        continue
+                # Low-32-bit modular KW arithmetic inside a 64-bit lane loop (feeds vswtofd / vstoreqw / vstoreqh).
+                if i.cls == KW and op in _KW_MODULAR_OPS:
+                    if (
+                            not self._vecarg(i.arg0, KW, i, allow_rep=-1) or
+                            not self._vecarg(i.arg1, KW, i, allow_rep=-1)
+                    ):
+                        return False
+                    if self._whr(i.arg0) == _XOUT:
+                        splat_keys.add((i.arg0, self._splat_key_op(KW)))
+                    if not req(i.arg1, R) and self._whr(i.arg1) == _XOUT:
+                        splat_keys.add((i.arg1, self._splat_key_op(KW)))
+                    x.kind = _KVEC
+                    x.vop = _VEC_OP_64[(op, KL)]
+                    x.rep = _REP_LO32
+                    continue
+
+            if elem_bytes == 4:
+                if op == O.swtof and i.cls == KS:
+                    if not self._vecarg(i.arg0, KW, i):
+                        return False
+                    if self._whr(i.arg0) == _XOUT:
+                        splat_keys.add((i.arg0, self._splat_key_op(KW)))
+                    x.kind = _KVUNARY
+                    x.vop = O.vswtofs
+                    x.va0 = i.arg0
+                    continue
+                if op == O.stosi and i.cls == KW:
+                    if not self._vecarg(i.arg0, KS, i):
+                        return False
+                    if self._whr(i.arg0) == _XOUT:
+                        splat_keys.add((i.arg0, self._splat_key_op(KS)))
+                    x.kind = _KVUNARY
+                    x.vop = O.vstosiw
+                    x.va0 = i.arg0
+                    continue
+                if op in (O.extub, O.extsb, O.extuh, O.extsh) and i.cls == KW:
+                    if not self._vecarg(i.arg0, KW, i):
+                        return False
+                    if self._whr(i.arg0) == _XOUT:
+                        splat_keys.add((i.arg0, self._splat_key_op(KW)))
+                    noop = (
+                        (op == O.extub and self._is_u8(i.arg0)) or
+                        (op == O.extsb and self._is_s8(i.arg0)) or
+                        (op == O.extuh and self._is_u16(i.arg0)) or
+                        (op == O.extsh and self._is_s16(i.arg0))
+                    )
+                    if noop:
+                        x.kind = _KVPASS
+                    else:
+                        x.kind = _KVEXT
+                        x.vop = op
+                        if op in (O.extub, O.extuh):
+                            mask_c = get_con(0xFF if op == O.extub else 0xFFFF, fn)
+                            splat_keys.add((mask_c, self._splat_key_op(KW)))
+                    continue
+
+            if elem_bytes == 2 and op in (O.extub, O.extsb, O.extuh, O.extsh) and i.cls == KW:
                 if not self._vecarg(i.arg0, KW, i):
                     return False
                 if self._whr(i.arg0) == _XOUT:
-                    splat_keys.add((i.arg0, _splatop(KW, elem_bytes)))
+                    splat_keys.add((i.arg0, self._splat_key_op(KW)))
+                if op in (O.extuh, O.extsh) or (op == O.extub and self._is_u8(i.arg0)) or (
+                        op == O.extsb and self._is_s8(i.arg0)
+                ):
+                    x.kind = _KVPASS
+                else:
+                    x.kind = _KVEXT
+                    x.vop = op
+                    if op == O.extub:
+                        splat_keys.add((get_con(0xFF, fn), self._splat_key_op(KW)))
+                continue
+
+            if elem_bytes == 1 and op in (O.extub, O.extsb) and i.cls == KW:
+                if not self._vecarg(i.arg0, KW, i):
+                    return False
+                if self._whr(i.arg0) == _XOUT:
+                    splat_keys.add((i.arg0, self._splat_key_op(KW)))
                 x.kind = _KVPASS
                 continue
+
             if op in (O.shl, O.shr, O.sar):
                 sh_vop, sh_n = self._match_shift(i, elem_bytes)
                 if not sh_vop or not self._vecarg(i.arg0, i.cls, i):
                     return False
                 if self._whr(i.arg0) == _XOUT:
-                    splat_keys.add((i.arg0, _splatop(i.cls, elem_bytes)))
+                    splat_keys.add((i.arg0, self._splat_key_op(i.cls)))
                 x.kind = _KVSHIFT
                 x.vop = sh_vop
                 x.shift_n = sh_n
                 continue
-            if not _vecop(op, i.cls, elem_bytes, has_vmulw):
+            vop = _vecop(op, i.cls, elem_bytes, has_vmulw)
+            if not vop:
                 return False
             if not self._vecarg(i.arg0, i.cls, i) or not self._vecarg(i.arg1, i.cls, i):
                 return False
             if self._whr(i.arg0) == _XOUT:
-                splat_keys.add((i.arg0, _splatop(i.cls, elem_bytes)))
+                splat_keys.add((i.arg0, self._splat_key_op(i.cls)))
             if not req(i.arg1, R) and self._whr(i.arg1) == _XOUT:
-                splat_keys.add((i.arg1, _splatop(i.cls, elem_bytes)))
+                splat_keys.add((i.arg1, self._splat_key_op(i.cls)))
             x.kind = _KVEC
+            x.vop = vop
 
         self._why = 'no memory access to widen'
         if nmem == 0:
@@ -1204,14 +1854,18 @@ class _Vectorizer:
         if len(splat_keys) > _MAX_SPLATS:
             return False
 
-        # 5. Collect runtime memory overlap checks for every (store, other access) pair with distinct addresses.
+        # 5. Collect runtime memory overlap checks for every (store, other access) pair.
+        # Same-stride pairs use a sliding-window check `|s0 - a0| >= s_mb * VF` (skipping identical SSA addrs);
+        # mixed-stride pairs (`s_mb != a_mb`) require full-range disjointness across the entire vector trip count.
         self._why = 'too many runtime checks'
-        chk: list[tuple[Ref, Ref]] = []
-        chk_seen: set[tuple[Ref, Ref]] = set()
+        chk: list[tuple[Ref, int, Ref, int]] = []
+        chk_seen: set[tuple[Ref, int, Ref, int]] = set()
+        has_mixed_chk = False
         for n in range(nins):
             if self._ii[n].kind != _KSTORE:
                 continue
             d_ref = self._body_ins[n].arg1
+            s_mb = self._ii[n].mem_bytes
             for m in range(nins):
                 if m == n:
                     continue
@@ -1224,15 +1878,18 @@ class _Vectorizer:
                     t_ref = self._body_ins[m].arg0
                 else:
                     continue
-                if req(d_ref, t_ref):
+                a_mb = self._ii[m].mem_bytes
+                if s_mb == a_mb and req(d_ref, t_ref):
                     continue
-                pair = (d_ref, t_ref)
+                pair = (d_ref, s_mb, t_ref, a_mb)
                 if pair in chk_seen:
                     continue
                 if len(chk) == _MAX_CHECKS:
                     return False
                 chk_seen.add(pair)
                 chk.append(pair)
+                if s_mb != a_mb:
+                    has_mixed_chk = True
 
         # Loop is legal: build guard (@G), vector preheader (@VP), vector loop (@V), and middle block (@M).
         saved_nblks = len(fn.blks)
@@ -1244,9 +1901,10 @@ class _Vectorizer:
         blk_v.loop = min(max(blk_l.loop, 1) * 10, _MAX_LOOP_WEIGHT)
         self._guard = blk_g
         self._vpre = blk_vp
+        self._vloop = blk_v
         self._splats = []
 
-        # Guard block: verify enough iterations (rem > cstep * VF) and no runtime overlap (|s0 - a0| >= vbytes).
+        # Guard block: verify enough iterations (rem > cstep * VF) and no runtime overlap.
         cstep = ctrl.step
         vstep = cstep * vf
         if ctrl.p.cls == KW:
@@ -1255,6 +1913,14 @@ class _Vectorizer:
             bound_l = self._emit_ins(blk_g, ext_op, KL, bound, R)
             rem = self._emit_ins(blk_g, O.sub, KL, bound_l, ctrl_init_l)
             g = self._emit_ins(blk_g, O.csgtl, KW, rem, get_con(vstep, fn))
+            if self._ctrl_off_min < 0:
+                lo_lim = (-self._ctrl_off_min) if ext_op == O.extuw else (-0x80000000 - self._ctrl_off_min)
+                t_lo = self._emit_ins(blk_g, O.csgel, KW, ctrl_init_l, get_con(lo_lim, fn))
+                g = self._emit_ins(blk_g, O.and_, KW, g, t_lo)
+            if self._ctrl_off_max > 0:
+                hi_lim = (0x100000000 - self._ctrl_off_max) if ext_op == O.extuw else (0x80000000 - self._ctrl_off_max)
+                t_hi = self._emit_ins(blk_g, O.cslel, KW, bound_l, get_con(hi_lim, fn))
+                g = self._emit_ins(blk_g, O.and_, KW, g, t_hi)
         else:
             ctrl_init_l = ctrl.init
             rem = self._emit_ins(blk_g, O.sub, KL, bound, ctrl_init_l)
@@ -1269,10 +1935,41 @@ class _Vectorizer:
                 t_rem_mask = self._emit_ins(blk_g, O.and_, KL, rem, get_con(cstep - 1, fn))
                 t_align = self._emit_ins(blk_g, O.ceql, KW, t_rem_mask, CON_Z)
                 g = self._emit_ins(blk_g, O.and_, KW, g, t_align)
-        for s_ref, a_ref in chk:
-            diff = self._emit_ins(blk_g, O.sub, KL, self._first(s_ref), self._first(a_ref))
-            diff = self._emit_ins(blk_g, O.add, KL, diff, get_con(vbytes - 1, fn))
-            t_ok = self._emit_ins(blk_g, O.cugel, KW, diff, get_con(2 * vbytes - 1, fn))
+        self._ctrl_init_l = ctrl_init_l
+
+        v_iters: Ref = R
+        t_cnt: Ref = R
+        if has_mixed_chk:
+            t_cnt = self._emit_ins(blk_g, O.sub, KL, rem, get_con(1, fn))
+            t_cnt = self._emit_ins(blk_g, O.and_, KL, t_cnt, get_con(-vstep, fn))
+            cstep_sh = cstep.bit_length() - 1
+            v_iters = self._emit_ins(blk_g, O.shr, KL, t_cnt, get_con(cstep_sh, fn)) if cstep_sh else t_cnt
+            # Prevent 64-bit byte-length overflow in `v_iters * mem_bytes` on adversarial bounds.
+            t_cap = self._emit_ins(blk_g, O.cultl, KW, v_iters, get_con(1 << 56, fn))
+            g = self._emit_ins(blk_g, O.and_, KW, g, t_cap)
+
+        for s_ref, s_mb, a_ref, a_mb in chk:
+            s0 = self._first(s_ref)
+            a0 = self._first(a_ref)
+            if s_mb == a_mb:
+                win = s_mb * vf
+                diff = self._emit_ins(blk_g, O.sub, KL, s0, a0)
+                diff = self._emit_ins(blk_g, O.add, KL, diff, get_con(win - 1, fn))
+                t_ok = self._emit_ins(blk_g, O.cugel, KW, diff, get_con(2 * win - 1, fn))
+            else:
+                s_sh = s_mb.bit_length() - 1
+                a_sh = a_mb.bit_length() - 1
+                s_len = self._emit_ins(blk_g, O.shl, KL, v_iters, get_con(s_sh, fn)) if s_sh else v_iters
+                a_len = self._emit_ins(blk_g, O.shl, KL, v_iters, get_con(a_sh, fn)) if a_sh else v_iters
+                s_lt_a = self._emit_ins(blk_g, O.cultl, KW, s0, a0)
+                d_sa = self._emit_ins(blk_g, O.sub, KL, a0, s0)
+                ok1 = self._emit_ins(blk_g, O.cugel, KW, d_sa, s_len)
+                ok1a = self._emit_ins(blk_g, O.and_, KW, s_lt_a, ok1)
+                a_le_s = self._emit_ins(blk_g, O.culel, KW, a0, s0)
+                d_as = self._emit_ins(blk_g, O.sub, KL, s0, a0)
+                ok2 = self._emit_ins(blk_g, O.cugel, KW, d_as, a_len)
+                ok2a = self._emit_ins(blk_g, O.and_, KW, a_le_s, ok2)
+                t_ok = self._emit_ins(blk_g, O.or_, KW, ok1a, ok2a)
             g = self._emit_ins(blk_g, O.and_, KW, g, t_ok)
 
         guard_always_true = False
@@ -1298,8 +1995,9 @@ class _Vectorizer:
             blk_g.s2 = blk_l
 
         # Vector preheader: compute vector trip limit leaving 1..VF remainder iterations for @L.
-        t_cnt = self._emit_ins(blk_vp, O.sub, KL, rem, get_con(1, fn))
-        t_cnt = self._emit_ins(blk_vp, O.and_, KL, t_cnt, get_con(-vstep, fn))
+        if req(t_cnt, R):
+            t_cnt = self._emit_ins(blk_vp, O.sub, KL, rem, get_con(1, fn))
+            t_cnt = self._emit_ins(blk_vp, O.and_, KL, t_cnt, get_con(-vstep, fn))
         nvec = self._emit_ins(blk_vp, O.add, KL, ctrl_init_l, t_cnt)
         blk_vp.jmp.type = J.jmp
         blk_vp.s1 = blk_v
@@ -1323,28 +2021,58 @@ class _Vectorizer:
             if kind == _KSKIP:
                 continue
             if kind == _KSCAL:
-                if i.op in (O.extsw, O.extuw) and ctrl.p.cls == KW and req(i.arg0, ctrl.p.to):
-                    x.v = ctrl.vphi
+                if i.op in (O.extsw, O.extuw) and ctrl.p.cls == KW:
+                    if x.off_c != 0:
+                        x.v = self._emit_ins(blk_v, O.add, KL, ctrl.vphi, get_con(x.off_c, fn))
+                    elif req(i.arg0, ctrl.p.to):
+                        x.v = ctrl.vphi
+                    else:
+                        x.v = self._emit_ins(blk_v, i.op, i.cls, self._smap(i.arg0), R)
                 else:
                     x.v = self._emit_ins(blk_v, i.op, i.cls, self._smap(i.arg0), self._smap(i.arg1))
             elif kind == _KIVN:
                 q_iv = next(q for q in self._pi if req(q.next_, i.to))
-                x.v = self._emit_ins(blk_v, O.add, KL, q_iv.vphi, get_con(wrap64(q_iv.step * vf), fn))
+                q_iv.vnext = self._emit_ins(blk_v, O.add, KL, q_iv.vphi, get_con(wrap64(q_iv.step * vf), fn))
             elif kind == _KLOAD:
-                x.v = self._emit_ins(blk_v, O.vload, KV, self._smap(i.arg0), R)
+                x.v = self._emit_ins(blk_v, x.vop, KV, self._smap(i.arg0), R)
             elif kind == _KSTORE:
                 sk = _STORE_CLS[i.op]
-                blk_v.ins.append(Ins(O.vstore, KW, R, self._vmap(i.arg0, sk), self._smap(i.arg1)))
+                blk_v.ins.append(Ins(x.vop, KW, R, self._vmap(i.arg0, sk), self._smap(i.arg1)))
             elif kind == _KVPASS:
-                x.v = self._vmap(i.arg0, i.cls)
+                ak = KD if i.op == O.truncd else (KW if i.op in (O.extsw, O.extuw) else i.cls)
+                x.v = self._vmap(i.arg0, ak)
             elif kind == _KVSHIFT:
                 x.v = self._emit_ins(blk_v, x.vop, KV, self._vmap(i.arg0, i.cls), get_con(x.shift_n, fn))
             elif kind == _KVMINMAX:
                 x.v = self._emit_ins(blk_v, x.vop, KV, self._vmap(x.va0, KW), self._vmap(x.va1, KW))
+            elif kind == _KVUNARY:
+                ak = (
+                    KW if x.vop in (O.vswtofs, O.vswtofd) else
+                    KS if x.vop == O.vstosiw else
+                    KD if x.vop == O.vdtosiw else
+                    i.cls
+                )
+                x.v = self._emit_ins(blk_v, x.vop, KV, self._vmap(x.va0, ak), R)
+            elif kind == _KVEXT:
+                src_v = self._vmap(i.arg0, KW)
+                if x.vop == O.extub:
+                    x.v = self._emit_ins(blk_v, O.vand, KV, src_v, self._vmap(get_con(0xFF, fn), KW))
+                elif x.vop == O.extuh:
+                    x.v = self._emit_ins(blk_v, O.vand, KV, src_v, self._vmap(get_con(0xFFFF, fn), KW))
+                elif x.vop == O.extsb:
+                    sh_n = 24 if elem_bytes == 4 else 8
+                    sh_l = O.vshlw if elem_bytes == 4 else O.vshlh
+                    sh_r = O.vsarw if elem_bytes == 4 else O.vsarh
+                    tmp_s = self._emit_ins(blk_v, sh_l, KV, src_v, get_con(sh_n, fn))
+                    x.v = self._emit_ins(blk_v, sh_r, KV, tmp_s, get_con(sh_n, fn))
+                else:
+                    # O.extsh at elem_bytes == 4
+                    tmp_s = self._emit_ins(blk_v, O.vshlw, KV, src_v, get_con(16, fn))
+                    x.v = self._emit_ins(blk_v, O.vsarw, KV, tmp_s, get_con(16, fn))
             elif kind == _KVEC:
                 x.v = self._emit_ins(
                     blk_v,
-                    _vecop(i.op, i.cls, elem_bytes, has_vmulw),
+                    x.vop,
                     KV,
                     self._vmap(i.arg0, i.cls),
                     self._vmap(i.arg1, i.cls),
@@ -1352,14 +2080,15 @@ class _Vectorizer:
             else:
                 die('unreachable')
 
-        vc = self._emit_ins(blk_v, O.cnel, KW, self._smap(ctrl.next_), nvec)
+        vc = self._emit_ins(blk_v, O.cnel, KW, ctrl.vnext, nvec)
         blk_v.jmp.type = J.jnz
         blk_v.jmp.arg = vc
         blk_v.s1 = blk_v
         blk_v.s2 = blk_m
 
         for q in reversed(self._pi):
-            q.vnext = self._smap(q.next_)
+            if not q.isiv:
+                q.vnext = self._smap(q.next_)
             if q.isiv:
                 vinit = ctrl_init_l if q is ctrl else q.init
             else:
@@ -1462,32 +2191,20 @@ class _Vectorizer:
                 b = b.link
                 continue
 
-            self._ii = [_Ii() for _ in range(len(self._body_ins))]
             self._why = ''
-            if self._try_loop():
-                changed = True
-            elif dbg_v:
+            cands = self._candidate_lane_widths()
+            vec_ok = False
+            for lane_b in cands:
+                self._clear_loop_state()
+                if self._try_loop(lane_b):
+                    changed = True
+                    vec_ok = True
+                    break
+            if not vec_ok and dbg_v:
                 self._dbg(f'@{b.name} not vectorized: {self._why}')
 
             # Reset loop-local temp maps before scanning the next block.
-            p = b.phi
-            while p is not None:
-                pv = ref_val(p.to)
-                if pv < self._ntmp0:
-                    self._where[pv] = _XOUT
-                p = p.link
-            if self._tail is not b:
-                p = self._tail.phi
-                while p is not None:
-                    pv = ref_val(p.to)
-                    if pv < self._ntmp0:
-                        self._where[pv] = _XOUT
-                    p = p.link
-            for i in self._body_ins:
-                if ref_type(i.to) == RTMP:
-                    tv = ref_val(i.to)
-                    if tv < self._ntmp0:
-                        self._where[tv] = _XOUT
+            self._clear_loop_state()
 
             b = b.link
 

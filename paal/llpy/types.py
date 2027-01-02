@@ -43,7 +43,9 @@ class MType:
 
     @property
     def load_op(self) -> str | None:
-        if self.is_float or self.bits == 64:
+        if self.is_float:
+            return 'loads' if self.bits == 32 else None
+        if self.bits == 64:
             return None
         if self.bits == 32:
             return 'loadsw' if self.signed else 'loaduw'
@@ -55,7 +57,9 @@ class MType:
 
     @property
     def store_op(self) -> str | None:
-        if self.is_float or self.bits in (64, 32):
+        if self.is_float:
+            return 'stores' if self.bits == 32 else None
+        if self.bits in (64, 32):
             return None
         if self.bits == 16:
             return 'storeh'
@@ -76,6 +80,7 @@ if ta.TYPE_CHECKING:
     u16 = int
     i8 = int
     u8 = int
+    f32 = float
     f64 = float
     ptr = int
     sr = int
@@ -91,6 +96,7 @@ else:
     u16 = MType('u16', Ty.W, 16, signed=False)
     i8 = MType('i8', Ty.W, 8, signed=True)
     u8 = MType('u8', Ty.W, 8, signed=False)
+    f32 = MType('f32', Ty.S, 32, signed=True, is_float=True)
     f64 = MType('f64', Ty.D, 64, signed=True, is_float=True)
     ptr = MType('ptr', Ty.L, 64, signed=False, is_ptr=True)
     sr = MType('sr', Ty.L, 64, signed=False, is_ptr=True)
@@ -106,6 +112,7 @@ else:
         'u16': u16,
         'i8': i8,
         'u8': u8,
+        'f32': f32,
         'f64': f64,
         'ptr': ptr,
         'sr': sr,
@@ -448,6 +455,10 @@ def load_u8(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
     return 0
 
 
+def load_f32(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
+    return 0.0
+
+
 def load_f64(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
     return 0.0
 
@@ -489,6 +500,10 @@ def store_i8(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # p
 
 
 def store_u8(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
+    pass
+
+
+def store_f32(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
     pass
 
 

@@ -15,6 +15,7 @@ from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.ops import MEMBER_STORE_LEAVES
 from ..ir.ops import ArrayAppendInt
+from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolToInt
@@ -121,6 +122,10 @@ def val_fits_mask(lo: int, hi: int) -> int:
         fits |= 2
     if -(1 << 31) <= lo and hi <= (1 << 31) - 1:
         fits |= 4
+    if 0 <= lo and hi <= 65535:
+        fits |= 8
+    if -32768 <= lo and hi <= 32767:
+        fits |= 16
     return fits
 
 
@@ -532,6 +537,21 @@ def _range_byte_item(ctx: RangeCtx, op: BytesItem | ByteArrayItem) -> RangeResul
 
 
 @_consts.on(group='consts')
+def _range_array_int_item(ctx: RangeCtx, op: ArrayIntItem) -> RangeResult:
+    if op.fmt == 'B':
+        return (0, 255)
+    if op.fmt == 'H':
+        return (0, 65535)
+    if op.fmt == 'h':
+        return (-32768, 32767)
+    if op.fmt == 'I':
+        return (0, 0xFFFFFFFF)
+    if op.fmt == 'i':
+        return (-(1 << 31), (1 << 31) - 1)
+    return TOP_RANGE
+
+
+@_consts.on(group='consts')
 def _range_bytes_to_int(ctx: RangeCtx, op: BytesToInt | BytesSliceToInt) -> RangeResult:
     if isinstance(op, BytesSliceToInt) and op.none_mask == 0:
         start_v = op.args[1]
@@ -681,12 +701,11 @@ def _range_range_idx(ctx: RangeCtx, op: RangeIdx) -> RangeResult:
                 elif st_hi <= -1:
                     ctx.sym_le.setdefault(op, set()).add(it_v.args[0])
                     ctx.sym_gt.setdefault(op, set()).add(it_v.args[1])
-            elif (
-                isinstance(it_v, VirtualSeqIter) and
-                is_raw_int_list_val(it_v.args[0]) and
-                not is_raw_float_list_val(it_v.args[0])
-            ):
-                rr = ctx.il_elem_ranges.get(it_v.args[0], TOP_RANGE)
+            elif isinstance(it_v, VirtualSeqIter):
+                if it_v.kind is bytes and it_v.unboxed_int:
+                    rr = (0, 255)
+                elif is_raw_int_list_val(it_v.args[0]) and not is_raw_float_list_val(it_v.args[0]):
+                    rr = ctx.il_elem_ranges.get(it_v.args[0], TOP_RANGE)
     return rr
 
 

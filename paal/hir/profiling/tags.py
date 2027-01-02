@@ -31,12 +31,23 @@ ARRAY_INT_I: int = 13
 ARRAY_INT_U32: int = 15
 ARRAY_INT_Q: int = 17
 ARRAY_INT_B: int = 19
+ARRAY_FLT: int = 21
+ARRAY_INT_H: int = 23
+ARRAY_INT_U16: int = 25
+ARRAY_FLOAT: int = 27
 ARRAY_INT_SENTINELS: tuple[int, ...] = (
     ARRAY_INT,
     ARRAY_INT_I,
     ARRAY_INT_U32,
     ARRAY_INT_Q,
     ARRAY_INT_B,
+    ARRAY_INT_H,
+    ARRAY_INT_U16,
+)
+ARRAY_FLT_SENTINELS: tuple[int, ...] = (
+    ARRAY_FLOAT,
+    ARRAY_DBL,
+    ARRAY_FLT,
 )
 
 # `Callees` low-bit tags

@@ -4,6 +4,8 @@ import typing as ta
 
 from ...ir.ops import O
 from ...ir.ops import is_store
+from ...ir.ops import is_vload
+from ...ir.ops import is_vstore
 from ...ir.types import KV
 from ...ir.types import RMEM
 from ...ir.types import RSLOT
@@ -153,9 +155,9 @@ def reuse_slots(
             ):
                 continue
 
-            st = is_store(i.op) or i.op == O.vstore
+            st = is_store(i.op) or is_vstore(i.op)
             width = (
-                vw if i.op in (O.vstore, O.vload) or i.cls == KV else
+                vw if is_vstore(i.op) or is_vload(i.op) or i.cls == KV else
                 2 if i.op in (O.storel, O.stored) else
                 1 if st else
                 1 + kwide(i.cls)

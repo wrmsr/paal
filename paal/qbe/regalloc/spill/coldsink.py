@@ -7,6 +7,7 @@ from ...analysis.cfg import uniq_blks
 from ...ir.check import nn
 from ...ir.ops import O
 from ...ir.ops import is_store
+from ...ir.ops import is_vstore
 from ...ir.types import RMEM
 from ...ir.types import RSLOT
 from ...ir.types import RTMP
@@ -146,7 +147,7 @@ def sink_cold_spills(
                                     u_set.add(si)
                 continue
 
-            is_st_op = is_store(op) or op == O.vstore
+            is_st_op = is_store(op) or is_vstore(op)
             is_st = is_st_op or (op == O.copy and ref_type(ins.to) == RSLOT)
             r0 = ins.arg0
             r0t = ref_type(r0)
@@ -321,7 +322,7 @@ def sink_cold_spills(
             ins for ins in b.ins
             if not (
                 (
-                    (is_store(ins.op) or ins.op == O.vstore) and
+                    (is_store(ins.op) or is_vstore(ins.op)) and
                     ref_type(ins.arg1) == RSLOT and
                     (sv := rsval(ins.arg1)) >= first_slot and
                     sunk_slots.has(sv - first_slot)

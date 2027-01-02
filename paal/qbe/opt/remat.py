@@ -8,6 +8,8 @@ from ..ir.ops import is_atomic_op
 from ..ir.ops import is_ext
 from ..ir.ops import is_load
 from ..ir.ops import is_store
+from ..ir.ops import is_vload
+from ..ir.ops import is_vstore
 from ..ir.ops import optab
 from ..ir.types import CBITS
 from ..ir.types import KL
@@ -311,7 +313,7 @@ def _mem_offset_ok(op: int, delta: int, is_arm64: bool) -> bool:
         return False
     if not is_arm64:
         return True
-    if is_atomic_op(op):
+    if is_atomic_op(op) or (is_vload(op) and op != O.vload) or (is_vstore(op) and op != O.vstore):
         return False
     sz = loadsz(Ins(op, KL, R, R, R)) if (is_load(op) or op == O.vload) else storesz(Ins(op, KL, R, R, R))
     return -256 <= delta <= 255 or (0 <= delta <= 4095 * sz and (delta % sz) == 0)
@@ -438,8 +440,8 @@ def share_wide_consts(fn: Fn, target: Target) -> bool:
                     if v is None:
                         continue
                     is_mem_addr = (
-                        ((is_load(op) or op == O.vload) and n == 0) or
-                        ((is_store(op) or op == O.vstore) and n == 1)
+                        ((is_load(op) or is_vload(op)) and n == 0) or
+                        ((is_store(op) or is_vstore(op)) and n == 1)
                     )
                     if not is_mem_addr:
                         if op == O.call:
@@ -650,7 +652,7 @@ def sink_cold_uses(
                     v0 = ref_val(a0)
                     if is_cold:
                         flags[v0] |= 2
-                    elif is_load(op) or op == O.vload:
+                    elif is_load(op) or is_vload(op):
                         flags[v0] |= 8
                     else:
                         flags[v0] |= 4
@@ -659,7 +661,7 @@ def sink_cold_uses(
                     v1 = ref_val(a1)
                     if is_cold:
                         flags[v1] |= 2
-                    elif (is_store(op) or op == O.vstore) and not (a0_is_tmp and ref_val(a0) == v1):
+                    elif (is_store(op) or is_vstore(op)) and not (a0_is_tmp and ref_val(a0) == v1):
                         flags[v1] |= 8
                     else:
                         flags[v1] |= 4

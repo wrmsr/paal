@@ -16,7 +16,9 @@ from ...ir.ops import O
 from ...ir.ops import is_atomic_op
 from ...ir.ops import is_load
 from ...ir.ops import is_store
+from ...ir.ops import is_vload
 from ...ir.ops import is_vred
+from ...ir.ops import is_vstore
 from ...ir.types import CBITS
 from ...ir.types import KD
 from ...ir.types import KL
@@ -64,9 +66,7 @@ _PURE_STOP_OPS: ta.AbstractSet[int] = frozenset((
     O.swap,
     O.dbgloc,
     O.jtaddr,
-    O.vload,
-    O.vstore,
-    *(op for op in range(NOP) if is_vred(op)),
+    *(op for op in range(NOP) if is_vload(op) or is_vstore(op) or is_vred(op)),
     *(op for op in range(NOP) if is_atomic_op(op)),
 ))
 
@@ -240,14 +240,14 @@ def _mem_span(
     """Return (is_write, base, off, size, is_slot, is_spill) for a memory load, store, or RSLOT copy."""
 
     op = i.op
-    if is_load(op) or op == O.vload:
+    if is_load(op) or is_vload(op):
         addr = _resolve_addr(i.arg0, fn, slot_fn)
         if addr is not None:
             base, off, is_slot, is_spill = addr
             return False, base, off, loadsz(i), is_slot, is_spill
         return None
 
-    if is_store(op) or op == O.vstore:
+    if is_store(op) or is_vstore(op):
         addr = _resolve_addr(i.arg1, fn, slot_fn)
         if addr is not None:
             base, off, is_slot, is_spill = addr

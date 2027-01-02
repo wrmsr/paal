@@ -382,7 +382,7 @@ def _unbox_one_list(
             viter_for_iters.setdefault(b.term.state.stack[-2].value, []).append(b.term)
 
     def _validate_vseq(vsi: VirtualSeqIter) -> list[tuple[Block, LoadStack]] | None:
-        if vsi.sliced or vsi.unboxed_int or (vsi.kind is not list and vsi.kind is not None):
+        if vsi.sliced or vsi.unboxed_int or vsi.unboxed_float or (vsi.kind is not list and vsi.kind is not None):
             return None
         out_t: list[tuple[Block, LoadStack]] = []
         for fi in viter_for_iters.get(vsi, ()):

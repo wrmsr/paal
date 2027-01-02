@@ -23,11 +23,17 @@ from ....ir.ops import Dup
 from ....ir.ops import GuardListOrTuple
 from ....ir.ops import GuardNoFrameObject
 from ....ir.ops import GuardType
+from ....ir.ops import LoadLocal
 from ....ir.ops import LoadStack
 from ....ir.ops import MaterializeLocal
 from ....ir.ops import Null
 from ....ir.ops import Op
 from ....ir.ops import Release
+from ....ir.ops import StoreLocal
+from ....ir.ops import SwapLocal
+from ....ir.ops import UnboxFloat
+from ....ir.ops import UnboxInt
+from ....ir.ops import UnboxNumber
 from ....ir.ops import VirtualBoundMethod
 from ....ir.ops import VirtualEmptyDict
 from ....ir.ops import VirtualFunc
@@ -200,6 +206,44 @@ def _rewrite_zip_iter_kills(
         kb.ops = new_ops
 
 
+def _infer_zip_array_slot_rep(
+        order: list[Block],
+        body_plans: list[ta.Any],
+        slot: int,
+) -> Rep | None:
+    if not _ARR.valid:
+        return None
+    item_vals: set[Value] = set()
+    item_locals: set[int] = set()
+    for plan in body_plans:
+        it = plan.items[slot]
+        item_vals.add(it)
+        for op in plan.body.ops:
+            if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] is it:
+                item_locals.add(op.index)
+    for b in order:
+        for op in b.ops:
+            if isinstance(op, Dup) and op.args[0] in item_vals:
+                item_vals.add(op)
+            elif isinstance(op, LoadLocal) and op.index in item_locals:
+                item_vals.add(op)
+    has_int = False
+    has_flt = False
+    for b in order:
+        for op in b.ops:
+            if isinstance(op, UnboxNumber) and op.args[0] in item_vals:
+                return None
+            if isinstance(op, UnboxInt) and op.args[0] in item_vals:
+                has_int = True
+            elif isinstance(op, UnboxFloat) and op.args[0] in item_vals:
+                has_flt = True
+    if has_flt and not has_int:
+        return Rep.FLOAT
+    if has_int and not has_flt and _ARR.sizeof_c_int == 4 and _ARR.sizeof_c_long_long == 8:
+        return Rep.INT
+    return None
+
+
 def _try_virtualize_zip_iter(
         graph: Graph,
         order: list[Block],
@@ -296,7 +340,14 @@ def _try_virtualize_zip_iter(
             seq_owns.append(dup_s)
             insert_ops.append(dup_s)
 
-    ur_list: list[Rep | None] = [Rep.INT if (cls is bytes or cls is range) else None for cls in clss]
+    ur_list: list[Rep | None] = []
+    for j, cls in enumerate(clss):
+        if cls is bytes or cls is range:
+            ur_list.append(Rep.INT)
+        elif cls is array.array:
+            ur_list.append(_infer_zip_array_slot_rep(order, body_plans, j))
+        else:
+            ur_list.append(None)
     vzi_ur: tuple[Rep | None, ...] = tuple(ur_list) if any(r is not None for r in ur_list) else ()
     vzi = ta.cast(Op, graph.add(VirtualZipIter(
         kinds=tuple(clss),

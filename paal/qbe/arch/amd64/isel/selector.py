@@ -20,6 +20,8 @@ from ....ir.ops import O
 from ....ir.ops import is_atomic_op
 from ....ir.ops import is_load
 from ....ir.ops import is_store
+from ....ir.ops import is_vload
+from ....ir.ops import is_vstore
 from ....ir.ops import is_xsel
 from ....ir.ops import optab
 from ....ir.options import DEFAULT_OPTIONS
@@ -274,8 +276,8 @@ class _Amd64Isel:
                 r1 = r0
 
         elif (
-                not ((is_store(op) or op == O.vstore or op in XRMW_OPS) and n == 1) and
-                not (is_load(op) or op == O.vload) and
+                not ((is_store(op) or is_vstore(op) or op in XRMW_OPS) and n == 1) and
+                not (is_load(op) or is_vload(op)) and
                 op != OCALL and
                 rt == RCON and
                 fn.con[ref_val(r0)].type == CADDR
@@ -462,7 +464,7 @@ class _Amd64Isel:
             return
 
         if kind == SSTORE:
-            if i.op != O.vstore and b is not None and try_fold_rmw(self, i, b, idx, tn, fn):
+            if not is_vstore(i.op) and b is not None and try_fold_rmw(self, i, b, idx, tn, fn):
                 return
 
             if ref_type(i.arg0) == RCON:

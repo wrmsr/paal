@@ -27,7 +27,7 @@ import zlib
 from ... import _rt
 from ...cpy.layout import object_layout
 from ..profiling.store import ProfileStore
-from ..profiling.tags import ARRAY_DBL
+from ..profiling.tags import ARRAY_FLT_SENTINELS
 from ..profiling.tags import ARRAY_INT_SENTINELS
 from ..profiling.tags import BIG_INT
 from ..profiling.tags import CALLEE_BOUND as _BOUND
@@ -104,7 +104,13 @@ def _encode_word(
         return ('raw', 0)
     if word == SEVERAL:
         return ('raw', SEVERAL)
-    if probe == PROBE_OPERAND_TYPES and word in (NUMBER, BIG_INT, *ARRAY_INT_SENTINELS, ARRAY_DBL, IMPURE_TUPLE):
+    if probe == PROBE_OPERAND_TYPES and word in (
+            NUMBER,
+            BIG_INT,
+            *ARRAY_INT_SENTINELS,
+            *ARRAY_FLT_SENTINELS,
+            IMPURE_TUPLE,
+    ):
         return ('raw', word)
 
     def try_sym(obj: object | None) -> ObjRef | None:

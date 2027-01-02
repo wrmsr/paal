@@ -132,6 +132,16 @@ def emit_load_int_elem(
         b.jmp(ok_lbl)
         return ival
 
+    if fmt == 'h':
+        ival = b.load(b.add(buf, b.shl(idx, 1)), ty=Ty.L, op='loadsh')
+        b.jmp(ok_lbl)
+        return ival
+
+    if fmt == 'H':
+        ival = b.load(b.add(buf, b.shl(idx, 1)), ty=Ty.L, op='loaduh')
+        b.jmp(ok_lbl)
+        return ival
+
     ival = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.L)
     b.jnz(
         b.cmp('ceql', b.sar(b.shl(ival, 4, ty=Ty.L), 4, ty=Ty.L), ival, ty=Ty.W),
@@ -151,6 +161,12 @@ def needs_int_range_check(fmt: str, val_fits: int) -> bool:
     if fmt == 'B':
         return not (val_fits & 1)
 
+    if fmt == 'H':
+        return not (val_fits & 8)
+
+    if fmt == 'h':
+        return not (val_fits & 16)
+
     return False
 
 
@@ -168,6 +184,12 @@ def emit_int_val_range_check(
     elif fmt == 'i':
         b.jnz(b.cmp('cultl', b.add(val, ScalarConst(0x80000000)), ScalarConst(0x100000000), ty=Ty.W), ok_lbl, fail_lbl)
 
+    elif fmt == 'H':
+        b.jnz(b.cmp('cultl', val, 65536, ty=Ty.W), ok_lbl, fail_lbl)
+
+    elif fmt == 'h':
+        b.jnz(b.cmp('cultl', b.add(val, 32768), 65536, ty=Ty.W), ok_lbl, fail_lbl)
+
     else:
         b.jnz(b.cmp('cultl', val, 256, ty=Ty.W), ok_lbl, fail_lbl)
 
@@ -183,6 +205,9 @@ def emit_store_int_elem(
     if fmt in ('I', 'i'):
         b.store(val, b.add(buf, b.shl(idx, 2)), ty=Ty.W)
 
+    elif fmt in ('h', 'H'):
+        b.store(val, b.add(buf, b.shl(idx, 1)), ty=Ty.W, op='storeh')
+
     elif fmt == 'B':
         b.store(val, b.add(buf, idx), ty=Ty.W, op='storeb')
 
@@ -191,9 +216,28 @@ def emit_store_int_elem(
 
 
 def valid_int_fmt(fmt: str) -> str:
-    if fmt in ('i', 'I', 'q', 'B') and (fmt != 'q' or ARR.sizeof_c_long_long == 8):
+    if (
+            fmt in ('i', 'I', 'q', 'B', 'h', 'H') and
+            (fmt != 'q' or ARR.sizeof_c_long_long == 8) and
+            (fmt not in ('h', 'H') or ARR.sizeof_c_short == 2)
+    ):
         return fmt
     return ''
+
+
+def emit_load_float_elem(mir: MirEmitter, buf: MirValue, idx: MirValue, fmt: str) -> MirValue:
+    b = mir.b
+    if fmt == 'f':
+        return b.exts(b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.S, op='loads'))
+    return b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.D)
+
+
+def emit_store_float_elem(mir: MirEmitter, buf: MirValue, idx: MirValue, val: MirValue, fmt: str) -> None:
+    b = mir.b
+    if fmt == 'f':
+        b.store(b.truncd(val), b.add(buf, b.shl(idx, 2)), ty=Ty.S, op='stores')
+    else:
+        b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.D)
 
 
 ##
@@ -671,7 +715,12 @@ class ArrayBufferLowering:
         if op.typecode == 'list':
             return self._array_buf_list(op)
 
-        if not ARR.valid or op.typecode not in ('d', 'i') or (op.typecode == 'i' and ARR.sizeof_c_int != 4):
+        if (
+                not ARR.valid or
+                op.typecode not in ('d', 'f', 'i') or
+                (op.typecode == 'i' and ARR.sizeof_c_int != 4) or
+                (op.typecode == 'f' and ARR.sizeof_c_float != 4)
+        ):
             return b.copy(0)
 
         arr = mir.obj(op.args[0])

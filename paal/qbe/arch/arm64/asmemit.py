@@ -105,11 +105,13 @@ from .emitbase import JZERO
 from .emitbase import LOGICAL_OPS
 from .emitbase import V31
 from .emitbase import VEC_BIN_OPS
+from .emitbase import VEC_LOAD_WIDEN
 from .emitbase import VEC_RED_BIT8_OPS
 from .emitbase import VEC_RED_BIT16_OPS
 from .emitbase import VEC_RED_BIT32_OPS
 from .emitbase import VEC_RED_INT_OPS
 from .emitbase import VEC_SHIFT_OPS
+from .emitbase import VEC_STORE_NARROW
 from .emitbase import VEC_UNARY_OPS
 from .emitbase import Arm64EmitBase
 from .emitbase import Arm64EmitEnv
@@ -172,15 +174,20 @@ _REGISTER_TABLE = frozendict({
 })
 
 _V16B: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.16b'] for n in range(32))
+_V8B: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.8b'] for n in range(32))
 _V8H: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.8h'] for n in range(32))
+_V4H: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.4h'] for n in range(32))
 _V4S: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.4s'] for n in range(32))
 _V2S: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.2s'] for n in range(32))
 _V2D: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.2d'] for n in range(32))
 _VARR_REGS: ta.Mapping[str, tuple[Arm64Register, ...]] = frozendict({
     '2d': _V2D,
     '4s': _V4S,
+    '2s': _V2S,
     '8h': _V8H,
+    '4h': _V4H,
     '16b': _V16B,
+    '8b': _V8B,
 })
 _VD0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.D, 0) for n in range(32))
 _VD1: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.D, 1) for n in range(32))
@@ -188,6 +195,7 @@ _VS0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.S, 0) fo
 _VS1: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.S, 1) for n in range(32))
 _VH0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.H, 0) for n in range(32))
 _VB0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.B, 0) for n in range(32))
+_D31 = Arm64Registers.D31
 _S31 = Arm64Registers.S31
 _H31 = Arm64Registers.H31
 _B31 = Arm64Registers.B31
@@ -713,6 +721,49 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
             mnem, arr = un
             regs = _VARR_REGS[arr]
             emit(mnem, regs[vreg_idx(i.to)], regs[vreg_idx(i.arg0)])
+            return
+
+        if (wld := VEC_LOAD_WIDEN.get(op)) is not None:
+            check(is_reg(i.arg0))
+            sz, steps = wld
+            d = vreg_idx(i.to)
+            addr_m = Arm64MemOffset(_reg(ref_val(i.arg0), KL), 0)
+            if sz == 8:
+                emit('ldr', _reg(ref_val(i.to), KD), addr_m)
+            elif sz == 4:
+                emit('ldr', _reg(ref_val(i.to), KS), addr_m)
+            else:
+                emit('ldrh', _W17, addr_m)
+                emit('fmov', _reg(ref_val(i.to), KS), _W17)
+            for mnem, dst_arr, src_arr in steps:
+                emit(mnem, _VARR_REGS[dst_arr][d], _VARR_REGS[src_arr][d])
+            return
+
+        if (nst := VEC_STORE_NARROW.get(op)) is not None:
+            check(is_reg(i.arg1))
+            sz, steps = nst
+            src_idx = vreg_idx(i.arg0)
+            addr_m = Arm64MemOffset(_reg(ref_val(i.arg1), KL), 0)
+            for mnem, dst_arr, src_arr in steps:
+                emit(mnem, _VARR_REGS[dst_arr][31], _VARR_REGS[src_arr][src_idx])
+                src_idx = 31
+            emit('str', _D31 if sz == 8 else _S31, addr_m)
+            return
+
+        if op == O.vswtofd:
+            d = vreg_idx(i.to)
+            s = vreg_idx(i.arg0)
+            emit('xtn', _V2S[31], _V2D[s])
+            emit('sxtl', _V2D[31], _V2S[31])
+            emit('scvtf', _V2D[d], _V2D[31])
+            return
+
+        if op == O.vdtosiw:
+            d = vreg_idx(i.to)
+            s = vreg_idx(i.arg0)
+            emit('fcvtzs', _V2D[31], _V2D[s])
+            emit('xtn', _V2S[31], _V2D[31])
+            emit('sxtl', _V2D[d], _V2S[31])
             return
 
         if (sh := VEC_SHIFT_OPS.get(op)) is not None:

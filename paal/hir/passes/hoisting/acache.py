@@ -76,6 +76,8 @@ _VALID_INT_FMTS = frozenset({
     'I',
     'q',
     'B',
+    'h',
+    'H',
 })
 
 _AcacheKey: ta.TypeAlias = tuple[Value, int, type | None, int]
@@ -254,9 +256,15 @@ class ArrayCacheIndex:
 
 def _acache_arr_op_tc(op: Op) -> int | None:
     if isinstance(op, (ArrayDoubleItem, StoreArrayDouble)):
-        return ord('d')
+        if op.fmt == 'f' and ARR.sizeof_c_float != 4:
+            return None
+        return ord(op.fmt)
     if isinstance(op, (ArrayIntItem, StoreArrayInt)):
-        if op.fmt in _VALID_INT_FMTS and (op.fmt != 'q' or ARR.sizeof_c_long_long == 8):
+        if (
+                op.fmt in _VALID_INT_FMTS and
+                (op.fmt != 'q' or ARR.sizeof_c_long_long == 8) and
+                (op.fmt not in ('h', 'H') or ARR.sizeof_c_short == 2)
+        ):
             return ord(op.fmt)
     return None
 

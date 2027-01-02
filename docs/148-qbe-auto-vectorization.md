@@ -643,6 +643,87 @@ Ran a ~4-hour wall-clock campaign across all 48 cores (`2027-01-02 10:48 UTC` to
   **0 failed** (verified 6,102 passed + 1 `-dv` diagnostic regression fixed in `paal/qbe/driver.py`, followed by
   re-verifying `paal/qbe/tests/test_vect.py` 65/65 passed and final `make fgc` + targeted verification).
 
+---
+
+## 9. Phase 6: Mixed-Width & Widening Loops + Full Python JIT Container & Idiom Coverage (Done)
+
+Extended auto-vectorization vertically across `paal/asm`, `paal/qbe`, `paal/tools/c`, `paal/cpy`, `paal/llpy`, and
+`paal/hir` to handle mixed-width / widening / narrowing / conversion / vector-abs / stencil loops, and expanded Python
+JIT strip-mining to cover all major numeric/byte containers and idiomatic loop forms.
+
+### 9.1 Mixed-Width, Widening, Narrowing, Convert & Vector-Abs (`paal/asm/`, `paal/qbe/`, `paal/tools/c/`)
+- **ASM (`paal/asm/arch/amd64/specs.py`):** Added `cvtdq2pd`, `cvttpd2dq`, `vcvtdq2pd`, `vcvttpd2dq`, `vcvttpd2dqx`,
+  and `vcvttpd2dqy`; verified all 78 AMD64 and 29 ARM64 new SIMD encodings byte-for-byte against `llvm-mc`.
+- **QBE IR & Backends (`paal/qbe/`):**
+  - Added 29 vector ops to `paal/qbe/ir/ops.py` (`vloadzxbw`, `vloadsxbw`, `vloadzxbd`, `vloadsxbd`, `vloadzxwd`,
+    `vloadsxwd`, `vloadzxbq`, `vloadsxbq`, `vloadzxwq`, `vloadsxwq`, `vloadzxdq`, `vloadsxdq`, `vloadsd`, `vstorehb`,
+    `vstoredb`, `vstoredh`, `vstoreqw`, `vstoreqh`, `vstoreds`, `vabsd`, `vabss`, `vabsl`, `vabsw`, `vabsh`, `vabsb`,
+    `vswtofs`, `vstosiw`, `vswtofd`, `vdtosiw`) and updated alias, load, GCM, mem, remat, spill/coldsink, narrow/wide
+    stack, AMD64 SSE2/AVX2 isel+emit, and ARM64 NEON pair+emit+asmemit.
+  - Generalized `paal/qbe/opt/vect.py` with candidate lane-width selection (`_candidate_lane_widths()`, narrowest valid
+    width first with clean retry), sub-lane representation tracking (`_REP_LO32`, `_REP_S32`, `_REP_U32`, `_REP_SU32`,
+    `_REP_F32D`, `_REP_F64S`), widening loads, narrowing stores, in-register converts (`i32 <-> f32`, `i32 <-> f64`),
+    `_KVEXT` narrow casts in wider lanes, `_prescan_patterns` (`sel` integer min/max/abs, bit-hack integer abs,
+    bit-cast FP abs/neg), 32-bit `KW` stencil offsets (`i +/- c`, `-64 <= c <= 64`) with overflow guards in `@G`, and
+    full-range disjoint alias checks (with `v_iters <u 1<<56` overflow cap) when `store.mem_bytes != load.mem_bytes`.
+  - **Bug caught by Phase 6 fuzzer (`paal/qbe/opt/vect.py`):** When a 64-bit stencil address (`a[i + 1]`) was CSE'd
+    with the IV increment (`i1 = add i, 1`, `_KIVN`), `_smap` returned `i + VF` instead of `i + 1`. Separated widened
+    IV backedge `q_iv.vnext` (`i + step * VF`) from lazy scalar-step `_smap` emission (`i + step`), adding regression
+    coverage in `paal/tools/c/tests/test_vectorize.py`.
+- **Tests:** Added live SSE2/AVX2 + guard-byte overwrite + dual-path + ARM64 `qemu-aarch64` NEON tests to
+  `paal/qbe/tests/test_vec_codegen.py`, Section 7 to `paal/qbe/tests/test_vect.py`, and mixed-width/widening/abs/stencil
+  codegen + live execution tests to `paal/tools/c/tests/test_vectorize.py`.
+
+### 9.2 Python JIT Containers, Iterators & Idioms (`paal/cpy/`, `paal/llpy/`, `paal/hir/`)
+- **`array.array('f')`, `'h'`, `'H'` full JIT plumbing:**
+  - Extended `ArrayLayout` (`sizeof_c_short`, `sizeof_c_float`), `paal/llpy` (`f32`, `load_f32`, `store_f32`, casts,
+    `CH_f` in `ll_array_get_double`/`ll_array_set_double`/`ll_array_set_int`, plus `ll_array_viter_next_double`),
+    profiling tags (`ARRAY_FLT`, `ARRAY_INT_H`, `ARRAY_INT_U16`, `ARRAY_FLOAT`), `ArrayDoubleItem`/`StoreArrayDouble`
+    `fmt='d'|'f'`, range rules (`u16`/`i16` fits bits), `ArrayBuf` hoisting, and `arraybufs.py`/`arrays.py` lowering.
+- **Unboxed `VirtualSeqIter` & `VirtualZipIter` (`paal/hir/passes/escape/iters/{seqs,zips}.py`, `loops.py`):**
+  - Added `VirtualSeqIter.unboxed_float` (`array.array('d'|'f')` via `FloatIterVal`), unboxed `VirtualSeqIter(bytes)`
+    (`RangeIdx`), `'h'`/`'H'` fast paths in `_viter_array_int_step`, unboxed `Rep.INT`/`Rep.FLOAT` `array.array` slots
+    in `VirtualZipIter`, and `CALL_KW` `OperandTypes` profiling + type guards for `zip(a, b, strict=True)`.
+- **Upgraded `paal/hir/lowering/stripmining.py`:**
+  - Replaced uniform-width bitmask tracking with exact interval arithmetic (`_IntInfo`, trying `Ty.W` first then `Ty.L`
+    and supporting mixed int+float `IntToFloat` loops in the same body).
+  - **Containers:** `bytes` (`BytesItem`, zero locks), `array.array('d'|'f'|'i'|'I'|'h'|'H'|'B'|'q')` (full 64-bit exact
+    non-escaping `'q'` ops), `bytearray`, private unboxed `RawFloatList` & `RawIntList` (`IntListItem`/`IntListStore`),
+    and `@dataclass(soa=True)` (`dc.Soa[T]`) column loops AND multi-block guard-chain row loops (`s[i].z = s[i].x + s[i].y`).
+  - **Idioms:**
+    - `FloatAbs` (`vabsd`) & `IntAbs` (`vpabsw`/`vpabsd`/`vabsl`, rejecting `abs(i32) -> i32` to preserve `OverflowError`),
+    - `FloatSqrt` (`math.sqrt`: direct `vsqrtpd` when statically non-negative, or chunk `cltd(x, 0.0)` pre-scan before
+      any store to preserve exact `ValueError` index, partial in-place mutation prefix, `-0.0`, and `NaN`),
+    - Unwrapped widening Python reductions (`s += ba[i]`, `s += a_h[i]`, `s += a_i[i]`, `s -= ...`) with `sm_outer` s59
+      headroom pre-checks (`S59_MAX - STRIP_CHUNK * max_abs`) so BigInt transitions remain 100% exact even with stores,
+    - `VirtualSeqIter` (`for x in a:`) and `VirtualZipIter` (`for x, y in zip(a, b[, strict=True]):`) with per-chunk
+      deduplicated non-blocking `casb` mutex trylocks + `PyMutex_Unlock` fallback for unlocked `array.array` operands,
+    - Constant-offset stencils (`a[i + c]` / `a[i - c]`, `-64 <= c <= 64`) with per-buffer `[cur0 + min_off >= 0,
+      end0 + max_off <= len]` guards and hoisted adjusted base pointers in `sm_pre`.
+
+### 9.3 Phase 6 Verification & Microbenchmarks
+- **Microbenchmarks (`N = 100,000`, pure CPython 3.15.3t vs PAAL AVX2 JIT):**
+  | Kernel | CPython | PAAL AVX2 JIT | Speedup |
+  | :--- | ---: | ---: | ---: |
+  | `dc.Soa[Vec3]` row loop (`s[i].z = s[i].x + s[i].y`) | 115,896 us | 50.2 us | **2,309x** |
+  | `bytes` XOR (`out[i] = bs[i] ^ 0x55`, 32-wide) | 6,037 us | 5.04 us | **1,198x** |
+  | 3-point stencil (`out[i] = a[i-1] + a[i] + a[i+1]`) | 23,407 us | 22.93 us | **1,021x** |
+  | `zip(bytes, bytes)` XOR widening sum | 4,935 us | 7.96 us | **620x** |
+  | `array('h')` C-promoted average (`(a[i] + b[i]) >> 1`) | 16,449 us | 35.21 us | **467x** |
+  | Unwrapped widening sum (`s += ba[i]`) | 5,448 us | 12.57 us | **434x** |
+  | `array('f')` exact Python f32->f64->f32 add | 12,678 us | 45.83 us | **277x** |
+  | `math.sqrt(a[i])` (chunk pre-scan + `vsqrtpd`) | 12,716 us | 259.3 us | **49x** |
+- **48-core Phase 6 differential fuzz soak (`fuzz_phase6.py`):**
+  - **97,150** randomized C/QBE mixed-width/widening/abs/convert/stencil programs (SSE2, AVX2, ARM64, disjoint +
+    partial overlap + in-place RAW): **0 errors** (after fixing the CSE'd `_KIVN` stencil bug above).
+  - **2,061,479** randomized Python JIT (`paal/hir`) Phase 6 cases across all containers, idioms, edge lengths,
+    exceptions, and `dc.Soa` row loops: **0 errors**.
+- **`make fgc`:** exit 0 (all 50 generated files `[unchanged]`, `flake8` 0, `ruff` 0, `mypy` 0 across 1,562 files, all
+  7 `precheck`s clean).
+- **Full repository test suite (`./python -m pytest paal -q -n 48 --dist worksteal`):** **6,131 passed**, 216 skipped,
+  8 xfailed, **0 failed** (verified 6,130 passed + 1 Python 3.15 `ValueError` regex wording fix in `test_autovec.py`,
+  followed by re-verifying `make fgc` and all autovec test suites 100% green).
+
 
 
 

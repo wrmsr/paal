@@ -23,7 +23,10 @@ from ...ir.emitstate import EmitState
 from ...ir.ops import JJF
 from ...ir.ops import J
 from ...ir.ops import O
+from ...ir.ops import is_vabs
+from ...ir.ops import is_vload
 from ...ir.ops import is_vred
+from ...ir.ops import is_vstore
 from ...ir.options import DEFAULT_OPTIONS
 from ...ir.options import CompileOptions
 from ...ir.options import StackMapSink
@@ -633,7 +636,14 @@ class _Amd64WinabiEmitfn(_Amd64TextEmitBase):
                     return True
                 if not avx2 and op in _VNONCOMM_OPS and req(i.to, i.arg1) and not req(i.arg0, i.to):
                     return True
-                if is_vred(op) or (O.vnegl <= op <= O.vnegs):
+                if (
+                        is_vred(op) or
+                        (O.vnegl <= op <= O.vnegs) or
+                        is_vabs(op) or
+                        (is_vload(op) and op != O.vload) or
+                        (is_vstore(op) and op != O.vstore) or
+                        op in (O.vswtofd, O.vdtosiw)
+                ):
                     return True
                 if op == O.sub and textonly and kbase(i.cls) == 1 and req(i.to, i.arg1) and not req(i.arg0, i.to):
                     return True

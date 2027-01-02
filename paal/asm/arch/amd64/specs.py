@@ -716,6 +716,8 @@ def _add_sse(b: _Builder) -> None:
     b.add('cvtpd2ps', (0x0f, 0x5a), (_rm(*x), _reg(*x)), prefixes=p66)
     b.add('cvtdq2ps', (0x0f, 0x5b), (_rm(*x), _reg(*x)))
     b.add('cvttps2dq', (0x0f, 0x5b), (_rm(*x), _reg(*x)), prefixes=f3)
+    b.add('cvtdq2pd', (0x0f, 0xe6), (_rm(*x), _reg(*x)), prefixes=f3)
+    b.add('cvttpd2dq', (0x0f, 0xe6), (_rm(*x), _reg(*x)), prefixes=p66)
     # float -> int (truncating); the dest-width is spelled with an l/q suffix (gas/qbe) - both spellings accepted
     for mn in ('cvttss2si', 'cvttss2sil'):
         b.add(mn, (0x0f, 0x2c), (_rm(*x), _reg(C.GPR, 32)), prefixes=f3)
@@ -1241,6 +1243,48 @@ def _add_avx2(b: _Builder) -> None:
     b.add_vex(
         'vcvtpd2psy',
         0x5a,
+        (_rm(*y, reg_ok=False), _reg(*x)),
+        vex_map=1,
+        vex_pp=1,
+        vex_l=1,
+        vex_wig=True,
+        require_mod_mem=True,
+    )
+    b.add_vex('vcvtdq2pd', 0xe6, (_rm(*x), _reg(*x)), vex_map=1, vex_pp=2, vex_l=0, vex_wig=True)
+    b.add_vex('vcvtdq2pd', 0xe6, (_rm(*x), _reg(*y)), vex_map=1, vex_pp=2, vex_l=1, vex_wig=True)
+    b.add_vex(
+        'vcvttpd2dq',
+        0xe6,
+        (_rm(*x, mem_ok=False), _reg(*x)),
+        vex_map=1,
+        vex_pp=1,
+        vex_l=0,
+        vex_wig=True,
+        require_mod_reg=True,
+    )
+    b.add_vex(
+        'vcvttpd2dq',
+        0xe6,
+        (_rm(*y, mem_ok=False), _reg(*x)),
+        vex_map=1,
+        vex_pp=1,
+        vex_l=1,
+        vex_wig=True,
+        require_mod_reg=True,
+    )
+    b.add_vex(
+        'vcvttpd2dqx',
+        0xe6,
+        (_rm(*x, reg_ok=False), _reg(*x)),
+        vex_map=1,
+        vex_pp=1,
+        vex_l=0,
+        vex_wig=True,
+        require_mod_mem=True,
+    )
+    b.add_vex(
+        'vcvttpd2dqy',
+        0xe6,
         (_rm(*y, reg_ok=False), _reg(*x)),
         vex_map=1,
         vex_pp=1,

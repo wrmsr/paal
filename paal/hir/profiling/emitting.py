@@ -22,7 +22,7 @@ from ..ir.values import Value
 from ..lifting.tracking import type_in
 from ..lowering.assets import RuntimeAssets
 from ..lowering.mirstate import MirEmitter
-from .tags import ARRAY_DBL
+from .tags import ARRAY_FLT_SENTINELS
 from .tags import ARRAY_INT_SENTINELS
 from .tags import BIG_INT
 from .tags import IMPURE_TUPLE
@@ -132,7 +132,7 @@ def record_now(word: int, tp: type, *, big_int: bool = False, impure_tuple: bool
         elif (tp is int or tp is float) and cur in (id(int), id(float), NUMBER, BIG_INT):
             _rt.atomic_write_u64(word, NUMBER)
 
-        elif tp is _array.array and cur in (id(_array.array), *ARRAY_INT_SENTINELS, ARRAY_DBL):
+        elif tp is _array.array and cur in (id(_array.array), *ARRAY_INT_SENTINELS, *ARRAY_FLT_SENTINELS):
             _rt.atomic_write_u64(word, id(_array.array))
 
         else:

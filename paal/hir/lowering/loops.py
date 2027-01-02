@@ -827,8 +827,13 @@ def _viter_fetch_zip_item(
         return out
 
     if kind is array.array:
+        helper_name = (
+            'll_array_viter_next_int' if unboxed_rep is Rep.INT else
+            'll_array_viter_next_double' if unboxed_rep is Rep.FLOAT else
+            'll_array_viter_next_obj'
+        )
         rc = check.not_none(b.call(
-            assets.helper('ll_array_viter_next_obj'),
+            assets.helper(helper_name),
             [(Ty.L, seq_obj), (Ty.L, idx), (Ty.L, mir.scratch)],
             ty=Ty.W,
         ))
@@ -837,6 +842,10 @@ def _viter_fetch_zip_item(
         b.block(nonpos)
         b.jnz(b.cmp('ceqw', rc, 0, ty=Ty.W), done_lbl, check.not_none(leave_lbl))
         b.block(got_a)
+        if unboxed_rep is Rep.INT:
+            return b.load(mir.scratch, ty=Ty.L)
+        if unboxed_rep is Rep.FLOAT:
+            return b.load(mir.scratch, ty=Ty.D)
         return b.sr_steal(b.load(mir.scratch, ty=Ty.L))
 
     return _viter_fetch_seq_item(mir, assets, kind, seq_obj, idx, done_lbl, leave_lbl=leave_lbl)
@@ -946,6 +955,7 @@ def _viter_bytes_step(
         enum_idx_home: Temp | None,
         reverse: bool,
         end_home: Temp | None = None,
+        range_idx_home: Temp | None = None,
 ) -> None:
     b = mir.b
     size = b.load(end_home, ty=Ty.L) if end_home is not None else b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
@@ -953,12 +963,15 @@ def _viter_bytes_step(
     b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), more, done)
     b.block(more)
     ch = b.load(b.add(b.add(seq_obj, _LL['bytes_sval_offset']), idx), ty=Ty.L, op='loadub')
-    item_obj = b.add(b.copy(_OBJ.small_int_zero_addr), b.mul(ch, _OBJ.small_int_stride))
-    ref = b.or_(item_obj, _OBJ.stackref_tag_refcnt)
     if enum_idx_home is not None:
         b.store(idx, enum_idx_home, ty=Ty.L)
     b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
-    b.store(ref, next_slot, ty=Ty.L)
+    if range_idx_home is not None:
+        b.store(ch, range_idx_home, ty=Ty.L)
+    else:
+        item_obj = b.add(b.copy(_OBJ.small_int_zero_addr), b.mul(ch, _OBJ.small_int_stride))
+        ref = b.or_(item_obj, _OBJ.stackref_tag_refcnt)
+        b.store(ref, next_slot, ty=Ty.L)
     b.jmp(body)
     b.block(done)
     b.store(-1, idx_home, ty=Ty.L)
@@ -1123,7 +1136,25 @@ def _viter_array_int_step(
     b.jnz(b.cmp('ceqw', tc, ord('B'), ty=Ty.W), fast_u8, chk_i)
 
     b.block(chk_i)
-    b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), fast_i, slow)
+    if _ARR.sizeof_c_short == 2:
+        chk_h, chk_uh, fast_h, fast_uh = mir.cont(), mir.cont(), mir.cont(), mir.cont()
+        b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), fast_i, chk_h)
+        b.block(chk_h)
+        b.jnz(b.cmp('ceqw', tc, ord('h'), ty=Ty.W), fast_h, chk_uh)
+        b.block(chk_uh)
+        b.jnz(b.cmp('ceqw', tc, ord('H'), ty=Ty.W), fast_uh, slow)
+        b.block(fast_h)
+        v_h = b.load(b.add(buf, b.shl(idx, 1)), ty=Ty.L, op='loadsh')
+        b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+        b.store(v_h, range_idx_home, ty=Ty.L)
+        b.jmp(body)
+        b.block(fast_uh)
+        v_uh = b.load(b.add(buf, b.shl(idx, 1)), ty=Ty.L, op='loaduh')
+        b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+        b.store(v_uh, range_idx_home, ty=Ty.L)
+        b.jmp(body)
+    else:
+        b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), fast_i, slow)
 
     b.block(fast_u32)
     v_u32 = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loaduw')
@@ -1166,6 +1197,95 @@ def _viter_array_int_step(
     sval = b.load(mir.scratch, ty=Ty.L)
     b.store(b.add(idx, 1), idx_home, ty=Ty.L)
     b.store(sval, range_idx_home, ty=Ty.L)
+    b.jmp(body)
+    b.block(slow_nonpos, cold=True)
+    b.jnz(b.cmp('ceqw', rc, 0, ty=Ty.W), done, leave_lbl)
+
+    b.block(done)
+    b.store(-1, idx_home, ty=Ty.L)
+    b.jmp(exhausted)
+
+
+def _viter_array_float_step(
+        mir: MirEmitter,
+        assets: RuntimeAssets,
+        seq_obj: MirValue,
+        idx: MirValue,
+        idx_home: Temp,
+        float_iter_home: Temp,
+        body: str,
+        exhausted: str,
+        leave_lbl: str,
+) -> None:
+    b = mir.b
+    chk_uniq, chk_loc, chk_sh, chk_sz, chk_tc, chk_f = (
+        mir.cont(),
+        mir.cont(),
+        mir.cont(),
+        mir.cont(),
+        mir.cont(),
+        mir.cont(),
+    )
+    fast_d, fast_f, slow, slow_got, slow_nonpos, done = (
+        mir.cont(),
+        mir.cont(),
+        mir.cont(cold=True),
+        mir.cont(cold=True),
+        mir.cont(cold=True),
+        mir.cont(),
+    )
+    mtx = b.load(b.add(seq_obj, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed')
+    b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_uniq, slow)
+
+    b.block(chk_uniq)
+    tid = b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
+    b.jnz(b.cmp('ceql', tid, mir.tid, ty=Ty.W), chk_loc, slow)
+
+    b.block(chk_loc)
+    loc = b.load_u32(b.add(seq_obj, _OBJ.ob_ref_local_offset), atomic='relaxed')
+    b.jnz(b.cmp('ceqw', loc, 1, ty=Ty.W), chk_sh, slow)
+
+    b.block(chk_sh)
+    sh = b.load(b.add(seq_obj, _OBJ.ob_ref_shared_offset), ty=Ty.L, atomic='relaxed')
+    b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), chk_sz, slow)
+
+    b.block(chk_sz)
+    size = b.load(b.add(seq_obj, _ARR.ob_size_offset), ty=Ty.L)
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), chk_tc, done)
+
+    b.block(chk_tc)
+    buf = b.load(b.add(seq_obj, _ARR.ob_item_offset), ty=Ty.L)
+    descr = b.load(b.add(seq_obj, _ARR.ob_descr_offset), ty=Ty.L)
+    tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
+    if _ARR.sizeof_c_float == 4:
+        b.jnz(b.cmp('ceqw', tc, ord('d'), ty=Ty.W), fast_d, chk_f)
+        b.block(chk_f)
+        b.jnz(b.cmp('ceqw', tc, ord('f'), ty=Ty.W), fast_f, slow)
+        b.block(fast_f)
+        v_f = b.exts(b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.S, op='loads'))
+        b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+        b.store(v_f, float_iter_home, ty=Ty.D)
+        b.jmp(body)
+    else:
+        b.jnz(b.cmp('ceqw', tc, ord('d'), ty=Ty.W), fast_d, slow)
+
+    b.block(fast_d)
+    v_d = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.D)
+    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(v_d, float_iter_home, ty=Ty.D)
+    b.jmp(body)
+
+    b.block(slow, cold=True)
+    rc = check.not_none(b.call(
+        assets.helper('ll_array_viter_next_double'),
+        [(Ty.L, seq_obj), (Ty.L, idx), (Ty.L, mir.scratch)],
+        ty=Ty.W,
+    ))
+    b.jnz(b.cmp('csgtw', rc, 0, ty=Ty.W), slow_got, slow_nonpos)
+    b.block(slow_got, cold=True)
+    sval = b.load(mir.scratch, ty=Ty.D)
+    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(sval, float_iter_home, ty=Ty.D)
     b.jmp(body)
     b.block(slow_nonpos, cold=True)
     b.jnz(b.cmp('ceqw', rc, 0, ty=Ty.W), done, leave_lbl)
@@ -1284,17 +1404,30 @@ class LoopLowering:
             )
             return
         if kind is array.array:
-            _viter_array_int_step(
-                mir,
-                assets,
-                seq_obj,
-                idx,
-                idx_home,
-                check.not_none(range_idx_home),
-                body,
-                exhausted,
-                check.not_none(leave_lbl),
-            )
+            if float_iter_home is not None:
+                _viter_array_float_step(
+                    mir,
+                    assets,
+                    seq_obj,
+                    idx,
+                    idx_home,
+                    float_iter_home,
+                    body,
+                    exhausted,
+                    check.not_none(leave_lbl),
+                )
+            else:
+                _viter_array_int_step(
+                    mir,
+                    assets,
+                    seq_obj,
+                    idx,
+                    idx_home,
+                    check.not_none(range_idx_home),
+                    body,
+                    exhausted,
+                    check.not_none(leave_lbl),
+                )
             return
         if kind is tuple:
             _viter_tuple_step(
@@ -1340,6 +1473,7 @@ class LoopLowering:
                 enum_idx_home,
                 reverse,
                 end_home,
+                range_idx_home=range_idx_home,
             )
             return
 

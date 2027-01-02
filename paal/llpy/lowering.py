@@ -225,16 +225,24 @@ class _Compiler:
                 return Val(ScalarConst(ic) if is_sc else Const(ic), dst, ic)
 
         b = self.b
+        if src.is_float and dst.is_float:
+            if src.bits == 32 and dst.bits == 64:
+                return Val(b.exts(val.v), dst)
+            if src.bits == 64 and dst.bits == 32:
+                return Val(b.truncd(val.v), dst)
+            return Val(val.v, dst)
+
         if src.is_float and _is_int(dst):
             t = b.tmp()
-            b.emit(Conv(t, _ty(dst), 'dtosi' if dst.signed else 'dtoui', val.v))
+            cop = ('stosi' if dst.signed else 'stoui') if src.bits == 32 else ('dtosi' if dst.signed else 'dtoui')
+            b.emit(Conv(t, _ty(dst), cop, val.v))
             return Val(t, dst)
 
         if _is_int(src) and dst.is_float:
             op = ('sltof' if src.signed else 'ultof') if src.ty is Ty.L else ('swtof' if src.signed else 'uwtof')
             t = b.tmp()
-            b.emit(Conv(t, Ty.D, op, val.v))
-            return Val(t, _F64)
+            b.emit(Conv(t, _ty(dst), op, val.v))
+            return Val(t, dst)
 
         if src.ty is Ty.W and dst.ty is Ty.L:
             if src.bits == 1:

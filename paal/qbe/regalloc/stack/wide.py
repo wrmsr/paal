@@ -5,6 +5,8 @@ import typing as ta
 from ....utils import dataclasses as dc
 from ...ir.ops import O
 from ...ir.ops import is_store
+from ...ir.ops import is_vload
+from ...ir.ops import is_vstore
 from ...ir.types import KV
 from ...ir.types import RMEM
 from ...ir.types import RSLOT
@@ -206,9 +208,9 @@ class _WideState:
                 continue
 
             op = i.op
-            st = is_store(op) or op == O.vstore
+            st = is_store(op) or is_vstore(op)
             width = (
-                self.vwidth if op in (O.vstore, O.vload) or i.cls == KV else
+                self.vwidth if is_vstore(op) or is_vload(op) or i.cls == KV else
                 2 if op in (O.storel, O.stored) else
                 1 if st else
                 1 + kwide(i.cls)

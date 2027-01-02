@@ -75,7 +75,9 @@ def _vi_seq_or_enum(ctx: VirtualIterLowerCtx, vsi: VirtualSeqIter | VirtualEnumI
     is_raw_list = isinstance(vsi, VirtualSeqIter) and is_raw_int_list_val(vsi.args[0])
     raw_is_float: bool | None = is_raw_float_list_val(vsi.args[0]) if is_raw_list else None
     is_arr_int = isinstance(vsi, VirtualSeqIter) and vsi.unboxed_int and vsi.kind is array.array
-    need_leave = is_arr_int or (
+    is_arr_flt = isinstance(vsi, VirtualSeqIter) and vsi.unboxed_float and vsi.kind is array.array
+    is_bytes_int = isinstance(vsi, VirtualSeqIter) and vsi.unboxed_int and vsi.kind is bytes
+    need_leave = is_arr_int or is_arr_flt or (
         not is_raw_list and lo.locks.has_raw_locks and (vsi.kind is list or vsi.kind is None)
     )
     lo.loops.for_iter_virtual(
@@ -88,8 +90,8 @@ def _vi_seq_or_enum(ctx: VirtualIterLowerCtx, vsi: VirtualSeqIter | VirtualEnumI
         enum_idx_home=vi.enum_idx_home if isinstance(vsi, VirtualEnumIter) else None,
         reverse=isinstance(vsi, VirtualSeqIter) and vsi.reverse,
         end_home=vi.end.get(vsi) if isinstance(vsi, VirtualSeqIter) else None,
-        range_idx_home=vi.range_idx_home if (is_arr_int or raw_is_float is False) else None,
-        float_iter_home=vi.float_iter_home if raw_is_float is True else None,
+        range_idx_home=vi.range_idx_home if (is_arr_int or is_bytes_int or raw_is_float is False) else None,
+        float_iter_home=vi.float_iter_home if (is_arr_flt or raw_is_float is True) else None,
         raw_list_is_float=raw_is_float,
         leave_lbl=lo.guards.leave(term.state) if need_leave else None,
     )

@@ -23,6 +23,7 @@ from ..ir.ops import O
 from ..ir.ops import is_atomic_op
 from ..ir.ops import is_load
 from ..ir.ops import is_store
+from ..ir.ops import is_vstore
 from ..ir.types import ACON
 from ..ir.types import AESC
 from ..ir.types import ALOC
@@ -113,13 +114,25 @@ _LOAD_SIZES: ta.Mapping[int, int] = frozendict({
     O.loadsw: 4,
     O.loaduw: 4,
     O.load: -1,
+    O.vload: 16,
+    O.vloadzxbw: 8,
+    O.vloadsxbw: 8,
+    O.vloadzxbd: 4,
+    O.vloadsxbd: 4,
+    O.vloadzxwd: 8,
+    O.vloadsxwd: 8,
+    O.vloadzxbq: 2,
+    O.vloadsxbq: 2,
+    O.vloadzxwq: 4,
+    O.vloadsxwq: 4,
+    O.vloadzxdq: 8,
+    O.vloadsxdq: 8,
+    O.vloadsd: 8,
 })
 _LOADSZ: ta.Sequence[int] = tuple(_LOAD_SIZES.get(op, 0) for op in range(NOP))
 
 
 def loadsz(l: Ins) -> int:
-    if l.op == O.vload:
-        return 16
     sz = _LOADSZ[l.op]
     if sz > 0:
         return sz
@@ -156,8 +169,7 @@ _MEMKIND: ta.Sequence[int] = tuple(
     _MBARRIER if op in (
         O.call,
         O.coldmap,
-        O.vstore,
-    ) or is_atomic_op(op) else
+    ) or is_vstore(op) or is_atomic_op(op) else
     _MXXX
     for op in range(NOP)
 )

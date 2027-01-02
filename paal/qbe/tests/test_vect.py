@@ -737,10 +737,10 @@ export function $non_unit_iv(l %a, l %c, l %n) {
     lines = _vect_debug_lines(il_rejects, amd64_targ.t_amd64_sysv(), options=CompileOptions(vectorize=True))
     assert lines == [
         'vect: @loop not vectorized: load is not a consecutive 64/32/16/8-bit load',
-        'vect: @loop not vectorized: operation or operand cannot be widened',
-        'vect: @loop not vectorized: mixed element widths in loop',
-        'vect: @loop not vectorized: phi is neither an induction nor a reduction',
-        'vect: @loop not vectorized: exit test is not iv+step <, <u or != invariant',
+        'vect: @loop vectorized, VF=4, 1 runtime check(s), 0 splat(s)',  # i16 shr promoted to 32-bit lanes
+        'vect: @loop not vectorized: store is not a consecutive 64/32/16/8-bit store',  # storing IV %i
+        'vect: @loop vectorized, VF=4, 0 runtime check(s), 1 splat(s)',  # widening u8->i32 reduction
+        'vect: @loop not vectorized: load is not a consecutive 64/32/16/8-bit load',  # stride 16 != 8
     ]
 
     # rv64 has vbytes == 0 -> no vectorization
@@ -2105,3 +2105,499 @@ export function $scale_const8(l %a) {
                     assert got == exp, f'{fn_name} mismatch: got={got} exp={exp}'
             finally:
                 exe.close()
+
+
+##
+# 7. Mixed-width, widening reductions, promoted narrow ops, converts, abs, and constant-offset stencils.
+
+
+MIXED_IL = """
+export function $widen_u8_i32(l %a, l %out, l %n) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%pa =l add %a, %i
+\t%x =w loadub %pa
+\t%y =w add %x, 1000
+\t%off =l shl %i, 2
+\t%po =l add %out, %off
+\tstorew %y, %po
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $widen_i16_i64(l %a, l %out, l %n) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off2 =l shl %i, 1
+\t%pa =l add %a, %off2
+\t%x =l loadsh %pa
+\t%y =l add %x, 100000
+\t%off8 =l shl %i, 3
+\t%po =l add %out, %off8
+\tstorel %y, %po
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $f32_via_f64(l %a, l %b, l %out, l %n, d %k) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 2
+\t%pa =l add %a, %off
+\t%pb =l add %b, %off
+\t%xa =s loads %pa
+\t%xb =s loads %pb
+\t%da =d exts %xa
+\t%db =d exts %xb
+\t%m =d mul %da, %k
+\t%s =d add %m, %db
+\t%r =s truncd %s
+\t%po =l add %out, %off
+\tstores %r, %po
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $cvt_i32_f64(l %a, l %out, l %n) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off4 =l shl %i, 2
+\t%pa =l add %a, %off4
+\t%x =w loadsw %pa
+\t%d =d swtof %x
+\t%m =d mul %d, d_0.5
+\t%off8 =l shl %i, 3
+\t%po =l add %out, %off8
+\tstored %m, %po
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $cvt_f64_i32(l %a, l %out, l %n) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off8 =l shl %i, 3
+\t%pa =l add %a, %off8
+\t%d =d loadd %pa
+\t%w =w dtosi %d
+\t%off4 =l shl %i, 2
+\t%po =l add %out, %off4
+\tstorew %w, %po
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function l $sum_u8_i64(l %a, l %n) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%s =l phi @start 0, @loop %s1
+\t%pa =l add %a, %i
+\t%x =l loadub %pa
+\t%s1 =l add %s, %x
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\t%res =l phi @start 0, @loop %s1
+\tret %res
+}
+
+export function d $sum_f32_f64(l %a, l %n) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%s =d phi @start d_0.0, @loop %s1
+\t%off =l shl %i, 2
+\t%pa =l add %a, %off
+\t%x =s loads %pa
+\t%d =d exts %x
+\t%s1 =d add %s, %d
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\t%res =d phi @start d_0.0, @loop %s1
+\tret %res
+}
+
+export function $blend_u8(l %a, l %b, l %out, l %n) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%pa =l add %a, %i
+\t%pb =l add %b, %i
+\t%xa =w loadub %pa
+\t%xb =w loadub %pb
+\t%s =w add %xa, %xb
+\t%h =w sar %s, 1
+\t%po =l add %out, %i
+\tstoreb %h, %po
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $abs_all_f64_i64(l %ad, l %od, l %ai, l %oi, l %n) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 3
+\t%pad =l add %ad, %off
+\t%xd =d loadd %pad
+\t%bd =l cast %xd
+\t%md =l and %bd, 9223372036854775807
+\t%rd =d cast %md
+\t%pod =l add %od, %off
+\tstored %rd, %pod
+\t%pai =l add %ai, %off
+\t%xi =l loadl %pai
+\t%mi =l sar %xi, 63
+\t%tx =l xor %xi, %mi
+\t%ri =l sub %tx, %mi
+\t%poi =l add %oi, %off
+\tstorel %ri, %poi
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $stencil_f64(l %a, l %out, w %n) {
+@start
+\t%n1 =w sub %n, 1
+\t%ok =w csltw 1, %n1
+\tjnz %ok, @loop, @end
+@loop
+\t%i =w phi @start 1, @loop %i1
+\t%im1 =w sub %i, 1
+\t%ip1 =w add %i, 1
+\t%ie =l extsw %i
+\t%em1 =l extsw %im1
+\t%ep1 =l extsw %ip1
+\t%o0 =l shl %em1, 3
+\t%o1 =l shl %ie, 3
+\t%o2 =l shl %ep1, 3
+\t%p0 =l add %a, %o0
+\t%p1 =l add %a, %o1
+\t%p2 =l add %a, %o2
+\t%v0 =d loadd %p0
+\t%v1 =d loadd %p1
+\t%v2 =d loadd %p2
+\t%s1 =d add %v0, %v1
+\t%s2 =d add %s1, %v2
+\t%po =l add %out, %o1
+\tstored %s2, %po
+\t%i1 =w add %i, 1
+\t%cmp =w csltw %i1, %n1
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+"""
+
+
+def test_vect_mixed_width_diagnostics_and_dual_path():
+    # AVX2 + fast-math: all 10 functions in MIXED_IL must vectorize!
+    lines = _vect_debug_lines(
+        MIXED_IL,
+        amd64_targ.t_amd64_sysv(avx2=True),
+        options=CompileOptions(vectorize=True, vectorize_fast_math=True),
+    )
+    assert len(lines) == 10
+    assert all('vectorized, VF=' in ln for ln in lines), lines
+    # blend_u8 promotes to 16-bit lanes -> VF=16 on AVX2!
+    assert 'VF=16' in lines[7]
+    # widen_u8_i32 runs at 32-bit lanes -> VF=8 on AVX2!
+    assert 'VF=8' in lines[0]
+
+    # Dual-path parity across SSE2, AVX2, and ARM64!
+    opts = CompileOptions(vectorize=True, vectorize_fast_math=True, textonly=True)
+    for tname, (_tfn, arch, dialect) in _BINARY_TARGETS.items():
+        if tname not in ('amd64_sysv', 'amd64_sysv_avx2', 'arm64'):
+            continue
+        asm_text = _compile_il_text(MIXED_IL, tname, options=opts)
+        mod_text = assemble_text(asm_text, arch, dialect=dialect)
+        mod_direct = _compile_il_asm(MIXED_IL, tname, options=opts)
+        linker_cls = Amd64Linker if arch is Arch.AMD64 else Arm64Linker
+        img_t = link_module(linker_cls(), mod_text, base=0x400000)
+        img_d = link_module(linker_cls(), mod_direct, base=0x400000)
+        assert img_d.data == img_t.data, tname
+
+
+@pytest.mark.skipif(harness.native_target() != 'amd64_sysv', reason='native amd64_sysv JIT execution')
+@pytest.mark.parametrize('use_avx2', [False, True])
+def test_vect_mixed_width_live_and_aliasing(use_avx2):
+    if use_avx2 and not (host_cpu_caps('amd64') & CPU_CAP_AMD64_AVX2):
+        pytest.skip('host CPU lacks AVX2')
+    tname = 'amd64_sysv_avx2' if use_avx2 else 'amd64_sysv'
+    opts = CompileOptions(vectorize=True, vectorize_fast_math=True, textonly=True)
+    mod = _compile_il_asm(MIXED_IL, tname, options=opts)
+    probe = link_module(Amd64Linker(), mod, base=0)
+    exe = map_executable(bytes(len(probe.data)))
+    try:
+        img = link_module(Amd64Linker(), mod, base=exe.address)
+        exe.write(img.data, 0)
+        p = ct.c_void_p
+        widen_u8_i32 = ct.CFUNCTYPE(None, p, p, ct.c_int64)(img.address_of('widen_u8_i32'))
+        widen_i16_i64 = ct.CFUNCTYPE(None, p, p, ct.c_int64)(img.address_of('widen_i16_i64'))
+        f32_via_f64 = ct.CFUNCTYPE(None, p, p, p, ct.c_int64, ct.c_double)(img.address_of('f32_via_f64'))
+        cvt_i32_f64 = ct.CFUNCTYPE(None, p, p, ct.c_int64)(img.address_of('cvt_i32_f64'))
+        cvt_f64_i32 = ct.CFUNCTYPE(None, p, p, ct.c_int64)(img.address_of('cvt_f64_i32'))
+        sum_u8_i64 = ct.CFUNCTYPE(ct.c_int64, p, ct.c_int64)(img.address_of('sum_u8_i64'))
+        sum_f32_f64 = ct.CFUNCTYPE(ct.c_double, p, ct.c_int64)(img.address_of('sum_f32_f64'))
+        blend_u8 = ct.CFUNCTYPE(None, p, p, p, ct.c_int64)(img.address_of('blend_u8'))
+        abs_all = ct.CFUNCTYPE(None, p, p, p, p, ct.c_int64)(img.address_of('abs_all_f64_i64'))
+        stencil = ct.CFUNCTYPE(None, p, p, ct.c_int32)(img.address_of('stencil_f64'))
+
+        for n in (0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 33):
+            u8a = (ct.c_uint8 * 40)(*[(i * 37 + 11) & 0xFF for i in range(40)])
+            u8b = (ct.c_uint8 * 40)(*[(i * 53 + 200) & 0xFF for i in range(40)])
+            o32 = (ct.c_int32 * 40)(*([-99] * 40))
+            widen_u8_i32(ct.addressof(u8a), ct.addressof(o32), n)
+            assert [o32[i] for i in range(n)] == [u8a[i] + 1000 for i in range(n)]
+            assert all(o32[i] == -99 for i in range(n, 40))
+
+            h16 = (ct.c_int16 * 40)(*[((i * 12345) & 0xFFFF) - 32768 for i in range(40)])
+            o64 = (ct.c_int64 * 40)()
+            widen_i16_i64(ct.addressof(h16), ct.addressof(o64), n)
+            assert [o64[i] for i in range(n)] == [h16[i] + 100000 for i in range(n)]
+
+            fa = (ct.c_float * 40)(*[float((i % 9) - 4) * 0.5 for i in range(40)])
+            fb = (ct.c_float * 40)(*[float((i % 7) - 3) * 0.25 for i in range(40)])
+            fo = (ct.c_float * 40)()
+            f32_via_f64(ct.addressof(fa), ct.addressof(fb), ct.addressof(fo), n, 2.5)
+            assert [fo[i] for i in range(n)] == [float(ct.c_float(fa[i] * 2.5 + fb[i]).value) for i in range(n)]
+
+            ia = (ct.c_int32 * 40)(*[i * 1000003 - 5000000 for i in range(40)])
+            do = (ct.c_double * 40)()
+            cvt_i32_f64(ct.addressof(ia), ct.addressof(do), n)
+            assert [do[i] for i in range(n)] == [float(ia[i]) * 0.5 for i in range(n)]
+
+            da = (ct.c_double * 40)(*[float(i * 3 - 50) * 0.7 for i in range(40)])
+            io_buf = (ct.c_int32 * 40)()
+            cvt_f64_i32(ct.addressof(da), ct.addressof(io_buf), n)
+            assert [io_buf[i] for i in range(n)] == [int(da[i]) for i in range(n)]
+
+            assert sum_u8_i64(ct.addressof(u8a), n) == sum(u8a[i] for i in range(n))
+            assert sum_f32_f64(ct.addressof(fa), n) == sum(float(fa[i]) for i in range(n))
+
+            bo = (ct.c_uint8 * 40)()
+            blend_u8(ct.addressof(u8a), ct.addressof(u8b), ct.addressof(bo), n)
+            assert [bo[i] for i in range(n)] == [((u8a[i] + u8b[i]) >> 1) & 0xFF for i in range(n)]
+
+            ad = (ct.c_double * 40)(*([-0.0 if i == 0 else float(i - 17) * 0.5 for i in range(40)]))
+            od = (ct.c_double * 40)()
+            ai64 = (ct.c_int64 * 40)(*[-(1 << 63) if i == 1 else (i - 15) * 1000000007 for i in range(40)])
+            oi64 = (ct.c_int64 * 40)()
+            abs_all(ct.addressof(ad), ct.addressof(od), ct.addressof(ai64), ct.addressof(oi64), n)
+            assert [od[i] for i in range(n)] == [abs(ad[i]) for i in range(n)]
+            if n > 0:
+                import math
+                assert math.copysign(1.0, od[0]) == 1.0
+            exp_i64 = [x if x == -(1 << 63) else abs(x) for x in [ai64[i] for i in range(n)]]
+            assert [oi64[i] for i in range(n)] == exp_i64
+
+            st_in = (ct.c_double * 40)(*[float(i) * 0.5 for i in range(40)])
+            st_out = (ct.c_double * 40)(*([99.0] * 40))
+            stencil(ct.addressof(st_in), ct.addressof(st_out), n)
+            for i in range(1, max(1, n - 1)):
+                assert st_out[i] == st_in[i - 1] + st_in[i] + st_in[i + 1]
+
+        # CRITICAL SOUNDNESS CHECK: mixed-stride aliasing (out_u32 == in_u8 in-place!).
+        # Scalar iter 0 writes bytes 0..3 overwriting in_u8[1..3], so iter 1 MUST see the written byte!
+        buf = (ct.c_uint8 * 256)(*[(i * 29 + 7) & 0xFF for i in range(256)])
+        exp_buf = bytearray(buf)
+        n_ov = 25
+        for i in range(n_ov):
+            v = exp_buf[i] + 1000
+            exp_buf[4 * i:4 * i + 4] = int(v).to_bytes(4, 'little', signed=True)
+        widen_u8_i32(ct.addressof(buf), ct.addressof(buf), n_ov)
+        assert bytes(buf) == bytes(exp_buf), 'mixed-stride in-place overlap miscompiled!'
+
+        # Partial mixed-stride overlap: out_u32 starts 10 bytes after in_u8 (overlaps in_u8[10..24])!
+        buf2 = (ct.c_uint8 * 256)(*[(i * 31 + 3) & 0xFF for i in range(256)])
+        exp_buf2 = bytearray(buf2)
+        for i in range(n_ov):
+            v = exp_buf2[i] + 1000
+            exp_buf2[10 + 4 * i:14 + 4 * i] = int(v).to_bytes(4, 'little', signed=True)
+        widen_u8_i32(ct.addressof(buf2), ct.addressof(buf2) + 10, n_ov)
+        assert bytes(buf2) == bytes(exp_buf2), 'mixed-stride partial overlap miscompiled!'
+
+        # In-place stencil overlap (`out == a` -> loop-carried RAW dependence on a[i-1]!) MUST fall back to scalar!
+        st_ov = (ct.c_double * 40)(*[float(i + 1) * 0.25 for i in range(40)])
+        st_exp = list(st_ov)
+        for i in range(1, 25):
+            st_exp[i] = st_exp[i - 1] + st_exp[i] + st_exp[i + 1]
+        stencil(ct.addressof(st_ov), ct.addressof(st_ov), 26)
+        assert list(st_ov) == st_exp, 'in-place stencil RAW dependence miscompiled!'
+    finally:
+        exe.close()
+
+
+@pytest.mark.skipif(not have_arm64_runner(), reason='aarch64 linker/qemu not available')
+def test_vect_mixed_width_qemu_arm64():
+    """Differential execution of MIXED_IL (vectorized vs scalar ref) on ARM64 NEON under qemu-aarch64."""
+
+    harness_il = """
+function $init_bytes(l %m1, l %m2, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%v0 =l mul %i, 37
+\t%v =l add %v0, 11
+\t%p1 =l add %m1, %i
+\t%p2 =l add %m2, %i
+\tstoreb %v, %p1
+\tstoreb %v, %p2
+\t%i1 =l add %i, 1
+\t%c =w csltl %i1, %n
+\tjnz %c, @loop, @end
+@end
+\tret
+}
+
+function w $memeq_b(l %a, l %b, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @cont %i1
+\t%pa =l add %a, %i
+\t%pb =l add %b, %i
+\t%va =w loadub %pa
+\t%vb =w loadub %pb
+\t%eq =w ceqw %va, %vb
+\tjnz %eq, @cont, @diff
+@cont
+\t%i1 =l add %i, 1
+\t%c =w csltl %i1, %n
+\tjnz %c, @loop, @ok
+@diff
+\tret 0
+@ok
+\tret 1
+}
+
+export function w $run_mixed_arm64() {
+@start
+\t%m1 =l alloc16 512
+\t%m2 =l alloc16 512
+\t%o1 =l alloc16 512
+\t%o2 =l alloc16 512
+\tcall $init_bytes(l %m1, l %m2, l 512)
+\tcall $init_bytes(l %o1, l %o2, l 512)
+\tcall $widen_u8_i32(l %m1, l %o1, l 25)
+\tcall $widen_u8_i32_ref(l %m2, l %o2, l 25)
+\t%ok1 =w call $memeq_b(l %o1, l %o2, l 512)
+\tjnz %ok1, @t2, @f1
+@t2
+\tcall $init_bytes(l %m1, l %m2, l 512)
+\tcall $widen_u8_i32(l %m1, l %m1, l 25)
+\tcall $widen_u8_i32_ref(l %m2, l %m2, l 25)
+\t%ok2 =w call $memeq_b(l %m1, l %m2, l 512)
+\tjnz %ok2, @t3, @f2
+@t3
+\tcall $init_bytes(l %m1, l %m2, l 512)
+\t%s1 =l call $sum_u8_i64(l %m1, l 29)
+\t%s2 =l call $sum_u8_i64_ref(l %m2, l 29)
+\t%ok3 =w ceql %s1, %s2
+\tjnz %ok3, @t4, @f3
+@t4
+\tcall $init_bytes(l %m1, l %m2, l 512)
+\tcall $init_bytes(l %o1, l %o2, l 512)
+\t%m1b =l add %m1, 64
+\t%m2b =l add %m2, 64
+\tcall $blend_u8(l %m1, l %m1b, l %o1, l 33)
+\tcall $blend_u8_ref(l %m2, l %m2b, l %o2, l 33)
+\t%ok4 =w call $memeq_b(l %o1, l %o2, l 512)
+\tjnz %ok4, @t5, @f4
+@t5
+\tcall $init_bytes(l %m1, l %m2, l 512)
+\tcall $init_bytes(l %o1, l %o2, l 512)
+\tcall $widen_i16_i64(l %m1, l %o1, l 17)
+\tcall $widen_i16_i64_ref(l %m2, l %o2, l 17)
+\t%ok5 =w call $memeq_b(l %o1, l %o2, l 512)
+\tjnz %ok5, @t6, @f5
+@t6
+\tcall $init_bytes(l %m1, l %m2, l 512)
+\tcall $init_bytes(l %o1, l %o2, l 512)
+\tcall $cvt_i32_f64(l %m1, l %o1, l 17)
+\tcall $cvt_i32_f64_ref(l %m2, l %o2, l 17)
+\t%ok6 =w call $memeq_b(l %o1, l %o2, l 512)
+\tjnz %ok6, @ok, @f6
+@ok
+\tret 42
+@f1
+\tret 1
+@f2
+\tret 2
+@f3
+\tret 3
+@f4
+\tret 4
+@f5
+\tret 5
+@f6
+\tret 6
+}
+"""
+    target = arm64_targ.t_arm64()
+    out = io.StringIO()
+    drv_vec = Driver(target, out, options=CompileOptions(vectorize=True, vectorize_fast_math=True))
+    drv_vec.parse(io.StringIO(MIXED_IL), '-')
+    drv_ref = Driver(target, out, options=CompileOptions(vectorize=False), emit_state=drv_vec.emit_state)
+    drv_ref.parse(io.StringIO(_rename_funcs(MIXED_IL, '_ref') + '\n' + harness_il), '-')
+    nn(target.emitfin)(target, drv_vec.emit_state, out)
+    start_stub = (
+        '.text\n'
+        '.globl _start\n'
+        '_start:\n'
+        '\tbl run_mixed_arm64\n'
+        '\tmov x8, #93\n'
+        '\t.word 0xd4000001\n'
+    )
+    mod = assemble_text(start_stub + out.getvalue(), Arch.ARM64, dialect=AsmDialect.ELF)
+    rc = link_elf_and_run_arm64(ElfWriter(Arch.ARM64).write(mod))
+    assert rc == 42, f'arm64 qemu mixed-width differential failed with exit code {rc}'

@@ -1821,123 +1821,6 @@ def _process_dataclass__8bbf3eeb53bbc4869888774ef2bb376d7ddf5669():
 
 
 @_register(
-    installer_sha1='553caad0c09357edb90627090702882f518f6fdb',
-    spec_keys=(
-        (
-            "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
-            ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
-            "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
-            " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
-            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
-            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
-            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
-            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
-            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
-            ", True, False, None, False, None), 'class_var', 'value', False), (('check_type', True, True, None, True, T"
-            "rue, None, False, None), 'instance', 'value', False), (('cache_slot', True, True, None, True, True, None, "
-            "False, None), 'instance', 'value', False), (('field_off', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'value', False), (('owner_cls', True, True, None, True, True, None, False, None), 'instance'"
-            ", 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,)"
-            ", (False,), (None,), (None,)))"
-        ),
-    ),
-    cls_names=(
-        ('paal.hir.ir.ops', 'ArrayDoubleItem'),
-        ('paal.hir.ir.ops', 'StoreArrayDouble'),
-    ),
-)
-def _process_dataclass__553caad0c09357edb90627090702882f518f6fdb():
-    def _process_dataclass(
-        __class__,
-        __dc_gen__spec__,
-        __dc_gen__ctx__,
-        __dc_gen__globals__,
-    ):
-        __dc_gen__init__default__cache_slot__ = __dc_gen__spec__.fields[13].default
-        __dc_gen__init__default__check_type__ = __dc_gen__spec__.fields[12].default
-        __dc_gen__init__default__field_off__ = __dc_gen__spec__.fields[14].default
-        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__owner_cls__ = __dc_gen__spec__.fields[15].default
-        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
-        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
-        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
-        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
-        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
-
-        def __init__(
-            self,
-            *,
-            rep=__dc_gen__init__default__rep__,
-            type=__dc_gen__init__default__type__,
-            number=__dc_gen__init__default__number__,
-            args=__dc_gen__HAS_DEFAULT_FACTORY__,
-            state=__dc_gen__init__default__state__,
-            check_type=__dc_gen__init__default__check_type__,
-            cache_slot=__dc_gen__init__default__cache_slot__,
-            field_off=__dc_gen__init__default__field_off__,
-            owner_cls=__dc_gen__init__default__owner_cls__,
-        ):
-            self.rep = rep
-            self.type = type
-            self.number = number
-            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
-            self.state = state
-            self.check_type = check_type
-            self.cache_slot = cache_slot
-            self.field_off = field_off
-            self.owner_cls = owner_cls
-
-        __dc_gen__set_cls_attr__(
-            __class__,
-            '__init__',
-            __init__,
-            'skip',
-            set_qualname=True,
-            annotation_fields=(
-                'rep',
-                'type',
-                'number',
-                'args',
-                'state',
-                'check_type',
-                'cache_slot',
-                'field_off',
-                'owner_cls',
-            ),
-            return_type=None,
-        )
-
-        @__dc_gen__recursive_repr__()
-        def __repr__(self):
-            parts = []
-            parts.append(f"rep={self.rep!r}")
-            parts.append(f"type={self.type!r}")
-            parts.append(f"number={self.number!r}")
-            if (s := __dc_gen__short_repr__(self.args)) is not None:
-                parts.append(f"args={s}")
-            if (s := __dc_gen__short_repr__(self.state)) is not None:
-                parts.append(f"state={s}")
-            parts.append(f"check_type={self.check_type!r}")
-            parts.append(f"cache_slot={self.cache_slot!r}")
-            parts.append(f"field_off={self.field_off!r}")
-            parts.append(f"owner_cls={self.owner_cls!r}")
-            return (
-                f"{self.__class__.__qualname__}("
-                f"{', '.join(parts)}"
-                ")"
-            )
-
-        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
-
-    return _process_dataclass
-
-
-@_register(
     installer_sha1='19ffaec779d0aaece1cf5fd6ae4762bf66b0eeba',
     spec_keys=(
         (
@@ -1962,7 +1845,9 @@ def _process_dataclass__553caad0c09357edb90627090702882f518f6fdb():
         ),
     ),
     cls_names=(
+        ('paal.hir.ir.ops', 'ArrayDoubleItem'),
         ('paal.hir.ir.ops', 'ArrayIntItem'),
+        ('paal.hir.ir.ops', 'StoreArrayDouble'),
     ),
 )
 def _process_dataclass__19ffaec779d0aaece1cf5fd6ae4762bf66b0eeba():
@@ -13772,7 +13657,7 @@ def _process_dataclass__8e0a00257ea49d063294ac593b0eca4904b9ffb0():
 
 
 @_register(
-    installer_sha1='dd19c600803029733a96a7ee72a3e512a9e16d81',
+    installer_sha1='582350d45be81d98f95c9e28d59b242860b2d584',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -13790,16 +13675,16 @@ def _process_dataclass__8e0a00257ea49d063294ac593b0eca4904b9ffb0():
             "one, False, None), 'instance', 'value', False), (('reverse', True, True, None, True, True, None, False, No"
             "ne), 'instance', 'value', False), (('sliced', True, True, None, True, True, None, False, None), 'instance'"
             ", 'value', False), (('none_mask', True, True, None, True, True, None, False, None), 'instance', 'value', F"
-            "alse), (('unboxed_int', True, True, None, True, True, None, False, None), 'instance', 'value', False)), Fa"
-            "lse), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), ("
-            "None,)))"
+            "alse), (('unboxed_int', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('"
+            "unboxed_float', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), (("
+            "False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'VirtualSeqIter'),
     ),
 )
-def _process_dataclass__dd19c600803029733a96a7ee72a3e512a9e16d81():
+def _process_dataclass__582350d45be81d98f95c9e28d59b242860b2d584():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -13814,6 +13699,7 @@ def _process_dataclass__dd19c600803029733a96a7ee72a3e512a9e16d81():
         __dc_gen__init__default__sliced__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__unboxed_float__ = __dc_gen__spec__.fields[17].default
         __dc_gen__init__default__unboxed_int__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
@@ -13834,6 +13720,7 @@ def _process_dataclass__dd19c600803029733a96a7ee72a3e512a9e16d81():
             sliced=__dc_gen__init__default__sliced__,
             none_mask=__dc_gen__init__default__none_mask__,
             unboxed_int=__dc_gen__init__default__unboxed_int__,
+            unboxed_float=__dc_gen__init__default__unboxed_float__,
         ):
             self.rep = rep
             self.type = type
@@ -13845,6 +13732,7 @@ def _process_dataclass__dd19c600803029733a96a7ee72a3e512a9e16d81():
             self.sliced = sliced
             self.none_mask = none_mask
             self.unboxed_int = unboxed_int
+            self.unboxed_float = unboxed_float
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -13863,6 +13751,7 @@ def _process_dataclass__dd19c600803029733a96a7ee72a3e512a9e16d81():
                 'sliced',
                 'none_mask',
                 'unboxed_int',
+                'unboxed_float',
             ),
             return_type=None,
         )
@@ -13882,6 +13771,7 @@ def _process_dataclass__dd19c600803029733a96a7ee72a3e512a9e16d81():
             parts.append(f"sliced={self.sliced!r}")
             parts.append(f"none_mask={self.none_mask!r}")
             parts.append(f"unboxed_int={self.unboxed_int!r}")
+            parts.append(f"unboxed_float={self.unboxed_float!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

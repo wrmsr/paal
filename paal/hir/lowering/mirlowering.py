@@ -973,7 +973,12 @@ class Lowerer:
         )
 
         self._locks.init_for_order(order)
-        sm_plan = plan_strip_mining(mir, order, entry_blk=entry_blk)
+        sm_plan = plan_strip_mining(
+            mir,
+            order,
+            entry_blk=entry_blk,
+            can_unlock=self._assets.can_resolve_helper('PyMutex_Unlock'),
+        )
         mir.alloc_viter_and_phi_homes(order, entry_blk=entry_blk, no_direct_phis=sm_plan.hdrs)
         if sm_plan.loops:
             sm_plan.alloc_homes(mir)

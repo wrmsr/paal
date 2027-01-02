@@ -206,9 +206,11 @@ class ArrayLayout:
     ob_exports_offset: int
     descr_typecode_offset: int
     descr_itemsize_offset: int
+    sizeof_c_short: int
     sizeof_c_int: int
     sizeof_c_long: int
     sizeof_c_long_long: int
+    sizeof_c_float: int
     arrayiter_index_offset: int
     arrayiter_ao_offset: int
 
@@ -226,9 +228,11 @@ def array_layout() -> ArrayLayout:
         ob_exports_offset=0,
         descr_typecode_offset=0,
         descr_itemsize_offset=0,
+        sizeof_c_short=array.array('h').itemsize,
         sizeof_c_int=array.array('i').itemsize,
         sizeof_c_long=array.array('l').itemsize,
         sizeof_c_long_long=array.array('q').itemsize,
+        sizeof_c_float=array.array('f').itemsize,
         arrayiter_index_offset=0,
         arrayiter_ao_offset=0,
     )
@@ -371,9 +375,11 @@ def array_layout() -> ArrayLayout:
             ob_exports_offset=exports_off,
             descr_typecode_offset=0,
             descr_itemsize_offset=isz_off,
+            sizeof_c_short=array.array('h').itemsize,
             sizeof_c_int=a_i.itemsize,
             sizeof_c_long=a_l.itemsize,
             sizeof_c_long_long=a_q.itemsize,
+            sizeof_c_float=array.array('f').itemsize,
             arrayiter_index_offset=idx_cands[0],
             arrayiter_ao_offset=ao_cands[0],
         )

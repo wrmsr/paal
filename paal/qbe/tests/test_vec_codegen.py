@@ -1909,3 +1909,434 @@ def test_dual_path_extended_vec_ops_parity(target_name, targ_fn, arch, dialect, 
     img_text = link_module(linker_cls(), mod_text, base=0x400000)
     img_direct = link_module(linker_cls(), mod_direct, base=0x400000)
     assert img_direct.data == img_text.data, target_name
+
+
+_WIDEN_LOAD_OPS: tuple[int, ...] = (
+    O.vloadzxbw,
+    O.vloadsxbw,
+    O.vloadzxbd,
+    O.vloadsxbd,
+    O.vloadzxwd,
+    O.vloadsxwd,
+    O.vloadzxbq,
+    O.vloadsxbq,
+    O.vloadzxwq,
+    O.vloadsxwq,
+    O.vloadzxdq,
+    O.vloadsxdq,
+    O.vloadsd,
+)
+
+_NARROW_STORE_OPS: tuple[int, ...] = (
+    O.vstorehb,
+    O.vstoredb,
+    O.vstoredh,
+    O.vstoreqw,
+    O.vstoreqh,
+    O.vstoreds,
+)
+
+_VABS_OPS: tuple[int, ...] = (
+    O.vabsd,
+    O.vabss,
+    O.vabsl,
+    O.vabsw,
+    O.vabsh,
+    O.vabsb,
+)
+
+_VCVT_OPS: tuple[int, ...] = (
+    O.vswtofs,
+    O.vstosiw,
+    O.vswtofd,
+    O.vdtosiw,
+)
+
+
+def _build_mixed_width_all_ops(strings: StringTable) -> Fn:
+    """Exercises all widening loads, narrowing stores, vabs*, and vcvt* ops in one function for dual-path parity."""
+
+    fn, b = _make_fn('mixed_width_all_ops')
+    pin = new_tmp('pin', KL, fn)
+    pout = new_tmp('pout', KL, fn)
+    ins: list[Ins] = [
+        Ins(O.par, KL, pin, R, R),
+        Ins(O.par, KL, pout, R, R),
+    ]
+    acc = new_tmp('acc0', KV, fn)
+    ins.append(Ins(O.vload, KV, acc, pin, R))
+    off = 0
+    for op in _WIDEN_LOAD_OPS:
+        ptr = new_tmp(f'lp{off}', KL, fn)
+        v = new_tmp(f'lv{off}', KV, fn)
+        nxt = new_tmp(f'la{off}', KV, fn)
+        ins.append(Ins(O.add, KL, ptr, pin, get_con(off, fn)))
+        ins.append(Ins(op, KV, v, ptr, R))
+        ins.append(Ins(O.vxor, KV, nxt, acc, v))
+        acc = nxt
+        off += 16
+    for op in _VABS_OPS + _VCVT_OPS:
+        v = new_tmp(f'uv{off}', KV, fn)
+        nxt = new_tmp(f'ua{off}', KV, fn)
+        ins.append(Ins(op, KV, v, acc, R))
+        ins.append(Ins(O.vxor, KV, nxt, acc, v))
+        acc = nxt
+        off += 16
+    soff = 0
+    for op in _NARROW_STORE_OPS:
+        ptr = new_tmp(f'sp{soff}', KL, fn)
+        ins.append(Ins(O.add, KL, ptr, pout, get_con(soff, fn)))
+        ins.append(Ins(op, KW, R, acc, ptr))
+        soff += 16
+    res = new_tmp('res', KL, fn)
+    ins.append(Ins(O.vredxorl, KL, res, acc, R))
+    b.ins = ins
+    b.jmp.type = J.retl
+    b.jmp.arg = res
+    return fn
+
+
+@pytest.mark.parametrize(('target_name', 'targ_fn', 'arch', 'dialect'), [
+    (k, *v) for k, v in _BINARY_TARGETS.items()
+])
+@pytest.mark.parametrize('textonly', [False, True])
+def test_dual_path_mixed_width_ops_parity(target_name, targ_fn, arch, dialect, textonly):
+    target = targ_fn()
+    opts = CompileOptions(textonly=textonly)
+    st1 = StringTable()
+    fn1 = _build_mixed_width_all_ops(st1)
+    typecheck(fn1, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+    out = io.StringIO()
+    drv1 = Driver(target, out, options=opts, strings=st1)
+    drv1._func(fn1)
+    nn(target.emitfin)(target, drv1.emit_state, out)
+    mod_text = assemble_text(out.getvalue(), arch, dialect=dialect)
+
+    st2 = StringTable()
+    fn2 = _build_mixed_width_all_ops(st2)
+    asm_out = AsmOut(arch)
+    drv2 = Driver(target, None, asm=asm_out, options=opts, strings=st2)
+    drv2._func(fn2)
+    mod_direct = asm_out.finish(target, drv2.emit_state)
+
+    linker_cls = Amd64Linker if arch is Arch.AMD64 else Arm64Linker
+    img_text = link_module(linker_cls(), mod_text, base=0x400000)
+    img_direct = link_module(linker_cls(), mod_direct, base=0x400000)
+    assert img_direct.data == img_text.data, target_name
+
+
+def _build_single_unary_or_load_store_fn(name: str, load_op: int, unary_op: int | None, store_op: int) -> Fn:
+    """void name(void *src, void *dst): v = load_op(src); [v = unary_op(v)]; store_op(v, dst)."""
+
+    fn, b = _make_fn(name)
+    psrc = new_tmp('src', KL, fn)
+    pdst = new_tmp('dst', KL, fn)
+    v0 = new_tmp('v0', KV, fn)
+    ins: list[Ins] = [
+        Ins(O.par, KL, psrc, R, R),
+        Ins(O.par, KL, pdst, R, R),
+        Ins(load_op, KV, v0, psrc, R),
+    ]
+    v = v0
+    if unary_op is not None:
+        v1 = new_tmp('v1', KV, fn)
+        ins.append(Ins(unary_op, KV, v1, v0, R))
+        v = v1
+    ins.append(Ins(store_op, KW, R, v, pdst))
+    b.ins = ins
+    b.jmp.type = J.ret0
+    b.jmp.arg = R
+    return fn
+
+
+def _jit_run_vec_op(
+        avx2: bool,
+        load_op: int,
+        unary_op: int | None,
+        store_op: int,
+        src_bytes: bytes,
+        dst_len: int,
+) -> bytes:
+    target = amd64_targ.t_amd64_sysv(avx2=avx2)
+    fn = _build_single_unary_or_load_store_fn('opfn', load_op, unary_op, store_op)
+    typecheck(fn, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+    asm_out = AsmOut(Arch.AMD64)
+    drv = Driver(target, None, asm=asm_out, options=CompileOptions(textonly=True))
+    drv._func(fn)
+    mod = asm_out.finish(target, drv.emit_state)
+    probe = link_module(Amd64Linker(), mod, base=0)
+    exe = map_executable(bytes(len(probe.data)))
+    try:
+        img = link_module(Amd64Linker(), mod, base=exe.address)
+        exe.write(img.data, 0)
+        call = ct.CFUNCTYPE(None, ct.c_void_p, ct.c_void_p)(img.address_of('opfn'))
+        src_buf = (ct.c_ubyte * len(src_bytes))(*src_bytes)
+        # Guard sentinel bytes after dst to prove zero over-write!
+        guard = 8
+        dst_buf = (ct.c_ubyte * (dst_len + guard))(*([0xA5] * (dst_len + guard)))
+        call(ct.addressof(src_buf), ct.addressof(dst_buf))
+        assert bytes(dst_buf[dst_len:]) == bytes([0xA5] * guard), 'store overwrote past exact byte width!'
+        return bytes(dst_buf[:dst_len])
+    finally:
+        exe.close()
+
+
+@pytest.mark.parametrize('avx2', [False, True])
+def test_live_amd64_mixed_width_widen_narrow_abs_cvt(avx2):
+    import math
+    import struct
+
+    if avx2 and not (host_cpu_caps('amd64') & CPU_CAP_AMD64_AVX2):
+        pytest.skip('host CPU lacks AVX2')
+
+    vbytes = 32 if avx2 else 16
+    # 1. Widening loads -> vstore (exact vector lane contents)
+    u8_vals = [(i * 37 + 13) & 0xFF for i in range(16)]
+    i8_vals = [((v ^ 0x80) - 0x80) for v in u8_vals]
+    u16_vals = [(i * 12345 + 0x8001) & 0xFFFF for i in range(8)]
+    i16_vals = [((v ^ 0x8000) - 0x8000) for v in u16_vals]
+    u32_vals = [0, 1, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0x12345678, 0xDEADBEEF, 0xCAFEBABE]
+    i32_vals = [((v ^ 0x80000000) - 0x80000000) for v in u32_vals]
+    f32_vals = [0.0, -0.0, 1.5, -2.25, 1e10, -1e-5, float('inf'), -float('inf')]
+
+    n2, n4, n8 = vbytes // 2, vbytes // 4, vbytes // 8
+    widen_cases: list[tuple[int, bytes, str, list]] = [
+        (O.vloadzxbw, bytes(u8_vals[:n2]), f'<{n2}H', u8_vals[:n2]),
+        (O.vloadsxbw, bytes(u8_vals[:n2]), f'<{n2}h', i8_vals[:n2]),
+        (O.vloadzxbd, bytes(u8_vals[:n4]), f'<{n4}I', u8_vals[:n4]),
+        (O.vloadsxbd, bytes(u8_vals[:n4]), f'<{n4}i', i8_vals[:n4]),
+        (O.vloadzxwd, struct.pack(f'<{n4}H', *u16_vals[:n4]), f'<{n4}I', u16_vals[:n4]),
+        (O.vloadsxwd, struct.pack(f'<{n4}h', *i16_vals[:n4]), f'<{n4}i', i16_vals[:n4]),
+        (O.vloadzxbq, bytes(u8_vals[:n8]), f'<{n8}Q', u8_vals[:n8]),
+        (O.vloadsxbq, bytes(u8_vals[:n8]), f'<{n8}q', i8_vals[:n8]),
+        (O.vloadzxwq, struct.pack(f'<{n8}H', *u16_vals[:n8]), f'<{n8}Q', u16_vals[:n8]),
+        (O.vloadsxwq, struct.pack(f'<{n8}h', *i16_vals[:n8]), f'<{n8}q', i16_vals[:n8]),
+        (O.vloadzxdq, struct.pack(f'<{n8}I', *u32_vals[:n8]), f'<{n8}Q', u32_vals[:n8]),
+        (O.vloadsxdq, struct.pack(f'<{n8}i', *i32_vals[:n8]), f'<{n8}q', i32_vals[:n8]),
+    ]
+    for lop, src, out_fmt, exp in widen_cases:
+        raw = _jit_run_vec_op(avx2, lop, None, O.vstore, src, vbytes)
+        assert list(struct.unpack(out_fmt, raw)) == exp, (avx2, O(lop).name)
+
+    f32_n = vbytes // 8
+    raw_sd = _jit_run_vec_op(avx2, O.vloadsd, None, O.vstore, struct.pack(f'<{f32_n}f', *f32_vals[:f32_n]), vbytes)
+    got_sd = list(struct.unpack(f'<{f32_n}d', raw_sd))
+    assert [math.copysign(1.0, x) for x in got_sd] == [math.copysign(1.0, x) for x in f32_vals[:f32_n]]
+    assert got_sd == [float(x) for x in f32_vals[:f32_n]]
+
+    # 2. Narrowing stores (exact low-bit truncation, NOT saturation!)
+    h_in = [0x0000, 0x00FF, 0x0100, 0x7FFF, 0x8000, 0x80FF, 0xFF80, 0xFFFF,
+            0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x0080, 0xFF01, 0x01FE, 0xABCD][:vbytes // 2]
+    got_hb = _jit_run_vec_op(avx2, O.vload, None, O.vstorehb, struct.pack(f'<{len(h_in)}H', *h_in), len(h_in))
+    assert list(got_hb) == [x & 0xFF for x in h_in]
+
+    w_in = [
+        0x00000000, 0x000000FF, 0x00007FFF, 0x00008000,
+        0xFFFF8000, 0xFFFFFFFF, 0x12345678, 0x80000080,
+    ][:n4]
+    got_db = _jit_run_vec_op(avx2, O.vload, None, O.vstoredb, struct.pack(f'<{len(w_in)}I', *w_in), len(w_in))
+    assert list(got_db) == [x & 0xFF for x in w_in]
+    got_dh = _jit_run_vec_op(avx2, O.vload, None, O.vstoredh, struct.pack(f'<{len(w_in)}I', *w_in), len(w_in) * 2)
+    assert list(struct.unpack(f'<{len(w_in)}H', got_dh)) == [x & 0xFFFF for x in w_in]
+
+    q_in = [0x0000000000000000, 0xFFFFFFFF80000000, 0x0123456789ABCDEF, 0x800000007FFFFFFF][:vbytes // 8]
+    got_qw = _jit_run_vec_op(avx2, O.vload, None, O.vstoreqw, struct.pack(f'<{len(q_in)}Q', *q_in), len(q_in) * 4)
+    assert list(struct.unpack(f'<{len(q_in)}I', got_qw)) == [x & 0xFFFFFFFF for x in q_in]
+    got_qh = _jit_run_vec_op(avx2, O.vload, None, O.vstoreqh, struct.pack(f'<{len(q_in)}Q', *q_in), len(q_in) * 2)
+    assert list(struct.unpack(f'<{len(q_in)}H', got_qh)) == [x & 0xFFFF for x in q_in]
+
+    d_in = [0.0, -0.0, -3.5, 42.25][:vbytes // 8]
+    got_ds = _jit_run_vec_op(avx2, O.vload, None, O.vstoreds, struct.pack(f'<{len(d_in)}d', *d_in), len(d_in) * 4)
+    got_ds_vals = list(struct.unpack(f'<{len(d_in)}f', got_ds))
+    assert got_ds_vals == [float(x) for x in d_in]
+    assert math.copysign(1.0, got_ds_vals[1]) == -1.0
+
+    # 3. Vector abs (including negative zero, INT_MIN wrapping, 0, positive, negative)
+    d_abs_in = [-0.0, -3.5, 0.0, 42.25][:vbytes // 8]
+    raw_absd = _jit_run_vec_op(avx2, O.vload, O.vabsd, O.vstore, struct.pack(f'<{len(d_abs_in)}d', *d_abs_in), vbytes)
+    got_absd = list(struct.unpack(f'<{len(d_abs_in)}d', raw_absd))
+    assert got_absd == [abs(x) for x in d_abs_in]
+    assert math.copysign(1.0, got_absd[0]) == 1.0
+
+    s_abs_in = [-0.0, -1.5, 0.0, 2.5, -100.0, 100.0, -0.25, 0.25][:vbytes // 4]
+    raw_abss = _jit_run_vec_op(avx2, O.vload, O.vabss, O.vstore, struct.pack(f'<{len(s_abs_in)}f', *s_abs_in), vbytes)
+    got_abss = list(struct.unpack(f'<{len(s_abs_in)}f', raw_abss))
+    assert got_abss == [abs(x) for x in s_abs_in]
+    assert math.copysign(1.0, got_abss[0]) == 1.0
+
+    q_abs_in = [0, -1, -(1 << 63), (1 << 62) - 5][:vbytes // 8]
+    raw_absl = _jit_run_vec_op(avx2, O.vload, O.vabsl, O.vstore, struct.pack(f'<{len(q_abs_in)}q', *q_abs_in), vbytes)
+    exp_absl = [x if x == -(1 << 63) else abs(x) for x in q_abs_in]
+    assert list(struct.unpack(f'<{len(q_abs_in)}q', raw_absl)) == exp_absl
+
+    w_abs_in = [0, -1, -(1 << 31), 123456, -777777, 1, -2, 0x7FFFFFFF][:vbytes // 4]
+    raw_absw = _jit_run_vec_op(avx2, O.vload, O.vabsw, O.vstore, struct.pack(f'<{len(w_abs_in)}i', *w_abs_in), vbytes)
+    exp_absw = [x if x == -(1 << 31) else abs(x) for x in w_abs_in]
+    assert list(struct.unpack(f'<{len(w_abs_in)}i', raw_absw)) == exp_absw
+
+    h_abs_in = [0, -1, -32768, 32767, -1234, 5678, -2, 2, -100, 100, -3, 3, -4, 4, -5, 5][:vbytes // 2]
+    raw_absh = _jit_run_vec_op(avx2, O.vload, O.vabsh, O.vstore, struct.pack(f'<{len(h_abs_in)}h', *h_abs_in), vbytes)
+    exp_absh = [x if x == -32768 else abs(x) for x in h_abs_in]
+    assert list(struct.unpack(f'<{len(h_abs_in)}h', raw_absh)) == exp_absh
+
+    b_abs_in = ([0, -1, -128, 127, -42, 42, -100, 100] * 4)[:vbytes]
+    raw_absb = _jit_run_vec_op(avx2, O.vload, O.vabsb, O.vstore, struct.pack(f'<{len(b_abs_in)}b', *b_abs_in), vbytes)
+    exp_absb = [x if x == -128 else abs(x) for x in b_abs_in]
+    assert list(struct.unpack(f'<{len(b_abs_in)}b', raw_absb)) == exp_absb
+
+    # 4. In-register conversions (vswtofs, vstosiw, vswtofd, vdtosiw)
+    i32_cvt = [-100000, 0, 1, 123456, -7, 42, -1, 999999][:vbytes // 4]
+    raw_w2s = _jit_run_vec_op(avx2, O.vload, O.vswtofs, O.vstore, struct.pack(f'<{len(i32_cvt)}i', *i32_cvt), vbytes)
+    assert list(struct.unpack(f'<{len(i32_cvt)}f', raw_w2s)) == [float(x) for x in i32_cvt]
+
+    f32_cvt = [-3.9, 0.0, 2.7, -0.1, 100.99, -100.99, 42.0, -42.5][:vbytes // 4]
+    raw_s2w = _jit_run_vec_op(avx2, O.vload, O.vstosiw, O.vstore, struct.pack(f'<{len(f32_cvt)}f', *f32_cvt), vbytes)
+    assert list(struct.unpack(f'<{len(f32_cvt)}i', raw_s2w)) == [int(x) for x in f32_cvt]
+
+    i64_w_in = [-1000000, 0, 123456789, -2147483648][:vbytes // 8]
+    raw_w2d = _jit_run_vec_op(avx2, O.vload, O.vswtofd, O.vstore, struct.pack(f'<{len(i64_w_in)}q', *i64_w_in), vbytes)
+    assert list(struct.unpack(f'<{len(i64_w_in)}d', raw_w2d)) == [float(x) for x in i64_w_in]
+
+    f64_cvt = [-3.9, 123456.7, -2147483648.0, 2147483647.0][:vbytes // 8]
+    raw_d2w = _jit_run_vec_op(avx2, O.vload, O.vdtosiw, O.vstore, struct.pack(f'<{len(f64_cvt)}d', *f64_cvt), vbytes)
+    assert list(struct.unpack(f'<{len(f64_cvt)}q', raw_d2w)) == [int(x) for x in f64_cvt]
+
+
+@pytest.mark.skipif(not have_arm64_runner(), reason='aarch64 linker/qemu not available')
+def test_qemu_arm64_mixed_width_ops():
+    """Executes widening loads, narrowing stores, vabs*, and vcvt* on ARM64 NEON under qemu-aarch64."""
+
+    fn_fns = [
+        _build_single_unary_or_load_store_fn('f_zxbw', O.vloadzxbw, None, O.vstore),
+        _build_single_unary_or_load_store_fn('f_sxbw', O.vloadsxbw, None, O.vstore),
+        _build_single_unary_or_load_store_fn('f_zxbd', O.vloadzxbd, None, O.vstore),
+        _build_single_unary_or_load_store_fn('f_sxbd', O.vloadsxbd, None, O.vstore),
+        _build_single_unary_or_load_store_fn('f_zxbq', O.vloadzxbq, None, O.vstore),
+        _build_single_unary_or_load_store_fn('f_sxbq', O.vloadsxbq, None, O.vstore),
+        _build_single_unary_or_load_store_fn('f_sxdq', O.vloadsxdq, None, O.vstore),
+        _build_single_unary_or_load_store_fn('f_sd', O.vloadsd, None, O.vstore),
+        _build_single_unary_or_load_store_fn('f_sthb', O.vload, None, O.vstorehb),
+        _build_single_unary_or_load_store_fn('f_stdb', O.vload, None, O.vstoredb),
+        _build_single_unary_or_load_store_fn('f_stdh', O.vload, None, O.vstoredh),
+        _build_single_unary_or_load_store_fn('f_stqw', O.vload, None, O.vstoreqw),
+        _build_single_unary_or_load_store_fn('f_stqh', O.vload, None, O.vstoreqh),
+        _build_single_unary_or_load_store_fn('f_stds', O.vload, None, O.vstoreds),
+        _build_single_unary_or_load_store_fn('f_absd', O.vload, O.vabsd, O.vstore),
+        _build_single_unary_or_load_store_fn('f_absl', O.vload, O.vabsl, O.vstore),
+        _build_single_unary_or_load_store_fn('f_absw', O.vload, O.vabsw, O.vstore),
+        _build_single_unary_or_load_store_fn('f_w2d', O.vload, O.vswtofd, O.vstore),
+        _build_single_unary_or_load_store_fn('f_d2w', O.vload, O.vdtosiw, O.vstore),
+    ]
+    harness_ir = """
+export function w $run_arm64_mixed() {
+@start
+  %in =l alloc16 16
+  %out =l alloc16 16
+  storeb 200, %in
+  %p1 =l add %in, 1
+  storeb 250, %p1
+  call $f_sxbq(l %in, l %out)
+  %r0 =l loadl %out
+  %c0 =w ceql %r0, -56
+  jnz %c0, @t1, @fail1
+@t1
+  %o8 =l add %out, 8
+  %r1 =l loadl %o8
+  %c1 =w ceql %r1, -6
+  jnz %c1, @t2, @fail2
+@t2
+  call $f_zxbq(l %in, l %out)
+  %r2 =l loadl %out
+  %c2 =w ceql %r2, 200
+  jnz %c2, @t3, @fail3
+@t3
+  storel -42, %in
+  %i8 =l add %in, 8
+  storel 17, %i8
+  call $f_absl(l %in, l %out)
+  %r3 =l loadl %out
+  %c3 =w ceql %r3, 42
+  jnz %c3, @t4, @fail4
+@t4
+  call $f_w2d(l %in, l %out)
+  %d0 =d loadd %out
+  %c4 =w ceqd %d0, d_-42.0
+  jnz %c4, @t5, @fail5
+@t5
+  stored d_-3.9, %in
+  stored d_12345.7, %i8
+  call $f_d2w(l %in, l %out)
+  %w0 =l loadl %out
+  %w1 =l loadl %o8
+  %c5a =w ceql %w0, -3
+  %c5b =w ceql %w1, 12345
+  %c5 =w and %c5a, %c5b
+  jnz %c5, @t6, @fail6
+@t6
+  storel 305430783, %in
+  storel 2882371329, %i8
+  call $f_stqh(l %in, l %out)
+  %h0 =w loaduh %out
+  %o2 =l add %out, 2
+  %h1 =w loaduh %o2
+  %c6a =w ceqw %h0, 33023
+  %c6b =w ceqw %h1, 32513
+  %c6 =w and %c6a, %c6b
+  jnz %c6, @t7, @fail7
+@t7
+  stored d_-2.5, %in
+  stored d_4.25, %i8
+  call $f_stds(l %in, l %out)
+  %s0 =s loads %out
+  %o4 =l add %out, 4
+  %s1 =s loads %o4
+  %c7a =w ceqs %s0, s_-2.5
+  %c7b =w ceqs %s1, s_4.25
+  %c7 =w and %c7a, %c7b
+  jnz %c7, @t8, @fail8
+@t8
+  call $f_sd(l %out, l %in)
+  %dd0 =d loadd %in
+  %c8 =w ceqd %dd0, d_-2.5
+  jnz %c8, @ok, @fail9
+@ok
+  ret 42
+@fail1
+  ret 1
+@fail2
+  ret 2
+@fail3
+  ret 3
+@fail4
+  ret 4
+@fail5
+  ret 5
+@fail6
+  ret 6
+@fail7
+  ret 7
+@fail8
+  ret 8
+@fail9
+  ret 9
+}
+"""
+    target = arm64_targ.t_arm64()
+    out = io.StringIO()
+    drv = Driver(target, out)
+    for fn in fn_fns:
+        typecheck(fn, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+        drv._func(fn)
+    drv.parse(io.StringIO(harness_ir), '-')
+    nn(target.emitfin)(target, drv.emit_state, out)
+    start_stub = (
+        '.text\n'
+        '.globl _start\n'
+        '_start:\n'
+        '\tbl run_arm64_mixed\n'
+        '\tmov x8, #93\n'
+        '\t.word 0xd4000001\n'
+    )
+    mod = assemble_text(start_stub + out.getvalue(), Arch.ARM64, dialect=AsmDialect.ELF)
+    rc = link_elf_and_run_arm64(ElfWriter(Arch.ARM64).write(mod))
+    assert rc == 42, f'arm64 qemu mixed-width test failed with exit code {rc}'

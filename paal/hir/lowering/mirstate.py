@@ -850,7 +850,7 @@ class MirState(MirEmitter):
                     if isinstance(op, VirtualSeqIter) and op.sliced:
                         vi.end[op] = b.alloc8(8)
                     if isinstance(op, VirtualSeqIter):
-                        if is_raw_float_list_val(op.args[0]):
+                        if op.unboxed_float or is_raw_float_list_val(op.args[0]):
                             if vi.float_iter_home is None:
                                 vi.float_iter_home = b.alloc8(8)
                         elif (op.unboxed_int or is_raw_int_list_val(op.args[0])) and vi.range_idx_home is None:
@@ -926,7 +926,7 @@ class MirState(MirEmitter):
                 for op in block.ops
                 if (
                     isinstance(op, (VirtualTupleIter, ArrayCacheLoad)) or
-                    (isinstance(op, VirtualSeqIter) and op.unboxed_int) or
+                    (isinstance(op, VirtualSeqIter) and (op.unboxed_int or op.unboxed_float)) or
                     (isinstance(op, VirtualZipIter) and (range in op.kinds or array.array in op.kinds)) or
                     (isinstance(op, (StrConcat, BytesConcat)) and len(op.args) > 3)
                 )

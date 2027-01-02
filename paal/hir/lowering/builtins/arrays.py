@@ -31,7 +31,9 @@ from .arraybufs import emit_array_tc_match
 from .arraybufs import emit_array_uncontended
 from .arraybufs import emit_int_typecode_dispatch
 from .arraybufs import emit_int_val_range_check
+from .arraybufs import emit_load_float_elem
 from .arraybufs import emit_load_int_elem
+from .arraybufs import emit_store_float_elem
 from .arraybufs import emit_store_int_elem
 from .arraybufs import needs_int_range_check
 from .arraybufs import valid_int_fmt
@@ -104,7 +106,7 @@ class ArrayLowering:
         fast, slow, done = mir.cont(), mir.cont(cold=True), mir.cont()
         b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), fast, slow)
         b.block(fast)
-        fval = b.load(b.add(cbuf, b.shl(idx, 3)), ty=Ty.D)
+        fval = emit_load_float_elem(mir, cbuf, idx, op.fmt)
         b.jmp(done)
         b.block(slow, cold=True)
         emit_array_slow_guard(mir, self._locks, self._guards, self._callouts, state)
@@ -144,7 +146,7 @@ class ArrayLowering:
         fast, slow, done = mir.cont(), mir.cont(cold=True), mir.cont()
         b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), fast, slow)
         b.block(fast)
-        fval = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.D)
+        fval = emit_load_float_elem(mir, buf, idx, op.fmt)
         b.jmp(done)
         b.block(slow, cold=True)
         sval = self._bufs.emit_slow_get_scalar('ll_array_get_double', arr, idx, state, Ty.D, check_type=op.check_type)
@@ -176,18 +178,18 @@ class ArrayLowering:
             tp = b.load(b.add(arr, OBJ.ob_type_offset), ty=Ty.L)
             self._guards.must(b.cmp('ceql', tp, id(array.array), ty=Ty.W), state)
 
-        if ARR.valid:
+        if ARR.valid and (op.fmt == 'd' or ARR.sizeof_c_float == 4):
             chk_b, fast, ok_done, fail_unlock, slow, done = (
                 mir.cont(), mir.cont(), mir.cont(), mir.cont(cold=True), mir.cont(cold=True), mir.cont(),
             )
             did_lock = self._bufs.emit_array_acquire_inline(arr, slow)
-            emit_array_tc_match(mir, arr, 'd', chk_b, fail_unlock)
+            emit_array_tc_match(mir, arr, op.fmt, chk_b, fail_unlock)
             b.block(chk_b)
             n = b.load(b.add(arr, ARR.ob_size_offset), ty=Ty.L)
             b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), fast, fail_unlock)
             b.block(fast)
             buf = b.load(b.add(arr, ARR.ob_item_offset), ty=Ty.L)
-            fval = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.D)
+            fval = emit_load_float_elem(mir, buf, idx, op.fmt)
             self._bufs.emit_array_release_inline(arr, did_lock, ok_done)
             b.block(ok_done)
             b.jmp(done)
@@ -223,7 +225,7 @@ class ArrayLowering:
             fast, slow, done = mir.cont(), mir.cont(cold=True), mir.cont()
             b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), fast, slow)
             b.block(fast)
-            b.store(val, b.add(cbuf, b.shl(idx, 3)), ty=Ty.D)
+            emit_store_float_elem(mir, cbuf, idx, val, op.fmt)
             b.jmp(done)
             b.block(slow, cold=True)
             emit_array_slow_guard(mir, self._locks, self._guards, self._callouts, state)
@@ -251,7 +253,7 @@ class ArrayLowering:
             fast, slow, done = mir.cont(), mir.cont(cold=True), mir.cont()
             b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), fast, slow)
             b.block(fast)
-            b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.D)
+            emit_store_float_elem(mir, buf, idx, val, op.fmt)
             b.jmp(done)
             b.block(slow, cold=True)
             self._bufs.emit_slow_set_scalar('ll_array_set_double', arr, idx, val, Ty.D, state, check_type=op.check_type)
@@ -263,18 +265,18 @@ class ArrayLowering:
             tp = b.load(b.add(arr, OBJ.ob_type_offset), ty=Ty.L)
             self._guards.must(b.cmp('ceql', tp, id(array.array), ty=Ty.W), state)
 
-        if ARR.valid:
+        if ARR.valid and (op.fmt == 'd' or ARR.sizeof_c_float == 4):
             chk_b, fast, fail_unlock, slow, done = (
                 mir.cont(), mir.cont(), mir.cont(cold=True), mir.cont(cold=True), mir.cont(),
             )
             did_lock = self._bufs.emit_array_acquire_inline(arr, slow)
-            emit_array_tc_match(mir, arr, 'd', chk_b, fail_unlock)
+            emit_array_tc_match(mir, arr, op.fmt, chk_b, fail_unlock)
             b.block(chk_b)
             n = b.load(b.add(arr, ARR.ob_size_offset), ty=Ty.L)
             b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), fast, fail_unlock)
             b.block(fast)
             buf = b.load(b.add(arr, ARR.ob_item_offset), ty=Ty.L)
-            b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.D)
+            emit_store_float_elem(mir, buf, idx, val, op.fmt)
             self._bufs.emit_array_release_inline(arr, did_lock, done)
             b.block(fail_unlock, cold=True)
             self._bufs.emit_array_release_inline(arr, did_lock, slow, cold=True)

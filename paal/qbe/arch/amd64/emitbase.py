@@ -15,6 +15,7 @@ from ...ir.emitstate import EmitState
 from ...ir.ops import NOP
 from ...ir.ops import OXSEL
 from ...ir.ops import O
+from ...ir.ops import is_vabs
 from ...ir.ops import is_vec
 from ...ir.ops import is_vred
 from ...ir.ops import is_xsel
@@ -175,7 +176,83 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.load, KV, 'movups %M0, %='),
         (O.load, _KA, 'mov%k %M0, %='),
         (O.vload, KV, 'movups %M0, %='),
+        (O.vloadzxbw, KV, 'movq %M0, %X=\n\tpxor %%xmm15, %%xmm15\n\tpunpcklbw %%xmm15, %X='),
+        (O.vloadsxbw, KV, 'movq %M0, %X=\n\tpunpcklbw %X=, %X=\n\tpsraw $8, %X='),
+        (
+            O.vloadzxbd,
+            KV,
+            'movd %M0, %X=\n\tpxor %%xmm15, %%xmm15\n\tpunpcklbw %%xmm15, %X=\n\tpunpcklwd %%xmm15, %X=',
+        ),
+        (O.vloadsxbd, KV, 'movd %M0, %X=\n\tpunpcklbw %X=, %X=\n\tpunpcklwd %X=, %X=\n\tpsrad $24, %X='),
+        (O.vloadzxwd, KV, 'movq %M0, %X=\n\tpxor %%xmm15, %%xmm15\n\tpunpcklwd %%xmm15, %X='),
+        (O.vloadsxwd, KV, 'movq %M0, %X=\n\tpunpcklwd %X=, %X=\n\tpsrad $16, %X='),
+        (
+            O.vloadzxbq,
+            KV,
+            (
+                'pxor %X=, %X=\n\tpinsrw $0, %M0, %X=\n\tpxor %%xmm15, %%xmm15\n\tpunpcklbw %%xmm15, %X='
+                '\n\tpunpcklwd %%xmm15, %X=\n\tpunpckldq %%xmm15, %X='
+            ),
+        ),
+        (
+            O.vloadsxbq,
+            KV,
+            (
+                'pxor %X=, %X=\n\tpinsrw $0, %M0, %X=\n\tpunpcklbw %X=, %X=\n\tpunpcklwd %X=, %X='
+                '\n\tpsrad $24, %X=\n\tmovaps %X=, %%xmm15\n\tpsrad $31, %%xmm15\n\tpunpckldq %%xmm15, %X='
+            ),
+        ),
+        (
+            O.vloadzxwq,
+            KV,
+            'movd %M0, %X=\n\tpxor %%xmm15, %%xmm15\n\tpunpcklwd %%xmm15, %X=\n\tpunpckldq %%xmm15, %X=',
+        ),
+        (
+            O.vloadsxwq,
+            KV,
+            (
+                'movd %M0, %X=\n\tpunpcklwd %X=, %X=\n\tpsrad $16, %X='
+                '\n\tmovaps %X=, %%xmm15\n\tpsrad $31, %%xmm15\n\tpunpckldq %%xmm15, %X='
+            ),
+        ),
+        (O.vloadzxdq, KV, 'movq %M0, %X=\n\tpxor %%xmm15, %%xmm15\n\tpunpckldq %%xmm15, %X='),
+        (O.vloadsxdq, KV, 'movq %M0, %X=\n\tmovaps %X=, %%xmm15\n\tpsrad $31, %%xmm15\n\tpunpckldq %%xmm15, %X='),
+        (O.vloadsd, KV, 'cvtps2pd %M0, %X='),
         (O.vstore, _KA, 'movups %0, %M1'),
+        (
+            O.vstorehb,
+            _KA,
+            (
+                'movaps %X0, %%xmm15\n\tpsllw $8, %%xmm15\n\tpsrlw $8, %%xmm15'
+                '\n\tpackuswb %%xmm15, %%xmm15\n\tmovq %%xmm15, %M1'
+            ),
+        ),
+        (
+            O.vstoredb,
+            _KA,
+            (
+                'movaps %X0, %%xmm15\n\tpslld $24, %%xmm15\n\tpsrld $24, %%xmm15'
+                '\n\tpackssdw %%xmm15, %%xmm15\n\tpackuswb %%xmm15, %%xmm15\n\tmovd %%xmm15, %M1'
+            ),
+        ),
+        (
+            O.vstoredh,
+            _KA,
+            (
+                'movaps %X0, %%xmm15\n\tpslld $16, %%xmm15\n\tpsrad $16, %%xmm15'
+                '\n\tpackssdw %%xmm15, %%xmm15\n\tmovq %%xmm15, %M1'
+            ),
+        ),
+        (O.vstoreqw, _KA, 'pshufd $136, %X0, %%xmm15\n\tmovq %%xmm15, %M1'),
+        (
+            O.vstoreqh,
+            _KA,
+            (
+                'pshufd $136, %X0, %%xmm15\n\tpslld $16, %%xmm15\n\tpsrad $16, %%xmm15'
+                '\n\tpackssdw %%xmm15, %%xmm15\n\tmovd %%xmm15, %M1'
+            ),
+        ),
+        (O.vstoreds, _KA, 'cvtpd2ps %X0, %%xmm15\n\tmovq %%xmm15, %M1'),
         (O.vsplatl, KV, 'movq %L0, %=\n\tpunpcklqdq %=, %='),
         (O.vsplatd, KV, '-unpcklpd %=, %='),
         (O.vsplatw, KV, 'movd %W0, %=\n\tpshufd $0, %=, %='),
@@ -211,6 +288,14 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.vminub, KV, '+pminub %1, %='),
         (O.vmaxub, KV, '+pmaxub %1, %='),
         (O.vsqrtd, KV, 'sqrtpd %0, %='),
+        (O.vswtofs, KV, 'cvtdq2ps %X0, %X='),
+        (O.vstosiw, KV, 'cvttps2dq %X0, %X='),
+        (O.vswtofd, KV, 'pshufd $136, %X0, %%xmm15\n\tcvtdq2pd %%xmm15, %X='),
+        (
+            O.vdtosiw,
+            KV,
+            'cvttpd2dq %X0, %X=\n\tmovaps %X=, %%xmm15\n\tpsrad $31, %%xmm15\n\tpunpckldq %%xmm15, %X=',
+        ),
         (O.vshll, KV, '-psllq %1, %='),
         (O.vshrl, KV, '-psrlq %1, %='),
         (O.vshlw, KV, '-pslld %1, %='),
@@ -320,7 +405,44 @@ OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
 _AVX2_OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
     (int(O.load), KV): 'vmovups %M0, %Y=',
     (int(O.vload), KV): 'vmovups %M0, %Y=',
+    (int(O.vloadzxbw), KV): 'vpmovzxbw %M0, %Y=',
+    (int(O.vloadsxbw), KV): 'vpmovsxbw %M0, %Y=',
+    (int(O.vloadzxbd), KV): 'vpmovzxbd %M0, %Y=',
+    (int(O.vloadsxbd), KV): 'vpmovsxbd %M0, %Y=',
+    (int(O.vloadzxwd), KV): 'vpmovzxwd %M0, %Y=',
+    (int(O.vloadsxwd), KV): 'vpmovsxwd %M0, %Y=',
+    (int(O.vloadzxbq), KV): 'vpmovzxbq %M0, %Y=',
+    (int(O.vloadsxbq), KV): 'vpmovsxbq %M0, %Y=',
+    (int(O.vloadzxwq), KV): 'vpmovzxwq %M0, %Y=',
+    (int(O.vloadsxwq), KV): 'vpmovsxwq %M0, %Y=',
+    (int(O.vloadzxdq), KV): 'vpmovzxdq %M0, %Y=',
+    (int(O.vloadsxdq), KV): 'vpmovsxdq %M0, %Y=',
+    (int(O.vloadsd), KV): 'vcvtps2pd %M0, %Y=',
     (int(O.vstore), KW): 'vmovups %Y0, %M1',
+    (int(O.vstorehb), KW): (
+        'vpsllw $8, %Y0, %%ymm15\n\tvpsrlw $8, %%ymm15, %%ymm15'
+        '\n\tvpackuswb %%ymm15, %%ymm15, %%ymm15\n\tvpermq $216, %%ymm15, %%ymm15'
+        '\n\tvmovups %%xmm15, %M1'
+    ),
+    (int(O.vstoredb), KW): (
+        'vpslld $24, %Y0, %%ymm15\n\tvpsrld $24, %%ymm15, %%ymm15'
+        '\n\tvpackssdw %%ymm15, %%ymm15, %%ymm15\n\tvpermq $216, %%ymm15, %%ymm15'
+        '\n\tvpackuswb %%xmm15, %%xmm15, %%xmm15\n\tvmovq %%xmm15, %M1'
+    ),
+    (int(O.vstoredh), KW): (
+        'vpslld $16, %Y0, %%ymm15\n\tvpsrad $16, %%ymm15, %%ymm15'
+        '\n\tvpackssdw %%ymm15, %%ymm15, %%ymm15\n\tvpermq $216, %%ymm15, %%ymm15'
+        '\n\tvmovups %%xmm15, %M1'
+    ),
+    (int(O.vstoreqw), KW): (
+        'vpshufd $136, %Y0, %%ymm15\n\tvpermq $216, %%ymm15, %%ymm15\n\tvmovups %%xmm15, %M1'
+    ),
+    (int(O.vstoreqh), KW): (
+        'vpshufd $136, %Y0, %%ymm15\n\tvpermq $216, %%ymm15, %%ymm15'
+        '\n\tvpslld $16, %%xmm15, %%xmm15\n\tvpsrad $16, %%xmm15, %%xmm15'
+        '\n\tvpackssdw %%xmm15, %%xmm15, %%xmm15\n\tvmovq %%xmm15, %M1'
+    ),
+    (int(O.vstoreds), KW): 'vcvtpd2ps %Y0, %%xmm15\n\tvmovups %%xmm15, %M1',
     (int(O.vsplatl), KV): 'vmovq %L0, %X=\n\tvpbroadcastq %X=, %Y=',
     (int(O.vsplatd), KV): 'vbroadcastsd %X0, %Y=',
     (int(O.vsplatw), KV): 'vmovd %W0, %X=\n\tvpbroadcastd %X=, %Y=',
@@ -365,6 +487,15 @@ _AVX2_OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
     (int(O.vminub), KV): 'vpminub %Y1, %Y0, %Y=',
     (int(O.vmaxub), KV): 'vpmaxub %Y1, %Y0, %Y=',
     (int(O.vsqrtd), KV): 'vsqrtpd %Y0, %Y=',
+    (int(O.vabsw), KV): 'vpabsd %Y0, %Y=',
+    (int(O.vabsh), KV): 'vpabsw %Y0, %Y=',
+    (int(O.vabsb), KV): 'vpabsb %Y0, %Y=',
+    (int(O.vswtofs), KV): 'vcvtdq2ps %Y0, %Y=',
+    (int(O.vstosiw), KV): 'vcvttps2dq %Y0, %Y=',
+    (int(O.vswtofd), KV): (
+        'vpshufd $136, %Y0, %%ymm15\n\tvpermq $216, %%ymm15, %%ymm15\n\tvcvtdq2pd %%xmm15, %Y='
+    ),
+    (int(O.vdtosiw), KV): 'vcvttpd2dq %Y0, %%xmm15\n\tvpmovsxdq %%xmm15, %Y=',
     (int(O.vshll), KV): 'vpsllq %1, %Y0, %Y=',
     (int(O.vshrl), KV): 'vpsrlq %1, %Y0, %Y=',
     (int(O.vshlw), KV): 'vpslld %1, %Y0, %Y=',
@@ -743,6 +874,72 @@ class Amd64EmitBase(Abstract):
         else:
             self._emitf(f'pcmpeqd %=, %=\n\t{sh}, %=\n\t{xmn} %0, %=', i, e)
 
+    def _emit_vabs(self, i: Ins, e: Amd64EmitEnv) -> None:
+        op = i.op
+        if self._target.avx2:
+            if op in (O.vabsw, O.vabsh, O.vabsb):
+                self._emit_table(i, e)
+                return
+            if op == O.vabsd:
+                self._emitf(
+                    'vpcmpeqd %%ymm15, %%ymm15, %%ymm15\n'
+                    '\tvpsrlq $1, %%ymm15, %%ymm15\n'
+                    '\tvandpd %%ymm15, %Y0, %Y=',
+                    i,
+                    e,
+                )
+                return
+            if op == O.vabss:
+                self._emitf(
+                    'vpcmpeqd %%ymm15, %%ymm15, %%ymm15\n'
+                    '\tvpsrld $1, %%ymm15, %%ymm15\n'
+                    '\tvandps %%ymm15, %Y0, %Y=',
+                    i,
+                    e,
+                )
+                return
+            # O.vabsl
+            self._emitf(
+                'vpxor %%xmm15, %%xmm15, %%xmm15\n'
+                '\tvpcmpgtq %Y0, %%ymm15, %%ymm15\n'
+                '\tvpxor %%ymm15, %Y0, %Y=\n'
+                '\tvpsubq %%ymm15, %Y=, %Y=',
+                i,
+                e,
+            )
+            return
+
+        if op in (O.vabsd, O.vabss):
+            sh = 'psrlq $1' if op == O.vabsd else 'psrld $1'
+            amn = 'andpd' if op == O.vabsd else 'andps'
+            if req(i.to, i.arg0):
+                self._emitf(f'pcmpeqd %%xmm15, %%xmm15\n\t{sh}, %%xmm15\n\t{amn} %%xmm15, %X=', i, e)
+            else:
+                self._emitf(f'pcmpeqd %X=, %X=\n\t{sh}, %X=\n\t{amn} %X0, %X=', i, e)
+            return
+
+        if op == O.vabsl:
+            self._emitf(
+                'movaps %X0, %%xmm15\n\tpsrad $31, %%xmm15\n\tpshufd $245, %%xmm15, %%xmm15',
+                i,
+                e,
+            )
+            sub_mn = 'psubq'
+        elif op == O.vabsw:
+            self._emitf('movaps %X0, %%xmm15\n\tpsrad $31, %%xmm15', i, e)
+            sub_mn = 'psubd'
+        elif op == O.vabsh:
+            self._emitf('movaps %X0, %%xmm15\n\tpsraw $15, %%xmm15', i, e)
+            sub_mn = 'psubw'
+        else:
+            # O.vabsb
+            self._emitf('pxor %%xmm15, %%xmm15\n\tpcmpgtb %X0, %%xmm15', i, e)
+            sub_mn = 'psubb'
+
+        if not req(i.to, i.arg0):
+            self._emitf('movaps %X0, %X=', i, e)
+        self._emitf(f'pxor %%xmm15, %X=\n\t{sub_mn} %%xmm15, %X=', i, e)
+
     def _emitins(self, i: Ins, e: Amd64EmitEnv) -> None:  # noqa: C901
         if i.op == O.nop:
             # just do nothing for nops, they are inserted by some passes
@@ -791,6 +988,10 @@ class Amd64EmitBase(Abstract):
 
         if O.vnegl <= i.op <= O.vnegs:
             self._emit_vneg(i, e)
+            return
+
+        if is_vabs(i.op):
+            self._emit_vabs(i, e)
             return
 
         if is_vred(i.op):

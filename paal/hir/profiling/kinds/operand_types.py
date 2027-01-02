@@ -19,10 +19,14 @@ from ..probes import Probe
 from ..probes import kind
 from ..probes import single_operands
 from ..tags import ARRAY_DBL
+from ..tags import ARRAY_FLOAT
+from ..tags import ARRAY_FLT
 from ..tags import ARRAY_INT
 from ..tags import ARRAY_INT_B
+from ..tags import ARRAY_INT_H
 from ..tags import ARRAY_INT_I
 from ..tags import ARRAY_INT_Q
+from ..tags import ARRAY_INT_U16
 from ..tags import ARRAY_INT_U32
 from ..tags import BIG_INT
 from ..tags import IMPURE_TUPLE
@@ -77,6 +81,8 @@ class OperandTypes(Probe[tuple[Seen, ...]]):
     def watches(self, instr: DecodedInstr) -> ta.Sequence[int] | None:
         if instr.opinfo.name == 'CALL' and instr.oparg in (1, 2):
             return (2,) if instr.oparg == 1 else (2, 3)
+        if instr.opinfo.name == 'CALL_KW' and instr.oparg == 3:
+            return (2, 3)
         if instr.opinfo.name == 'LIST_EXTEND':
             return (instr.oparg,)
         if instr.opinfo.name not in WATCHED:
@@ -104,7 +110,11 @@ class OperandTypes(Probe[tuple[Seen, ...]]):
             Seen(1, _array.array, array_elem=int, array_tc='I') if w == ARRAY_INT_U32 else
             Seen(1, _array.array, array_elem=int, array_tc='q') if w == ARRAY_INT_Q else
             Seen(1, _array.array, array_elem=int, array_tc='B') if w == ARRAY_INT_B else
+            Seen(1, _array.array, array_elem=int, array_tc='h') if w == ARRAY_INT_H else
+            Seen(1, _array.array, array_elem=int, array_tc='H') if w == ARRAY_INT_U16 else
             Seen(1, _array.array, array_elem=float, array_tc='d') if w == ARRAY_DBL else
+            Seen(1, _array.array, array_elem=float, array_tc='f') if w == ARRAY_FLT else
+            Seen(1, _array.array, array_elem=float) if w == ARRAY_FLOAT else
             Seen(1, tuple, impure_tuple=True) if w == IMPURE_TUPLE else
             Seen(1, look.type(w))
             for w in words

@@ -2521,12 +2521,13 @@ class ArrayLen(Op):
 @dc.class_options(no_gc=True)
 class ArrayDoubleItem(Op):
     """
-    `args[0][args[1]]` for `array.array('d')` and a machine int: returns the element as an unboxed `Rep.FLOAT` via an
-    inline uncontended/locked fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`, or reloadable `cache_slot`),
-    falling back to `ll_array_get_double` on contention, non-'d' format, negative index, or out-of-bounds.
+    `args[0][args[1]]` for `array.array('d'|'f')` and a machine int: returns the element as an unboxed `Rep.FLOAT` via
+    an inline uncontended/locked fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`, or reloadable
+    `cache_slot`), falling back to `ll_array_get_double` on contention, format mismatch, negative index, or OOB.
     Runs no Python.
     """
 
+    fmt: str = 'd'
     check_type: bool = False
     cache_slot: int = -1
     field_off: int = -1
@@ -2538,6 +2539,8 @@ class ArrayDoubleItem(Op):
 
     def attrs(self) -> str:
         parts: list[str] = []
+        if self.fmt != 'd':
+            parts.append(f'fmt={self.fmt!r}')
         if self.check_type:
             parts.append('check_type')
         if self.cache_slot >= 0:
@@ -2549,11 +2552,12 @@ class ArrayDoubleItem(Op):
 @dc.class_options(no_gc=True)
 class StoreArrayDouble(Op):
     """
-    `args[0][args[1]] = args[2]` for `array.array('d')`, a machine int, and an unboxed `Rep.FLOAT`: writes via an
+    `args[0][args[1]] = args[2]` for `array.array('d'|'f')`, a machine int, and an unboxed `Rep.FLOAT`: writes via an
     inline uncontended/locked fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`, or reloadable `cache_slot`),
-    falling back to `ll_array_set_double` on contention, non-'d' format, negative index, or out-of-bounds.
+    falling back to `ll_array_set_double` on contention, format mismatch, negative index, or out-of-bounds.
     """
 
+    fmt: str = 'd'
     check_type: bool = False
     cache_slot: int = -1
     field_off: int = -1
@@ -2563,6 +2567,8 @@ class StoreArrayDouble(Op):
 
     def attrs(self) -> str:
         parts: list[str] = []
+        if self.fmt != 'd':
+            parts.append(f'fmt={self.fmt!r}')
         if self.check_type:
             parts.append('check_type')
         if self.cache_slot >= 0:
@@ -3965,15 +3971,22 @@ class VirtualSeqIter(Op):
     sliced: bool = False
     none_mask: int = 0
     unboxed_int: bool = False
+    unboxed_float: bool = False
     rep: Rep | None = Rep.REF
 
     def attrs(self) -> str:
         k = class_name(self.kind) if self.kind is not None else 'list|tuple'
-        if self.unboxed_int:
-            return f'{k} int'
         if self.sliced:
-            return f'slice {k}'
-        return f'rev {k}' if self.reverse else k
+            base = f'slice {k}'
+        elif self.reverse:
+            base = f'rev {k}'
+        else:
+            base = k
+        if self.unboxed_int:
+            return f'{base} int'
+        if self.unboxed_float:
+            return f'{base} float'
+        return base
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

@@ -363,7 +363,42 @@ VEC_UNARY_OPS: ta.Mapping[int, tuple[str, str]] = frozendict({
     O.vnegb: ('neg', '16b'),
     O.vnegd: ('fneg', '2d'),
     O.vnegs: ('fneg', '4s'),
+    O.vabsd: ('fabs', '2d'),
+    O.vabss: ('fabs', '4s'),
+    O.vabsl: ('abs', '2d'),
+    O.vabsw: ('abs', '4s'),
+    O.vabsh: ('abs', '8h'),
+    O.vabsb: ('abs', '16b'),
     O.vsqrtd: ('fsqrt', '2d'),
+    O.vswtofs: ('scvtf', '4s'),
+    O.vstosiw: ('fcvtzs', '4s'),
+})
+
+# Widening vector loads: (load_size_bytes, ((mnem, dst_arr, src_arr), ...))
+VEC_LOAD_WIDEN: ta.Mapping[int, tuple[int, tuple[tuple[str, str, str], ...]]] = frozendict({
+    O.vloadzxbw: (8, (('uxtl', '8h', '8b'),)),
+    O.vloadsxbw: (8, (('sxtl', '8h', '8b'),)),
+    O.vloadzxbd: (4, (('uxtl', '8h', '8b'), ('uxtl', '4s', '4h'))),
+    O.vloadsxbd: (4, (('sxtl', '8h', '8b'), ('sxtl', '4s', '4h'))),
+    O.vloadzxwd: (8, (('uxtl', '4s', '4h'),)),
+    O.vloadsxwd: (8, (('sxtl', '4s', '4h'),)),
+    O.vloadzxbq: (2, (('uxtl', '8h', '8b'), ('uxtl', '4s', '4h'), ('uxtl', '2d', '2s'))),
+    O.vloadsxbq: (2, (('sxtl', '8h', '8b'), ('sxtl', '4s', '4h'), ('sxtl', '2d', '2s'))),
+    O.vloadzxwq: (4, (('uxtl', '4s', '4h'), ('uxtl', '2d', '2s'))),
+    O.vloadsxwq: (4, (('sxtl', '4s', '4h'), ('sxtl', '2d', '2s'))),
+    O.vloadzxdq: (8, (('uxtl', '2d', '2s'),)),
+    O.vloadsxdq: (8, (('sxtl', '2d', '2s'),)),
+    O.vloadsd: (8, (('fcvtl', '2d', '2s'),)),
+})
+
+# Narrowing vector stores: (store_size_bytes, ((mnem, dst_arr, src_arr), ...))
+VEC_STORE_NARROW: ta.Mapping[int, tuple[int, tuple[tuple[str, str, str], ...]]] = frozendict({
+    O.vstorehb: (8, (('xtn', '8b', '8h'),)),
+    O.vstoredb: (4, (('xtn', '4h', '4s'), ('xtn', '8b', '8h'))),
+    O.vstoredh: (8, (('xtn', '4h', '4s'),)),
+    O.vstoreqw: (8, (('xtn', '2s', '2d'),)),
+    O.vstoreqh: (4, (('xtn', '2s', '2d'), ('xtn', '4h', '4s'))),
+    O.vstoreds: (8, (('fcvtn', '2s', '2d'),)),
 })
 
 VEC_SHIFT_OPS: ta.Mapping[int, tuple[str, str]] = frozendict({
