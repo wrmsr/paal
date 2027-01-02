@@ -88,6 +88,7 @@ _OP_WEIGHTS: ta.Mapping[type[Op], int] = frozendict({
     _ops.ByteArrayItem: 5,
     _ops.StoreByteArrayItem: 5,
     _ops.StrOrdItem: 5,
+    _ops.TupleFloatItem: 6,
     _ops.TupleIntItem: 6,
     _ops.Ord: 5,
     _ops.Chr: 5,

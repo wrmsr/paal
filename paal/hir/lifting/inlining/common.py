@@ -152,6 +152,7 @@ PURE_LEAF_ABORT_OPS: tuple[type[_ops.Op], ...] = (
     _ops.StructUnpackBytes,
     _ops.StructUnpackByteArray,
     _ops.StrOrdItem,
+    _ops.TupleFloatItem,
     _ops.TupleIntItem,
     _ops.TypeOf,
     _ops.WeakrefGet,

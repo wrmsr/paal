@@ -233,17 +233,28 @@ class PairUnpackPlan:
     ti1: TupleItem
 
 
-def plan_pair_unpack_bodies(
+@dc.dataclass(slots=True)
+@dc.class_options(default_repr_fn='short')
+class TupleUnpackPlan:
+    body: Block
+    pair_op: LoadStack
+    to_del: set[Op]
+    items: tuple[TupleItem, ...]
+
+
+def plan_tuple_unpack_bodies(
         order: list[Block],
         for_iters: list[ForIter],
-) -> list[PairUnpackPlan] | None:
+        arity: int,
+) -> list[TupleUnpackPlan] | None:
     """
-    Validate that every `ForIter` body immediately unpacks a yielded 2-tuple via `UNPACK_SEQUENCE 2` and cleanly
-    drops the pair (`LoadStack -> GuardType tuple -> GuardTupleLen 2 -> TupleItem [0|1] -> single kill`).
+    Validate that every `ForIter` body immediately unpacks a yielded `arity`-tuple via `UNPACK_SEQUENCE arity` and
+    cleanly drops the tuple (`LoadStack -> GuardType tuple -> GuardTupleLen arity -> TupleItem [0..arity-1] ->
+    single kill`).
     """
 
     use_blocks = build_use_blocks(order)
-    plans: list[PairUnpackPlan] = []
+    plans: list[TupleUnpackPlan] = []
 
     for fi in for_iters:
         body = fi.body
@@ -267,8 +278,7 @@ def plan_pair_unpack_bodies(
 
         gt_op: GuardType | None = None
         gtl_op: GuardTupleLen | None = None
-        ti0: TupleItem | None = None
-        ti1: TupleItem | None = None
+        items: list[TupleItem | None] = [None] * arity
         to_del: set[Op] = {body.ops[i_close]}
 
         for j in range(1, i_close):
@@ -289,7 +299,7 @@ def plan_pair_unpack_bodies(
 
                 if (
                     isinstance(mid, GuardTupleLen) and
-                    mid.size == 2 and
+                    mid.size == arity and
                     mid.args[0] is pair_op and
                     gtl_op is None
                 ):
@@ -297,13 +307,13 @@ def plan_pair_unpack_bodies(
                     to_del.add(mid)
                     continue
 
-                if isinstance(mid, TupleItem) and mid.args[0] is pair_op and mid.index == 0 and ti0 is None:
-                    ti0 = mid
-                    to_del.add(mid)
-                    continue
-
-                if isinstance(mid, TupleItem) and mid.args[0] is pair_op and mid.index == 1 and ti1 is None:
-                    ti1 = mid
+                if (
+                    isinstance(mid, TupleItem) and
+                    mid.args[0] is pair_op and
+                    0 <= mid.index < arity and
+                    items[mid.index] is None
+                ):
+                    items[mid.index] = mid
                     to_del.add(mid)
                     continue
 
@@ -312,11 +322,40 @@ def plan_pair_unpack_bodies(
             if mid.state is not None and any(v is pair_op for v in mid.state.values()):
                 return None
 
-        if ti0 is None or ti1 is None:
+        if any(it is None for it in items):
             return None
-        plans.append(PairUnpackPlan(body=body, pair_op=pair_op, to_del=to_del, ti0=ti0, ti1=ti1))
+        plans.append(TupleUnpackPlan(
+            body=body,
+            pair_op=pair_op,
+            to_del=to_del,
+            items=tuple(ta.cast(list[TupleItem], items)),
+        ))
 
     return plans
+
+
+def plan_pair_unpack_bodies(
+        order: list[Block],
+        for_iters: list[ForIter],
+) -> list[PairUnpackPlan] | None:
+    """
+    Validate that every `ForIter` body immediately unpacks a yielded 2-tuple via `UNPACK_SEQUENCE 2` and cleanly
+    drops the pair (`LoadStack -> GuardType tuple -> GuardTupleLen 2 -> TupleItem [0|1] -> single kill`).
+    """
+
+    raw = plan_tuple_unpack_bodies(order, for_iters, 2)
+    if raw is None:
+        return None
+    return [
+        PairUnpackPlan(
+            body=p.body,
+            pair_op=p.pair_op,
+            to_del=p.to_del,
+            ti0=p.items[0],
+            ti1=p.items[1],
+        )
+        for p in raw
+    ]
 
 
 def find_steal_kill_after(def_block: Block, i_def: int, val: Value) -> tuple[Op | None, int]:

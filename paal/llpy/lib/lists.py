@@ -31,6 +31,7 @@ from ..types import i32
 from ..types import i64
 from ..types import incref
 from ..types import likely
+from ..types import load_f64
 from ..types import load_i64
 from ..types import load_ptr
 from ..types import load_sr
@@ -1308,6 +1309,33 @@ def ll_raw_int_list_free_all(buf: ptr, count: i64) -> None:
         i += 1
 
 
+# cpy: none (PAAL stack-inline RawIntList/RawFloatList repeat initialization via PyMem_Malloc/PyMem_Free)
+@mir_fn
+def ll_raw_int_list_repeat(hdr: ptr, val: i64, n: i64) -> i32:
+    if n <= 0:
+        store_i64(hdr, 8, 0)
+        return i32(1)
+    if unlikely(n > 268435456):
+        return i32(0)
+    cap: i64 = load_i64(hdr, 16)
+    data: ptr = load_ptr(hdr, 0)
+    if n > cap:
+        new_data: ptr = cpy.PyMem_Malloc(u64(n) * 8)
+        if unlikely(new_data == NULL):
+            return i32(0)
+        if data != hdr + 24:
+            cpy.PyMem_Free(data)
+        store_ptr(hdr, 0, new_data)
+        store_i64(hdr, 16, n)
+        data = new_data
+    i: i64 = 0
+    while i < n:
+        store_i64(data, i * 8, val)
+        i += 1
+    store_i64(hdr, 8, n)
+    return i32(1)
+
+
 # cpy: Objects/listobject.c:PyList_New, Objects/longobject.c:PyLong_FromSsize_t
 @mir_fn
 def ll_raw_int_list_mat(hdr: ptr) -> sr:
@@ -1322,6 +1350,28 @@ def ll_raw_int_list_mat(hdr: ptr) -> sr:
     i: i64 = 0
     while i < n:
         obj: ptr = cpy.PyLong_FromSsize_t(load_i64(data, i * 8))
+        if unlikely(obj == NULL):
+            cpy.Py_DecRef(lst)
+            return sr(0)
+        store_ptr(dst, i * 8, obj)
+        i += 1
+    return sr_steal(lst)
+
+
+# cpy: Objects/listobject.c:PyList_New, Objects/floatobject.c:PyFloat_FromDouble
+@mir_fn
+def ll_raw_float_list_mat(hdr: ptr) -> sr:
+    if hdr == NULL or u64(hdr) == u64(STACKREF_NULL):
+        return sr(STACKREF_NULL)
+    n: i64 = load_i64(hdr, 8)
+    lst: ptr = cpy.PyList_New(n)
+    if unlikely(lst == NULL):
+        return sr(0)
+    data: ptr = load_ptr(hdr, 0)
+    dst: ptr = PyList(lst).ob_item
+    i: i64 = 0
+    while i < n:
+        obj: ptr = cpy.PyFloat_FromDouble(load_f64(data, i * 8))
         if unlikely(obj == NULL):
             cpy.Py_DecRef(lst)
             return sr(0)
@@ -1360,4 +1410,6 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_type_call3', ll_type_call3)
     reg.register('ll_raw_int_list_grow', ll_raw_int_list_grow)
     reg.register('ll_raw_int_list_free_all', ll_raw_int_list_free_all)
+    reg.register('ll_raw_int_list_repeat', ll_raw_int_list_repeat)
     reg.register('ll_raw_int_list_mat', ll_raw_int_list_mat)
+    reg.register('ll_raw_float_list_mat', ll_raw_float_list_mat)

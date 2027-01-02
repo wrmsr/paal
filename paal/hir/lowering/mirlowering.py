@@ -43,6 +43,8 @@ from ..ir.graphs import Dispatch
 from ..ir.graphs import Send
 from ..ir.ops import ArrayUnlock
 from ..ir.ops import BackEdge
+from ..ir.ops import BuildIntList
+from ..ir.ops import BytesItem
 from ..ir.ops import CallBound
 from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
@@ -57,6 +59,7 @@ from ..ir.ops import PopExcept
 from ..ir.ops import Release
 from ..ir.ops import StoreField
 from ..ir.ops import StoreMember
+from ..ir.ops import TupleFloatItem
 from ..ir.ops import TupleIntItem
 from ..ir.ops import VirtualRangeIter
 from ..ir.optraits import CAN_LEAVE_OPS
@@ -584,6 +587,9 @@ class Lowerer:
             not (type(op) is StoreField and op.fresh) and
             not (type(op) is StoreMember and not op.checked) and
             not (type(op) is TupleIntItem and not op.checked) and
+            not (type(op) is TupleFloatItem and not op.checked) and
+            not (type(op) is BytesItem and not op.checked) and
+            not (type(op) is BuildIntList and not op.repeat) and
             not (type(op) is IntListItem and not op.checked) and
             not (type(op) is IntListStore and not op.checked)
         ):

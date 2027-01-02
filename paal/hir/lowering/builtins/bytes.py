@@ -1,6 +1,8 @@
 """`bytes` and `bytearray` operation lowering."""
 import typing as ta
 
+from .... import _rt
+from ....cpy.layout import object_layout
 from ....llpy.lib.bytes_ import BA_VALID as _BA_VALID
 from ....llpy.lib.bytes_ import bytearray_item_inline as _ll_bytearray_item_inline
 from ....llpy.lib.bytes_ import bytearray_store_inline as _ll_bytearray_store_inline
@@ -25,6 +27,7 @@ from ...ir.ops import BytesNew
 from ...ir.ops import BytesSlice
 from ...ir.ops import BytesSliceToInt
 from ...ir.ops import BytesToInt
+from ...ir.ops import ConstInt
 from ...ir.ops import StoreByteArrayItem
 from ..assets import RuntimeAssets
 from ..callouts import CallOutCoordinator
@@ -38,6 +41,10 @@ if ta.TYPE_CHECKING:
 
 
 ##
+
+
+_OBJ = object_layout()
+_LL = _rt.get_ll_layout()
 
 
 class BytesLowering:
@@ -190,10 +197,20 @@ class BytesLowering:
     def bytes_item(self, op: BytesItem) -> MirValue | None:
         mir = self._mir
         b = mir.b
+        obj = mir.obj(op.args[0])
+        idx = mir.val(op.args[1])
+        if not op.checked:
+            return b.load(b.add(b.add(obj, _LL['bytes_sval_offset']), idx), ty=Ty.L, op='loadub')
+
         state = check.not_none(op.state)
+        if op.landing is None and (op.non_neg or (isinstance(op.args[1], ConstInt) and op.args[1].value >= 0)):
+            sz = b.load(b.add(obj, _OBJ.var_size_offset), ty=Ty.L)
+            self._guards.must(b.cmp('cultl', idx, sz, ty=Ty.W), state)
+            return b.load(b.add(b.add(obj, _LL['bytes_sval_offset']), idx), ty=Ty.L, op='loadub')
+
         val = check.not_none(mir.emit_ll(
             _ll_bytes_item_inline,
-            [(mir.obj(op.args[0]), LL_MTYPES['ptr']), (mir.val(op.args[1]), LL_MTYPES['i64'])],
+            [(obj, LL_MTYPES['ptr']), (idx, LL_MTYPES['i64'])],
         ))
         if op.landing is not None:
             ok, absent = mir.cont(), mir.cont(cold=True)

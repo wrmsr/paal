@@ -123,6 +123,8 @@ ARRAYITER_TYPE_ADDR: int = id(type(iter(array.array('i'))))
 PY_SSIZE_T_MAX: int = ScalarInt((1 << 63) - 1)
 ENUM_TYPE_ADDR: int = LL['enum_type_addr']
 ZIP_TYPE_ADDR: int = id(zip)
+_STRICT_KWNAMES: tuple[str, ...] = ('strict',)
+STRICT_KWNAMES_ADDR: int = id(_STRICT_KWNAMES)
 REVERSED_TYPE_ADDR: int = LL['reversed_type_addr']
 LISTREVITER_TYPE_ADDR: int = LL['list_reviter_type_addr']
 CALLITER_TYPE_ADDR: int = LL['calliter_type_addr']
@@ -1226,24 +1228,75 @@ def ll_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
 
 # cpy: Python/bltinmodule.c:zip_new, Python/bltinmodule.c:zipobject
 @mir_fn
-def ll_make_zip2_iter_steal(seq0_ref: sr, seq1_ref: sr, idx: i64) -> ptr:
+def ll_make_zip_iter_steal(
+        seq0_ref: sr,
+        seq1_ref: sr,
+        seq2_ref: sr,
+        seq3_ref: sr,
+        idx: i64,
+        flags: i64,
+) -> ptr:
+    n: i64 = flags & 7
+    strict: bool_ = (flags & 8) != 0
+
     it0: ptr = ll_make_seq_iter_steal(seq0_ref, idx)
     if unlikely(it0 == NULL):
-        s1: ptr = stub_call(ll_sr_as_object_steal, seq1_ref)
-        cpy.Py_DecRef(s1)
+        stub_call(ll_sr_close, seq1_ref)
+        if n >= 3:
+            stub_call(ll_sr_close, seq2_ref)
+        if n >= 4:
+            stub_call(ll_sr_close, seq3_ref)
         return NULL
 
     it1: ptr = ll_make_seq_iter_steal(seq1_ref, idx)
     if unlikely(it1 == NULL):
         cpy.Py_DecRef(it0)
+        if n >= 3:
+            stub_call(ll_sr_close, seq2_ref)
+        if n >= 4:
+            stub_call(ll_sr_close, seq3_ref)
         return NULL
 
-    args: ptr = stack_alloc(16)
+    it2: ptr = NULL
+    if n >= 3:
+        it2 = ll_make_seq_iter_steal(seq2_ref, idx)
+        if unlikely(it2 == NULL):
+            cpy.Py_DecRef(it0)
+            cpy.Py_DecRef(it1)
+            if n >= 4:
+                stub_call(ll_sr_close, seq3_ref)
+            return NULL
+
+    it3: ptr = NULL
+    if n >= 4:
+        it3 = ll_make_seq_iter_steal(seq3_ref, idx)
+        if unlikely(it3 == NULL):
+            cpy.Py_DecRef(it0)
+            cpy.Py_DecRef(it1)
+            cpy.Py_DecRef(it2)
+            return NULL
+
+    args: ptr = stack_alloc(40)
     store_ptr(args, 0, it0)
     store_ptr(args, 8, it1)
-    z: ptr = cpy.PyObject_Vectorcall(ZIP_TYPE_ADDR, args, 2, NULL)
+    if n >= 3:
+        store_ptr(args, 16, it2)
+    if n >= 4:
+        store_ptr(args, 24, it3)
+
+    z: ptr = NULL
+    if strict:
+        store_ptr(args, n * 8, TRUE_ADDR)
+        z = cpy.PyObject_Vectorcall(ZIP_TYPE_ADDR, args, u64(n), STRICT_KWNAMES_ADDR)
+    else:
+        z = cpy.PyObject_Vectorcall(ZIP_TYPE_ADDR, args, u64(n), NULL)
+
     cpy.Py_DecRef(it0)
     cpy.Py_DecRef(it1)
+    if it2 != NULL:
+        cpy.Py_DecRef(it2)
+    if it3 != NULL:
+        cpy.Py_DecRef(it3)
     return z
 
 
@@ -2877,7 +2930,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_make_bytes_slice_iter_steal', ll_make_bytes_slice_iter_steal)
     reg.register('ll_make_tuple_slice_iter_steal', ll_make_tuple_slice_iter_steal)
     reg.register('ll_make_enum_iter_steal', ll_make_enum_iter_steal)
-    reg.register('ll_make_zip2_iter_steal', ll_make_zip2_iter_steal)
+    reg.register('ll_make_zip_iter_steal', ll_make_zip_iter_steal)
     reg.register('ll_make_dict_iter_steal', ll_make_dict_iter_steal)
     reg.register('ll_make_set_iter_steal', ll_make_set_iter_steal)
     reg.register('ll_make_range_iter', ll_make_range_iter)

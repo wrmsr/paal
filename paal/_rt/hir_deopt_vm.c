@@ -149,6 +149,7 @@ enum {
     OP_MAT_FUNC = 36,
     OP_MAT_INT_LIST = 37,
     OP_FREE_INT_LISTS = 38,
+    OP_MAT_FLOAT_LIST = 39,
 
     OP_XCLOSE = 40,
     OP_XCLOSE_MANY = 41,
@@ -1263,6 +1264,40 @@ hir_deopt_vm(
 
                 for (int64_t i = 0; i < len; i++) {
                     PyObject *item = PyLong_FromSsize_t((Py_ssize_t)data[i]);
+                    if (item == NULL) {
+                        deopt_oom();
+                    }
+                    PyList_SET_ITEM(lst, (Py_ssize_t)i, item);
+                }
+
+                temps[dst] = PyStackRef_FromPyObjectSteal(lst).bits;
+                break;
+            }
+
+            case OP_MAT_FLOAT_LIST: {
+                uint16_t dst = rd_u16(&pc);
+                uint16_t v_hdr = rd_u16(&pc);
+                uint64_t raw = eval_val(v_hdr);
+                if (raw == 0ULL || raw == PyStackRef_NULL.bits) {
+                    temps[dst] = PyStackRef_NULL.bits;
+                    break;
+                }
+
+                const uint8_t *hdr_p = (const uint8_t *)((uintptr_t)raw);
+                const uint64_t *data = NULL;
+                int64_t len = 0;
+                memcpy(&data, hdr_p, sizeof(data));
+                memcpy(&len, hdr_p + 8, sizeof(len));
+
+                PyObject *lst = PyList_New((Py_ssize_t)len);
+                if (lst == NULL) {
+                    deopt_oom();
+                }
+
+                for (int64_t i = 0; i < len; i++) {
+                    double d = 0.0;
+                    memcpy(&d, data + i, sizeof(d));
+                    PyObject *item = PyFloat_FromDouble(d);
                     if (item == NULL) {
                         deopt_oom();
                     }

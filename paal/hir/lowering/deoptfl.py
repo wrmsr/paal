@@ -163,12 +163,14 @@ def _emit_fl_pack_virtual_iter(
         return t_it
 
     if isinstance(v, VirtualZipIter):
-        v_seq0 = prog.sr_op(emit.hir_val(prog, v.args[0]), SR_SUB_BORROW)
-        v_seq1 = prog.sr_op(emit.hir_val(prog, v.args[1]), SR_SUB_BORROW)
+        seq_vrefs = [prog.sr_op(emit.hir_val(prog, a), SR_SUB_BORROW) for a in v.args]
+        while len(seq_vrefs) < 4:
+            seq_vrefs.append(V_SR_NULL)
         v_idx = prog.val(viter_loads[('idx', v)])
+        flags = len(v.args) | (8 if v.strict else 0)
         t_it = prog.call_helper(
-            prog.const_addr(assets.address('ll_make_zip2_iter_steal')),
-            [v_seq0, v_seq1, v_idx],
+            prog.const_addr(assets.address('ll_make_zip_iter_steal')),
+            [*seq_vrefs, v_idx, prog.const_scalar(flags)],
             want_result=True,
             oom_fatal=True,
             wrap_sr_steal=True,

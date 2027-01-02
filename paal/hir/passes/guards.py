@@ -289,7 +289,7 @@ def is_shared_heap_for_iter(term: ForIter) -> bool:
     if isinstance(it, (VirtualSeqIter, VirtualEnumIter)):
         return not type_in(it.kind, _IMMUTABLE_ITEM_KINDS)
     if isinstance(it, VirtualZipIter):
-        return not type_in(it.kind0, _IMMUTABLE_ITEM_KINDS) or not type_in(it.kind1, _IMMUTABLE_ITEM_KINDS)
+        return any(not type_in(k, _IMMUTABLE_ITEM_KINDS) for k in it.kinds)
     if isinstance(it, (VirtualDictIter, VirtualSetIter)):
         return not it.frozen
     if isinstance(it, GetIter):

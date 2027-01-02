@@ -35,6 +35,7 @@ from ...ir.ops import Tuple2Eq
 from ...ir.ops import TupleCompare
 from ...ir.ops import TupleConcat
 from ...ir.ops import TupleEqual
+from ...ir.ops import TupleFloatItem
 from ...ir.ops import TupleIntItem
 from ...ir.ops import TupleItem
 from ...ir.ops import TupleSlice
@@ -262,17 +263,12 @@ class SeqLowering:
         item = b.load(b.add(mir.obj(op.args[0]), OBJ.tuple_items_offset + 8 * op.index), ty=Ty.L)
         return b.sr_steal(item) if op.borrowed else b.sr_new(item)
 
-    def tuple_int_item(self, op: TupleIntItem) -> MirValue | None:
+    def _tuple_table_item(self, op: TupleIntItem | TupleFloatItem, tbl: MirValue, n: int, ty: Ty) -> MirValue:
         mir = self._mir
         b = mir.b
-        tup_arg = check.isinstance(op.args[0], Const)
-        tup = tup_arg.obj
-        check.state(type(tup) is tuple and bool(tup))
-        n = len(tup)
-        tbl = b.copy(self._assets.int_table(tup))
         idx = mir.val(op.args[1])
         if not op.checked:
-            return b.load(b.add(tbl, b.shl(idx, 3)), ty=Ty.L)
+            return b.load(b.add(tbl, b.shl(idx, 3)), ty=ty)
 
         state = check.not_none(op.state)
         idx_op = op.args[1]
@@ -289,7 +285,21 @@ class SeqLowering:
             eff_idx = b.tmp()
             b.emit(MirPhi(eff_idx, Ty.L, ((blk_in, idx), (neg, idx_adj))))
         self._guards.must(b.cmp('cultl', eff_idx, n, ty=Ty.W), state)
-        return b.load(b.add(tbl, b.shl(eff_idx, 3)), ty=Ty.L)
+        return b.load(b.add(tbl, b.shl(eff_idx, 3)), ty=ty)
+
+    def tuple_int_item(self, op: TupleIntItem) -> MirValue | None:
+        tup_arg = check.isinstance(op.args[0], Const)
+        tup = tup_arg.obj
+        check.state(type(tup) is tuple and bool(tup))
+        tbl = self._mir.b.copy(self._assets.int_table(tup))
+        return self._tuple_table_item(op, tbl, len(tup), Ty.L)
+
+    def tuple_float_item(self, op: TupleFloatItem) -> MirValue | None:
+        tup_arg = check.isinstance(op.args[0], Const)
+        tup = tup_arg.obj
+        check.state(type(tup) is tuple and bool(tup))
+        tbl = self._mir.b.copy(self._assets.float_table(tup))
+        return self._tuple_table_item(op, tbl, len(tup), Ty.D)
 
     def build_tuple(self, op: BuildTuple) -> MirValue | None:
         mir = self._mir
@@ -665,12 +675,25 @@ class SeqLowering:
             hdr = self._locks.int_list_slot(op.slot)
             init_args = op.args
 
+        if op.repeat:
+            fill_raw = mir.val(init_args[0])
+            fill_bits = b.bits(fill_raw) if op.is_float else fill_raw
+            cnt = mir.val(init_args[1])
+            ok = check.not_none(b.call(
+                self._assets.helper('ll_raw_int_list_repeat'),
+                [(Ty.L, hdr), (Ty.L, fill_bits), (Ty.L, cnt)],
+                ty=Ty.W,
+            ))
+            self._guards.must(ok, check.not_none(op.state))
+            return hdr
+
         n_init = len(init_args)
         b.store(MirConst(n_init), b.add(hdr, 8), ty=Ty.L)
         if n_init > 0:
+            elem_ty = Ty.D if op.is_float else Ty.L
             data = b.load(hdr, ty=Ty.L)
             for i, a in enumerate(init_args):
-                b.store(mir.val(a), data if i == 0 else b.add(data, 8 * i), ty=Ty.L)
+                b.store(mir.val(a), data if i == 0 else b.add(data, 8 * i), ty=elem_ty)
         return hdr
 
     def int_list_append(self, op: IntListAppend) -> MirValue | None:
@@ -692,7 +715,7 @@ class SeqLowering:
         b.jnz(ok, store_blk, mir.oom())
         b.block(store_blk)
         data = b.load(hdr, ty=Ty.L)
-        b.store(val, b.add(data, b.shl(ln, 3)), ty=Ty.L)
+        b.store(val, b.add(data, b.shl(ln, 3)), ty=Ty.D if op.is_float else Ty.L)
         b.store(b.add(ln, 1), len_addr, ty=Ty.L)
         return None
 
@@ -737,7 +760,7 @@ class SeqLowering:
             non_neg=op.non_neg,
             state=op.state,
         )
-        return self._mir.b.load(addr, ty=Ty.L)
+        return self._mir.b.load(addr, ty=Ty.D if op.is_float else Ty.L)
 
     def int_list_store(self, op: IntListStore) -> MirValue | None:
         addr = self._int_list_elem_addr(
@@ -747,7 +770,7 @@ class SeqLowering:
             non_neg=op.non_neg,
             state=op.state,
         )
-        self._mir.b.store(self._mir.val(op.args[2]), addr, ty=Ty.L)
+        self._mir.b.store(self._mir.val(op.args[2]), addr, ty=Ty.D if op.is_float else Ty.L)
         return None
 
     def int_list_len(self, op: IntListLen) -> MirValue | None:
@@ -1089,6 +1112,11 @@ def _tuple_item(lo: LowerRuleCtx, op: TupleItem) -> MirValue | None:
 @lowers(TupleIntItem)
 def _tuple_int_item(lo: LowerRuleCtx, op: TupleIntItem) -> MirValue | None:
     return lo.builtins.seqs.tuple_int_item(op)
+
+
+@lowers(TupleFloatItem)
+def _tuple_float_item(lo: LowerRuleCtx, op: TupleFloatItem) -> MirValue | None:
+    return lo.builtins.seqs.tuple_float_item(op)
 
 
 @lowers(BuildTuple)

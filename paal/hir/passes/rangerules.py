@@ -19,6 +19,7 @@ from ..ir.ops import ArrayLen
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolToInt
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildIntList
 from ..ir.ops import ByteArrayItem
 from ..ir.ops import BytesItem
 from ..ir.ops import BytesSliceToInt
@@ -52,6 +53,7 @@ from ..ir.ops import StructPack
 from ..ir.ops import StructPackInto
 from ..ir.ops import StructUnpackByteArray
 from ..ir.ops import StructUnpackBytes
+from ..ir.ops import TupleFloatItem
 from ..ir.ops import TupleIntItem
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualRangeIter
@@ -406,6 +408,21 @@ def _range_tuple_int_item(ctx: RangeCtx, op: TupleIntItem) -> RangeResult:
 
 
 @_consts.on(group='consts')
+def _range_tuple_float_item(ctx: RangeCtx, op: TupleFloatItem) -> RangeResult | None:
+    tup = op.args[0].obj if isinstance(op.args[0], Const) and type(op.args[0].obj) is tuple else None
+    if tup is not None:
+        ilo, ihi = ctx.range_of(op.args[1])
+        if ilo >= 0 and not op.non_neg:
+            op.non_neg = True
+            ctx.changed = True
+        if op.checked and 0 <= ilo and ihi < len(tup):
+            op.checked = False
+            op.state = None
+            ctx.changed = True
+    return None
+
+
+@_consts.on(group='consts')
 def _range_item_nonneg(ctx: RangeCtx, op: Item) -> RangeResult | None:
     if not op.non_neg and (op.kind is list or op.kind is tuple or op.kind is str):
         ilo, _ = ctx.range_of(op.args[1])
@@ -415,26 +432,74 @@ def _range_item_nonneg(ctx: RangeCtx, op: Item) -> RangeResult | None:
     return None
 
 
+def _int_list_in_bounds(ctx: RangeCtx, il: Value, idx: Value, ilo: int, ihi: int) -> bool:
+    """True if `0 <= idx < len(il)` holds monotonically (`RawIntList` only grows, never shrinks)."""
+
+    if ilo < 0:
+        return False
+    if any(isinstance(u, IntListLen) and u.args[0] is il for u in ctx.sym_lt.get(idx, ())):
+        return True
+    if isinstance(il, BuildIntList):
+        start_i = 1 if il.alt_slot >= 0 else 0
+        if il.repeat:
+            cnt = il.args[start_i + 1]
+            if isinstance(cnt, ConstInt) and ihi < cnt.value:
+                return True
+            if cnt in ctx.sym_lt.get(idx, ()):
+                return True
+        elif ihi < len(il.args) - start_i:
+            return True
+    return False
+
+
 @_consts.on(group='consts')
-def _range_int_list_item(ctx: RangeCtx, op: IntListItem) -> RangeResult:
-    ilo, _ = ctx.range_of(op.args[1])
+def _range_int_list_item(ctx: RangeCtx, op: IntListItem) -> RangeResult | None:
+    ilo, ihi = ctx.range_of(op.args[1])
     if ilo >= 0 and not op.non_neg:
         op.non_neg = True
         ctx.changed = True
+    if op.checked and _int_list_in_bounds(ctx, op.args[0], op.args[1], ilo, ihi):
+        op.checked = False
+        op.state = None
+        ctx.changed = True
+    if op.is_float:
+        return None
     return ctx.il_elem_ranges.get(op.args[0], TOP_RANGE)
 
 
 @_consts.on(group='consts')
 def _range_int_list_store(ctx: RangeCtx, op: IntListStore) -> RangeResult | None:
-    ilo, _ = ctx.range_of(op.args[1])
+    ilo, ihi = ctx.range_of(op.args[1])
     if ilo >= 0 and not op.non_neg:
         op.non_neg = True
+        ctx.changed = True
+    if op.checked and _int_list_in_bounds(ctx, op.args[0], op.args[1], ilo, ihi):
+        op.checked = False
+        op.state = None
         ctx.changed = True
     return None
 
 
 @_consts.on(group='consts')
 def _range_byte_item(ctx: RangeCtx, op: BytesItem | ByteArrayItem) -> RangeResult:
+    if isinstance(op, BytesItem) and op.landing is None:
+        ilo, ihi = ctx.range_of(op.args[1])
+        if ilo >= 0 and not op.non_neg:
+            op.non_neg = True
+            ctx.changed = True
+        if op.checked and ilo >= 0:
+            b_arg = op.args[0]
+            in_bounds = (
+                (isinstance(b_arg, Const) and type(b_arg.obj) is bytes and ihi < len(b_arg.obj)) or
+                any(
+                    isinstance(u, Length) and u.kind is bytes and u.args[0] is b_arg
+                    for u in ctx.sym_lt.get(op.args[1], ())
+                )
+            )
+            if in_bounds:
+                op.checked = False
+                op.state = None
+                ctx.changed = True
     return (0, 255)
 
 

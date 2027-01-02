@@ -52,9 +52,11 @@ from ..ir.ops import ArrayUnlock
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildIntList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
 from ..ir.ops import ByteArrayExtendZero
+from ..ir.ops import BytesItem
 from ..ir.ops import Call
 from ..ir.ops import CallBound
 from ..ir.ops import CallBuiltin
@@ -104,6 +106,7 @@ from ..ir.ops import StoreMember
 from ..ir.ops import StructPackInto
 from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
+from ..ir.ops import TupleFloatItem
 from ..ir.ops import TupleIntItem
 from ..ir.ops import TupleItem
 from ..ir.ops import UnboxedRetShape
@@ -404,7 +407,8 @@ def op_never_leaves(op: Op) -> bool:
         (isinstance(op, StoreField) and op.fresh) or
         (isinstance(op, (LoadMember, StoreMember, StructUnpackBytes)) and op.state is None) or
         (isinstance(op, (IntBinary, IntAbs)) and not op.checked) or
-        (isinstance(op, (TupleIntItem, IntListItem, IntListStore)) and not op.checked) or
+        (isinstance(op, BuildIntList) and not op.repeat) or
+        (isinstance(op, (TupleIntItem, TupleFloatItem, BytesItem, IntListItem, IntListStore)) and not op.checked) or
         (isinstance(op, IntWideChain) and not op.can_leave)
     )
 

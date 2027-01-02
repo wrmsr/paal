@@ -742,6 +742,21 @@ def ll_mul_s59_checked(a: i64, b: i64) -> i64:
     return res
 
 
+# cpy: none (PAAL signed 64-bit multiply overflow predicate for exact_i64 IntWideChain)
+@mir_fn
+def ll_mul_i64_ovf(a: i64, b: i64) -> i32:
+    """Return 1 iff signed 64-bit `a * b` overflows `int64_t`, else 0."""
+
+    if b == 0:
+        return i32(0)
+    if unlikely(a == INT64_MIN and b == -1):
+        return i32(1)
+    if unlikely(b == INT64_MIN and a == -1):
+        return i32(1)
+    res: i64 = a * b
+    return i32(1) if res // b != a else i32(0)
+
+
 ##
 # 2-word (128-bit) signed integer arithmetic helpers for round-trip `IntWideChain` cold paths
 
@@ -912,6 +927,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_unbox_int_wide', ll_unbox_int_wide)
     reg.register('ll_unbox_number_wide', ll_unbox_number_wide)
     reg.register('ll_mul_s59_checked', ll_mul_s59_checked)
+    reg.register('ll_mul_i64_ovf', ll_mul_i64_ovf)
     reg.register('ll_wide_mul_mod', ll_wide_mul_mod)
     reg.register('ll_wide_mul_add_mod', ll_wide_mul_add_mod)
     reg.register('ll_wide_mul_rshift_s59', ll_wide_mul_rshift_s59)

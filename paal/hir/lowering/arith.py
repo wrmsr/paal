@@ -383,6 +383,49 @@ class ArithLowering:
                     b.jnz(b.cmp('csgel', ovf_s, 0, ty=Ty.W), ok_s2, miss)
                     b.block(ok_s2)
                     cur = res_s
+                elif s_op == 'mul':
+                    if s_idx < 0 and cval is not None:
+                        if cval == 0:
+                            cur = MirConst(0)
+                        elif cval == 1:
+                            pass
+                        elif cval == -1:
+                            ok_neg = mir.cont()
+                            b.jnz(b.cmp('cnel', cur, ScalarConst(-(1 << 63)), ty=Ty.W), ok_neg, miss)
+                            b.block(ok_neg)
+                            cur = b.sub(0, cur, ty=Ty.L)
+                        else:
+                            if cval > 0:
+                                lo_m = -((1 << 63) // cval)
+                                hi_m = ((1 << 63) - 1) // cval
+                            else:
+                                ac_m = -cval
+                                lo_m = -(((1 << 63) - 1) // ac_m)
+                                hi_m = (1 << 63) // ac_m
+                            span_m = hi_m - lo_m + 1
+                            ok_cm = mir.cont()
+                            b.jnz(
+                                b.cmp('cultl', b.sub(cur, ScalarConst(lo_m), ty=Ty.L), ScalarConst(span_m), ty=Ty.W),
+                                ok_cm,
+                                miss,
+                            )
+                            b.block(ok_cm)
+                            cur = b.mul(cur, rhs, ty=Ty.L)
+                    else:
+                        al = b.xor(cur, b.sar(cur, 63, ty=Ty.L), ty=Ty.L)
+                        ar = b.xor(rhs, b.sar(rhs, 63, ty=Ty.L), ty=Ty.L)
+                        mag = b.or_(al, ar, ty=Ty.L)
+                        slow_m, ok_m = mir.cont(cold=True), mir.cont()
+                        b.jnz(b.cmp('cultl', mag, ScalarConst(1 << 31), ty=Ty.W), ok_m, slow_m)
+                        b.block(slow_m, cold=True)
+                        ovf_m = check.not_none(b.call(
+                            self._assets.helper('ll_mul_i64_ovf'),
+                            [(Ty.L, cur), (Ty.L, rhs)],
+                            ty=Ty.W,
+                        ))
+                        b.jnz(ovf_m, miss, ok_m)
+                        b.block(ok_m)
+                        cur = b.mul(cur, rhs, ty=Ty.L)
                 else:
                     raise ValueError(f'unexpected exact_i64 step op {s_op!r}')
             return cur

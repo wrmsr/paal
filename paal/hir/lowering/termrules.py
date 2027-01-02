@@ -173,20 +173,19 @@ def _vi_zip(ctx: VirtualIterLowerCtx, vzi: VirtualZipIter) -> None:
     term = ctx.term
     vi = mir.viter
     mir.note(term.instr)
-    need_leave = lo.locks.has_raw_locks and (
-        vzi.kind0 is list or vzi.kind0 is None or vzi.kind1 is list or vzi.kind1 is None
-    )
+    need_raw_leave = lo.locks.has_raw_locks and any(k is list or k is None for k in vzi.kinds)
+    leave_lbl = lo.guards.leave(term.state) if (need_raw_leave or vzi.strict) else None
     lo.loops.for_iter_virtual_zip(
-        vzi.kind0,
-        mir.obj(vzi.args[0]),
-        vzi.kind1,
-        mir.obj(vzi.args[1]),
+        vzi.kinds,
+        [mir.obj(a) for a in vzi.args],
         vi.idx[vzi],
         lo.addr.stack_slot(term.instr.stack_depth),
-        check.not_none(vi.zip_val_home),
+        vi.zip_val_homes[:len(vzi.args) - 1],
         mir.label(term.body),
         mir.label(term.exhausted),
-        leave_lbl=lo.guards.leave(term.state) if need_leave else None,
+        strict=vzi.strict,
+        raw_lock_leave=leave_lbl if need_raw_leave else None,
+        strict_leave=leave_lbl if vzi.strict else None,
     )
 
 

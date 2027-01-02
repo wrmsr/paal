@@ -31,6 +31,7 @@ from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_float_list_val
 from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import is_virtual_ref_iter
 from ..ir.optraits import is_virtual_value
@@ -481,8 +482,9 @@ class StandardValueMaterializer(ValueMaterializer):
             return b.sr_dup(vc[v])
 
         cold = bool(b.cur_block and b.cur_block.cold)
+        helper_name = 'll_raw_float_list_mat' if is_raw_float_list_val(v) else 'll_raw_int_list_mat'
         res = check.not_none(b.call(
-            self._assets.helper('ll_raw_int_list_mat'),
+            self._assets.helper(helper_name),
             [(Ty.L, mir.val(v))],
             ty=Ty.L,
         ))

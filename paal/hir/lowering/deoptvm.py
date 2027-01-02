@@ -101,6 +101,7 @@ OP_MAT_RECORD_CTOR: int = 35
 OP_MAT_FUNC: int = 36
 OP_MAT_INT_LIST: int = 37
 OP_FREE_INT_LISTS: int = 38
+OP_MAT_FLOAT_LIST: int = 39
 
 OP_XCLOSE: int = 40
 OP_XCLOSE_MANY: int = 41
@@ -550,9 +551,9 @@ class SiteProgram:
             self._u16(a)
         return vref_temp(dst)
 
-    def mat_int_list(self, v_hdr: int, *, dst_tmp: int | None = None) -> int:
+    def mat_int_list(self, v_hdr: int, *, is_float: bool = False, dst_tmp: int | None = None) -> int:
         dst = self.alloc_tmp() if dst_tmp is None else dst_tmp
-        self._u8(OP_MAT_INT_LIST)
+        self._u8(OP_MAT_FLOAT_LIST if is_float else OP_MAT_INT_LIST)
         self._u16(dst)
         self._u16(v_hdr)
         return vref_temp(dst)

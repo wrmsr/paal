@@ -25,6 +25,7 @@ from .ops import BuildIntList
 from .ops import BuildList
 from .ops import BuildTuple
 from .ops import BytesConcat
+from .ops import BytesItem
 from .ops import CallBound
 from .ops import CallGetter
 from .ops import CallKnown
@@ -67,6 +68,7 @@ from .ops import StructPack
 from .ops import StructPackInto
 from .ops import StructUnpackByteArray
 from .ops import StructUnpackBytes
+from .ops import TupleFloatItem
 from .ops import TupleIntItem
 from .ops import TupleSplice
 from .ops import VirtualDict
@@ -76,6 +78,7 @@ from .ops import VirtualRangeIter
 from .ops import VirtualSeqIter
 from .ops import VirtualTupleIter
 from .ops import VirtualZipIter
+from .ops import ZipVal
 from .ops import is_raw_int_list_val
 from .ops import unpack_unboxed_sig_full
 from .optraits import VIRTUAL_COMPOSITE_OPS
@@ -205,11 +208,22 @@ def _v_build_int_list(op: BuildIntList) -> None:
         if not op.args or op.args[0].rep is not Rep.REF:
             raise VerifyError(f'{_what(op)} with alt_slot requires REF prev_hdr as arg 0')
         start = 1
+    elem_rep = Rep.FLOAT if op.is_float else Rep.INT
+    if op.repeat:
+        if op.state is None:
+            raise VerifyError(f'{_what(op)} repeat requires frame state')
+        if len(op.args) - start != 2:
+            raise VerifyError(f'{_what(op)} repeat requires (fill, count) args')
+        if op.args[start].rep is not elem_rep:
+            raise VerifyError(f'{_what(op)} repeat fill arg must be {elem_rep}, got {op.args[start].rep}')
+        if op.args[start + 1].rep is not Rep.INT:
+            raise VerifyError(f'{_what(op)} repeat count arg must be INT, got {op.args[start + 1].rep}')
+        return
     if len(op.args) - start > 64:
         raise VerifyError(f'{_what(op)} has > 64 initial elements')
     for ai, a in enumerate(op.args[start:], start):
-        if a.rep is not Rep.INT:
-            raise VerifyError(f'{_what(op)} init arg {ai} must be INT, got {a.rep}')
+        if a.rep is not elem_rep:
+            raise VerifyError(f'{_what(op)} init arg {ai} must be {elem_rep}, got {a.rep}')
 
 
 @_rb.on()
@@ -218,12 +232,26 @@ def _v_int_list_item_or_store(op: IntListItem | IntListStore) -> None:
         raise VerifyError(f'{_what(op)} is checked and has no frame state')
     if not isinstance(op.args[0], BuildIntList):
         raise VerifyError(f'{_what(op)} arg 0 must be BuildIntList, got {op.args[0].name}')
+    if op.args[0].is_float != op.is_float:
+        raise VerifyError(f'{_what(op)} is_float mismatch with {op.args[0].name}')
+    elem_rep = Rep.FLOAT if op.is_float else Rep.INT
+    if isinstance(op, IntListItem):
+        if op.rep is not elem_rep:
+            raise VerifyError(f'{_what(op)} rep must be {elem_rep}, got {op.rep}')
+    elif len(op.args) != 3 or op.args[1].rep is not Rep.INT or op.args[2].rep is not elem_rep:
+        raise VerifyError(f'{_what(op)} requires (REF, INT, {elem_rep}) args')
 
 
 @_rb.on()
 def _v_int_list_append_or_len(op: IntListAppend | IntListLen) -> None:
     if not isinstance(op.args[0], BuildIntList):
         raise VerifyError(f'{_what(op)} arg 0 must be BuildIntList, got {op.args[0].name}')
+    if isinstance(op, IntListAppend):
+        if op.args[0].is_float != op.is_float:
+            raise VerifyError(f'{_what(op)} is_float mismatch with {op.args[0].name}')
+        elem_rep = Rep.FLOAT if op.is_float else Rep.INT
+        if len(op.args) != 2 or op.args[1].rep is not elem_rep:
+            raise VerifyError(f'{_what(op)} requires (REF, {elem_rep}) args')
 
 
 @_rb.on()
@@ -243,7 +271,7 @@ def _v_int_wide_chain(op: IntWideChain) -> None:
     if any(a.rep is not Rep.INT for a in op.args):
         raise VerifyError(f'{_what(op)} requires Rep.INT args')
     for s_name, idx, _rev, cval in op.steps:
-        if op.mode == 'exact_i64' and s_name not in ('lshift', 'rshift', 'and', 'or', 'xor', 'add', 'sub'):
+        if op.mode == 'exact_i64' and s_name not in ('lshift', 'rshift', 'and', 'or', 'xor', 'add', 'sub', 'mul'):
             raise VerifyError(f'{_what(op)} exact_i64 step {s_name!r} is unsupported')
         if idx >= 0:
             if idx >= len(op.args):
@@ -281,13 +309,19 @@ def _v_virtual_tuple_iter(op: VirtualTupleIter) -> None:
 
 @_rb.on()
 def _v_virtual_zip_iter(op: VirtualZipIter) -> None:
-    if len(op.args) != 2 or any(a.rep is not Rep.REF for a in op.args):
-        raise VerifyError(f'{_what(op)} takes 2 REF arguments')
-    if (
-            (op.kind0 is not None and op.kind0 is not list and op.kind0 is not tuple) or
-            (op.kind1 is not None and op.kind1 is not list and op.kind1 is not tuple)
+    if not (2 <= len(op.args) <= 4) or any(a.rep is not Rep.REF for a in op.args):
+        raise VerifyError(f'{_what(op)} takes 2..4 REF arguments')
+    if len(op.kinds) != len(op.args) or any(
+            k is not None and k is not list and k is not tuple
+            for k in op.kinds
     ):
-        raise VerifyError(f'{_what(op)} has invalid kinds ({op.kind0!r}, {op.kind1!r})')
+        raise VerifyError(f'{_what(op)} has invalid kinds {op.kinds!r}')
+
+
+@_rb.on()
+def _v_zip_val(op: ZipVal) -> None:
+    if not (1 <= op.index <= 3):
+        raise VerifyError(f'{_what(op)} has invalid index {op.index}')
 
 
 @_rb.on()
@@ -521,11 +555,19 @@ def _v_array_cache_suspend(op: ArrayCacheSuspend) -> None:
 
 
 @_rb.on()
-def _v_tuple_int_item(op: TupleIntItem) -> None:
+def _v_tuple_int_item(op: TupleIntItem | TupleFloatItem) -> None:
     if not (isinstance(op.args[0], Const) and type(op.args[0].obj) is tuple and op.args[0].obj):
         raise VerifyError(f'{_what(op)} arg 0 must be a non-empty Const tuple')
     if op.checked and op.state is None:
         raise VerifyError(f'checked {_what(op)} has no frame state')
+
+
+@_rb.on()
+def _v_bytes_item(op: BytesItem) -> None:
+    if op.checked and op.state is None:
+        raise VerifyError(f'checked {_what(op)} has no frame state')
+    if not op.checked and op.landing is not None:
+        raise VerifyError(f'unchecked {_what(op)} cannot carry landing')
 
 
 @_rb.on()

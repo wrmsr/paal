@@ -1,4 +1,4 @@
-"""2-argument `zip(seq0, seq1)` iterator virtualization (`VirtualZipIter` + `ZipVal`)."""
+"""2..4-argument `zip(seq0, ..., strict=...)` iterator virtualization (`VirtualZipIter` + `ZipVal`)."""
 import typing as ta
 
 from ....ir.graphs import Block
@@ -25,7 +25,7 @@ from ....ir.ops import ZipVal
 from ....ir.reps import Rep
 from ....ir.values import Value
 from ..common import doms
-from .common import plan_pair_unpack_bodies
+from .common import plan_tuple_unpack_bodies
 from .common import rewrite_iter_holders
 from .common import scan_iter_uses
 
@@ -33,36 +33,60 @@ from .common import scan_iter_uses
 ##
 
 
+def _match_zip_call(op: Op) -> tuple[int, bool] | None:
+    """Return `(n_pos, strict)` if `op` is a top-level `zip(s0, ..., [strict=True|False])` call with 2..4 seqs."""
+
+    if (
+        type(op) is not Call or
+        len(op.args) < 4 or
+        not isinstance(op.args[0], Const) or
+        op.args[0].obj is not zip or
+        not isinstance(op.args[1], Null) or
+        op.state is None or
+        op.state.callee is not None
+    ):
+        return None
+
+    if not op.kw:
+        n_pos = op.instr.oparg
+        if 2 <= n_pos <= 4 and len(op.args) == 2 + n_pos:
+            return n_pos, False
+        return None
+
+    # `CALL_KW`: args = [Const(zip), Null, seq0..seq_{n_pos-1}, Const(bool), Const(('strict',))]
+    n_pos = op.instr.oparg - 1
+    if not (2 <= n_pos <= 4) or len(op.args) != 4 + n_pos:
+        return None
+    kw_val, kw_names = op.args[-2], op.args[-1]
+    if (
+        isinstance(kw_names, Const) and
+        kw_names.obj == ('strict',) and
+        isinstance(kw_val, Const) and
+        type(kw_val.obj) is bool
+    ):
+        return n_pos, kw_val.obj
+    return None
+
+
 def virtualize_zip_iters(graph: Graph, order: list[Block]) -> bool:
     """
-    Scalar-replace non-escaping top-level 2-argument `for a, b in zip(seq0, seq1):` (exact `list` or `tuple`,
-    including polymorphic `list | tuple` via `GuardListOrTuple`, and PEP 709 inlined comprehensions) with
-    `VirtualZipIter` + `ZipVal`, eliminating `Call zip`, `PyZipObject`, sequence iterator allocations, and
-    per-iteration `(a, b)` 2-tuple allocations.
+    Scalar-replace non-escaping top-level 2..4-argument `for a, b[, c[, d]] in zip(seq0, ...[, strict=...]):`
+    (exact `list` or `tuple`, including polymorphic `list | tuple` via `GuardListOrTuple`, and PEP 709 inlined
+    comprehensions) with `VirtualZipIter` + `ZipVal`, eliminating `Call zip`, `PyZipObject`, sequence iterator
+    allocations, and per-iteration tuple allocations.
     """
 
-    cands: list[tuple[Block, Call]] = [
-        (b, op)
-        for b in order
-        for op in b.ops
-        if (
-            type(op) is Call and
-            not op.kw and
-            op.instr.oparg == 2 and
-            len(op.args) == 4 and
-            isinstance(op.args[0], Const) and
-            op.args[0].obj is zip and
-            isinstance(op.args[1], Null) and
-            op.state is not None and
-            op.state.callee is None
-        )
-    ]
+    cands: list[tuple[Block, Call, int, bool]] = []
+    for b in order:
+        for op in b.ops:
+            if (m := _match_zip_call(op)) is not None:
+                cands.append((b, ta.cast(Call, op), m[0], m[1]))
     if not cands:
         return False
 
     changed = False
-    for def_block, call_op in cands:
-        if _try_virtualize_zip_iter(graph, order, def_block, call_op):
+    for def_block, call_op, n_pos, strict in cands:
+        if _try_virtualize_zip_iter(graph, order, def_block, call_op, n_pos, strict):
             changed = True
     return changed
 
@@ -136,43 +160,46 @@ def _rewrite_zip_iter_kills(
         kb.ops = new_ops
 
 
-def _try_virtualize_zip_iter(graph: Graph, order: list[Block], def_block: Block, call_op: Call) -> bool:
+def _try_virtualize_zip_iter(
+        graph: Graph,
+        order: list[Block],
+        def_block: Block,
+        call_op: Call,
+        n_pos: int,
+        strict: bool,
+) -> bool:
     try:
         i_def = def_block.ops.index(call_op)
     except ValueError:
         return False
 
     st_call = call_op.state
-    if st_call is None or len(st_call.stack) < 4:
+    n_win = len(call_op.args)
+    if st_call is None or len(st_call.stack) < n_win:
         return False
-    fn_ent, null_ent, seq0_ent, seq1_ent = (
-        st_call.stack[-4],
-        st_call.stack[-3],
-        st_call.stack[-2],
-        st_call.stack[-1],
-    )
-    seq0, seq1 = call_op.args[2], call_op.args[3]
-    if (
-        fn_ent.owned or
-        null_ent.owned or
-        seq0_ent.value is not seq0 or
-        seq1_ent.value is not seq1 or
-        seq0_ent.local is not None or
-        seq1_ent.local is not None or
-        seq0_ent.dup or
-        seq1_ent.dup or
-        seq0.rep is not Rep.REF or
-        seq1.rep is not Rep.REF or
-        isinstance(seq0, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
-        isinstance(seq1, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
-        (seq0 is seq1 and seq0_ent.owned and seq1_ent.owned)
-    ):
+    win = st_call.stack[len(st_call.stack) - n_win:]
+    if win[0].owned or win[1].owned:
+        return False
+    if call_op.kw and (win[-2].owned or win[-1].owned):
         return False
 
-    if seq0.type is not None and seq0.type is not list and seq0.type is not tuple:
-        return False
-    if seq1.type is not None and seq1.type is not list and seq1.type is not tuple:
-        return False
+    seq_ents = win[2:2 + n_pos]
+    seqs = call_op.args[2:2 + n_pos]
+    owned_seqs: set[Value] = set()
+    for ent, seq in zip(seq_ents, seqs):
+        if (
+            ent.value is not seq or
+            ent.local is not None or
+            ent.dup or
+            seq.rep is not Rep.REF or
+            isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualFunc)) or
+            (seq.type is not None and seq.type is not list and seq.type is not tuple)
+        ):
+            return False
+        if ent.owned:
+            if seq in owned_seqs:
+                return False
+            owned_seqs.add(seq)
 
     # Collect post-call ops to remove: optional adjacent CheckBreaker / GuardNoFrameObject, plus
     # GuardType(zip, call_op) (which may follow SwapLocal / BuildList 0 in PEP 709 comprehensions).
@@ -190,54 +217,46 @@ def _try_virtualize_zip_iter(graph: Graph, order: list[Block], def_block: Block,
             del_ops.add(mop)
             break
 
-    both_immortal = (
-        isinstance(seq0, Const) and is_graph_immortal(graph, seq0.obj) and
-        isinstance(seq1, Const) and is_graph_immortal(graph, seq1.obj)
-    )
+    all_immortal = all(isinstance(s, Const) and is_graph_immortal(graph, s.obj) for s in seqs)
     scan = scan_iter_uses(
         order,
         call_op,
         del_ops,
         kill_mode='release_or_immortal_close',
-        seq_immortal=both_immortal,
+        seq_immortal=all_immortal,
     )
     if scan is None:
         return False
 
-    body_plans = plan_pair_unpack_bodies(order, scan.for_iters)
+    body_plans = plan_tuple_unpack_bodies(order, scan.for_iters, n_pos)
     if body_plans is None:
         return False
-    if any(p.ti0.borrowed or p.ti1.borrowed for p in body_plans):
+    if any(it.borrowed for p in body_plans for it in p.items):
         return False
 
-    s0_lt = seq0.type is list or seq0.type is tuple
-    s1_lt = seq1.type is list or seq1.type is tuple
-    idom = dominators(order) if (not s0_lt or not s1_lt) else {}
-    cls0 = seq0.type if s0_lt else _infer_seq_cls(order, idom, def_block, call_op, seq0)
-    cls1 = seq1.type if s1_lt else _infer_seq_cls(order, idom, def_block, call_op, seq1)
+    need_idom = any(s.type is not list and s.type is not tuple for s in seqs)
+    idom = dominators(order) if need_idom else {}
+    clss: list[type | None] = [
+        s.type if (s.type is list or s.type is tuple) else _infer_seq_cls(order, idom, def_block, call_op, s)
+        for s in seqs
+    ]
 
-    # Emit both type guards BEFORE any Dup so a guard miss leaves `st_call` with original ownership intact.
+    # Emit all type guards BEFORE any Dup so a guard miss leaves `st_call` with original ownership intact.
     insert_ops: list[Op] = []
-    if cls0 is None:
-        insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq0], state=st_call))))
-    if cls1 is None:
-        insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq1], state=st_call))))
+    for seq, cls in zip(seqs, clss):
+        if cls is None:
+            insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq], state=st_call))))
 
-    if seq0_ent.owned:
-        seq0_own: Value = seq0
-    else:
-        dup0 = ta.cast(Op, graph.add(Dup(args=[seq0], type=cls0)))
-        seq0_own = dup0
-        insert_ops.append(dup0)
+    seq_owns: list[Value] = []
+    for ent, seq, cls in zip(seq_ents, seqs, clss):
+        if ent.owned:
+            seq_owns.append(seq)
+        else:
+            dup_s = ta.cast(Op, graph.add(Dup(args=[seq], type=cls)))
+            seq_owns.append(dup_s)
+            insert_ops.append(dup_s)
 
-    if seq1_ent.owned:
-        seq1_own: Value = seq1
-    else:
-        dup1 = ta.cast(Op, graph.add(Dup(args=[seq1], type=cls1)))
-        seq1_own = dup1
-        insert_ops.append(dup1)
-
-    vzi = ta.cast(Op, graph.add(VirtualZipIter(kind0=cls0, kind1=cls1, args=[seq0_own, seq1_own])))
+    vzi = ta.cast(Op, graph.add(VirtualZipIter(kinds=tuple(clss), strict=strict, args=seq_owns)))
     insert_ops.append(vzi)
 
     new_def_ops: list[Op] = []
@@ -248,20 +267,21 @@ def _try_virtualize_zip_iter(graph: Graph, order: list[Block], def_block: Block,
             new_def_ops.append(op)
     def_block.ops = new_def_ops
 
-    _rewrite_zip_iter_kills(graph, order, call_op, [seq0_own, seq1_own], scan.arg_kill_ops)
+    _rewrite_zip_iter_kills(graph, order, call_op, seq_owns, scan.arg_kill_ops)
     rewrite_iter_holders(graph, call_op, vzi, scan.state_holders)
 
     repl_items: dict[Value, Value] = {}
     for plan in body_plans:
         plan.pair_op.type = None
-        zval = ta.cast(Op, graph.add(ZipVal()))
-        new_body_ops: list[Op] = [plan.pair_op, zval]
+        zvals: list[Op] = [ta.cast(Op, graph.add(ZipVal(index=j))) for j in range(1, n_pos)]
+        new_body_ops: list[Op] = [plan.pair_op, *zvals]
         for op in plan.body.ops[1:]:
             if op not in plan.to_del:
                 new_body_ops.append(op)
         plan.body.ops = new_body_ops
-        repl_items[plan.ti0] = plan.pair_op
-        repl_items[plan.ti1] = zval
+        repl_items[plan.items[0]] = plan.pair_op
+        for j in range(1, n_pos):
+            repl_items[plan.items[j]] = zvals[j - 1]
 
     graph.replace(repl_items)
     return True

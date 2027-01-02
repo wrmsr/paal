@@ -597,9 +597,20 @@ def materialize_viter_slots(
 
         elif isinstance(ev, VirtualZipIter):
             idx = b.load(vi.idx[ev], ty=Ty.L)
+            seq_vals: list[MirValue] = [mir.val(a) for a in ev.args]
+            while len(seq_vals) < 4:
+                seq_vals.append(b.sr_null())
+            flags = len(ev.args) | (8 if ev.strict else 0)
             it = check.not_none(b.call(
-                assets.helper('ll_make_zip2_iter_steal'),
-                [(Ty.L, mir.val(ev.args[0])), (Ty.L, mir.val(ev.args[1])), (Ty.L, idx)],
+                assets.helper('ll_make_zip_iter_steal'),
+                [
+                    (Ty.L, seq_vals[0]),
+                    (Ty.L, seq_vals[1]),
+                    (Ty.L, seq_vals[2]),
+                    (Ty.L, seq_vals[3]),
+                    (Ty.L, idx),
+                    (Ty.L, MirConst(flags)),
+                ],
                 ty=Ty.L,
             ))
             _store_mat_iter(mir, addr, it, depth)

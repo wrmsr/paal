@@ -388,11 +388,16 @@ def test_virtual_zip_iter_and_zip_val() -> None:
         assert zip_mutate(a_m, b_m) == 1 + 10 + 2 + 20 + 3 + 30
         assert b_m == [10, 20, 30]
 
-        # `strict=True` must NOT virtualize and must raise ValueError on unequal lengths.
+        # `strict=True` virtualizes (`VirtualZipIter ... strict`) and raises exact ValueError on unequal lengths.
         drive(zip_strict_unchanged, [([1, 2], [3, 4]), ([5, 6], [7, 8])])
-        assert 'VirtualZipIter' not in graph_of(zip_strict_unchanged)
-        with pytest.raises(ValueError, match=r'shorter|longer'):
+        g_strict = graph_of(zip_strict_unchanged)
+        assert 'VirtualZipIter' in g_strict and 'strict' in g_strict, g_strict
+        assert zip_strict_unchanged([1, 2], [3, 4]) == 10
+        assert _rt.get_code_state(zip_strict_unchanged.__code__)['deopts'] == 0
+        with pytest.raises(ValueError, match=r'argument 2 is shorter than argument 1'):
             zip_strict_unchanged([1, 2], [3])
+        with pytest.raises(ValueError, match=r'argument 2 is longer than argument 1'):
+            zip_strict_unchanged([1], [2, 3])
 
         # Cross-arch arm64 + amd64 codegen.
         md_z = api.get_compiled_metadata(zip_dot_poly.__code__)

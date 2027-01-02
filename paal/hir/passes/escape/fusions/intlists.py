@@ -1,15 +1,17 @@
 """
-Local non-escaping `list[int]` unboxing (`BuildList` -> `BuildIntList` / `IntListAppend` / `IntListItem` /
-`IntListStore` / `IntListLen`).
+Local non-escaping `list[int]` and `list[float]` unboxing (`BuildList` / `ListRepeat` -> `BuildIntList` /
+`IntListAppend` / `IntListItem` / `IntListStore` / `IntListLen`).
 
-Converts a function-private `BuildList` whose elements are all compact s59 `int`s and whose uses are confined to
-`ListAppend`, `StoreListInt` (discarded old value), `Item(list, ...)` (non-landing), `Length(list)`, guards,
-kills, and at most one never-loaded non-argument local variable into a stack-resident 64-element `RawIntList`
-(spilling to `PyMem_Malloc` above 64 elements).
+Converts a function-private `BuildList` or `ListRepeat(BuildList([val]), count)` whose elements are all compact
+s59 `int`s (or all `float`s) and whose uses are confined to `ListAppend`, `StoreListInt` (discarded old value),
+`Item(list, ...)` (non-landing), `Length(list)`, guards, kills, and at most one never-loaded non-argument local
+variable into a stack-resident 64-element `RawIntList` / `RawFloatList` (spilling to `PyMem_Malloc` above 64
+elements).
 
-When the local variable remains live across an enclosing loop back-edge to the `BuildList` site (e.g. a per-iteration
-buffer reassigned on every outer-loop pass), uses standard IDF SSA phi placement with a 2-slot ping-pong buffer
-(`slot` / `alt_slot`) so the previous iteration's list stays intact for cold deopts while the new list is built.
+When the local variable remains live across an enclosing loop back-edge to the allocation site (e.g. a
+per-iteration buffer reassigned on every outer-loop pass), uses standard IDF SSA phi placement with a 2-slot
+ping-pong buffer (`slot` / `alt_slot`) so the previous iteration's list stays intact for cold deopts while the
+new list is built.
 """
 import typing as ta
 
@@ -26,6 +28,7 @@ from ....ir.graphs import Yield
 from ....ir.graphs import dominates
 from ....ir.graphs import dominators
 from ....ir.ops import BackEdge
+from ....ir.ops import BoxFloat
 from ....ir.ops import BoxInt
 from ....ir.ops import BuildIntList
 from ....ir.ops import BuildList
@@ -35,6 +38,7 @@ from ....ir.ops import CallC
 from ....ir.ops import CallEx
 from ....ir.ops import CallKnown
 from ....ir.ops import Const
+from ....ir.ops import ConstFloat
 from ....ir.ops import ConstInt
 from ....ir.ops import Generic
 from ....ir.ops import GuardNonNull
@@ -46,6 +50,7 @@ from ....ir.ops import IntListStore
 from ....ir.ops import Item
 from ....ir.ops import Length
 from ....ir.ops import ListAppend
+from ....ir.ops import ListRepeat
 from ....ir.ops import LoadLocal
 from ....ir.ops import MaterializeLocal
 from ....ir.ops import Null
@@ -54,7 +59,10 @@ from ....ir.ops import Release
 from ....ir.ops import StoreListInt
 from ....ir.ops import StoreLocal
 from ....ir.ops import SwapLocal
+from ....ir.ops import UnboxFloat
 from ....ir.ops import UnboxInt
+from ....ir.ops import UnboxNumber
+from ....ir.ops import VirtualList
 from ....ir.ops import is_exact_i64_val
 from ....ir.ops import is_s59_int
 from ....ir.reps import Rep
@@ -75,9 +83,21 @@ from ..common import state_has_ctor_inst
 MAX_RAW_INT_LIST_SLOTS: int = 6
 _RAW_INT_LIST_INLINE_CAP: int = 64
 
+_ElemSpec: ta.TypeAlias = tuple[Value | None, int | float | None]
 
-def _extract_s59_int_arg(v: Value) -> tuple[Value | None, int | None] | None:
-    """Return `(raw_int_val, None)` for `BoxInt(s59)` or `(None, const_int)` for `Const(s59)`, else `None`."""
+
+def _extract_elem_arg(v: Value, is_float: bool) -> _ElemSpec | None:
+    """
+    Return `(raw_val, None)` for `BoxInt(s59)` / `BoxFloat(f64)` or `(None, const)` for `Const(s59)` /
+    `Const(float)`, else `None`.
+    """
+
+    if is_float:
+        if isinstance(v, BoxFloat) and v.args[0].rep is Rep.FLOAT:
+            return v.args[0], None
+        if isinstance(v, Const) and type(v.obj) is float:
+            return None, v.obj
+        return None
 
     if isinstance(v, BoxInt) and v.args[0].rep is Rep.INT and not is_exact_i64_val(v.args[0]):
         return v.args[0], None
@@ -183,42 +203,70 @@ def _find_or_insert_null(graph: Graph, start_blk: Block) -> Value:
     return nv
 
 
-def _unbox_one_build_list(
+def _invalid_raw_list_state(st: FrameState, target: Value) -> bool:
+    return (
+        any(dv is target for dv in st.drops) or
+        any(pv is target for _, pv in st.pending) or
+        any(lv is target for _, lv in st.live) or
+        state_has_ctor_inst(st, target) or
+        any(e.value is target and e.local is not None for e in st.stack)
+    )
+
+
+def _unbox_one_list(
         graph: Graph,
         order: list[Block],
         idom: dict[Block, Block | None],
         df: dict[Block, set[Block]],
         start_blk: Block,
         b_def: Block,
-        bl: BuildList,
+        cand: BuildList | ListRepeat,
         next_slot: int,
+        *,
+        is_float: bool,
 ) -> int:
-    """Try to unbox `bl`. Returns number of slots consumed (`0` if rejected, `1` single, `2` ping-pong)."""
+    """Try to unbox `cand` (`BuildList` or `ListRepeat`). Returns slots consumed (`0`, `1`, or `2`)."""
 
-    if len(bl.args) > _RAW_INT_LIST_INLINE_CAP:
-        return 0
     if not dominates(idom, start_blk, b_def):
         return 0
 
-    init_specs: list[tuple[Value | None, int | None]] = []
-    for a in bl.args:
-        spec = _extract_s59_int_arg(a)
-        if spec is None:
+    is_repeat = isinstance(cand, ListRepeat)
+    seed: BuildList | None = None
+    b_seed: Block | None = None
+    seed_del_ops: set[Op] = set()
+    seed_box_to_del: Op | None = None
+    fill_spec: _ElemSpec | None = None
+    fill_vl_arg: Value | None = None
+    init_specs: list[_ElemSpec] = []
+
+    if is_repeat:
+        if cand.state is None or len(cand.args) != 2:
             return 0
-        init_specs.append(spec)
+        if not isinstance(cand.args[0], BuildList) or len(cand.args[0].args) != 1:
+            return 0
+        if cand.args[1].rep is not Rep.INT or is_exact_i64_val(cand.args[1]):
+            return 0
+        seed = cand.args[0]
+        fill_spec = _extract_elem_arg(seed.args[0], is_float)
+        if fill_spec is None:
+            return 0
+        for sb in order:
+            if seed in sb.ops:
+                b_seed = sb
+                break
+        if b_seed is None or not dominates(idom, start_blk, b_seed) or not dominates(idom, b_seed, b_def):
+            return 0
+        fill_vl_arg = fill_spec[0] if fill_spec[0] is not None else seed.args[0]
+    else:
+        if len(cand.args) > _RAW_INT_LIST_INLINE_CAP:
+            return 0
+        for a in cand.args:
+            spec = _extract_elem_arg(a, is_float)
+            if spec is None:
+                return 0
+            init_specs.append(spec)
 
-    # Scan all uses of `bl` across `order`.
-    append_ops: dict[Op, tuple[Value | None, int | None]] = {}
-    store_ops: dict[StoreListInt, tuple[Value | None, int | None, Op | None]] = {}
-    item_ops: list[Item] = []
-    len_ops: list[Length] = []
-    kill_ops: set[Op] = set()
-    fold_guards: set[Op] = set()
-    sw_op: SwapLocal | StoreLocal | None = None
-    b_sw: Block | None = None
-    i_sw: int = -1
-
-    # Also build use lists to inspect `StoreListInt`, `SwapLocal`, and `Item` consumers cleanly.
+    # Build use lists to inspect `StoreListInt`, `SwapLocal`, `Item`, and `seed` consumers cleanly.
     op_arg_users: dict[Value, list[Op]] = {}
     phi_used: set[Value] = set()
     term_nonstate_used: set[Value] = set()
@@ -237,40 +285,95 @@ def _unbox_one_build_list(
                 if v not in st_set:
                     term_nonstate_used.add(v)
 
-    if bl in phi_used or bl in term_nonstate_used:
+    if cand in phi_used or cand in term_nonstate_used:
         return 0
+
+    # Validate the 1-element `BuildList` seed when unboxing `ListRepeat(BuildList([val]), count)`.
+    seed_in_states = False
+    if seed is not None:
+        if seed in phi_used or seed in term_nonstate_used:
+            return 0
+        seed_elem = seed.args[0]
+        if seed.owned and seed.owned[0] and not isinstance(seed_elem, Const):
+            if not isinstance(seed_elem, (BoxInt, BoxFloat)):
+                return 0
+            if seed_elem in phi_used or seed_elem in term_nonstate_used:
+                return 0
+            se_users = op_arg_users.get(seed_elem, [])
+            if se_users != [seed]:
+                return 0
+            for ob in order:
+                for oop in ob.ops:
+                    if oop.state is not None and any(v is seed_elem for v in oop.state.values()):
+                        return 0
+                if ob.term is not None:
+                    otst = getattr(ob.term, 'state', None)
+                    if otst is not None and any(v is seed_elem for v in otst.values()):
+                        return 0
+            seed_box_to_del = seed_elem
+
+        for ob in order:
+            for oop in ob.ops:
+                if oop is seed:
+                    continue
+                if oop.state is not None and any(v is seed for v in oop.state.values()):
+                    if oop is not cand and not is_cold_state_op(oop):
+                        return 0
+                    if _invalid_raw_list_state(oop.state, seed):
+                        return 0
+                    seed_in_states = True
+                if any(a is seed for a in oop.args):
+                    if oop is cand and cand.args[0] is seed and cand.args[1] is not seed:
+                        continue
+                    if isinstance(oop, GuardType) and oop.cls is list and oop.args[0] is seed:
+                        seed_del_ops.add(oop)
+                    elif isinstance(oop, GuardNonNull) and oop.args[0] is seed:
+                        seed_del_ops.add(oop)
+                    elif is_single_kill(oop, seed):
+                        seed_del_ops.add(oop)
+                    else:
+                        return 0
+            if ob.term is not None:
+                otst = getattr(ob.term, 'state', None)
+                if otst is not None and any(v is seed for v in otst.values()):
+                    if not isinstance(ob.term, Leave) or _invalid_raw_list_state(otst, seed):
+                        return 0
+                    seed_in_states = True
+
+    # Scan all uses of `cand` across `order`.
+    append_ops: dict[Op, _ElemSpec] = {}
+    store_ops: dict[StoreListInt, tuple[Value | None, int | float | None, Op | None]] = {}
+    item_ops: list[Item] = []
+    len_ops: list[Length] = []
+    kill_ops: set[Op] = set()
+    fold_guards: set[Op] = set()
+    sw_op: SwapLocal | StoreLocal | None = None
+    b_sw: Block | None = None
+    i_sw: int = -1
 
     for b in order:
         for j, op in enumerate(b.ops):
-            if op is bl:
+            if op is cand:
                 continue
 
-            if op.state is not None:
-                st = op.state
-                if (
-                    any(dv is bl for dv in st.drops) or
-                    any(pv is bl for _, pv in st.pending) or
-                    any(lv is bl for _, lv in st.live) or
-                    state_has_ctor_inst(st, bl) or
-                    any(e.value is bl and (e.dup or e.local is not None) for e in st.stack)
-                ):
-                    return 0
+            if op.state is not None and _invalid_raw_list_state(op.state, cand):
+                return 0
 
-            if not any(a is bl for a in op.args):
+            if not any(a is cand for a in op.args):
                 continue
 
             if isinstance(op, ListAppend):
-                if op.args[0] is not bl or op.args[1] is bl:
+                if op.args[0] is not cand or op.args[1] is cand:
                     return 0
-                spec = _extract_s59_int_arg(op.args[1])
+                spec = _extract_elem_arg(op.args[1], is_float)
                 if spec is None:
                     return 0
                 append_ops[op] = spec
 
             elif isinstance(op, StoreListInt):
-                if len(op.args) != 3 or op.args[0] is not bl or op.args[2] is bl:
+                if len(op.args) != 3 or op.args[0] is not cand or op.args[2] is cand:
                     return 0
-                spec = _extract_s59_int_arg(op.args[2])
+                spec = _extract_elem_arg(op.args[2], is_float)
                 if spec is None:
                     return 0
                 if op in phi_used or op in term_nonstate_used:
@@ -281,7 +384,6 @@ def _unbox_one_build_list(
                     old_kill = s_users[0]
                 elif s_users:
                     return 0
-                # Ensure old value is not referenced in any FrameState.
                 for ob in order:
                     for oop in ob.ops:
                         if oop is not old_kill and oop.state is not None and any(v is op for v in oop.state.values()):
@@ -293,25 +395,25 @@ def _unbox_one_build_list(
                 store_ops[op] = (spec[0], spec[1], old_kill)
 
             elif isinstance(op, Item):
-                if op.kind is not list or len(op.args) != 2 or op.args[0] is not bl or op.landing is not None:
+                if op.kind is not list or len(op.args) != 2 or op.args[0] is not cand or op.landing is not None:
                     return 0
                 item_ops.append(op)
 
             elif isinstance(op, Length):
-                if op.kind is not list or op.args[0] is not bl:
+                if op.kind is not list or op.args[0] is not cand:
                     return 0
                 len_ops.append(op)
 
-            elif isinstance(op, GuardType) and op.cls is list and op.args[0] is bl:
+            elif isinstance(op, GuardType) and op.cls is list and op.args[0] is cand:
                 fold_guards.add(op)
 
-            elif isinstance(op, GuardNonNull) and op.args[0] is bl:
+            elif isinstance(op, GuardNonNull) and op.args[0] is cand:
                 fold_guards.add(op)
 
-            elif is_single_kill(op, bl):
+            elif is_single_kill(op, cand):
                 kill_ops.add(op)
 
-            elif isinstance(op, (SwapLocal, StoreLocal)) and op.args[0] is bl:
+            elif isinstance(op, (SwapLocal, StoreLocal)) and op.args[0] is cand:
                 if sw_op is not None:
                     return 0
                 sw_op = op
@@ -323,18 +425,16 @@ def _unbox_one_build_list(
 
         if b.term is not None:
             tst = getattr(b.term, 'state', None)
-            if tst is not None:
-                if (
-                    any(dv is bl for dv in tst.drops) or
-                    any(pv is bl for _, pv in tst.pending) or
-                    any(lv is bl for _, lv in tst.live) or
-                    state_has_ctor_inst(tst, bl) or
-                    any(e.value is bl and (e.dup or e.local is not None) for e in tst.stack)
-                ):
-                    return 0
+            if tst is not None and _invalid_raw_list_state(tst, cand):
+                return 0
 
-    # Must actually do something useful (at least one list op or non-empty init).
-    if not (append_ops or store_ops or item_ops or len_ops or init_specs):
+    # Must actually do something useful (at least one list op or non-empty/repeat init).
+    if not (append_ops or store_ops or item_ops or len_ops or init_specs or is_repeat):
+        return 0
+
+    # For empty `BuildList([])` in float mode, require at least one float append or float store so empty lists with
+    # only `len()` stay on `is_float=False`.
+    if not is_repeat and not init_specs and is_float and not (append_ops or store_ops):
         return 0
 
     # Validate local slot if `sw_op` is present, and plan SSA phi placement for local `k`.
@@ -391,7 +491,7 @@ def _unbox_one_build_list(
                 tst = b.term.state
                 if tst is not None and _state_mentions_local(tst, k_idx):
                     return 0
-        # Ensure every IDF block can legally host a Phi (no critical edges) and is dominated by start_blk.
+
         in_order = set(order)
         for yb in idf:
             if not dominates(idom, start_blk, yb):
@@ -399,17 +499,21 @@ def _unbox_one_build_list(
             if any(len(p.successors()) != 1 for p in yb.preds if p in in_order):
                 return 0
 
-        # Determine whether local `k_idx` is still live at `b_def` (ping-pong needed).
         is_ping_pong = (b_def in post_store) or (b_def is b_sw and b_def in post_store)
         n_slots_needed = 2 if is_ping_pong else 1
 
-        # Verify every op/term that will receive `(k_idx, k_val)` in `state.pending` legally accepts `pending`.
         pending_blocks = post_store | {b_sw}
         for pb in pending_blocks:
             start_j = (i_sw + 1) if (pb is b_sw and pb not in post_store) else 0
             for j in range(start_j, len(pb.ops)):
                 pop = pb.ops[j]
-                if pop is sw_op or pop is sw_kill or pop in kill_ops or pop in fold_guards:
+                if (
+                    pop is sw_op or
+                    pop is sw_kill or
+                    pop in kill_ops or
+                    pop in fold_guards or
+                    pop in seed_del_ops
+                ):
                     continue
                 if pop.state is not None and not _op_allows_pending(pop):
                     return 0
@@ -421,8 +525,8 @@ def _unbox_one_build_list(
     if next_slot + n_slots_needed > MAX_RAW_INT_LIST_SLOTS:
         return 0
 
-    # Plan rewriting for each `Item(list, bl, idx)`: check whether it needs a `BoxInt` for any non-UnboxInt REF use
-    # or any exact-frame (non-cold-state) FrameState mention.
+    # Plan rewriting for each `Item(list, cand, idx)`: check whether it needs a `BoxInt`/`BoxFloat` for any
+    # non-unbox REF use or any exact-frame (non-cold-state) FrameState mention.
     item_set = set(item_ops)
     exact_state_items: set[Value] = set()
     for b in order:
@@ -438,18 +542,19 @@ def _unbox_one_build_list(
                     if sv in item_set:
                         exact_state_items.add(sv)
 
-    item_plans: dict[Item, tuple[list[UnboxInt], list[Op], bool]] = {}
+    unbox_types: tuple[type[Op], ...] = (UnboxFloat, UnboxNumber) if is_float else (UnboxInt,)
+    item_plans: dict[Item, tuple[list[Op], list[Op], bool]] = {}
     for it in item_ops:
         if it in phi_used or it in term_nonstate_used or it in exact_state_items:
             need_box = True
-            unboxes: list[UnboxInt] = []
+            unboxes: list[Op] = []
             it_kills: list[Op] = []
         else:
             unboxes = []
             it_kills = []
             need_box = False
             for u in op_arg_users.get(it, []):
-                if isinstance(u, UnboxInt) and u.args[0] is it:
+                if isinstance(u, unbox_types) and u.args[0] is it:
                     unboxes.append(u)
                 elif is_single_kill(u, it):
                     it_kills.append(u)
@@ -475,25 +580,30 @@ def _unbox_one_build_list(
     slot0 = next_slot
     slot1 = (next_slot + 1) if is_ping_pong else -1
 
-    # Helper to emit a ConstInt right before `op` when an element is a `Const(s59)`.
-    def _materialize_int_arg(
-            spec: tuple[Value | None, int | None],
-            emit_into: list[Op],
-    ) -> Value:
+    def _materialize_elem_arg(spec: _ElemSpec, emit_into: list[Op]) -> Value:
         raw_v, cval = spec
         if raw_v is not None:
             return raw_v
-        ci = ta.cast(Op, graph.add(ConstInt(value=check.not_none(cval))))
+        if is_float:
+            cf = ta.cast(Op, graph.add(ConstFloat(obj=float(check.not_none(cval)))))
+            emit_into.append(cf)
+            return cf
+        ci = ta.cast(Op, graph.add(ConstInt(value=int(check.not_none(cval)))))
         emit_into.append(ci)
         return ci
 
-    # Create the `BuildIntList` op (args wired below once `k_val_in[b_def]` is known).
-    v_il = ta.cast(BuildIntList, graph.add(BuildIntList(slot=slot0, alt_slot=slot1, args=[])))
+    v_il = ta.cast(BuildIntList, graph.add(BuildIntList(
+        slot=slot0,
+        alt_slot=slot1,
+        is_float=is_float,
+        repeat=is_repeat,
+        state=cand.state if is_repeat else None,
+        args=[],
+    )))
 
     if sw_op is not None:
         b_sw = check.not_none(b_sw)
         null_v = check.not_none(null_v)
-        # Compute `k_val_in` / `k_val_out` in dominator preorder (RPO order guarantees idom before child).
         for b in order:
             if b is start_blk or not dominates(idom, start_blk, b):
                 k_val_in[b] = null_v
@@ -508,8 +618,9 @@ def _unbox_one_build_list(
         for yb, ph in phi_k.items():
             ph.incoming = [k_val_out[p] if (p in in_order and p in k_val_out) else null_v for p in yb.preds]
 
-    # Collect ops to delete and replacements to apply.
-    del_ops: set[Op] = set(kill_ops) | set(fold_guards)
+    del_ops: set[Op] = set(kill_ops) | set(fold_guards) | seed_del_ops
+    if seed_box_to_del is not None:
+        del_ops.add(seed_box_to_del)
     if sw_op is not None:
         del_ops.add(sw_op)
     if sw_kill is not None:
@@ -518,7 +629,12 @@ def _unbox_one_build_list(
         if old_k is not None:
             del_ops.add(old_k)
 
-    repl: dict[Value, Value] = {bl: v_il}
+    repl: dict[Value, Value] = {cand: v_il}
+    seed_vl: Op | None = None
+    if seed is not None and seed_in_states:
+        seed_vl = ta.cast(Op, graph.add(VirtualList(args=[check.not_none(fill_vl_arg)])))
+        repl[seed] = seed_vl
+
     unbox_state_repl: dict[Value, Value] = {}
     borrowed_state_repl: dict[Value, Value] = {}
     before_sw_ops: set[Op] = set()
@@ -534,25 +650,34 @@ def _unbox_one_build_list(
                 continue
 
             start_len = len(new_ops)
-            if op is bl:
+            if seed is not None and op is seed:
+                if seed_vl is not None:
+                    new_ops.append(seed_vl)
+
+            elif op is cand:
                 bl_args: list[Value] = []
                 if is_ping_pong:
                     check.not_none(null_v)
                     bl_args.append(k_val_in[b_def])
-                for spec in init_specs:
-                    bl_args.append(_materialize_int_arg(spec, new_ops))
+                if is_repeat:
+                    bl_args.append(_materialize_elem_arg(check.not_none(fill_spec), new_ops))
+                    bl_args.append(cand.args[1])
+                else:
+                    for spec in init_specs:
+                        bl_args.append(_materialize_elem_arg(spec, new_ops))
                 v_il.args = bl_args
                 new_ops.append(v_il)
 
             elif op in append_ops:
-                raw_v = _materialize_int_arg(append_ops[op], new_ops)
-                new_ops.append(ta.cast(Op, graph.add(IntListAppend(args=[v_il, raw_v]))))
+                raw_v = _materialize_elem_arg(append_ops[op], new_ops)
+                new_ops.append(ta.cast(Op, graph.add(IntListAppend(args=[v_il, raw_v], is_float=is_float))))
 
             elif isinstance(op, StoreListInt) and op in store_ops:
                 raw_spec = store_ops[op]
-                raw_v = _materialize_int_arg((raw_spec[0], raw_spec[1]), new_ops)
+                raw_v = _materialize_elem_arg((raw_spec[0], raw_spec[1]), new_ops)
                 new_ops.append(ta.cast(Op, graph.add(IntListStore(
                     args=[v_il, op.args[1], raw_v],
+                    is_float=is_float,
                     state=op.state,
                 ))))
 
@@ -561,6 +686,8 @@ def _unbox_one_build_list(
                 it_raw = ta.cast(Op, graph.add(IntListItem(
                     args=[v_il, op.args[1]],
                     non_neg=op.non_neg,
+                    is_float=is_float,
+                    rep=Rep.FLOAT if is_float else Rep.INT,
                     state=op.state,
                 )))
                 new_ops.append(it_raw)
@@ -568,7 +695,9 @@ def _unbox_one_build_list(
                     repl[u] = it_raw
                     del_ops.add(u)
                 if need_box:
-                    box_op = ta.cast(Op, graph.add(BoxInt(args=[it_raw])))
+                    box_op = ta.cast(Op, graph.add(
+                        BoxFloat(args=[it_raw]) if is_float else BoxInt(args=[it_raw]),
+                    ))
                     new_ops.append(box_op)
                     repl[op] = box_op
                     borrowed_state_repl[op] = it_raw
@@ -591,7 +720,7 @@ def _unbox_one_build_list(
 
         b.ops = [op for op in new_ops if op not in del_ops]
 
-    # Second cleanup pass for `del_ops` discovered during iteration (e.g. UnboxInt/Close appearing before/after).
+    # Second cleanup pass for `del_ops` discovered during iteration (e.g. UnboxInt/UnboxFloat/Close).
     for b in order:
         if any(op in del_ops for op in b.ops):
             b.ops = [op for op in b.ops if op not in del_ops]
@@ -615,7 +744,7 @@ def _unbox_one_build_list(
                     tst = _replace_borrowed_in_state(tst, target, raw)
                 b.term.state = tst
 
-    # Apply SSA replacements (`bl -> v_il`, `UnboxInt -> IntListItem`, `Item -> BoxInt`, `Length -> IntListLen`).
+    # Apply SSA replacements (`cand -> v_il`, `seed -> VirtualList`, `Unbox -> IntListItem`, `Length -> IntListLen`).
     graph.replace(repl)
 
     # Stamp `(k_idx, k_val)` into `state.pending` wherever `k_val` is not `null_v`.
@@ -652,18 +781,27 @@ def _unbox_one_build_list(
 
 
 def unbox_local_int_lists(graph: Graph, order: list[Block]) -> bool:
-    """Unbox non-escaping local `BuildList`s of compact s59 `int`s into stack-backed `RawIntList`s."""
+    """Unbox non-escaping local `BuildList`/`ListRepeat`s of compact s59 `int`s or `float`s into `RawIntList`s."""
 
     if graph.observed:
         return False
     if any(isinstance(b.term, (Yield, Send)) for b in order):
         return False
 
-    cands: list[tuple[Block, BuildList]] = [
+    lr_seeds: set[BuildList] = {
+        op.args[0]
+        for b in order
+        for op in b.ops
+        if isinstance(op, ListRepeat) and len(op.args) == 2 and isinstance(op.args[0], BuildList)
+    }
+    cands: list[tuple[Block, BuildList | ListRepeat]] = [
         (b, op)
         for b in order
         for op in b.ops
-        if isinstance(op, BuildList)
+        if (
+            (isinstance(op, ListRepeat) and len(op.args) == 2 and isinstance(op.args[0], BuildList)) or
+            (isinstance(op, BuildList) and op not in lr_seeds)
+        )
     ]
     if not cands:
         return False
@@ -680,14 +818,46 @@ def unbox_local_int_lists(graph: Graph, order: list[Block]) -> bool:
     start_blk = graph.entry.term.start if isinstance(graph.entry.term, Dispatch) else graph.entry
 
     changed = False
-    for b_def, bl in cands:
-        if bl not in b_def.ops:
+    for b_def, cand in cands:
+        if cand not in b_def.ops:
             continue
-        used_slots = _unbox_one_build_list(graph, order, idom, df, start_blk, b_def, bl, next_slot)
-        if used_slots > 0:
-            next_slot += used_slots
-            changed = True
-            if next_slot >= MAX_RAW_INT_LIST_SLOTS:
+        if isinstance(cand, ListRepeat):
+            seed = ta.cast(BuildList, cand.args[0])
+            if len(seed.args) != 1:
+                continue
+            if _extract_elem_arg(seed.args[0], False) is not None:
+                modes: tuple[bool, ...] = (False,)
+            elif _extract_elem_arg(seed.args[0], True) is not None:
+                modes = (True,)
+            else:
+                continue
+        elif cand.args:
+            if all(_extract_elem_arg(a, False) is not None for a in cand.args):
+                modes = (False,)
+            elif all(_extract_elem_arg(a, True) is not None for a in cand.args):
+                modes = (True,)
+            else:
+                continue
+        else:
+            modes = (False, True)
+
+        for is_float in modes:
+            used_slots = _unbox_one_list(
+                graph,
+                order,
+                idom,
+                df,
+                start_blk,
+                b_def,
+                cand,
+                next_slot,
+                is_float=is_float,
+            )
+            if used_slots > 0:
+                next_slot += used_slots
+                changed = True
                 break
+        if next_slot >= MAX_RAW_INT_LIST_SLOTS:
+            break
 
     return changed

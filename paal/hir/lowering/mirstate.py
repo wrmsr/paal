@@ -842,8 +842,10 @@ class MirState(MirEmitter):
                         vi.range_idx_home = b.alloc8(8)
                     if isinstance(op, VirtualEnumIter) and vi.enum_idx_home is None:
                         vi.enum_idx_home = b.alloc8(8)
-                    if isinstance(op, VirtualZipIter) and vi.zip_val_home is None:
-                        vi.zip_val_home = b.alloc8(8)
+                    if isinstance(op, VirtualZipIter):
+                        need_zv = len(op.args) - 1
+                        while len(vi.zip_val_homes) < need_zv:
+                            vi.zip_val_homes.append(b.alloc8(8))
 
                 elif isinstance(op, VirtualRangeIter):
                     vi.range_cur[op] = b.alloc8(8)

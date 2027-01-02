@@ -366,7 +366,7 @@ class AnalyzeIntRanges(Pass):
 
         table = self._matcher.table
         fallback = self._matcher.fallback
-        has_int_lists = any(isinstance(op, BuildIntList) for b in order for op in b.ops)
+        has_int_lists = any(isinstance(op, BuildIntList) and not op.is_float for b in order for op in b.ops)
         il_elem_ranges: dict[Value, IntRange] = {}
 
         def _run_walk(elem_ranges: dict[Value, IntRange]) -> tuple[bool, dict[Value, IntRange]]:
@@ -524,7 +524,9 @@ class AnalyzeIntRanges(Pass):
                 if ra is not rb:
                     parent[ra] = rb
 
-            il_vals: set[Value] = {op for b in order for op in b.ops if isinstance(op, BuildIntList)}
+            il_vals: set[Value] = {
+                op for b in order for op in b.ops if isinstance(op, BuildIntList) and not op.is_float
+            }
             poisoned_vals: set[Value] = set()
             grew = True
             while grew:
@@ -566,13 +568,16 @@ class AnalyzeIntRanges(Pass):
 
             for b in order:
                 for op in b.ops:
-                    if isinstance(op, BuildIntList):
+                    if isinstance(op, BuildIntList) and not op.is_float:
                         start_i = 1 if op.alt_slot >= 0 else 0
-                        for a in op.args[start_i:]:
-                            _join_elem(op, a)
-                    elif isinstance(op, IntListAppend):
+                        if op.repeat:
+                            _join_elem(op, op.args[start_i])
+                        else:
+                            for a in op.args[start_i:]:
+                                _join_elem(op, a)
+                    elif isinstance(op, IntListAppend) and not op.is_float:
                         _join_elem(op.args[0], op.args[1])
-                    elif isinstance(op, IntListStore):
+                    elif isinstance(op, IntListStore) and not op.is_float:
                         _join_elem(op.args[0], op.args[2])
 
             useful: dict[Value, IntRange] = {}

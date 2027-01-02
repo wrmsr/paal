@@ -31,6 +31,7 @@ from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_float_list_val
 from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import VirtualValue
 from ..ir.optraits import is_virtual_composite
@@ -175,7 +176,7 @@ class DeoptVirtualEmitter:
     ) -> int:
         if virt_cache is not None and v in virt_cache:
             return prog.sr_op(virt_cache[v], SR_SUB_DUP)
-        res = prog.mat_int_list(self.hir_val(prog, v))
+        res = prog.mat_int_list(self.hir_val(prog, v), is_float=is_raw_float_list_val(v))
         if virt_cache is not None:
             virt_cache[v] = res
         return res
@@ -642,9 +643,13 @@ class DeoptVirtualEmitter:
 
         elif isinstance(v, VirtualZipIter):
             v_idx = prog.val(viter_loads[('idx', v)])
+            seq_vrefs = [self.hir_val(prog, a) for a in v.args]
+            while len(seq_vrefs) < 4:
+                seq_vrefs.append(V_SR_NULL)
+            flags = len(v.args) | (8 if v.strict else 0)
             t_it = prog.call_helper(
-                prog.const_addr(assets.address('ll_make_zip2_iter_steal')),
-                [self.hir_val(prog, v.args[0]), self.hir_val(prog, v.args[1]), v_idx],
+                prog.const_addr(assets.address('ll_make_zip_iter_steal')),
+                [*seq_vrefs, v_idx, prog.const_scalar(flags)],
                 want_result=True,
                 oom_fatal=True,
                 wrap_sr_steal=True,

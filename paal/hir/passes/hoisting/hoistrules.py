@@ -48,6 +48,7 @@ from ...ir.ops import ObjectLock
 from ...ir.ops import Op
 from ...ir.ops import ReadGlobal
 from ...ir.ops import StoreField
+from ...ir.ops import TupleFloatItem
 from ...ir.ops import TupleIntItem
 from ...ir.ops import TupleItem
 from ...ir.ops import UnboxFloat
@@ -901,11 +902,11 @@ def _h_int_wide_chain(ctx: HoistLoopCtx, op: IntWideChain) -> bool:
     return False
 
 
-def _h_tuple_int_item(ctx: HoistLoopCtx, op: TupleIntItem) -> bool:
+def _h_tuple_int_item(ctx: HoistLoopCtx, op: TupleIntItem | TupleFloatItem) -> bool:
     if ctx.acc.doms_all_be and ctx.geom.is_invariant(op.args[0]) and ctx.geom.is_invariant(op.args[1]):
         return ctx.hoist_single(
             op,
-            (TupleIntItem, op.args[0], op.args[1]),
+            (type(op), op.args[0], op.args[1]),
             needs_state=op.checked,
         )
     return False
@@ -1109,7 +1110,7 @@ def _hoist_op_rules() -> RuleSet[HoistLoopCtx, bool]:
     rb.dispatch(FloatBinary, _h_float_binary)
     rb.dispatch(IntBinary, _h_int_binary)
     rb.dispatch(IntWideChain, _h_int_wide_chain)
-    rb.dispatch(TupleIntItem, _h_tuple_int_item)
+    rb.dispatch((TupleIntItem, TupleFloatItem), _h_tuple_int_item)
     rb.dispatch(ArrayBuf, _h_array_buf)
     rb.dispatch(ArrayLen, _h_array_len)
     rb.dispatch(GuardFunction, _h_guard_function)

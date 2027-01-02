@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'fold_constants' (fingerprint=46919d9fab18a97a)."""
+"""Prebuilt compiled matcher for 'fold_constants' (fingerprint=508307dc5500fd6f)."""
 import typing as ta
 from builtins import bool as _T_bool
 from builtins import bytes as _T_bytes
@@ -22,6 +22,7 @@ from ..ir.ops import BoxFloat as _T_BoxFloat
 from ..ir.ops import BoxInt as _T_BoxInt
 from ..ir.ops import BuildTuple as _T_BuildTuple
 from ..ir.ops import BytesConcat as _T_BytesConcat
+from ..ir.ops import BytesItem as _T_BytesItem
 from ..ir.ops import Close as _T_Close
 from ..ir.ops import Const as _T_Const
 from ..ir.ops import ConstBool as _T_ConstBool
@@ -58,6 +59,7 @@ from ..ir.ops import SetDiscard as _T_SetDiscard
 from ..ir.ops import StoreDictItem as _T_StoreDictItem
 from ..ir.ops import StrConcat as _T_StrConcat
 from ..ir.ops import Truth as _T_Truth
+from ..ir.ops import TupleFloatItem as _T_TupleFloatItem
 from ..ir.ops import TupleIntItem as _T_TupleIntItem
 from ..ir.ops import TypeOf as _T_TypeOf
 from ..ir.ops import UnboxFloat as _T_UnboxFloat
@@ -73,6 +75,7 @@ from .foldrules import _fold_bool_to_int_const as _h__fold_bool_to_int_const
 from .foldrules import _fold_box_float_unbox as _h__fold_box_float_unbox
 from .foldrules import _fold_box_int_unbox as _h__fold_box_int_unbox
 from .foldrules import _fold_bytes_concat as _h__fold_bytes_concat
+from .foldrules import _fold_bytes_item_const as _h__fold_bytes_item_const
 from .foldrules import _fold_close_immortal_const as _h__fold_close_immortal_const
 from .foldrules import _fold_close_noop as _h__fold_close_noop
 from .foldrules import _fold_container_box_int_key as _h__fold_container_box_int_key
@@ -118,6 +121,7 @@ from .foldrules import _fold_truth_box_float as _h__fold_truth_box_float
 from .foldrules import _fold_truth_box_int as _h__fold_truth_box_int
 from .foldrules import _fold_truth_build_tuple as _h__fold_truth_build_tuple
 from .foldrules import _fold_truth_const as _h__fold_truth_const
+from .foldrules import _fold_tuple_float_item_const as _h__fold_tuple_float_item_const
 from .foldrules import _fold_tuple_int_item_const as _h__fold_tuple_int_item_const
 from .foldrules import _fold_type_of as _h__fold_type_of
 from .foldrules import _fold_unbox_float_box as _h__fold_unbox_float_box
@@ -142,7 +146,7 @@ from .foldrules import _track_unbox_int as _h__track_unbox_int
 
 MATCHER_NAME: str = 'fold_constants'
 IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
-FINGERPRINT: str = '46919d9fab18a97a9d74983785bf0e99408988dc6972b2cb2a33fc06e776bdb4'
+FINGERPRINT: str = '508307dc5500fd6f8599d8e71cada812c87b12b0ee997d3bd99b435a3c482091'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_fold_is_same_self',
@@ -213,6 +217,8 @@ RULE_NAMES: tuple[str, ...] = (
     '_fold_int_mask_const',
     '_fold_int_mask_box_int',
     '_fold_tuple_int_item_const',
+    '_fold_tuple_float_item_const',
+    '_fold_bytes_item_const',
     '_track_unbox_int',
     '_track_unbox_float',
 )
@@ -885,6 +891,32 @@ def _match_TupleIntItem(ctx, op):
     return None
 
 
+def _match_TupleFloatItem(ctx, op):
+    _args0 = op.args
+    if len(_args0) == 2:
+        _a1 = _args0[0]
+        if type(_a1) is _T_Const:
+            _a2 = _args0[1]
+            if type(_a2) is _T_ConstInt:
+                _r = _h__fold_tuple_float_item_const(ctx, op, _a1, _a2)
+                if _r is not None:
+                    return _r
+    return None
+
+
+def _match_BytesItem(ctx, op):
+    _args0 = op.args
+    if len(_args0) == 2:
+        _a1 = _args0[0]
+        if type(_a1) is _T_Const:
+            _a2 = _args0[1]
+            if type(_a2) is _T_ConstInt:
+                _r = _h__fold_bytes_item_const(ctx, op, _a1, _a2)
+                if _r is not None:
+                    return _r
+    return None
+
+
 DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IsSame: _match_IsSame,
     _T_IntBinary: _match_IntBinary,
@@ -927,5 +959,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IntBitCount: _match_IntBitCount,
     _T_IntMask: _match_IntMask,
     _T_TupleIntItem: _match_TupleIntItem,
+    _T_TupleFloatItem: _match_TupleFloatItem,
+    _T_BytesItem: _match_BytesItem,
 })
 FALLBACK = None

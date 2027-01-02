@@ -6600,7 +6600,7 @@ def _process_dataclass__ce7a8b6c62484a031778982c47aea0d4d8c035cc():
 
 
 @_register(
-    installer_sha1='89bb84ba8d9a400179c7dd8f12f3b87e207392c4',
+    installer_sha1='68f17fdc130cf721d913818dbd9fe6b2842656df',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -6616,17 +6616,17 @@ def _process_dataclass__ce7a8b6c62484a031778982c47aea0d4d8c035cc():
             "one), 'instance', 'factory', 'short'), (('set_rem', True, True, None, True, False, None, False, None), 'in"
             "stance', 'factory', 'short'), (('enum_idx_home', True, True, None, True, False, None, False, None), 'insta"
             "nce', 'value', False), (('dict_val_home', True, True, None, True, False, None, False, None), 'instance', '"
-            "value', False), (('zip_val_home', True, True, None, True, False, None, False, None), 'instance', 'value', "
-            "False), (('range_idx_home', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
-            "), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), ("
-            "None,), (None,)))"
+            "value', False), (('zip_val_homes', True, True, None, True, False, None, False, None), 'instance', 'factory"
+            "', 'short'), (('range_idx_home', True, True, None, True, False, None, False, None), 'instance', 'value', F"
+            "alse)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False"
+            ",), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lowering.lowerrecords', 'VirtualIterHomes'),
     ),
 )
-def _process_dataclass__89bb84ba8d9a400179c7dd8f12f3b87e207392c4():
+def _process_dataclass__68f17fdc130cf721d913818dbd9fe6b2842656df():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6636,7 +6636,6 @@ def _process_dataclass__89bb84ba8d9a400179c7dd8f12f3b87e207392c4():
         __dc_gen__init__default__dict_val_home__ = __dc_gen__spec__.fields[12].default
         __dc_gen__init__default__enum_idx_home__ = __dc_gen__spec__.fields[11].default
         __dc_gen__init__default__range_idx_home__ = __dc_gen__spec__.fields[14].default
-        __dc_gen__init__default__zip_val_home__ = __dc_gen__spec__.fields[13].default
         __dc_gen__init__factory__dict_pos__ = __dc_gen__spec__.fields[5].default_factory
         __dc_gen__init__factory__dict_rem__ = __dc_gen__spec__.fields[7].default_factory
         __dc_gen__init__factory__dict_used__ = __dc_gen__spec__.fields[6].default_factory
@@ -6648,6 +6647,7 @@ def _process_dataclass__89bb84ba8d9a400179c7dd8f12f3b87e207392c4():
         __dc_gen__init__factory__set_pos__ = __dc_gen__spec__.fields[8].default_factory
         __dc_gen__init__factory__set_rem__ = __dc_gen__spec__.fields[10].default_factory
         __dc_gen__init__factory__set_used__ = __dc_gen__spec__.fields[9].default_factory
+        __dc_gen__init__factory__zip_val_homes__ = __dc_gen__spec__.fields[13].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
@@ -6674,7 +6674,7 @@ def _process_dataclass__89bb84ba8d9a400179c7dd8f12f3b87e207392c4():
                     self.set_rem == other.set_rem and
                     self.enum_idx_home == other.enum_idx_home and
                     self.dict_val_home == other.dict_val_home and
-                    self.zip_val_home == other.zip_val_home and
+                    self.zip_val_homes == other.zip_val_homes and
                     self.range_idx_home == other.range_idx_home
                 )
             return NotImplemented
@@ -6698,7 +6698,7 @@ def _process_dataclass__89bb84ba8d9a400179c7dd8f12f3b87e207392c4():
             set_rem=__dc_gen__HAS_DEFAULT_FACTORY__,
             enum_idx_home=__dc_gen__init__default__enum_idx_home__,
             dict_val_home=__dc_gen__init__default__dict_val_home__,
-            zip_val_home=__dc_gen__init__default__zip_val_home__,
+            zip_val_homes=__dc_gen__HAS_DEFAULT_FACTORY__,
             range_idx_home=__dc_gen__init__default__range_idx_home__,
         ):
             self.idx = __dc_gen__init__factory__idx__() if idx is __dc_gen__HAS_DEFAULT_FACTORY__ else idx
@@ -6714,7 +6714,7 @@ def _process_dataclass__89bb84ba8d9a400179c7dd8f12f3b87e207392c4():
             self.set_rem = __dc_gen__init__factory__set_rem__() if set_rem is __dc_gen__HAS_DEFAULT_FACTORY__ else set_rem
             self.enum_idx_home = enum_idx_home
             self.dict_val_home = dict_val_home
-            self.zip_val_home = zip_val_home
+            self.zip_val_homes = __dc_gen__init__factory__zip_val_homes__() if zip_val_homes is __dc_gen__HAS_DEFAULT_FACTORY__ else zip_val_homes
             self.range_idx_home = range_idx_home
 
         __dc_gen__set_cls_attr__(
@@ -6737,7 +6737,7 @@ def _process_dataclass__89bb84ba8d9a400179c7dd8f12f3b87e207392c4():
                 'set_rem',
                 'enum_idx_home',
                 'dict_val_home',
-                'zip_val_home',
+                'zip_val_homes',
                 'range_idx_home',
             ),
             return_type=None,
@@ -6770,7 +6770,8 @@ def _process_dataclass__89bb84ba8d9a400179c7dd8f12f3b87e207392c4():
                 parts.append(f"set_rem={s}")
             parts.append(f"enum_idx_home={self.enum_idx_home!r}")
             parts.append(f"dict_val_home={self.dict_val_home!r}")
-            parts.append(f"zip_val_home={self.zip_val_home!r}")
+            if (s := __dc_gen__short_repr__(self.zip_val_homes)) is not None:
+                parts.append(f"zip_val_homes={s}")
             parts.append(f"range_idx_home={self.range_idx_home!r}")
             return (
                 f"{self.__class__.__qualname__}("
@@ -7350,6 +7351,101 @@ def _process_dataclass__147f5ecf381a207eb2b8df0aefac466a24bb28f6():
                 parts.append(f"ti0={s}")
             if (s := __dc_gen__short_repr__(self.ti1)) is not None:
                 parts.append(f"ti1={s}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='e46e830a8a5d208e94ba9740afe25b972ecb9760',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False, False), ((('body', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('pair_op', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('to_"
+            "del', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('items', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), (), ('set"
+            "_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.passes.escape.iters.common', 'TupleUnpackPlan'),
+    ),
+)
+def _process_dataclass__e46e830a8a5d208e94ba9740afe25b972ecb9760():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.body == other.body and
+                    self.pair_op == other.pair_op and
+                    self.to_del == other.to_del and
+                    self.items == other.items
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
+
+        def __init__(
+            self,
+            body,
+            pair_op,
+            to_del,
+            items,
+        ):
+            self.body = body
+            self.pair_op = pair_op
+            self.to_del = to_del
+            self.items = items
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'body',
+                'pair_op',
+                'to_del',
+                'items',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.body)) is not None:
+                parts.append(f"body={s}")
+            if (s := __dc_gen__short_repr__(self.pair_op)) is not None:
+                parts.append(f"pair_op={s}")
+            if (s := __dc_gen__short_repr__(self.to_del)) is not None:
+                parts.append(f"to_del={s}")
+            if (s := __dc_gen__short_repr__(self.items)) is not None:
+                parts.append(f"items={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

@@ -25,6 +25,7 @@ from ..ir.ops import ByteArrayExtend
 from ..ir.ops import ByteArrayExtendZero
 from ..ir.ops import ByteArrayNew
 from ..ir.ops import BytesConcat
+from ..ir.ops import BytesItem
 from ..ir.ops import BytesNew
 from ..ir.ops import BytesSlice
 from ..ir.ops import BytesSliceToInt
@@ -73,6 +74,7 @@ from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
 from ..ir.ops import Truth
+from ..ir.ops import TupleFloatItem
 from ..ir.ops import TupleIntItem
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
@@ -885,6 +887,34 @@ def _fold_tuple_int_item_const(
     return None
 
 
+def _fold_tuple_float_item_const(
+        ctx: FoldCtx,
+        op: TupleFloatItem,
+        tup: Const,
+        idx: ConstInt,
+) -> FoldResult | None:
+    obj = tup.obj
+    if type(obj) is tuple and -len(obj) <= idx.value < len(obj):
+        val = obj[idx.value]
+        if type(val) is float:
+            return ctx.emit_pinned_float(val)
+    return None
+
+
+def _fold_bytes_item_const(
+        ctx: FoldCtx,
+        op: BytesItem,
+        raw: Const,
+        idx: ConstInt,
+) -> FoldResult | None:
+    if op.landing is not None:
+        return None
+    obj = raw.obj
+    if type(obj) is bytes and -len(obj) <= idx.value < len(obj):
+        return ctx.emit_const_int(obj[idx.value])
+    return None
+
+
 def container_fold_rules() -> RuleSet[FoldCtx, FoldResult]:
     rb = RuleBuilder[FoldCtx, FoldResult](name='fold-container', group='container')
     rb.on(_fold_contains_set_box_int)
@@ -894,6 +924,8 @@ def container_fold_rules() -> RuleSet[FoldCtx, FoldResult]:
     rb.on(_fold_int_mask_const)
     rb.on(_fold_int_mask_box_int)
     rb.on(_fold_tuple_int_item_const)
+    rb.on(_fold_tuple_float_item_const)
+    rb.on(_fold_bytes_item_const)
     return rb.build()
 
 
@@ -1062,6 +1094,87 @@ class TupleIntItemFusion(FusionRule):
         return idx + 1
 
 
+class TupleFloatItemFusion(FusionRule):
+    """Fuse `Item(tuple, Const(all_floats), i)` consumed solely by `UnboxFloat`/`UnboxNumber` + kills."""
+
+    @property
+    def name(self) -> str:
+        return 'tuple-float-item'
+
+    @property
+    def producer_types(self) -> tuple[type[Op], ...]:
+        return (Item,)
+
+    def try_fuse(self, ctx: FusionContext, block: Block, idx: int, op: Op) -> int | None:
+        if (
+            not (isinstance(op, Item) and op.kind is tuple and op.state is not None and op.landing is None) or
+            op in ctx.uses.phi_or_term_used
+        ):
+            return None
+
+        tup_v = op.args[0]
+        if not (isinstance(tup_v, Const) and type(tup_v.obj) is tuple and 0 < len(tup_v.obj) <= 256):
+            return None
+        if not all(type(x) is float for x in tup_v.obj):
+            return None
+
+        def _ok_state(o: Op) -> bool:
+            st = o.state
+            if st is None or isinstance(o, Generic) or st.callee is not None:
+                return False
+            return (
+                not any(pv is op for _, pv in st.pending) and
+                not any(lv is op for _, lv in st.live) and
+                not any(dv is op for dv in st.drops) and
+                not any(e.value is op and e.local is not None for e in st.stack)
+            )
+
+        scan = scan_graph_uses(
+            ctx.order,
+            op,
+            match_consumer=lambda o: (
+                isinstance(o, (UnboxFloat, UnboxNumber)) and
+                not getattr(o, 'maybe_null', False) and
+                o.args[0] is op
+            ),
+            allow_consumer_state=_ok_state,
+        )
+        if scan is None or not scan.consumers:
+            return None
+
+        tf_op = ta.cast(Op, ctx.graph.add(TupleFloatItem(
+            args=[tup_v, op.args[1]],
+            non_neg=op.non_neg,
+            state=op.state,
+        )))
+        block.ops[idx] = tf_op
+        kill_set: set[Op] = set(scan.kills)
+        for _ob, cons in scan.consumers:
+            ctx.repl[cons] = tf_op
+            kill_set.add(cons)
+
+        for ob in ctx.order:
+            for o in ob.ops:
+                if o in kill_set or o is tf_op or o.state is None:
+                    continue
+                st = o.state
+                if any(e.value is op for e in st.stack):
+                    o.state = FrameState(
+                        st.instr,
+                        tuple(
+                            StackEntry(tf_op, owned=False, local=None) if e.value is op else e
+                            for e in st.stack
+                        ),
+                        st.pending,
+                        st.live,
+                        st.drops,
+                        st.callee,
+                    )
+
+        remove_ops_in_order(ctx.order, kill_set)
+        return idx + 1
+
+
 class StrOrdItemFusion(FusionRule):
     """Fuse `Item(str, s, i)` consumed solely by `Ord` / `StrEqual(1-char)` + kills -> `StrOrdItem`."""
 
@@ -1170,5 +1283,6 @@ def default_fold_fusions() -> FusionRuleSet:
         ByteArrayExtendZeroFusion(),
         StrOrdItemFusion(),
         TupleIntItemFusion(),
+        TupleFloatItemFusion(),
         name='fold_fusions',
     )

@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=2e81907f87873291)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=b49fa272ea997906)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -19,6 +19,7 @@ from .ops import BuildIntList as _T_BuildIntList
 from .ops import BuildList as _T_BuildList
 from .ops import BuildTuple as _T_BuildTuple
 from .ops import BytesConcat as _T_BytesConcat
+from .ops import BytesItem as _T_BytesItem
 from .ops import CallGetter as _T_CallGetter
 from .ops import Compare as _T_Compare
 from .ops import DictGet as _T_DictGet
@@ -56,6 +57,7 @@ from .ops import StructPack as _T_StructPack
 from .ops import StructPackInto as _T_StructPackInto
 from .ops import StructUnpackByteArray as _T_StructUnpackByteArray
 from .ops import StructUnpackBytes as _T_StructUnpackBytes
+from .ops import TupleFloatItem as _T_TupleFloatItem
 from .ops import TupleIntItem as _T_TupleIntItem
 from .ops import TupleSplice as _T_TupleSplice
 from .ops import VirtualDict as _T_VirtualDict
@@ -65,6 +67,7 @@ from .ops import VirtualRangeIter as _T_VirtualRangeIter
 from .ops import VirtualSeqIter as _T_VirtualSeqIter
 from .ops import VirtualTupleIter as _T_VirtualTupleIter
 from .ops import VirtualZipIter as _T_VirtualZipIter
+from .ops import ZipVal as _T_ZipVal
 from .verifyrules import _v_alloc_instance as _h__v_alloc_instance
 from .verifyrules import _v_array_buf as _h__v_array_buf
 from .verifyrules import _v_array_cache_load as _h__v_array_cache_load
@@ -75,6 +78,7 @@ from .verifyrules import _v_build_dict as _h__v_build_dict
 from .verifyrules import _v_build_empty as _h__v_build_empty
 from .verifyrules import _v_build_int_list as _h__v_build_int_list
 from .verifyrules import _v_build_seq as _h__v_build_seq
+from .verifyrules import _v_bytes_item as _h__v_bytes_item
 from .verifyrules import _v_call_getter as _h__v_call_getter
 from .verifyrules import _v_compare as _h__v_compare
 from .verifyrules import _v_concat as _h__v_concat
@@ -114,6 +118,7 @@ from .verifyrules import _v_virtual_range_iter as _h__v_virtual_range_iter
 from .verifyrules import _v_virtual_seq_iter as _h__v_virtual_seq_iter
 from .verifyrules import _v_virtual_tuple_iter as _h__v_virtual_tuple_iter
 from .verifyrules import _v_virtual_zip_iter as _h__v_virtual_zip_iter
+from .verifyrules import _v_zip_val as _h__v_zip_val
 
 
 ##
@@ -121,7 +126,7 @@ from .verifyrules import _v_virtual_zip_iter as _h__v_virtual_zip_iter
 
 MATCHER_NAME: str = 'verify_ops'
 IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
-FINGERPRINT: str = '2e81907f87873291d9c515e4901de5226204fc484117171bd06551e9786e0746'
+FINGERPRINT: str = 'b49fa272ea997906fb03262adf034b1e316d8efd1a00982ed7045200c55bf145'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',
@@ -140,6 +145,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_func',
     '_v_virtual_tuple_iter',
     '_v_virtual_zip_iter',
+    '_v_zip_val',
     '_v_int_to_float',
     '_v_virtual_range_iter',
     '_v_dict_pop',
@@ -163,6 +169,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_array_cache_load',
     '_v_array_cache_suspend',
     '_v_tuple_int_item',
+    '_v_bytes_item',
     '_v_item',
     '_v_store_list_int',
     '_v_array_item',
@@ -196,6 +203,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_VirtualFunc: _h__v_virtual_func,
     _T_VirtualTupleIter: _h__v_virtual_tuple_iter,
     _T_VirtualZipIter: _h__v_virtual_zip_iter,
+    _T_ZipVal: _h__v_zip_val,
     _T_IntToFloat: _h__v_int_to_float,
     _T_VirtualRangeIter: _h__v_virtual_range_iter,
     _T_DictPop: _h__v_dict_pop,
@@ -226,6 +234,8 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_ArrayCacheLoad: _h__v_array_cache_load,
     _T_ArrayCacheSuspend: _h__v_array_cache_suspend,
     _T_TupleIntItem: _h__v_tuple_int_item,
+    _T_TupleFloatItem: _h__v_tuple_int_item,
+    _T_BytesItem: _h__v_bytes_item,
     _T_Item: _h__v_item,
     _T_StoreListInt: _h__v_store_list_int,
     _T_ArrayDoubleItem: _h__v_array_item,

@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=2796504307e27644)."""
+"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=cb047342b6c80766)."""
 import typing as ta
 
 from ..ir.ops import ArrayAppendInt as _T_ArrayAppendInt
@@ -40,6 +40,7 @@ from ..ir.ops import StructPack as _T_StructPack
 from ..ir.ops import StructPackInto as _T_StructPackInto
 from ..ir.ops import StructUnpackByteArray as _T_StructUnpackByteArray
 from ..ir.ops import StructUnpackBytes as _T_StructUnpackBytes
+from ..ir.ops import TupleFloatItem as _T_TupleFloatItem
 from ..ir.ops import TupleIntItem as _T_TupleIntItem
 from ..ir.ops import UnboxInt as _T_UnboxInt
 from ..ir.reps import Rep as _Q_Rep
@@ -71,6 +72,7 @@ from .rangerules import _range_struct_pack as _h__range_struct_pack
 from .rangerules import _range_struct_pack_into as _h__range_struct_pack_into
 from .rangerules import _range_struct_unpack_bytearray as _h__range_struct_unpack_bytearray
 from .rangerules import _range_struct_unpack_bytes as _h__range_struct_unpack_bytes
+from .rangerules import _range_tuple_float_item as _h__range_tuple_float_item
 from .rangerules import _range_tuple_int_item as _h__range_tuple_int_item
 from .rangerules import _range_unbox_int_box as _h__range_unbox_int_box
 from .rangerules import _range_unbox_int_mat as _h__range_unbox_int_mat
@@ -83,7 +85,7 @@ _E_Rep_INT = _Q_Rep.INT
 
 MATCHER_NAME: str = 'analyze_int_ranges'
 IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
-FINGERPRINT: str = '2796504307e276444bca1d162bea1de6134be801d3df2cfee7aff831bf0a9705'
+FINGERPRINT: str = 'cb047342b6c80766f8098568ed6928453a5f3a5b95ca41502c0b9cdd5c6af3e0'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_range_const_int',
@@ -97,6 +99,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_range_ord',
     '_range_str_ord_item',
     '_range_tuple_int_item',
+    '_range_tuple_float_item',
     '_range_item_nonneg',
     '_range_int_list_item',
     '_range_int_list_store',
@@ -182,6 +185,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_Ord: _h__range_ord,
     _T_StrOrdItem: _h__range_str_ord_item,
     _T_TupleIntItem: _h__range_tuple_int_item,
+    _T_TupleFloatItem: _h__range_tuple_float_item,
     _T_Item: _h__range_item_nonneg,
     _T_IntListItem: _h__range_int_list_item,
     _T_IntListStore: _h__range_int_list_store,

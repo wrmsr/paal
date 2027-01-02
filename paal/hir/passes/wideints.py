@@ -43,6 +43,8 @@ from ..ir.ops import LoadLocal
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import StoreLocal
+from ..ir.ops import SwapLocal
 from ..ir.ops import TupleIntItem
 from ..ir.ops import UnboxInt
 from ..ir.ops import is_exact_i64_val
@@ -61,8 +63,8 @@ _I64_MAX = (1 << 63) - 1
 _MAX_CHAIN_LEN = 12
 
 _WRAP_OPS: frozenset[str] = frozenset(('add', 'sub', 'mul', 'lshift', 'and', 'or', 'xor'))
-_EXACT_I64_OPS: frozenset[str] = frozenset(('lshift', 'rshift', 'and', 'or', 'xor', 'add', 'sub'))
-_EXACT_I64_OVF_OPS: frozenset[str] = frozenset(('lshift', 'add', 'sub'))
+_EXACT_I64_OPS: frozenset[str] = frozenset(('lshift', 'rshift', 'and', 'or', 'xor', 'add', 'sub', 'mul'))
+_EXACT_I64_OVF_OPS: frozenset[str] = frozenset(('lshift', 'add', 'sub', 'mul'))
 _WIDE_START_OPS: frozenset[str] = frozenset(('mul', 'add', 'sub', 'lshift'))
 _WIDE_MID_OPS: frozenset[str] = frozenset(('add', 'sub', 'or', 'xor', 'rshift'))
 _WIDE_END_OPS: frozenset[str] = frozenset(('mod', 'and', 'rshift'))
@@ -467,7 +469,7 @@ def _try_fuse_unboxed_at(
         return None
 
     fused = IntWideChain(
-        mode=mode,
+        mode=check.not_none(mode),
         steps=tuple(steps),
         always_wide=False,
         can_leave=can_leave,
@@ -733,12 +735,24 @@ def _try_fuse_boxed_at(
     # Drop synthetic `__unbox__` marker from step list while keeping `end_op` in `ops_only`.
     all_chain_ops = [item[0] for item in reversed(rev_chain)]
     step_items = [item for item in reversed(rev_chain) if item[1] != '__unbox__']
-    if len(step_items) < 2:
+    if not step_items:
         return None
 
     step_names = [s[1] for s in step_items]
     mode: str | None = None
-    if step_names[-1] == 'and' and all(n in _WRAP_OPS for n in step_names):
+    exact_rshift_k: int | None = None
+    if len(step_items) == 1:
+        if step_names[0] == 'and':
+            mode = 'wrap_u64'
+        elif (
+            step_names[0] == 'rshift' and
+            (ck_e := _const_i64(check.not_none(step_items[0][2]))) is not None and
+            5 <= ck_e < 64
+        ):
+            exact_rshift_k = ck_e
+        else:
+            return None
+    elif step_names[-1] == 'and' and all(n in _WRAP_OPS for n in step_names):
         mode = 'wrap_u64'
     elif (
         step_names[0] in _WIDE_START_OPS and
@@ -749,7 +763,7 @@ def _try_fuse_boxed_at(
     else:
         return None
 
-    allow_exact = mode == 'wrap_u64'
+    allow_exact = mode == 'wrap_u64' or exact_rshift_k is not None
     # Extract leaf `Rep.INT` accumulator (`BoxInt`, 1-arg `MaterializeLocal`, or dominating `UnboxInt`).
     cur_box = _strip_dup(cur_ref)
     owned_boxes: set[Op] = set()
@@ -767,6 +781,34 @@ def _try_fuse_boxed_at(
         acc_int = ub_acc
     else:
         return None
+
+    # 1-step `IntMask(BoxInt(exact_i64), mask)` and `UnboxInt(IntBitop('rshift', BoxInt(exact_i64), k >= 5))`
+    # apply strictly to `exact_i64` accumulators (s59 values are already folded by `FoldConstants`).
+    if len(step_items) == 1 and not is_exact_i64_val(acc_int):
+        return None
+
+    if exact_rshift_k is not None:
+        cleaned_rs = _plan_boxed_chain_cleanup(
+            block,
+            all_chain_ops,
+            end_op,
+            owned_boxes,
+            op_pos,
+            op_uses,
+            close_uses,
+            state_uses,
+            non_op_used,
+            can_leave=False,
+        )
+        if cleaned_rs is None:
+            return None
+        first_pos, last_pos, hoist_ops, restate_ops, remove_set = cleaned_rs
+        ck_op = ConstInt(value=exact_rshift_k)
+        graph.add(ck_op)
+        rs_op = IntBinary(op='rshift', checked=False, args=[acc_int, ck_op], state=None)
+        graph.add(rs_op)
+        emit_pos = first_pos if hoist_ops else last_pos
+        return first_pos, last_pos, emit_pos, [*hoist_ops, ck_op, rs_op], restate_ops, [], remove_set
 
     args: list[Value] = [acc_int]
     steps: list[tuple[str, int, bool, int | None]] = []
@@ -827,7 +869,7 @@ def _try_fuse_boxed_at(
     first_state = block.ops[first_pos].state
 
     fused = IntWideChain(
-        mode=mode,
+        mode=check.not_none(mode),
         steps=tuple(steps),
         always_wide=True,
         can_leave=can_leave,
@@ -906,6 +948,19 @@ def _try_fuse_boxed_exact_i64_at(
 
     if not rev_chain:
         return None
+
+    # A 1-op `exact_i64` chain still emits `BoxInt(fused)`, so only fuse it when a downstream consumer in the same
+    # block can eliminate that box (`StoreLocal`/`SwapLocal` dead-local elision, `IntMask`, or `IntBitop('rshift')`).
+    if len(rev_chain) == 1:
+        has_box_eliding_user = any(
+            (
+                isinstance(u, (StoreLocal, SwapLocal, IntMask)) or
+                (type(u) is IntBitop and u.op == 'rshift')
+            ) and any(a is end_op for a in u.args)
+            for u in block.ops[end_idx + 1:]
+        )
+        if not has_box_eliding_user:
+            return None
 
     step_items = list(reversed(rev_chain))
     all_chain_ops = [s[0] for s in step_items]

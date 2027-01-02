@@ -788,7 +788,7 @@ def _lower_dict_iter_val(lo: LowerRuleCtx, op: DictIterVal) -> LowerResult:
 
 @_iters.on(group='iters')
 def _lower_zip_val(lo: LowerRuleCtx, op: ZipVal) -> LowerResult:
-    return lo.mir.b.load(check.not_none(lo.mir.viter.zip_val_home), ty=Ty.L)
+    return lo.mir.b.load(lo.mir.viter.zip_val_homes[op.index - 1], ty=Ty.L)
 
 
 @_iters.on(group='iters')

@@ -24,6 +24,7 @@ from .ops import BoxFloat
 from .ops import BoxInt
 from .ops import BuildIntList
 from .ops import Close
+from .ops import ConstInt
 from .ops import Dup
 from .ops import FloatBinary
 from .ops import FloatCompare
@@ -253,21 +254,26 @@ def verify(graph: Graph, *, op_matcher: CompiledMatcher[None, None] | None = Non
 def _verify_raw_int_list_confinement(order: list[Block]) -> None:
     """Enforce that `BuildIntList` handles (and their Phis) never escape into generic REF ops or terminators."""
 
-    raw_ils: set[Value] = {
-        op
+    raw_kind: dict[Value, bool] = {
+        op: op.is_float
         for b in order
         for op in b.ops
         if isinstance(op, BuildIntList)
     }
-    if not raw_ils:
+    if not raw_kind:
         return
 
+    raw_ils: set[Value] = set(raw_kind)
     changed = True
     while changed:
         changed = False
         for b in order:
             for phi in b.phis:
-                if phi not in raw_ils and any(v in raw_ils for v in phi.incoming):
+                inc_kinds = {raw_kind[v] for v in phi.incoming if v in raw_kind}
+                if len(inc_kinds) > 1:
+                    raise VerifyError(f'raw int-list phi {phi.name} mixes int and float BuildIntLists')
+                if inc_kinds and phi not in raw_kind:
+                    raw_kind[phi] = next(iter(inc_kinds))
                     raw_ils.add(phi)
                     changed = True
 
@@ -295,7 +301,7 @@ def _verify_raw_int_list_confinement(order: list[Block]) -> None:
                     if dv in raw_ils:
                         raise VerifyError(f'raw int-list {dv.name} in drops of {_what(op)}')
                 for e in op.state.stack:
-                    if e.value in raw_ils and (e.dup or e.local is not None):
+                    if e.value in raw_ils and e.local is not None:
                         raise VerifyError(f'raw int-list {e.value.name} in invalid stack entry of {_what(op)}')
 
         term = b.term
@@ -343,6 +349,15 @@ def _verify_exact_i64_confinement(order: list[Block]) -> None:
                 if isinstance(op, MaterializeLocal) and ai == 0:
                     continue
                 if isinstance(op, IntWideChain) and op.mode == 'wrap_u64':
+                    continue
+                if (
+                    ai == 0 and
+                    isinstance(op, IntBinary) and
+                    op.op == 'rshift' and
+                    not op.checked and
+                    isinstance(op.args[1], ConstInt) and
+                    5 <= op.args[1].value < 64
+                ):
                     continue
                 raise VerifyError(f'exact_i64 value {a.name} escapes into {_what(op)} arg {ai}')
 

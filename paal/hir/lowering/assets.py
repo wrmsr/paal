@@ -6,6 +6,7 @@ Owns helper symbol lookup, pinned/deferred constants, per-compile `SiteWords` & 
 allocation so vault relocation composes cleanly without subclassing `Lowerer`.
 """
 import abc
+import struct
 import sys
 import typing as ta
 
@@ -88,6 +89,11 @@ class RuntimeAssets(Abstract):
 
         raise NotImplementedError
 
+    def float_table(self, values: tuple[float, ...]) -> int:
+        """Allocate or reuse a compile-owned read-only `double[]` table populated from `values`."""
+
+        return self.int_table(tuple(struct.unpack('<q', struct.pack('<d', x))[0] for x in values))
+
     @abc.abstractmethod
     def subtype_table(self, op: GuardVersionSet) -> int:
         """Allocate or reuse the direct-mapped `uint32_t` `tp_version_tag` table for `op`."""
@@ -146,6 +152,7 @@ class StandardRuntimeAssets(RuntimeAssets):
         self._words = SiteWords()
         self._subtype_tables: dict[tuple[ta.Any, ...], int] = {}
         self._int_tables: dict[int, int] = {}
+        self._float_tables: dict[int, int] = {}
         self._synth_tuples: frozenset[int] = frozenset(mir.graph.synth_tuples)
         self._deferred_tuples: list[tuple[_rt.RawWords, tuple[ta.Any, ...]]] = []
         self._deferred_tuple_cells: dict[int, int] = {}
@@ -232,6 +239,16 @@ class StandardRuntimeAssets(RuntimeAssets):
             addr = self._words.words_from(values)
             self._int_tables[key] = addr
             self._hooks.on_int_table(addr, values)
+        return addr
+
+    def float_table(self, values: tuple[float, ...]) -> int:
+        key = id(values)
+        addr = self._float_tables.get(key)
+        if addr is None:
+            bits = tuple(struct.unpack('<q', struct.pack('<d', x))[0] for x in values)
+            addr = self._words.words_from(bits)
+            self._float_tables[key] = addr
+            self._hooks.on_int_table(addr, bits)
         return addr
 
     def subtype_table(self, op: GuardVersionSet) -> int:

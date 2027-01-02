@@ -695,6 +695,41 @@ def _viter_fetch_seq_item(
     return out
 
 
+def _viter_check_seq_exhausted(
+        mir: MirEmitter,
+        kind: type | None,
+        seq_obj: MirValue,
+        idx: MirValue,
+        ok_lbl: str,
+        leave_lbl: str,
+) -> None:
+    """Jump to `ok_lbl` if `seq_obj` is provably exhausted at `idx`, else `leave_lbl` (cold `strict=True` deopt)."""
+
+    b = mir.b
+    if kind is tuple:
+        size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), leave_lbl, ok_lbl)
+        return
+
+    if kind is list:
+        owned = b.cmp('ceql', b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), b.tid, ty=Ty.W)
+        readable = mir.cont()
+        b.jnz(owned, readable, leave_lbl)
+        b.block(readable)
+        size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
+        b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), leave_lbl, ok_lbl)
+        return
+
+    check.state(kind is None, kind)
+    tp = b.load(b.add(seq_obj, _OBJ.ob_type_offset), ty=Ty.L)
+    is_list, is_tuple = mir.cont(), mir.cont()
+    b.jnz(b.cmp('ceql', tp, _OBJ.list_type_addr, ty=Ty.W), is_list, is_tuple)
+    b.block(is_list)
+    _viter_check_seq_exhausted(mir, list, seq_obj, idx, ok_lbl, leave_lbl)
+    b.block(is_tuple)
+    _viter_check_seq_exhausted(mir, tuple, seq_obj, idx, ok_lbl, leave_lbl)
+
+
 def _viter_bytes_step(
         mir: MirEmitter,
         seq_obj: MirValue,
@@ -1109,48 +1144,84 @@ class LoopLowering:
 
     def for_iter_virtual_zip(
             self,
-            kind0: type | None,
-            seq0_obj: MirValue,
-            kind1: type | None,
-            seq1_obj: MirValue,
+            kinds: ta.Sequence[type | None],
+            seq_objs: ta.Sequence[MirValue],
             idx_home: Temp,
             next_slot: MirValue,
-            zip_val_home: Temp,
+            zip_val_homes: ta.Sequence[Temp],
             body: str,
             exhausted: str,
             *,
-            leave_lbl: str | None = None,
+            strict: bool = False,
+            raw_lock_leave: str | None = None,
+            strict_leave: str | None = None,
     ) -> None:
         """
-        Zero-allocation FOR_ITER for an escape-analyzed 2-argument `VirtualZipIter` (`list`, `tuple`, or polymorphic
-        `list | tuple`): fetches `seq0[idx]` and `seq1[idx]` directly into `next_slot` and `zip_val_home`, closing
-        `ref0` cleanly if `seq1` is shorter.
+        Zero-allocation FOR_ITER for an escape-analyzed 2..4-argument `VirtualZipIter` (`list`, `tuple`, or
+        polymorphic `list | tuple`, optional `strict=True`): fetches `seq_j[idx]` directly into `next_slot` and
+        `zip_val_homes[j - 1]`. When `not strict`, any shorter sequence closes earlier fetched refs and exhausts;
+        when `strict`, any length mismatch leaves `idx_home` at `idx` and jumps to `strict_leave` so CPython raises
+        the exact `ValueError`.
         """
 
         mir = self._mir
         assets = self._assets
         b = mir.b
+        k = len(seq_objs)
         idx = b.load(idx_home, ty=Ty.L)
-        done = mir.cont()
-        done1 = mir.cont()
-        leave1 = mir.cont(cold=True) if (leave_lbl is not None and (kind1 is list or kind1 is None)) else None
-        ref0 = _viter_fetch_seq_item(mir, assets, kind0, seq0_obj, idx, done, leave_lbl=leave_lbl)
-        ref1 = _viter_fetch_seq_item(mir, assets, kind1, seq1_obj, idx, done1, leave_lbl=leave1)
+        done0 = mir.cont()
+        done_lbls: list[str] = [done0] + [mir.cont(cold=strict) for _ in range(1, k)]
+        leave_lbls: list[str | None] = [
+            raw_lock_leave if (raw_lock_leave is not None and (kinds[0] is list or kinds[0] is None)) else None,
+        ]
+        for j in range(1, k):
+            leave_lbls.append(
+                mir.cont(cold=True)
+                if (raw_lock_leave is not None and (kinds[j] is list or kinds[j] is None)) else
+                None,
+            )
+
+        refs: list[MirValue] = []
+        for j in range(k):
+            refs.append(_viter_fetch_seq_item(
+                mir,
+                assets,
+                kinds[j],
+                seq_objs[j],
+                idx,
+                done_lbls[j],
+                leave_lbl=leave_lbls[j],
+            ))
+
         b.store(b.add(idx, 1), idx_home, ty=Ty.L)
-        b.store(ref0, next_slot, ty=Ty.L)
-        b.store(ref1, zip_val_home, ty=Ty.L)
+        b.store(refs[0], next_slot, ty=Ty.L)
+        for j in range(1, k):
+            b.store(refs[j], zip_val_homes[j - 1], ty=Ty.L)
         b.jmp(body)
 
-        if leave1 is not None:
-            b.block(leave1, cold=True)
-            b.sr_xclose(ref0)
-            b.jmp(check.not_none(leave_lbl))
+        for j in range(1, k):
+            if (lv := leave_lbls[j]) is not None:
+                b.block(lv, cold=True)
+                for r in refs[:j]:
+                    b.sr_xclose(r)
+                b.jmp(check.not_none(raw_lock_leave))
 
-        b.block(done1)
-        b.sr_xclose(ref0)
-        b.jmp(done)
+        for j in range(1, k):
+            b.block(done_lbls[j], cold=strict)
+            for r in refs[:j]:
+                b.sr_xclose(r)
+            if strict:
+                b.jmp(check.not_none(strict_leave))
+            else:
+                b.jmp(done0)
 
-        b.block(done)
+        b.block(done0)
+        if strict:
+            s_leave = check.not_none(strict_leave)
+            for j in range(1, k):
+                nxt_ok = mir.cont()
+                _viter_check_seq_exhausted(mir, kinds[j], seq_objs[j], idx, nxt_ok, s_leave)
+                b.block(nxt_ok)
         b.store(-1, idx_home, ty=Ty.L)
         b.jmp(exhausted)
 

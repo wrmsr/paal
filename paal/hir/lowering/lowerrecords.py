@@ -175,7 +175,7 @@ class VirtualIterHomes:
     set_rem: dict[VirtualSetIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     enum_idx_home: Temp | None = None
     dict_val_home: Temp | None = None
-    zip_val_home: Temp | None = None
+    zip_val_homes: list[Temp] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     range_idx_home: Temp | None = None
 
 

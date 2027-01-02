@@ -66,6 +66,7 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import StoreMember
 from ..ir.ops import StrOrdItem
 from ..ir.ops import SwapLocal
+from ..ir.ops import TupleFloatItem
 from ..ir.ops import TupleIntItem
 from ..ir.ops import TypeOf
 from ..ir.ops import VirtualTupleIter
@@ -272,7 +273,7 @@ def _cse_contains(op: Contains, repl: dict[Value, Value]) -> tuple[ta.Any, ...] 
 
 
 def _cse_str_bytes_item(
-        op: StrOrdItem | BytesItem | TupleIntItem,
+        op: StrOrdItem | BytesItem | TupleIntItem | TupleFloatItem,
         repl: dict[Value, Value],
 ) -> tuple[ta.Any, ...] | None:
     if isinstance(op, BytesItem) and op.landing is not None:
@@ -324,6 +325,7 @@ _CSE_KEY_FNS: ta.Mapping[type[Op], ta.Callable[[ta.Any, dict[Value, Value]], tup
     Contains: _cse_contains,
     StrOrdItem: _cse_str_bytes_item,
     TupleIntItem: _cse_str_bytes_item,
+    TupleFloatItem: _cse_str_bytes_item,
     BytesItem: _cse_str_bytes_item,
     IntBinary: _cse_int_binary,
     FloatBinary: _cse_float_binary,

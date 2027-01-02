@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'hoist_ops' (fingerprint=226c8a46dfcf4921)."""
+"""Prebuilt compiled matcher for 'hoist_ops' (fingerprint=dc019b85ad2e707c)."""
 import typing as ta
 
 from ...ir.ops import ArrayBuf as _T_ArrayBuf
@@ -40,6 +40,7 @@ from ...ir.ops import LoadField as _T_LoadField
 from ...ir.ops import LoadMember as _T_LoadMember
 from ...ir.ops import LoadTupleItem as _T_LoadTupleItem
 from ...ir.ops import ReadGlobal as _T_ReadGlobal
+from ...ir.ops import TupleFloatItem as _T_TupleFloatItem
 from ...ir.ops import TupleIntItem as _T_TupleIntItem
 from ...ir.ops import TupleItem as _T_TupleItem
 from ...ir.ops import UnboxFloat as _T_UnboxFloat
@@ -85,7 +86,7 @@ from .hoistrules import _h_unbox as _h__h_unbox
 
 MATCHER_NAME: str = 'hoist_ops'
 IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
-FINGERPRINT: str = '226c8a46dfcf492143927e842a5d1e4d44206296d8589e8ea1e617f764b88e43'
+FINGERPRINT: str = 'dc019b85ad2e707c5492db92c6988517c551f217695635254e2ad7bb53bd9153'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_h_tuple_item',
@@ -156,6 +157,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IntBinary: _h__h_int_binary,
     _T_IntWideChain: _h__h_int_wide_chain,
     _T_TupleIntItem: _h__h_tuple_int_item,
+    _T_TupleFloatItem: _h__h_tuple_int_item,
     _T_ArrayBuf: _h__h_array_buf,
     _T_ArrayLen: _h__h_array_len,
     _T_GuardFunction: _h__h_guard_function,

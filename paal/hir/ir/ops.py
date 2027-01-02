@@ -1857,50 +1857,19 @@ class TupleIntItem(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
-class BuildIntList(Op):
+class TupleFloatItem(Op):
     """
-    Function-private unboxed `list[int]` buffer (`RawIntListHdr`: data(8), len(8), cap(8), inline_buf[64](512),
-    536B stack-resident, spilling to `PyMem_Malloc` above 64 elements). `slot` is the primary buffer slot; if
-    `alt_slot >= 0`, `args[0]` is the previous handle (`Phi` or `Null`) and the buffer ping-pongs between
-    `slot` and `alt_slot` so a live outer-loop local survives construction of the next iteration's list. Any
-    remaining `args` (`args[1:]` if `alt_slot >= 0` else `args[:]`) are initial s59 `Rep.INT` elements.
-    """
-
-    slot: int
-    alt_slot: int = -1
-    rep: Rep | None = Rep.REF
-    type: type | None = list
-
-    def attrs(self) -> str:
-        n_init = len(self.args) - (1 if self.alt_slot >= 0 else 0)
-        if self.alt_slot >= 0:
-            return f'slot={self.slot}/{self.alt_slot} init={n_init}'
-        return f'slot={self.slot} init={n_init}'
-
-
-@dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True)
-class IntListAppend(Op):
-    """Append s59 `Rep.INT` `args[1]` to private `RawIntList` `args[0]`, growing via `PyMem_Malloc` if full."""
-
-    rep: Rep | None = None
-
-    ARG_REPS = (Rep.REF, Rep.INT)
-
-
-@dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True)
-class IntListItem(Op):
-    """
-    Read s59 `Rep.INT` element `args[1]` from private `RawIntList` `args[0]`. Leaves through `state` on
-    out-of-bounds unless `checked=False`. `non_neg=True` elides negative-index adjustment.
+    Fused `UnboxFloat(Item(tuple, args[0], args[1]))` for a constant non-empty `tuple` of `float`s: lowers directly to
+    a compile-owned static `double[]` table load with zero `PyObject*` deref or type check. `AnalyzeIntRanges` sets
+    `non_neg=True` when `idx >= 0` and `checked=False` (`state=None`) when `0 <= idx < len(tup)`.
     """
 
     checked: bool = True
     non_neg: bool = False
-    rep: Rep | None = Rep.INT
+    rep: Rep | None = Rep.FLOAT
 
     ARG_REPS = (Rep.REF, Rep.INT)
+    MEETS = True
 
     def attrs(self) -> str:
         parts: list[str] = []
@@ -1913,20 +1882,88 @@ class IntListItem(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
-class IntListStore(Op):
+class BuildIntList(Op):
     """
-    Write s59 `Rep.INT` `args[2]` into private `RawIntList` `args[0]` at index `args[1]`. Leaves through `state`
-    on out-of-bounds unless `checked=False`. `non_neg=True` elides negative-index adjustment.
+    Function-private unboxed `list[int]` or `list[float]` (`is_float=True`) buffer (`RawIntListHdr`: data(8),
+    len(8), cap(8), inline_buf[64](512), 536B stack-resident, spilling to `PyMem_Malloc` above 64 elements).
+    `slot` is the primary buffer slot; if `alt_slot >= 0`, `args[0]` is the previous handle (`Phi` or `Null`) and
+    the buffer ping-pongs between `slot` and `alt_slot` so a live outer-loop local survives construction of the
+    next iteration's list. When `repeat=False`, remaining args are up to 64 initial unboxed elements (`Rep.FLOAT`
+    if `is_float` else `Rep.INT`). When `repeat=True`, remaining args are `(fill_val, count)` and `state` is
+    required so huge/OOM repeat counts leave cleanly to CPython.
+    """
+
+    slot: int
+    alt_slot: int = -1
+    is_float: bool = False
+    repeat: bool = False
+    rep: Rep | None = Rep.REF
+    type: type | None = list
+
+    def attrs(self) -> str:
+        kind = 'float ' if self.is_float else ''
+        sl = f'slot={self.slot}/{self.alt_slot}' if self.alt_slot >= 0 else f'slot={self.slot}'
+        if self.repeat:
+            return f'{kind}{sl} repeat'
+        n_init = len(self.args) - (1 if self.alt_slot >= 0 else 0)
+        return f'{kind}{sl} init={n_init}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class IntListAppend(Op):
+    """Append unboxed `Rep.INT` (or `Rep.FLOAT` if `is_float`) `args[1]` to private `RawIntList` `args[0]`."""
+
+    is_float: bool = False
+    rep: Rep | None = None
+
+    def attrs(self) -> str:
+        return 'float' if self.is_float else ''
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class IntListItem(Op):
+    """
+    Read unboxed `Rep.INT` (or `Rep.FLOAT` if `is_float`) element `args[1]` from private `RawIntList` `args[0]`.
+    Leaves through `state` on out-of-bounds unless `checked=False`. `non_neg=True` elides negative-index adjustment.
     """
 
     checked: bool = True
     non_neg: bool = False
-    rep: Rep | None = None
+    is_float: bool = False
+    rep: Rep | None = Rep.INT
 
-    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
+    ARG_REPS = (Rep.REF, Rep.INT)
 
     def attrs(self) -> str:
         parts: list[str] = []
+        if self.is_float:
+            parts.append('float')
+        if not self.checked:
+            parts.append('unchecked')
+        elif self.non_neg:
+            parts.append('non_neg')
+        return ' '.join(parts)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class IntListStore(Op):
+    """
+    Write unboxed `Rep.INT` (or `Rep.FLOAT` if `is_float`) `args[2]` into private `RawIntList` `args[0]` at index
+    `args[1]`. Leaves through `state` on OOB unless `checked=False`. `non_neg=True` elides negative adjustment.
+    """
+
+    checked: bool = True
+    non_neg: bool = False
+    is_float: bool = False
+    rep: Rep | None = None
+
+    def attrs(self) -> str:
+        parts: list[str] = []
+        if self.is_float:
+            parts.append('float')
         if not self.checked:
             parts.append('unchecked')
         elif self.non_neg:
@@ -2157,17 +2194,26 @@ class Item(Op):
 class BytesItem(Op):
     """
     `args[0][args[1]]` for exact `bytes` and a machine int: returns the byte `0..255` as an unboxed machine int
-    (zero boxing), or leaves through `state` (or lands on `landing`) on out-of-bounds.
+    (zero boxing), or leaves through `state` (or lands on `landing`) on out-of-bounds. `AnalyzeIntRanges` sets
+    `non_neg=True` when `idx >= 0` and `checked=False` (`state=None`) when `0 <= idx < len(b)` is proven.
     """
 
+    checked: bool = True
+    non_neg: bool = False
     landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     rep: Rep | None = Rep.INT
 
     ARG_REPS = (Rep.REF, Rep.INT)
-    LEAVES = True
 
     def attrs(self) -> str:
-        return f'or land in {self.landing.entry.name}' if self.landing is not None else ''
+        parts: list[str] = []
+        if not self.checked:
+            parts.append('unchecked')
+        elif self.non_neg:
+            parts.append('non_neg')
+        if self.landing is not None:
+            parts.append(f'or land in {self.landing.entry.name}')
+        return ' '.join(parts)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -3954,32 +4000,33 @@ class EnumIdx(Op):
 @dc.class_options(no_gc=True)
 class VirtualZipIter(Op):
     """
-    Escape-analyzed non-escaping top-level 2-argument `zip(seq0, seq1)` over exact `list` or `tuple` sequences
-    (`kind0`/`kind1`: `list`, `tuple`, or `None` for polymorphic `list | tuple`): owns strong references to
-    `args[0]` (`seq0`) and `args[1]` (`seq1`), keeps its shared index in a promotable register alloca, yields
-    `seq0[i]` into the `ForIter` stack slot and `seq1[i]` via `ZipVal`, and materializes `zip(it0, it1)` only on
-    cold deopt.
+    Escape-analyzed non-escaping top-level 2..4-argument `zip(seq0, ..., strict=...)` over exact `list` or `tuple`
+    sequences (`kinds[j]`: `list`, `tuple`, or `None` for polymorphic `list | tuple`): owns strong references to
+    `args[0..k-1]`, keeps its shared index in a promotable register alloca, yields `seq0[i]` into the `ForIter`
+    stack slot and `seq_j[i]` (`j >= 1`) via `ZipVal(index=j)`, and materializes `zip(it0, ..., strict=...)` only on
+    cold deopt (including length mismatch when `strict=True`).
     """
 
-    kind0: type | None = None
-    kind1: type | None = None
+    kinds: tuple[type | None, ...] = ()
+    strict: bool = False
     rep: Rep | None = Rep.REF
 
-    ARG_REPS = (Rep.REF, Rep.REF)
-
     def attrs(self) -> str:
-        k0 = class_name(self.kind0) if self.kind0 is not None else 'list|tuple'
-        k1 = class_name(self.kind1) if self.kind1 is not None else 'list|tuple'
-        return f'{k0} {k1}'
+        ks = ' '.join(class_name(k) if k is not None else 'list|tuple' for k in self.kinds)
+        return f'{ks} strict' if self.strict else ks
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
 class ZipVal(Op):
-    """Owned second-element reference produced by a `VirtualZipIter` `ForIter`, loaded from the zip-val slot."""
+    """Owned `index`-th element reference (`1 <= index <= 3`) produced by a `VirtualZipIter` `ForIter`."""
 
+    index: int = 1
     rep: Rep | None = Rep.REF
     ARG_REPS = ()
+
+    def attrs(self) -> str:
+        return '' if self.index == 1 else f'[{self.index}]'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -4183,6 +4230,26 @@ def is_raw_int_list_val(v: Value) -> bool:
         if isinstance(cur, BuildIntList):
             return True
         if isinstance(cur, Phi) and id(cur) not in seen:
+            seen.add(id(cur))
+            work.extend(cur.incoming)
+    return False
+
+
+def is_raw_float_list_val(v: Value) -> bool:
+    """True if `v` is a float `BuildIntList` (`is_float=True`) or a `Phi` that can receive one."""
+
+    if isinstance(v, BuildIntList):
+        return v.is_float
+    if not isinstance(v, Phi):
+        return False
+    seen: set[int] = set()
+    work: list[Value] = [v]
+    while work:
+        cur = work.pop()
+        if isinstance(cur, BuildIntList):
+            if cur.is_float:
+                return True
+        elif isinstance(cur, Phi) and id(cur) not in seen:
             seen.add(id(cur))
             work.extend(cur.incoming)
     return False
