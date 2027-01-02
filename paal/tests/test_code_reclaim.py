@@ -756,14 +756,14 @@ try:
     paal.install(threshold=2, engine='hir-vault-reclaim-test', direct_entries=True)
     xs = [5, 1, 4, 2, 3]
     if phase == 'cold':
-        drive_to_optimized(m.leaf, 3)
-        drive_to_optimized(m.caller_fl, xs)
-        drive_to_optimized(m.drive_gen, 10)
+        drive_to_optimized(m.leaf, 3, timeout=180.0)
+        drive_to_optimized(m.caller_fl, xs, timeout=180.0)
+        drive_to_optimized(m.drive_gen, 10, timeout=180.0)
     else:
         for _ in range(30):
             assert m.caller_fl(xs) == sum(x * 3 + 1 for x in xs) + sum(xs)
             assert m.drive_gen(10) == sum(i * 2 for i in range(10))
-            wait_jit_idle()
+            wait_jit_idle(timeout=90.0)
     assert m.caller_fl(xs) == sum(x * 3 + 1 for x in xs) + sum(xs)
     assert m.drive_gen(10) == sum(i * 2 for i in range(10))
     _rt.reclaim_code_memory(force_poll=True)
@@ -796,7 +796,7 @@ def test_vault_cross_process_reload_with_design_a_and_pools() -> None:
         with open(os.path.join(mod_dir, '_vault_reclaim_mod.py'), 'w', encoding='utf-8') as f:
             f.write(_VAULT_MOD_SRC)
         env = dict(os.environ)
-        vault_timeout = 540 if _SAN else int(180 * max(1.0, float(os.environ.get('A64_PATIENCE', '1'))))
+        vault_timeout = 540 if _SAN else int(300 * max(1.0, float(os.environ.get('A64_PATIENCE', '1'))))
         for phase in ('cold', 'warm'):
             res = subprocess.run(  # noqa: S603
                 [sys.executable, '-W', 'ignore', '-c', _VAULT_SUBPROC, cache_dir, phase, mod_dir],

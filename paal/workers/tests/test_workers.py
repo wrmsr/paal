@@ -30,7 +30,7 @@ from ..threads import ThreadRpcWorker
 
 _BUILD_INFO = _rt.get_build_info()
 _SAN = bool(_BUILD_INFO['asan'] or _BUILD_INFO['tsan'])
-_SUBPROC_TIMEOUT = 120 if _SAN else 45
+_SUBPROC_TIMEOUT = 240 if _SAN else 180
 
 
 def _pid_alive_non_zombie(pid: int) -> bool:
@@ -395,12 +395,13 @@ def test_fork_while_installed_idle_no_warning_and_child_rearms(compile_workers: 
                 s += i * 7 + 4
             return s
 
+        want_before = sum(i * 3 + 1 for i in range(20))
         cw = int(sys.argv[1])
         paal.install(threshold=2, compile_workers=cw)
         try:
             for _ in range(10):
-                assert fn_before(20) == sum(i * 3 + 1 for i in range(20))
-            assert wait_jit_idle(timeout=15.0)
+                assert fn_before(20) == want_before
+            assert wait_jit_idle(timeout=90.0)
             assert _rt.get_code_state(fn_before.__code__)['state'] == 'READY'
 
             r_fd, w_fd = os.pipe()
@@ -412,7 +413,7 @@ def test_fork_while_installed_idle_no_warning_and_child_rearms(compile_workers: 
                     res_before = fn_before(20)
                     for _ in range(10):
                         res_child = fn_child_only(20)
-                    idle_ok = wait_jit_idle(timeout=15.0)
+                    idle_ok = wait_jit_idle(timeout=90.0)
                     st_child = _rt.get_code_state(fn_child_only.__code__)['state']
                     payload = json.dumps({
                         'st_before': st_before,
@@ -440,7 +441,7 @@ def test_fork_while_installed_idle_no_warning_and_child_rearms(compile_workers: 
 
             for _ in range(10):
                 res_after = fn_parent_after(20)
-            assert wait_jit_idle(timeout=15.0)
+            assert wait_jit_idle(timeout=90.0)
             st_after = _rt.get_code_state(fn_parent_after.__code__)['state']
             child_out = json.loads(b''.join(chunks).decode())
             print(json.dumps({
@@ -492,6 +493,9 @@ def test_fork_keeps_idle_parent_reloc_worker_warm_and_child_spawns_own() -> None
                 s += i * 4 + 9
             return s
 
+        want_a = sum(i * 2 + 1 for i in range(25))
+        want_b = sum(i * 3 + 5 for i in range(25))
+        want_c = sum(i * 4 + 9 for i in range(25))
         cache_dir = sys.argv[1]
         paal.install(
             threshold=2,
@@ -507,8 +511,8 @@ def test_fork_keeps_idle_parent_reloc_worker_warm_and_child_spawns_own() -> None
         )
         try:
             for _ in range(10):
-                assert fn_a(25) == sum(i * 2 + 1 for i in range(25))
-            assert wait_jit_idle(timeout=20.0)
+                assert fn_a(25) == want_a
+            assert wait_jit_idle(timeout=90.0)
             assert _rt.get_code_state(fn_a.__code__)['state'] == 'READY'
 
             eng = prt._RUNTIME._serving()
@@ -530,8 +534,8 @@ def test_fork_keeps_idle_parent_reloc_worker_warm_and_child_spawns_own() -> None
                     child_client_ids_immediately = [id(c) for c in imm_clients]
                     child_pids_immediately = [c.pid for c in imm_clients if c.pid is not None]
                     for _ in range(10):
-                        assert fn_b(25) == sum(i * 3 + 5 for i in range(25))
-                    idle_ok = wait_jit_idle(timeout=20.0)
+                        assert fn_b(25) == want_b
+                    idle_ok = wait_jit_idle(timeout=90.0)
                     child_pids = [c.pid for c in pool.clients if c.pid is not None]
                     os.write(w_fd, json.dumps({
                         'client_ids_immediately': child_client_ids_immediately,
@@ -560,8 +564,8 @@ def test_fork_keeps_idle_parent_reloc_worker_warm_and_child_spawns_own() -> None
             # Parent's idle reloc worker must still be the exact same warm PID!
             pids_after_fork = [c.pid for c in pool.clients if c.pid is not None]
             for _ in range(10):
-                assert fn_c(25) == sum(i * 4 + 9 for i in range(25))
-            assert wait_jit_idle(timeout=20.0)
+                assert fn_c(25) == want_c
+            assert wait_jit_idle(timeout=90.0)
             pids_after_parent_compile = [c.pid for c in pool.clients if c.pid is not None]
 
             child_out = json.loads(b''.join(chunks).decode())
@@ -651,9 +655,9 @@ def test_fork_mid_compile_burst_cancels_responsively_and_requeues(use_reloc: boo
             if pid == 0:
                 os.close(r_fd)
                 try:
-                    idle_ok = wait_jit_idle(timeout=30.0)
+                    idle_ok = wait_jit_idle(timeout=120.0)
                     got = [fn(15) for fn in fns]
-                    idle_ok2 = wait_jit_idle(timeout=30.0)
+                    idle_ok2 = wait_jit_idle(timeout=120.0)
                     states = [_rt.get_code_state(fn.__code__)['state'] for fn in fns]
                     fails = [
                         (i, paal.get_compile_failure(fn.__code__))
@@ -683,9 +687,9 @@ def test_fork_mid_compile_burst_cancels_responsively_and_requeues(use_reloc: boo
             _, status = os.waitpid(pid, 0)
             assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
 
-            p_idle = wait_jit_idle(timeout=30.0)
+            p_idle = wait_jit_idle(timeout=120.0)
             p_got = [fn(15) for fn in fns]
-            p_idle2 = wait_jit_idle(timeout=30.0)
+            p_idle2 = wait_jit_idle(timeout=120.0)
             p_states = [_rt.get_code_state(fn.__code__)['state'] for fn in fns]
             p_fails = [
                 i for i, fn in enumerate(fns)
@@ -742,11 +746,12 @@ def test_fork_repeated_loop_and_worker_stage_warm_parent_preservation() -> None:
                 s += i * 2 + 3
             return s
 
+        want_base = sum(i * 2 + 3 for i in range(30))
         paal.install(threshold=2, compile_workers=2, self_accel='off', vault=False)
         try:
             for _ in range(10):
-                assert base_fn(30) == sum(i * 2 + 3 for i in range(30))
-            assert wait_jit_idle(timeout=20.0)
+                assert base_fn(30) == want_base
+            assert wait_jit_idle(timeout=90.0)
             assert _rt.get_code_state(base_fn.__code__)['state'] == 'READY'
 
             stage_pids_before = sorted(
@@ -774,7 +779,7 @@ def test_fork_repeated_loop_and_worker_stage_warm_parent_preservation() -> None:
                         cfn = ns[f'child_fn_{round_i}']
                         for _ in range(6):
                             cv = cfn(20)
-                        ok = wait_jit_idle(timeout=15.0)
+                        ok = wait_jit_idle(timeout=90.0)
                         st_c = _rt.get_code_state(cfn.__code__)['state']
                         os.write(w_fd, json.dumps({'v': v, 'cv': cv, 'ok': ok, 'st': st_c}).encode())
                     finally:

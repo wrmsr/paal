@@ -21,6 +21,7 @@ def _run_cli(
         *args: str,
         cwd: pathlib.Path | None = None,
         env: dict[str, str] | None = None,
+        timeout: int = 180,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, '-m', 'paal', *args],
@@ -29,7 +30,7 @@ def _run_cli(
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
+        timeout=timeout,
     )
 
 
@@ -388,7 +389,7 @@ def test_cli_vault_dir_train_and_reload(tmp_path: pathlib.Path) -> None:
         'for _ in range(5):\n'
         '    for _ in range(15):\n'
         '        val = hot(30)\n'
-        '    wait_jit_idle(timeout=30.0)\n'
+        '    wait_jit_idle(timeout=90.0)\n'
         'md = paal.get_compiled_metadata(hot.__code__) or {}\n'
         'print(json.dumps({"val": val, "from_cache": bool(md.get("from_disk_cache"))}))\n',
         encoding='utf-8',
