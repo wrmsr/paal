@@ -82,8 +82,11 @@ def test_rt_self_accel_filtering_and_queue_isolation() -> None:
 
     user_fn = _make_exec_fn('user', '/virtual/app/main.py')
 
+    # Use a high user `threshold` so background threads (e.g. pytest-xdist's `execnet` receiver) cannot accidentally
+    # cross the threshold and enqueue unrelated user code while exact queue lengths are asserted.
+    user_threshold = 10_000
     _rt.install(
-        threshold=4,
+        threshold=user_threshold,
         fresh=True,
         self_threshold=3,
         self_prefixes=(prefix,),
@@ -114,7 +117,7 @@ def test_rt_self_accel_filtering_and_queue_isolation() -> None:
         assert _rt.get_code_state(big_fn.__code__)['state'] == 'COUNTING'
 
         # User code still compiles the stdlib/ineligible function normally on user threads!
-        for i in range(5):
+        for i in range(user_threshold):
             assert ineligible(i) == i + 1
             assert user_fn(i) == i + 1
         qs2 = _rt.get_queue_stats()
@@ -146,8 +149,9 @@ def test_rt_self_accel_interleave_and_user_backpressure_isolation() -> None:
     self_fns = [_make_exec_fn(f'sf_{i}', prefix + f'm{i}.py') for i in range(5)]
     user_fns = [_make_exec_fn(f'uf_{i}', f'/virtual/user/u{i}.py') for i in range(5)]
 
+    user_threshold = 10_000
     _rt.install(
-        threshold=2,
+        threshold=user_threshold,
         fresh=True,
         self_threshold=2,
         self_prefixes=(prefix,),
@@ -164,8 +168,8 @@ def test_rt_self_accel_interleave_and_user_backpressure_isolation() -> None:
             _rt.set_thread_self_accel(False)
 
         for fn in user_fns:
-            fn(1)
-            fn(2)
+            for i in range(user_threshold):
+                fn(i)
 
         assert _rt.get_queue_stats() == {
             'user_compile': 5,
@@ -199,9 +203,10 @@ def test_rt_hookless_self_accel_filtering_and_swap_isolation() -> None:
 
     user_fn = _make_exec_fn('hl_user', '/virtual/app/main.py')
 
+    user_threshold = 10_000
     hl = HooklessSession()
     _rt.install(
-        threshold=4,
+        threshold=user_threshold,
         fresh=True,
         hookless=True,
         monitoring_disable=sys.monitoring.DISABLE,
@@ -233,7 +238,7 @@ def test_rt_hookless_self_accel_filtering_and_swap_isolation() -> None:
         assert _rt.get_code_state(big_fn.__code__)['state'] == 'COUNTING'
 
         # User code still compiles the stdlib/ineligible function normally (PY_START was NOT disabled by scratch!).
-        for i in range(5):
+        for i in range(user_threshold):
             assert ineligible(i) == i + 1
             assert user_fn(i) == i + 1
         qs2 = _rt.get_queue_stats()
@@ -292,8 +297,11 @@ def test_rt_self_accel_no_enqueue_and_user_only_idle(hookless: bool) -> None:
         rt_probe.hookless_session = hl
     eng = HirEngine() if native_backend() else None
 
+    # Use a high user `threshold` so background threads (e.g. pytest-xdist's `execnet` receiver) cannot accidentally
+    # cross `threshold` and enqueue unrelated user code while `eng.compile_one` runs.
+    user_threshold = 50_000
     _rt.install(
-        threshold=50,
+        threshold=user_threshold,
         call_stats=True,
         fresh=True,
         hookless=hookless,
@@ -357,7 +365,7 @@ def test_rt_self_accel_no_enqueue_and_user_only_idle(hookless: bool) -> None:
             _rt.set_thread_disabled(False)
 
         # Enqueue a user compile -> now `user_only=True` reports busy until user queue drains.
-        for i in range(50):
+        for i in range(user_threshold):
             assert user_fn(i) == i + 1
         _rt.set_thread_disabled(True)
         try:
