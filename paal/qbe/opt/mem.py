@@ -298,8 +298,8 @@ _MSTORE = 3
 _MBLIT0 = 4
 _MEMKIND: ta.Sequence[int] = tuple(
     _MARGC if op == O.argc else
-    _MLOAD if is_load(op) else
-    _MSTORE if is_store(op) else
+    _MLOAD if is_load(op) or op == O.vload else
+    _MSTORE if is_store(op) or op == O.vstore else
     _MBLIT0 if op == O.blit0 else
     _MXXX
     for op in range(NOP)

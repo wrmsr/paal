@@ -302,7 +302,8 @@ def test_ops_table_matches_the_snapshot():
     assert ops.optab[O.ceqw].cmpeqwl and ops.optab[O.ceqw].eqval == 1
     assert ops.optab[O.cnew].cmpeqwl and ops.optab[O.cnew].eqval == 0
     assert ops.optab[O.storeb].pinned
-    assert ops.optab[O.copy].argcls[0] == (KW, KL, KS, KD)
+    assert ops.optab[O.copy].argcls[0][:4] == (KW, KL, KS, KD)
+    assert ops.optab[O.copy].argcls[0][types.KV] == types.KV
 
 
 def test_a_wide_constant_is_not_folded_into_an_address():

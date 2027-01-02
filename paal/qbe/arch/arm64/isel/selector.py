@@ -512,7 +512,7 @@ class _Arm64Isel:
         r = i.arg0
         rt = ref_type(r)
         rv = ref_val(r)
-        if is_load(i.op) and rt == RTMP and rv >= TMP0 and tmp[rv].slot != -1:
+        if (is_load(i.op) or i.op == O.vload) and rt == RTMP and rv >= TMP0 and tmp[rv].slot != -1:
             i.arg0 = SLOT(tmp[rv].slot)
 
         elif (
@@ -532,7 +532,7 @@ class _Arm64Isel:
         r = i.arg1
         rt = ref_type(r)
         rv = ref_val(r)
-        if is_store(i.op) and rt == RTMP and rv >= TMP0 and tmp[rv].slot != -1:
+        if (is_store(i.op) or i.op == O.vstore) and rt == RTMP and rv >= TMP0 and tmp[rv].slot != -1:
             i.arg1 = SLOT(tmp[rv].slot)
 
         elif rt != RTMP or tmp[rv].slot != -1:

@@ -264,3 +264,163 @@ Still strictly scoped to `paal/asm/` (leaving `paal/qbe`, `paal/hir`, `paal/mir`
 - `./python -m pytest paal/qbe/tests/test_asmemit.py paal/qbe/tests/test_jitcases.py -q -n 16`: **505 passed**, 2
   skipped, 0 failed (100% golden SHA-256 parity across `amd64` and `arm64`, zero QBE changes).
 
+---
+
+## 4. Phase 2.1 - `paal/qbe` Vector Class (`KV`), Regalloc/Spill/Stack Support, & Dual-Path Codegen
+
+Feature freeze lifted; added internal 128-bit vector IR, register allocation / spilling / stack-slot coloring, pass
+safety, and dual-path (`emit.py` + `asmemit.py`) SSE2 (`amd64`) and NEON (`arm64`) codegen to `paal/qbe`, keeping
+`CompileOptions.vectorize` off by default so all upstream QBE and JITcase goldens stay 100% byte-identical.
+
+### 4.1 IR, Ops, Options, & Targets (`paal/qbe/ir/` & `paal/qbe/arch/*/targ.py`)
+- **`ir/types.py`:** Added internal `KV = 7` class (`kbase(k) = (k >> 1) & 1` so `kbase(KV) == 1`, `kwide(KV) == 1`,
+  and `KS | KV == KD | KV == KV` for parallel-move cycle width promotion). Widened `Op.argcls` to 8-entry tuples per
+  operand, and added `Target.vbytes: int = 0` and `Target.vsave_full: bool = False`.
+- **`ir/ops.py`:** Added 18 internal vector ops (`O.vload`, `O.vstore`, `O.vsplatl`, `O.vsplatd`, `O.vaddl`, `O.vsubl`,
+  `O.vand`, `O.vor`, `O.vxor`, `O.vaddd`, `O.vsubd`, `O.vmuld`, `O.vdivd`, `O.vredaddl`, `O.vredandl`, `O.vredorl`,
+  `O.vredxorl`, `O.vredaddd`) and `is_vec(o)` in `PAAL_OPS`, keeping `OPS` verbatim against upstream `golden/ops.txt`
+  while populating slot `KV` in `optab` for `O.load`, `O.copy`, and `O.swap`.
+- **`ir/options.py` & `ir/dump.py`:** Added `CompileOptions.vectorize` / `vectorize_fast_math` (default `False`, also
+  forwarded by `CompileOptions.for_jit`), `DebugFlags.vect` (`-d V`), and `_KTOC = 'wlsd???v'`.
+- **`arch/{amd64,arm64}/targ.py`:** Set `vbytes = 16` on `amd64_*` and `arm64_*` (`rv64` stays `0`) and
+  `vsave_full = True` on `amd64_win` (whose prologue/epilogue saves full 128-bit `xmm6..15` via `movups`).
+
+### 4.2 Analysis, Optimization, Regalloc, Spilling, & Stack Coloring
+- **Alias / Load / Mem / GCM / Remat (`analysis/alias.py`, `opt/{load,mem,gcm,remat}.py`):**
+  - Marked `O.vload` non-escaping on `arg0`, `O.vstore` non-escaping on `arg1` with `STORESZ[O.vstore] = 16`, and
+    extended `loadsz` (`O.vload` / `O.load(KV)` -> 16).
+  - Treated `O.vstore` as a `_MBARRIER` in `opt/load.py` (skipping `KV` in scalar load forwarding), added
+    `O.vload`/`O.vstore` to `opt/mem.py`'s `_MEMKIND`, `opt/gcm.py`'s `_ELIM`/`_ADDRARG`, and `opt/remat.py`'s
+    address-folding/cold-sinking checks.
+- **Spiller & Cold-Sink (`regalloc/spill/{spiller,coldsink}.py`, `regalloc/rega/{state,pmoves,edges}.py`):**
+  - `spiller._slot` allocates `vbytes // 4` (= 4) 4-byte units from `_slot8` (8-byte aligned) for `KV`; `_store` emits
+    `O.vstore` for `KV` temps.
+  - At call and `O.coldmap` boundaries, when `not target.vsave_full` (notably `arm64`, where AAPCS64 `d8..d15` only
+    preserves the low 64 bits), `spiller` forces live `KV` temporaries to spill rather than assuming callee-saved FP
+    preservation.
+  - Updated `coldsink.py` and `rega/edges.py` to recognize and emit `O.vstore` for cold-sunk `KV` spills; added 2-addr
+    vector binary ops to `TWO_ADDR` in `rega/state.py`; upgraded `pmoves.py`'s shared `pm_slot` temp class to `KV` when
+    a `KV` cycle uses it so stack coloring sees all 16 bytes.
+- **Stack-Slot Coloring (`regalloc/stack/{narrow,wide}.py`):** Extended both the single-word (`narrow`) and multi-word
+  58-bit (`wide`) interference colorers to compute 4-unit (`KV` / `O.vload` / `O.vstore`) widths and place 4-unit
+  8-byte-aligned slots safely without overflowing `extent` or straddling 58-bit word boundaries (`_EVEN58_W4`,
+  `tail_mask4`, `pos_bit4`), preserving `prefer_high` mirroring.
+- **ARM64 Post-RA Pairing (`arch/arm64/pair.py`):** Added `O.vload`, `O.vstore`, and `IP1`-clobbering integer
+  reductions (`O.vredaddl..O.vredxorl`) to `_PURE_STOP_OPS`, and updated `_mem_span` to report 16-byte spans for
+  `O.vload`, `O.vstore`, and `KV` `O.copy`.
+
+### 4.3 `amd64` SSE2 & `arm64` NEON Selection and Dual-Path Emitters
+- **`amd64` (`isel/{matchers,selector}.py`, `emitbase.py`, `emit.py`):**
+  - Added `SVSPLAT` selection (materializing `RCON` scalar splat args via `O.copy`), `SLOAD`/`SSTORE` selection for
+    `O.vload`/`O.vstore` (including `%rip`-relative globals and `MEM_CLOBBER` barrier on `O.vstore`), and `SEMIT` for
+    vector arithmetic and reductions.
+  - Added `KV` / `O.v*` `OMAP` templates (`movups`, `movq`+`punpcklqdq`, `unpcklpd`, `paddq`, `psubq`, `pand`, `por`,
+    `pxor`, `addpd`, `subpd`, `mulpd`, `divpd`), 2-address `to == arg1` preservation via `xmm15` for `vsubl`/`vsubd`/
+    `vdivd`, horizontal reductions (`pshufd $238` + op + `movq` for `i64`; `movhlps` + `addsd` for `f64`), and `KV`
+    copies (`movaps` reg-reg, `movups` reg/slot, `xmm15` bounce for slot-slot) in `Amd64EmitBase`, automatically
+    shared by both `emit.py` and `asmemit.py`.
+  - Updated `_Amd64WinabiEmitfn._winabi_uses_xmm15` so Win64 saves/restores `xmm15` whenever vector reductions or
+    2-address `vsubl`/`vsubd`/`vdivd` use it.
+- **`arm64` (`isel/{addressing,selector}.py`, `emitbase.py`, `emit.py`, `asmemit.py`):**
+  - Extended `seladdr` and `selector.py` to fold fast-local `SLOT`, scaled/unscaled offsets (`[base, #off]` up to
+    `4095 * 16` / `ldur`/`stur`), and scaled register offsets (`[base, idx, lsl #4]`) for `O.vload`/`O.vstore`.
+  - Extended `rname`, `_KOVERRIDES` (`%Q`), `OMAP`/`UNSCALED_FORMATS`, `_fixmem` (automatically using direct
+    `ldr`/`str qN, [x29, #off]` when 16-byte aligned and falling back to `O.addr` when 8-byte-only aligned or out of
+    range), and `_emitcopy` (`KV` reg-reg, reg-slot, slot-reg, slot-slot via `q31`) in `Arm64EmitBase`, with matching
+    `_emit_vec` implementations in `emit.py` and `asmemit.py` (`dup`, `add`/`sub`/`and`/`orr`/`eor`/`fadd`/`fsub`/
+    `fmul`/`fdiv`, `faddp`, `mov x, v.d[0/1]` + `x17` reductions, `mov v.16b`, and `v31.16b` swaps).
+- Regenerated `paal/qbe/_dataclasses.py`.
+
+### 4.4 Verification (Phase 2.1)
+- `make fgc`: exit 0 (`fixdocstrings`, `ruff`, 100% `[unchanged]` `gen`, `flake8`, `mypy` across 1,555 files, all 7
+  `precheck`s).
+- `./python -m pytest paal/qbe/tests/test_vec_codegen.py -v`: **79 passed**, 0 failed, 0 skipped:
+  - Foundation/IR/options/target checks, IR `=v` dump check, direct `amd64` 2-address & `KV` copy parity, direct
+    `arm64`/`arm64_apple` `KV` copy (16B-aligned, 8B-only-aligned, slot-slot) & swap parity, and `reuse_slots` unit
+    tests for `KV` on both `narrow` and `wide` (`> 58` slots) paths with `prefer_high=False/True`.
+  - **64 dual-path parity cases** (8 synthetic `KV` functions covering all 18 `O.v*` ops, `dot_f64_loop` with `KV`
+    phis, `kv_swap_loop` cycle swaps, `kv_spill34` with 34 simultaneously live `KV` vectors, `kv_across_call` with live
+    `KV` across a 20-vector clobbering callee, `vstore_barrier` memory-ordering test, and `kv_coldsink` hot/cold
+    sinking) linking **byte-for-byte identically** between `emitfn` -> `assemble_text` and direct `asmemitfn` across
+    `amd64_sysv`, `amd64_apple`, `arm64`, and `arm64_apple` in both `textonly=False` and `textonly=True` modes, plus
+    `amd64_win` `xmm15` callee-save check.
+  - **Live native `amd64_sysv` JIT execution** (`map_executable` + `ctypes`) verifying exact numerical results for all
+    8 test functions.
+  - **Live `qemu-aarch64` execution** (`paal/asm` `ElfWriter` + `aarch64-linux-gnu-ld` + `qemu-aarch64`) verifying
+    exact numerical results for all 8 test functions, including 34-live `KV` spills and full 128-bit `KV` preservation
+    across clobbering calls.
+- `./python -m pytest paal/qbe paal/asm -q -n 16`: **2,508 passed**, 210 skipped, 7 xfailed, 0 failed (100% upstream
+  QBE and JITcase golden SHA-256 parity preserved).
+
+---
+
+## 5. Phase 2.2 - `paal/qbe/opt/vect.py` Loop Auto-Vectorizer & `paal/tools/c` Integration
+
+Ported the `x/vect/vect.c` loop auto-vectorizer into `paal/qbe/opt/vect.py`, wired it cleanly into the `paal/qbe`
+pipeline and CLI as well as `paal/tools/c`, and ported the `x/vect` differential test suite (`t2.ssa`, `harness.c`,
+`bench.ssa`) plus end-to-end C-to-SIMD tests.
+
+### 5.1 Loop Auto-Vectorizer (`paal/qbe/opt/vect.py`)
+- Implemented `vectorize(fn, target, *, fast_math=False, dumper=None, check_abort=None) -> bool` as a reentrant,
+  zero-global-state `_Vectorizer` pass using slotted `@dc.dataclass` records (`_Pi`, `_Ii`; regenerated in
+  `paal/qbe/_dataclasses.py` - 88 classes, 79 installers).
+- **Eligibility & legality:**
+  - Targets single-block, bottom-tested counted loops (`@L`) with a single preheader `@P`, up to 16 phis (`_MAX_PHIS`),
+    a unit-stride `i64` control induction (`+1`) tested by `csltl`, `cultl`, or `cnel` against a loop-invariant bound,
+    and integer (`add`, `and`, `or`, `xor`) or fast-math floating-point (`add` with `fast_math=True`) reductions.
+  - Classifies every instruction into skip / scalar-affine (`_KSCAL`) / induction step (`_KIVN`) / consecutive 64-bit
+    load (`_KLOAD`, stride `8`) / consecutive 64-bit store (`_KSTORE`, stride `8`) / widened 64-bit-lane vector op
+    (`_KVEC`: `add`/`sub`/`and`/`or`/`xor` on `l`; `add`/`sub`/`mul`/`div` on `d`). Rejects `imul`, narrow widths,
+    non-unit strides, multi-block loop bodies, internal side effects, and excessive unique splats (`_MAX_SPLATS = 16`).
+  - Uses `wrap64` on affine step arithmetic and adds a signed-wrap guard (`ctrl.init <s bound`) on `csltl` alongside the
+    `cultl` guard.
+- **Transformation & CFG stitching:**
+  - Emits runtime non-overlap alias checks (`|base_w - base_r| >= n * 8`, up to `_MAX_CHECKS = 12`) plus trip-count
+    (`n >= VF`) checks in `@G`, scalar invariant splats (`vsplatl`/`vsplatd`, deduplicated by `(ref, cls)`) and
+    reduction identity setup in `@VP`, the widened `VF = vbytes // 8` vector loop `@V` (with `blk_v.loop` clamped to
+    `10_000_000`), horizontal reduction merge (`vred*`) and scalar epilogue handoff in `@M`, and routes fallback / tail
+    iterations into the original scalar loop `@L`.
+  - Updates `pred.targets` alongside `s1`/`s2` when redirecting `@P -> @G` and supports `-d V` (`DebugFlags.vect`)
+    diagnostics via `IrDumper.write` / `print_fn`.
+
+### 5.2 Pipeline & Compiler Integration (`paal/qbe` & `paal/tools/c`)
+- **`paal/qbe/driver.py`:** Runs `vect.vectorize(...)` at the end of `_run_opt_phase` when `not fast and
+  self.options.vectorize and t_.vbytes`, invalidating and refreshing `cfg`/`use`/`dom` and running `ssa.ssacheck(fn)`
+  when vectorized (without re-running `gcm`, matching `x/vect` so `@VP` splats stay anchored in the vector preheader).
+- **`paal/qbe/main.py`:** Added `--vectorize` and `--vectorize-fast-math` CLI flags forwarded to `CompileOptions`.
+- **`paal/tools/c/`:**
+  - Added `vectorize: bool = False` and `vectorize_fast_math: bool = False` to `OptimizeConfig` (`configs.py`).
+  - Forwarded both flags into binary (`AsmOut`) and assembly-text `CompileOptions` in `backend/qbeimpl.py`.
+  - Promoted `-ftree-vectorize`, `-fno-tree-vectorize`, `-fvectorize`, `-fno-vectorize`, `-ffast-math`, and
+    `-fno-fast-math` from `_IGNORED_EXACT_FLAGS` to active options in `args.py` (preserving strict core isolation from
+    `args.py`), and added `--vectorize` / `--vectorize-fast-math` to `cli.py`.
+  - Verified that `paal/tools/c`'s existing `LoopRotatePass` at `-O1`/`-O2` naturally produces the exact bottom-tested
+    single-block loop shape `vect.py` expects, so standard C `for (long i = 0; i < n; i++)` loops auto-vectorize cleanly
+    on both `amd64` (SSE2) and `arm64` (NEON).
+
+### 5.3 Verification (Phase 2.2)
+- `paal/qbe/tests/test_vect.py` (**24 passed**, 0 failed, 0 skipped):
+  - `-d V` diagnostic parity against `x/vect` across all 9 `t2.ssa` kernels (`fma`, `xorsum`, `axpy`, `imix`, `dot`,
+    `bump`, `press` [16 splats], `imul`, `press2` [34 live vectors]), strip-mined vs polled loops (`fma_strip64`,
+    `sum_strip64`, `sum_poll64`), legality/rejection cases (`bad_stride`, `narrow_w`, `non_unit_iv`, `rv64`, `fast=True`,
+    `vectorize=False`), and `paal.qbe` CLI `--vectorize`/`--vectorize-fast-math` flags.
+  - **16 dual-path parity cases** (`T2_IL + BENCH_IL` across `amd64_sysv`, `amd64_apple`, `arm64`, `arm64_apple` x
+    `fast_math=False/True` x `textonly=False/True`) verifying byte-for-byte identical linked output between `emitfn` ->
+    `assemble_text` and direct `asmemitfn`, plus `amd64_win` vectorized codegen.
+  - **Live native `amd64_sysv` JIT differential matrix** (`fast_math=False/True`): all 9 `t2.ssa` kernels plus
+    strip-mined loops verified against scalar reference compilations across all 12 overlap patterns from `harness.c`
+    (disjoint, identical, +/-1/+/-2 loop-carried overlaps) and 14 trip counts (`0..9, 15, 16, 17, 63, 64`).
+  - **Live `qemu-aarch64` differential execution**: all 9 `t2.ssa` kernels (including overlapping `c == a + 1`,
+    16-splat `press`, 34-vector spilling `press2`, and fast-math `dot`) verified against scalar `*_ref` builds under
+    `qemu-aarch64`.
+- `paal/tools/c/tests/test_vectorize.py` + `paal/tools/c/tests/test_args.py` (**5 new tests, all passed**):
+  - `OptimizeConfig` marshal round-trip, GCC/Clang flag parsing (`-ftree-vectorize`, `-fvectorize`, `-ffast-math`, and
+    `-fno-*` overrides in `test_args.py`), C-to-SIMD codegen checks on both `amd64` and `arm64` (scalar vs strict vs
+    fast-math), and live native `amd64_sysv` execution of C-compiled `fma_c`, `xorsum_c`, and `dot_c` across edge trip
+    counts and overlapping (`c == a + 1`) pointers.
+- `make fgc`: exit 0 (`fixdocstrings`, `ruff`, 100% `[unchanged]` `gen`, `flake8`, `mypy` across 1,558 source files,
+  all 7 `precheck`s).
+- `./python -m pytest paal/qbe paal/asm paal/tools/c -q -n 16`: **2,659 passed**, 210 skipped, 7 xfailed, 0 failed
+  (100% upstream QBE, JITcase, `paal/asm`, and `paal/tools/c` parity preserved).
+
+

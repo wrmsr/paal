@@ -132,7 +132,7 @@ def print_ref(
         f.write('R')
 
 
-_KTOC = 'wlsd'
+_KTOC = 'wlsd???v'
 
 # ops whose class letter is printed when they have no result
 _CLS_SUFFIX_OPS = (

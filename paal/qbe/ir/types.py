@@ -63,6 +63,9 @@ KW = 0
 KL = 1
 KS = 2
 KD = 3
+# Native 128-bit vector class (internal only; lives in the FP/vector register bank so kbase(KV) == 1, kwide(KV) == 1,
+# and KS | KV == KD | KV == KV for parallel-move cycle width promotion).
+KV = 7
 
 KE = -2  # erroneous mode (parse.c)
 KM = KL  # memory pointer class
@@ -73,7 +76,7 @@ def kwide(k: int) -> int:
 
 
 def kbase(k: int) -> int:
-    return k >> 1
+    return (k >> 1) & 1
 
 
 ##
@@ -475,7 +478,7 @@ class BSet:
 @dc.class_options(no_gc=True, unboxed='auto')
 class Op:
     name: str
-    argcls: tuple[tuple[int, int, int, int], tuple[int, int, int, int]]
+    argcls: tuple[tuple[int, ...], tuple[int, ...]]
     canfold: bool = False
     hasid: bool = False
     idval: int = 0  # identity value for arg[1]: 0 or 1
@@ -1021,3 +1024,5 @@ class Target:
     prefer_high_slots: bool = False
     scaled_mem_offsets: bool = False
     has_rotate: bool = True
+    vbytes: int = 0  # native vector register width in bytes (0 = no vector support)
+    vsave_full: bool = False  # whether callee-saved FP regs preserve full vector width across calls

@@ -650,3 +650,24 @@ def test_malformed_command_and_response_file_raise_config_error(tmp_path):
     cyc_b.write_text(f'-g @{cyc_a}\n', encoding='utf-8')
     with pytest.raises(ConfigError):
         parse_gcc_args([f'@{cyc_a}', 'foo.c'])
+
+
+def test_vectorize_and_fast_math_flags():
+    inv = parse_gcc_args(['-O2', '-c', 'foo.c'], strict=True)
+    assert inv.compile_config.optimize.vectorize is False
+    assert inv.compile_config.optimize.vectorize_fast_math is False
+
+    inv_on = parse_gcc_args(['-O2', '-ftree-vectorize', '-c', 'foo.c'], strict=True)
+    assert inv_on.compile_config.optimize.vectorize is True
+    assert inv_on.compile_config.optimize.vectorize_fast_math is False
+
+    inv_clang = parse_gcc_args(['-O1', '-fvectorize', '-ffast-math', '-c', 'foo.c'], strict=True)
+    assert inv_clang.compile_config.optimize.vectorize is True
+    assert inv_clang.compile_config.optimize.vectorize_fast_math is True
+
+    inv_off = parse_gcc_args(
+        ['-O2', '-ftree-vectorize', '-ffast-math', '-fno-tree-vectorize', '-fno-fast-math', '-c', 'foo.c'],
+        strict=True,
+    )
+    assert inv_off.compile_config.optimize.vectorize is False
+    assert inv_off.compile_config.optimize.vectorize_fast_math is False

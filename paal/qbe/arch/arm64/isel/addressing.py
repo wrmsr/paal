@@ -305,7 +305,7 @@ def seladdr(fn: Fn) -> None:
                 if c.type != CBITS or type(raw) is not int:
                     continue
                 off = -raw if op == sub else raw
-                if not -256 <= off <= 4095 * 8:
+                if not -256 <= off <= 4095 * 16:
                     continue
                 is_local = tb.slot != -1
                 if is_local and (off < 0 or off % 4 != 0 or tb.slot + off // 4 >= fn.slot):
@@ -317,12 +317,12 @@ def seladdr(fn: Fn) -> None:
                         break
                     ui = ta.cast(Ins, ui)
 
-                    if is_load(ui.op):
+                    if is_load(ui.op) or ui.op == O.vload:
                         sz = loadsz(ui)
                         if not req(ui.arg0, to):
                             break
 
-                    elif is_store(ui.op):
+                    elif is_store(ui.op) or ui.op == O.vstore:
                         sz = storesz(ui)
                         if not req(ui.arg1, to) or req(ui.arg0, to):
                             break
@@ -340,7 +340,7 @@ def seladdr(fn: Fn) -> None:
                         slot_ref = SLOT(tb.slot + off // 4)
                         for uidx in range(uoff, uend):
                             ui = ta.cast(Ins, nn(use_obj[uidx]))
-                            if is_load(ui.op):
+                            if is_load(ui.op) or ui.op == O.vload:
                                 ui.arg0 = slot_ref
                             else:
                                 ui.arg1 = slot_ref
@@ -349,7 +349,7 @@ def seladdr(fn: Fn) -> None:
                             ui = ta.cast(Ins, nn(use_obj[uidx]))
                             mem.append(Addr(Con(CBITS, bits=off), base, R, 1))
                             mref = MEM(len(mem) - 1)
-                            if is_load(ui.op):
+                            if is_load(ui.op) or ui.op == O.vload:
                                 ui.arg0 = mref
                             else:
                                 ui.arg1 = mref
@@ -371,7 +371,7 @@ def seladdr(fn: Fn) -> None:
             if t0.ndef != 1 or t1.ndef != 1 or t0.slot != -1 or t1.slot != -1:
                 continue
 
-            # Verify every use is a non-atomic load or store of size in (1, 2, 4, 8) using `to` solely as address.
+            # Verify every use is a non-atomic load or store of size in (1, 2, 4, 8, 16) using `to` solely as address.
             common_sz = 0
             all_same_sz = True
             for uidx in range(uoff, uend):
@@ -379,17 +379,17 @@ def seladdr(fn: Fn) -> None:
                 if (use_tag[uidx] >> USE_TY_SHIFT) != UINS or ui is None:
                     break
                 ui = ta.cast(Ins, ui)
-                if is_load(ui.op):
+                if is_load(ui.op) or ui.op == O.vload:
                     sz = loadsz(ui)
                     if not req(ui.arg0, to):
                         break
-                elif is_store(ui.op):
+                elif is_store(ui.op) or ui.op == O.vstore:
                     sz = storesz(ui)
                     if not req(ui.arg1, to) or req(ui.arg0, to):
                         break
                 else:
                     break
-                if sz not in (1, 2, 4, 8):
+                if sz not in (1, 2, 4, 8, 16):
                     break
                 if common_sz == 0:
                     common_sz = sz
@@ -401,7 +401,7 @@ def seladdr(fn: Fn) -> None:
                 reg_idx = a1
                 reg_scale = 1
                 shl_def: Ins | None = None
-                if all_same_sz and common_sz in (2, 4, 8) and not req(a0, a1):
+                if all_same_sz and common_sz in (2, 4, 8, 16) and not req(a0, a1):
                     want_sh = common_sz.bit_length() - 1
                     for cand_base, cand_sh in ((a0, a1), (a1, a0)):
                         ts = tmp[ref_val(cand_sh)]
@@ -434,7 +434,7 @@ def seladdr(fn: Fn) -> None:
                     ui = ta.cast(Ins, nn(use_obj[uidx]))
                     mem.append(Addr(Con(CBITS, bits=0), reg_base, reg_idx, reg_scale))
                     mref = MEM(len(mem) - 1)
-                    if is_load(ui.op):
+                    if is_load(ui.op) or ui.op == O.vload:
                         ui.arg0 = mref
                     else:
                         ui.arg1 = mref

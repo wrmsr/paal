@@ -12,6 +12,7 @@ from ...ir.check import nn
 from ...ir.ops import J
 from ...ir.ops import O
 from ...ir.types import KL
+from ...ir.types import KV
 from ...ir.types import RCON
 from ...ir.types import RSLOT
 from ...ir.types import RTMP
@@ -388,8 +389,9 @@ def emit_shared_edge_copies(
                             if not same_reg:
                                 continue
                             t_obj = ra.tmp[tid]
+                            st_op = O.vstore if t_obj.cls == KV else O.storew + t_obj.cls
                             hoisted_spills.append(
-                                Ins(O.storew + t_obj.cls, 0, R, TMP(r_sp), SLOT(t_obj.slot)),
+                                Ins(st_op, 0, R, TMP(r_sp), SLOT(t_obj.slot)),
                             )
                             hoisted_tids.add(tid)
 
@@ -503,7 +505,8 @@ def emit_edge_blocks(
                     r = sfind(sts, srs, end_b.off, end_b.n, tid)
                     check(r != -1, 'cold-sunk spill temp not in register at hot->cold edge')
                     t_obj = ra.tmp[tid]
-                    edge_ins.append(Ins(O.storew + t_obj.cls, 0, R, TMP(r), SLOT(t_obj.slot)))
+                    st_op = O.vstore if t_obj.cls == KV else O.storew + t_obj.cls
+                    edge_ins.append(Ins(st_op, 0, R, TMP(r), SLOT(t_obj.slot)))
 
             if ra.buf.curi != 0:
                 edge_ins.extend(ra.buf.get_ins())

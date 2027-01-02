@@ -5262,7 +5262,7 @@ def _process_dataclass__35f30101cdda1992d88d1daa14b1e621066b9bd7():
 
 
 @_register(
-    installer_sha1='133ba10598ef15fb2797de8ae21a440f5a0149aa',
+    installer_sha1='e8e450929d2ff8b1e49a338bc1324cf4fa64a632',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -5273,15 +5273,17 @@ def _process_dataclass__35f30101cdda1992d88d1daa14b1e621066b9bd7():
             " True, False, None, False, None), 'instance', 'value', False), (('no_omit_fp', True, True, None, True, Fal"
             "se, None, False, None), 'instance', 'value', False), (('emit_eh_frame', True, True, None, True, False, Non"
             "e, False, None), 'instance', 'value', False), (('verify_analyses', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False,"
-            " False), (), (False,), (False,), (None,), (None,)))"
+            "lse, None), 'instance', 'value', False), (('vectorize', True, True, None, True, False, None, False, None),"
+            " 'instance', 'value', False), (('vectorize_fast_math', True, True, None, True, False, None, False, None), "
+            "'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (),"
+            " (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.ir.options', 'CompileOptions'),
     ),
 )
-def _process_dataclass__133ba10598ef15fb2797de8ae21a440f5a0149aa():
+def _process_dataclass__e8e450929d2ff8b1e49a338bc1324cf4fa64a632():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5295,6 +5297,8 @@ def _process_dataclass__133ba10598ef15fb2797de8ae21a440f5a0149aa():
         __dc_gen__init__default__ssa_input__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__textonly__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__trusted_ir__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__vectorize__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__vectorize_fast_math__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__verify_analyses__ = __dc_gen__spec__.fields[7].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
@@ -5316,13 +5320,15 @@ def _process_dataclass__133ba10598ef15fb2797de8ae21a440f5a0149aa():
                     self.fast == other.fast and
                     self.no_omit_fp == other.no_omit_fp and
                     self.emit_eh_frame == other.emit_eh_frame and
-                    self.verify_analyses == other.verify_analyses
+                    self.verify_analyses == other.verify_analyses and
+                    self.vectorize == other.vectorize and
+                    self.vectorize_fast_math == other.vectorize_fast_math
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('ssa_input', 'comments', 'textonly', 'trusted_ir', 'fast', 'no_omit_fp', 'emit_eh_frame', 'verify_analyses'))
+        __dc_gen__frozen_field_names__ = frozenset(('ssa_input', 'comments', 'textonly', 'trusted_ir', 'fast', 'no_omit_fp', 'emit_eh_frame', 'verify_analyses', 'vectorize', 'vectorize_fast_math'))
 
         def __setattr__(
             self,
@@ -5355,6 +5361,8 @@ def _process_dataclass__133ba10598ef15fb2797de8ae21a440f5a0149aa():
                 self.no_omit_fp,
                 self.emit_eh_frame,
                 self.verify_analyses,
+                self.vectorize,
+                self.vectorize_fast_math,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -5369,6 +5377,8 @@ def _process_dataclass__133ba10598ef15fb2797de8ae21a440f5a0149aa():
             no_omit_fp=__dc_gen__init__default__no_omit_fp__,
             emit_eh_frame=__dc_gen__init__default__emit_eh_frame__,
             verify_analyses=__dc_gen__init__default__verify_analyses__,
+            vectorize=__dc_gen__init__default__vectorize__,
+            vectorize_fast_math=__dc_gen__init__default__vectorize_fast_math__,
         ):
             __dc_gen__object_setattr__(self, 'ssa_input', ssa_input)
             __dc_gen__object_setattr__(self, 'comments', comments)
@@ -5378,6 +5388,8 @@ def _process_dataclass__133ba10598ef15fb2797de8ae21a440f5a0149aa():
             __dc_gen__object_setattr__(self, 'no_omit_fp', no_omit_fp)
             __dc_gen__object_setattr__(self, 'emit_eh_frame', emit_eh_frame)
             __dc_gen__object_setattr__(self, 'verify_analyses', verify_analyses)
+            __dc_gen__object_setattr__(self, 'vectorize', vectorize)
+            __dc_gen__object_setattr__(self, 'vectorize_fast_math', vectorize_fast_math)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -5394,6 +5406,8 @@ def _process_dataclass__133ba10598ef15fb2797de8ae21a440f5a0149aa():
                 'no_omit_fp',
                 'emit_eh_frame',
                 'verify_analyses',
+                'vectorize',
+                'vectorize_fast_math',
             ),
             return_type=None,
         )
@@ -5409,7 +5423,9 @@ def _process_dataclass__133ba10598ef15fb2797de8ae21a440f5a0149aa():
                 f"fast={self.fast!r}, "
                 f"no_omit_fp={self.no_omit_fp!r}, "
                 f"emit_eh_frame={self.emit_eh_frame!r}, "
-                f"verify_analyses={self.verify_analyses!r}"
+                f"verify_analyses={self.verify_analyses!r}, "
+                f"vectorize={self.vectorize!r}, "
+                f"vectorize_fast_math={self.vectorize_fast_math!r}"
                 ")"
             )
 
@@ -5419,7 +5435,7 @@ def _process_dataclass__133ba10598ef15fb2797de8ae21a440f5a0149aa():
 
 
 @_register(
-    installer_sha1='77d96bd82edc31f23d32ea61b342d6116fd3a415',
+    installer_sha1='f7d8a3ea93b90ad4b5452435dc5fb7d128d9caeb',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -5428,38 +5444,40 @@ def _process_dataclass__133ba10598ef15fb2797de8ae21a440f5a0149aa():
             " True, None, True, False, None, False, None), 'instance', 'value', False), (('mem', True, True, None, True"
             ", False, None, False, None), 'instance', 'value', False), (('gvn', True, True, None, True, False, None, Fa"
             "lse, None), 'instance', 'value', False), (('ifopt', True, True, None, True, False, None, False, None), 'in"
-            "stance', 'value', False), (('abi', True, True, None, True, False, None, False, None), 'instance', 'value',"
-            " False), (('isel', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('live"
-            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('spill', True, True, "
-            "None, True, False, None, False, None), 'instance', 'value', False), (('rega', True, True, None, True, Fals"
-            "e, None, False, None), 'instance', 'value', False), (('other', True, True, None, True, False, None, False,"
-            " None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, Fal"
-            "se), (), (False,), (False,), (None,), (None,)))"
+            "stance', 'value', False), (('vect', True, True, None, True, False, None, False, None), 'instance', 'value'"
+            ", False), (('abi', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('isel"
+            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('live', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'value', False), (('spill', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'value', False), (('rega', True, True, None, True, False, None, False, "
+            "None), 'instance', 'value', False), (('other', True, True, None, True, False, None, False, None), 'instanc"
+            "e', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,"
+            "), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.ir.options', 'DebugFlags'),
     ),
 )
-def _process_dataclass__77d96bd82edc31f23d32ea61b342d6116fd3a415():
+def _process_dataclass__f7d8a3ea93b90ad4b5452435dc5fb7d128d9caeb():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__abi__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__abi__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__cfg__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__gvn__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__ifopt__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__default__isel__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__live__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__isel__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__live__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__mem__ = __dc_gen__spec__.fields[3].default
-        __dc_gen__init__default__other__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__other__ = __dc_gen__spec__.fields[12].default
         __dc_gen__init__default__parse__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__rega__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__spill__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__rega__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__spill__ = __dc_gen__spec__.fields[10].default
         __dc_gen__init__default__ssa__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__vect__ = __dc_gen__spec__.fields[6].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -5479,6 +5497,7 @@ def _process_dataclass__77d96bd82edc31f23d32ea61b342d6116fd3a415():
                     self.mem == other.mem and
                     self.gvn == other.gvn and
                     self.ifopt == other.ifopt and
+                    self.vect == other.vect and
                     self.abi == other.abi and
                     self.isel == other.isel and
                     self.live == other.live and
@@ -5490,7 +5509,7 @@ def _process_dataclass__77d96bd82edc31f23d32ea61b342d6116fd3a415():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('parse', 'cfg', 'ssa', 'mem', 'gvn', 'ifopt', 'abi', 'isel', 'live', 'spill', 'rega', 'other'))
+        __dc_gen__frozen_field_names__ = frozenset(('parse', 'cfg', 'ssa', 'mem', 'gvn', 'ifopt', 'vect', 'abi', 'isel', 'live', 'spill', 'rega', 'other'))
 
         def __setattr__(
             self,
@@ -5521,6 +5540,7 @@ def _process_dataclass__77d96bd82edc31f23d32ea61b342d6116fd3a415():
                 self.mem,
                 self.gvn,
                 self.ifopt,
+                self.vect,
                 self.abi,
                 self.isel,
                 self.live,
@@ -5539,6 +5559,7 @@ def _process_dataclass__77d96bd82edc31f23d32ea61b342d6116fd3a415():
             mem=__dc_gen__init__default__mem__,
             gvn=__dc_gen__init__default__gvn__,
             ifopt=__dc_gen__init__default__ifopt__,
+            vect=__dc_gen__init__default__vect__,
             abi=__dc_gen__init__default__abi__,
             isel=__dc_gen__init__default__isel__,
             live=__dc_gen__init__default__live__,
@@ -5552,6 +5573,7 @@ def _process_dataclass__77d96bd82edc31f23d32ea61b342d6116fd3a415():
             __dc_gen__object_setattr__(self, 'mem', mem)
             __dc_gen__object_setattr__(self, 'gvn', gvn)
             __dc_gen__object_setattr__(self, 'ifopt', ifopt)
+            __dc_gen__object_setattr__(self, 'vect', vect)
             __dc_gen__object_setattr__(self, 'abi', abi)
             __dc_gen__object_setattr__(self, 'isel', isel)
             __dc_gen__object_setattr__(self, 'live', live)
@@ -5572,6 +5594,7 @@ def _process_dataclass__77d96bd82edc31f23d32ea61b342d6116fd3a415():
                 'mem',
                 'gvn',
                 'ifopt',
+                'vect',
                 'abi',
                 'isel',
                 'live',
@@ -5592,6 +5615,7 @@ def _process_dataclass__77d96bd82edc31f23d32ea61b342d6116fd3a415():
                 f"mem={self.mem!r}, "
                 f"gvn={self.gvn!r}, "
                 f"ifopt={self.ifopt!r}, "
+                f"vect={self.vect!r}, "
                 f"abi={self.abi!r}, "
                 f"isel={self.isel!r}, "
                 f"live={self.live!r}, "
@@ -7885,7 +7909,7 @@ def _process_dataclass__706829be0ab53ce02367ecaec9f14ab47002f47a():
 
 
 @_register(
-    installer_sha1='8864e1e9a4d9356efc14f1ab561d6fcefc481252',
+    installer_sha1='82c872d8c0036716e6bdbcf11544c14ddfe1381f',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -7918,15 +7942,17 @@ def _process_dataclass__706829be0ab53ce02367ecaec9f14ab47002f47a():
             "e, False, None), 'instance', 'value', False), (('prefer_high_slots', True, True, None, True, False, None, "
             "False, None), 'instance', 'value', False), (('scaled_mem_offsets', True, True, None, True, False, None, Fa"
             "lse, None), 'instance', 'value', False), (('has_rotate', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), ("
-            "), (False,), (False,), (None,), (None,)))"
+            ", 'instance', 'value', False), (('vbytes', True, True, None, True, False, None, False, None), 'instance', "
+            "'value', False), (('vsave_full', True, True, None, True, False, None, False, None), 'instance', 'value', F"
+            "alse)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), ("
+            "None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.ir.types', 'Target'),
     ),
 )
-def _process_dataclass__8864e1e9a4d9356efc14f1ab561d6fcefc481252():
+def _process_dataclass__82c872d8c0036716e6bdbcf11544c14ddfe1381f():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7964,6 +7990,8 @@ def _process_dataclass__8864e1e9a4d9356efc14f1ab561d6fcefc481252():
         __dc_gen__init__default__rsave__ = __dc_gen__spec__.fields[10].default
         __dc_gen__init__default__scaled_mem_offsets__ = __dc_gen__spec__.fields[31].default
         __dc_gen__init__default__two_addr__ = __dc_gen__spec__.fields[27].default
+        __dc_gen__init__default__vbytes__ = __dc_gen__spec__.fields[33].default
+        __dc_gen__init__default__vsave_full__ = __dc_gen__spec__.fields[34].default
         __dc_gen__init__default__windows__ = __dc_gen__spec__.fields[2].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
@@ -8010,13 +8038,15 @@ def _process_dataclass__8864e1e9a4d9356efc14f1ab561d6fcefc481252():
                     self.isel_needs_use_lists == other.isel_needs_use_lists and
                     self.prefer_high_slots == other.prefer_high_slots and
                     self.scaled_mem_offsets == other.scaled_mem_offsets and
-                    self.has_rotate == other.has_rotate
+                    self.has_rotate == other.has_rotate and
+                    self.vbytes == other.vbytes and
+                    self.vsave_full == other.vsave_full
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('name', 'apple', 'windows', 'gpr0', 'ngpr', 'fpr0', 'nfpr', 'rglob', 'nrglob', 'coldcall_clobber', 'rsave', 'nrsave', 'retregs', 'argregs', 'callclobber', 'memargs', 'abi0', 'abi1', 'isel', 'emitfn', 'emitfin', 'asmemitfn', 'asloc', 'assym', 'cansel', 'lse', 'popcnt', 'two_addr', 'has_scaled_lea', 'isel_needs_use_lists', 'prefer_high_slots', 'scaled_mem_offsets', 'has_rotate'))
+        __dc_gen__frozen_field_names__ = frozenset(('name', 'apple', 'windows', 'gpr0', 'ngpr', 'fpr0', 'nfpr', 'rglob', 'nrglob', 'coldcall_clobber', 'rsave', 'nrsave', 'retregs', 'argregs', 'callclobber', 'memargs', 'abi0', 'abi1', 'isel', 'emitfn', 'emitfin', 'asmemitfn', 'asloc', 'assym', 'cansel', 'lse', 'popcnt', 'two_addr', 'has_scaled_lea', 'isel_needs_use_lists', 'prefer_high_slots', 'scaled_mem_offsets', 'has_rotate', 'vbytes', 'vsave_full'))
 
         def __setattr__(
             self,
@@ -8074,6 +8104,8 @@ def _process_dataclass__8864e1e9a4d9356efc14f1ab561d6fcefc481252():
                 self.prefer_high_slots,
                 self.scaled_mem_offsets,
                 self.has_rotate,
+                self.vbytes,
+                self.vsave_full,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -8113,6 +8145,8 @@ def _process_dataclass__8864e1e9a4d9356efc14f1ab561d6fcefc481252():
             prefer_high_slots=__dc_gen__init__default__prefer_high_slots__,
             scaled_mem_offsets=__dc_gen__init__default__scaled_mem_offsets__,
             has_rotate=__dc_gen__init__default__has_rotate__,
+            vbytes=__dc_gen__init__default__vbytes__,
+            vsave_full=__dc_gen__init__default__vsave_full__,
         ):
             __dc_gen__object_setattr__(self, 'name', name)
             __dc_gen__object_setattr__(self, 'apple', apple)
@@ -8147,6 +8181,8 @@ def _process_dataclass__8864e1e9a4d9356efc14f1ab561d6fcefc481252():
             __dc_gen__object_setattr__(self, 'prefer_high_slots', prefer_high_slots)
             __dc_gen__object_setattr__(self, 'scaled_mem_offsets', scaled_mem_offsets)
             __dc_gen__object_setattr__(self, 'has_rotate', has_rotate)
+            __dc_gen__object_setattr__(self, 'vbytes', vbytes)
+            __dc_gen__object_setattr__(self, 'vsave_full', vsave_full)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -8188,6 +8224,8 @@ def _process_dataclass__8864e1e9a4d9356efc14f1ab561d6fcefc481252():
                 'prefer_high_slots',
                 'scaled_mem_offsets',
                 'has_rotate',
+                'vbytes',
+                'vsave_full',
             ),
             return_type=None,
         )
@@ -8228,7 +8266,9 @@ def _process_dataclass__8864e1e9a4d9356efc14f1ab561d6fcefc481252():
                 f"isel_needs_use_lists={self.isel_needs_use_lists!r}, "
                 f"prefer_high_slots={self.prefer_high_slots!r}, "
                 f"scaled_mem_offsets={self.scaled_mem_offsets!r}, "
-                f"has_rotate={self.has_rotate!r}"
+                f"has_rotate={self.has_rotate!r}, "
+                f"vbytes={self.vbytes!r}, "
+                f"vsave_full={self.vsave_full!r}"
                 ")"
             )
 
@@ -9405,6 +9445,224 @@ def _process_dataclass__f0551890b71b764818a7f91ae4958db9ea4ffbc4():
 
 
 @_register(
+    installer_sha1='b0df190a20e284df1c27f296788733515a328bc8',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False, False), ((('kind', True, True, None, True, False, None, False, None), 'instance', 'value', False"
+            "), (('aff', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('step', True"
+            ", True, None, True, False, None, False, None), 'instance', 'value', False), (('v', True, True, None, True,"
+            " False, None, False, None), 'instance', 'value', False), (('v0', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), Fal"
+            "se, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.qbe.opt.vect', '_Ii'),
+    ),
+)
+def _process_dataclass__b0df190a20e284df1c27f296788733515a328bc8():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__aff__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__step__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__v__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__v0__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.kind == other.kind and
+                    self.aff == other.aff and
+                    self.step == other.step and
+                    self.v == other.v and
+                    self.v0 == other.v0
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
+
+        def __init__(
+            self,
+            kind=__dc_gen__init__default__kind__,
+            aff=__dc_gen__init__default__aff__,
+            step=__dc_gen__init__default__step__,
+            v=__dc_gen__init__default__v__,
+            v0=__dc_gen__init__default__v0__,
+        ):
+            self.kind = kind
+            self.aff = aff
+            self.step = step
+            self.v = v
+            self.v0 = v0
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'kind',
+                'aff',
+                'step',
+                'v',
+                'v0',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"kind={self.kind!r}, "
+                f"aff={self.aff!r}, "
+                f"step={self.step!r}, "
+                f"v={self.v!r}, "
+                f"v0={self.v0!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='72163c7fbd96262615bc1d1d6d92a652e78d7ba1',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False, False), ((('p', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ", (('init', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('next_', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'value', False), (('isiv', True, True, None, T"
+            "rue, False, None, False, None), 'instance', 'value', False), (('step', True, True, None, True, False, None"
+            ", False, None), 'instance', 'value', False), (('redop', True, True, None, True, False, None, False, None),"
+            " 'instance', 'value', False), (('vphi', True, True, None, True, False, None, False, None), 'instance', 'va"
+            "lue', False), (('vnext', True, True, None, True, False, None, False, None), 'instance', 'value', False)), "
+            "False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (Non"
+            "e,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.qbe.opt.vect', '_Pi'),
+    ),
+)
+def _process_dataclass__72163c7fbd96262615bc1d1d6d92a652e78d7ba1():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__init__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__isiv__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__next___ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__redop__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__step__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__vnext__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__vphi__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.p == other.p and
+                    self.init == other.init and
+                    self.next_ == other.next_ and
+                    self.isiv == other.isiv and
+                    self.step == other.step and
+                    self.redop == other.redop and
+                    self.vphi == other.vphi and
+                    self.vnext == other.vnext
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
+
+        def __init__(
+            self,
+            p,
+            init=__dc_gen__init__default__init__,
+            next_=__dc_gen__init__default__next___,
+            isiv=__dc_gen__init__default__isiv__,
+            step=__dc_gen__init__default__step__,
+            redop=__dc_gen__init__default__redop__,
+            vphi=__dc_gen__init__default__vphi__,
+            vnext=__dc_gen__init__default__vnext__,
+        ):
+            self.p = p
+            self.init = init
+            self.next_ = next_
+            self.isiv = isiv
+            self.step = step
+            self.redop = redop
+            self.vphi = vphi
+            self.vnext = vnext
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'p',
+                'init',
+                'next_',
+                'isiv',
+                'step',
+                'redop',
+                'vphi',
+                'vnext',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"p={self.p!r}, "
+                f"init={self.init!r}, "
+                f"next_={self.next_!r}, "
+                f"isiv={self.isiv!r}, "
+                f"step={self.step!r}, "
+                f"redop={self.redop!r}, "
+                f"vphi={self.vphi!r}, "
+                f"vnext={self.vnext!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='11087008ca5f56c845b6af574136bad15477b6c4',
     spec_keys=(
         (
@@ -9705,7 +9963,7 @@ def _process_dataclass__87ac91823a71e1d8491376404cbb6003276d2445():
 
 
 @_register(
-    installer_sha1='2faf3d6f377aefa3b256ef32b8b4ddcbf8437968',
+    installer_sha1='be65490bc99127078211946ce1c94dab63c6ef83',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, True, False, False, False, False"
@@ -9727,60 +9985,61 @@ def _process_dataclass__87ac91823a71e1d8491376404cbb6003276d2445():
             "False, None), 'instance', 'value', False), (('regu_hi', True, True, None, True, False, 'u32', False, None)"
             ", 'instance', 'value', False), (('npm', True, True, None, True, False, 'i32', False, None), 'instance', 'v"
             "alue', False), (('pm_slot', True, True, None, True, False, 'u32', False, None), 'instance', 'value', False"
-            "), (('snap_pos', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('loop'"
-            ", True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('stmov', True, True, "
-            "None, True, False, 'i32', False, None), 'instance', 'value', False), (('stblk', True, True, None, True, Fa"
-            "lse, 'i32', False, None), 'instance', 'value', False), (('gpr0', True, True, None, True, False, 'i32', Fal"
-            "se, None), 'instance', 'value', False), (('gpr1', True, True, None, True, False, 'i32', False, None), 'ins"
-            "tance', 'value', False), (('fpr0', True, True, None, True, False, 'i32', False, None), 'instance', 'value'"
-            ", False), (('fpr1', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('nr"
-            "eg', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('gpr_lo', True, Tr"
-            "ue, None, True, False, 'u32', False, None), 'instance', 'value', False), (('gpr_hi', True, True, None, Tru"
-            "e, False, 'u32', False, None), 'instance', 'value', False), (('fpr_lo', True, True, None, True, False, 'u3"
-            "2', False, None), 'instance', 'value', False), (('fpr_hi', True, True, None, True, False, 'u32', False, No"
-            "ne), 'instance', 'value', False), (('two_addr', True, True, None, True, False, 'bool', False, None), 'inst"
-            "ance', 'value', False), (('fn', True, True, None, True, False, None, False, None), 'instance', 'value', 's"
-            "hort'), (('dumper', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('c"
-            "heck_abort', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')), False), (("
-            "False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None"
-            ",)))"
+            "), (('pm_slot_tid', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('sn"
+            "ap_pos', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('loop', True, "
+            "True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('stmov', True, True, None, Tr"
+            "ue, False, 'i32', False, None), 'instance', 'value', False), (('stblk', True, True, None, True, False, 'i3"
+            "2', False, None), 'instance', 'value', False), (('gpr0', True, True, None, True, False, 'i32', False, None"
+            "), 'instance', 'value', False), (('gpr1', True, True, None, True, False, 'i32', False, None), 'instance', "
+            "'value', False), (('fpr0', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False)"
+            ", (('fpr1', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('nreg', Tru"
+            "e, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('gpr_lo', True, True, None"
+            ", True, False, 'u32', False, None), 'instance', 'value', False), (('gpr_hi', True, True, None, True, False"
+            ", 'u32', False, None), 'instance', 'value', False), (('fpr_lo', True, True, None, True, False, 'u32', Fals"
+            "e, None), 'instance', 'value', False), (('fpr_hi', True, True, None, True, False, 'u32', False, None), 'in"
+            "stance', 'value', False), (('two_addr', True, True, None, True, False, 'bool', False, None), 'instance', '"
+            "value', False), (('fn', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), "
+            "(('dumper', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('check_abo"
+            "rt', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')), False), ((False,),"
+            " (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.regalloc.rega.state', '_Rega'),
     ),
 )
-def _process_dataclass__2faf3d6f377aefa3b256ef32b8b4ddcbf8437968():
+def _process_dataclass__be65490bc99127078211946ce1c94dab63c6ef83():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__check_abort__ = __dc_gen__spec__.fields[36].default
-        __dc_gen__init__default__dumper__ = __dc_gen__spec__.fields[35].default
-        __dc_gen__init__default__fn__ = __dc_gen__spec__.fields[34].default
-        __dc_gen__init__default__fpr0__ = __dc_gen__spec__.fields[26].default
-        __dc_gen__init__default__fpr1__ = __dc_gen__spec__.fields[27].default
-        __dc_gen__init__default__fpr_hi__ = __dc_gen__spec__.fields[32].default
-        __dc_gen__init__default__fpr_lo__ = __dc_gen__spec__.fields[31].default
+        __dc_gen__init__default__check_abort__ = __dc_gen__spec__.fields[37].default
+        __dc_gen__init__default__dumper__ = __dc_gen__spec__.fields[36].default
+        __dc_gen__init__default__fn__ = __dc_gen__spec__.fields[35].default
+        __dc_gen__init__default__fpr0__ = __dc_gen__spec__.fields[27].default
+        __dc_gen__init__default__fpr1__ = __dc_gen__spec__.fields[28].default
+        __dc_gen__init__default__fpr_hi__ = __dc_gen__spec__.fields[33].default
+        __dc_gen__init__default__fpr_lo__ = __dc_gen__spec__.fields[32].default
         __dc_gen__init__default__fpr_mask__ = __dc_gen__spec__.fields[15].default
-        __dc_gen__init__default__gpr0__ = __dc_gen__spec__.fields[24].default
-        __dc_gen__init__default__gpr1__ = __dc_gen__spec__.fields[25].default
-        __dc_gen__init__default__gpr_hi__ = __dc_gen__spec__.fields[30].default
-        __dc_gen__init__default__gpr_lo__ = __dc_gen__spec__.fields[29].default
+        __dc_gen__init__default__gpr0__ = __dc_gen__spec__.fields[25].default
+        __dc_gen__init__default__gpr1__ = __dc_gen__spec__.fields[26].default
+        __dc_gen__init__default__gpr_hi__ = __dc_gen__spec__.fields[31].default
+        __dc_gen__init__default__gpr_lo__ = __dc_gen__spec__.fields[30].default
         __dc_gen__init__default__gpr_mask__ = __dc_gen__spec__.fields[14].default
-        __dc_gen__init__default__loop__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__loop__ = __dc_gen__spec__.fields[22].default
         __dc_gen__init__default__npm__ = __dc_gen__spec__.fields[18].default
-        __dc_gen__init__default__nreg__ = __dc_gen__spec__.fields[28].default
+        __dc_gen__init__default__nreg__ = __dc_gen__spec__.fields[29].default
         __dc_gen__init__default__pm_slot__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__pm_slot_tid__ = __dc_gen__spec__.fields[20].default
         __dc_gen__init__default__regu_hi__ = __dc_gen__spec__.fields[17].default
         __dc_gen__init__default__regu_lo__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__rsave_mask__ = __dc_gen__spec__.fields[13].default
-        __dc_gen__init__default__snap_pos__ = __dc_gen__spec__.fields[20].default
-        __dc_gen__init__default__stblk__ = __dc_gen__spec__.fields[23].default
-        __dc_gen__init__default__stmov__ = __dc_gen__spec__.fields[22].default
-        __dc_gen__init__default__two_addr__ = __dc_gen__spec__.fields[33].default
+        __dc_gen__init__default__snap_pos__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__stblk__ = __dc_gen__spec__.fields[24].default
+        __dc_gen__init__default__stmov__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__two_addr__ = __dc_gen__spec__.fields[34].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
         __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
@@ -9813,6 +10072,7 @@ def _process_dataclass__2faf3d6f377aefa3b256ef32b8b4ddcbf8437968():
                     self.regu_hi == other.regu_hi and
                     self.npm == other.npm and
                     self.pm_slot == other.pm_slot and
+                    self.pm_slot_tid == other.pm_slot_tid and
                     self.snap_pos == other.snap_pos and
                     self.loop == other.loop and
                     self.stmov == other.stmov and
@@ -9859,6 +10119,7 @@ def _process_dataclass__2faf3d6f377aefa3b256ef32b8b4ddcbf8437968():
             regu_hi=__dc_gen__init__default__regu_hi__,
             npm=__dc_gen__init__default__npm__,
             pm_slot=__dc_gen__init__default__pm_slot__,
+            pm_slot_tid=__dc_gen__init__default__pm_slot_tid__,
             snap_pos=__dc_gen__init__default__snap_pos__,
             loop=__dc_gen__init__default__loop__,
             stmov=__dc_gen__init__default__stmov__,
@@ -9897,6 +10158,7 @@ def _process_dataclass__2faf3d6f377aefa3b256ef32b8b4ddcbf8437968():
             self.regu_hi = regu_hi
             self.npm = npm
             self.pm_slot = pm_slot
+            self.pm_slot_tid = pm_slot_tid
             self.snap_pos = snap_pos
             self.loop = loop
             self.stmov = stmov
@@ -9942,6 +10204,7 @@ def _process_dataclass__2faf3d6f377aefa3b256ef32b8b4ddcbf8437968():
                 'regu_hi',
                 'npm',
                 'pm_slot',
+                'pm_slot_tid',
                 'snap_pos',
                 'loop',
                 'stmov',
@@ -9999,6 +10262,7 @@ def _process_dataclass__2faf3d6f377aefa3b256ef32b8b4ddcbf8437968():
             parts.append(f"regu_hi={self.regu_hi!r}")
             parts.append(f"npm={self.npm!r}")
             parts.append(f"pm_slot={self.pm_slot!r}")
+            parts.append(f"pm_slot_tid={self.pm_slot_tid!r}")
             parts.append(f"snap_pos={self.snap_pos!r}")
             parts.append(f"loop={self.loop!r}")
             parts.append(f"stmov={self.stmov!r}")
@@ -10031,7 +10295,7 @@ def _process_dataclass__2faf3d6f377aefa3b256ef32b8b4ddcbf8437968():
 
 
 @_register(
-    installer_sha1='bcdd6f2cd65911c1652ce1451089a06c73c40cb3',
+    installer_sha1='14823cd869e43c59b98fefe2a603b1c232df0866',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, True, False, False, False, False"
@@ -10040,33 +10304,35 @@ def _process_dataclass__2faf3d6f377aefa3b256ef32b8b4ddcbf8437968():
             "nw', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('ew', True, True, "
             "None, True, False, 'i32', False, None), 'instance', 'value', False), (('tail_mask1', True, True, None, Tru"
             "e, False, 'i64', False, None), 'instance', 'value', False), (('tail_mask2', True, True, None, True, False,"
-            " 'i64', False, None), 'instance', 'value', False), (('cold_sites', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'factory', 'short'), (('mem', True, True, None, True, False, None, False, None), '"
-            "instance', 'factory', 'short'), (('idx_arr', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'factory', 'short'), (('widths_arr', True, True, None, True, False, None, False, None), 'instance', 'fac"
-            "tory', 'short'), (('used_arr', True, True, None, True, False, None, False, None), 'instance', 'factory', '"
-            "short'), (('use_w', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (("
-            "'kill_w', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('interf_w'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('live_w', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('slot_wi', True, True, None,"
-            " True, False, None, False, None), 'instance', 'factory', 'short'), (('slot_bit', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'factory', 'short'), (('all_ops', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'factory', 'short'), (('blk_jmp', True, True, None, True, False, None, False,"
-            " None), 'instance', 'factory', 'short'), (('colored_w', True, True, None, True, False, None, False, None),"
-            " 'instance', 'factory', 'short'), (('placed_pos', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'factory', 'short'), (('busy_w', True, True, None, True, False, None, False, None), 'instance', 'fa"
-            "ctory', 'short'), (('pos_wi', True, True, None, True, False, None, False, None), 'instance', 'factory', 's"
-            "hort'), (('pos_bit1', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), "
-            "(('pos_bit2', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('loc_a"
-            "rr', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short')), False), ((False,"
-            "), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            " 'i64', False, None), 'instance', 'value', False), (('tail_mask4', True, True, None, True, False, 'i64', F"
+            "alse, None), 'instance', 'value', False), (('cold_sites', True, True, None, True, False, None, False, None"
+            "), 'instance', 'factory', 'short'), (('mem', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'factory', 'short'), (('idx_arr', True, True, None, True, False, None, False, None), 'instance', 'factor"
+            "y', 'short'), (('widths_arr', True, True, None, True, False, None, False, None), 'instance', 'factory', 's"
+            "hort'), (('used_arr', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), "
+            "(('use_w', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('kill_w',"
+            " True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('interf_w', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('live_w', True, True, None,"
+            " True, False, None, False, None), 'instance', 'factory', 'short'), (('slot_wi', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'factory', 'short'), (('slot_bit', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'factory', 'short'), (('all_ops', True, True, None, True, False, None, False,"
+            " None), 'instance', 'factory', 'short'), (('blk_jmp', True, True, None, True, False, None, False, None), '"
+            "instance', 'factory', 'short'), (('colored_w', True, True, None, True, False, None, False, None), 'instanc"
+            "e', 'factory', 'short'), (('placed_pos', True, True, None, True, False, None, False, None), 'instance', 'f"
+            "actory', 'short'), (('busy_w', True, True, None, True, False, None, False, None), 'instance', 'factory', '"
+            "short'), (('pos_wi', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), ("
+            "('pos_bit1', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('pos_bi"
+            "t2', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('pos_bit4', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('loc_arr', True, True, "
+            "None, True, False, None, False, None), 'instance', 'factory', 'short')), False), ((False,), (), ('set_none"
+            "',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.regalloc.stack.wide', '_WideState'),
     ),
 )
-def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
+def _process_dataclass__14823cd869e43c59b98fefe2a603b1c232df0866():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10079,26 +10345,28 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
         __dc_gen__init__default__nw__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__tail_mask1__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__tail_mask2__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__factory__all_ops__ = __dc_gen__spec__.fields[17].default_factory
-        __dc_gen__init__factory__blk_jmp__ = __dc_gen__spec__.fields[18].default_factory
-        __dc_gen__init__factory__busy_w__ = __dc_gen__spec__.fields[21].default_factory
-        __dc_gen__init__factory__cold_sites__ = __dc_gen__spec__.fields[6].default_factory
-        __dc_gen__init__factory__colored_w__ = __dc_gen__spec__.fields[19].default_factory
-        __dc_gen__init__factory__idx_arr__ = __dc_gen__spec__.fields[8].default_factory
-        __dc_gen__init__factory__interf_w__ = __dc_gen__spec__.fields[13].default_factory
-        __dc_gen__init__factory__kill_w__ = __dc_gen__spec__.fields[12].default_factory
-        __dc_gen__init__factory__live_w__ = __dc_gen__spec__.fields[14].default_factory
-        __dc_gen__init__factory__loc_arr__ = __dc_gen__spec__.fields[25].default_factory
-        __dc_gen__init__factory__mem__ = __dc_gen__spec__.fields[7].default_factory
-        __dc_gen__init__factory__placed_pos__ = __dc_gen__spec__.fields[20].default_factory
-        __dc_gen__init__factory__pos_bit1__ = __dc_gen__spec__.fields[23].default_factory
-        __dc_gen__init__factory__pos_bit2__ = __dc_gen__spec__.fields[24].default_factory
-        __dc_gen__init__factory__pos_wi__ = __dc_gen__spec__.fields[22].default_factory
-        __dc_gen__init__factory__slot_bit__ = __dc_gen__spec__.fields[16].default_factory
-        __dc_gen__init__factory__slot_wi__ = __dc_gen__spec__.fields[15].default_factory
-        __dc_gen__init__factory__use_w__ = __dc_gen__spec__.fields[11].default_factory
-        __dc_gen__init__factory__used_arr__ = __dc_gen__spec__.fields[10].default_factory
-        __dc_gen__init__factory__widths_arr__ = __dc_gen__spec__.fields[9].default_factory
+        __dc_gen__init__default__tail_mask4__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__factory__all_ops__ = __dc_gen__spec__.fields[18].default_factory
+        __dc_gen__init__factory__blk_jmp__ = __dc_gen__spec__.fields[19].default_factory
+        __dc_gen__init__factory__busy_w__ = __dc_gen__spec__.fields[22].default_factory
+        __dc_gen__init__factory__cold_sites__ = __dc_gen__spec__.fields[7].default_factory
+        __dc_gen__init__factory__colored_w__ = __dc_gen__spec__.fields[20].default_factory
+        __dc_gen__init__factory__idx_arr__ = __dc_gen__spec__.fields[9].default_factory
+        __dc_gen__init__factory__interf_w__ = __dc_gen__spec__.fields[14].default_factory
+        __dc_gen__init__factory__kill_w__ = __dc_gen__spec__.fields[13].default_factory
+        __dc_gen__init__factory__live_w__ = __dc_gen__spec__.fields[15].default_factory
+        __dc_gen__init__factory__loc_arr__ = __dc_gen__spec__.fields[27].default_factory
+        __dc_gen__init__factory__mem__ = __dc_gen__spec__.fields[8].default_factory
+        __dc_gen__init__factory__placed_pos__ = __dc_gen__spec__.fields[21].default_factory
+        __dc_gen__init__factory__pos_bit1__ = __dc_gen__spec__.fields[24].default_factory
+        __dc_gen__init__factory__pos_bit2__ = __dc_gen__spec__.fields[25].default_factory
+        __dc_gen__init__factory__pos_bit4__ = __dc_gen__spec__.fields[26].default_factory
+        __dc_gen__init__factory__pos_wi__ = __dc_gen__spec__.fields[23].default_factory
+        __dc_gen__init__factory__slot_bit__ = __dc_gen__spec__.fields[17].default_factory
+        __dc_gen__init__factory__slot_wi__ = __dc_gen__spec__.fields[16].default_factory
+        __dc_gen__init__factory__use_w__ = __dc_gen__spec__.fields[12].default_factory
+        __dc_gen__init__factory__used_arr__ = __dc_gen__spec__.fields[11].default_factory
+        __dc_gen__init__factory__widths_arr__ = __dc_gen__spec__.fields[10].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
@@ -10118,6 +10386,7 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
                     self.ew == other.ew and
                     self.tail_mask1 == other.tail_mask1 and
                     self.tail_mask2 == other.tail_mask2 and
+                    self.tail_mask4 == other.tail_mask4 and
                     self.cold_sites == other.cold_sites and
                     self.mem == other.mem and
                     self.idx_arr == other.idx_arr and
@@ -10137,6 +10406,7 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
                     self.pos_wi == other.pos_wi and
                     self.pos_bit1 == other.pos_bit1 and
                     self.pos_bit2 == other.pos_bit2 and
+                    self.pos_bit4 == other.pos_bit4 and
                     self.loc_arr == other.loc_arr
                 )
             return NotImplemented
@@ -10153,6 +10423,7 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
             ew=__dc_gen__init__default__ew__,
             tail_mask1=__dc_gen__init__default__tail_mask1__,
             tail_mask2=__dc_gen__init__default__tail_mask2__,
+            tail_mask4=__dc_gen__init__default__tail_mask4__,
             cold_sites=__dc_gen__HAS_DEFAULT_FACTORY__,
             mem=__dc_gen__HAS_DEFAULT_FACTORY__,
             idx_arr=__dc_gen__HAS_DEFAULT_FACTORY__,
@@ -10172,6 +10443,7 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
             pos_wi=__dc_gen__HAS_DEFAULT_FACTORY__,
             pos_bit1=__dc_gen__HAS_DEFAULT_FACTORY__,
             pos_bit2=__dc_gen__HAS_DEFAULT_FACTORY__,
+            pos_bit4=__dc_gen__HAS_DEFAULT_FACTORY__,
             loc_arr=__dc_gen__HAS_DEFAULT_FACTORY__,
         ):
             self.first_slot = first_slot
@@ -10180,6 +10452,7 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
             self.ew = ew
             self.tail_mask1 = tail_mask1
             self.tail_mask2 = tail_mask2
+            self.tail_mask4 = tail_mask4
             self.cold_sites = __dc_gen__init__factory__cold_sites__() if cold_sites is __dc_gen__HAS_DEFAULT_FACTORY__ else cold_sites
             self.mem = __dc_gen__init__factory__mem__() if mem is __dc_gen__HAS_DEFAULT_FACTORY__ else mem
             self.idx_arr = __dc_gen__init__factory__idx_arr__() if idx_arr is __dc_gen__HAS_DEFAULT_FACTORY__ else idx_arr
@@ -10199,6 +10472,7 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
             self.pos_wi = __dc_gen__init__factory__pos_wi__() if pos_wi is __dc_gen__HAS_DEFAULT_FACTORY__ else pos_wi
             self.pos_bit1 = __dc_gen__init__factory__pos_bit1__() if pos_bit1 is __dc_gen__HAS_DEFAULT_FACTORY__ else pos_bit1
             self.pos_bit2 = __dc_gen__init__factory__pos_bit2__() if pos_bit2 is __dc_gen__HAS_DEFAULT_FACTORY__ else pos_bit2
+            self.pos_bit4 = __dc_gen__init__factory__pos_bit4__() if pos_bit4 is __dc_gen__HAS_DEFAULT_FACTORY__ else pos_bit4
             self.loc_arr = __dc_gen__init__factory__loc_arr__() if loc_arr is __dc_gen__HAS_DEFAULT_FACTORY__ else loc_arr
 
         __dc_gen__set_cls_attr__(
@@ -10214,6 +10488,7 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
                 'ew',
                 'tail_mask1',
                 'tail_mask2',
+                'tail_mask4',
                 'cold_sites',
                 'mem',
                 'idx_arr',
@@ -10233,6 +10508,7 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
                 'pos_wi',
                 'pos_bit1',
                 'pos_bit2',
+                'pos_bit4',
                 'loc_arr',
             ),
             return_type=None,
@@ -10247,6 +10523,7 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
             parts.append(f"ew={self.ew!r}")
             parts.append(f"tail_mask1={self.tail_mask1!r}")
             parts.append(f"tail_mask2={self.tail_mask2!r}")
+            parts.append(f"tail_mask4={self.tail_mask4!r}")
             if (s := __dc_gen__short_repr__(self.cold_sites)) is not None:
                 parts.append(f"cold_sites={s}")
             if (s := __dc_gen__short_repr__(self.mem)) is not None:
@@ -10285,6 +10562,8 @@ def _process_dataclass__bcdd6f2cd65911c1652ce1451089a06c73c40cb3():
                 parts.append(f"pos_bit1={s}")
             if (s := __dc_gen__short_repr__(self.pos_bit2)) is not None:
                 parts.append(f"pos_bit2={s}")
+            if (s := __dc_gen__short_repr__(self.pos_bit4)) is not None:
+                parts.append(f"pos_bit4={s}")
             if (s := __dc_gen__short_repr__(self.loc_arr)) is not None:
                 parts.append(f"loc_arr={s}")
             return (

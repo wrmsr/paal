@@ -33,6 +33,10 @@ class CompileOptions:
     emit_eh_frame: bool = False
     # Run differential verification snapshots inside `Analyses` on every reused fact.
     verify_analyses: bool = False
+    # Enable loop auto-vectorization pass (off by default to preserve upstream QBE output).
+    vectorize: bool = False
+    # Allow reassociation of floating-point reductions during auto-vectorization.
+    vectorize_fast_math: bool = False
 
     @classmethod
     def for_jit(
@@ -44,6 +48,8 @@ class CompileOptions:
             no_omit_fp: bool = False,
             emit_eh_frame: bool = False,
             verify_analyses: bool = False,
+            vectorize: bool = False,
+            vectorize_fast_math: bool = False,
     ) -> CompileOptions:
         return cls(
             ssa_input=True,
@@ -54,6 +60,8 @@ class CompileOptions:
             no_omit_fp=no_omit_fp,
             emit_eh_frame=emit_eh_frame,
             verify_analyses=verify_analyses,
+            vectorize=vectorize,
+            vectorize_fast_math=vectorize_fast_math,
         )
 
 
@@ -70,6 +78,7 @@ class DebugFlags:
     mem: bool = False    # M
     gvn: bool = False    # G
     ifopt: bool = False  # K
+    vect: bool = False   # V
     abi: bool = False    # A
     isel: bool = False   # I
     live: bool = False   # L
@@ -80,7 +89,7 @@ class DebugFlags:
     @classmethod
     def from_str(cls, spec: str) -> DebugFlags:
         letters = {c.upper() for c in spec if c.isalpha()}
-        known = {'P', 'C', 'N', 'M', 'G', 'K', 'A', 'I', 'L', 'S', 'R'}
+        known = {'P', 'C', 'N', 'M', 'G', 'K', 'V', 'A', 'I', 'L', 'S', 'R'}
         return cls(
             parse='P' in letters,
             cfg='C' in letters,
@@ -88,6 +97,7 @@ class DebugFlags:
             mem='M' in letters,
             gvn='G' in letters,
             ifopt='K' in letters,
+            vect='V' in letters,
             abi='A' in letters,
             isel='I' in letters,
             live='L' in letters,
@@ -105,6 +115,7 @@ class DebugFlags:
             self.mem or
             self.gvn or
             self.ifopt or
+            self.vect or
             self.abi or
             self.isel or
             self.live or

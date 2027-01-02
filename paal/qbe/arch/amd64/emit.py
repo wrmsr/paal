@@ -618,6 +618,10 @@ class _Amd64WinabiEmitfn(_Amd64TextEmitBase):
                 op = i.op
                 if op == O.div and req(i.to, i.arg1):
                     return True
+                if op in (O.vsubl, O.vsubd, O.vdivd) and req(i.to, i.arg1) and not req(i.arg0, i.to):
+                    return True
+                if O.vredaddl <= op <= O.vredaddd:
+                    return True
                 if op == O.sub and textonly and kbase(i.cls) == 1 and req(i.to, i.arg1) and not req(i.arg0, i.to):
                     return True
                 if op == O.neg and textonly and kbase(i.cls) == 1:

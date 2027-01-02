@@ -158,8 +158,6 @@ _IGNORED_EXACT_FLAGS: frozenset[str] = frozenset({
     '-fno-trapping-math',
     '-fsigned-zeros',
     '-fno-signed-zeros',
-    '-ffast-math',
-    '-fno-fast-math',
     '-fsemantic-interposition',
     '-fno-semantic-interposition',
     '-fplt',
@@ -168,10 +166,6 @@ _IGNORED_EXACT_FLAGS: frozenset[str] = frozenset({
     '-fno-ident',
     '-frecord-gcc-switches',
     '-fno-record-gcc-switches',
-    '-ftree-vectorize',
-    '-fno-tree-vectorize',
-    '-fvectorize',
-    '-fno-vectorize',
     '-fslp-vectorize',
     '-fno-slp-vectorize',
     '-fno-stack-protector',
@@ -515,6 +509,8 @@ class _ParseState:
     optimize: OptimizeConfig = dc.field(default_factory=OptimizeConfig)
     inline_override: bool | None = None
     unroll_override: bool | None = None
+    vectorize_override: bool | None = None
+    fast_math_override: bool | None = None
     lto_override: bool | None = None
     expand_libc_builtins_override: bool | None = None
     disabled_builtins: set[str] = dc.field(default_factory=set)
@@ -958,6 +954,20 @@ class GccArgParser:
             st.unroll_override = False
             return True
 
+        if tok in ('-ftree-vectorize', '-fvectorize'):
+            st.vectorize_override = True
+            return True
+        if tok in ('-fno-tree-vectorize', '-fno-vectorize'):
+            st.vectorize_override = False
+            return True
+
+        if tok == '-ffast-math':
+            st.fast_math_override = True
+            return True
+        if tok == '-fno-fast-math':
+            st.fast_math_override = False
+            return True
+
         if tok == '-flto' or tok.startswith('-flto='):
             st.lto_override = True
             return True
@@ -1339,6 +1349,10 @@ class GccArgParser:
             eff_opt = dc.replace(eff_opt, inline=st.inline_override)
         if st.unroll_override is not None:
             eff_opt = dc.replace(eff_opt, unroll=st.unroll_override)
+        if st.vectorize_override is not None:
+            eff_opt = dc.replace(eff_opt, vectorize=st.vectorize_override)
+        if st.fast_math_override is not None:
+            eff_opt = dc.replace(eff_opt, vectorize_fast_math=st.fast_math_override)
         if st.lto_override is not None:
             eff_opt = dc.replace(eff_opt, lto=st.lto_override)
         if st.expand_libc_builtins_override is not None:

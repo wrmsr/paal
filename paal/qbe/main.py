@@ -14,6 +14,7 @@ from .arch.arm64 import targ as arm64_targ
 from .arch.rv64 import targ as rv64_targ
 from .driver import Driver
 from .ir.check import nn
+from .ir.options import CompileOptions
 from .ir.options import DebugFlags
 from .ir.types import Target
 from .lite.check import QbeParseError
@@ -58,6 +59,12 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
     ap.add_argument('-d', metavar='<flags>', default='', help='dump debug information')
     ap.add_argument('-o', metavar='file', default='-', help='output to file')
     ap.add_argument('-t', metavar='<target>', default=None, help='generate for a target')
+    ap.add_argument('--vectorize', action='store_true', help='auto-vectorize counted loops')
+    ap.add_argument(
+        '--vectorize-fast-math',
+        action='store_true',
+        help='allow reassociating floating-point reductions during auto-vectorization',
+    )
     ap.add_argument('files', nargs='*', default=['-'])
     ns = ap.parse_args(argv)
 
@@ -86,10 +93,15 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
         outf = open(ns.o, 'w')  # noqa
 
     try:
+        options = CompileOptions(
+            vectorize=ns.vectorize,
+            vectorize_fast_math=ns.vectorize_fast_math,
+        )
         drv = Driver(
             target,
             outf,
             dbg,
+            options=options,
             debug=debug,
         )
 

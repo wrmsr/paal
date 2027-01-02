@@ -178,6 +178,8 @@ class QbeCodeGenerator(CodeGenerator):
             fast=optimize.qbe_fast,
             no_omit_fp=frame_pointer,
             emit_eh_frame=unwind_tables,
+            vectorize=optimize.vectorize,
+            vectorize_fast_math=optimize.vectorize_fast_math,
         )
 
         asm_out = AsmOut(ir_module.target.arch)
@@ -192,6 +194,8 @@ class QbeCodeGenerator(CodeGenerator):
             text_opts = CompileOptions(
                 fast=optimize.qbe_fast,
                 no_omit_fp=frame_pointer,
+                vectorize=optimize.vectorize,
+                vectorize_fast_math=optimize.vectorize_fast_math,
             )
             buf = io.StringIO()
             text_drv = Driver(qbe_target, buf, options=text_opts)

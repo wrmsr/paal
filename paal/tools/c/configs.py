@@ -70,6 +70,8 @@ class OptimizeConfig:
     expand_libc_builtins: bool = True
     disabled_builtins: frozenset[str] = frozenset()
     qbe_fast: bool = False
+    vectorize: bool = False
+    vectorize_fast_math: bool = False
     lto: bool = False
 
 

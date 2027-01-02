@@ -73,6 +73,7 @@ def _arm64_common() -> dict:
         asmemitfn=arm64_asmemitfn,
         cansel=True,
         scaled_mem_offsets=True,
+        vbytes=16,
     )
 
 

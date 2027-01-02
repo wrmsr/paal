@@ -32,6 +32,7 @@ from ..ir.types import CADDR
 from ..ir.types import KD
 from ..ir.types import KL
 from ..ir.types import KS
+from ..ir.types import KV
 from ..ir.types import KW
 from ..ir.types import MAY_ALIAS
 from ..ir.types import MUST_ALIAS
@@ -117,11 +118,13 @@ _LOADSZ: ta.Sequence[int] = tuple(_LOAD_SIZES.get(op, 0) for op in range(NOP))
 
 
 def loadsz(l: Ins) -> int:
+    if l.op == O.vload:
+        return 16
     sz = _LOADSZ[l.op]
     if sz > 0:
         return sz
     if sz:
-        return 8 if kwide(l.cls) else 4
+        return 16 if l.cls == KV else (8 if kwide(l.cls) else 4)
     return die('unreachable')
 
 
@@ -153,6 +156,7 @@ _MEMKIND: ta.Sequence[int] = tuple(
     _MBARRIER if op in (
         O.call,
         O.coldmap,
+        O.vstore,
     ) or is_atomic_op(op) else
     _MXXX
     for op in range(NOP)
@@ -795,7 +799,7 @@ class _LoadOpt:
         while b is not None:
             for n, i in enumerate(b.ins):
                 sz = _LOADSZ[i.op]
-                if not sz:
+                if not sz or i.cls == KV:
                     continue
                 if sz < 0:
                     sz = 8 if i.cls & 1 else 4

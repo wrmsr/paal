@@ -20,6 +20,7 @@ from ...ir.types import CBITS
 from ...ir.types import KD
 from ...ir.types import KL
 from ...ir.types import KS
+from ...ir.types import KV
 from ...ir.types import KW
 from ...ir.types import RCON
 from ...ir.types import RMEM
@@ -62,6 +63,12 @@ _PURE_STOP_OPS: ta.AbstractSet[int] = frozenset((
     O.swap,
     O.dbgloc,
     O.jtaddr,
+    O.vload,
+    O.vstore,
+    O.vredaddl,
+    O.vredandl,
+    O.vredorl,
+    O.vredxorl,
     *(op for op in range(NOP) if is_atomic_op(op)),
 ))
 
@@ -235,14 +242,14 @@ def _mem_span(
     """Return (is_write, base, off, size, is_slot, is_spill) for a memory load, store, or RSLOT copy."""
 
     op = i.op
-    if is_load(op):
+    if is_load(op) or op == O.vload:
         addr = _resolve_addr(i.arg0, fn, slot_fn)
         if addr is not None:
             base, off, is_slot, is_spill = addr
             return False, base, off, loadsz(i), is_slot, is_spill
         return None
 
-    if is_store(op):
+    if is_store(op) or op == O.vstore:
         addr = _resolve_addr(i.arg1, fn, slot_fn)
         if addr is not None:
             base, off, is_slot, is_spill = addr
@@ -250,7 +257,7 @@ def _mem_span(
         return None
 
     if op == O.copy:
-        sz = 8 if kwide(i.cls) else 4
+        sz = 16 if i.cls == KV else (8 if kwide(i.cls) else 4)
         if ref_type(i.to) == RSLOT and ref_type(i.arg0) != RSLOT and ref_type(i.arg0) != RMEM:
             return True, FP, slot_fn(i.to), sz, True, _is_spill_slot(i.to, fn)
         if ref_type(i.arg0) == RSLOT and is_reg(i.to):

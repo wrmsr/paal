@@ -4,6 +4,7 @@ import typing as ta
 
 from ...ir.ops import O
 from ...ir.ops import is_store
+from ...ir.types import KV
 from ...ir.types import RMEM
 from ...ir.types import RSLOT
 from ...ir.types import SLOT
@@ -46,7 +47,8 @@ def reuse_slots(
     sizes: dict[int, int] = {}
     for t in fn.tmp:
         if t.slot >= first_slot:
-            sizes[t.slot] = max(sizes.get(t.slot, 0), 1 + kwide(t.cls))
+            w = 4 if t.cls == KV else 1 + kwide(t.cls)
+            sizes[t.slot] = max(sizes.get(t.slot, 0), w)
 
     if not sizes:
         return False
@@ -149,7 +151,13 @@ def reuse_slots(
             ):
                 continue
 
-            width = 2 if i.op in (O.storel, O.stored) else 1 if is_store(i.op) else 1 + kwide(i.cls)
+            st = is_store(i.op) or i.op == O.vstore
+            width = (
+                4 if i.op in (O.vstore, O.vload) or i.cls == KV else
+                2 if i.op in (O.storel, O.stored) else
+                1 if st else
+                1 + kwide(i.cls)
+            )
             reads, kills, all_wr = access(to, width, True) if to_t in (RSLOT, RMEM) else (0, 0, 0)
             for aidx, r in ((0, a0), (1, a1)):
                 rt = ref_type(r)
@@ -157,7 +165,7 @@ def reuse_slots(
                     continue
                 if i.op == O.addr and rt == RSLOT and rsval(r) >= first_slot:
                     return False
-                is_wr = (is_store(i.op) and aidx == 1) or i.op == O.swap
+                is_wr = (st and aidx == 1) or i.op == O.swap
                 rd, kl, wr = access(r, width, is_wr)
                 reads |= rd
                 kills |= kl
@@ -252,6 +260,7 @@ def reuse_slots(
 
     extent = (fn.slot - first_slot + 1) & -2
     even_positions = ((1 << extent) - 1) // 3  # 010101...: starts aligned for an eight-byte value
+    even_positions_w4 = even_positions & ((1 << max(0, extent - 2)) - 1)  # aligned starts with pos + 3 < extent
     active_slots = [n for n in range(nslot) if (used >> n) & 1]
     active_slots.sort(key=lambda n: (-hot_weight[n], -cold_weight[n], n))
 
@@ -270,7 +279,9 @@ def reuse_slots(
         width = widths[n]
         mask = (1 << width) - 1
         free = ~busy
-        if width == 2:
+        if width == 4:
+            free &= (free >> 1) & (free >> 2) & (free >> 3) & even_positions_w4
+        elif width == 2:
             free &= (free >> 1) & even_positions  # both chunks free, with an aligned start
         if not free:
             return False

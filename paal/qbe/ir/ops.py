@@ -15,6 +15,7 @@ from .types import KE
 from .types import KL
 from .types import KM
 from .types import KS
+from .types import KV
 from .types import KW
 from .types import KX
 from .types import Op
@@ -238,6 +239,26 @@ class O(enum.IntEnum):
     xandm = enum.auto()  # internal amd64 memory-dest RMW: and{l,q} arg0, [arg1]
     xorm = enum.auto()  # internal amd64 memory-dest RMW: or{l,q} arg0, [arg1]
     xxorm = enum.auto()  # internal amd64 memory-dest RMW: xor{l,q} arg0, [arg1]
+
+    # Internal vector ops (class is KV for vector results; element type is carried by the opcode).
+    vload = enum.auto()
+    vstore = enum.auto()
+    vsplatl = enum.auto()
+    vsplatd = enum.auto()
+    vaddl = enum.auto()
+    vsubl = enum.auto()
+    vand = enum.auto()
+    vor = enum.auto()
+    vxor = enum.auto()
+    vaddd = enum.auto()
+    vsubd = enum.auto()
+    vmuld = enum.auto()
+    vdivd = enum.auto()
+    vredaddl = enum.auto()
+    vredandl = enum.auto()
+    vredorl = enum.auto()
+    vredxorl = enum.auto()
+    vredaddd = enum.auto()
 
 
 NOP = len(O)  # qbe NOp
@@ -483,6 +504,17 @@ OPS: tuple[OpRow, ...] = (
     ('xselfuo', 'eesdeesd', '0000000000', (0, 0, 0), 0),
 )
 
+
+def _tv(k: int, a0: str, a1: str) -> str:
+    """Build a 16-char argcls spec for a single-result-class op (slots 0..7 for arg0 and arg1)."""
+
+    s0 = ['e'] * 8
+    s1 = ['e'] * 8
+    s0[k] = a0
+    s1[k] = a1
+    return ''.join(s0) + ''.join(s1)
+
+
 PAAL_OPS: tuple[OpRow, ...] = (
     ('ldarl', 'emeeexee', '0000000001', (0, 0, 1), 0),
     ('stlrl', 'leeemeee', '0000000001', (0, 0, 1), 0),
@@ -535,6 +567,24 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('xandm', 'wleemmee', '0000000001', (0, 1, 0), 0),
     ('xorm', 'wleemmee', '0000000001', (0, 1, 0), 0),
     ('xxorm', 'wleemmee', '0000000001', (0, 1, 0), 0),
+    ('vload', _tv(KV, 'm', 'x'), '0000000001', (0, 0, 1), 0),
+    ('vstore', _tv(KW, 'v', 'm'), '0000000001', (0, 0, 1), 0),
+    ('vsplatl', _tv(KV, 'l', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vsplatd', _tv(KV, 'd', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vaddl', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
+    ('vsubl', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vand', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vor', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vxor', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
+    ('vaddd', _tv(KV, 'v', 'v'), '0001000000', (0, 0, 1), 0),
+    ('vsubd', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vmuld', _tv(KV, 'v', 'v'), '0001000000', (0, 0, 1), 0),
+    ('vdivd', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vredaddl', _tv(KL, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredandl', _tv(KL, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredorl', _tv(KL, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredxorl', _tv(KL, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredaddd', _tv(KD, 'v', 'x'), '0000000000', (0, 0, 1), 0),
 )
 
 ALL_OPS: tuple[OpRow, ...] = OPS + PAAL_OPS
@@ -545,9 +595,17 @@ _ARGCLS_LETTERS: ta.Mapping[str, int] = frozendict({
     'l': KL,
     's': KS,
     'd': KD,
+    'v': KV,
     'x': KX,
     'e': KE,
     'm': KM,
+})
+
+_KE4 = (KE, KE, KE, KE)
+_KV_ARGCLS: ta.Mapping[str, tuple[int, int]] = frozendict({
+    'load': (KM, KX),
+    'copy': (KV, KX),
+    'swap': (KV, KV),
 })
 
 
@@ -557,8 +615,8 @@ def _build_optab() -> list[Op]:
         Op(
             name='',
             argcls=(
-                (KW, KW, KW, KW),
-                (KW, KW, KW, KW),
+                (KW,) * 8,
+                (KW,) * 8,
             ),
         ),
     ]
@@ -568,10 +626,23 @@ def _build_optab() -> list[Op]:
         pyname = name + '_' if name in ('and', 'or') else name
         check(member.name == pyname, f'O enum out of sync with OPS at {name!r}')
         a = tuple(_ARGCLS_LETTERS[c] for c in t)
+        ac0: tuple[int, ...]
+        ac1: tuple[int, ...]
+        if len(a) == 8:
+            if (kv := _KV_ARGCLS.get(name)) is not None:
+                ac0 = (*a[:4], KE, KE, KE, kv[0])
+                ac1 = (*a[4:], KE, KE, KE, kv[1])
+            else:
+                ac0 = a[:4] + _KE4
+                ac1 = a[4:] + _KE4
+        else:
+            check(len(a) == 16, f'invalid argcls spec length {len(a)} for {name!r}')
+            ac0 = a[:8]
+            ac1 = a[8:]
         fb = tuple(c == '1' for c in f)
         tab.append(Op(
             name=name,
-            argcls=(ta.cast('tuple[int, int, int, int]', a[:4]), ta.cast('tuple[int, int, int, int]', a[4:])),
+            argcls=(ac0, ac1),
             canfold=fb[0],
             hasid=fb[1],
             idval=int(fb[2]),
@@ -600,6 +671,10 @@ def is_store(o: int) -> bool:
 
 def is_load(o: int) -> bool:
     return O.loadsb <= o <= O.load
+
+
+def is_vec(o: int) -> bool:
+    return O.vload <= o <= O.vredaddd
 
 
 def is_alloc(o: int) -> bool:

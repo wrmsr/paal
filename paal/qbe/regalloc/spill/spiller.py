@@ -13,6 +13,7 @@ from ...ir.insbuf import InsBuf
 from ...ir.insbuf import emit
 from ...ir.insbuf import emiti
 from ...ir.ops import O
+from ...ir.types import KV
 from ...ir.types import RCALL
 from ...ir.types import RMEM
 from ...ir.types import RTMP
@@ -122,7 +123,15 @@ class _Spill:
         if s == -1:
             # specific to NAlign == 3; nice logic to pack stack slots on demand, there can be only one hole and slot4
             # points to it (invariant: slot4 <= slot8)
-            if kwide(self._tmp[t].cls):
+            cls = self._tmp[t].cls
+            if cls == KV:
+                # vector slot: T.vbytes bytes, 8-byte aligned (emitters use unaligned / fixed-up moves)
+                sz = self._target.vbytes // 4
+                s = self._slot8
+                if self._slot4 == self._slot8:
+                    self._slot4 += sz
+                self._slot8 += sz
+            elif kwide(cls):
                 s = self._slot8
                 if self._slot4 == self._slot8:
                     self._slot4 += 2
@@ -296,7 +305,9 @@ class _Spill:
 
     def _store(self, r: Ref, s: int) -> None:
         if s != -1:
-            emit(self._buf, O.storew + self._tmp[ref_val(r)].cls, 0, R, r, SLOT(s))
+            cls = self._tmp[ref_val(r)].cls
+            op = O.vstore if cls == KV else O.storew + cls
+            emit(self._buf, op, 0, R, r, SLOT(s))
 
     def _regcpy(self, i: Ins) -> bool:
         return i.op == O.copy and is_reg(i.arg0)
@@ -332,6 +343,12 @@ class _Spill:
         ):
             call_ins = b.ins[i - 1]
             v.r &= ~nn(t_.retregs)(call_ins.arg1, None)
+            if t_.vbytes and not t_.vsave_full:
+                # On ABIs where callee-saved FP regs only preserve 64 bits (e.g. arm64 d8..d15),
+                # never keep full-width KV temporaries live in registers across a call.
+                for t_live in v.tmps():
+                    if self._tmp[t_live].cls == KV:
+                        v.clr(t_live)
             self._call_position = i - 1
             if call_ins.op == O.call and t_.callclobber is not None:
                 mc = self._mc
@@ -671,7 +688,9 @@ class _Spill:
                             if not b.in_.has(vt):
                                 self._slot(vt)
                             elif self._tmp[vt].slot == -1:
-                                if kbase(self._tmp[vt].cls) == 0:
+                                if not t_.vsave_full and self._tmp[vt].cls == KV:
+                                    self._slot(vt)
+                                elif kbase(self._tmp[vt].cls) == 0:
                                     seen_gpr += 1
                                     if seen_gpr > lim_gpr:
                                         self._slot(vt)

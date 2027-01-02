@@ -93,6 +93,7 @@ def _amd64_common() -> dict:
         has_scaled_lea=True,
         isel_needs_use_lists=False,
         prefer_high_slots=True,
+        vbytes=16,
     )
 
 
@@ -171,6 +172,7 @@ def t_amd64_win(*, popcnt: bool = False) -> Target:
         t = Target(
             name='amd64_win',
             windows=True,
+            vsave_full=True,
             emitfin=pe_emitfin,
             asloc='L',
             abi1=amd64_winabi_abi,

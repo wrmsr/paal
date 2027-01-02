@@ -61,6 +61,14 @@ def _cmd_probe(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _opt_from_ns(ns: argparse.Namespace) -> OptimizeConfig:
+    return OptimizeConfig(
+        level=ns.opt_level,
+        vectorize=bool(ns.vectorize),
+        vectorize_fast_math=bool(ns.vectorize_fast_math),
+    )
+
+
 def _cmd_dump_ir(ns: argparse.Namespace) -> int:
     bundle = _load_bundle_or_default(ns.bundle, ns.target)
     pp = dc.replace(
@@ -71,7 +79,7 @@ def _cmd_dump_ir(ns: argparse.Namespace) -> int:
     cfg = CompileConfig(
         target=bundle.target,
         preprocess=pp,
-        optimize=OptimizeConfig(level=ns.opt_level),
+        optimize=_opt_from_ns(ns),
         debug_info=bool(ns.debug),
     )
     drv = CompilerDriver()
@@ -90,7 +98,7 @@ def _cmd_dump_qbe(ns: argparse.Namespace) -> int:
     cfg = CompileConfig(
         target=bundle.target,
         preprocess=pp,
-        optimize=OptimizeConfig(level=ns.opt_level),
+        optimize=_opt_from_ns(ns),
         emit_il_text=True,
         emit_asm_text=ns.asm,
     )
@@ -113,7 +121,7 @@ def _cmd_compile(ns: argparse.Namespace) -> int:
     cfg = CompileConfig(
         target=bundle.target,
         preprocess=pp,
-        optimize=OptimizeConfig(level=ns.opt_level),
+        optimize=_opt_from_ns(ns),
         debug_info=bool(ns.debug),
     )
     drv = CompilerDriver()
@@ -136,7 +144,7 @@ def _cmd_build(ns: argparse.Namespace) -> int:
     compile_cfg = CompileConfig(
         target=bundle.target,
         preprocess=pp,
-        optimize=OptimizeConfig(level=ns.opt_level),
+        optimize=_opt_from_ns(ns),
         debug_info=bool(ns.debug),
         pic=out_kind is OutputKind.SHARED_LIB,
     )
@@ -204,6 +212,12 @@ def _add_common_compile_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument('--include-dir', action='append', default=[], help='Additional include directory')
     ap.add_argument('--define', action='append', default=[], help='Macro definition NAME or NAME=VALUE')
     ap.add_argument('--opt-level', type=int, default=1, help='IR optimization level (0 or 1)')
+    ap.add_argument('--vectorize', action='store_true', help='Enable QBE loop auto-vectorization')
+    ap.add_argument(
+        '--vectorize-fast-math',
+        action='store_true',
+        help='Allow reassociating FP reductions during auto-vectorization',
+    )
     ap.add_argument('-g', '--debug', action='store_true', help='Emit DWARF v4 .debug_line debug info')
 
 

@@ -42,6 +42,7 @@ from ...ir.types import CIULT
 from ...ir.types import KD
 from ...ir.types import KL
 from ...ir.types import KS
+from ...ir.types import KV
 from ...ir.types import KW
 from ...ir.types import NCMPI
 from ...ir.types import RCON
@@ -165,7 +166,21 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.storeb, _KA, 'movb %B0, %M1'),
         (O.stores, _KA, 'movss %S0, %M1'),
         (O.stored, _KA, 'movsd %D0, %M1'),
+        (O.load, KV, 'movups %M0, %='),
         (O.load, _KA, 'mov%k %M0, %='),
+        (O.vload, KV, 'movups %M0, %='),
+        (O.vstore, _KA, 'movups %0, %M1'),
+        (O.vsplatl, KV, 'movq %L0, %=\n\tpunpcklqdq %=, %='),
+        (O.vsplatd, KV, '-unpcklpd %=, %='),
+        (O.vaddl, KV, '+paddq %1, %='),
+        (O.vsubl, KV, '-psubq %1, %='),
+        (O.vand, KV, '+pand %1, %='),
+        (O.vor, KV, '+por %1, %='),
+        (O.vxor, KV, '+pxor %1, %='),
+        (O.vaddd, KV, '+addpd %1, %='),
+        (O.vsubd, KV, '-subpd %1, %='),
+        (O.vmuld, KV, '+mulpd %1, %='),
+        (O.vdivd, KV, '-divpd %1, %='),
         (O.ldarl, KL, 'movq %M0, %L='),
         (O.ldarw, _KI, 'movl %M0, %W='),
         (O.ldarh, _KI, 'movzwl %M0, %W='),
@@ -254,12 +269,19 @@ def omap_format(op: int, cls: int) -> str | None:
     return None
 
 
-# that search's answer for every op in the table and each of the four classes
+# that search's answer for every op in the table and each supported class
 OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
     (int(op), cls): fmt
     for op in sorted({o for o, _, _ in OMAP if o != NOP})
-    for cls in (KW, KL, KS, KD)
+    for cls in (KW, KL, KS, KD, KV)
     if (fmt := omap_format(op, cls)) is not None
+})
+
+_VRED_INT_FMT: ta.Mapping[int, str] = frozendict({
+    O.vredaddl: 'paddq %0, %%xmm15',
+    O.vredandl: 'pand %0, %%xmm15',
+    O.vredorl: 'por %0, %%xmm15',
+    O.vredxorl: 'pxor %0, %%xmm15',
 })
 
 CMOV: ta.Mapping[int, tuple[str, str]] = frozendict({
@@ -432,6 +454,25 @@ class Amd64EmitBase(Abstract):
             self._emitneg(i, e)
             return
 
+        if i.op in (O.vsubl, O.vsubd, O.vdivd):
+            if req(i.to, i.arg1) and not req(i.to, i.arg0):
+                self._emitcopy(TMP(XMM15), i.arg1, KV, e)
+                i = Ins(i.op, i.cls, i.to, i.arg0, TMP(XMM15))
+            self._emit_table(i, e)
+            return
+
+        if i.op == O.vredaddd:
+            self._emitcopy(i.to, i.arg0, KV, e)
+            self._emitf('movhlps %=, %%xmm15', i, e)
+            self._emitf('addsd %%xmm15, %=', i, e)
+            return
+
+        if O.vredaddl <= i.op <= O.vredxorl:
+            self._emitf('pshufd $238, %0, %%xmm15', i, e)
+            self._emitf(_VRED_INT_FMT[i.op], i, e)
+            self._emitf('movq %%xmm15, %L=', i, e)
+            return
+
         if i.op == O.div:
             # use xmm15 to adjust the instruction when the conversion to 2-address in emitf() would fail
             if req(i.to, i.arg1):
@@ -449,6 +490,17 @@ class Amd64EmitBase(Abstract):
             if req(i.to, i.arg0):
                 return
             t0 = rtype(i.arg0)
+            if i.cls == KV:
+                # whole-register moves; spill slots are only guaranteed 8-byte alignment
+                if is_reg(i.to) and t0 == RTMP:
+                    self._emitf('movaps %0, %=', i, e)
+                elif is_reg(i.to) or t0 == RTMP:
+                    self._emitf('movups %0, %=', i, e)
+                else:
+                    self._emitf('movups %0, %%xmm15', i, e)
+                    self._emitf('movups %%xmm15, %=', i, e)
+                return
+
             if kbase(i.cls) == 1 and t0 == RCON:
                 check(e.fn.con[ref_val(i.arg0)].type == CBITS and e.fn.con[ref_val(i.arg0)].bits == 0)
                 if is_reg(i.to):
@@ -584,7 +636,7 @@ class Amd64EmitBase(Abstract):
             # (not in the table - or a class that is none of the four, which the search has its own answer for)
             fmt = omap_format(i.op, i.cls)
             if fmt is None:
-                die(f'no match for {optab[i.op].name}({"wlsd"[i.cls]})')
+                die(f'no match for {optab[i.op].name}({"wlsd???v"[i.cls]})')
 
         self._emitf(fmt, i, e)
 

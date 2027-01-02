@@ -146,7 +146,7 @@ def sink_cold_spills(
                                     u_set.add(si)
                 continue
 
-            is_st_op = is_store(op)
+            is_st_op = is_store(op) or op == O.vstore
             is_st = is_st_op or (op == O.copy and ref_type(ins.to) == RSLOT)
             r0 = ins.arg0
             r0t = ref_type(r0)
@@ -321,7 +321,7 @@ def sink_cold_spills(
             ins for ins in b.ins
             if not (
                 (
-                    is_store(ins.op) and
+                    (is_store(ins.op) or ins.op == O.vstore) and
                     ref_type(ins.arg1) == RSLOT and
                     (sv := rsval(ins.arg1)) >= first_slot and
                     sunk_slots.has(sv - first_slot)

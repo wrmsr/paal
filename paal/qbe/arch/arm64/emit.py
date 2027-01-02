@@ -32,6 +32,7 @@ from ...ir.types import CBITS
 from ...ir.types import KD
 from ...ir.types import KL
 from ...ir.types import KS
+from ...ir.types import KV
 from ...ir.types import KW
 from ...ir.types import NCMP
 from ...ir.types import RCON
@@ -65,6 +66,8 @@ from .emitbase import JTBIT
 from .emitbase import JZERO
 from .emitbase import LOGICAL_OPS
 from .emitbase import V31
+from .emitbase import VEC_BIN_OPS
+from .emitbase import VEC_RED_INT_OPS
 from .emitbase import Arm64EmitBase
 from .emitbase import Arm64EmitEnv
 from .emitbase import Cas0Key
@@ -76,6 +79,7 @@ from .emitbase import mem_operand
 from .emitbase import mem_reg_operand
 from .emitbase import movwide_ops
 from .emitbase import rname
+from .emitbase import vreg_idx
 from .isel import arm64_logimm
 from .pair import XZR_REG
 from .pair import MemPair
@@ -133,6 +137,10 @@ class _Arm64Emitfn(Arm64EmitBase):
 
                 if c == 'D':
                     k = KD
+                    continue
+
+                if c == 'Q':
+                    k = KV
                     continue
 
                 break
@@ -471,6 +479,49 @@ class _Arm64Emitfn(Arm64EmitBase):
     def _emit_jtaddr(self, i: Ins, e: Arm64EmitEnv) -> None:
         check(is_reg(i.to))
         nn(e.f).write(f'\tadr\t{rname(ref_val(i.to), KL)}, {self._target.asloc}jt{e.jt0 + rsval(i.arg0)}\n')
+
+    def _emit_vec(self, i: Ins, e: Arm64EmitEnv) -> None:
+        f = nn(e.f)
+        op = i.op
+        if op == O.vsplatl:
+            check(is_reg(i.arg0))
+            f.write(f'\tdup\tv{vreg_idx(i.to)}.2d, {rname(ref_val(i.arg0), KL)}\n')
+            return
+
+        if op == O.vsplatd:
+            f.write(f'\tdup\tv{vreg_idx(i.to)}.2d, v{vreg_idx(i.arg0)}.d[0]\n')
+            return
+
+        if op == O.vredaddd:
+            f.write(f'\tfaddp\td{vreg_idx(i.to)}, v{vreg_idx(i.arg0)}.2d\n')
+            return
+
+        if (red_mn := VEC_RED_INT_OPS.get(op)) is not None:
+            check(is_reg(i.to))
+            to = rname(ref_val(i.to), KL)
+            s = vreg_idx(i.arg0)
+            f.write(
+                f'\tmov\t{to}, v{s}.d[0]\n'
+                f'\tmov\tx17, v{s}.d[1]\n'
+                f'\t{red_mn}\t{to}, {to}, x17\n',
+            )
+            return
+
+        if op == O.copy:
+            f.write(f'\tmov\tv{vreg_idx(i.to)}.16b, v{vreg_idx(i.arg0)}.16b\n')
+            return
+
+        if op == O.swap:
+            a, b = vreg_idx(i.arg0), vreg_idx(i.arg1)
+            f.write(
+                f'\tmov\tv31.16b, v{a}.16b\n'
+                f'\tmov\tv{a}.16b, v{b}.16b\n'
+                f'\tmov\tv{b}.16b, v31.16b\n',
+            )
+            return
+
+        mnem, arr = VEC_BIN_OPS[op]
+        f.write(f'\t{mnem}\tv{vreg_idx(i.to)}.{arr}, v{vreg_idx(i.arg0)}.{arr}, v{vreg_idx(i.arg1)}.{arr}\n')
 
     def _emit_epilogue(self, e: Arm64EmitEnv, omit_fp: bool, rclob_plan: list[tuple[str, int, int, int]]) -> None:
         f = nn(e.f)

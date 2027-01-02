@@ -190,6 +190,7 @@ SCASB = 12
 SATOMIC_RMW = 13
 SCMPXCHG = 14
 SPOPCNT = 15
+SVSPLAT = 16
 
 
 def _selkind(op: int) -> int:
@@ -213,10 +214,14 @@ def _selkind(op: int) -> int:
         return SCMPXCHG
     if op == O.nop:
         return SNOP
-    if is_store(op) or is_atomic_store(op):
+    if is_store(op) or op == O.vstore or is_atomic_store(op):
         return SSTORE
-    if is_load(op) or is_atomic_load(op):
+    if is_load(op) or op == O.vload or is_atomic_load(op):
         return SLOAD
+    if op in (O.vsplatl, O.vsplatd):
+        return SVSPLAT
+    if O.vaddl <= op <= O.vredaddd:
+        return SEMIT
 
     if op in (
             O.dbgloc,
@@ -274,7 +279,7 @@ ZFLAG: ta.Sequence[bool] = tuple(bool(o.zflag) for o in amd64_op())
 LFLAG: ta.Sequence[bool] = tuple(bool(o.lflag) for o in amd64_op())
 SHIFTS: ta.AbstractSet[int] = frozenset((O.shl, O.shr, O.sar))
 MEM_CLOBBER: ta.Sequence[bool] = tuple(
-    is_store(op) or is_atomic_op(op) or op in (
+    is_store(op) or op == O.vstore or is_atomic_op(op) or op in (
         O.call,
         O.coldmap,
         O.salloc,

@@ -47,6 +47,7 @@ from .opt import load
 from .opt import mem
 from .opt import remat
 from .opt import simpl
+from .opt import vect
 from .regalloc import rega
 from .regalloc import spill
 from .regalloc import stack
@@ -284,6 +285,23 @@ class Driver:
                     analyses.ensure_use_lists('after_ifconvert')
                     analyses.ensure_dom('after_ifconvert')
                 ssa.ssacheck(fn)
+
+        if not fast and self.options.vectorize and t_.vbytes:
+            analyses.ensure_use_lists('before_vect')
+            if vect.vectorize(
+                    fn,
+                    t_,
+                    fast_math=self.options.vectorize_fast_math,
+                    dumper=self._dumper,
+                    check_abort=check_abort,
+            ):
+                analyses.invalidate_cfg()
+                analyses.invalidate_uses()
+                analyses.ensure_cfg('after_vect')
+                analyses.ensure_use_lists('after_vect')
+                analyses.ensure_dom('after_vect')
+                if not trusted:
+                    ssa.ssacheck(fn)
 
     def _run_isel_phase(
             self,

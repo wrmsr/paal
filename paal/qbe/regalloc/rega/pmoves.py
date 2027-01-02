@@ -5,6 +5,7 @@ from ...ir.check import nn
 from ...ir.insbuf import emit
 from ...ir.ops import O
 from ...ir.types import KL
+from ...ir.types import KV
 from ...ir.types import RCALL
 from ...ir.types import RSLOT
 from ...ir.types import RTMP
@@ -73,13 +74,16 @@ def pmcycle(ra: _Rega, path: list[Pm], start: int, used: int) -> None:
             ra.regu_hi = (ra.regu_hi & U32_MASK) | (1 << (r - 32))
         scratch = TMP(r)
     else:
-        # Cycles never overlap in the emitted sequence. A single aligned eight-byte
-        # slot per function suffices, even if the whole register bank is live.
+        # Cycles never overlap in the emitted sequence. A single aligned slot per
+        # function suffices (16 bytes already reserved), even if the whole bank is live.
+        fn = nn(ra.fn)
         if ra.pm_slot == R:
-            fn = nn(ra.fn)
             ra.pm_slot = SLOT(fn.slot)
-            fn.tmp.append(Tmp(cls=KL, slot=fn.slot))  # include it in stack coloring
+            ra.pm_slot_tid = len(fn.tmp)
+            fn.tmp.append(Tmp(cls=KV if k == KV else KL, slot=fn.slot))  # include it in stack coloring
             fn.slot += 4  # keep the frame 16-byte aligned
+        elif k == KV:
+            fn.tmp[ra.pm_slot_tid].cls = KV
         scratch = ra.pm_slot
 
     last = path[-1]

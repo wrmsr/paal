@@ -28,6 +28,8 @@ from ....asm.arch.arm64.operands import Arm64RegShift
 from ....asm.arch.arm64.operands import Arm64ShiftedImmediate
 from ....asm.arch.arm64.operands import Arm64ShiftKind
 from ....asm.arch.arm64.operands import Arm64SysReg
+from ....asm.arch.arm64.operands import Arm64VecElem
+from ....asm.arch.arm64.operands import Arm64VecElemKind
 from ....asm.arch.arm64.registers import Arm64Register
 from ....asm.arch.arm64.registers import Arm64Registers
 from ....asm.labels import Label
@@ -67,6 +69,7 @@ from ...ir.types import CBITS
 from ...ir.types import KD
 from ...ir.types import KL
 from ...ir.types import KS
+from ...ir.types import KV
 from ...ir.types import KW
 from ...ir.types import KX
 from ...ir.types import NCMP
@@ -101,6 +104,8 @@ from .emitbase import JTBIT
 from .emitbase import JZERO
 from .emitbase import LOGICAL_OPS
 from .emitbase import V31
+from .emitbase import VEC_BIN_OPS
+from .emitbase import VEC_RED_INT_OPS
 from .emitbase import Arm64EmitBase
 from .emitbase import Arm64EmitEnv
 from .emitbase import Id0Key
@@ -108,6 +113,7 @@ from .emitbase import mem_operand
 from .emitbase import mem_reg_operand
 from .emitbase import movwide_ops
 from .emitbase import rname
+from .emitbase import vreg_idx
 from .isel import arm64_logimm
 from .pair import XZR_REG
 from .pair import MemPair
@@ -149,15 +155,21 @@ _KOVERRIDES: ta.Mapping[str, int] = frozendict({
     'L': KL,
     'S': KS,
     'D': KD,
+    'Q': KV,
 })
 
 
 _REGISTER_TABLE = frozendict({
     **{(r, k): _REGISTERS[rname(r, k)] for r in range(R0, LR + 1) for k in (KX, KW, KL)},
-    **{(r, k): _REGISTERS[rname(r, k)] for r in range(V0, V30 + 1) for k in (KX, KS, KD)},
-    **{(V31, k): _REGISTERS[rname(V31, k)] for k in (KS, KD)},
+    **{(r, k): _REGISTERS[rname(r, k)] for r in range(V0, V30 + 1) for k in (KX, KS, KD, KV)},
+    **{(V31, k): _REGISTERS[rname(V31, k)] for k in (KS, KD, KV)},
     (SP, KL): _SP,
 })
+
+_V16B: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.16b'] for n in range(32))
+_V2D: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.2d'] for n in range(32))
+_VD0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.D, 0) for n in range(32))
+_VD1: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.D, 1) for n in range(32))
 
 
 def _reg(r: int, k: int) -> Arm64Register:
@@ -566,6 +578,46 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
         check(is_reg(i.to))
         self._rec = None  # PC-relative patch: never memoize
         self._asm.emit('adr', _reg(ref_val(i.to), KL), self._jt_label(rsval(i.arg0)))
+
+    def _emit_vec(self, i: Ins, e: Arm64EmitEnv) -> None:
+        emit = self._emit
+        op = i.op
+        if op == O.vsplatl:
+            check(is_reg(i.arg0))
+            emit('dup', _V2D[vreg_idx(i.to)], _reg(ref_val(i.arg0), KL))
+            return
+
+        if op == O.vsplatd:
+            emit('dup', _V2D[vreg_idx(i.to)], _VD0[vreg_idx(i.arg0)])
+            return
+
+        if op == O.vredaddd:
+            emit('faddp', _reg(ref_val(i.to), KD), _V2D[vreg_idx(i.arg0)])
+            return
+
+        if (red_mn := VEC_RED_INT_OPS.get(op)) is not None:
+            check(is_reg(i.to))
+            to = _reg(ref_val(i.to), KL)
+            s = vreg_idx(i.arg0)
+            emit('mov', to, _VD0[s])
+            emit('mov', _X17, _VD1[s])
+            emit(red_mn, to, to, _X17)
+            return
+
+        if op == O.copy:
+            emit('mov', _V16B[vreg_idx(i.to)], _V16B[vreg_idx(i.arg0)])
+            return
+
+        if op == O.swap:
+            a, b = vreg_idx(i.arg0), vreg_idx(i.arg1)
+            emit('mov', _V16B[31], _V16B[a])
+            emit('mov', _V16B[a], _V16B[b])
+            emit('mov', _V16B[b], _V16B[31])
+            return
+
+        mnem, arr = VEC_BIN_OPS[op]
+        regs = _V2D if arr == '2d' else _V16B
+        emit(mnem, regs[vreg_idx(i.to)], regs[vreg_idx(i.arg0)], regs[vreg_idx(i.arg1)])
 
     def _sp_add(self, mnemonic: str, n: int) -> None:
         # `add`/`sub sp, sp, n` for a frame adjustment: an immediate, or through x16 when it is too big for one

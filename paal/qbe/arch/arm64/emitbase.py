@@ -24,6 +24,7 @@ from ...ir.ops import J
 from ...ir.ops import O
 from ...ir.ops import is_load
 from ...ir.ops import is_store
+from ...ir.ops import is_vec
 from ...ir.ops import optab
 from ...ir.options import DEFAULT_OPTIONS
 from ...ir.options import CompileOptions
@@ -52,6 +53,7 @@ from ...ir.types import CON_Z
 from ...ir.types import KD
 from ...ir.types import KL
 from ...ir.types import KS
+from ...ir.types import KV
 from ...ir.types import KW
 from ...ir.types import KX
 from ...ir.types import NCMPI
@@ -236,6 +238,7 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.fence, _KA, 'dmb ish'),
         (O.stores, KW, 'str %S0, %M1'),
         (O.stored, KW, 'str %D0, %M1'),
+        (O.vstore, KW, 'str %Q0, %M1'),
         (O.loadsb, _KI, 'ldrsb %=, %M0'),
         (O.loadub, _KI, 'ldrb %W=, %M0'),
         (O.loadsh, _KI, 'ldrsh %=, %M0'),
@@ -244,6 +247,7 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.loadsw, KL, 'ldrsw %=, %M0'),
         (O.loaduw, _KI, 'ldr %W=, %M0'),
         (O.load, _KA, 'ldr %=, %M0'),
+        (O.vload, KV, 'ldr %=, %M0'),
         (O.ldarl, KL, 'ldar %L=, %M0'),
         (O.ldarw, _KI, 'ldar %W=, %M0'),
         (O.ldarh, _KI, 'ldarh %W=, %M0'),
@@ -298,19 +302,46 @@ def omap_format(op: int, cls: int) -> str | None:
     return None
 
 
-# that search's answer for every op in the table and each of the four classes
+# that search's answer for every op in the table and each supported class
 OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
     (int(op), cls): fmt
     for op in sorted({o for o, _, _ in OMAP if o != NOP})
-    for cls in (KW, KL, KS, KD)
+    for cls in (KW, KL, KS, KD, KV)
     if (fmt := omap_format(op, cls)) is not None
 })
 
 UNSCALED_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
-    (op, cls): (fmt.replace('ldr', 'ldur', 1) if is_load(op) else fmt.replace('str', 'stur', 1))
+    (op, cls): (fmt.replace('ldr', 'ldur', 1) if (is_load(op) or op == O.vload) else fmt.replace('str', 'stur', 1))
     for (op, cls), fmt in OMAP_FORMATS.items()
-    if is_load(op) or is_store(op)
+    if is_load(op) or op == O.vload or is_store(op) or op == O.vstore
 })
+
+VEC_BIN_OPS: ta.Mapping[int, tuple[str, str]] = frozendict({
+    O.vaddl: ('add', '2d'),
+    O.vsubl: ('sub', '2d'),
+    O.vand: ('and', '16b'),
+    O.vor: ('orr', '16b'),
+    O.vxor: ('eor', '16b'),
+    O.vaddd: ('fadd', '2d'),
+    O.vsubd: ('fsub', '2d'),
+    O.vmuld: ('fmul', '2d'),
+    O.vdivd: ('fdiv', '2d'),
+})
+
+VEC_RED_INT_OPS: ta.Mapping[int, str] = frozendict({
+    O.vredaddl: 'add',
+    O.vredandl: 'and',
+    O.vredorl: 'orr',
+    O.vredxorl: 'eor',
+})
+
+
+def vreg_idx(r: Ref) -> int:
+    rv = ref_val(r)
+    if rv == V31:
+        return 31
+    check(V0 <= rv <= V30)
+    return rv - V0
 
 
 def mem_operand(m: Addr) -> tuple[int, int]:
@@ -329,7 +360,7 @@ def mem_reg_operand(m: Addr) -> tuple[int, int, int] | None:
     if req(m.index, R):
         return None
     check(is_reg(m.base) and is_reg(m.index) and m.offset.type == CBITS and m.offset.bits == 0)
-    check(m.scale in (1, 2, 4, 8))
+    check(m.scale in (1, 2, 4, 8, 16))
     return ref_val(m.base), ref_val(m.index), m.scale.bit_length() - 1
 
 
@@ -350,6 +381,8 @@ def rname(r: int, k: int) -> str:
             return f's{r - V0}'
         if k in (KX, KD):
             return f'd{r - V0}'
+        if k == KV:
+            return f'q{r - V0}'
         return die('invalid class')
 
     if r == V31:
@@ -357,6 +390,8 @@ def rname(r: int, k: int) -> str:
             return 's31'
         if k == KD:
             return 'd31'
+        if k == KV:
+            return 'q31'
         return die('invalid class')
 
     return die('invalid register')
@@ -479,6 +514,24 @@ class Arm64EmitBase(Abstract):
             return
         src = i.arg0
         rt = ref_type(src)
+        if i.cls == KV:
+            if ref_type(i.to) == RSLOT:
+                if not is_reg(src):
+                    check(rt == RSLOT)
+                    self._emitins(Ins(O.load, KV, TMP(V31), src), e)
+                    src = TMP(V31)
+                self._emitins(Ins(O.vstore, KW, R, src, i.to), e)
+                return
+            check(is_reg(i.to))
+            if rt == RSLOT:
+                i = Ins(O.load, KV, i.to, src)
+                i = self._fixmem(i, 0, e)
+                self._emitins_table(i, e)
+                return
+            check(is_reg(src))
+            self._emit_vec(i, e)
+            return
+
         if ref_type(i.to) == RSLOT:
             k = i.cls
             if not is_reg(src):
@@ -572,10 +625,14 @@ class Arm64EmitBase(Abstract):
             self._emit_jtaddr(i, e)
             return
 
-        if is_load(i.op):
+        if (is_vec(i.op) and i.op not in (O.vload, O.vstore)) or (i.cls == KV and i.op == O.swap):
+            self._emit_vec(i, e)
+            return
+
+        if is_load(i.op) or i.op == O.vload:
             i = self._fixmem(i, 0, e)
 
-        elif is_store(i.op):
+        elif is_store(i.op) or i.op == O.vstore:
             i = self._fixmem(i, 1, e)
 
         self._emitins_table(i, e)
@@ -590,13 +647,13 @@ class Arm64EmitBase(Abstract):
 
         # most instructions are just pulled out of the table OMAP
         unscaled = False
-        if is_load(i.op) and ref_type(i.arg0) == RMEM:
+        if (is_load(i.op) or i.op == O.vload) and ref_type(i.arg0) == RMEM:
             m = e.fn.mem[ref_val(i.arg0)]
             if req(m.index, R):
                 _, off = mem_operand(m)
                 unscaled = off < 0 or (off % loadsz(i)) != 0
 
-        elif is_store(i.op) and ref_type(i.arg1) == RMEM:
+        elif (is_store(i.op) or i.op == O.vstore) and ref_type(i.arg1) == RMEM:
             m = e.fn.mem[ref_val(i.arg1)]
             if req(m.index, R):
                 _, off = mem_operand(m)
@@ -611,9 +668,12 @@ class Arm64EmitBase(Abstract):
             # (not in the table - or a class that is none of the four, which the search has its own answer for)
             fmt = omap_format(i.op, i.cls)
             if fmt is None:
-                die(f'no match for {optab[i.op].name}({"wlsd"[i.cls]})')
+                die(f'no match for {optab[i.op].name}({"wlsd???v"[i.cls]})')
             if unscaled:
-                fmt = fmt.replace('ldr', 'ldur', 1) if is_load(i.op) else fmt.replace('str', 'stur', 1)
+                if is_load(i.op) or i.op == O.vload:
+                    fmt = fmt.replace('ldr', 'ldur', 1)
+                else:
+                    fmt = fmt.replace('str', 'stur', 1)
 
         self._emitf(fmt, i, e)
 
@@ -828,4 +888,8 @@ class Arm64EmitBase(Abstract):
 
     @abc.abstractmethod
     def _emit_jtaddr(self, i: Ins, e: Arm64EmitEnv) -> None:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def _emit_vec(self, i: Ins, e: Arm64EmitEnv) -> None:
         raise NotImplementedError

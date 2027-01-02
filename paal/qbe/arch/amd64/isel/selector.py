@@ -109,6 +109,7 @@ from .matchers import SSHIFT
 from .matchers import SSTORE
 from .matchers import SULTOF
 from .matchers import SUWTOF
+from .matchers import SVSPLAT
 from .matchers import XRMW_OPS
 from .matchers import ZFLAG
 from .matchers import amatch
@@ -271,8 +272,8 @@ class _Amd64Isel:
                 r1 = r0
 
         elif (
-                not ((is_store(op) or op in XRMW_OPS) and n == 1) and
-                not is_load(op) and
+                not ((is_store(op) or op == O.vstore or op in XRMW_OPS) and n == 1) and
+                not (is_load(op) or op == O.vload) and
                 op != OCALL and
                 rt == RCON and
                 fn.con[ref_val(r0)].type == CADDR
@@ -459,7 +460,7 @@ class _Amd64Isel:
             return
 
         if kind == SSTORE:
-            if b is not None and try_fold_rmw(self, i, b, idx, tn, fn):
+            if i.op != O.vstore and b is not None and try_fold_rmw(self, i, b, idx, tn, fn):
                 return
 
             if ref_type(i.arg0) == RCON:
@@ -469,6 +470,19 @@ class _Amd64Isel:
                     i.op = O.storew
 
             i.arg1 = self.seladdr(i.arg1, tn, fn)
+            self.emit_table(i, fn)
+            return
+
+        if kind == SVSPLAT:
+            kc = argcls(i, 0)
+            if ref_type(i.arg0) == RCON:
+                r0 = new_tmp('isel', kc, fn)
+                r1 = i.arg0
+                i.arg0 = r0
+                self._emiti(i)
+                emit(self.buf, O.copy, kc, r0, r1, R)
+                self.fixarg_at(self.buf.insb[self.buf.curi], 0, kc, fn)
+                return
             self.emit_table(i, fn)
             return
 

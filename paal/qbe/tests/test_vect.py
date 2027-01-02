@@ -1,0 +1,930 @@
+"""
+End-to-end tests for Phase 2.2 QBE loop auto-vectorization (`paal/qbe/opt/vect.py`), porting the `x/vect` test
+corpus (`t2.ssa`, `harness.c`, `bench.ssa`) with dual-path (`emitfn` vs `asmemitfn`) byte-identity checks,
+live native amd64 JIT differential execution, and live `qemu-aarch64` differential execution.
+"""
+import contextlib
+import ctypes as ct
+import io
+import math
+import re
+import typing as ta
+
+import pytest
+
+from ...asm.arches import Arch
+from ...asm.dialects import AsmDialect
+from ...asm.linking import Amd64Linker
+from ...asm.linking import Arm64Linker
+from ...asm.linking import link_module
+from ...asm.objfmts.elf.writing import ElfWriter
+from ...asm.tests.tools.jit import map_executable
+from ...asm.tests.tools.qemu import have_arm64_runner
+from ...asm.tests.tools.qemu import link_elf_and_run_arm64
+from ...asm.text.parsing import assemble_text
+from ..arch.amd64 import targ as amd64_targ
+from ..arch.arm64 import targ as arm64_targ
+from ..arch.rv64 import targ as rv64_targ
+from ..driver import Driver
+from ..emit.asm import AsmOut
+from ..ir.check import nn
+from ..ir.options import CompileOptions
+from ..ir.options import DebugFlags
+from ..main import main as qbe_main
+from . import harness
+
+
+##
+
+
+_BINARY_TARGETS: ta.Mapping[str, tuple[ta.Callable[[], ta.Any], Arch, AsmDialect]] = frozendict({
+    'amd64_sysv': (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),
+    'amd64_apple': (amd64_targ.t_amd64_apple, Arch.AMD64, AsmDialect.MACHO),
+    'arm64': (arm64_targ.t_arm64, Arch.ARM64, AsmDialect.ELF),
+    'arm64_apple': (arm64_targ.t_arm64_apple, Arch.ARM64, AsmDialect.MACHO),
+})
+
+
+def _make_press2_il() -> str:
+    """9. 34 simultaneous loads: spills KV vectors even on arm64 (31 V regs)."""
+
+    lines = [
+        'export function l $press2(l %a, l %n) {',
+        '@start',
+        '\tjmp @loop',
+        '@loop',
+        '\t%i =l phi @start 0, @loop %i1',
+        '\t%s =l phi @start 0, @loop %s1',
+        '\t%off =l shl %i, 3',
+        '\t%p =l add %a, %off',
+    ]
+    for k in range(34):
+        lines.append(f'\t%q{k} =l add %p, {k * 8}')
+        lines.append(f'\t%x{k} =l loadl %q{k}')
+    lines.append('\t%t0 =l add %x0, %x1')
+    for k in range(2, 34):
+        lines.append(f'\t%t{k - 1} =l add %t{k - 2}, %x{k}')
+    lines.append('\t%u0 =l and %x0, %t32')
+    for k in range(1, 34):
+        lines.append(f'\t%w{k} =l and %x{k}, %t32')
+        lines.append(f'\t%u{k} =l xor %u{k - 1}, %w{k}')
+    lines.extend([
+        '\t%s1 =l add %s, %u33',
+        '\t%i1 =l add %i, 1',
+        '\t%cmp =w csltl %i1, %n',
+        '\tjnz %cmp, @loop, @end',
+        '@end',
+        '\tret %s1',
+        '}',
+    ])
+    return '\n'.join(lines) + '\n'
+
+
+T2_IL = """
+# 1. c[i] = a[i]*b[i] + k  (double, three arrays)
+export function $fma(l %a, l %b, l %c, l %n, d %k) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 3
+\t%pa =l add %a, %off
+\t%x =d loadd %pa
+\t%pb =l add %b, %off
+\t%y =d loadd %pb
+\t%m =d mul %x, %y
+\t%r =d add %m, %k
+\t%pc =l add %c, %off
+\tstored %r, %pc
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+# 2. s += a[i] ^ b[i]  (long reduction)
+export function l $xorsum(l %a, l %b, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%s =l phi @start 7, @loop %s1
+\t%off =l mul %i, 8
+\t%pa =l add %a, %off
+\t%x =l loadl %pa
+\t%pb =l add %b, %off
+\t%y =l loadl %pb
+\t%m =l xor %x, %y
+\t%s1 =l add %s, %m
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret %s1
+}
+
+# 3. y[i] = y[i] + a*x[i]  (in place, exit on !=, start at %lo)
+export function $axpy(l %x, l %y, l %lo, l %hi, d %a) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start %lo, @loop %i1
+\t%off =l shl %i, 3
+\t%px =l add %x, %off
+\t%vx =d loadd %px
+\t%py =l add %y, %off
+\t%vy =d loadd %py
+\t%m =d mul %a, %vx
+\t%r =d add %vy, %m
+\tstored %r, %py
+\t%i1 =l add %i, 1
+\t%cmp =w cnel %i1, %hi
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+# 4. c[i] = ((a[i] + b[i]) - k) & m | (a[i] ^ 3), exit test inverted, unsigned
+export function $imix(l %a, l %b, l %c, l %n, l %k, l %m) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 3
+\t%pa =l add %a, %off
+\t%x =l loadl %pa
+\t%pb =l add %b, %off
+\t%y =l loadl %pb
+\t%t0 =l add %x, %y
+\t%t1 =l sub %t0, %k
+\t%t2 =l and %t1, %m
+\t%t3 =l xor %x, 3
+\t%t4 =l or %t2, %t3
+\t%pc =l add %c, %off
+\tstorel %t4, %pc
+\t%i1 =l add %i, 1
+\t%cmp =w cugel %i1, %n
+\tjnz %cmp, @end, @loop
+@end
+\tret
+}
+
+# 5. s += a[i]*b[i]  (double reduction: needs vectorize_fast_math)
+export function d $dot(l %a, l %b, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%s =d phi @start d_0, @loop %s1
+\t%off =l shl %i, 3
+\t%pa =l add %a, %off
+\t%x =d loadd %pa
+\t%pb =l add %b, %off
+\t%y =d loadd %pb
+\t%m =d mul %x, %y
+\t%s1 =d add %s, %m
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret %s1
+}
+
+# 6. pointer-bumping form: *q++ = *p++ - *q
+export function $bump(l %p, l %q, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%pp =l phi @start %p, @loop %pp1
+\t%qq =l phi @start %q, @loop %qq1
+\t%i =l phi @start 0, @loop %i1
+\t%x =l loadl %pp
+\t%y =l loadl %qq
+\t%d =l sub %x, %y
+\tstorel %d, %qq
+\t%pp1 =l add %pp, 8
+\t%qq1 =l add %qq, 8
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+# 7. 16 invariants: forces vector register spills
+export function $press(l %a, l %c, l %n, d %k0, d %k1, d %k2, d %k3, d %k4, d %k5, d %k6, d %k7) {
+@start
+\t%k8 =d add %k0, %k1
+\t%k9 =d add %k2, %k3
+\t%ka =d add %k4, %k5
+\t%kb =d add %k6, %k7
+\t%kc =d mul %k0, %k7
+\t%kd =d mul %k1, %k6
+\t%ke =d mul %k2, %k5
+\t%kf =d mul %k3, %k4
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 3
+\t%pa =l add %a, %off
+\t%x =d loadd %pa
+\t%t0 =d mul %x, %k0
+\t%t1 =d add %t0, %k1
+\t%t2 =d mul %t1, %k2
+\t%t3 =d sub %t2, %k3
+\t%t4 =d mul %t3, %k4
+\t%t5 =d add %t4, %k5
+\t%t6 =d div %t5, %k6
+\t%t7 =d sub %k7, %t6
+\t%t8 =d mul %t7, %k8
+\t%t9 =d add %t8, %k9
+\t%ta =d mul %t9, %ka
+\t%tb0 =d add %ta, %x
+\t%tb =d sub %tb0, %kb
+\t%tc =d mul %tb, %kc
+\t%td =d add %tc, %kd
+\t%te =d div %ke, %td
+\t%tf =d add %te, %kf
+\t%pc =l add %c, %off
+\tstored %tf, %pc
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+# 8. not vectorizable: 64-bit integer multiply has no baseline SIMD form
+export function $imul(l %a, l %c, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 3
+\t%pa =l add %a, %off
+\t%x =l loadl %pa
+\t%t =l mul %x, %x
+\t%pc =l add %c, %off
+\tstorel %t, %pc
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+""" + _make_press2_il()
+
+
+BENCH_IL = """
+export function $fma_strip64(l %a, l %b, l %c, l %n, d %k) {
+@start
+\tjmp @outer
+@outer
+\t%i0 =l phi @start 0, @next %i1
+\t%left =l sub %n, %i0
+\t%c0 =w csltl %left, 64
+\tjnz %c0, @pre, @full
+@full
+\tjmp @pre
+@pre
+\t%len =l phi @outer %left, @full 64
+\t%lim =l add %i0, %len
+\tjmp @inner
+@inner
+\t%i =l phi @pre %i0, @inner %i1
+\t%off =l shl %i, 3
+\t%pa =l add %a, %off
+\t%x =d loadd %pa
+\t%pb =l add %b, %off
+\t%y =d loadd %pb
+\t%m =d mul %x, %y
+\t%r =d add %m, %k
+\t%pc =l add %c, %off
+\tstored %r, %pc
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %lim
+\tjnz %cmp, @inner, @next
+@next
+\t%more =w csltl %i1, %n
+\tjnz %more, @outer, @end
+@end
+\tret
+}
+
+export function l $sum_poll64(l %a, l %b, l %n, l %sink) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @cont %i1
+\t%cnt =l phi @start 64, @cont %cnt2
+\t%s =l phi @start 0, @cont %s1
+\t%off =l shl %i, 3
+\t%pa =l add %a, %off
+\t%x =l loadl %pa
+\t%pb =l add %b, %off
+\t%y =l loadl %pb
+\t%m =l xor %x, %y
+\t%s1 =l add %s, %m
+\t%i1 =l add %i, 1
+\t%cnt1 =l sub %cnt, 1
+\tjnz %cnt1, @cont, @poll
+@poll
+\tstorel %i1, %sink
+\tjmp @cont
+@cont
+\t%cnt2 =l phi @loop %cnt1, @poll 64
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret %s1
+}
+
+export function l $sum_strip64(l %a, l %b, l %n) {
+@start
+\tjmp @outer
+@outer
+\t%i0 =l phi @start 0, @next %i1
+\t%s0 =l phi @start 0, @next %s1
+\t%left =l sub %n, %i0
+\t%c0 =w csltl %left, 64
+\tjnz %c0, @pre, @full
+@full
+\tjmp @pre
+@pre
+\t%len =l phi @outer %left, @full 64
+\t%lim =l add %i0, %len
+\tjmp @inner
+@inner
+\t%i =l phi @pre %i0, @inner %i1
+\t%s =l phi @pre %s0, @inner %s1
+\t%off =l shl %i, 3
+\t%pa =l add %a, %off
+\t%x =l loadl %pa
+\t%pb =l add %b, %off
+\t%y =l loadl %pb
+\t%m =l xor %x, %y
+\t%s1 =l add %s, %m
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %lim
+\tjnz %cmp, @inner, @next
+@next
+\t%more =w csltl %i1, %n
+\tjnz %more, @outer, @end
+@end
+\tret %s1
+}
+"""
+
+
+def _rename_funcs(il: str, suffix: str) -> str:
+    return re.sub(r'(export function(?: [wlsd])? \$)([A-Za-z0-9_]+)(\()', rf'\1\2{suffix}\3', il)
+
+
+def _compile_il_text(
+        il: str,
+        target_name: str,
+        *,
+        options: CompileOptions,
+) -> str:
+    if target_name == 'amd64_win':
+        target = amd64_targ.t_amd64_win()
+    elif target_name == 'rv64':
+        target = rv64_targ.t_rv64()
+    else:
+        target = _BINARY_TARGETS[target_name][0]()
+    out = io.StringIO()
+    drv = Driver(target, out, options=options)
+    drv.parse(io.StringIO(il), '-')
+    nn(target.emitfin)(target, drv.emit_state, out)
+    return out.getvalue()
+
+
+def _compile_il_asm(
+        il: str,
+        target_name: str,
+        *,
+        options: CompileOptions,
+):
+    t_fn, arch, _ = _BINARY_TARGETS[target_name]
+    target = t_fn()
+    asm_out = AsmOut(arch)
+    drv = Driver(target, None, asm=asm_out, options=options)
+    drv.parse(io.StringIO(il), '-')
+    return asm_out.finish(target, drv.emit_state)
+
+
+def _vect_debug_lines(il: str, target, *, options: CompileOptions) -> list[str]:
+    buf = io.StringIO()
+    drv = Driver(target, buf, dbg=True, options=options, debug=DebugFlags(vect=True))
+    cap = io.StringIO()
+    with contextlib.redirect_stderr(cap):
+        drv.parse(io.StringIO(il), '-')
+    return [line for line in cap.getvalue().splitlines() if line.startswith('vect:')]
+
+
+##
+# 1. Vectorization diagnostics, legality/rejection checks, and CLI flags.
+
+
+def test_vect_diagnostics_t2_strict_and_fast_math():
+    target = amd64_targ.t_amd64_sysv()
+    strict = _vect_debug_lines(T2_IL, target, options=CompileOptions(vectorize=True, vectorize_fast_math=False))
+    assert strict == [
+        'vect: @loop vectorized, VF=2, 2 runtime check(s), 1 splat(s)',  # fma
+        'vect: @loop vectorized, VF=2, 0 runtime check(s), 1 splat(s)',  # xorsum
+        'vect: @loop vectorized, VF=2, 1 runtime check(s), 1 splat(s)',  # axpy
+        'vect: @loop vectorized, VF=2, 2 runtime check(s), 3 splat(s)',  # imix
+        'vect: @loop not vectorized: phi is neither an induction nor a reduction',  # dot
+        'vect: @loop vectorized, VF=2, 1 runtime check(s), 0 splat(s)',  # bump
+        'vect: @loop vectorized, VF=2, 1 runtime check(s), 16 splat(s)',  # press
+        'vect: @loop not vectorized: operation or operand cannot be widened',  # imul
+        'vect: @loop vectorized, VF=2, 0 runtime check(s), 1 splat(s)',  # press2
+    ]
+
+    fast = _vect_debug_lines(T2_IL, target, options=CompileOptions(vectorize=True, vectorize_fast_math=True))
+    assert fast[4] == 'vect: @loop vectorized, VF=2, 0 runtime check(s), 1 splat(s)'  # dot vectorized!
+    assert fast[7] == 'vect: @loop not vectorized: operation or operand cannot be widened'  # imul still rejected
+
+
+def test_vect_diagnostics_stripmined_vs_polled():
+    target = amd64_targ.t_amd64_sysv()
+    lines = _vect_debug_lines(BENCH_IL, target, options=CompileOptions(vectorize=True))
+    assert 'vect: @inner vectorized, VF=2, 2 runtime check(s), 1 splat(s)' in lines
+    assert 'vect: @inner vectorized, VF=2, 0 runtime check(s), 1 splat(s)' in lines
+    assert any('@loop not vectorized: loop has several blocks' in l for l in lines)
+
+
+def test_vect_rejects_illegal_loops_and_respects_flags():
+    il_rejects = """
+export function $bad_stride(l %a, l %c, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 4
+\t%pa =l add %a, %off
+\t%x =l loadl %pa
+\t%pc =l add %c, %off
+\tstorel %x, %pc
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $narrow_w(l %a, l %c, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 2
+\t%pa =l add %a, %off
+\t%x =w loadw %pa
+\t%y =w add %x, 1
+\t%pc =l add %c, %off
+\tstorew %y, %pc
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $non_unit_iv(l %a, l %c, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 3
+\t%pa =l add %a, %off
+\t%x =l loadl %pa
+\t%pc =l add %c, %off
+\tstorel %x, %pc
+\t%i1 =l add %i, 2
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+"""
+    lines = _vect_debug_lines(il_rejects, amd64_targ.t_amd64_sysv(), options=CompileOptions(vectorize=True))
+    assert lines == [
+        'vect: @loop not vectorized: load is not a consecutive l/d load',
+        'vect: @loop not vectorized: load is not a consecutive l/d load',
+        'vect: @loop not vectorized: exit test is not iv+1 <, <u or != invariant',
+    ]
+
+    # rv64 has vbytes == 0 -> no vectorization
+    assert _vect_debug_lines(T2_IL, rv64_targ.t_rv64(), options=CompileOptions(vectorize=True)) == []
+
+    # Default vectorize=False and fast=True produce zero vector instructions.
+    asm_off = _compile_il_text(T2_IL, 'amd64_sysv', options=CompileOptions(vectorize=False))
+    assert 'mulpd' not in asm_off and 'paddq' not in asm_off
+    asm_fast = _compile_il_text(T2_IL, 'amd64_sysv', options=CompileOptions(fast=True, vectorize=True))
+    assert 'mulpd' not in asm_fast and 'paddq' not in asm_fast
+
+
+def test_qbe_cli_vectorize_flags(tmp_path):
+    in_path = tmp_path / 't2.ssa'
+    out_strict = tmp_path / 'strict.s'
+    out_fast = tmp_path / 'fast.s'
+    in_path.write_text(T2_IL)
+
+    assert qbe_main(['-t', 'amd64_sysv', '--vectorize', '-o', str(out_strict), str(in_path)]) == 0
+    s_strict = out_strict.read_text()
+    assert 'mulpd' in s_strict and 'paddq' in s_strict
+    assert 'movhlps' not in s_strict  # dot not vectorized without --vectorize-fast-math
+
+    assert qbe_main([
+        '-t', 'amd64_sysv', '--vectorize', '--vectorize-fast-math', '-o', str(out_fast), str(in_path),
+    ]) == 0
+    assert 'movhlps' in out_fast.read_text()
+
+
+##
+# 2. Dual-path (emitfn vs asmemitfn) byte-for-byte parity on t2.ssa & bench.ssa across all binary targets.
+
+
+@pytest.mark.parametrize('target', sorted(_BINARY_TARGETS))
+@pytest.mark.parametrize('fast_math', [False, True])
+@pytest.mark.parametrize('textonly', [False, True])
+def test_dual_path_t2_and_bench_parity(target, fast_math, textonly):
+    _, arch, dialect = _BINARY_TARGETS[target]
+    opts = CompileOptions(vectorize=True, vectorize_fast_math=fast_math, textonly=textonly)
+    il_src = T2_IL + '\n' + BENCH_IL
+    asm_text = _compile_il_text(il_src, target, options=opts)
+    mod_text = assemble_text(asm_text, arch, dialect=dialect)
+    mod_direct = _compile_il_asm(il_src, target, options=opts)
+    linker_cls = Amd64Linker if arch is Arch.AMD64 else Arm64Linker
+    img_text = link_module(linker_cls(), mod_text, base=0x400000)
+    img_direct = link_module(linker_cls(), mod_direct, base=0x400000)
+    assert img_direct.data == img_text.data
+    for name, addr in img_direct.symbols.items():
+        assert img_text.symbols.get(name) == addr, name
+
+
+def test_amd64_win_t2_vectorized_text():
+    asm = _compile_il_text(T2_IL, 'amd64_win', options=CompileOptions(vectorize=True, vectorize_fast_math=True))
+    assert 'mulpd' in asm and 'paddq' in asm and 'movhlps' in asm and 'movups %xmm15' in asm
+
+
+##
+# 3. Live native amd64_sysv JIT differential test matrix (port of x/vect/qbe-vect-poc-tests/harness.c).
+
+
+@pytest.mark.skipif(harness.native_target() != 'amd64_sysv', reason='native amd64_sysv JIT test')
+@pytest.mark.parametrize('fast_math', [False, True])
+def test_live_jit_amd64_t2_differential_matrix(fast_math):
+    vec_opts = CompileOptions.for_jit(vectorize=True, vectorize_fast_math=fast_math)
+    ref_opts = CompileOptions.for_jit(vectorize=False)
+
+    # Compile vectorized functions and scalar *_ref functions into one linked module via direct AsmOut.
+    target = amd64_targ.t_amd64_sysv()
+    asm_out = AsmOut(Arch.AMD64)
+    drv_vec = Driver(target, None, asm=asm_out, options=vec_opts)
+    drv_vec.parse(io.StringIO(T2_IL + '\n' + BENCH_IL), '-')
+    drv_ref = Driver(target, None, asm=asm_out, options=ref_opts, emit_state=drv_vec.emit_state)
+    drv_ref.parse(io.StringIO(_rename_funcs(T2_IL + '\n' + BENCH_IL, '_ref')), '-')
+    mod = asm_out.finish(target, drv_vec.emit_state)
+
+    probe = link_module(Amd64Linker(), mod, base=0)
+    exe = map_executable(bytes(len(probe.data)))
+    try:
+        image = link_module(Amd64Linker(), mod, base=exe.address)
+        exe.write(image.data, 0)
+
+        p = ct.c_void_p
+        i64 = ct.c_int64
+        f64 = ct.c_double
+        fma = ct.CFUNCTYPE(None, p, p, p, i64, f64)(image.address_of('fma'))
+        fma_ref = ct.CFUNCTYPE(None, p, p, p, i64, f64)(image.address_of('fma_ref'))
+        xorsum = ct.CFUNCTYPE(i64, p, p, i64)(image.address_of('xorsum'))
+        xorsum_ref = ct.CFUNCTYPE(i64, p, p, i64)(image.address_of('xorsum_ref'))
+        axpy = ct.CFUNCTYPE(None, p, p, i64, i64, f64)(image.address_of('axpy'))
+        axpy_ref = ct.CFUNCTYPE(None, p, p, i64, i64, f64)(image.address_of('axpy_ref'))
+        imix = ct.CFUNCTYPE(None, p, p, p, i64, i64, i64)(image.address_of('imix'))
+        imix_ref = ct.CFUNCTYPE(None, p, p, p, i64, i64, i64)(image.address_of('imix_ref'))
+        dot = ct.CFUNCTYPE(f64, p, p, i64)(image.address_of('dot'))
+        dot_ref = ct.CFUNCTYPE(f64, p, p, i64)(image.address_of('dot_ref'))
+        bump = ct.CFUNCTYPE(None, p, p, i64)(image.address_of('bump'))
+        bump_ref = ct.CFUNCTYPE(None, p, p, i64)(image.address_of('bump_ref'))
+        press_t = ct.CFUNCTYPE(None, p, p, i64, f64, f64, f64, f64, f64, f64, f64, f64)
+        press = press_t(image.address_of('press'))
+        press_ref = press_t(image.address_of('press_ref'))
+        imul = ct.CFUNCTYPE(None, p, p, i64)(image.address_of('imul'))
+        imul_ref = ct.CFUNCTYPE(None, p, p, i64)(image.address_of('imul_ref'))
+        press2 = ct.CFUNCTYPE(i64, p, i64)(image.address_of('press2'))
+        press2_ref = ct.CFUNCTYPE(i64, p, i64)(image.address_of('press2_ref'))
+        fma_s64 = ct.CFUNCTYPE(None, p, p, p, i64, f64)(image.address_of('fma_strip64'))
+        fma_s64_ref = ct.CFUNCTYPE(None, p, p, p, i64, f64)(image.address_of('fma_strip64_ref'))
+        sum_s64 = ct.CFUNCTYPE(i64, p, p, i64)(image.address_of('sum_strip64'))
+        sum_s64_ref = ct.CFUNCTYPE(i64, p, p, i64)(image.address_of('sum_strip64_ref'))
+
+        n_max = 72
+        pad = 16
+        sz = n_max + 2 * pad
+        total = 3 * sz
+        rs = 88172645463325252
+        mask64 = (1 << 64) - 1
+
+        def rnd() -> int:
+            nonlocal rs
+            rs ^= (rs << 13) & mask64
+            rs ^= rs >> 7
+            rs ^= (rs << 17) & mask64
+            return rs
+
+        def s64(x: int) -> int:
+            return x - (1 << 64) if x >= (1 << 63) else x
+
+        base_d = (ct.c_double * total)(*[float(s64(rnd() % 2001) - 1000) / 8.0 + 1.5 for _ in range(total)])
+        base_l = (ct.c_int64 * total)(*[s64(rnd()) for _ in range(total)])
+        nbytes = total * 8
+
+        m1_d = (ct.c_double * total)()
+        m2_d = (ct.c_double * total)()
+        m1_l = (ct.c_int64 * total)()
+        m2_l = (ct.c_int64 * total)()
+        a1_d, a2_d = ct.addressof(m1_d), ct.addressof(m2_d)
+        a1_l, a2_l = ct.addressof(m1_l), ct.addressof(m2_l)
+
+        def reset_d() -> None:
+            ct.memmove(a1_d, base_d, nbytes)
+            ct.memmove(a2_d, base_d, nbytes)
+
+        def reset_l() -> None:
+            ct.memmove(a1_l, base_l, nbytes)
+            ct.memmove(a2_l, base_l, nbytes)
+
+        # All 12 offset patterns from harness.c (disjoint, identical, overlapping +/-1, +/-2, etc.)
+        offs = (
+            (0, sz, 2 * sz),
+            (0, 0, 2 * sz),
+            (0, sz, 0),
+            (0, sz, 1),   # c one element after a: loop-carried dependence
+            (1, sz, 0),   # c one element before a
+            (0, 2, 1),
+            (2, 0, 1),
+            (0, 3, 5),
+            (5, 3, 0),
+            (0, 1, 2),
+            (2, 1, 0),
+            (0, 0, 0),
+        )
+        ns = (1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 33, 64, 65, 71)
+        for oa0, ob0, oc0 in offs:
+            oa, ob, oc = pad + oa0, pad + ob0, pad + oc0
+            for n in ns:
+                reset_d()
+                fma(a1_d + oa * 8, a1_d + ob * 8, a1_d + oc * 8, n, 0.75)
+                fma_ref(a2_d + oa * 8, a2_d + ob * 8, a2_d + oc * 8, n, 0.75)
+                assert bytes(m1_d) == bytes(m2_d), f'fma n={n} offs={(oa0, ob0, oc0)}'
+
+                reset_l()
+                assert xorsum(a1_l + oa * 8, a1_l + ob * 8, n) == xorsum_ref(a2_l + oa * 8, a2_l + ob * 8, n)
+
+                for lo in range(min(3, n)):
+                    reset_d()
+                    axpy(a1_d + oa * 8, a1_d + oc * 8, lo, n, 0.75)
+                    axpy_ref(a2_d + oa * 8, a2_d + oc * 8, lo, n, 0.75)
+                    assert bytes(m1_d) == bytes(m2_d), f'axpy n={n} lo={lo} offs={(oa0, ob0, oc0)}'
+
+                reset_l()
+                imix(a1_l + oa * 8, a1_l + ob * 8, a1_l + oc * 8, n, 12345, 0x0F0F0F0F0F0F0F0F)
+                imix_ref(a2_l + oa * 8, a2_l + ob * 8, a2_l + oc * 8, n, 12345, 0x0F0F0F0F0F0F0F0F)
+                assert bytes(m1_l) == bytes(m2_l), f'imix n={n} offs={(oa0, ob0, oc0)}'
+
+                reset_l()
+                bump(a1_l + oa * 8, a1_l + oc * 8, n)
+                bump_ref(a2_l + oa * 8, a2_l + oc * 8, n)
+                assert bytes(m1_l) == bytes(m2_l), f'bump n={n} offs={(oa0, ob0, oc0)}'
+
+                reset_d()
+                press(a1_d + oa * 8, a1_d + oc * 8, n, 1.25, -2.5, 3.0, 0.5, 1.5, -0.75, 2.0, 9.0)
+                press_ref(a2_d + oa * 8, a2_d + oc * 8, n, 1.25, -2.5, 3.0, 0.5, 1.5, -0.75, 2.0, 9.0)
+                assert bytes(m1_d) == bytes(m2_d), f'press n={n} offs={(oa0, ob0, oc0)}'
+
+                reset_l()
+                imul(a1_l + oa * 8, a1_l + oc * 8, n)
+                imul_ref(a2_l + oa * 8, a2_l + oc * 8, n)
+                assert bytes(m1_l) == bytes(m2_l)
+
+                if n <= 24:
+                    reset_l()
+                    assert press2(a1_l + oa * 8, n) == press2_ref(a2_l + oa * 8, n)
+
+                reset_d()
+                d1 = dot(a1_d + oa * 8, a1_d + ob * 8, n)
+                d2 = dot_ref(a2_d + oa * 8, a2_d + ob * 8, n)
+                if fast_math:
+                    assert math.isclose(d1, d2, rel_tol=1e-9, abs_tol=1e-9)
+                else:
+                    assert ct.c_double(d1).value == ct.c_double(d2).value
+
+        # Strip-mined outer+inner loops from bench.ssa (crossing the 64-element strip boundary).
+        for n in (1, 2, 63, 64, 65, 71):
+            oa, ob, oc = pad, pad + sz, pad + 2 * sz
+            reset_d()
+            fma_s64(a1_d + oa * 8, a1_d + ob * 8, a1_d + oc * 8, n, 0.75)
+            fma_s64_ref(a2_d + oa * 8, a2_d + ob * 8, a2_d + oc * 8, n, 0.75)
+            assert bytes(m1_d) == bytes(m2_d)
+            reset_l()
+            assert sum_s64(a1_l + oa * 8, a1_l + ob * 8, n) == sum_s64_ref(a2_l + oa * 8, a2_l + ob * 8, n)
+    finally:
+        exe.close()
+
+
+##
+# 4. Live qemu-aarch64 differential execution of all 9 t2.ssa functions (vectorized vs scalar *_ref).
+
+
+def test_live_qemu_arm64_t2_differential():
+    if not have_arm64_runner():
+        pytest.skip('aarch64-linux-gnu-ld + qemu-aarch64 not available')
+
+    # QBE IL test driver running vectorized vs scalar *_ref across disjoint and overlapping offsets.
+    harness_il = """
+export function w $memeq(l %p, l %q, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @next %i1
+\t%off =l shl %i, 3
+\t%ap =l add %p, %off
+\t%aq =l add %q, %off
+\t%vp =l loadl %ap
+\t%vq =l loadl %aq
+\t%eq =w ceql %vp, %vq
+\tjnz %eq, @next, @bad
+@next
+\t%i1 =l add %i, 1
+\t%more =w csltl %i1, %n
+\tjnz %more, @loop, @ok
+@ok
+\tret 1
+@bad
+\tret 0
+}
+
+export function $init_i64(l %p, l %q, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 3
+\t%v0 =l mul %i, 1000003
+\t%v =l xor %v0, 123456789
+\t%ap =l add %p, %off
+\t%aq =l add %q, %off
+\tstorel %v, %ap
+\tstorel %v, %aq
+\t%i1 =l add %i, 1
+\t%more =w csltl %i1, %n
+\tjnz %more, @loop, @end
+@end
+\tret
+}
+
+export function $init_f64(l %p, l %q, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 3
+\t%f0 =d sltof %i
+\t%f1 =d mul %f0, d_0.25
+\t%f =d add %f1, d_1.5
+\t%ap =l add %p, %off
+\t%aq =l add %q, %off
+\tstored %f, %ap
+\tstored %f, %aq
+\t%i1 =l add %i, 1
+\t%more =w csltl %i1, %n
+\tjnz %more, @loop, @end
+@end
+\tret
+}
+
+export function w $run_t2_arm64() {
+@start
+\t%m1 =l alloc16 768
+\t%m2 =l alloc16 768
+\t%b1 =l add %m1, 256
+\t%b2 =l add %m2, 256
+\t%c1 =l add %m1, 512
+\t%c2 =l add %m2, 512
+\t%c1_ov =l add %m1, 8
+\t%c2_ov =l add %m2, 8
+
+\t# 1. fma disjoint (n=11) + overlapping c == a + 1 (n=11)
+\tcall $init_f64(l %m1, l %m2, l 96)
+\tcall $fma(l %m1, l %b1, l %c1, l 11, d d_0.75)
+\tcall $fma_ref(l %m2, l %b2, l %c2, l 11, d d_0.75)
+\t%ok1 =w call $memeq(l %m1, l %m2, l 96)
+\tjnz %ok1, @t2, @f1
+@t2
+\tcall $init_f64(l %m1, l %m2, l 96)
+\tcall $fma(l %m1, l %b1, l %c1_ov, l 11, d d_0.75)
+\tcall $fma_ref(l %m2, l %b2, l %c2_ov, l 11, d d_0.75)
+\t%ok2 =w call $memeq(l %m1, l %m2, l 96)
+\tjnz %ok2, @t3, @f2
+
+\t# 2. xorsum (n=13)
+@t3
+\tcall $init_i64(l %m1, l %m2, l 96)
+\t%xs1 =l call $xorsum(l %m1, l %b1, l 13)
+\t%xs2 =l call $xorsum_ref(l %m2, l %b2, l 13)
+\t%ok3 =w ceql %xs1, %xs2
+\tjnz %ok3, @t4, @f3
+
+\t# 3. axpy (lo=1, hi=14)
+@t4
+\tcall $init_f64(l %m1, l %m2, l 96)
+\tcall $axpy(l %m1, l %c1, l 1, l 14, d d_0.75)
+\tcall $axpy_ref(l %m2, l %c2, l 1, l 14, d d_0.75)
+\t%ok4 =w call $memeq(l %m1, l %m2, l 96)
+\tjnz %ok4, @t5, @f4
+
+\t# 4. imix (n=15)
+@t5
+\tcall $init_i64(l %m1, l %m2, l 96)
+\tcall $imix(l %m1, l %b1, l %c1, l 15, l 12345, l 1085102592571150095)
+\tcall $imix_ref(l %m2, l %b2, l %c2, l 15, l 12345, l 1085102592571150095)
+\t%ok5 =w call $memeq(l %m1, l %m2, l 96)
+\tjnz %ok5, @t6, @f5
+
+\t# 5. bump (n=11, overlapping + disjoint)
+@t6
+\tcall $init_i64(l %m1, l %m2, l 96)
+\tcall $bump(l %m1, l %c1_ov, l 11)
+\tcall $bump_ref(l %m2, l %c2_ov, l 11)
+\t%ok6 =w call $memeq(l %m1, l %m2, l 96)
+\tjnz %ok6, @t7, @f6
+
+\t# 6. press (16 invariants, n=9)
+@t7
+\tcall $init_f64(l %m1, l %m2, l 96)
+\tcall $press(l %m1, l %c1, l 9, d d_1.25, d d_-2.5, d d_3.0, d d_0.5, d d_1.5, d d_-0.75, d d_2.0, d d_9.0)
+\tcall $press_ref(l %m2, l %c2, l 9, d d_1.25, d d_-2.5, d d_3.0, d d_0.5, d d_1.5, d d_-0.75, d d_2.0, d d_9.0)
+\t%ok7 =w call $memeq(l %m1, l %m2, l 96)
+\tjnz %ok7, @t8, @f7
+
+\t# 7. press2 (34 live vectors -> forces arm64 KV spills, n=7)
+@t8
+\tcall $init_i64(l %m1, l %m2, l 96)
+\t%p1 =l call $press2(l %m1, l 7)
+\t%p2 =l call $press2_ref(l %m2, l 7)
+\t%ok8 =w ceql %p1, %p2
+\tjnz %ok8, @t9, @f8
+
+\t# 8. dot with fast-math (n=12; exact for dyadic quarter inputs!)
+@t9
+\tcall $init_f64(l %m1, l %m2, l 96)
+\t%d1 =d call $dot(l %m1, l %b1, l 12)
+\t%d2 =d call $dot_ref(l %m2, l %b2, l 12)
+\t%ok9 =w ceqd %d1, %d2
+\tjnz %ok9, @ok_all, @f9
+
+@ok_all
+\tret 42
+@f1
+\tret 1
+@f2
+\tret 2
+@f3
+\tret 3
+@f4
+\tret 4
+@f5
+\tret 5
+@f6
+\tret 6
+@f7
+\tret 7
+@f8
+\tret 8
+@f9
+\tret 9
+}
+"""
+    target = arm64_targ.t_arm64()
+    out = io.StringIO()
+    drv_vec = Driver(target, out, options=CompileOptions(vectorize=True, vectorize_fast_math=True))
+    drv_vec.parse(io.StringIO(T2_IL), '-')
+    drv_ref = Driver(target, out, options=CompileOptions(vectorize=False), emit_state=drv_vec.emit_state)
+    drv_ref.parse(io.StringIO(_rename_funcs(T2_IL, '_ref') + '\n' + harness_il), '-')
+    nn(target.emitfin)(target, drv_vec.emit_state, out)
+
+    start_stub = (
+        '.text\n'
+        '.globl _start\n'
+        '_start:\n'
+        '\tbl run_t2_arm64\n'
+        '\tmov x8, #93\n'
+        '\t.word 0xd4000001\n'
+    )
+    mod = assemble_text(start_stub + out.getvalue(), Arch.ARM64, dialect=AsmDialect.ELF)
+    rc = link_elf_and_run_arm64(ElfWriter(Arch.ARM64).write(mod))
+    assert rc == 42, f'arm64 qemu t2 differential failed with exit code {rc}'

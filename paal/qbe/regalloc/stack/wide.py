@@ -5,6 +5,7 @@ import typing as ta
 from ....utils import dataclasses as dc
 from ...ir.ops import O
 from ...ir.ops import is_store
+from ...ir.types import KV
 from ...ir.types import RMEM
 from ...ir.types import RSLOT
 from ...ir.types import SLOT
@@ -24,6 +25,7 @@ from ...ir.types import rsval
 WBITS = 58  # even (so 2-slot alignment never straddles a word boundary) and < HIR's 59-bit compact Rep.INT limit
 _WMASK = (1 << WBITS) - 1
 _EVEN58 = _WMASK // 3  # 010101... across 58 bits: bit 0, 2, ..., 56
+_EVEN58_W4 = _EVEN58 & ((1 << (WBITS - 2)) - 1)  # even starts 0, 2, ..., 54 so a 4-slot span stays in one word
 
 
 def _flow_step_1(
@@ -127,6 +129,7 @@ class _WideState:
     ew: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     tail_mask1: int = dc.field(default=0) | dc.field_options(unboxed='i64')
     tail_mask2: int = dc.field(default=0) | dc.field_options(unboxed='i64')
+    tail_mask4: int = dc.field(default=0) | dc.field_options(unboxed='i64')
     cold_sites: list[ColdSite] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     mem: list[Addr] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     idx_arr: array.array = dc.field(default_factory=lambda: array.array('i')) | dc.field_options(repr_fn='short')
@@ -146,6 +149,7 @@ class _WideState:
     pos_wi: array.array = dc.field(default_factory=lambda: array.array('i')) | dc.field_options(repr_fn='short')
     pos_bit1: array.array = dc.field(default_factory=lambda: array.array('q')) | dc.field_options(repr_fn='short')
     pos_bit2: array.array = dc.field(default_factory=lambda: array.array('q')) | dc.field_options(repr_fn='short')
+    pos_bit4: array.array = dc.field(default_factory=lambda: array.array('q')) | dc.field_options(repr_fn='short')
     loc_arr: array.array = dc.field(default_factory=lambda: array.array('i')) | dc.field_options(repr_fn='short')
 
     def scan_blk(self, b: Blk, w_arr: array.array, w_blk: int) -> bool:
@@ -198,8 +202,13 @@ class _WideState:
                 continue
 
             op = i.op
-            st = is_store(op)
-            width = 2 if op in (O.storel, O.stored) else 1 if st else 1 + kwide(i.cls)
+            st = is_store(op) or op == O.vstore
+            width = (
+                4 if op in (O.vstore, O.vload) or i.cls == KV else
+                2 if op in (O.storel, O.stored) else
+                1 if st else
+                1 + kwide(i.cls)
+            )
             r0 = r1 = k0 = k1 = w0 = w1 = -1
 
             if to_t == RMEM:
@@ -411,6 +420,7 @@ class _WideState:
         pos_wi = self.pos_wi
         pos_bit1 = self.pos_bit1
         pos_bit2 = self.pos_bit2
+        pos_bit4 = self.pos_bit4
         for ek in range(ew):
             busy_w[ek] = 0
         nb = n * nw
@@ -436,16 +446,21 @@ class _WideState:
                 bit = m & -m
                 other = off + bit.bit_length() - 1
                 p = placed_pos[other]
-                busy_w[pos_wi[p]] |= pos_bit2[p] if widths_arr[other] == 2 else pos_bit1[p]
+                wo = widths_arr[other]
+                busy_w[pos_wi[p]] |= pos_bit4[p] if wo == 4 else (pos_bit2[p] if wo == 2 else pos_bit1[p])
                 m &= m - 1
 
         width = widths_arr[n]
         pos = -1
         tail_mask1 = self.tail_mask1
         tail_mask2 = self.tail_mask2
+        tail_mask4 = self.tail_mask4
         for ek in range(ew):
             bw = busy_w[ek]
-            if width == 2:
+            if width == 4:
+                lim = tail_mask4 if ek == ew - 1 else _EVEN58_W4
+                free = (~bw) & (~(bw >> 1)) & (~(bw >> 2)) & (~(bw >> 3)) & lim
+            elif width == 2:
                 lim = tail_mask2 if ek == ew - 1 else _EVEN58
                 free = (~bw) & (~(bw >> 1)) & lim
             else:
@@ -547,6 +562,7 @@ def reuse_slots_wide(
     tail_bits = extent - (ew - 1) * WBITS
     tail_mask1 = (1 << tail_bits) - 1 if tail_bits < WBITS else _WMASK
     tail_mask2 = tail_mask1 // 3
+    tail_mask4 = tail_mask2 & ((1 << max(0, tail_bits - 2)) - 1)
 
     all_ops = array.array('i')
     blk_ops_start = array.array('i', bytes(nblk * 4))
@@ -560,6 +576,7 @@ def reuse_slots_wide(
     pos_wi = array.array('i', bytes(extent * 4))
     pos_bit1 = array.array('q', bytes(extent * 8))
     pos_bit2 = array.array('q', bytes(extent * 8))
+    pos_bit4 = array.array('q', bytes(extent * 8))
     loc_arr = array.array('i', [-1]) * idx_span
 
     ws = _WideState(
@@ -569,6 +586,7 @@ def reuse_slots_wide(
         ew=ew,
         tail_mask1=tail_mask1,
         tail_mask2=tail_mask2,
+        tail_mask4=tail_mask4,
         cold_sites=fn.cold_sites,
         mem=fn.mem,
         idx_arr=idx_arr,
@@ -588,6 +606,7 @@ def reuse_slots_wide(
         pos_wi=pos_wi,
         pos_bit1=pos_bit1,
         pos_bit2=pos_bit2,
+        pos_bit4=pos_bit4,
         loc_arr=loc_arr,
     )
 
@@ -712,6 +731,8 @@ def reuse_slots_wide(
         pos_bit1[p] = 1 << pb
         if pb < WBITS - 1:
             pos_bit2[p] = 3 << pb
+        if pb < WBITS - 3:
+            pos_bit4[p] = 15 << pb
 
     active_slots = [n for n in range(nslot) if used_arr[n]]
     active_slots.sort(key=lambda n: (-hot_weight[n], -cold_weight[n], n))
