@@ -33,6 +33,7 @@ from ..ir.ops import EnumIdx
 from ..ir.ops import ExtractOut
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
+from ..ir.ops import FloatIterVal
 from ..ir.ops import FloatSqrt
 from ..ir.ops import FloatToInt
 from ..ir.ops import FloatTrig
@@ -85,6 +86,7 @@ from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
 from ..ir.ops import ZipVal
 from ..ir.ops import is_raw_int_list_val
+from ..ir.ops import is_s59_int
 from ..ir.optraits import is_virtual_composite
 from ..ir.reps import Rep
 from ..ir.states import StackEntry
@@ -788,12 +790,20 @@ def _lower_dict_iter_val(lo: LowerRuleCtx, op: DictIterVal) -> LowerResult:
 
 @_iters.on(group='iters')
 def _lower_zip_val(lo: LowerRuleCtx, op: ZipVal) -> LowerResult:
-    return lo.mir.b.load(lo.mir.viter.zip_val_homes[op.index - 1], ty=Ty.L)
+    return lo.mir.b.load(
+        lo.mir.viter.zip_val_homes[op.index],
+        ty=Ty.D if op.rep is Rep.FLOAT else Ty.L,
+    )
 
 
 @_iters.on(group='iters')
 def _lower_range_idx(lo: LowerRuleCtx, op: RangeIdx) -> LowerResult:
     return lo.mir.b.load(check.not_none(lo.mir.viter.range_idx_home), ty=Ty.L)
+
+
+@_iters.on(group='iters')
+def _lower_float_iter_val(lo: LowerRuleCtx, op: FloatIterVal) -> LowerResult:
+    return lo.mir.b.load(check.not_none(lo.mir.viter.float_iter_home), ty=Ty.D)
 
 
 _virtuals = RuleBuilder[LowerRuleCtx, LowerResult](name='lower_virtuals')
@@ -820,6 +830,14 @@ def _lower_virtual_seq_iter(lo: LowerRuleCtx, op: VirtualSeqIter) -> LowerResult
     mir = lo.mir
     b = mir.b
     vidx = mir.viter.idx[op]
+    if is_raw_int_list_val(op.args[0]):
+        if op.reverse:
+            sz = b.load(b.add(mir.val(op.args[0]), 8), ty=Ty.L)
+            b.store(b.sub(sz, 1), vidx, ty=Ty.L)
+        else:
+            b.store(MirConst(0), vidx, ty=Ty.L)
+        return lo.assets.const(None)
+
     if op.sliced:
         vend = mir.viter.end[op]
         size_off = _OBJ.unicode_length_offset if op.kind is str else _OBJ.var_size_offset
@@ -897,7 +915,39 @@ def _lower_virtual_tuple_iter(lo: LowerRuleCtx, op: VirtualTupleIter) -> LowerRe
 
 @_virtuals.on(group='virtuals')
 def _lower_virtual_zip_iter(lo: LowerRuleCtx, op: VirtualZipIter) -> LowerResult:
-    lo.mir.b.store(MirConst(0), lo.mir.viter.idx[op], ty=Ty.L)
+    mir = lo.mir
+    b = mir.b
+    b.store(MirConst(0), mir.viter.idx[op], ty=Ty.L)
+    for j, (k, a) in enumerate(zip(op.kinds, op.args)):
+        if k is not range:
+            continue
+        s_home, st_home, l_home = mir.viter.zip_range[(op, j)]
+        if isinstance(a, Const) and type(a.obj) is range:
+            r = a.obj
+            if r.step != 0 and is_s59_int(r.start) and is_s59_int(r.stop) and is_s59_int(r.step):
+                rlen = len(r)
+                rend = r.start + (rlen - 1) * r.step if rlen > 0 else r.start
+                if is_s59_int(rlen) and is_s59_int(rend):
+                    b.store(MirConst(r.start), s_home, ty=Ty.L)
+                    b.store(MirConst(r.step), st_home, ty=Ty.L)
+                    b.store(MirConst(rlen), l_home, ty=Ty.L)
+                    continue
+        rc = check.not_none(b.call(
+            lo.assets.helper('ll_range_unpack'),
+            [(Ty.L, mir.obj(a)), (Ty.L, mir.scratch)],
+            ty=Ty.W,
+        ))
+        ok_r, bad_r, done_r = mir.cont(), mir.cont(cold=True), mir.cont()
+        b.jnz(rc, ok_r, bad_r)
+        b.block(ok_r)
+        b.store(b.load(mir.scratch, ty=Ty.L), s_home, ty=Ty.L)
+        b.store(b.load(b.add(mir.scratch, 8), ty=Ty.L), st_home, ty=Ty.L)
+        b.store(b.load(b.add(mir.scratch, 16), ty=Ty.L), l_home, ty=Ty.L)
+        b.jmp(done_r)
+        b.block(bad_r, cold=True)
+        b.store(MirConst(-1), l_home, ty=Ty.L)
+        b.jmp(done_r)
+        b.block(done_r)
     return lo.assets.const(None)
 
 

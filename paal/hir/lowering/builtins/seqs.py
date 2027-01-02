@@ -18,8 +18,11 @@ from ...ir.ops import BuildTuple
 from ...ir.ops import Const
 from ...ir.ops import ConstInt
 from ...ir.ops import IntListAppend
+from ...ir.ops import IntListCheckLen
 from ...ir.ops import IntListItem
 from ...ir.ops import IntListLen
+from ...ir.ops import IntListPop
+from ...ir.ops import IntListReduce
 from ...ir.ops import IntListStore
 from ...ir.ops import Item
 from ...ir.ops import ListAppend
@@ -776,6 +779,104 @@ class SeqLowering:
     def int_list_len(self, op: IntListLen) -> MirValue | None:
         return self._mir.b.load(self._mir.b.add(self._mir.val(op.args[0]), 8), ty=Ty.L)
 
+    def int_list_check_len(self, op: IntListCheckLen) -> MirValue | None:
+        b = self._mir.b
+        ln = b.load(b.add(self._mir.val(op.args[0]), 8), ty=Ty.L)
+        self._guards.must(b.cmp('ceql', ln, op.size, ty=Ty.W), check.not_none(op.state))
+        return None
+
+    def int_list_pop(self, op: IntListPop) -> MirValue | None:
+        b = self._mir.b
+        hdr = self._mir.val(op.args[0])
+        len_addr = b.add(hdr, 8)
+        ln = b.load(len_addr, ty=Ty.L)
+        self._guards.must(b.cmp('csgtl', ln, 0, ty=Ty.W), check.not_none(op.state))
+        new_ln = b.sub(ln, 1)
+        b.store(new_ln, len_addr, ty=Ty.L)
+        data = b.load(hdr, ty=Ty.L)
+        return b.load(b.add(data, b.shl(new_ln, 3)), ty=Ty.D if op.is_float else Ty.L)
+
+    def int_list_reduce(self, op: IntListReduce) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        hdr = mir.val(op.args[0])
+        ln = b.load(b.add(hdr, 8), ty=Ty.L)
+        state = check.not_none(op.state)
+
+        if op.kind == 'sum':
+            data = b.load(hdr, ty=Ty.L)
+            entry_lbl = check.not_none(b.cur_block).label
+            hdr_lbl, body_lbl, body_ok, ovf_lbl, done_lbl = (
+                mir.cont(), mir.cont(), mir.cont(), mir.cont(cold=True), mir.cont(),
+            )
+            i_phi = b.tmp()
+            acc_phi = b.tmp()
+            b.jmp(hdr_lbl)
+
+            b.block(hdr_lbl)
+            hdr_blk = check.not_none(b.cur_block)
+            b.jnz(b.cmp('csltl', i_phi, ln, ty=Ty.W), body_lbl, done_lbl)
+
+            b.block(body_lbl)
+            v = b.load(b.add(data, b.shl(i_phi, 3)), ty=Ty.L)
+            acc_next = b.add(acc_phi, v)
+            fits = b.cmp('ceql', b.sar(b.shl(acc_next, 4, ty=Ty.L), 4, ty=Ty.L), acc_next, ty=Ty.W)
+            b.jnz(fits, body_ok, ovf_lbl)
+
+            b.block(body_ok)
+            i_next = b.add(i_phi, 1)
+            b.jmp(hdr_lbl)
+
+            hdr_blk.insts[0:0] = [
+                MirPhi(i_phi, Ty.L, ((entry_lbl, MirConst(0)), (body_ok, i_next))),
+                MirPhi(acc_phi, Ty.L, ((entry_lbl, MirConst(0)), (body_ok, acc_next))),
+            ]
+
+            b.block(ovf_lbl, cold=True)
+            b.jmp(self._guards.leave(state))
+
+            b.block(done_lbl)
+            return acc_phi
+
+        # min / max (int or IEEE-754 float: `cltd`/`cgtd` return 0 on NaN or equal, preserving first element).
+        self._guards.must(b.cmp('csgtl', ln, 0, ty=Ty.W), state)
+        data = b.load(hdr, ty=Ty.L)
+        elem_ty = Ty.D if op.is_float else Ty.L
+        first = b.load(data, ty=elem_ty)
+        entry_lbl = check.not_none(b.cur_block).label
+        hdr_lbl, body_lbl, take_lbl, next_lbl, done_lbl = (
+            mir.cont(), mir.cont(), mir.cont(), mir.cont(), mir.cont(),
+        )
+        i_phi = b.tmp()
+        best_phi = b.tmp()
+        b.jmp(hdr_lbl)
+
+        b.block(hdr_lbl)
+        hdr_blk = check.not_none(b.cur_block)
+        b.jnz(b.cmp('csltl', i_phi, ln, ty=Ty.W), body_lbl, done_lbl)
+
+        b.block(body_lbl)
+        v = b.load(b.add(data, b.shl(i_phi, 3)), ty=elem_ty)
+        cmp_op = ('cltd' if op.is_float else 'csltl') if op.kind == 'min' else ('cgtd' if op.is_float else 'csgtl')
+        b.jnz(b.cmp(cmp_op, v, best_phi, ty=Ty.W), take_lbl, next_lbl)
+
+        b.block(take_lbl)
+        b.jmp(next_lbl)
+
+        b.block(next_lbl)
+        best_next = b.tmp()
+        b.emit(MirPhi(best_next, elem_ty, ((body_lbl, best_phi), (take_lbl, v))))
+        i_next = b.add(i_phi, 1)
+        b.jmp(hdr_lbl)
+
+        hdr_blk.insts[0:0] = [
+            MirPhi(i_phi, Ty.L, ((entry_lbl, MirConst(1)), (next_lbl, i_next))),
+            MirPhi(best_phi, elem_ty, ((entry_lbl, first), (next_lbl, best_next))),
+        ]
+
+        b.block(done_lbl)
+        return best_phi
+
     def _emit_list_append_locked(
             self,
             lst_o: MirValue,
@@ -1187,6 +1288,21 @@ def _int_list_store(lo: LowerRuleCtx, op: IntListStore) -> MirValue | None:
 @lowers(IntListLen)
 def _int_list_len(lo: LowerRuleCtx, op: IntListLen) -> MirValue | None:
     return lo.builtins.seqs.int_list_len(op)
+
+
+@lowers(IntListPop)
+def _int_list_pop(lo: LowerRuleCtx, op: IntListPop) -> MirValue | None:
+    return lo.builtins.seqs.int_list_pop(op)
+
+
+@lowers(IntListReduce)
+def _int_list_reduce(lo: LowerRuleCtx, op: IntListReduce) -> MirValue | None:
+    return lo.builtins.seqs.int_list_reduce(op)
+
+
+@lowers(IntListCheckLen)
+def _int_list_check_len(lo: LowerRuleCtx, op: IntListCheckLen) -> MirValue | None:
+    return lo.builtins.seqs.int_list_check_len(op)
 
 
 @lowers(ListAppend)

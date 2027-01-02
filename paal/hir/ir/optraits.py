@@ -156,6 +156,7 @@ _HEAP_FREE_SET: frozenset[type[Op]] = frozenset((
     _ops.PolyEq,
     _ops.EnumIdx,
     _ops.RangeIdx,
+    _ops.FloatIterVal,
     # Fresh thread-private allocations and virtual placeholders
     _ops.AllocInstance,
     _ops.BuildTuple,
@@ -165,6 +166,9 @@ _HEAP_FREE_SET: frozenset[type[Op]] = frozenset((
     _ops.IntListItem,
     _ops.IntListStore,
     _ops.IntListLen,
+    _ops.IntListPop,
+    _ops.IntListReduce,
+    _ops.IntListCheckLen,
     _ops.BuildDict,
     _ops.BuildEmptyDict,
     _ops.BuildEmptySet,
@@ -276,6 +280,7 @@ _DEAD_PURE_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualRecord,
     _ops.EnumIdx,
     _ops.RangeIdx,
+    _ops.FloatIterVal,
     _ops.ArrayBuf,
     _ops.ArrayLen,
     _ops.StructUnpackBytes,
@@ -308,6 +313,9 @@ _CAN_LEAVE_SET: frozenset[type[Op]] = frozenset((
     _ops.BuildIntList,
     _ops.IntListItem,
     _ops.IntListStore,
+    _ops.IntListPop,
+    _ops.IntListReduce,
+    _ops.IntListCheckLen,
 ))
 
 _VIRTUAL_SET: frozenset[type[Op]] = frozenset((
@@ -818,6 +826,9 @@ _BORROWING_ARGS_SET: frozenset[type[Op]] = frozenset((
     _ops.IntListItem,
     _ops.IntListStore,
     _ops.IntListLen,
+    _ops.IntListPop,
+    _ops.IntListReduce,
+    _ops.IntListCheckLen,
     _ops.StrRepeat,
     _ops.StrSlice,
     _ops.ListToTuple,

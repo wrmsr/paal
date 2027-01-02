@@ -338,6 +338,7 @@ class StandardValueMaterializer(ValueMaterializer):
             self._mir,
             self._assets,
             self._addr,
+            self,
             state,
             limit=limit,
             sliced_only=sliced_only,
@@ -372,6 +373,8 @@ class StandardValueMaterializer(ValueMaterializer):
             return self.materialize_int_list(v)
 
         if is_virtual_ref_iter(v):
+            if is_raw_int_list_val(v.args[0]):
+                return self._assets.const(None)
             return mir.val(v.args[0])
 
         if isinstance(v, (VirtualRangeIter, VirtualTupleIter, VirtualZipIter)):

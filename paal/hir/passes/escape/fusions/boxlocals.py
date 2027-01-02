@@ -287,8 +287,119 @@ def elide_dead_box_locals(graph: Graph, order: list[Block]) -> bool:
             changed = True
             i_sw = 0
 
+    if _elide_dead_materialize_locals(graph, order, idom):
+        changed = True
+
     if _elide_same_block_overwritten_box_stores(graph, order):
         changed = True
+
+    return changed
+
+
+def _elide_dead_materialize_locals(
+        graph: Graph,
+        order: list[Block],
+        idom: dict[Block, Block | None],
+) -> bool:
+    """
+    Elide unused 1-arg `MaterializeLocal(idx, raw)` (`raw` unboxed `INT`/`FLOAT`) when `idx` is never read in the
+    post-store region and the post-store region is strictly cold-state-only, keeping `(idx, raw)` in `state.pending`.
+    """
+
+    changed = False
+    for b_mat in order:
+        i_mat = 0
+        while i_mat < len(b_mat.ops):
+            mat = b_mat.ops[i_mat]
+            if (
+                not isinstance(mat, MaterializeLocal) or
+                len(mat.args) != 1 or
+                mat.args[0].rep not in (Rep.INT, Rep.FLOAT) or
+                not (graph.argcount <= mat.index < graph.nlocalsplus)
+            ):
+                i_mat += 1
+                continue
+
+            idx = mat.index
+            raw = mat.args[0]
+            post_blocks = _collect_post_store_blocks(idom, b_mat)
+            if post_blocks is None:
+                i_mat += 1
+                continue
+
+            # `mat` itself must have zero uses anywhere in the graph.
+            used = False
+            for ob in order:
+                if any(v is mat for phi in ob.phis for v in phi.incoming):
+                    used = True
+                    break
+                for oop in ob.ops:
+                    if oop is not mat and any(v is mat for v in oop.operands()):
+                        used = True
+                        break
+                if used:
+                    break
+                if ob.term is not None and any(v is mat for v in ob.term.operands()):
+                    used = True
+                    break
+            if used:
+                i_mat += 1
+                continue
+
+            # Post-region must be cold-state-only and never read/overwrite local `idx` (nor mention it in stack/live).
+            def _post_ok(blk: Block, start: int) -> bool:
+                for m in range(start, len(blk.ops)):
+                    pop = blk.ops[m]
+                    if (
+                        isinstance(pop, (LoadLocal, StoreLocal, SwapLocal, MaterializeLocal)) and
+                        pop.index == idx
+                    ):
+                        return False
+                    if isinstance(pop, Generic):
+                        return False
+                    if isinstance(pop, Release) and pop.observed:
+                        return False
+                    if pop.state is not None:
+                        if not is_cold_state_op(pop):
+                            return False
+                        if (
+                            any(e.local == idx for e in pop.state.stack) or
+                            any(li == idx for li, _ in pop.state.live) or
+                            any(pi == idx and pv is not raw for pi, pv in pop.state.pending)
+                        ):
+                            return False
+                term = blk.term
+                if term is not None:
+                    if type(term) not in NON_CLOBBERING_TERM_SET:
+                        return False
+                    if isinstance(term, Leave) and term.state is not None:
+                        if (
+                            any(e.local == idx for e in term.state.stack) or
+                            any(li == idx for li, _ in term.state.live) or
+                            any(pi == idx and pv is not raw for pi, pv in term.state.pending)
+                        ):
+                            return False
+                return True
+
+            if not _post_ok(b_mat, i_mat + 1) or not all(_post_ok(pb, 0) for pb in post_blocks):
+                i_mat += 1
+                continue
+
+            for m in range(i_mat + 1, len(b_mat.ops)):
+                pop = b_mat.ops[m]
+                if pop.state is not None:
+                    pop.state = _add_pending_unboxed(graph, pop.state, mat, raw, idx)
+            if isinstance(b_mat.term, Leave) and b_mat.term.state is not None:
+                b_mat.term.state = _add_pending_unboxed(graph, b_mat.term.state, mat, raw, idx)
+            for pb in post_blocks:
+                for pop in pb.ops:
+                    if pop.state is not None:
+                        pop.state = _add_pending_unboxed(graph, pop.state, mat, raw, idx)
+                if isinstance(pb.term, Leave) and pb.term.state is not None:
+                    pb.term.state = _add_pending_unboxed(graph, pb.term.state, mat, raw, idx)
+
+            del b_mat.ops[i_mat]
+            changed = True
 
     return changed
 

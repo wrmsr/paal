@@ -1,12 +1,14 @@
 """
 Local non-escaping `list[int]` and `list[float]` unboxing (`BuildList` / `ListRepeat` -> `BuildIntList` /
-`IntListAppend` / `IntListItem` / `IntListStore` / `IntListLen`).
+`IntListAppend` / `IntListItem` / `IntListStore` / `IntListLen` / `IntListPop` / `IntListReduce` /
+`IntListCheckLen`, plus `VirtualSeqIter` / `VirtualZipIter`).
 
 Converts a function-private `BuildList` or `ListRepeat(BuildList([val]), count)` whose elements are all compact
 s59 `int`s (or all `float`s) and whose uses are confined to `ListAppend`, `StoreListInt` (discarded old value),
-`Item(list, ...)` (non-landing), `Length(list)`, guards, kills, and at most one never-loaded non-argument local
-variable into a stack-resident 64-element `RawIntList` / `RawFloatList` (spilling to `PyMem_Malloc` above 64
-elements).
+`Item(list, ...)` (non-landing), `Length(list)`, 0-arg `list.pop()`, `sum()` (int only), `min()`/`max()`,
+`UnpackList`, `VirtualSeqIter` (forward/reversed), `VirtualZipIter`, guards, kills, and at most one never-loaded
+non-argument local variable into a stack-resident 64-element `RawIntList` / `RawFloatList` (spilling to
+`PyMem_Malloc` above 64 elements).
 
 When the local variable remains live across an enclosing loop back-edge to the allocation site (e.g. a
 per-iteration buffer reassigned on every outer-loop pass), uses standard IDF SSA phi placement with a 2-slot
@@ -20,6 +22,7 @@ from .....utils import check
 from ....ir.graphs import STATE_TERM_TYPES
 from ....ir.graphs import Block
 from ....ir.graphs import Dispatch
+from ....ir.graphs import ForIter
 from ....ir.graphs import Graph
 from ....ir.graphs import Leave
 from ....ir.graphs import Raise
@@ -34,27 +37,39 @@ from ....ir.ops import BuildIntList
 from ....ir.ops import BuildList
 from ....ir.ops import Call
 from ....ir.ops import CallBound
+from ....ir.ops import CallBuiltin
 from ....ir.ops import CallC
 from ....ir.ops import CallEx
 from ....ir.ops import CallKnown
+from ....ir.ops import CheckBreaker
+from ....ir.ops import Close
 from ....ir.ops import Const
 from ....ir.ops import ConstFloat
 from ....ir.ops import ConstInt
+from ....ir.ops import Dup
+from ....ir.ops import FloatIterVal
 from ....ir.ops import Generic
+from ....ir.ops import GuardNoFrameObject
 from ....ir.ops import GuardNonNull
 from ....ir.ops import GuardType
 from ....ir.ops import IntListAppend
+from ....ir.ops import IntListCheckLen
 from ....ir.ops import IntListItem
 from ....ir.ops import IntListLen
+from ....ir.ops import IntListPop
+from ....ir.ops import IntListReduce
 from ....ir.ops import IntListStore
 from ....ir.ops import Item
 from ....ir.ops import Length
 from ....ir.ops import ListAppend
+from ....ir.ops import ListExtend
 from ....ir.ops import ListRepeat
 from ....ir.ops import LoadLocal
+from ....ir.ops import LoadStack
 from ....ir.ops import MaterializeLocal
 from ....ir.ops import Null
 from ....ir.ops import Op
+from ....ir.ops import RangeIdx
 from ....ir.ops import Release
 from ....ir.ops import StoreListInt
 from ....ir.ops import StoreLocal
@@ -62,7 +77,12 @@ from ....ir.ops import SwapLocal
 from ....ir.ops import UnboxFloat
 from ....ir.ops import UnboxInt
 from ....ir.ops import UnboxNumber
+from ....ir.ops import UnpackItem
+from ....ir.ops import UnpackList
 from ....ir.ops import VirtualList
+from ....ir.ops import VirtualSeqIter
+from ....ir.ops import VirtualZipIter
+from ....ir.ops import ZipVal
 from ....ir.ops import is_exact_i64_val
 from ....ir.ops import is_s59_int
 from ....ir.reps import Rep
@@ -88,18 +108,27 @@ _ElemSpec: ta.TypeAlias = tuple[Value | None, int | float | None]
 
 def _extract_elem_arg(v: Value, is_float: bool) -> _ElemSpec | None:
     """
-    Return `(raw_val, None)` for `BoxInt(s59)` / `BoxFloat(f64)` or `(None, const)` for `Const(s59)` /
-    `Const(float)`, else `None`.
+    Return `(raw_val, None)` for `BoxInt`/`BoxFloat`/1-arg `MaterializeLocal` or `(None, const)` for
+    `Const(s59)` / `Const(float)`, else `None`.
     """
 
     if is_float:
         if isinstance(v, BoxFloat) and v.args[0].rep is Rep.FLOAT:
+            return v.args[0], None
+        if isinstance(v, MaterializeLocal) and len(v.args) == 1 and v.args[0].rep is Rep.FLOAT:
             return v.args[0], None
         if isinstance(v, Const) and type(v.obj) is float:
             return None, v.obj
         return None
 
     if isinstance(v, BoxInt) and v.args[0].rep is Rep.INT and not is_exact_i64_val(v.args[0]):
+        return v.args[0], None
+    if (
+        isinstance(v, MaterializeLocal) and
+        len(v.args) == 1 and
+        v.args[0].rep is Rep.INT and
+        not is_exact_i64_val(v.args[0])
+    ):
         return v.args[0], None
     if isinstance(v, Const) and is_s59_int(v.obj):
         return None, int(v.obj)
@@ -340,16 +369,79 @@ def _unbox_one_list(
                         return 0
                     seed_in_states = True
 
+    # Collect all `ForIter` terminators keyed by their virtual iterator value for fast `VirtualSeqIter`/`VirtualZipIter`
+    # body validation.
+    viter_for_iters: dict[Value, list[ForIter]] = {}
+    for b in order:
+        if (
+            isinstance(b.term, ForIter) and
+            b.term.viter is None and
+            b.term.state.callee is None and
+            len(b.term.state.stack) >= 2
+        ):
+            viter_for_iters.setdefault(b.term.state.stack[-2].value, []).append(b.term)
+
+    def _validate_vseq(vsi: VirtualSeqIter) -> list[tuple[Block, LoadStack]] | None:
+        if vsi.sliced or vsi.unboxed_int or (vsi.kind is not list and vsi.kind is not None):
+            return None
+        out_t: list[tuple[Block, LoadStack]] = []
+        for fi in viter_for_iters.get(vsi, ()):
+            fb = fi.body
+            if len(fb.preds) != 1 or fb.phis or not fb.ops:
+                return None
+            if not (isinstance(fb.ops[0], LoadStack) and fb.ops[0].depth == len(fi.state.stack)):
+                return None
+            out_t.append((fb, fb.ops[0]))
+        return out_t
+
+    def _validate_vzip(vzi: VirtualZipIter, slot: int) -> list[tuple[Block, Op]] | None:
+        if (vzi.kinds[slot] is not list and vzi.kinds[slot] is not None):
+            return None
+        if vzi.unboxed_reps and vzi.unboxed_reps[slot] is not None:
+            return None
+        out_t: list[tuple[Block, Op]] = []
+        for fi in viter_for_iters.get(vzi, ()):
+            fb = fi.body
+            if len(fb.preds) != 1 or fb.phis or not fb.ops:
+                return None
+            if slot == 0:
+                if not (isinstance(fb.ops[0], LoadStack) and fb.ops[0].depth == len(fi.state.stack)):
+                    return None
+                out_t.append((fb, fb.ops[0]))
+            else:
+                found_zv: Op | None = None
+                for bop in fb.ops[:8]:
+                    if isinstance(bop, ZipVal) and bop.index == slot and bop.rep is Rep.REF:
+                        found_zv = bop
+                        break
+                if found_zv is None:
+                    return None
+                out_t.append((fb, found_zv))
+        return out_t
+
     # Scan all uses of `cand` across `order`.
     append_ops: dict[Op, _ElemSpec] = {}
+    extend_ops: dict[ListExtend, tuple[int | float, ...]] = {}
     store_ops: dict[StoreListInt, tuple[Value | None, int | float | None, Op | None]] = {}
     item_ops: list[Item] = []
     len_ops: list[Length] = []
+    pop_ops: list[CallC] = []
+    reduce_ops: dict[CallBuiltin, str] = {}
+    unpack_ops: dict[UnpackList, list[UnpackItem]] = {}
+    vseq_ops: list[tuple[VirtualSeqIter, list[tuple[Block, LoadStack]]]] = []
+    vzip_ops: list[tuple[VirtualZipIter, int, list[tuple[Block, Op]]]] = []
+    dup_to_del: set[Op] = set()
+    dup_strip_releases: dict[Release, set[Value]] = {}
+    extra_del_ops: set[Op] = set()
     kill_ops: set[Op] = set()
     fold_guards: set[Op] = set()
     sw_op: SwapLocal | StoreLocal | None = None
     b_sw: Block | None = None
     i_sw: int = -1
+
+    _reduce_kind_map: dict[str, str] = {'min1': 'min', 'max1': 'max'}
+    if not is_float:
+        _reduce_kind_map['sum1'] = 'sum'
 
     for b in order:
         for j, op in enumerate(b.ops):
@@ -369,6 +461,22 @@ def _unbox_one_list(
                 if spec is None:
                     return 0
                 append_ops[op] = spec
+
+            elif (
+                isinstance(op, ListExtend) and
+                len(op.args) == 2 and
+                op.args[0] is cand and
+                isinstance(op.args[1], Const) and
+                type(op.args[1].obj) is tuple and
+                1 <= len(op.args[1].obj) <= _RAW_INT_LIST_INLINE_CAP
+            ):
+                tup_ext = op.args[1].obj
+                if is_float:
+                    if not all(type(x) is float for x in tup_ext):
+                        return 0
+                elif not all(type(x) is int and is_s59_int(x) for x in tup_ext):
+                    return 0
+                extend_ops[op] = tup_ext
 
             elif isinstance(op, StoreListInt):
                 if len(op.args) != 3 or op.args[0] is not cand or op.args[2] is cand:
@@ -404,6 +512,124 @@ def _unbox_one_list(
                     return 0
                 len_ops.append(op)
 
+            elif (
+                isinstance(op, CallC) and
+                op.method and
+                len(op.args) == 2 and
+                isinstance(op.args[0], Const) and
+                op.args[0].obj is list.pop and
+                op.args[1] is cand and
+                op.landing is None and
+                not op.observed and
+                op.state is not None and
+                op.state.callee is None
+            ):
+                pop_ops.append(op)
+                k_nxt = j + 1
+                if (
+                    k_nxt < len(b.ops) and
+                    isinstance((nxt_op := b.ops[k_nxt]), CheckBreaker) and
+                    nxt_op.instr is op.state.instr
+                ):
+                    extra_del_ops.add(nxt_op)
+                    k_nxt += 1
+                    if k_nxt < len(b.ops) and isinstance(b.ops[k_nxt], GuardNoFrameObject):
+                        extra_del_ops.add(b.ops[k_nxt])
+
+            elif (
+                isinstance(op, CallBuiltin) and
+                op.kind in _reduce_kind_map and
+                op.sure and
+                len(op.args) == 3 and
+                isinstance(op.args[1], Null) and
+                op.args[2] is cand and
+                op.landing is None and
+                not op.observed and
+                op.state is not None and
+                op.state.callee is None
+            ):
+                reduce_ops[op] = _reduce_kind_map[op.kind]
+                k_nxt = j + 1
+                if (
+                    k_nxt < len(b.ops) and
+                    isinstance((nxt_op := b.ops[k_nxt]), CheckBreaker) and
+                    nxt_op.instr is op.state.instr
+                ):
+                    extra_del_ops.add(nxt_op)
+                    k_nxt += 1
+                    if k_nxt < len(b.ops) and isinstance(b.ops[k_nxt], GuardNoFrameObject):
+                        extra_del_ops.add(b.ops[k_nxt])
+
+            elif isinstance(op, UnpackList) and op.args[0] is cand and op.state is not None:
+                n_up = op.size
+                if j + 1 + n_up > len(b.ops):
+                    return 0
+                u_items: list[UnpackItem] = []
+                for ui_idx in range(n_up):
+                    uop = b.ops[j + 1 + ui_idx]
+                    if not (isinstance(uop, UnpackItem) and uop.index == ui_idx):
+                        return 0
+                    u_items.append(uop)
+                unpack_ops[op] = u_items
+
+            elif isinstance(op, VirtualSeqIter) and op.args[0] is cand:
+                vt = _validate_vseq(op)
+                if vt is None:
+                    return 0
+                vseq_ops.append((op, vt))
+
+            elif isinstance(op, VirtualZipIter):
+                for zslot, za in enumerate(op.args):
+                    if za is cand:
+                        vzt = _validate_vzip(op, zslot)
+                        if vzt is None:
+                            return 0
+                        vzip_ops.append((op, zslot, vzt))
+
+            elif isinstance(op, Dup) and op.args[0] is cand:
+                if op in phi_used or op in term_nonstate_used:
+                    return 0
+                d_users = op_arg_users.get(op, [])
+                non_kill_u: list[Op] = []
+                d_closes: list[Op] = []
+                d_rels: list[Release] = []
+                for du in d_users:
+                    if isinstance(du, Close) and du.args[0] is op:
+                        d_closes.append(du)
+                    elif isinstance(du, Release) and not du.observed:
+                        d_rels.append(du)
+                    else:
+                        non_kill_u.append(du)
+                if len(non_kill_u) != 1:
+                    return 0
+                # Ensure `op` is never referenced in any `FrameState`.
+                for ob in order:
+                    for oop in ob.ops:
+                        if oop.state is not None and any(v is op for v in oop.state.values()):
+                            return 0
+                    if ob.term is not None:
+                        otst = getattr(ob.term, 'state', None)
+                        if otst is not None and any(v is op for v in otst.values()):
+                            return 0
+                nu = non_kill_u[0]
+                if isinstance(nu, VirtualSeqIter) and nu.args[0] is op:
+                    vt = _validate_vseq(nu)
+                    if vt is None:
+                        return 0
+                    vseq_ops.append((nu, vt))
+                elif isinstance(nu, VirtualZipIter) and sum(1 for a in nu.args if a is op) == 1:
+                    zslot = nu.args.index(op)
+                    vzt = _validate_vzip(nu, zslot)
+                    if vzt is None:
+                        return 0
+                    vzip_ops.append((nu, zslot, vzt))
+                else:
+                    return 0
+                dup_to_del.add(op)
+                extra_del_ops.update(d_closes)
+                for dr in d_rels:
+                    dup_strip_releases.setdefault(dr, set()).add(op)
+
             elif isinstance(op, GuardType) and op.cls is list and op.args[0] is cand:
                 fold_guards.add(op)
 
@@ -429,12 +655,15 @@ def _unbox_one_list(
                 return 0
 
     # Must actually do something useful (at least one list op or non-empty/repeat init).
-    if not (append_ops or store_ops or item_ops or len_ops or init_specs or is_repeat):
+    if not (
+        append_ops or extend_ops or store_ops or item_ops or len_ops or pop_ops or
+        reduce_ops or unpack_ops or vseq_ops or vzip_ops or init_specs or is_repeat
+    ):
         return 0
 
-    # For empty `BuildList([])` in float mode, require at least one float append or float store so empty lists with
+    # For empty `BuildList([])` in float mode, require at least one float append/extend/store so empty lists with
     # only `len()` stay on `is_float=False`.
-    if not is_repeat and not init_specs and is_float and not (append_ops or store_ops):
+    if not is_repeat and not init_specs and is_float and not (append_ops or extend_ops or store_ops):
         return 0
 
     # Validate local slot if `sw_op` is present, and plan SSA phi placement for local `k`.
@@ -502,6 +731,8 @@ def _unbox_one_list(
         is_ping_pong = (b_def in post_store) or (b_def is b_sw and b_def in post_store)
         n_slots_needed = 2 if is_ping_pong else 1
 
+        pop_set: set[Op] = set(pop_ops)
+        reduce_set: set[Op] = set(reduce_ops)
         pending_blocks = post_store | {b_sw}
         for pb in pending_blocks:
             start_j = (i_sw + 1) if (pb is b_sw and pb not in post_store) else 0
@@ -512,7 +743,10 @@ def _unbox_one_list(
                     pop is sw_kill or
                     pop in kill_ops or
                     pop in fold_guards or
-                    pop in seed_del_ops
+                    pop in seed_del_ops or
+                    pop in extra_del_ops or
+                    pop in pop_set or
+                    pop in reduce_set
                 ):
                     continue
                 if pop.state is not None and not _op_allows_pending(pop):
@@ -525,27 +759,31 @@ def _unbox_one_list(
     if next_slot + n_slots_needed > MAX_RAW_INT_LIST_SLOTS:
         return 0
 
-    # Plan rewriting for each `Item(list, cand, idx)`: check whether it needs a `BoxInt`/`BoxFloat` for any
-    # non-unbox REF use or any exact-frame (non-cold-state) FrameState mention.
-    item_set = set(item_ops)
+    # Plan rewriting for every element/reduction-producing op (`Item`, `list.pop()`, `sum`/`min`/`max`,
+    # `UnpackItem`): check whether it needs a `BoxInt`/`BoxFloat` for any non-unbox REF use or exact-frame mention.
+    unpack_item_ops: list[UnpackItem] = [u for us in unpack_ops.values() for u in us]
+    val_prod_ops: list[Op] = [*item_ops, *pop_ops, *reduce_ops, *unpack_item_ops]
+    val_prod_set: set[Value] = set(val_prod_ops)
     exact_state_items: set[Value] = set()
     for b in order:
         for op in b.ops:
+            if op in extra_del_ops:
+                continue
             if op.state is not None and not is_cold_state_op(op):
                 for sv in op.state.values():
-                    if sv in item_set:
+                    if sv in val_prod_set:
                         exact_state_items.add(sv)
         if b.term is not None and not isinstance(b.term, Leave):
             tst = getattr(b.term, 'state', None)
             if tst is not None:
                 for sv in tst.values():
-                    if sv in item_set:
+                    if sv in val_prod_set:
                         exact_state_items.add(sv)
 
     unbox_types: tuple[type[Op], ...] = (UnboxFloat, UnboxNumber) if is_float else (UnboxInt,)
-    item_plans: dict[Item, tuple[list[Op], list[Op], bool]] = {}
-    for it in item_ops:
-        if it in phi_used or it in term_nonstate_used or it in exact_state_items:
+    val_plans: dict[Op, tuple[list[Op], list[Op], bool]] = {}
+    for vp in val_prod_ops:
+        if vp in phi_used or vp in term_nonstate_used or vp in exact_state_items:
             need_box = True
             unboxes: list[Op] = []
             it_kills: list[Op] = []
@@ -553,14 +791,14 @@ def _unbox_one_list(
             unboxes = []
             it_kills = []
             need_box = False
-            for u in op_arg_users.get(it, []):
-                if isinstance(u, unbox_types) and u.args[0] is it:
+            for u in op_arg_users.get(vp, []):
+                if isinstance(u, unbox_types) and u.args[0] is vp:
                     unboxes.append(u)
-                elif is_single_kill(u, it):
+                elif is_single_kill(u, vp):
                     it_kills.append(u)
                 else:
                     need_box = True
-        item_plans[it] = (unboxes, it_kills, need_box)
+        val_plans[vp] = (unboxes, it_kills, need_box)
 
     # All checks passed! Commit the transformation.
     null_v: Value | None = None
@@ -618,7 +856,7 @@ def _unbox_one_list(
         for yb, ph in phi_k.items():
             ph.incoming = [k_val_out[p] if (p in in_order and p in k_val_out) else null_v for p in yb.preds]
 
-    del_ops: set[Op] = set(kill_ops) | set(fold_guards) | seed_del_ops
+    del_ops: set[Op] = set(kill_ops) | set(fold_guards) | seed_del_ops | dup_to_del | extra_del_ops
     if seed_box_to_del is not None:
         del_ops.add(seed_box_to_del)
     if sw_op is not None:
@@ -629,6 +867,11 @@ def _unbox_one_list(
         if old_k is not None:
             del_ops.add(old_k)
 
+    unpack_item_to_elem_idx: dict[UnpackItem, int] = {}
+    for up_op, u_items in unpack_ops.items():
+        for ui_idx, u_op in enumerate(u_items):
+            unpack_item_to_elem_idx[u_op] = up_op.size - 1 - ui_idx
+
     repl: dict[Value, Value] = {cand: v_il}
     seed_vl: Op | None = None
     if seed is not None and seed_in_states:
@@ -638,6 +881,27 @@ def _unbox_one_list(
     unbox_state_repl: dict[Value, Value] = {}
     borrowed_state_repl: dict[Value, Value] = {}
     before_sw_ops: set[Op] = set()
+    elem_rep = Rep.FLOAT if is_float else Rep.INT
+
+    def _emit_val_prod(orig_op: Op, raw_op: Op, emit_into: list[Op]) -> None:
+        unboxes, it_kills, need_box = val_plans[orig_op]
+        emit_into.append(raw_op)
+        for u in unboxes:
+            repl[u] = raw_op
+            del_ops.add(u)
+        if need_box:
+            box_op = ta.cast(Op, graph.add(
+                BoxFloat(args=[raw_op]) if is_float else BoxInt(args=[raw_op]),
+            ))
+            emit_into.append(box_op)
+            repl[orig_op] = box_op
+            borrowed_state_repl[orig_op] = raw_op
+        else:
+            for k_op in it_kills:
+                del_ops.add(k_op)
+            unbox_state_repl[orig_op] = raw_op
+
+    pop_op_set: set[Op] = set(pop_ops)
 
     for b in order:
         new_ops: list[Op] = []
@@ -650,7 +914,13 @@ def _unbox_one_list(
                 continue
 
             start_len = len(new_ops)
-            if seed is not None and op is seed:
+            if isinstance(op, Release) and op in dup_strip_releases:
+                drop_dups = dup_strip_releases[op]
+                if op.args[0] not in drop_dups:
+                    op.args = [op.args[0], *(a for a in op.args[1:] if a not in drop_dups)]
+                    new_ops.append(op)
+
+            elif seed is not None and op is seed:
                 if seed_vl is not None:
                     new_ops.append(seed_vl)
 
@@ -672,6 +942,11 @@ def _unbox_one_list(
                 raw_v = _materialize_elem_arg(append_ops[op], new_ops)
                 new_ops.append(ta.cast(Op, graph.add(IntListAppend(args=[v_il, raw_v], is_float=is_float))))
 
+            elif isinstance(op, ListExtend) and op in extend_ops:
+                for cv in extend_ops[op]:
+                    raw_ev = _materialize_elem_arg((None, cv), new_ops)
+                    new_ops.append(ta.cast(Op, graph.add(IntListAppend(args=[v_il, raw_ev], is_float=is_float))))
+
             elif isinstance(op, StoreListInt) and op in store_ops:
                 raw_spec = store_ops[op]
                 raw_v = _materialize_elem_arg((raw_spec[0], raw_spec[1]), new_ops)
@@ -681,30 +956,54 @@ def _unbox_one_list(
                     state=op.state,
                 ))))
 
-            elif isinstance(op, Item) and op in item_plans:
-                unboxes, it_kills, need_box = item_plans[op]
+            elif isinstance(op, Item) and op in val_plans:
                 it_raw = ta.cast(Op, graph.add(IntListItem(
                     args=[v_il, op.args[1]],
                     non_neg=op.non_neg,
                     is_float=is_float,
-                    rep=Rep.FLOAT if is_float else Rep.INT,
+                    rep=elem_rep,
                     state=op.state,
                 )))
-                new_ops.append(it_raw)
-                for u in unboxes:
-                    repl[u] = it_raw
-                    del_ops.add(u)
-                if need_box:
-                    box_op = ta.cast(Op, graph.add(
-                        BoxFloat(args=[it_raw]) if is_float else BoxInt(args=[it_raw]),
-                    ))
-                    new_ops.append(box_op)
-                    repl[op] = box_op
-                    borrowed_state_repl[op] = it_raw
-                else:
-                    for k_op in it_kills:
-                        del_ops.add(k_op)
-                    unbox_state_repl[op] = it_raw
+                _emit_val_prod(op, it_raw, new_ops)
+
+            elif op in pop_op_set:
+                pop_raw = ta.cast(Op, graph.add(IntListPop(
+                    args=[v_il],
+                    is_float=is_float,
+                    rep=elem_rep,
+                    state=op.state,
+                )))
+                _emit_val_prod(op, pop_raw, new_ops)
+
+            elif isinstance(op, CallBuiltin) and op in reduce_ops:
+                red_raw = ta.cast(Op, graph.add(IntListReduce(
+                    kind=reduce_ops[op],
+                    is_float=is_float,
+                    rep=elem_rep,
+                    args=[v_il],
+                    state=op.state,
+                )))
+                _emit_val_prod(op, red_raw, new_ops)
+
+            elif isinstance(op, UnpackList) and op in unpack_ops:
+                new_ops.append(ta.cast(Op, graph.add(IntListCheckLen(
+                    size=op.size,
+                    args=[v_il],
+                    state=op.state,
+                ))))
+
+            elif isinstance(op, UnpackItem) and op in unpack_item_to_elem_idx:
+                ci_u = ta.cast(Op, graph.add(ConstInt(value=unpack_item_to_elem_idx[op])))
+                new_ops.append(ci_u)
+                u_raw = ta.cast(Op, graph.add(IntListItem(
+                    args=[v_il, ci_u],
+                    checked=False,
+                    non_neg=True,
+                    is_float=is_float,
+                    rep=elem_rep,
+                    state=None,
+                )))
+                _emit_val_prod(op, u_raw, new_ops)
 
             elif isinstance(op, Length) and op in len_ops:
                 len_op = ta.cast(Op, graph.add(IntListLen(args=[v_il])))
@@ -719,6 +1018,34 @@ def _unbox_one_list(
                     before_sw_ops.add(added_op)
 
         b.ops = [op for op in new_ops if op not in del_ops]
+
+    # Rewrite matched `VirtualSeqIter` and `VirtualZipIter` consumers onto `v_il` with unboxed body yields.
+    for vsi, vseq_targets in vseq_ops:
+        vsi.args[0] = v_il
+        vsi.kind = list
+        if not is_float:
+            vsi.unboxed_int = True
+        for fb, old_ls in vseq_targets:
+            idx_ls = fb.ops.index(old_ls)
+            raw_it = ta.cast(Op, graph.add(FloatIterVal() if is_float else RangeIdx()))
+            box_it = ta.cast(Op, graph.add(BoxFloat(args=[raw_it]) if is_float else BoxInt(args=[raw_it])))
+            fb.ops[idx_ls:idx_ls + 1] = [raw_it, box_it]
+            repl[old_ls] = box_it
+
+    for vzi, zslot, vzip_targets in vzip_ops:
+        vzi.args[zslot] = v_il
+        ks = list(vzi.kinds)
+        ks[zslot] = list
+        vzi.kinds = tuple(ks)
+        ur: list[Rep | None] = list(vzi.unboxed_reps) if vzi.unboxed_reps else [None] * len(vzi.args)
+        ur[zslot] = elem_rep
+        vzi.unboxed_reps = tuple(ur)
+        for fb, old_op in vzip_targets:
+            idx_z = fb.ops.index(old_op)
+            new_zv = ta.cast(Op, graph.add(ZipVal(index=zslot, rep=elem_rep)))
+            new_box = ta.cast(Op, graph.add(BoxFloat(args=[new_zv]) if is_float else BoxInt(args=[new_zv])))
+            fb.ops[idx_z:idx_z + 1] = [new_zv, new_box]
+            repl[old_op] = new_box
 
     # Second cleanup pass for `del_ops` discovered during iteration (e.g. UnboxInt/UnboxFloat/Close).
     for b in order:

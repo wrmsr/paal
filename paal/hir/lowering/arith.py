@@ -199,6 +199,21 @@ class ArithLowering:
             b.emit(MirPhi(out_mm, Ty.L, ((take_r, right), (take_l, left))))
             return out_mm
 
+        if op.u32_wrap:
+            l32: MirValue = MirConst(left.value & 0xFFFFFFFF) if isinstance(left, MirConst) else left
+            r32: MirValue = MirConst(right.value & 0xFFFFFFFF) if isinstance(right, MirConst) else right
+            if kind == 'lshift':
+                return b.extuw(b.shl(l32, r32, ty=Ty.W))
+            make32 = {
+                'add': b.add,
+                'sub': b.sub,
+                'mul': b.mul,
+                'and': b.and_,
+                'or': b.or_,
+                'xor': b.xor,
+            }[kind]
+            return b.extuw(make32(l32, r32, ty=Ty.W))
+
         if kind in ('and', 'or', 'xor'):
             # Both operands are in [-2**59, 2**59 - 1] (bits 63..59 all equal sign bit), so bitwise ops stay in range.
             make = {'and': b.and_, 'or': b.or_, 'xor': b.xor}[kind]

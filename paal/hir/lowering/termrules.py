@@ -1,4 +1,5 @@
 """Compiled terminator and virtual-iterator lowering rules for `Lowerer._block`."""
+import array
 import typing as ta
 
 from ...cpy.conventions import DEOPT_SENTINEL
@@ -26,6 +27,8 @@ from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_float_list_val
+from ..ir.ops import is_raw_int_list_val
 from ..ir.states import StackEntry
 from ..matching import RuleBuilder
 from ..matching import RuleSet
@@ -69,11 +72,15 @@ def _vi_seq_or_enum(ctx: VirtualIterLowerCtx, vsi: VirtualSeqIter | VirtualEnumI
     term = ctx.term
     vi = mir.viter
     mir.note(term.instr)
-    is_arr_int = isinstance(vsi, VirtualSeqIter) and vsi.unboxed_int
-    need_leave = is_arr_int or (lo.locks.has_raw_locks and (vsi.kind is list or vsi.kind is None))
+    is_raw_list = isinstance(vsi, VirtualSeqIter) and is_raw_int_list_val(vsi.args[0])
+    raw_is_float: bool | None = is_raw_float_list_val(vsi.args[0]) if is_raw_list else None
+    is_arr_int = isinstance(vsi, VirtualSeqIter) and vsi.unboxed_int and vsi.kind is array.array
+    need_leave = is_arr_int or (
+        not is_raw_list and lo.locks.has_raw_locks and (vsi.kind is list or vsi.kind is None)
+    )
     lo.loops.for_iter_virtual(
         vsi.kind,
-        mir.obj(vsi.args[0]),
+        mir.val(vsi.args[0]) if is_raw_list else mir.obj(vsi.args[0]),
         vi.idx[vsi],
         lo.addr.stack_slot(term.instr.stack_depth),
         mir.label(term.body),
@@ -81,7 +88,9 @@ def _vi_seq_or_enum(ctx: VirtualIterLowerCtx, vsi: VirtualSeqIter | VirtualEnumI
         enum_idx_home=vi.enum_idx_home if isinstance(vsi, VirtualEnumIter) else None,
         reverse=isinstance(vsi, VirtualSeqIter) and vsi.reverse,
         end_home=vi.end.get(vsi) if isinstance(vsi, VirtualSeqIter) else None,
-        range_idx_home=vi.range_idx_home if is_arr_int else None,
+        range_idx_home=vi.range_idx_home if (is_arr_int or raw_is_float is False) else None,
+        float_iter_home=vi.float_iter_home if raw_is_float is True else None,
+        raw_list_is_float=raw_is_float,
         leave_lbl=lo.guards.leave(term.state) if need_leave else None,
     )
 
@@ -173,19 +182,26 @@ def _vi_zip(ctx: VirtualIterLowerCtx, vzi: VirtualZipIter) -> None:
     term = ctx.term
     vi = mir.viter
     mir.note(term.instr)
-    need_raw_leave = lo.locks.has_raw_locks and any(k is list or k is None for k in vzi.kinds)
-    leave_lbl = lo.guards.leave(term.state) if (need_raw_leave or vzi.strict) else None
+    need_raw_leave = lo.locks.has_raw_locks and any(
+        (k is list or k is None) and not is_raw_int_list_val(a)
+        for k, a in zip(vzi.kinds, vzi.args)
+    )
+    need_kind_leave = any(k in (range, array.array) for k in vzi.kinds)
+    leave_lbl = lo.guards.leave(term.state) if (need_raw_leave or need_kind_leave or vzi.strict) else None
+    range_homes = [vi.zip_range.get((vzi, j)) for j in range(len(vzi.args))]
     lo.loops.for_iter_virtual_zip(
         vzi.kinds,
-        [mir.obj(a) for a in vzi.args],
+        vzi.args,
+        vzi.unboxed_reps,
+        range_homes,
         vi.idx[vzi],
         lo.addr.stack_slot(term.instr.stack_depth),
-        vi.zip_val_homes[:len(vzi.args) - 1],
+        vi.zip_val_homes[:len(vzi.args)],
         mir.label(term.body),
         mir.label(term.exhausted),
         strict=vzi.strict,
-        raw_lock_leave=leave_lbl if need_raw_leave else None,
-        strict_leave=leave_lbl if vzi.strict else None,
+        has_raw_locks=lo.locks.has_raw_locks,
+        leave_lbl=leave_lbl,
     )
 
 

@@ -42,6 +42,8 @@ from ...ir.ops import UnboxInt
 from ...ir.ops import UnboxNumber
 from ...ir.ops import VirtualTupleIter
 from ...ir.ops import VirtualZipIter
+from ...ir.ops import is_raw_int_list_val
+from ...ir.ops import viter_owned_ref_args
 from ...ir.optraits import VIRTUAL_REF_ITER_OPS
 from ...ir.reps import Rep
 from ...ir.values import Phi
@@ -443,7 +445,8 @@ def _q_steal_arg1(ctx: QuietCtx, op: ListAppend | SetFuncAttr) -> None:
 
 
 def _q_virtual_ref_iter(ctx: QuietCtx, op: Op) -> None:
-    ctx.kill_owner(op.args[0])
+    if not is_raw_int_list_val(op.args[0]):
+        ctx.kill_owner(op.args[0])
 
 
 _rb.dispatch(tuple(sorted(VIRTUAL_REF_ITER_OPS, key=lambda c: c.__name__)), _q_virtual_ref_iter)
@@ -451,7 +454,7 @@ _rb.dispatch(tuple(sorted(VIRTUAL_REF_ITER_OPS, key=lambda c: c.__name__)), _q_v
 
 @_rb.on()
 def _q_virtual_tuple_iter(ctx: QuietCtx, op: VirtualTupleIter | VirtualZipIter) -> None:
-    for a in op.args:
+    for a in viter_owned_ref_args(op):
         ctx.kill_owner(a)
 
 

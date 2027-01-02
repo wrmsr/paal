@@ -32,6 +32,8 @@ from ...ir.ops import StoreLocal
 from ...ir.ops import SwapLocal
 from ...ir.ops import VirtualTupleIter
 from ...ir.ops import VirtualZipIter
+from ...ir.ops import is_raw_int_list_val
+from ...ir.ops import viter_owned_ref_args
 from ...ir.optraits import BORROWING_ARGS_OPS
 from ...ir.optraits import FRESH_OWNED_OPS
 from ...ir.optraits import is_virtual_ref_iter
@@ -200,10 +202,10 @@ def op_kills_src(op: Op, src: Value, src_kind: str | tuple[str, int]) -> bool:
         return op.owned and op.args[2] is src
 
     if is_virtual_ref_iter(op):
-        return op.args[0] is src
+        return not is_raw_int_list_val(op.args[0]) and op.args[0] is src
 
     if isinstance(op, (VirtualTupleIter, VirtualZipIter)):
-        return any(a is src for a in op.args)
+        return any(a is src for a in viter_owned_ref_args(op))
 
     if not is_non_clobbering(op):
         # Strictly SSA-owned values stay alive across clobbering ops as long as the op does not take them from

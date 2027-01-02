@@ -6,6 +6,7 @@ and read-only compilation metadata (`graph`, `code`, `arch`, `fast`, `relocating
 Holds zero references to higher lowering capabilities.
 """
 import abc
+import array
 import types
 import typing as ta
 
@@ -47,6 +48,8 @@ from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_float_list_val
+from ..ir.ops import is_raw_int_list_val
 from ..ir.reps import Rep
 from ..ir.values import Phi
 from ..ir.values import Value
@@ -838,14 +841,21 @@ class MirState(MirEmitter):
                     vi.idx[op] = b.alloc8(8)
                     if isinstance(op, VirtualSeqIter) and op.sliced:
                         vi.end[op] = b.alloc8(8)
-                    if isinstance(op, VirtualSeqIter) and op.unboxed_int and vi.range_idx_home is None:
-                        vi.range_idx_home = b.alloc8(8)
+                    if isinstance(op, VirtualSeqIter):
+                        if is_raw_float_list_val(op.args[0]):
+                            if vi.float_iter_home is None:
+                                vi.float_iter_home = b.alloc8(8)
+                        elif (op.unboxed_int or is_raw_int_list_val(op.args[0])) and vi.range_idx_home is None:
+                            vi.range_idx_home = b.alloc8(8)
                     if isinstance(op, VirtualEnumIter) and vi.enum_idx_home is None:
                         vi.enum_idx_home = b.alloc8(8)
                     if isinstance(op, VirtualZipIter):
-                        need_zv = len(op.args) - 1
+                        need_zv = len(op.args)
                         while len(vi.zip_val_homes) < need_zv:
                             vi.zip_val_homes.append(b.alloc8(8))
+                        for zj, zk in enumerate(op.kinds):
+                            if zk is range:
+                                vi.zip_range[(op, zj)] = (b.alloc8(8), b.alloc8(8), b.alloc8(8))
 
                 elif isinstance(op, VirtualRangeIter):
                     vi.range_cur[op] = b.alloc8(8)
@@ -901,6 +911,7 @@ class MirState(MirEmitter):
         vti_words = max(
             (
                 len(op.specs) * 3 if isinstance(op, ArrayCacheLoad) else
+                3 if isinstance(op, VirtualZipIter) else
                 1 if isinstance(op, VirtualSeqIter) else
                 len(op.args)
                 for block in order
@@ -908,6 +919,7 @@ class MirState(MirEmitter):
                 if (
                     isinstance(op, (VirtualTupleIter, ArrayCacheLoad)) or
                     (isinstance(op, VirtualSeqIter) and op.unboxed_int) or
+                    (isinstance(op, VirtualZipIter) and (range in op.kinds or array.array in op.kinds)) or
                     (isinstance(op, (StrConcat, BytesConcat)) and len(op.args) > 3)
                 )
             ),

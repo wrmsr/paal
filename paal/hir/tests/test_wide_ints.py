@@ -470,7 +470,7 @@ def test_wrap_u64_side_op_does_not_cse_into_checked_int_binary() -> None:
         drive(_wrap_side_op_cse_loop, [(7, 11, box_small, other, 10)])
         g = graph_of(_wrap_side_op_cse_loop)
         assert 'IntWideChain wrap_u64' in g, g
-        assert 'mul wrapping' in g, g
+        assert ('mul wrapping' in g or 'mul u32_wrap' in g), g
         assert _wrap_side_op_cse_loop(7, 11, box_small, other, 10) == want_small
         assert _wrap_side_op_cse_loop(7, 11, box_big, other, 5) == want_big
 

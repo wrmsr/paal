@@ -33,7 +33,9 @@ from ....ir.ops import VirtualEnumIter
 from ....ir.ops import VirtualSeqIter
 from ....ir.ops import VirtualTupleIter
 from ....ir.ops import VirtualZipIter
+from ....ir.ops import is_raw_int_list_val
 from ....ir.ops import op_landing
+from ....ir.ops import viter_owned_ref_args
 from ....ir.reps import Rep
 from ....ir.states import FrameState
 from ....ir.values import Phi
@@ -422,9 +424,10 @@ def _collect_owned_vals(order: list[Block]) -> set[Value]:
             elif isinstance(op, ListAppend) and op.owned:
                 owned_vals.add(op.args[1])
             elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
-                owned_vals.add(op.args[0])
+                if not is_raw_int_list_val(op.args[0]):
+                    owned_vals.add(op.args[0])
             elif isinstance(op, (VirtualTupleIter, VirtualZipIter)):
-                owned_vals.update(op.args)
+                owned_vals.update(viter_owned_ref_args(op))
 
             if op.state is not None:
                 for e in op.state.stack:

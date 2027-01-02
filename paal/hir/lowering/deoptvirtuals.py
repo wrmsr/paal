@@ -29,6 +29,7 @@ from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
+from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
 from ..ir.ops import is_raw_float_list_val
@@ -51,6 +52,7 @@ from .deoptvm import REC_FIELD_U16
 from .deoptvm import REC_FIELD_U32
 from .deoptvm import REC_FIELD_U64
 from .deoptvm import SR_SUB_AS_OBJ_BORROW
+from .deoptvm import SR_SUB_BORROW
 from .deoptvm import SR_SUB_DUP
 from .deoptvm import STORE_MODE_BORROW
 from .deoptvm import STORE_MODE_DUP
@@ -432,6 +434,8 @@ class DeoptVirtualEmitter:
             return self.emit_materialize_int_list(prog, v, virt_cache), STORE_MODE_RAW, True
 
         if is_virtual_ref_iter(v):
+            if is_raw_int_list_val(v.args[0]):
+                return V_NONE_SR, STORE_MODE_RAW, False
             return self.hir_val(prog, v.args[0]), STORE_MODE_RAW, False
 
         if isinstance(v, (VirtualRangeIter, VirtualTupleIter, VirtualZipIter)):
@@ -535,6 +539,21 @@ class DeoptVirtualEmitter:
         else:
             prog.store_frame(slot, v_form, mode)
 
+    def _mat_viter_int_list(
+            self,
+            prog: SiteProgram,
+            v: Value,
+            virt_cache: dict[Value, int] | None,
+            viter_temps: list[int],
+    ) -> int:
+        if virt_cache is not None and v in virt_cache:
+            return self.emit_materialize_int_list(prog, v, virt_cache)
+        t = self.emit_materialize_int_list(prog, v, virt_cache)
+        if virt_cache is not None:
+            viter_temps.append(t)
+            return prog.sr_op(t, SR_SUB_BORROW)
+        return t
+
     def _emit_materialize_viter_one(
             self,
             prog: SiteProgram,
@@ -543,6 +562,8 @@ class DeoptVirtualEmitter:
             viter_loads: ta.Mapping[tuple[str, Value], MirValue],
             *,
             write_minus2: bool,
+            virt_cache: dict[Value, int] | None,
+            viter_temps: list[int],
     ) -> None:
         mir = self._mir
         assets = self._assets
@@ -585,9 +606,14 @@ class DeoptVirtualEmitter:
             else:
                 helper_name = 'll_make_seq_iter_steal'
 
+            v_seq = (
+                self._mat_viter_int_list(prog, v.args[0], virt_cache, viter_temps)
+                if is_raw_int_list_val(v.args[0]) else
+                self.hir_val(prog, v.args[0])
+            )
             t_it = prog.call_helper(
                 prog.const_addr(assets.address(helper_name)),
-                [self.hir_val(prog, v.args[0]), v_idx],
+                [v_seq, v_idx],
                 want_result=True,
                 oom_fatal=True,
                 wrap_sr_steal=True,
@@ -643,7 +669,21 @@ class DeoptVirtualEmitter:
 
         elif isinstance(v, VirtualZipIter):
             v_idx = prog.val(viter_loads[('idx', v)])
-            seq_vrefs = [self.hir_val(prog, a) for a in v.args]
+            seq_vrefs: list[int] = []
+            for a in v.args:
+                if isinstance(a, VirtualTuple):
+                    t_tup = self.emit_materialize_virtual(prog, a, None)
+                    owned_refs = [
+                        self.hir_val(prog, e)
+                        for e in a.args
+                        if e.rep is Rep.REF and not isinstance(e, (Const, Null, BoxBool))
+                    ]
+                    prog.xclose_many(owned_refs)
+                    seq_vrefs.append(t_tup)
+                elif is_raw_int_list_val(a):
+                    seq_vrefs.append(self._mat_viter_int_list(prog, a, virt_cache, viter_temps))
+                else:
+                    seq_vrefs.append(self.hir_val(prog, a))
             while len(seq_vrefs) < 4:
                 seq_vrefs.append(V_SR_NULL)
             flags = len(v.args) | (8 if v.strict else 0)
@@ -681,8 +721,10 @@ class DeoptVirtualEmitter:
             sliced_only: bool = False,
             non_sliced_only: bool = False,
             write_minus2: bool = False,
+            virt_cache: dict[Value, int] | None = None,
     ) -> None:
         stack = state.stack if limit is None else state.stack[:limit]
+        viter_temps: list[int] = []
         for depth, entry in enumerate(stack):
             v = entry.value
             is_sliced = isinstance(v, VirtualSeqIter) and v.sliced
@@ -691,7 +733,16 @@ class DeoptVirtualEmitter:
             if non_sliced_only and is_sliced:
                 continue
 
-            self._emit_materialize_viter_one(prog, depth, v, viter_loads, write_minus2=write_minus2)
+            self._emit_materialize_viter_one(
+                prog,
+                depth,
+                v,
+                viter_loads,
+                write_minus2=write_minus2,
+                virt_cache=virt_cache,
+                viter_temps=viter_temps,
+            )
+        prog.xclose_many(viter_temps)
 
     def collect_owned_vr_closes(
             self,

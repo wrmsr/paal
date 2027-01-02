@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=cb047342b6c80766)."""
+"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=964e4cae554c710d)."""
 import typing as ta
 
 from ..ir.ops import ArrayAppendInt as _T_ArrayAppendInt
@@ -23,6 +23,8 @@ from ..ir.ops import IntBitLength as _T_IntBitLength
 from ..ir.ops import IntCompare as _T_IntCompare
 from ..ir.ops import IntListItem as _T_IntListItem
 from ..ir.ops import IntListLen as _T_IntListLen
+from ..ir.ops import IntListPop as _T_IntListPop
+from ..ir.ops import IntListReduce as _T_IntListReduce
 from ..ir.ops import IntListStore as _T_IntListStore
 from ..ir.ops import IntMask as _T_IntMask
 from ..ir.ops import IntWideChain as _T_IntWideChain
@@ -43,6 +45,7 @@ from ..ir.ops import StructUnpackBytes as _T_StructUnpackBytes
 from ..ir.ops import TupleFloatItem as _T_TupleFloatItem
 from ..ir.ops import TupleIntItem as _T_TupleIntItem
 from ..ir.ops import UnboxInt as _T_UnboxInt
+from ..ir.ops import ZipVal as _T_ZipVal
 from ..ir.reps import Rep as _Q_Rep
 from .rangerules import _range_array_append_int as _h__range_array_append_int
 from .rangerules import _range_bit_count as _h__range_bit_count
@@ -55,6 +58,8 @@ from .rangerules import _range_int_abs as _h__range_int_abs
 from .rangerules import _range_int_binary as _h__range_int_binary
 from .rangerules import _range_int_compare as _h__range_int_compare
 from .rangerules import _range_int_list_item as _h__range_int_list_item
+from .rangerules import _range_int_list_pop as _h__range_int_list_pop
+from .rangerules import _range_int_list_reduce as _h__range_int_list_reduce
 from .rangerules import _range_int_list_store as _h__range_int_list_store
 from .rangerules import _range_int_mask as _h__range_int_mask
 from .rangerules import _range_int_wide_chain as _h__range_int_wide_chain
@@ -76,6 +81,7 @@ from .rangerules import _range_tuple_float_item as _h__range_tuple_float_item
 from .rangerules import _range_tuple_int_item as _h__range_tuple_int_item
 from .rangerules import _range_unbox_int_box as _h__range_unbox_int_box
 from .rangerules import _range_unbox_int_mat as _h__range_unbox_int_mat
+from .rangerules import _range_zip_val as _h__range_zip_val
 
 _E_Rep_INT = _Q_Rep.INT
 
@@ -85,7 +91,7 @@ _E_Rep_INT = _Q_Rep.INT
 
 MATCHER_NAME: str = 'analyze_int_ranges'
 IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
-FINGERPRINT: str = 'cb047342b6c80766f8098568ed6928453a5f3a5b95ca41502c0b9cdd5c6af3e0'
+FINGERPRINT: str = '964e4cae554c710d630328b6b1586785ed12c0d1e663266cefb9ebea4b30b7e7'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_range_const_int',
@@ -102,6 +108,8 @@ RULE_NAMES: tuple[str, ...] = (
     '_range_tuple_float_item',
     '_range_item_nonneg',
     '_range_int_list_item',
+    '_range_int_list_pop',
+    '_range_int_list_reduce',
     '_range_int_list_store',
     '_range_byte_item',
     '_range_bytes_to_int',
@@ -114,6 +122,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_range_unbox_int_box',
     '_range_unbox_int_mat',
     '_range_range_idx',
+    '_range_zip_val',
     '_range_int_abs',
     '_range_int_binary',
     '_range_int_compare',
@@ -159,6 +168,15 @@ def _match_UnboxInt(ctx, op):
     return None
 
 
+def _match_ZipVal(ctx, op):
+    _f0 = op.rep
+    if _f0 is _E_Rep_INT:
+        _r = _h__range_zip_val(ctx, op)
+        if _r is not None:
+            return _r
+    return None
+
+
 def _match_StoreMember(ctx, op):
     _f0 = op.checked
     if _f0 == True:
@@ -188,6 +206,8 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_TupleFloatItem: _h__range_tuple_float_item,
     _T_Item: _h__range_item_nonneg,
     _T_IntListItem: _h__range_int_list_item,
+    _T_IntListPop: _h__range_int_list_pop,
+    _T_IntListReduce: _h__range_int_list_reduce,
     _T_IntListStore: _h__range_int_list_store,
     _T_BytesItem: _h__range_byte_item,
     _T_ByteArrayItem: _h__range_byte_item,
@@ -201,6 +221,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_StructPackInto: _h__range_struct_pack_into,
     _T_UnboxInt: _match_UnboxInt,
     _T_RangeIdx: _h__range_range_idx,
+    _T_ZipVal: _match_ZipVal,
     _T_IntAbs: _h__range_int_abs,
     _T_IntBinary: _h__range_int_binary,
     _T_IntCompare: _h__range_int_compare,

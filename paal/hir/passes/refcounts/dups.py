@@ -44,6 +44,8 @@ from ...ir.ops import TupleItem
 from ...ir.ops import VirtualRecord
 from ...ir.ops import VirtualTupleIter
 from ...ir.ops import VirtualZipIter
+from ...ir.ops import is_raw_int_list_val
+from ...ir.ops import viter_owned_ref_args
 from ...ir.optraits import FRESH_OWNED_OPS
 from ...ir.optraits import is_virtual_ref_iter
 from ...ir.reps import Rep
@@ -121,11 +123,12 @@ def _record_op_src_events(
         return
 
     if is_virtual_ref_iter(op):
-        _add(op.args[0])
+        if not is_raw_int_list_val(op.args[0]):
+            _add(op.args[0])
         return
 
     if isinstance(op, (VirtualTupleIter, VirtualZipIter)):
-        for a in op.args:
+        for a in viter_owned_ref_args(op):
             _add(a)
         return
 

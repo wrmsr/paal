@@ -416,7 +416,7 @@ def identity_fold_rules() -> RuleSet[FoldCtx, FoldResult]:
 
 
 def _fold_int_binary_const(ctx: FoldCtx, op: IntBinary, a: ConstInt, b: ConstInt) -> FoldResult | None:
-    if op.wrapping:
+    if op.wrapping or op.u32_wrap:
         return None
     can_fold = (
         (op.op != 'lshift' or 0 <= b.value < 59) and
@@ -435,7 +435,9 @@ def _fold_int_add_zero(
         op: IntBinary,
         a: Value,
         b: ta.Annotated[ConstInt, ValEq(0)],
-) -> FoldResult:
+) -> FoldResult | None:
+    if op.u32_wrap:
+        return None
     return a
 
 
@@ -444,7 +446,9 @@ def _fold_int_sub_zero(
         op: IntBinary,
         a: Value,
         b: ta.Annotated[ConstInt, ValEq(0)],
-) -> FoldResult:
+) -> FoldResult | None:
+    if op.u32_wrap:
+        return None
     return a
 
 
@@ -457,7 +461,9 @@ def _fold_int_mul_one(
         op: IntBinary,
         a: Value,
         b: ta.Annotated[ConstInt, ValEq(1)],
-) -> FoldResult:
+) -> FoldResult | None:
+    if op.u32_wrap:
+        return None
     return a
 
 

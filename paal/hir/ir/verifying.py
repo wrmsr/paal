@@ -35,8 +35,11 @@ from .ops import GuardVersionSet
 from .ops import IntBinary
 from .ops import IntCompare
 from .ops import IntListAppend
+from .ops import IntListCheckLen
 from .ops import IntListItem
 from .ops import IntListLen
+from .ops import IntListPop
+from .ops import IntListReduce
 from .ops import IntListStore
 from .ops import IntToFloat
 from .ops import IntWideChain
@@ -55,7 +58,9 @@ from .ops import VirtualDict
 from .ops import VirtualDictIter
 from .ops import VirtualList
 from .ops import VirtualRecord
+from .ops import VirtualSeqIter
 from .ops import VirtualTuple
+from .ops import VirtualZipIter
 from .optraits import NEEDS_STATE_OPS
 from .optraits import VIRTUAL_COMPOSITE_OPS
 from .optraits import VIRTUAL_OP_SET
@@ -109,6 +114,7 @@ def _check_virtual_args(op: Op) -> None:
                 (
                     (isinstance(op, VirtualRecord) and ai >= 1) or
                     isinstance(op, (VirtualTuple, VirtualList)) or
+                    (isinstance(op, VirtualZipIter) and isinstance(a, VirtualTuple)) or
                     (
                         isinstance(op, VirtualDict) and
                         (ai - (1 if op.nullable else 0)) >= 0 and
@@ -290,9 +296,25 @@ def _verify_raw_int_list_confinement(order: list[Block]) -> None:
             for ai, a in enumerate(op.args):
                 if a not in raw_ils:
                     continue
-                if ai == 0 and isinstance(op, (IntListAppend, IntListItem, IntListStore, IntListLen, MaterializeLocal)):
+                if ai == 0 and isinstance(
+                    op,
+                    (
+                        IntListAppend,
+                        IntListCheckLen,
+                        IntListItem,
+                        IntListLen,
+                        IntListPop,
+                        IntListReduce,
+                        IntListStore,
+                        MaterializeLocal,
+                    ),
+                ):
                     continue
                 if ai == 0 and isinstance(op, BuildIntList) and op.alt_slot >= 0:
+                    continue
+                if ai == 0 and isinstance(op, VirtualSeqIter) and not op.sliced:
+                    continue
+                if isinstance(op, VirtualZipIter):
                     continue
                 raise VerifyError(f'raw int-list {a.name} escapes into {_what(op)} arg {ai}')
 

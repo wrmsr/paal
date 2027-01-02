@@ -11,6 +11,7 @@ from .seqs import virtualize_seq_iters
 from .slices import virtualize_list_slice_iters
 from .tuples import virtualize_tuple_iters
 from .zips import virtualize_zip_iters
+from .zips import virtualize_zip_tuples
 
 
 ##
@@ -30,6 +31,8 @@ def run_iterator_virtualization(graph: Graph, order: list[Block]) -> tuple[bool,
     if virtualize_enum_iters(graph, order):
         changed = True
     if virtualize_zip_iters(graph, order):
+        changed = True
+    if virtualize_zip_tuples(graph, order):
         changed = True
     if virtualize_dict_iters(graph, order):
         changed = True

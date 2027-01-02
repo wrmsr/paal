@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=b49fa272ea997906)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=af713581830b455a)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -30,8 +30,11 @@ from .ops import Generic as _T_Generic
 from .ops import IntAbs as _T_IntAbs
 from .ops import IntBinary as _T_IntBinary
 from .ops import IntListAppend as _T_IntListAppend
+from .ops import IntListCheckLen as _T_IntListCheckLen
 from .ops import IntListItem as _T_IntListItem
 from .ops import IntListLen as _T_IntListLen
+from .ops import IntListPop as _T_IntListPop
+from .ops import IntListReduce as _T_IntListReduce
 from .ops import IntListStore as _T_IntListStore
 from .ops import IntToFloat as _T_IntToFloat
 from .ops import IntToStr as _T_IntToStr
@@ -88,7 +91,9 @@ from .verifyrules import _v_generic as _h__v_generic
 from .verifyrules import _v_int_abs as _h__v_int_abs
 from .verifyrules import _v_int_binary as _h__v_int_binary
 from .verifyrules import _v_int_list_append_or_len as _h__v_int_list_append_or_len
+from .verifyrules import _v_int_list_check_len as _h__v_int_list_check_len
 from .verifyrules import _v_int_list_item_or_store as _h__v_int_list_item_or_store
+from .verifyrules import _v_int_list_pop_or_reduce as _h__v_int_list_pop_or_reduce
 from .verifyrules import _v_int_to_float as _h__v_int_to_float
 from .verifyrules import _v_int_to_str as _h__v_int_to_str
 from .verifyrules import _v_int_wide_chain as _h__v_int_wide_chain
@@ -126,7 +131,7 @@ from .verifyrules import _v_zip_val as _h__v_zip_val
 
 MATCHER_NAME: str = 'verify_ops'
 IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
-FINGERPRINT: str = 'b49fa272ea997906fb03262adf034b1e316d8efd1a00982ed7045200c55bf145'
+FINGERPRINT: str = 'af713581830b455ac88e3739384a876076411456ff18080fb4ef0f08bcef3009'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',
@@ -138,6 +143,8 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_build_int_list',
     '_v_int_list_item_or_store',
     '_v_int_list_append_or_len',
+    '_v_int_list_pop_or_reduce',
+    '_v_int_list_check_len',
     '_v_int_binary',
     '_v_int_wide_chain',
     '_v_int_abs',
@@ -196,6 +203,9 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IntListStore: _h__v_int_list_item_or_store,
     _T_IntListAppend: _h__v_int_list_append_or_len,
     _T_IntListLen: _h__v_int_list_append_or_len,
+    _T_IntListPop: _h__v_int_list_pop_or_reduce,
+    _T_IntListReduce: _h__v_int_list_pop_or_reduce,
+    _T_IntListCheckLen: _h__v_int_list_check_len,
     _T_IntBinary: _h__v_int_binary,
     _T_IntWideChain: _h__v_int_wide_chain,
     _T_IntAbs: _h__v_int_abs,

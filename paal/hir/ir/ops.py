@@ -1072,11 +1072,14 @@ class IntBinary(Op):
     checked: bool = True
     wrapping: bool = False
     u32_shift: bool = False
+    u32_wrap: bool = False
     rep: Rep | None = Rep.INT
 
     def attrs(self) -> str:
         if self.wrapping:
             return f'{self.op} wrapping'
+        if self.u32_wrap:
+            return f'{self.op} u32_wrap'
         if not self.checked:
             return f'{self.op} unchecked u32' if self.u32_shift else f'{self.op} unchecked'
         return self.op
@@ -1979,6 +1982,55 @@ class IntListLen(Op):
     rep: Rep | None = Rep.INT
 
     ARG_REPS = (Rep.REF,)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class IntListPop(Op):
+    """Pop and return the last element of private `RawIntList` `args[0]`; leaves through `state` when empty."""
+
+    is_float: bool = False
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return 'float' if self.is_float else ''
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class IntListReduce(Op):
+    """
+    Reduce private `RawIntList` `args[0]` via `'sum'` (int only; leaves on s59 overflow), `'min'`, or `'max'`
+    (int or IEEE-754 float; leaves when empty).
+    """
+
+    kind: str
+    is_float: bool = False
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'{self.kind} float' if self.is_float else self.kind
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class IntListCheckLen(Op):
+    """Guard `len(args[0]) == size` on private `RawIntList` `args[0]`; leaves through `state` on mismatch."""
+
+    size: int
+    rep: Rep | None = None
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return str(self.size)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -3953,9 +4005,18 @@ class VirtualRangeIter(Op):
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
 class RangeIdx(Op):
-    """Unboxed machine int produced by a `VirtualRangeIter` `ForIter`, loaded from the range-idx slot."""
+    """Unboxed machine int produced by a `VirtualRangeIter` / `VirtualSeqIter` `ForIter`, loaded from range-idx slot."""
 
     rep: Rep | None = Rep.INT
+    ARG_REPS = ()
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class FloatIterVal(Op):
+    """Unboxed `f64` produced by a `VirtualSeqIter` `ForIter` over a `RawFloatList`, loaded from float-iter slot."""
+
+    rep: Rep | None = Rep.FLOAT
     ARG_REPS = ()
 
 
@@ -4000,33 +4061,46 @@ class EnumIdx(Op):
 @dc.class_options(no_gc=True)
 class VirtualZipIter(Op):
     """
-    Escape-analyzed non-escaping top-level 2..4-argument `zip(seq0, ..., strict=...)` over exact `list` or `tuple`
-    sequences (`kinds[j]`: `list`, `tuple`, or `None` for polymorphic `list | tuple`): owns strong references to
-    `args[0..k-1]`, keeps its shared index in a promotable register alloca, yields `seq0[i]` into the `ForIter`
-    stack slot and `seq_j[i]` (`j >= 1`) via `ZipVal(index=j)`, and materializes `zip(it0, ..., strict=...)` only on
-    cold deopt (including length mismatch when `strict=True`).
+    Escape-analyzed non-escaping top-level 2..4-argument `zip(seq0, ..., strict=...)` over `list`, `tuple`,
+    polymorphic `list | tuple` (`None`), `bytes`, `str`, `range`, `array.array`, `VirtualTuple`, or
+    `BuildIntList`: owns strong references to non-virtual REF `args[0..k-1]`, keeps its shared index in a
+    promotable register alloca, yields slot `j` via `LoadStack` (`j == 0`, boxed) or `ZipVal(index=j)` (and
+    unboxed `Rep.INT`/`Rep.FLOAT` when `unboxed_reps[j]` is set), and materializes `zip(it0, ..., strict=...)`
+    only on cold deopt (including length mismatch when `strict=True`).
     """
 
     kinds: tuple[type | None, ...] = ()
     strict: bool = False
+    unboxed_reps: tuple[Rep | None, ...] = ()
     rep: Rep | None = Rep.REF
 
     def attrs(self) -> str:
         ks = ' '.join(class_name(k) if k is not None else 'list|tuple' for k in self.kinds)
-        return f'{ks} strict' if self.strict else ks
+        parts: list[str] = [ks]
+        if self.strict:
+            parts.append('strict')
+        if self.unboxed_reps:
+            ur = ','.join(r.value if r is not None else 'ref' for r in self.unboxed_reps)
+            parts.append(f'unboxed=({ur})')
+        return ' '.join(parts)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
 class ZipVal(Op):
-    """Owned `index`-th element reference (`1 <= index <= 3`) produced by a `VirtualZipIter` `ForIter`."""
+    """Element (`0 <= index <= 3`) produced by a `VirtualZipIter` `ForIter` (owned REF or unboxed INT/FLOAT)."""
 
     index: int = 1
     rep: Rep | None = Rep.REF
     ARG_REPS = ()
 
     def attrs(self) -> str:
-        return '' if self.index == 1 else f'[{self.index}]'
+        parts: list[str] = []
+        if self.index != 1:
+            parts.append(f'[{self.index}]')
+        if self.rep is not Rep.REF and self.rep is not None:
+            parts.append(self.rep.value)
+        return ' '.join(parts)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -4253,3 +4327,19 @@ def is_raw_float_list_val(v: Value) -> bool:
             seen.add(id(cur))
             work.extend(cur.incoming)
     return False
+
+
+def viter_owned_ref_args(op: VirtualTupleIter | VirtualZipIter) -> list[Value]:
+    """Return every owned `Rep.REF` value held by `VirtualTupleIter`/`VirtualZipIter` (expanding `VirtualTuple`)."""
+
+    out: list[Value] = []
+    for a in op.args:
+        if is_raw_int_list_val(a):
+            continue
+        if isinstance(a, VirtualTuple):
+            for e in a.args:
+                if e.rep is Rep.REF and not isinstance(e, (Const, Null, BoxBool)):
+                    out.append(e)
+        else:
+            out.append(a)
+    return out

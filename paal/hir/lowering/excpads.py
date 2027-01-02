@@ -18,6 +18,7 @@ from ...utils.abstract import Abstract
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
+from ..ir.ops import viter_owned_ref_args
 from ..ir.states import FrameState
 from .arraylocks import ArrayLocks
 from .assets import RuntimeAssets
@@ -261,7 +262,7 @@ class StandardExceptionPads(ExceptionPads):
                 if need_exc else None
             )
             for vti in vti_rec.vtis:
-                for a in vti.args:
+                for a in viter_owned_ref_args(vti):
                     b.sr_xclose(mir.val(a))
 
             for vr in vti_rec.owned_vrs:

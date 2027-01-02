@@ -6600,7 +6600,7 @@ def _process_dataclass__ce7a8b6c62484a031778982c47aea0d4d8c035cc():
 
 
 @_register(
-    installer_sha1='68f17fdc130cf721d913818dbd9fe6b2842656df',
+    installer_sha1='120c883c83a7f715c9423b282678493be8eb3497',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -6617,16 +6617,18 @@ def _process_dataclass__ce7a8b6c62484a031778982c47aea0d4d8c035cc():
             "stance', 'factory', 'short'), (('enum_idx_home', True, True, None, True, False, None, False, None), 'insta"
             "nce', 'value', False), (('dict_val_home', True, True, None, True, False, None, False, None), 'instance', '"
             "value', False), (('zip_val_homes', True, True, None, True, False, None, False, None), 'instance', 'factory"
-            "', 'short'), (('range_idx_home', True, True, None, True, False, None, False, None), 'instance', 'value', F"
-            "alse)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False"
-            ",), (None,), (None,)))"
+            "', 'short'), (('zip_range', True, True, None, True, False, None, False, None), 'instance', 'factory', 'sho"
+            "rt'), (('range_idx_home', True, True, None, True, False, None, False, None), 'instance', 'value', False), "
+            "(('float_iter_home', True, True, None, True, False, None, False, None), 'instance', 'value', False)), Fals"
+            "e), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,),"
+            " (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lowering.lowerrecords', 'VirtualIterHomes'),
     ),
 )
-def _process_dataclass__68f17fdc130cf721d913818dbd9fe6b2842656df():
+def _process_dataclass__120c883c83a7f715c9423b282678493be8eb3497():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6635,7 +6637,8 @@ def _process_dataclass__68f17fdc130cf721d913818dbd9fe6b2842656df():
     ):
         __dc_gen__init__default__dict_val_home__ = __dc_gen__spec__.fields[12].default
         __dc_gen__init__default__enum_idx_home__ = __dc_gen__spec__.fields[11].default
-        __dc_gen__init__default__range_idx_home__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__float_iter_home__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__range_idx_home__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__factory__dict_pos__ = __dc_gen__spec__.fields[5].default_factory
         __dc_gen__init__factory__dict_rem__ = __dc_gen__spec__.fields[7].default_factory
         __dc_gen__init__factory__dict_used__ = __dc_gen__spec__.fields[6].default_factory
@@ -6647,6 +6650,7 @@ def _process_dataclass__68f17fdc130cf721d913818dbd9fe6b2842656df():
         __dc_gen__init__factory__set_pos__ = __dc_gen__spec__.fields[8].default_factory
         __dc_gen__init__factory__set_rem__ = __dc_gen__spec__.fields[10].default_factory
         __dc_gen__init__factory__set_used__ = __dc_gen__spec__.fields[9].default_factory
+        __dc_gen__init__factory__zip_range__ = __dc_gen__spec__.fields[14].default_factory
         __dc_gen__init__factory__zip_val_homes__ = __dc_gen__spec__.fields[13].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -6675,7 +6679,9 @@ def _process_dataclass__68f17fdc130cf721d913818dbd9fe6b2842656df():
                     self.enum_idx_home == other.enum_idx_home and
                     self.dict_val_home == other.dict_val_home and
                     self.zip_val_homes == other.zip_val_homes and
-                    self.range_idx_home == other.range_idx_home
+                    self.zip_range == other.zip_range and
+                    self.range_idx_home == other.range_idx_home and
+                    self.float_iter_home == other.float_iter_home
                 )
             return NotImplemented
 
@@ -6699,7 +6705,9 @@ def _process_dataclass__68f17fdc130cf721d913818dbd9fe6b2842656df():
             enum_idx_home=__dc_gen__init__default__enum_idx_home__,
             dict_val_home=__dc_gen__init__default__dict_val_home__,
             zip_val_homes=__dc_gen__HAS_DEFAULT_FACTORY__,
+            zip_range=__dc_gen__HAS_DEFAULT_FACTORY__,
             range_idx_home=__dc_gen__init__default__range_idx_home__,
+            float_iter_home=__dc_gen__init__default__float_iter_home__,
         ):
             self.idx = __dc_gen__init__factory__idx__() if idx is __dc_gen__HAS_DEFAULT_FACTORY__ else idx
             self.end = __dc_gen__init__factory__end__() if end is __dc_gen__HAS_DEFAULT_FACTORY__ else end
@@ -6715,7 +6723,9 @@ def _process_dataclass__68f17fdc130cf721d913818dbd9fe6b2842656df():
             self.enum_idx_home = enum_idx_home
             self.dict_val_home = dict_val_home
             self.zip_val_homes = __dc_gen__init__factory__zip_val_homes__() if zip_val_homes is __dc_gen__HAS_DEFAULT_FACTORY__ else zip_val_homes
+            self.zip_range = __dc_gen__init__factory__zip_range__() if zip_range is __dc_gen__HAS_DEFAULT_FACTORY__ else zip_range
             self.range_idx_home = range_idx_home
+            self.float_iter_home = float_iter_home
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -6738,7 +6748,9 @@ def _process_dataclass__68f17fdc130cf721d913818dbd9fe6b2842656df():
                 'enum_idx_home',
                 'dict_val_home',
                 'zip_val_homes',
+                'zip_range',
                 'range_idx_home',
+                'float_iter_home',
             ),
             return_type=None,
         )
@@ -6772,7 +6784,10 @@ def _process_dataclass__68f17fdc130cf721d913818dbd9fe6b2842656df():
             parts.append(f"dict_val_home={self.dict_val_home!r}")
             if (s := __dc_gen__short_repr__(self.zip_val_homes)) is not None:
                 parts.append(f"zip_val_homes={s}")
+            if (s := __dc_gen__short_repr__(self.zip_range)) is not None:
+                parts.append(f"zip_range={s}")
             parts.append(f"range_idx_home={self.range_idx_home!r}")
+            parts.append(f"float_iter_home={self.float_iter_home!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

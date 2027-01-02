@@ -399,6 +399,7 @@ class DeoptSplicedEmitter:
             made: ta.Sequence[int],
             caller_drops: ta.Sequence[Value],
             viter_loads: ta.Mapping[tuple[str, Value], MirValue],
+            virt_cache: dict[Value, int],
             res_tmp: int,
             *,
             check_fo_leave: bool,
@@ -444,7 +445,14 @@ class DeoptSplicedEmitter:
                 ):
                     fo_closes.append(virt.hir_val(prog, ev))
 
-            virt.emit_materialize_viter_slots(prog, state, viter_loads, limit=base, non_sliced_only=True)
+            virt.emit_materialize_viter_slots(
+                prog,
+                state,
+                viter_loads,
+                limit=base,
+                non_sliced_only=True,
+                virt_cache=virt_cache,
+            )
             prog.xclose_many(fo_closes)
             if call.opinfo.pushes(call.oparg) == 1:
                 prog.store_frame(mir.nlp + base, v_res, STORE_MODE_STEAL_OBJ)
@@ -574,6 +582,7 @@ class DeoptSplicedEmitter:
             made,
             caller_drops,
             viter_loads,
+            virt_cache,
             res_tmp,
             check_fo_leave=check_fo_leave,
         )

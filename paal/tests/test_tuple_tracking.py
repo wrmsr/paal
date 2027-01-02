@@ -63,3 +63,29 @@ def test_a_tuple_literal_is_tracked_as_the_interpreter_tracks_it() -> None:
         for _ in range(5):
             assert _tracked(build(*args)) == want_jit
             assert _tracked(fresh()) == want_fresh
+
+
+def test_empty_varargs_call_does_not_track_empty_tuple_singleton() -> None:
+    """Calling a `*args` callee with 0 varargs must never call `_PyObject_GC_TRACK` on the singleton `()`."""
+
+    if not native_backend():
+        return
+
+    def callee(*args: ta.Any) -> tuple[ta.Any, ...]:
+        return args
+
+    def caller() -> tuple[ta.Any, ...]:
+        return callee()
+
+    def caller_kw() -> tuple[ta.Any, ...]:
+        return callee(*())
+
+    assert not gc.is_tracked(())
+    with jit_session(threshold=1):
+        for fn in (callee, caller, caller_kw):
+            fn()
+            wait_compiled(fn)
+        for _ in range(5):
+            assert caller() == ()
+            assert caller_kw() == ()
+            assert not gc.is_tracked(())

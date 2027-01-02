@@ -65,8 +65,10 @@ from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
+from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import HEAP_FREE_IR_OPS
 from ..ir.optraits import NON_CLOBBERING_IR_OPS
 from ..ir.optraits import NON_ESCAPING_USE_OPS
@@ -287,9 +289,19 @@ def is_shared_heap_for_iter(term: ForIter) -> bool:
     if isinstance(it, (VirtualRangeIter, VirtualTupleIter)):
         return False
     if isinstance(it, (VirtualSeqIter, VirtualEnumIter)):
+        if is_raw_int_list_val(it.args[0]):
+            return False
         return not type_in(it.kind, _IMMUTABLE_ITEM_KINDS)
     if isinstance(it, VirtualZipIter):
-        return any(not type_in(k, _IMMUTABLE_ITEM_KINDS) for k in it.kinds)
+        return any(
+            not (
+                type_in(k, _IMMUTABLE_ITEM_KINDS) or
+                k is range or
+                isinstance(a, VirtualTuple) or
+                is_raw_int_list_val(a)
+            )
+            for k, a in zip(it.kinds, it.args)
+        )
     if isinstance(it, (VirtualDictIter, VirtualSetIter)):
         return not it.frozen
     if isinstance(it, GetIter):

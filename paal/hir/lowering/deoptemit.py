@@ -108,7 +108,7 @@ class DeoptEmitter:
                 prog.const_addr(cell_addr),
             )
 
-        virt.emit_materialize_viter_slots(prog, state, viter_loads)
+        virt.emit_materialize_viter_slots(prog, state, viter_loads, virt_cache=virt_cache)
 
         closes = virt.collect_owned_vr_closes(prog, state)
         for dv in state.drops:
@@ -144,9 +144,9 @@ class DeoptEmitter:
             virt.emit_store_viter_slot(prog, slot, entry, v_form, mode, viter_loads)
 
         prog.set_sp_ip(depth=len(state.stack), ip_off=op.at.offset)
-        virt.emit_materialize_viter_slots(prog, state, viter_loads, sliced_only=True)
+        virt.emit_materialize_viter_slots(prog, state, viter_loads, sliced_only=True, virt_cache=virt_cache)
         prog.xclose(virt.hir_val(prog, op.args[0]))
-        virt.emit_materialize_viter_slots(prog, state, viter_loads, non_sliced_only=True)
+        virt.emit_materialize_viter_slots(prog, state, viter_loads, non_sliced_only=True, virt_cache=virt_cache)
 
         closes = virt.collect_owned_vr_closes(prog, state)
         for dv in state.drops:
@@ -214,7 +214,7 @@ class DeoptEmitter:
                 return
 
         virt.emit_unlock_arrays(prog)
-        virt.emit_materialize_viter_slots(prog, state, viter_loads)
+        virt.emit_materialize_viter_slots(prog, state, viter_loads, virt_cache=virt_cache)
         closes = virt.collect_owned_vr_closes(prog, state)
         for dv in state.drops:
             closes.append(virt.hir_val(prog, dv))
@@ -252,7 +252,7 @@ class DeoptEmitter:
         prog.patch_jump(j_left)
 
         virt.emit_unlock_arrays(prog)
-        virt.emit_materialize_viter_slots(prog, state, viter_loads)
+        virt.emit_materialize_viter_slots(prog, state, viter_loads, virt_cache={})
         closes = [virt.hir_val(prog, dv) for dv in state.drops]
         for other in op.args[1:]:
             closes.append(virt.hir_val(prog, other))

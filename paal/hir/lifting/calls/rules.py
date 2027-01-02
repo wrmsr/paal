@@ -100,6 +100,8 @@ if ta.TYPE_CHECKING:
 
 _OBJ = object_layout()
 
+_ZIP_SPEC_TYPES: tuple[type, ...] = (bytes, str, range, array.array)
+
 # The builtin plans this engine makes an instruction of (`isinstance` and `type(x)` have typed forms above; where
 # those do not apply the call stays as it is).
 BUILTIN_KINDS: frozenset[str] = frozenset({
@@ -1145,6 +1147,28 @@ class CallRules:
             self._try_specialize_unboxed_call(op, then)
 
         if op is None:
+            if (
+                not policy.observed and
+                speculate and
+                scopes.inline is None and
+                not many and
+                isinstance(callee, Const) and
+                callee.obj is zip and
+                isinstance(receiver, Null) and
+                2 <= nargs <= 4
+            ):
+                zip_obs = self._ops.observed_call_args(instr.offset, nargs)
+                if zip_obs:
+                    zip_st = frames.frame_state(instr)
+                    for zj, zent in enumerate(window[2:2 + nargs]):
+                        if (
+                            zj < len(zip_obs) and
+                            (zseen := zip_obs[zj]) is not None and
+                            zseen.one in _ZIP_SPEC_TYPES and
+                            frames.known_type(zent.value) is None
+                        ):
+                            frames.guard_type(zent.value, zseen.one, 0, zip_st)
+
             vc = (
                 _rt.immutable_vectorcall(callee.obj)
                 if not policy.observed and isinstance(callee, Const) and has_self is False else 0

@@ -121,6 +121,7 @@ ARR_ITER_VALID: int = 1 if _ARR_LAY.valid else 0
 ARR_ITER_INDEX_OFF: int = _ARR_LAY.arrayiter_index_offset
 ARRAYITER_TYPE_ADDR: int = id(type(iter(array.array('i'))))
 PY_SSIZE_T_MAX: int = ScalarInt((1 << 63) - 1)
+COMPACT_INT_LIMIT: int = ScalarInt(1 << 59)
 ENUM_TYPE_ADDR: int = LL['enum_type_addr']
 ZIP_TYPE_ADDR: int = id(zip)
 _STRICT_KWNAMES: tuple[str, ...] = ('strict',)
@@ -1140,6 +1141,15 @@ def ll_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
         lit = PyListIter(it)
         lit.it_index = -1 if idx < 0 else idx
 
+    elif tp == RANGEITER_TYPE_ADDR:
+        rit = PyRangeIter(it)
+        rlen: i64 = rit.len
+        if idx < 0 or idx >= rlen:
+            rit.len = 0
+        else:
+            rit.start = rit.start + idx * rit.step
+            rit.len = rlen - idx
+
     elif ARR_ITER_VALID == 1 and tp == ARRAYITER_TYPE_ADDR:
         if idx < 0:
             store_i64(it, ARR_ITER_INDEX_OFF, PY_SSIZE_T_MAX)
@@ -1362,6 +1372,33 @@ def ll_make_set_iter_steal(set_ref: sr, pos: i64, start_used: i64, remaining: i6
         store_i64(it, SETITER_LEN_OFF, 0 if remaining < 0 else remaining)
 
     return it
+
+
+# cpy: Objects/rangeobject.c:range_iter, Include/internal/pycore_range.h:_PyRangeIterObject
+@mir_fn
+def ll_range_unpack(r: ptr, out: ptr) -> i32:
+    it: ptr = cpy.PyObject_GetIter(r)
+    if unlikely(it == NULL):
+        cpy.PyErr_Clear()
+        return i32(0)
+    if unlikely(PyObj(it).ob_type != RANGEITER_TYPE_ADDR):
+        cpy.Py_DecRef(it)
+        return i32(0)
+    rit = PyRangeIter(it)
+    start: i64 = rit.start
+    step: i64 = rit.step
+    rlen: i64 = rit.len
+    cpy.Py_DecRef(it)
+    if rlen > 0:
+        if unlikely(start <= -COMPACT_INT_LIMIT or start >= COMPACT_INT_LIMIT):
+            return i32(0)
+        last: i64 = start + (rlen - 1) * step
+        if unlikely(last <= -COMPACT_INT_LIMIT or last >= COMPACT_INT_LIMIT):
+            return i32(0)
+    store_i64(out, 0, start)
+    store_i64(out, 8, step)
+    store_i64(out, 16, rlen)
+    return i32(1)
 
 
 # cpy: Objects/rangeobject.c:range_iter, Include/internal/pycore_range.h:_PyRangeIterObject
@@ -2933,6 +2970,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_make_zip_iter_steal', ll_make_zip_iter_steal)
     reg.register('ll_make_dict_iter_steal', ll_make_dict_iter_steal)
     reg.register('ll_make_set_iter_steal', ll_make_set_iter_steal)
+    reg.register('ll_range_unpack', ll_range_unpack)
     reg.register('ll_make_range_iter', ll_make_range_iter)
     reg.register('ll_make_rev_iter_steal', ll_make_rev_iter_steal)
     reg.register('ll_local_int', ll_local_int)

@@ -51,6 +51,7 @@ from ..ir.ops import is_exact_i64_val
 from ..ir.reps import Rep
 from ..ir.values import Value
 from .base import Pass
+from .escape.fusions.boxlocals import elide_dead_box_locals
 
 
 ##
@@ -379,7 +380,7 @@ def _try_fuse_unboxed_at(
             hoist_ops.append(mid_op)
             continue
         if type(mid_op) is IntBinary and all(a not in chain_set for a in mid_op.args):
-            if not mid_op.checked and not mid_op.wrapping and mid_op.state is None:
+            if not mid_op.checked and not mid_op.wrapping and not mid_op.u32_wrap and mid_op.state is None:
                 if any(a in unwrap_set_cur for a in mid_op.args):
                     return None
                 hoist_ops.append(mid_op)
@@ -616,7 +617,10 @@ def _plan_boxed_chain_cleanup(
             hoisted_set.add(mid_op)
             continue
         if (
-            type(mid_op) is BoxInt and
+            (
+                type(mid_op) is BoxInt or
+                (type(mid_op) is MaterializeLocal and len(mid_op.args) == 1)
+            ) and
             not can_leave and
             mid_op.args[0] not in remove_set and
             (mid_op.args[0] not in op_pos or op_pos[mid_op.args[0]] < first_pos or mid_op.args[0] in hoisted_set)
@@ -1150,5 +1154,9 @@ class FuseWideInts(Pass):
                 break
             graph.replace(repl)
             changed_any = True
+
+        if changed_any:
+            order = graph.reachable()
+            elide_dead_box_locals(graph, order)
 
         return changed_any

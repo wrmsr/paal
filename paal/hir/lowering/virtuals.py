@@ -28,6 +28,7 @@ from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_int_list_val
 from ..ir.optraits import is_virtual_composite
 from ..ir.reps import Rep
 from ..ir.states import FrameState
@@ -465,12 +466,31 @@ def _store_mat_iter(
     b.store(b.sr_steal(it), addr.slot(mir.nlp + depth), ty=Ty.L)
 
 
+def _mat_viter_int_list(
+        mir: MirEmitter,
+        mat: ValueMaterializer,
+        v: Value,
+        viter_temps: list[MirValue],
+) -> MirValue:
+    b = mir.b
+    vc = mat.virt_cache
+    if vc is not None and v in vc:
+        return mat.materialize_int_list(v)
+    t = mat.materialize_int_list(v)
+    if vc is not None:
+        viter_temps.append(t)
+        return b.sr_borrow(t)
+    return t
+
+
 def _mat_vseq_or_enum(
         mir: MirEmitter,
         assets: RuntimeAssets,
         addr: FrameAddressing,
+        mat: ValueMaterializer,
         vsi: VirtualSeqIter | VirtualEnumIter,
         depth: int,
+        viter_temps: list[MirValue],
 ) -> None:
     b = mir.b
     vi = mir.viter
@@ -507,9 +527,14 @@ def _mat_vseq_or_enum(
     else:
         helper_name = 'll_make_seq_iter_steal'
 
+    seq_sr = (
+        _mat_viter_int_list(mir, mat, vsi.args[0], viter_temps)
+        if is_raw_int_list_val(vsi.args[0]) else
+        mir.val(vsi.args[0])
+    )
     it = check.not_none(b.call(
         assets.helper(helper_name),
-        [(Ty.L, mir.val(vsi.args[0])), (Ty.L, idx)],
+        [(Ty.L, seq_sr), (Ty.L, idx)],
         ty=Ty.L,
     ))
     _store_mat_iter(mir, addr, it, depth)
@@ -548,6 +573,7 @@ def materialize_viter_slots(
         mir: MirEmitter,
         assets: RuntimeAssets,
         addr: FrameAddressing,
+        mat: ValueMaterializer,
         state: FrameState,
         *,
         limit: int | None = None,
@@ -556,13 +582,14 @@ def materialize_viter_slots(
     b = mir.b
     vi = mir.viter
     stack = state.stack if limit is None else state.stack[:limit]
+    viter_temps: list[MirValue] = []
     for depth, entry in enumerate(stack):
         ev = entry.value
         if sliced_only and not (isinstance(ev, VirtualSeqIter) and ev.sliced):
             continue
 
         if isinstance(ev, (VirtualSeqIter, VirtualEnumIter)):
-            _mat_vseq_or_enum(mir, assets, addr, ev, depth)
+            _mat_vseq_or_enum(mir, assets, addr, mat, ev, depth, viter_temps)
 
         elif isinstance(ev, VirtualDictIter):
             pos = b.load(vi.dict_pos[ev], ty=Ty.L)
@@ -597,7 +624,18 @@ def materialize_viter_slots(
 
         elif isinstance(ev, VirtualZipIter):
             idx = b.load(vi.idx[ev], ty=Ty.L)
-            seq_vals: list[MirValue] = [mir.val(a) for a in ev.args]
+            seq_vals: list[MirValue] = []
+            for a in ev.args:
+                if isinstance(a, VirtualTuple):
+                    t_tup = materialize_virtual(mir, assets, mat, a)
+                    for e in a.args:
+                        if e.rep is Rep.REF and not isinstance(e, (Const, Null, BoxBool)):
+                            b.sr_xclose(mir.val(e))
+                    seq_vals.append(t_tup)
+                elif is_raw_int_list_val(a):
+                    seq_vals.append(_mat_viter_int_list(mir, mat, a, viter_temps))
+                else:
+                    seq_vals.append(mir.val(a))
             while len(seq_vals) < 4:
                 seq_vals.append(b.sr_null())
             flags = len(ev.args) | (8 if ev.strict else 0)
@@ -629,6 +667,9 @@ def materialize_viter_slots(
                 ty=Ty.L,
             ))
             _store_mat_iter(mir, addr, it, depth)
+
+    for vt_sr in viter_temps:
+        b.sr_xclose(vt_sr)
 
 
 def emit_virtual_range_iter(

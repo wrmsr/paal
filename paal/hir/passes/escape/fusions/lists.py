@@ -165,7 +165,7 @@ class MapCtorFusion(FusionRule):
 
 
 def _is_k_plus_one(stop_v: Value, k_val: Value) -> bool:
-    if not isinstance(stop_v, IntBinary) or stop_v.op != 'add':
+    if not isinstance(stop_v, IntBinary) or stop_v.op != 'add' or stop_v.wrapping or stop_v.u32_wrap:
         return False
     return (
         (

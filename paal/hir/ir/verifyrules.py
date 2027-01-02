@@ -1,4 +1,5 @@
 """Compiled per-`Op` invariant verification rules for `verifying.verify`."""
+import array
 import typing as ta
 
 from ...opinfo.intrinsics import StoreLocal as IntrinsicStoreLocal
@@ -40,8 +41,11 @@ from .ops import Generic
 from .ops import IntAbs
 from .ops import IntBinary
 from .ops import IntListAppend
+from .ops import IntListCheckLen
 from .ops import IntListItem
 from .ops import IntListLen
+from .ops import IntListPop
+from .ops import IntListReduce
 from .ops import IntListStore
 from .ops import IntToFloat
 from .ops import IntToStr
@@ -76,6 +80,7 @@ from .ops import VirtualFunc
 from .ops import VirtualList
 from .ops import VirtualRangeIter
 from .ops import VirtualSeqIter
+from .ops import VirtualTuple
 from .ops import VirtualTupleIter
 from .ops import VirtualZipIter
 from .ops import ZipVal
@@ -255,9 +260,40 @@ def _v_int_list_append_or_len(op: IntListAppend | IntListLen) -> None:
 
 
 @_rb.on()
+def _v_int_list_pop_or_reduce(op: IntListPop | IntListReduce) -> None:
+    if not isinstance(op.args[0], BuildIntList):
+        raise VerifyError(f'{_what(op)} arg 0 must be BuildIntList, got {op.args[0].name}')
+    if op.args[0].is_float != op.is_float:
+        raise VerifyError(f'{_what(op)} is_float mismatch with {op.args[0].name}')
+    elem_rep = Rep.FLOAT if op.is_float else Rep.INT
+    if op.rep is not elem_rep:
+        raise VerifyError(f'{_what(op)} rep must be {elem_rep}, got {op.rep}')
+    if isinstance(op, IntListReduce):
+        if op.kind not in ('sum', 'min', 'max'):
+            raise VerifyError(f'{_what(op)} has invalid kind {op.kind!r}')
+        if op.kind == 'sum' and op.is_float:
+            raise VerifyError(f'{_what(op)} float sum is disallowed (Neumaier summation required)')
+
+
+@_rb.on()
+def _v_int_list_check_len(op: IntListCheckLen) -> None:
+    if not isinstance(op.args[0], BuildIntList):
+        raise VerifyError(f'{_what(op)} arg 0 must be BuildIntList, got {op.args[0].name}')
+    if op.size < 0:
+        raise VerifyError(f'{_what(op)} has negative size {op.size}')
+
+
+@_rb.on()
 def _v_int_binary(op: IntBinary) -> None:
-    if op.wrapping and (op.checked or op.state is not None):
+    if op.wrapping and (op.checked or op.state is not None or op.u32_wrap):
         raise VerifyError(f'{_what(op)} is wrapping and must be unchecked with no frame state')
+    if op.u32_wrap:
+        if op.checked or op.state is not None:
+            raise VerifyError(f'{_what(op)} u32_wrap must be unchecked with no frame state')
+        if op.op not in ('add', 'sub', 'mul', 'lshift', 'and', 'or', 'xor'):
+            raise VerifyError(f'{_what(op)} u32_wrap unsupported op {op.op!r}')
+        if op.op == 'lshift' and not (isinstance(op.args[1], ConstInt) and 0 <= op.args[1].value < 32):
+            raise VerifyError(f'{_what(op)} u32_wrap lshift requires const shift 0..31')
     if op.checked and op.op not in ('min', 'max', 'and', 'or', 'xor') and op.state is None:
         raise VerifyError(f'{_what(op)} can leave and has no frame state')
 
@@ -307,21 +343,30 @@ def _v_virtual_tuple_iter(op: VirtualTupleIter) -> None:
         raise VerifyError(f'{_what(op)} takes 1..4 REF arguments')
 
 
+_ZIP_VALID_KINDS: tuple[type | None, ...] = (None, list, tuple, bytes, str, range, array.array)
+
+
 @_rb.on()
 def _v_virtual_zip_iter(op: VirtualZipIter) -> None:
     if not (2 <= len(op.args) <= 4) or any(a.rep is not Rep.REF for a in op.args):
         raise VerifyError(f'{_what(op)} takes 2..4 REF arguments')
-    if len(op.kinds) != len(op.args) or any(
-            k is not None and k is not list and k is not tuple
-            for k in op.kinds
-    ):
+    if len(op.kinds) != len(op.args) or any(k not in _ZIP_VALID_KINDS for k in op.kinds):
         raise VerifyError(f'{_what(op)} has invalid kinds {op.kinds!r}')
+    for j, a in enumerate(op.args):
+        if isinstance(a, VirtualTuple):
+            if op.kinds[j] is not tuple or not (1 <= len(a.args) <= 8):
+                raise VerifyError(f'{_what(op)} has invalid VirtualTuple arg {j}')
+    if op.unboxed_reps and (
+            len(op.unboxed_reps) != len(op.args) or
+            any(r not in (None, Rep.INT, Rep.FLOAT) for r in op.unboxed_reps)
+    ):
+        raise VerifyError(f'{_what(op)} has invalid unboxed_reps {op.unboxed_reps!r}')
 
 
 @_rb.on()
 def _v_zip_val(op: ZipVal) -> None:
-    if not (1 <= op.index <= 3):
-        raise VerifyError(f'{_what(op)} has invalid index {op.index}')
+    if not (0 <= op.index <= 3) or op.rep not in (Rep.REF, Rep.INT, Rep.FLOAT):
+        raise VerifyError(f'{_what(op)} has invalid index={op.index} rep={op.rep}')
 
 
 @_rb.on()

@@ -39,7 +39,12 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ...utils import dataclasses as dc
 from ..ir.ops import BackEdge
+from ..ir.ops import VirtualTuple
+from ..ir.ops import is_raw_float_list_val
+from ..ir.ops import is_raw_int_list_val
+from ..ir.reps import Rep
 from ..ir.states import FrameState
+from ..ir.values import Value
 from .arraylocks import ArrayLocks
 from .assets import RuntimeAssets
 from .depstracker import DepsTracker
@@ -695,6 +700,206 @@ def _viter_fetch_seq_item(
     return out
 
 
+def _viter_fetch_zip_item(
+        mir: MirEmitter,
+        assets: RuntimeAssets,
+        mat: ValueMaterializer,
+        kind: type | None,
+        arg: Value,
+        unboxed_rep: Rep | None,
+        idx: MirValue,
+        done_lbl: str,
+        *,
+        range_homes: tuple[Temp, Temp, Temp] | None = None,
+        leave_lbl: str | None = None,
+) -> MirValue:
+    b = mir.b
+
+    if isinstance(arg, VirtualTuple):
+        elems = arg.args
+        k = len(elems)
+        got = mir.cont()
+        phi_inc: list[tuple[str, MirValue]] = []
+        for i in range(k):
+            take = mir.cont()
+            nxt = done_lbl if i == k - 1 else mir.cont()
+            b.jnz(b.cmp('ceql', idx, i, ty=Ty.W), take, nxt)
+            b.block(take)
+            e = elems[i]
+            if unboxed_rep is not None:
+                val_i: MirValue = mir.val(e)
+            elif e.rep is Rep.INT:
+                val_i = mat.box_int_sr(mir.val(e))
+            elif e.rep is Rep.FLOAT:
+                val_i = b.sr_steal(mat.box(mir.val(e), Rep.FLOAT))
+            elif e.rep is Rep.BOOL:
+                val_i = mir.bool_ref(mir.val(e))
+            else:
+                val_i = b.sr_dup(mir.val(e))
+            phi_inc.append((check.not_none(b.cur_block).label, val_i))
+            b.jmp(got)
+            if nxt != done_lbl:
+                b.block(nxt)
+        b.block(got)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.D if unboxed_rep is Rep.FLOAT else Ty.L, tuple(phi_inc)))
+        return out
+
+    if is_raw_int_list_val(arg):
+        hdr = mir.val(arg)
+        sz = b.load(b.add(hdr, 8), ty=Ty.L)
+        more = mir.cont()
+        b.jnz(b.cmp('cultl', idx, sz, ty=Ty.W), more, done_lbl)
+        b.block(more)
+        data = b.load(hdr, ty=Ty.L)
+        is_fl = is_raw_float_list_val(arg)
+        raw = b.load(b.add(data, b.shl(idx, 3)), ty=Ty.D if is_fl else Ty.L)
+        if unboxed_rep is not None:
+            return raw
+        if is_fl:
+            return b.sr_steal(mat.box(raw, Rep.FLOAT))
+        return mat.box_int_sr(raw)
+
+    if kind is range:
+        s_home, st_home, l_home = check.not_none(range_homes)
+        rlen = b.load(l_home, ty=Ty.L)
+        ok_len, more = mir.cont(), mir.cont()
+        b.jnz(b.cmp('csltl', rlen, 0, ty=Ty.W), check.not_none(leave_lbl), ok_len)
+        b.block(ok_len)
+        b.jnz(b.cmp('cultl', idx, rlen, ty=Ty.W), more, done_lbl)
+        b.block(more)
+        rval = b.add(b.load(s_home, ty=Ty.L), b.mul(idx, b.load(st_home, ty=Ty.L)))
+        if unboxed_rep is Rep.INT:
+            return rval
+        return mat.box_int_sr(rval)
+
+    seq_obj = mir.obj(arg)
+    if kind is bytes:
+        size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
+        more = mir.cont()
+        b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), more, done_lbl)
+        b.block(more)
+        ch = b.load(b.add(b.add(seq_obj, _LL['bytes_sval_offset']), idx), ty=Ty.L, op='loadub')
+        if unboxed_rep is Rep.INT:
+            return ch
+        item_obj = b.add(b.copy(_OBJ.small_int_zero_addr), b.mul(ch, _OBJ.small_int_stride))
+        return b.or_(item_obj, _OBJ.stackref_tag_refcnt)
+
+    if kind is str:
+        size = b.load(b.add(seq_obj, _OBJ.unicode_length_offset), ty=Ty.L)
+        more, fast_ascii, slow_uni, ok_uni, got = (
+            mir.cont(),
+            mir.cont(),
+            mir.cont(cold=True),
+            mir.cont(cold=True),
+            mir.cont(),
+        )
+        b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), more, done_lbl)
+        b.block(more)
+        st = b.load_u32(b.add(seq_obj, _OBJ.unicode_state_offset))
+        is_ascii = b.cmp(
+            'ceql',
+            b.and_(st, _OBJ.unicode_compact_ascii_mask),
+            _OBJ.unicode_compact_ascii_value,
+            ty=Ty.W,
+        )
+        b.jnz(is_ascii, fast_ascii, slow_uni)
+        b.block(fast_ascii)
+        ch = b.load(b.add(b.add(seq_obj, _OBJ.ascii_object_size), idx), ty=Ty.L, op='loadub')
+        item_obj = b.add(b.copy(_OBJ.ascii_strings_addr), b.mul(ch, _OBJ.ascii_strings_stride))
+        ref_a = b.or_(item_obj, _OBJ.stackref_tag_refcnt)
+        a_lbl = check.not_none(b.cur_block).label
+        b.jmp(got)
+        b.block(slow_uni, cold=True)
+        ch_obj = check.not_none(b.call(
+            assets.helper('ll_str_iter_next_char'),
+            [(Ty.L, seq_obj), (Ty.L, idx)],
+            ty=Ty.L,
+        ))
+        b.jnz_nonnull(ch_obj, ok_uni, mir.oom())
+        b.block(ok_uni, cold=True)
+        ref_u = b.sr_steal(ch_obj)
+        u_lbl = check.not_none(b.cur_block).label
+        b.jmp(got)
+        b.block(got)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((a_lbl, ref_a), (u_lbl, ref_u))))
+        return out
+
+    if kind is array.array:
+        rc = check.not_none(b.call(
+            assets.helper('ll_array_viter_next_obj'),
+            [(Ty.L, seq_obj), (Ty.L, idx), (Ty.L, mir.scratch)],
+            ty=Ty.W,
+        ))
+        got_a, nonpos = mir.cont(), mir.cont()
+        b.jnz(b.cmp('csgtw', rc, 0, ty=Ty.W), got_a, nonpos)
+        b.block(nonpos)
+        b.jnz(b.cmp('ceqw', rc, 0, ty=Ty.W), done_lbl, check.not_none(leave_lbl))
+        b.block(got_a)
+        return b.sr_steal(b.load(mir.scratch, ty=Ty.L))
+
+    return _viter_fetch_seq_item(mir, assets, kind, seq_obj, idx, done_lbl, leave_lbl=leave_lbl)
+
+
+def _viter_check_zip_exhausted(
+        mir: MirEmitter,
+        kind: type | None,
+        arg: Value,
+        idx: MirValue,
+        ok_lbl: str,
+        leave_lbl: str,
+        *,
+        range_homes: tuple[Temp, Temp, Temp] | None = None,
+) -> None:
+    """Jump to `ok_lbl` if zip operand `arg` is provably exhausted at `idx`, else `leave_lbl`."""
+
+    b = mir.b
+    if isinstance(arg, VirtualTuple):
+        b.jnz(b.cmp('cultl', idx, len(arg.args), ty=Ty.W), leave_lbl, ok_lbl)
+        return
+
+    if is_raw_int_list_val(arg):
+        sz = b.load(b.add(mir.val(arg), 8), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, sz, ty=Ty.W), leave_lbl, ok_lbl)
+        return
+
+    if kind is range:
+        _, _, l_home = check.not_none(range_homes)
+        rlen = b.load(l_home, ty=Ty.L)
+        # Unsigned compare handles both `0 <= idx < rlen` and `rlen < 0` (longrange unpack fallback).
+        b.jnz(b.cmp('cultl', idx, rlen, ty=Ty.W), leave_lbl, ok_lbl)
+        return
+
+    seq_obj = mir.obj(arg)
+    if kind is bytes:
+        size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), leave_lbl, ok_lbl)
+        return
+
+    if kind is str:
+        size = b.load(b.add(seq_obj, _OBJ.unicode_length_offset), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), leave_lbl, ok_lbl)
+        return
+
+    if kind is array.array:
+        chk_tid, chk_sh, readable = mir.cont(), mir.cont(), mir.cont()
+        mtx = b.load(b.add(seq_obj, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed')
+        b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_tid, leave_lbl)
+        b.block(chk_tid)
+        tid = b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
+        b.jnz(b.cmp('ceql', tid, b.tid, ty=Ty.W), chk_sh, leave_lbl)
+        b.block(chk_sh)
+        sh = b.load(b.add(seq_obj, _OBJ.ob_ref_shared_offset), ty=Ty.L, atomic='relaxed')
+        b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), readable, leave_lbl)
+        b.block(readable)
+        size = b.load(b.add(seq_obj, _ARR.ob_size_offset), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), leave_lbl, ok_lbl)
+        return
+
+    _viter_check_seq_exhausted(mir, kind, seq_obj, idx, ok_lbl, leave_lbl)
+
+
 def _viter_check_seq_exhausted(
         mir: MirEmitter,
         kind: type | None,
@@ -970,6 +1175,33 @@ def _viter_array_int_step(
     b.jmp(exhausted)
 
 
+def _viter_raw_list_step(
+        mir: MirEmitter,
+        hdr: MirValue,
+        is_float: bool,
+        idx: MirValue,
+        idx_home: Temp,
+        val_home: Temp,
+        body: str,
+        exhausted: str,
+        reverse: bool,
+) -> None:
+    b = mir.b
+    sz = b.load(b.add(hdr, 8), ty=Ty.L)
+    more, done = mir.cont(), mir.cont()
+    b.jnz(b.cmp('cultl', idx, sz, ty=Ty.W), more, done)
+    b.block(more)
+    data = b.load(hdr, ty=Ty.L)
+    elem_ty = Ty.D if is_float else Ty.L
+    val = b.load(b.add(data, b.shl(idx, 3)), ty=elem_ty)
+    b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(val, val_home, ty=elem_ty)
+    b.jmp(body)
+    b.block(done)
+    b.store(-1, idx_home, ty=Ty.L)
+    b.jmp(exhausted)
+
+
 class LoopLowering:
     """Capability-injected lowering collaborator for `ForIter`, virtual iterators, and `BackEdge` periodic checks."""
 
@@ -1022,19 +1254,35 @@ class LoopLowering:
             reverse: bool = False,
             end_home: Temp | None = None,
             range_idx_home: Temp | None = None,
+            float_iter_home: Temp | None = None,
+            raw_list_is_float: bool | None = None,
             leave_lbl: str | None = None,
     ) -> None:
         """
         Zero-allocation FOR_ITER for an escape-analyzed `VirtualSeqIter` / `VirtualEnumIter` (`tuple`, `list`, `bytes`,
-        `array.array` unboxed int, or polymorphic `None` for `list | tuple`, forward or `reverse=True`): reads/advances
-        `idx_home` (promotable to a register by QBE - never address-taken!) and writes the next item directly to
-        `next_slot` (or `range_idx_home` for unboxed `array.array`) without syncing the frame or checking uniqueness.
+        `array.array` unboxed int, `RawIntList`/`RawFloatList`, or polymorphic `None` for `list | tuple`, forward or
+        `reverse=True`): reads/advances `idx_home` (promotable to a register by QBE - never address-taken!) and writes
+        the next item directly to `next_slot` (or `range_idx_home`/`float_iter_home` for unboxed iterators) without
+        syncing the frame or checking uniqueness.
         """
 
         mir = self._mir
         assets = self._assets
         b = mir.b
         idx = b.load(idx_home, ty=Ty.L)
+        if raw_list_is_float is not None:
+            _viter_raw_list_step(
+                mir,
+                seq_obj,
+                raw_list_is_float,
+                idx,
+                idx_home,
+                check.not_none(float_iter_home if raw_list_is_float else range_idx_home),
+                body,
+                exhausted,
+                reverse,
+            )
+            return
         if kind is array.array:
             _viter_array_int_step(
                 mir,
@@ -1145,7 +1393,9 @@ class LoopLowering:
     def for_iter_virtual_zip(
             self,
             kinds: ta.Sequence[type | None],
-            seq_objs: ta.Sequence[MirValue],
+            args: ta.Sequence[Value],
+            unboxed_reps: ta.Sequence[Rep | None],
+            range_homes: ta.Sequence[tuple[Temp, Temp, Temp] | None],
             idx_home: Temp,
             next_slot: MirValue,
             zip_val_homes: ta.Sequence[Temp],
@@ -1153,74 +1403,96 @@ class LoopLowering:
             exhausted: str,
             *,
             strict: bool = False,
-            raw_lock_leave: str | None = None,
-            strict_leave: str | None = None,
+            has_raw_locks: bool = False,
+            leave_lbl: str | None = None,
     ) -> None:
         """
-        Zero-allocation FOR_ITER for an escape-analyzed 2..4-argument `VirtualZipIter` (`list`, `tuple`, or
-        polymorphic `list | tuple`, optional `strict=True`): fetches `seq_j[idx]` directly into `next_slot` and
-        `zip_val_homes[j - 1]`. When `not strict`, any shorter sequence closes earlier fetched refs and exhausts;
-        when `strict`, any length mismatch leaves `idx_home` at `idx` and jumps to `strict_leave` so CPython raises
-        the exact `ValueError`.
+        Zero-allocation FOR_ITER for an escape-analyzed 2..4-argument `VirtualZipIter` (`list`, `tuple`, `bytes`,
+        `str`, `range`, `array.array`, `VirtualTuple`, `BuildIntList`, or polymorphic `list | tuple`, optional
+        `strict=True`): fetches each operand `j` into `next_slot` (boxed slot 0) or `zip_val_homes[j]`.
         """
 
         mir = self._mir
         assets = self._assets
+        mat = self._mat
         b = mir.b
-        k = len(seq_objs)
+        k = len(args)
+        u_reps: tuple[Rep | None, ...] = tuple(unboxed_reps) if unboxed_reps else (None,) * k
         idx = b.load(idx_home, ty=Ty.L)
         done0 = mir.cont()
         done_lbls: list[str] = [done0] + [mir.cont(cold=strict) for _ in range(1, k)]
+
+        def _needs_fetch_leave(j: int) -> bool:
+            if kinds[j] in (range, array.array):
+                return True
+            return (
+                has_raw_locks and
+                (kinds[j] is list or kinds[j] is None) and
+                not is_raw_int_list_val(args[j])
+            )
+
         leave_lbls: list[str | None] = [
-            raw_lock_leave if (raw_lock_leave is not None and (kinds[0] is list or kinds[0] is None)) else None,
+            leave_lbl if _needs_fetch_leave(0) else None,
         ]
         for j in range(1, k):
-            leave_lbls.append(
-                mir.cont(cold=True)
-                if (raw_lock_leave is not None and (kinds[j] is list or kinds[j] is None)) else
-                None,
-            )
+            leave_lbls.append(mir.cont(cold=True) if _needs_fetch_leave(j) else None)
 
         refs: list[MirValue] = []
         for j in range(k):
-            refs.append(_viter_fetch_seq_item(
+            refs.append(_viter_fetch_zip_item(
                 mir,
                 assets,
+                mat,
                 kinds[j],
-                seq_objs[j],
+                args[j],
+                u_reps[j],
                 idx,
                 done_lbls[j],
+                range_homes=range_homes[j],
                 leave_lbl=leave_lbls[j],
             ))
 
         b.store(b.add(idx, 1), idx_home, ty=Ty.L)
-        b.store(refs[0], next_slot, ty=Ty.L)
+        if u_reps[0] is not None:
+            b.store(refs[0], zip_val_homes[0], ty=Ty.D if u_reps[0] is Rep.FLOAT else Ty.L)
+        else:
+            b.store(refs[0], next_slot, ty=Ty.L)
         for j in range(1, k):
-            b.store(refs[j], zip_val_homes[j - 1], ty=Ty.L)
+            b.store(refs[j], zip_val_homes[j], ty=Ty.D if u_reps[j] is Rep.FLOAT else Ty.L)
         b.jmp(body)
 
         for j in range(1, k):
             if (lv := leave_lbls[j]) is not None:
                 b.block(lv, cold=True)
-                for r in refs[:j]:
-                    b.sr_xclose(r)
-                b.jmp(check.not_none(raw_lock_leave))
+                for m in range(j):
+                    if u_reps[m] is None:
+                        b.sr_xclose(refs[m])
+                b.jmp(check.not_none(leave_lbl))
 
         for j in range(1, k):
             b.block(done_lbls[j], cold=strict)
-            for r in refs[:j]:
-                b.sr_xclose(r)
+            for m in range(j):
+                if u_reps[m] is None:
+                    b.sr_xclose(refs[m])
             if strict:
-                b.jmp(check.not_none(strict_leave))
+                b.jmp(check.not_none(leave_lbl))
             else:
                 b.jmp(done0)
 
         b.block(done0)
         if strict:
-            s_leave = check.not_none(strict_leave)
+            s_leave = check.not_none(leave_lbl)
             for j in range(1, k):
                 nxt_ok = mir.cont()
-                _viter_check_seq_exhausted(mir, kinds[j], seq_objs[j], idx, nxt_ok, s_leave)
+                _viter_check_zip_exhausted(
+                    mir,
+                    kinds[j],
+                    args[j],
+                    idx,
+                    nxt_ok,
+                    s_leave,
+                    range_homes=range_homes[j],
+                )
                 b.block(nxt_ok)
         b.store(-1, idx_home, ty=Ty.L)
         b.jmp(exhausted)

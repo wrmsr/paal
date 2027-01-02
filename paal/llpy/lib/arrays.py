@@ -564,6 +564,65 @@ def ll_array_viter_next_int(arr: ptr, idx: i64, out: ptr) -> i32:
     return -1
 
 
+# cpy: Modules/arraymodule.c:arrayiter_next, Objects/floatobject.c:PyFloat_FromDouble
+# cpy: Objects/longobject.c:PyLong_FromSsize_t
+@mir_fn
+def ll_array_viter_next_obj(arr: ptr, idx: i64, out: ptr) -> i32:
+    # Returns: 1 = owned PyObject* stored to `*out`, 0 = exhausted, -1 = leave to interpreter.
+    if unlikely(idx < 0):
+        return i32(0)
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+        nf: i64 = load_i64(arr, ARR_SIZE_OFF)
+        if u64(idx) >= u64(nf):
+            mutex_unlock(arr)
+            return i32(0)
+        buf_f: ptr = load_ptr(arr, ARR_ITEM_OFF)
+        tc: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+        if tc == CH_d:
+            dv: f64 = load_f64(buf_f, idx * 8)
+            mutex_unlock(arr)
+            fobj: ptr = cpy.PyFloat_FromDouble(dv)
+            if unlikely(fobj == NULL):
+                cpy.PyErr_Clear()
+                return i32(-1)
+            store_ptr(out, 0, fobj)
+            return i32(1)
+        vf: i64 = 0
+        matched_f: bool_ = True
+        if tc == CH_I:
+            vf = i64(load_u32(buf_f, idx * SIZEOF_INT))
+        elif tc == CH_q:
+            vf = load_i64(buf_f, idx * 8)
+        elif tc == CH_i:
+            vf = i64(load_i32(buf_f, idx * SIZEOF_INT))
+        elif tc == CH_B:
+            vf = i64(load_u8(buf_f, idx))
+        elif tc == CH_l:
+            if SIZEOF_LONG == 8:
+                vf = load_i64(buf_f, idx * 8)
+            else:
+                vf = i64(load_i32(buf_f, idx * 4))
+        elif tc == CH_h:
+            vf = i64(load_i16(buf_f, idx * SIZEOF_SHORT))
+        elif tc == CH_b:
+            vf = i64(load_i8(buf_f, idx))
+        elif tc == CH_H:
+            vf = i64(load_u16(buf_f, idx * SIZEOF_SHORT))
+        else:
+            matched_f = False
+        mutex_unlock(arr)
+        if not matched_f:
+            return i32(-1)
+        iobj: ptr = cpy.PyLong_FromSsize_t(vf)
+        if unlikely(iobj == NULL):
+            cpy.PyErr_Clear()
+            return i32(-1)
+        store_ptr(out, 0, iobj)
+        return i32(1)
+
+    return i32(-1)
+
+
 # cpy: Python/lock.c:PyMutex_Lock, Include/cpython/pylock.h:_PyMutex_Lock
 @mir_fn
 def ll_lock_array_slot(
@@ -920,6 +979,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_array_append_int', ll_array_append_int)
     reg.register('ll_array_pop_int', ll_array_pop_int)
     reg.register('ll_array_viter_next_int', ll_array_viter_next_int)
+    reg.register('ll_array_viter_next_obj', ll_array_viter_next_obj)
     reg.register('ll_lock_array_slot', ll_lock_array_slot)
     reg.register('ll_acquire_array_inline', ll_acquire_array_inline)
     reg.register('ll_unlock_array_slots', ll_unlock_array_slots)

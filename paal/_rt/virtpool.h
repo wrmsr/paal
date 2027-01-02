@@ -138,7 +138,8 @@ virt_untrack_for_pool(PyObject *obj)
 static inline void
 virt_finish_tuple(PyObject *obj)
 {
-    if (!_PyObject_GC_IS_TRACKED(obj)) {
+    // `PyTuple_New(0)` returns the immortal empty tuple singleton `()`, which must never be GC-tracked.
+    if (PyTuple_GET_SIZE(obj) > 0 && !_PyObject_GC_IS_TRACKED(obj)) {
         _PyObject_GC_TRACK(obj);
     }
 }

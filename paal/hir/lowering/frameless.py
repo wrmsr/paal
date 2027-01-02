@@ -54,10 +54,12 @@ from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
+from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
 from ..ir.ops import is_raw_int_list_val
 from ..ir.ops import is_s59_int  # noqa: F401
+from ..ir.ops import viter_owned_ref_args
 from ..ir.optraits import NO_RELEASE_REF_OPS
 from ..ir.optraits import NO_RELEASE_REF_OR_RANGE_OPS
 from ..ir.optraits import VIRTUAL_NON_RANGE_ITER_OPS
@@ -575,6 +577,18 @@ class FramelessHelper:
         temps.append(ref)
         return ref
 
+    def _pack_viter_int_list(self, v: Value, temps: list[MirValue]) -> MirValue:
+        mat = self._mat
+        b = self._mir.b
+        vc = mat.virt_cache
+        if vc is not None and v in vc:
+            return mat.materialize_int_list(v)
+        t = mat.materialize_int_list(v)
+        if vc is not None:
+            temps.append(t)
+            return b.sr_borrow(t)
+        return t
+
     def _pack_virtual_iter(self, v: Value, temps: list[MirValue]) -> MirValue | None:
         mir = self._mir
         assets = self._assets
@@ -582,9 +596,9 @@ class FramelessHelper:
         vi = mir.viter
 
         if isinstance(v, VirtualSeqIter):
-            raw_seq = mir.val(v.args[0])
             idx = b.load(vi.idx[v], ty=Ty.L)
             if v.sliced:
+                raw_seq = mir.val(v.args[0])
                 end_v = b.load(vi.end[v], ty=Ty.L)
                 sl_helper = (
                     'll_make_bytes_slice_iter_steal' if v.kind is bytes else
@@ -597,10 +611,15 @@ class FramelessHelper:
                     ty=Ty.L,
                 ))
             else:
+                seq_sr = (
+                    self._pack_viter_int_list(v.args[0], temps)
+                    if is_raw_int_list_val(v.args[0]) else
+                    b.sr_borrow(mir.val(v.args[0]))
+                )
                 helper = 'll_make_rev_iter_steal' if v.reverse else 'll_make_seq_iter_steal'
                 it = check.not_none(b.call(
                     assets.helper(helper),
-                    [(Ty.L, b.sr_borrow(raw_seq)), (Ty.L, idx)],
+                    [(Ty.L, seq_sr), (Ty.L, idx)],
                     ty=Ty.L,
                 ))
             return self._steal_nonnull(it, temps)
@@ -673,7 +692,14 @@ class FramelessHelper:
 
         if isinstance(v, VirtualZipIter):
             idx = b.load(vi.idx[v], ty=Ty.L)
-            seq_vals: list[MirValue] = [b.sr_borrow(mir.val(a)) for a in v.args]
+            seq_vals: list[MirValue] = []
+            for a in v.args:
+                if isinstance(a, VirtualTuple):
+                    seq_vals.append(self._mat.materialize_virtual(a))
+                elif is_raw_int_list_val(a):
+                    seq_vals.append(self._pack_viter_int_list(a, temps))
+                else:
+                    seq_vals.append(b.sr_borrow(mir.val(a)))
             while len(seq_vals) < 4:
                 seq_vals.append(b.sr_null())
             flags = len(v.args) | (8 if v.strict else 0)
@@ -1091,7 +1117,7 @@ class FramelessHelper:
                 id(v) not in seen_viter
             ):
                 seen_viter.add(id(v))
-                if id(v.args[0]) not in drop_ids:
+                if not is_raw_int_list_val(v.args[0]) and id(v.args[0]) not in drop_ids:
                     b.sr_xclose(mir.val(v.args[0]))
 
             elif (
@@ -1101,7 +1127,7 @@ class FramelessHelper:
                 id(v) not in seen_viter
             ):
                 seen_viter.add(id(v))
-                for a in v.args:
+                for a in viter_owned_ref_args(v):
                     if id(a) not in drop_ids:
                         b.sr_xclose(mir.val(a))
 

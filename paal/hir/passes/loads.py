@@ -71,6 +71,8 @@ from ..ir.ops import TupleIntItem
 from ..ir.ops import TypeOf
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_int_list_val
+from ..ir.ops import viter_owned_ref_args
 from ..ir.optraits import FRESH_OWNED_OPS
 from ..ir.optraits import VIRTUAL_COMPOSITE_OPS
 from ..ir.optraits import is_virtual_ref_iter
@@ -214,10 +216,11 @@ def _collect_write_once_facts(order: list[Block]) -> _WriteOnceFacts:
                         killed_vals.add(a)
 
             elif is_virtual_ref_iter(op) and op.args:
-                killed_vals.add(op.args[0])
+                if not is_raw_int_list_val(op.args[0]):
+                    killed_vals.add(op.args[0])
 
             elif isinstance(op, (VirtualTupleIter, VirtualZipIter)):
-                killed_vals.update(op.args)
+                killed_vals.update(viter_owned_ref_args(op))
 
             for a in op.args:
                 arg_uses.setdefault(a, []).append((b, j, op))
@@ -283,12 +286,13 @@ def _cse_str_bytes_item(
 
 def _cse_int_binary(op: IntBinary, repl: dict[Value, Value]) -> tuple[ta.Any, ...]:
     if op.op in _COMM_INT:
-        return (IntBinary, op.op, op.checked, op.wrapping, *_norm_cse_pair(op.args[0], op.args[1], repl))
+        return (IntBinary, op.op, op.checked, op.wrapping, op.u32_wrap, *_norm_cse_pair(op.args[0], op.args[1], repl))
     return (
         IntBinary,
         op.op,
         op.checked,
         op.wrapping,
+        op.u32_wrap,
         _norm_cse_val(op.args[0], repl),
         _norm_cse_val(op.args[1], repl),
     )

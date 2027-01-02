@@ -886,7 +886,7 @@ def _h_int_binary(ctx: HoistLoopCtx, op: IntBinary) -> bool:
         if ctx.geom.is_invariant(a0) and ctx.geom.is_invariant(a1):
             return ctx.hoist_single(
                 op,
-                (IntBinary, op.op, op.checked, op.wrapping, a0, a1),
+                (IntBinary, op.op, op.checked, op.wrapping, op.u32_wrap, a0, a1),
                 needs_state=op.state is not None,
             )
     return False

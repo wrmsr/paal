@@ -21,15 +21,25 @@ from ..ir.graphs import dominates
 from ..ir.graphs import dominators
 from ..ir.ops import BoolNot
 from ..ir.ops import BuildIntList
+from ..ir.ops import BytesItem
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
 from ..ir.ops import Dup
+from ..ir.ops import FloatBinary
+from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntListAppend
+from ..ir.ops import IntListItem
+from ..ir.ops import IntListPop
 from ..ir.ops import IntListStore
+from ..ir.ops import IntWideChain
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import StoreField
+from ..ir.ops import StoreMember
+from ..ir.ops import TupleFloatItem
+from ..ir.ops import TupleIntItem
 from ..ir.reps import Rep
 from ..ir.values import Phi
 from ..ir.values import Value
@@ -247,7 +257,7 @@ def _phi_range(
     for bv in back_vals:
         if bv is phi:
             continue
-        if isinstance(bv, IntBinary) and bv.op == 'add' and not bv.wrapping:
+        if isinstance(bv, IntBinary) and bv.op == 'add' and not bv.wrapping and not bv.u32_wrap:
             other: Value | None = None
             if bv.args[0] is phi:
                 other = bv.args[1]
@@ -305,6 +315,209 @@ def _get_r(
     if r is not None:
         return r
     return def_range.get(v, TOP_RANGE)
+
+
+_U32_BINOPS: frozenset[str] = frozenset(('add', 'sub', 'mul', 'and', 'or', 'xor'))
+
+
+def _op_can_leave_at_runtime(op: Op) -> bool:
+    """Conservative check: False only for ops whose lowering never consults `op.state`."""
+
+    if op.state is None:
+        return False
+    if isinstance(op, IntBinary):
+        return op.checked and not op.wrapping and not op.u32_wrap and op.op not in ('and', 'or', 'xor', 'min', 'max')
+    if isinstance(op, IntWideChain):
+        return op.can_leave
+    if isinstance(op, IntAbs):
+        return op.checked
+    if isinstance(op, (TupleIntItem, TupleFloatItem, BytesItem, IntListItem, IntListStore)):
+        return op.checked
+    if isinstance(op, BuildIntList):
+        return op.repeat
+    if isinstance(op, StoreMember):
+        return op.checked
+    if isinstance(op, StoreField):
+        return not op.fresh
+    if isinstance(op, FloatBinary):
+        return op.op in ('div', 'pow')
+    return True
+
+
+def _is_u32_wide_wrap_sink(op: IntWideChain) -> bool:
+    if op.mode != 'wrap_u64' or not op.steps:
+        return False
+    last_op, last_idx, _rev, last_c = op.steps[-1]
+    return (
+        last_op == 'and' and
+        last_idx < 0 and
+        last_c is not None and
+        0 <= last_c <= 0xFFFFFFFF and
+        all(
+            s_op != 'lshift' or (not s_rev and s_idx < 0 and s_c is not None and 0 <= s_c < 32)
+            for s_op, s_idx, s_rev, s_c in op.steps[:-1]
+        )
+    )
+
+
+def _is_u32_narrow_cand(op: Op) -> bool:
+    if isinstance(op, IntBinary):
+        if op.u32_wrap:
+            return False
+        if op.op in _U32_BINOPS:
+            return True
+        return op.op == 'lshift' and isinstance(op.args[1], ConstInt) and 0 <= op.args[1].value < 32
+    if isinstance(op, IntWideChain) and op.mode == 'exact_i64':
+        return all(
+            s_op in _U32_BINOPS or (s_op == 'lshift' and not s_rev and s_idx < 0 and s_c is not None and 0 <= s_c < 32)
+            for s_op, s_idx, s_rev, s_c in op.steps
+        )
+    return False
+
+
+def _narrow_demanded_u32(order: list[Block]) -> bool:
+    """
+    Greatest-fixed-point demanded-32-bit narrowing: any `IntBinary` (`add`/`sub`/`mul`/`and`/`or`/`xor`/const
+    `lshift < 32`) or `IntWideChain(mode='exact_i64')` whose result is observed ONLY through low-32-bit masks /
+    32-bit wrapping ops (and never through any escaping `FrameState` on a leaving op/terminator outside the
+    narrowed set) is narrowed to `u32_wrap=True` / `wrap_u64 & 0xFFFFFFFF`, exposing multi-statement and tree
+    32-bit bitops and rotates (`rorl`/`ror w`) to QBE's GVN.
+    """
+
+    cands: list[IntBinary | IntWideChain] = []
+    root_sink_pos: set[tuple[Op, int]] = set()
+
+    for b in order:
+        for op in b.ops:
+            if _is_u32_narrow_cand(op):
+                cands.append(ta.cast(IntBinary | IntWideChain, op))
+
+            if isinstance(op, IntBinary):
+                if op.u32_wrap:
+                    root_sink_pos.add((op, 0))
+                    if op.op != 'lshift':
+                        root_sink_pos.add((op, 1))
+                elif op.op == 'and':
+                    if isinstance(op.args[1], ConstInt) and 0 <= op.args[1].value <= 0xFFFFFFFF:
+                        root_sink_pos.add((op, 0))
+                    if isinstance(op.args[0], ConstInt) and 0 <= op.args[0].value <= 0xFFFFFFFF:
+                        root_sink_pos.add((op, 1))
+            elif isinstance(op, IntWideChain) and _is_u32_wide_wrap_sink(op):
+                for ai in range(len(op.args)):
+                    root_sink_pos.add((op, ai))
+
+    if not cands or not root_sink_pos:
+        return False
+
+    cand_set: set[Op] = set(cands)
+    non_state_uses: dict[Op, list[tuple[str, ta.Any, int]]] = {c: [] for c in cands}
+    leaving_state_uses: dict[Op, list[Op | None]] = {c: [] for c in cands}
+
+    for b in order:
+        for phi in b.phis:
+            for iv in phi.incoming:
+                if iv in cand_set:
+                    non_state_uses[iv].append(('phi', phi, -1))
+        for op in b.ops:
+            for ai, a in enumerate(op.args):
+                if a in cand_set:
+                    non_state_uses[a].append(('op', op, ai))
+            if op.state is not None and _op_can_leave_at_runtime(op):
+                for sv in op.state.values():
+                    if sv in cand_set:
+                        leaving_state_uses[sv].append(op)
+        term = b.term
+        if term is not None:
+            tst = getattr(term, 'state', None)
+            if tst is not None:
+                for sv in tst.values():
+                    if sv in cand_set:
+                        leaving_state_uses[sv].append(None)
+            st_vals: set[Value] = set(tst.values()) if tst is not None else set()
+            for tv in term.operands():
+                if tv in cand_set and tv not in st_vals:
+                    non_state_uses[tv].append(('term', term, -1))
+
+    live: set[Op] = {c for c in cands if non_state_uses[c]}
+    changed_fp = True
+    while changed_fp:
+        changed_fp = False
+        for v in list(live):
+            keep = True
+            for kind, user, ai in non_state_uses[v]:
+                if kind != 'op':
+                    keep = False
+                    break
+                if user in live:
+                    if isinstance(user, IntBinary) and user.op == 'lshift' and ai != 0:
+                        keep = False
+                        break
+                elif (user, ai) not in root_sink_pos:
+                    keep = False
+                    break
+            if keep:
+                for s_user in leaving_state_uses[v]:
+                    if s_user is None or s_user not in live:
+                        keep = False
+                        break
+            if not keep:
+                live.remove(v)
+                changed_fp = True
+
+    if not live:
+        return False
+
+    for v in cands:
+        if v not in live:
+            continue
+        if isinstance(v, IntBinary):
+            v.u32_wrap = True
+            v.checked = False
+            v.wrapping = False
+            v.state = None
+        else:
+            v.mode = 'wrap_u64'
+            v.steps = (*v.steps, ('and', -1, False, 0xFFFFFFFF))
+            v.can_leave = False
+            v.state = None
+
+    return True
+
+
+def _collect_popped_int_lists(order: list[Block]) -> frozenset[Value]:
+    """Return every `BuildIntList` (int or float) and SSA alias that may shrink via `IntListPop`."""
+
+    popped: set[Value] = {
+        op.args[0]
+        for b in order
+        for op in b.ops
+        if isinstance(op, IntListPop)
+    }
+    if not popped:
+        return frozenset()
+
+    grew = True
+    while grew:
+        grew = False
+        for b in order:
+            for phi in b.phis:
+                if any(inc in popped for inc in phi.incoming):
+                    if phi not in popped:
+                        popped.add(phi)
+                        grew = True
+                    for inc in phi.incoming:
+                        if not isinstance(inc, Null) and inc not in popped:
+                            popped.add(inc)
+                            grew = True
+            for op in b.ops:
+                if isinstance(op, Dup):
+                    if op.args[0] in popped and op not in popped:
+                        popped.add(op)
+                        grew = True
+                    elif op in popped and op.args[0] not in popped:
+                        popped.add(op.args[0])
+                        grew = True
+    return frozenset(popped)
 
 
 def _resumed_blocks(order: ta.Sequence[Block]) -> set[Block]:
@@ -367,6 +580,7 @@ class AnalyzeIntRanges(Pass):
         table = self._matcher.table
         fallback = self._matcher.fallback
         has_int_lists = any(isinstance(op, BuildIntList) and not op.is_float for b in order for op in b.ops)
+        popped_ils = _collect_popped_int_lists(order)
         il_elem_ranges: dict[Value, IntRange] = {}
 
         def _run_walk(elem_ranges: dict[Value, IntRange]) -> tuple[bool, dict[Value, IntRange]]:
@@ -390,6 +604,7 @@ class AnalyzeIntRanges(Pass):
                 sym_gt=walk_sym_gt,
                 sym_le=walk_sym_le,
                 il_elem_ranges=elem_ranges,
+                popped_ils=popped_ils,
             )
 
             work: list[tuple[Block, dict[Value, IntRange]]] = [(graph.entry, empty_env)]
@@ -589,8 +804,13 @@ class AnalyzeIntRanges(Pass):
                     useful[v] = cr
 
             if useful:
-                changed2, _ = _run_walk(useful)
+                il_elem_ranges = useful
+                changed2, _ = _run_walk(il_elem_ranges)
                 if changed2:
                     changed = True
+
+        if _narrow_demanded_u32(order):
+            changed = True
+            _run_walk(il_elem_ranges)
 
         return changed

@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_core' (fingerprint=86e6be4fc2584c53)."""
+"""Prebuilt compiled matcher for 'lower_core' (fingerprint=111abff473adbd87)."""
 import typing as ta
 
 from ..ir.ops import BoolNot as _T_BoolNot
@@ -21,6 +21,7 @@ from ..ir.ops import EnumIdx as _T_EnumIdx
 from ..ir.ops import ExtractOut as _T_ExtractOut
 from ..ir.ops import FloatBinary as _T_FloatBinary
 from ..ir.ops import FloatCompare as _T_FloatCompare
+from ..ir.ops import FloatIterVal as _T_FloatIterVal
 from ..ir.ops import FloatSqrt as _T_FloatSqrt
 from ..ir.ops import FloatToInt as _T_FloatToInt
 from ..ir.ops import FloatTrig as _T_FloatTrig
@@ -88,6 +89,7 @@ from .corerules import _lower_enum_idx as _h__lower_enum_idx
 from .corerules import _lower_extract_out as _h__lower_extract_out
 from .corerules import _lower_float_binary as _h__lower_float_binary
 from .corerules import _lower_float_compare as _h__lower_float_compare
+from .corerules import _lower_float_iter_val as _h__lower_float_iter_val
 from .corerules import _lower_float_sqrt as _h__lower_float_sqrt
 from .corerules import _lower_float_to_int as _h__lower_float_to_int
 from .corerules import _lower_float_trig as _h__lower_float_trig
@@ -140,7 +142,7 @@ from .corerules import _lower_zip_val as _h__lower_zip_val
 
 MATCHER_NAME: str = 'lower_core'
 IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
-FINGERPRINT: str = '86e6be4fc2584c53e4bf752a59e5e269b26638f678db49eb7543d97d12ede993'
+FINGERPRINT: str = '111abff473adbd877c796f2465c71fd58f84d3f3b3a23decd19a1c694208bc1f'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_lower_load_local',
@@ -195,6 +197,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_lower_dict_iter_val',
     '_lower_zip_val',
     '_lower_range_idx',
+    '_lower_float_iter_val',
     '_lower_virtual_noop',
     '_lower_virtual_seq_iter',
     '_lower_virtual_enum_iter',
@@ -260,6 +263,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_DictIterVal: _h__lower_dict_iter_val,
     _T_ZipVal: _h__lower_zip_val,
     _T_RangeIdx: _h__lower_range_idx,
+    _T_FloatIterVal: _h__lower_float_iter_val,
     _T_VirtualTuple: _h__lower_virtual_noop,
     _T_VirtualList: _h__lower_virtual_noop,
     _T_VirtualDict: _h__lower_virtual_noop,

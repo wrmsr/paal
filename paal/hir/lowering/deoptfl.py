@@ -22,9 +22,11 @@ from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
+from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
 from ..ir.ops import is_raw_int_list_val
+from ..ir.ops import viter_owned_ref_args
 from ..ir.optraits import NO_RELEASE_REF_OPS
 from ..ir.optraits import NO_RELEASE_REF_OR_RANGE_OPS
 from ..ir.optraits import is_virtual_composite
@@ -62,17 +64,38 @@ _PUSH_NULL: int = 1 << 30
 # Frameless deopt-VM value packing
 
 
+def _fl_pack_viter_int_list(
+        emit: DeoptVirtualEmitter,
+        prog: SiteProgram,
+        v: Value,
+        virt_cache: dict[Value, int] | None,
+        pack_temps: list[int],
+) -> int:
+    if virt_cache is not None and v in virt_cache:
+        return emit.emit_materialize_int_list(prog, v, virt_cache)
+    t = emit.emit_materialize_int_list(prog, v, virt_cache)
+    if virt_cache is not None:
+        pack_temps.append(t)
+        return prog.sr_op(t, SR_SUB_BORROW)
+    return t
+
+
 def _emit_fl_pack_virtual_iter(
         emit: DeoptVirtualEmitter,
         prog: SiteProgram,
         v: Value,
+        virt_cache: dict[Value, int] | None,
         viter_loads: ta.Mapping[tuple[str, Value], MirValue],
         pack_temps: list[int],
 ) -> int | None:
     assets = emit.assets
 
     if isinstance(v, VirtualSeqIter):
-        v_seq = prog.sr_op(emit.hir_val(prog, v.args[0]), SR_SUB_BORROW)
+        v_seq = (
+            _fl_pack_viter_int_list(emit, prog, v.args[0], virt_cache, pack_temps)
+            if is_raw_int_list_val(v.args[0]) else
+            prog.sr_op(emit.hir_val(prog, v.args[0]), SR_SUB_BORROW)
+        )
         v_idx = prog.val(viter_loads[('idx', v)])
         if v.sliced:
             v_end = prog.val(viter_loads[('end', v)])
@@ -163,7 +186,14 @@ def _emit_fl_pack_virtual_iter(
         return t_it
 
     if isinstance(v, VirtualZipIter):
-        seq_vrefs = [prog.sr_op(emit.hir_val(prog, a), SR_SUB_BORROW) for a in v.args]
+        seq_vrefs: list[int] = []
+        for a in v.args:
+            if isinstance(a, VirtualTuple):
+                seq_vrefs.append(emit.emit_materialize_virtual(prog, a, None))
+            elif is_raw_int_list_val(a):
+                seq_vrefs.append(_fl_pack_viter_int_list(emit, prog, a, virt_cache, pack_temps))
+            else:
+                seq_vrefs.append(prog.sr_op(emit.hir_val(prog, a), SR_SUB_BORROW))
         while len(seq_vrefs) < 4:
             seq_vrefs.append(V_SR_NULL)
         v_idx = prog.val(viter_loads[('idx', v)])
@@ -217,7 +247,7 @@ def _emit_fl_pack_value(
         pack_temps.append(t)
         return t
 
-    if (viter_v := _emit_fl_pack_virtual_iter(emit, prog, v, viter_loads, pack_temps)) is not None:
+    if (viter_v := _emit_fl_pack_virtual_iter(emit, prog, v, virt_cache, viter_loads, pack_temps)) is not None:
         return viter_v
 
     if isinstance(v, LoadLocal) and v.index in fl.unboxed_int_arg_set:
@@ -669,7 +699,7 @@ def _collect_fl_deopt_closes(
             id(v) not in seen_viter
         ):
             seen_viter.add(id(v))
-            if id(v.args[0]) not in drop_ids:
+            if not is_raw_int_list_val(v.args[0]) and id(v.args[0]) not in drop_ids:
                 fl_closes.append(emit.hir_val(prog, v.args[0]))
 
         elif (
@@ -679,7 +709,7 @@ def _collect_fl_deopt_closes(
             id(v) not in seen_viter
         ):
             seen_viter.add(id(v))
-            for a in v.args:
+            for a in viter_owned_ref_args(v):
                 if id(a) not in drop_ids:
                     fl_closes.append(emit.hir_val(prog, a))
 

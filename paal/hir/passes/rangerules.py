@@ -35,6 +35,8 @@ from ..ir.ops import IntBitLength
 from ..ir.ops import IntCompare
 from ..ir.ops import IntListItem
 from ..ir.ops import IntListLen
+from ..ir.ops import IntListPop
+from ..ir.ops import IntListReduce
 from ..ir.ops import IntListStore
 from ..ir.ops import IntMask
 from ..ir.ops import IntWideChain
@@ -57,6 +59,12 @@ from ..ir.ops import TupleFloatItem
 from ..ir.ops import TupleIntItem
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualRangeIter
+from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualTuple
+from ..ir.ops import VirtualZipIter
+from ..ir.ops import ZipVal
+from ..ir.ops import is_raw_float_list_val
+from ..ir.ops import is_raw_int_list_val
 from ..ir.reps import Rep
 from ..ir.values import Value
 from ..matching import AttrEq
@@ -275,6 +283,7 @@ class RangeCtx:
         'sym_gt',
         'sym_le',
         'il_elem_ranges',
+        'popped_ils',
         'changed',
     )
 
@@ -291,6 +300,7 @@ class RangeCtx:
             sym_gt: dict[Value, set[Value]],
             sym_le: dict[Value, set[Value]],
             il_elem_ranges: ta.Mapping[Value, IntRange] = (),  # type: ignore[assignment]
+            popped_ils: frozenset[Value] = frozenset(),
     ) -> None:
         super().__init__()
 
@@ -305,6 +315,7 @@ class RangeCtx:
         self.sym_gt = sym_gt
         self.sym_le = sym_le
         self.il_elem_ranges: ta.Mapping[Value, IntRange] = il_elem_ranges or {}
+        self.popped_ils = popped_ils
         self.changed = False
 
     def range_of(self, v: Value) -> IntRange:
@@ -433,9 +444,9 @@ def _range_item_nonneg(ctx: RangeCtx, op: Item) -> RangeResult | None:
 
 
 def _int_list_in_bounds(ctx: RangeCtx, il: Value, idx: Value, ilo: int, ihi: int) -> bool:
-    """True if `0 <= idx < len(il)` holds monotonically (`RawIntList` only grows, never shrinks)."""
+    """True if `0 <= idx < len(il)` holds monotonically (`RawIntList` without `pop` only grows, never shrinks)."""
 
-    if ilo < 0:
+    if ilo < 0 or il in ctx.popped_ils:
         return False
     if any(isinstance(u, IntListLen) and u.args[0] is il for u in ctx.sym_lt.get(idx, ())):
         return True
@@ -464,6 +475,22 @@ def _range_int_list_item(ctx: RangeCtx, op: IntListItem) -> RangeResult | None:
         ctx.changed = True
     if op.is_float:
         return None
+    return ctx.il_elem_ranges.get(op.args[0], TOP_RANGE)
+
+
+@_consts.on(group='consts')
+def _range_int_list_pop(ctx: RangeCtx, op: IntListPop) -> RangeResult | None:
+    if op.is_float:
+        return None
+    return ctx.il_elem_ranges.get(op.args[0], TOP_RANGE)
+
+
+@_consts.on(group='consts')
+def _range_int_list_reduce(ctx: RangeCtx, op: IntListReduce) -> RangeResult | None:
+    if op.is_float:
+        return None
+    if op.kind == 'sum':
+        return TOP_RANGE
     return ctx.il_elem_ranges.get(op.args[0], TOP_RANGE)
 
 
@@ -514,7 +541,7 @@ def _range_bytes_to_int(ctx: RangeCtx, op: BytesToInt | BytesSliceToInt) -> Rang
             span: int | None = None
             if isinstance(start_v, ConstInt) and isinstance(stop_v, ConstInt):
                 span = max(0, stop_v.value - start_v.value)
-            elif isinstance(stop_v, IntBinary) and stop_v.op == 'add' and not stop_v.wrapping:
+            elif isinstance(stop_v, IntBinary) and stop_v.op == 'add' and not stop_v.wrapping and not stop_v.u32_wrap:
                 if stop_v.args[0] is start_v and isinstance(stop_v.args[1], ConstInt):
                     span = max(0, stop_v.args[1].value)
                 elif stop_v.args[1] is start_v and isinstance(stop_v.args[0], ConstInt):
@@ -636,23 +663,62 @@ def _range_range_idx(ctx: RangeCtx, op: RangeIdx) -> RangeResult:
         if (
                 isinstance(hdr.term, ForIter) and
                 hdr.term.body is block and
-                len(hdr.term.state.stack) >= 2 and
-                isinstance(vri := hdr.term.state.stack[-2].value, VirtualRangeIter)
+                len(hdr.term.state.stack) >= 2
         ):
-            s_lo, s_hi = ctx.range_of(vri.args[0])
-            e_lo, e_hi = ctx.range_of(vri.args[1])
-            st_lo, st_hi = ctx.range_of(vri.args[2])
-            if st_lo >= 1 and s_lo <= e_hi - 1:
-                rr = clamp_range(s_lo, e_hi - 1)
-            elif st_hi <= -1 and e_lo + 1 <= s_hi:
-                rr = clamp_range(e_lo + 1, s_hi)
-            if st_lo >= 1:
-                ctx.sym_ge.setdefault(op, set()).add(vri.args[0])
-                ctx.sym_lt.setdefault(op, set()).add(vri.args[1])
-            elif st_hi <= -1:
-                ctx.sym_le.setdefault(op, set()).add(vri.args[0])
-                ctx.sym_gt.setdefault(op, set()).add(vri.args[1])
+            it_v = hdr.term.state.stack[-2].value
+            if isinstance(it_v, VirtualRangeIter):
+                s_lo, s_hi = ctx.range_of(it_v.args[0])
+                e_lo, e_hi = ctx.range_of(it_v.args[1])
+                st_lo, st_hi = ctx.range_of(it_v.args[2])
+                if st_lo >= 1 and s_lo <= e_hi - 1:
+                    rr = clamp_range(s_lo, e_hi - 1)
+                elif st_hi <= -1 and e_lo + 1 <= s_hi:
+                    rr = clamp_range(e_lo + 1, s_hi)
+                if st_lo >= 1:
+                    ctx.sym_ge.setdefault(op, set()).add(it_v.args[0])
+                    ctx.sym_lt.setdefault(op, set()).add(it_v.args[1])
+                elif st_hi <= -1:
+                    ctx.sym_le.setdefault(op, set()).add(it_v.args[0])
+                    ctx.sym_gt.setdefault(op, set()).add(it_v.args[1])
+            elif (
+                isinstance(it_v, VirtualSeqIter) and
+                is_raw_int_list_val(it_v.args[0]) and
+                not is_raw_float_list_val(it_v.args[0])
+            ):
+                rr = ctx.il_elem_ranges.get(it_v.args[0], TOP_RANGE)
     return rr
+
+
+@_loops.on(group='loops')
+def _range_zip_val(ctx: RangeCtx, op: ta.Annotated[ZipVal, RepIs(Rep.INT)]) -> RangeResult:
+    block = ctx.block
+    if len(block.preds) == 1:
+        hdr = block.preds[0]
+        if (
+                isinstance(hdr.term, ForIter) and
+                hdr.term.body is block and
+                len(hdr.term.state.stack) >= 2 and
+                isinstance(vzi := hdr.term.state.stack[-2].value, VirtualZipIter) and
+                op.index < len(vzi.args)
+        ):
+            zkind = vzi.kinds[op.index]
+            zarg = vzi.args[op.index]
+            if zkind is bytes:
+                return (0, 255)
+            if is_raw_int_list_val(zarg) and not is_raw_float_list_val(zarg):
+                return ctx.il_elem_ranges.get(zarg, TOP_RANGE)
+            if isinstance(zarg, VirtualTuple) and zarg.args and all(e.rep is Rep.INT for e in zarg.args):
+                lo = S59_MAX
+                hi = S59_MIN
+                for e in zarg.args:
+                    elo, ehi = ctx.range_of(e)
+                    if elo < lo:
+                        lo = elo
+                    if ehi > hi:
+                        hi = ehi
+                if lo <= hi:
+                    return (lo, hi)
+    return TOP_RANGE
 
 
 # 5. Arithmetic and comparison transfer / elision rules
@@ -681,8 +747,31 @@ def _range_int_abs(ctx: RangeCtx, op: IntAbs) -> RangeResult:
 def _range_int_binary(ctx: RangeCtx, op: IntBinary) -> RangeResult:
     if op.wrapping:
         return TOP_RANGE
+    if op.u32_wrap:
+        return (0, 0xFFFFFFFF)
     ar = ctx.range_of(op.args[0])
     br = ctx.range_of(op.args[1])
+    if op.op == 'and':
+        if (
+            isinstance(op.args[1], ConstInt) and
+            0 < (m := op.args[1].value) <= S59_MAX and
+            (m & (m + 1)) == 0 and
+            0 <= ar[0] and
+            ar[1] <= m
+        ):
+            ctx.repl[op] = op.args[0]
+            ctx.changed = True
+            return REPLACED_OP
+        if (
+            isinstance(op.args[0], ConstInt) and
+            0 < (m := op.args[0].value) <= S59_MAX and
+            (m & (m + 1)) == 0 and
+            0 <= br[0] and
+            br[1] <= m
+        ):
+            ctx.repl[op] = op.args[1]
+            ctx.changed = True
+            return REPLACED_OP
     r, safe = eval_int_binary(op, ar, br)
     if op.checked and safe and op.op not in ('min', 'max', 'and', 'or', 'xor'):
         op.checked = False

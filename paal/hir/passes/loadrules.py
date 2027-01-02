@@ -59,6 +59,8 @@ from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import VirtualZipIter
+from ..ir.ops import is_raw_int_list_val
+from ..ir.ops import viter_owned_ref_args
 from ..ir.optraits import FRESH_OWNED_OPS
 from ..ir.optraits import VIRTUAL_REF_ITER_OPS
 from ..ir.reps import Rep
@@ -653,7 +655,8 @@ def _ef_release(ctx: MutForwardCtx, op: Release) -> None:
 
 
 def _ef_virtual_ref_iter(ctx: MutForwardCtx, op: Op) -> None:
-    kill_val(ctx.state.alive, op.args[0])
+    if not is_raw_int_list_val(op.args[0]):
+        kill_val(ctx.state.alive, op.args[0])
 
 
 _rb_eff.dispatch(tuple(sorted(VIRTUAL_REF_ITER_OPS, key=lambda c: c.__name__)), _ef_virtual_ref_iter)
@@ -662,7 +665,7 @@ _rb_eff.dispatch(tuple(sorted(VIRTUAL_REF_ITER_OPS, key=lambda c: c.__name__)), 
 @_rb_eff.on()
 def _ef_virtual_tuple_iter(ctx: MutForwardCtx, op: VirtualTupleIter | VirtualZipIter) -> None:
     alive = ctx.state.alive
-    for a in op.args:
+    for a in viter_owned_ref_args(op):
         kill_val(alive, a)
 
 
