@@ -326,6 +326,15 @@ VEC_BIN_OPS: ta.Mapping[int, tuple[str, str]] = frozendict({
     O.vsubd: ('fsub', '2d'),
     O.vmuld: ('fmul', '2d'),
     O.vdivd: ('fdiv', '2d'),
+    O.vaddw: ('add', '4s'),
+    O.vsubw: ('sub', '4s'),
+    O.vmulw: ('mul', '4s'),
+    O.vadds: ('fadd', '4s'),
+    O.vsubs: ('fsub', '4s'),
+    O.vmuls: ('fmul', '4s'),
+    O.vdivs: ('fdiv', '4s'),
+    O.vaddb: ('add', '16b'),
+    O.vsubb: ('sub', '16b'),
 })
 
 VEC_RED_INT_OPS: ta.Mapping[int, str] = frozendict({
@@ -333,6 +342,18 @@ VEC_RED_INT_OPS: ta.Mapping[int, str] = frozendict({
     O.vredandl: 'and',
     O.vredorl: 'orr',
     O.vredxorl: 'eor',
+})
+
+VEC_RED_BIT32_OPS: ta.Mapping[int, str] = frozendict({
+    O.vredandw: 'and',
+    O.vredorw: 'orr',
+    O.vredxorw: 'eor',
+})
+
+VEC_RED_BIT8_OPS: ta.Mapping[int, str] = frozendict({
+    O.vredandb: 'and',
+    O.vredorb: 'orr',
+    O.vredxorb: 'eor',
 })
 
 

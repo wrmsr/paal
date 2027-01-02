@@ -27,6 +27,7 @@ def reuse_slots(
         first_slot: int,
         *,
         prefer_high: bool = False,
+        vbytes: int = 16,
         check_abort: ta.Callable[[], None] | None = None,
 ) -> bool:
     """
@@ -44,10 +45,11 @@ def reuse_slots(
 
     if fn.slot <= first_slot:
         return False
+    vw = max(4, vbytes // 4)
     sizes: dict[int, int] = {}
     for t in fn.tmp:
         if t.slot >= first_slot:
-            w = 4 if t.cls == KV else 1 + kwide(t.cls)
+            w = vw if t.cls == KV else 1 + kwide(t.cls)
             sizes[t.slot] = max(sizes.get(t.slot, 0), w)
 
     if not sizes:
@@ -65,7 +67,7 @@ def reuse_slots(
         b_cur = b_cur.link
 
     if nslot > WBITS or (fn.slot - first_slot + 1) > WBITS:
-        return reuse_slots_wide(fn, first_slot, prefer_high, slots, indices, widths, blocks, check_abort)
+        return reuse_slots_wide(fn, first_slot, prefer_high, slots, indices, widths, blocks, vw, check_abort)
 
     nblk = fn.nblk
     use = [0] * nblk
@@ -153,7 +155,7 @@ def reuse_slots(
 
             st = is_store(i.op) or i.op == O.vstore
             width = (
-                4 if i.op in (O.vstore, O.vload) or i.cls == KV else
+                vw if i.op in (O.vstore, O.vload) or i.cls == KV else
                 2 if i.op in (O.storel, O.stored) else
                 1 if st else
                 1 + kwide(i.cls)
@@ -261,6 +263,7 @@ def reuse_slots(
     extent = (fn.slot - first_slot + 1) & -2
     even_positions = ((1 << extent) - 1) // 3  # 010101...: starts aligned for an eight-byte value
     even_positions_w4 = even_positions & ((1 << max(0, extent - 2)) - 1)  # aligned starts with pos + 3 < extent
+    even_positions_w8 = even_positions & ((1 << max(0, extent - 6)) - 1)  # aligned starts with pos + 7 < extent
     active_slots = [n for n in range(nslot) if (used >> n) & 1]
     active_slots.sort(key=lambda n: (-hot_weight[n], -cold_weight[n], n))
 
@@ -279,7 +282,11 @@ def reuse_slots(
         width = widths[n]
         mask = (1 << width) - 1
         free = ~busy
-        if width == 4:
+        if width == 8:
+            f2 = free & (free >> 1)
+            f4 = f2 & (f2 >> 2)
+            free = f4 & (f4 >> 4) & even_positions_w8
+        elif width == 4:
             free &= (free >> 1) & (free >> 2) & (free >> 3) & even_positions_w4
         elif width == 2:
             free &= (free >> 1) & even_positions  # both chunks free, with an aligned start

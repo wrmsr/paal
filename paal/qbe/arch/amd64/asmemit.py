@@ -93,6 +93,8 @@ from .emitbase import SBYTE
 from .emitbase import SLONG
 from .emitbase import SSHORT
 from .emitbase import SWORD
+from .emitbase import SXMM
+from .emitbase import SYMM
 from .emitbase import Amd64EmitBase
 from .emitbase import Amd64EmitEnv
 from .emitbase import SysvId0Key
@@ -144,8 +146,10 @@ _CLSTOA = (
 _JCC: ta.Mapping[int, tuple[str, str]] = frozendict({c: (f'j{s}', f'j{n}') for c, (s, n) in CTOA.items()})
 
 _SIZES: ta.Mapping[str, int] = frozendict({
-    'D': SLONG,  # (does not matter for floats)
-    'S': SLONG,
+    'D': SXMM,
+    'S': SXMM,
+    'X': SXMM,
+    'Y': SYMM,
     'L': SLONG,
     'W': SWORD,
     'H': SSHORT,
@@ -209,6 +213,7 @@ def _compile(s: str) -> tuple[_Line, ...]:
 
 _GP_REGISTERS = frozendict({r: tuple(_REGISTERS[n] for n in names) for r, names in RNAME.items()})
 _FP_REGISTERS = tuple(_REGISTERS[f'xmm{r}'] for r in range(XMM15 - XMM0 + 1))
+_YMM_REGISTERS = tuple(_REGISTERS[f'ymm{r}'] for r in range(XMM15 - XMM0 + 1))
 
 _TEMPLATE_CACHE: TemplateCache[tuple[_Line, ...]] = TemplateCache(_compile)
 _TEMPLATES = _TEMPLATE_CACHE.entries
@@ -218,7 +223,7 @@ def _reg(r: int, sz: int) -> Amd64Register:
     # (emit.py's _regtoa, to the register itself)
     check(r <= XMM15)
     if r >= XMM0:
-        return _FP_REGISTERS[r - XMM0]
+        return _YMM_REGISTERS[r - XMM0] if sz == SYMM else _FP_REGISTERS[r - XMM0]
     return _GP_REGISTERS[r][sz]
 
 
@@ -580,6 +585,9 @@ class _Amd64SysvAsmEmitfn(Amd64EmitBase):
         elif emit_cfi and e.nclob:
             self._out.record_cfi(CfiDefCfa(7, 8))
 
+        if e.uses_avx2:
+            self._emit('vzeroupper')
+
         self._emit('ret')
         if emit_cfi and (e.fp == RBP or e.fsz or e.nclob):
             self._out.record_cfi(CfiRestoreState())
@@ -600,6 +608,8 @@ class _Amd64SysvAsmEmitfn(Amd64EmitBase):
 
         self._asm.buffer.bind(lbl)
         self._emit('subq', save_sz, rsp)
+        if e.uses_avx2:
+            self._emit('vzeroupper')
         mask = tr.live_regs
         sparse = tr.sparse_regs
         for r in range(1, 16):
@@ -661,6 +671,7 @@ class _Amd64SysvAsmEmitfn(Amd64EmitBase):
     def amd64_sysv_asmemitfn(self, fn: Fn) -> None:  # noqa: C901
         asm = self._asm
         e = Amd64EmitEnv(fn)
+        e.uses_avx2 = self._fn_uses_avx2(fn)
         emit_cfi = self._options.emit_eh_frame
         self._out.begin_function(self._target, fn.name, fn.lnk)
         self._emit('endbr64')
@@ -729,7 +740,10 @@ class _Amd64SysvAsmEmitfn(Amd64EmitBase):
         # temporary's number, and of any other ref what `_ref_key` says - and that, the frame pointer and the textonly
         # option (the memo's flavor) are all `_emitins` reads to write its instructions. The one thing it writes that
         # they do not decide, the float negation's reference to its mask constant, relocates, and so is not kept.
-        memo: InsMemo = ins_memo(self._emit_state, (self._target.name, self._options.textonly, e.fp))
+        memo: InsMemo = ins_memo(
+            self._emit_state,
+            (self._target.name, self._target.avx2, e.uses_avx2, self._options.textonly, e.fp),
+        )
         buf = asm.buffer
 
         lbl = False

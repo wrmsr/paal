@@ -39,9 +39,9 @@ from .types import Amd64Op
 
 _AMD64_LOCK = threading.RLock()
 _AMD64_OP: tuple[Amd64Op, ...] | None = None
-_T_AMD64_SYSV: dict[bool, Target] = {}
-_T_AMD64_APPLE: dict[bool, Target] = {}
-_T_AMD64_WIN: dict[bool, Target] = {}
+_T_AMD64_SYSV: dict[tuple[bool, bool], Target] = {}
+_T_AMD64_APPLE: dict[tuple[bool, bool], Target] = {}
+_T_AMD64_WIN: dict[tuple[bool, bool], Target] = {}
 
 
 # Upstream QBE's `ops.h` sets `lflag=1` on `ultof`/`stoui`/`dtoui`, but amd64 instruction selection lowers them into
@@ -75,7 +75,7 @@ def _amd64_memargs(op: int) -> int:
     return _AMD64_NMEM[op]
 
 
-def _amd64_common() -> dict:
+def _amd64_common(*, avx2: bool = False) -> dict:
     from .isel import amd64_isel  # deferred: isel uses this module's amd64_op()
 
     return dict(
@@ -93,17 +93,21 @@ def _amd64_common() -> dict:
         has_scaled_lea=True,
         isel_needs_use_lists=False,
         prefer_high_slots=True,
-        vbytes=16,
+        avx2=avx2,
+        vbytes=32 if avx2 else 16,
+        has_vmulw=avx2,
     )
 
 
-def t_amd64_sysv(*, popcnt: bool = False) -> Target:
+def t_amd64_sysv(*, popcnt: bool = False, avx2: bool = False) -> Target:
     use_popcnt = bool(popcnt)
-    cached = _T_AMD64_SYSV.get(use_popcnt)
+    use_avx2 = bool(avx2)
+    key = (use_popcnt, use_avx2)
+    cached = _T_AMD64_SYSV.get(key)
     if cached is not None:
         return cached
     with _AMD64_LOCK:
-        cached = _T_AMD64_SYSV.get(use_popcnt)
+        cached = _T_AMD64_SYSV.get(key)
         if cached is not None:
             return cached
         t = Target(
@@ -119,19 +123,21 @@ def t_amd64_sysv(*, popcnt: bool = False) -> Target:
             emitfn=amd64_sysv_emitfn,
             asmemitfn=amd64_sysv_asmemitfn,
             popcnt=use_popcnt,
-            **_amd64_common(),
+            **_amd64_common(avx2=use_avx2),
         )
-        _T_AMD64_SYSV[use_popcnt] = t
+        _T_AMD64_SYSV[key] = t
         return t
 
 
-def t_amd64_apple(*, popcnt: bool = False) -> Target:
+def t_amd64_apple(*, popcnt: bool = False, avx2: bool = False) -> Target:
     use_popcnt = bool(popcnt)
-    cached = _T_AMD64_APPLE.get(use_popcnt)
+    use_avx2 = bool(avx2)
+    key = (use_popcnt, use_avx2)
+    cached = _T_AMD64_APPLE.get(key)
     if cached is not None:
         return cached
     with _AMD64_LOCK:
-        cached = _T_AMD64_APPLE.get(use_popcnt)
+        cached = _T_AMD64_APPLE.get(key)
         if cached is not None:
             return cached
         t = Target(
@@ -149,19 +155,21 @@ def t_amd64_apple(*, popcnt: bool = False) -> Target:
             emitfn=amd64_sysv_emitfn,
             asmemitfn=amd64_sysv_asmemitfn,
             popcnt=use_popcnt,
-            **_amd64_common(),
+            **_amd64_common(avx2=use_avx2),
         )
-        _T_AMD64_APPLE[use_popcnt] = t
+        _T_AMD64_APPLE[key] = t
         return t
 
 
-def t_amd64_win(*, popcnt: bool = False) -> Target:
+def t_amd64_win(*, popcnt: bool = False, avx2: bool = False) -> Target:
     use_popcnt = bool(popcnt)
-    cached = _T_AMD64_WIN.get(use_popcnt)
+    use_avx2 = bool(avx2)
+    key = (use_popcnt, use_avx2)
+    cached = _T_AMD64_WIN.get(key)
     if cached is not None:
         return cached
     with _AMD64_LOCK:
-        cached = _T_AMD64_WIN.get(use_popcnt)
+        cached = _T_AMD64_WIN.get(key)
         if cached is not None:
             return cached
         from .winabi import AMD64_WINABI_RSAVE
@@ -172,7 +180,8 @@ def t_amd64_win(*, popcnt: bool = False) -> Target:
         t = Target(
             name='amd64_win',
             windows=True,
-            vsave_full=True,
+            # Win64 saves xmm6..xmm15 (128-bit), NOT upper 128 bits of ymm6..ymm15.
+            vsave_full=not use_avx2,
             emitfin=pe_emitfin,
             asloc='L',
             abi1=amd64_winabi_abi,
@@ -182,7 +191,7 @@ def t_amd64_win(*, popcnt: bool = False) -> Target:
             argregs=amd64_winabi_argregs,
             emitfn=amd64_winabi_emitfn,
             popcnt=use_popcnt,
-            **_amd64_common(),
+            **_amd64_common(avx2=use_avx2),
         )
-        _T_AMD64_WIN[use_popcnt] = t
+        _T_AMD64_WIN[key] = t
         return t

@@ -444,7 +444,13 @@ class Driver:
         # frames overflow an 8 MiB C stack on deep recursion / generator chains (`test_generator_chain_resume.py`).
         if not fast or fn.slot - first_spill_slot > 128:
             prefer_high = t_.prefer_high_slots and (not fn.leaf or fn.dynalloc) and not fn.vararg
-            stack.reuse_slots(fn, first_spill_slot, prefer_high=prefer_high, check_abort=check_abort)
+            stack.reuse_slots(
+                fn,
+                first_spill_slot,
+                prefer_high=prefer_high,
+                vbytes=t_.vbytes or 16,
+                check_abort=check_abort,
+            )
 
         if check_abort is not None:
             check_abort()

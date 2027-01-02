@@ -36,6 +36,7 @@ TWO_ADDR: ta.Sequence[bool] = tuple(
     op in (
         O.add, O.sub, O.and_, O.or_, O.xor, O.mul, O.shl, O.shr, O.sar, O.neg,
         O.vaddl, O.vsubl, O.vand, O.vor, O.vxor, O.vaddd, O.vsubd, O.vmuld, O.vdivd,
+        O.vaddw, O.vsubw, O.vmulw, O.vadds, O.vsubs, O.vmuls, O.vdivs, O.vaddb, O.vsubb,
     )
     for op in range(NOP)
 )
@@ -117,6 +118,7 @@ class _Rega:
     npm: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     pm_slot: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
     pm_slot_tid: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
+    pm_vslot: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
     snap_pos: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     loop: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     stmov: int = dc.field(default=0) | dc.field_options(unboxed='i32')

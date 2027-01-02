@@ -245,6 +245,9 @@ class O(enum.IntEnum):
     vstore = enum.auto()
     vsplatl = enum.auto()
     vsplatd = enum.auto()
+    vsplatw = enum.auto()
+    vsplats = enum.auto()
+    vsplatb = enum.auto()
     vaddl = enum.auto()
     vsubl = enum.auto()
     vand = enum.auto()
@@ -254,11 +257,30 @@ class O(enum.IntEnum):
     vsubd = enum.auto()
     vmuld = enum.auto()
     vdivd = enum.auto()
+    vaddw = enum.auto()
+    vsubw = enum.auto()
+    vmulw = enum.auto()
+    vadds = enum.auto()
+    vsubs = enum.auto()
+    vmuls = enum.auto()
+    vdivs = enum.auto()
+    vaddb = enum.auto()
+    vsubb = enum.auto()
     vredaddl = enum.auto()
     vredandl = enum.auto()
     vredorl = enum.auto()
     vredxorl = enum.auto()
     vredaddd = enum.auto()
+    vredaddw = enum.auto()
+    vredandw = enum.auto()
+    vredorw = enum.auto()
+    vredxorw = enum.auto()
+    vredadds = enum.auto()
+    vredaddb = enum.auto()
+    vredandb = enum.auto()
+    vredorb = enum.auto()
+    vredxorb = enum.auto()
+    vget0 = enum.auto()
 
 
 NOP = len(O)  # qbe NOp
@@ -505,13 +527,14 @@ OPS: tuple[OpRow, ...] = (
 )
 
 
-def _tv(k: int, a0: str, a1: str) -> str:
-    """Build a 16-char argcls spec for a single-result-class op (slots 0..7 for arg0 and arg1)."""
+def _tv(ks: int | tuple[int, ...], a0: str, a1: str) -> str:
+    """Build a 16-char argcls spec for one or more result classes (slots 0..7 for arg0 and arg1)."""
 
     s0 = ['e'] * 8
     s1 = ['e'] * 8
-    s0[k] = a0
-    s1[k] = a1
+    for k in ((ks,) if isinstance(ks, int) else ks):
+        s0[k] = a0
+        s1[k] = a1
     return ''.join(s0) + ''.join(s1)
 
 
@@ -571,6 +594,9 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('vstore', _tv(KW, 'v', 'm'), '0000000001', (0, 0, 1), 0),
     ('vsplatl', _tv(KV, 'l', 'x'), '0000000000', (0, 0, 1), 0),
     ('vsplatd', _tv(KV, 'd', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vsplatw', _tv(KV, 'w', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vsplats', _tv(KV, 's', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vsplatb', _tv(KV, 'w', 'x'), '0000000000', (0, 0, 1), 0),
     ('vaddl', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
     ('vsubl', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
     ('vand', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
@@ -580,11 +606,30 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('vsubd', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
     ('vmuld', _tv(KV, 'v', 'v'), '0001000000', (0, 0, 1), 0),
     ('vdivd', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
-    ('vredaddl', _tv(KL, 'v', 'x'), '0000000000', (0, 0, 1), 0),
-    ('vredandl', _tv(KL, 'v', 'x'), '0000000000', (0, 0, 1), 0),
-    ('vredorl', _tv(KL, 'v', 'x'), '0000000000', (0, 0, 1), 0),
-    ('vredxorl', _tv(KL, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vaddw', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
+    ('vsubw', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vmulw', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
+    ('vadds', _tv(KV, 'v', 'v'), '0001000000', (0, 0, 1), 0),
+    ('vsubs', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vmuls', _tv(KV, 'v', 'v'), '0001000000', (0, 0, 1), 0),
+    ('vdivs', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vaddb', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
+    ('vsubb', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vredaddl', _tv((KL, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredandl', _tv((KL, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredorl', _tv((KL, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredxorl', _tv((KL, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vredaddd', _tv(KD, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredaddw', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredandw', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredorw', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredxorw', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredadds', _tv(KS, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredaddb', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredandb', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredorb', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredxorb', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vget0', _tv((KW, KL), 'v', 'x'), '0000000000', (0, 0, 1), 0),
 )
 
 ALL_OPS: tuple[OpRow, ...] = OPS + PAAL_OPS
@@ -674,7 +719,11 @@ def is_load(o: int) -> bool:
 
 
 def is_vec(o: int) -> bool:
-    return O.vload <= o <= O.vredaddd
+    return O.vload <= o <= O.vget0
+
+
+def is_vred(o: int) -> bool:
+    return O.vredaddl <= o <= O.vredxorb
 
 
 def is_alloc(o: int) -> bool:

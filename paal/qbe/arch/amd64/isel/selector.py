@@ -38,6 +38,7 @@ from ....ir.types import INT
 from ....ir.types import KD
 from ....ir.types import KL
 from ....ir.types import KS
+from ....ir.types import KV
 from ....ir.types import KW
 from ....ir.types import MEM
 from ....ir.types import NCMPI
@@ -109,6 +110,7 @@ from .matchers import SSHIFT
 from .matchers import SSTORE
 from .matchers import SULTOF
 from .matchers import SUWTOF
+from .matchers import SVRED
 from .matchers import SVSPLAT
 from .matchers import XRMW_OPS
 from .matchers import ZFLAG
@@ -484,6 +486,20 @@ class _Amd64Isel:
                 self.fixarg_at(self.buf.insb[self.buf.curi], 0, kc, fn)
                 return
             self.emit_table(i, fn)
+            return
+
+        if kind == SVRED:
+            if req(i.to, R):
+                return
+            if i.op in (O.vredaddd, O.vredadds) or (
+                    O.vredaddl <= i.op <= O.vredxorl and not self._target.avx2
+            ):
+                self.emit_table(i, fn)
+                return
+            r0 = new_tmp('vred', KV, fn)
+            emit(self.buf, O.vget0, i.cls, i.to, r0, R)
+            emit(self.buf, i.op, KV, r0, i.arg0, R)
+            self.fixarg_at(self.buf.insb[self.buf.curi], 0, KV, fn)
             return
 
         if kind == SNOP:

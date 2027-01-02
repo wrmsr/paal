@@ -6,6 +6,7 @@ import stat
 import sys
 import typing as ta
 
+from ...targets import parse_cpu_caps
 from ...utils import dataclasses as dc
 from ...utils import marshal as msh
 from .configs import CompileConfig
@@ -69,6 +70,12 @@ def _opt_from_ns(ns: argparse.Namespace) -> OptimizeConfig:
     )
 
 
+def _cpu_caps_from_ns(ns: argparse.Namespace, bundle: PlatformBundle) -> int:
+    if not ns.cpu_caps:
+        return 0
+    return parse_cpu_caps(bundle.target.arch.value, ns.cpu_caps)
+
+
 def _cmd_dump_ir(ns: argparse.Namespace) -> int:
     bundle = _load_bundle_or_default(ns.bundle, ns.target)
     pp = dc.replace(
@@ -81,6 +88,7 @@ def _cmd_dump_ir(ns: argparse.Namespace) -> int:
         preprocess=pp,
         optimize=_opt_from_ns(ns),
         debug_info=bool(ns.debug),
+        target_cpu_caps=_cpu_caps_from_ns(ns, bundle),
     )
     drv = CompilerDriver()
     ir_mod = drv.compile_to_ir(SourceInput(ns.source), config=cfg, vfs=bundle.build_vfs())
@@ -99,6 +107,7 @@ def _cmd_dump_qbe(ns: argparse.Namespace) -> int:
         target=bundle.target,
         preprocess=pp,
         optimize=_opt_from_ns(ns),
+        target_cpu_caps=_cpu_caps_from_ns(ns, bundle),
         emit_il_text=True,
         emit_asm_text=ns.asm,
     )
@@ -123,6 +132,7 @@ def _cmd_compile(ns: argparse.Namespace) -> int:
         preprocess=pp,
         optimize=_opt_from_ns(ns),
         debug_info=bool(ns.debug),
+        target_cpu_caps=_cpu_caps_from_ns(ns, bundle),
     )
     drv = CompilerDriver()
     res = drv.compile_unit(SourceInput(ns.source), config=cfg, vfs=bundle.build_vfs())
@@ -147,6 +157,7 @@ def _cmd_build(ns: argparse.Namespace) -> int:
         optimize=_opt_from_ns(ns),
         debug_info=bool(ns.debug),
         pic=out_kind is OutputKind.SHARED_LIB,
+        target_cpu_caps=_cpu_caps_from_ns(ns, bundle),
     )
     if out_kind in (OutputKind.SHARED_LIB, OutputKind.STATIC_ARCHIVE):
         crt = CrtMode.NONE
@@ -217,6 +228,11 @@ def _add_common_compile_args(ap: argparse.ArgumentParser) -> None:
         '--vectorize-fast-math',
         action='store_true',
         help='Allow reassociating FP reductions during auto-vectorization',
+    )
+    ap.add_argument(
+        '--cpu-caps',
+        default=None,
+        help='Target CPU capabilities spec (e.g. baseline, host, popcnt, avx2, popcnt+avx2)',
     )
     ap.add_argument('-g', '--debug', action='store_true', help='Emit DWARF v4 .debug_line debug info')
 

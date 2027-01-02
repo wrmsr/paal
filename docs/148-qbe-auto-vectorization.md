@@ -423,4 +423,90 @@ pipeline and CLI as well as `paal/tools/c`, and ported the `x/vect` differential
 - `./python -m pytest paal/qbe paal/asm paal/tools/c -q -n 16`: **2,659 passed**, 210 skipped, 7 xfailed, 0 failed
   (100% upstream QBE, JITcase, `paal/asm`, and `paal/tools/c` parity preserved).
 
+---
+
+## 6. Phase 3 - Narrower Element Widths (32-Bit & 8-Bit) & 256-Bit AVX2 Codegen
+
+Extended `paal/qbe` and `paal/tools/c` to support **32-bit (`w`/`s`)** and **8-bit (`b`)** SIMD vectorization across
+SSE2, AVX2, and NEON, plus full **256-bit AVX2 (`vbytes = 32`, `ymm0..ymm15`, `vzeroupper`)** codegen gated cleanly
+behind `CPU_CAP_AMD64_AVX2` (keeping `CPU_CAP_BASELINE = 0` and all upstream QBE / JITcase goldens byte-identical).
+
+### 6.1 CPU Capability, Vector Ops, & 32-Byte Spill/Stack Plumbing
+- **`paal/targets.py`:** Added `CPU_CAP_AMD64_AVX2 = 1 << 1` (`'avx2'`), host probing (`_probe_amd64_avx2` via
+  `/proc/cpuinfo` on Linux and `sysctl hw.optional.avx2_0` on Darwin), and wired it into `host_cpu_caps('amd64')` while
+  keeping `baseline_cpu_caps('amd64', ...)` at `0`.
+- **`paal/qbe/ir/{types,ops}.py`:**
+  - Added `Target.avx2: bool = False` and `Target.has_vmulw: bool = False`.
+  - Added 22 internal vector ops (`vsplatw`, `vsplats`, `vsplatb`, `vaddw`, `vsubw`, `vmulw`, `vadds`, `vsubs`,
+    `vmuls`, `vdivs`, `vaddb`, `vsubb`, `vredaddw`, `vredandw`, `vredorw`, `vredxorw`, `vredadds`, `vredaddb`,
+    `vredandb`, `vredorb`, `vredxorb`, `vget0`; `NOP = 249 < 256`), generalized `_tv` to support multiple result classes
+    (allowing `vred*` to lower into `KV` + `vget0` during `amd64/isel`), updated `is_vec(o)`, and added `is_vred(o)`.
+- **`paal/qbe/arch/{amd64,arm64}/targ.py` & `paal/qbe/main.py`:**
+  - Added `avx2: bool = False` to `t_amd64_sysv`, `t_amd64_apple`, and `t_amd64_win` (setting `vbytes = 32`,
+    `has_vmulw = True`, and `vsave_full = not avx2` on `amd64_win` since Win64 only preserves the low 128 bits of
+    `xmm6..xmm15`). Set `has_vmulw = True` on `arm64`. Added `--avx2` to `paal/qbe/main.py`.
+- **`paal/qbe/regalloc/{rega/{state,pmoves},stack/{narrow,wide}}.py` & `paal/qbe/driver.py`:**
+  - Added the new vector binary ops to `TWO_ADDR` and added a dedicated `pm_vslot` (`vbytes // 4 = 8` units = 32 bytes)
+    in `pmoves.py` for AVX2 `KV` parallel-move cycles without affecting scalar frame layouts.
+  - Generalized `stack.reuse_slots` (`narrow.py` and `wide.py`) with `vbytes: int = 16` (passed from `driver.py`),
+    supporting 8-unit (32-byte) 8-byte-aligned spill slots (`even_positions_w8`, `_EVEN58_W8`, `tail_mask8`,
+    `pos_bit8`) without overflowing `extent` or straddling 58-bit word boundaries.
+
+### 6.2 `amd64` 32/8-Bit SSE2 & 256-Bit AVX2 Dual-Path Codegen (`paal/qbe/arch/amd64/`)
+- **`isel/{matchers,selector}.py`:** Extended `SVSPLAT` to all five `vsplat*` ops and added `SVRED`, lowering
+  GPR-destination reductions that require two vector registers (`vred*w`, `vred*b`, and AVX2 `vred*l`) into
+  `t =v vred* %v` followed by `to = vget0 t` (keeping baseline SSE2 `vred*l` on its Phase 2.1 3-instruction sequence).
+- **`emitbase.py`, `emit.py`, & `asmemit.py`:**
+  - Added `%Y` (`SYMM` -> `ymm0..ymm15`) and `%X` (`SXMM` -> `xmm0..xmm15`) register-size specifiers across both
+    `emit.py` and `asmemit.py`.
+  - Added baseline SSE2 32/8-bit templates (`movd`+`pshufd`, `shufps`, `movd`+`punpcklbw`+`punpcklwd`+`pshufd`,
+    `paddd`/`psubd`/`addps`/`subps`/`mulps`/`divps`/`paddb`/`psubb`, and tree reductions using `movhlps`/`pshufd`/
+    `pshuflw`/`psrldq` - zero SSE4.1 required on baseline).
+  - Added full 256-bit 3-address VEX/AVX2 table (`_AVX2_OMAP_FORMATS`: `vmovups`/`vmovaps`, `vpbroadcast*`/
+    `vbroadcast*`, `vpadd*`/`vpsub*`/`vpmulld`/`vadd*`/`vsub*`/`vmul*`/`vdiv*`, `vmovd`/`vmovq`) and 256-bit tree
+    reductions (`vextractf128`/`vextracti128` + 128-bit VEX folding).
+  - Emits `vzeroupper` before `call`, `ret` (epilogue), and `coldmap` trampolines whenever `target.avx2` and the
+    function actually uses `KV` / `is_vec` (zero `vzeroupper` emitted in scalar functions), updates Win64 epilogue and
+    `_winabi_uses_xmm15`, and includes `(target.avx2, e.uses_avx2)` in `asmemit.py`'s `ins_memo` flavor key.
+
+### 6.3 `arm64` 32/8-Bit NEON Dual-Path Codegen (`paal/qbe/arch/arm64/`)
+- Extended `emitbase.py`, `emit.py`, and `asmemit.py` identically for:
+  - 32-bit `v.4s`: `dup v.4s, w` / `v.s[0]`, `add`/`sub`/`mul`/`fadd`/`fsub`/`fmul`/`fdiv`, `faddp v.4s`+`faddp s`,
+    `addv s31`+`mov w, v31.s[0]`, and `ext #8`+bitwise+lane-extract for `vred{and,or,xor}w`.
+  - 8-bit `v.16b`: `dup v.16b, w`, `add`/`sub`, `addv b31`+`umov w, v31.b[0]`, and `ext #8`+bitwise+GPR-fold for
+    `vred{and,or,xor}b`.
+- Extended `arm64/pair.py`'s `_PURE_STOP_OPS` to include all `is_vred(op)` reductions.
+
+### 6.4 Auto-Vectorizer (`paal/qbe/opt/vect.py`) & `paal/tools/c` Integration
+- **`vect.py`:** Infers a uniform `elem_bytes` (`8`, `4`, or `1`) across all loads/stores in `@L`, computing
+  `VF = vbytes // elem_bytes` (`2/4/16` on SSE2/NEON; `4/8/32` on AVX2):
+  - Rejects mixed element widths (`'mixed element widths in loop'`), unsupported 16-bit accesses, `mul` on `w` when
+    `not target.has_vmulw`, and un-truncated widening 8-bit sums (e.g. `int s += u8[i]`).
+  - Handles 32-bit `load`/`loadsw`/`loaduw`/`storew`/`stores`, 8-bit `loadub`/`loadsb`/`storeb`, `_KVPASS` pass-through
+    for `extub`/`extsb` inside 8-bit loops, wrapped 8-bit `extub`/`extsb` reductions (e.g. `uint8_t`/`int8_t` `+=`),
+    and GVN-unwrapped `u8` bitwise reductions (`&=`, `|=`, `^=` with `extub(t_red)` pre-masking in `@M`).
+- **`paal/tools/c/`:** Wired `-mavx2`/`-mno-avx2` in `args.py` (with `-march=native` picking up `CPU_CAP_AMD64_AVX2`
+  automatically), forwarded `CPU_CAP_AMD64_AVX2` in `backend/qbeimpl.py`, and added `--cpu-caps` to `cli.py`.
+- Regenerated `paal/qbe/_dataclasses.py`.
+
+### 6.5 Verification (Phase 3)
+- `paal/qbe/tests/test_vec_codegen.py` + `paal/qbe/tests/test_vect.py` + `paal/tools/c/tests/test_vectorize.py` +
+  `paal/tools/c/tests/test_args.py` (**223 passed**, 0 failed, 0 skipped):
+  - Dual-path (`emitfn` vs `asmemitfn`) byte-identity across all 6 binary targets (`amd64_sysv`, `amd64_apple`,
+    `amd64_sysv_avx2`, `amd64_apple_avx2`, `arm64`, `arm64_apple` x `textonly=False/True`), `vmulw` parity, and
+    `amd64_win(avx2=True)` codegen.
+  - `reuse_slots` width-8 (`vbytes=32`) narrow & wide coloring tests (`prefer_high=False/True`).
+  - Live native `amd64` SSE2 + AVX2 256-bit JIT execution (synthetic `i32`/`f32`/`i8`/`vmulw`/34-live `ymm` spills/
+    call-across-`ymm` + `vzeroupper`; full `t2.ssa`/`bench.ssa` matrix at `VF=4`; full `NARROW_IL` 32/8-bit matrix
+    across 16B & 32B overlap windows).
+  - Live `qemu-aarch64` NEON execution of synthetic and auto-vectorized 32/8-bit kernels (including `dot_i32` `mul` +
+    `addv s`, `red_u8` `addv b` + `umov`, `red_i8`, and overlapping buffers).
+  - End-to-end `paal/tools/c` tests for `int`/`float`/`uint8_t`/`int8_t` + `-mavx2`/`-mno-avx2` across SSE2, AVX2,
+    and ARM64 NEON, including live native SSE2 and AVX2 execution.
+- `make fgc`: exit 0 (`fixdocstrings`, `ruff`, 100% `[unchanged]` `gen`, `flake8`, `mypy` across 1,559 source files,
+  all 7 `precheck`s).
+- `./python -m pytest paal/qbe paal/asm paal/tools/c paal/hir/vault/tests/test_portable_bundle.py -q -n 16`:
+  **2,782 passed**, 210 skipped, 7 xfailed, 0 failed.
+
+
 

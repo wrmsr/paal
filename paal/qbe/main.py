@@ -23,30 +23,30 @@ from .lite.check import QbeParseError
 ##
 
 
-def _targets() -> list[Target]:
+def _targets(*, avx2: bool = False) -> list[Target]:
     return [
-        amd64_targ.t_amd64_sysv(),
-        amd64_targ.t_amd64_apple(),
-        amd64_targ.t_amd64_win(),
+        amd64_targ.t_amd64_sysv(avx2=avx2),
+        amd64_targ.t_amd64_apple(avx2=avx2),
+        amd64_targ.t_amd64_win(avx2=avx2),
         arm64_targ.t_arm64(),
         arm64_targ.t_arm64_apple(),
         rv64_targ.t_rv64(),
     ]
 
 
-def default_target() -> Target:
+def default_target(*, avx2: bool = False) -> Target:
     m = platform.machine()
     s = platform.system()
     if s == 'Darwin':
         if m == 'arm64':
             return arm64_targ.t_arm64_apple()
-        return amd64_targ.t_amd64_apple()
+        return amd64_targ.t_amd64_apple(avx2=avx2)
 
     if m in ('aarch64', 'arm64'):
         return arm64_targ.t_arm64()
     if m == 'riscv64':
         return rv64_targ.t_rv64()
-    return amd64_targ.t_amd64_sysv()
+    return amd64_targ.t_amd64_sysv(avx2=avx2)
 
 
 _deftgt = default_target
@@ -65,6 +65,7 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
         action='store_true',
         help='allow reassociating floating-point reductions during auto-vectorization',
     )
+    ap.add_argument('--avx2', action='store_true', help='enable 256-bit AVX2 vector codegen on amd64 targets')
     ap.add_argument('files', nargs='*', default=['-'])
     ns = ap.parse_args(argv)
 
@@ -78,7 +79,7 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
             print(_deftgt().name)
             return 0
 
-        for t in _targets():
+        for t in _targets(avx2=ns.avx2):
             if t.name == ns.t:
                 target = t
                 break
@@ -86,7 +87,7 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
             sys.stderr.write(f"unknown target '{ns.t}'\n")
             return 1
     else:
-        target = _deftgt()
+        target = _deftgt(avx2=ns.avx2)
 
     outf: ta.TextIO = sys.stdout
     if ns.o != '-':

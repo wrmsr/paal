@@ -3,6 +3,7 @@ Tests for Phase 2.1 vector IR (`KV`, `O.v*`), regalloc/spill/stack-reuse support
 amd64 SSE2 and arm64 NEON codegen, including live native amd64 JIT execution and qemu-aarch64 cross execution.
 """
 import ctypes as ct
+import functools
 import io
 import typing as ta
 
@@ -18,6 +19,11 @@ from ...asm.tests.tools.jit import map_executable
 from ...asm.tests.tools.qemu import have_arm64_runner
 from ...asm.tests.tools.qemu import link_elf_and_run_arm64
 from ...asm.text.parsing import assemble_text
+from ...targets import CPU_CAP_AMD64_AVX2
+from ...targets import CPU_CAP_AMD64_POPCNT
+from ...targets import format_cpu_caps
+from ...targets import host_cpu_caps
+from ...targets import parse_cpu_caps
 from ..analysis import cfg
 from ..arch.amd64 import targ as amd64_targ
 from ..arch.amd64.asmemit import _Amd64SysvAsmEmitfn
@@ -44,6 +50,7 @@ from ..ir.ops import O
 from ..ir.ops import is_load
 from ..ir.ops import is_store
 from ..ir.ops import is_vec
+from ..ir.ops import is_vred
 from ..ir.ops import optab
 from ..ir.options import CompileOptions
 from ..ir.options import DebugFlags
@@ -70,6 +77,7 @@ from ..ir.types import R
 from ..ir.types import Ref
 from ..ir.types import Sym
 from ..ir.types import Tmp
+from ..ir.types import f32_to_bits
 from ..ir.types import f64_to_bits
 from ..ir.types import kbase
 from ..ir.types import kwide
@@ -88,6 +96,8 @@ from . import harness
 _BINARY_TARGETS: ta.Mapping[str, tuple[ta.Callable[[], ta.Any], Arch, AsmDialect]] = frozendict({
     'amd64_sysv': (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),
     'amd64_apple': (amd64_targ.t_amd64_apple, Arch.AMD64, AsmDialect.MACHO),
+    'amd64_sysv_avx2': (lambda: amd64_targ.t_amd64_sysv(avx2=True), Arch.AMD64, AsmDialect.ELF),
+    'amd64_apple_avx2': (lambda: amd64_targ.t_amd64_apple(avx2=True), Arch.AMD64, AsmDialect.MACHO),
     'arm64': (arm64_targ.t_arm64, Arch.ARM64, AsmDialect.ELF),
     'arm64_apple': (arm64_targ.t_arm64_apple, Arch.ARM64, AsmDialect.MACHO),
 })
@@ -115,6 +125,10 @@ def _add_blk(fn: Fn, prev: Blk, name: str) -> Blk:
     return b
 
 
+def _f32_con(fn: Fn, val: float) -> Ref:
+    return new_con(Con(type=CBITS, bits=f32_to_bits(val), flt=1), fn)
+
+
 def _f64_con(fn: Fn, val: float) -> Ref:
     return new_con(Con(type=CBITS, bits=f64_to_bits(val), flt=2), fn)
 
@@ -131,6 +145,8 @@ def _compile_fns_text(
 ) -> str:
     if target_name == 'amd64_win':
         target = amd64_targ.t_amd64_win()
+    elif target_name == 'amd64_win_avx2':
+        target = amd64_targ.t_amd64_win(avx2=True)
     else:
         target = _BINARY_TARGETS[target_name][0]()
     out = io.StringIO()
@@ -646,6 +662,168 @@ def _build_kv_coldsink(strings: StringTable) -> Fn:
     return fn
 
 
+def _build_i32_ops(strings: StringTable, *, stride: int = 16) -> Fn:
+    """
+    `i32_ops(int32_t *a, int32_t *b, int32_t *out, int32_t s) -> int32_t`
+    Exercises `vsplatw` (reg + const), `vaddw`, `vsubw`, `vand`/`vor`/`vxor`, `vredaddw`, `vredandw`, `vredorw`,
+    and `vredxorw`.
+    """
+
+    fn, b = _make_fn('i32_ops')
+    pa, pb, pout, ps = (new_tmp(n, k, fn) for n, k in (('pa', KL), ('pb', KL), ('pout', KL), ('ps', KW)))
+    va, vb = new_tmp('va', KV, fn), new_tmp('vb', KV, fn)
+    vs_reg, vs_con = new_tmp('vs_reg', KV, fn), new_tmp('vs_con', KV, fn)
+    v_add, v_sub, v_rsub = new_tmp('v_add', KV, fn), new_tmp('v_sub', KV, fn), new_tmp('v_rsub', KV, fn)
+    v_and, v_or, v_xor = new_tmp('v_and', KV, fn), new_tmp('v_or', KV, fn), new_tmp('v_xor', KV, fn)
+    r_add, r_and, r_or, r_xor = (new_tmp(n, KW, fn) for n in ('r_add', 'r_and', 'r_or', 'r_xor'))
+    t1, t2, res = new_tmp('t1', KW, fn), new_tmp('t2', KW, fn), new_tmp('res', KW, fn)
+    p1, p2 = new_tmp('p1', KL, fn), new_tmp('p2', KL, fn)
+
+    b.ins = [
+        Ins(O.par, KL, pa, R, R),
+        Ins(O.par, KL, pb, R, R),
+        Ins(O.par, KL, pout, R, R),
+        Ins(O.par, KW, ps, R, R),
+        Ins(O.vload, KV, va, pa, R),
+        Ins(O.vload, KV, vb, pb, R),
+        Ins(O.vsplatw, KV, vs_reg, ps, R),
+        Ins(O.vsplatw, KV, vs_con, get_con(7, fn), R),
+        Ins(O.vaddw, KV, v_add, va, vb),
+        Ins(O.vsubw, KV, v_sub, va, vb),
+        Ins(O.vsubw, KV, v_rsub, vs_reg, v_add),
+        Ins(O.vand, KV, v_and, va, vs_reg),
+        Ins(O.vor, KV, v_or, v_and, vs_con),
+        Ins(O.vxor, KV, v_xor, v_sub, vs_con),
+        Ins(O.vstore, KW, R, v_add, pout),
+        Ins(O.add, KL, p1, pout, get_con(stride, fn)),
+        Ins(O.vstore, KW, R, v_rsub, p1),
+        Ins(O.add, KL, p2, pout, get_con(stride * 2, fn)),
+        Ins(O.vstore, KW, R, v_xor, p2),
+        Ins(O.vredaddw, KW, r_add, v_add, R),
+        Ins(O.vredandw, KW, r_and, v_or, R),
+        Ins(O.vredorw, KW, r_or, v_sub, R),
+        Ins(O.vredxorw, KW, r_xor, v_xor, R),
+        Ins(O.add, KW, t1, r_add, r_and),
+        Ins(O.xor, KW, t2, r_or, r_xor),
+        Ins(O.add, KW, res, t1, t2),
+    ]
+    b.jmp.type = J.retw
+    b.jmp.arg = res
+    return fn
+
+
+def _build_vmulw_ops(strings: StringTable) -> Fn:
+    """`vmulw_ops(int32_t *a, int32_t *b, int32_t *out) -> int32_t` (valid on arm64 and amd64 avx2)."""
+
+    fn, b = _make_fn('vmulw_ops')
+    pa, pb, pout = new_tmp('pa', KL, fn), new_tmp('pb', KL, fn), new_tmp('pout', KL, fn)
+    va, vb, vm = new_tmp('va', KV, fn), new_tmp('vb', KV, fn), new_tmp('vm', KV, fn)
+    res = new_tmp('res', KW, fn)
+    b.ins = [
+        Ins(O.par, KL, pa, R, R),
+        Ins(O.par, KL, pb, R, R),
+        Ins(O.par, KL, pout, R, R),
+        Ins(O.vload, KV, va, pa, R),
+        Ins(O.vload, KV, vb, pb, R),
+        Ins(O.vmulw, KV, vm, va, vb),
+        Ins(O.vstore, KW, R, vm, pout),
+        Ins(O.vredaddw, KW, res, vm, R),
+    ]
+    b.jmp.type = J.retw
+    b.jmp.arg = res
+    return fn
+
+
+def _build_f32_ops(strings: StringTable, *, stride: int = 16) -> Fn:
+    """
+    `f32_ops(float *a, float *b, float *out, float s) -> float`
+    Exercises `vsplats` (reg + 0.0 + non-zero const), `vadds`, `vsubs`, `vmuls`, `vdivs`, `vredadds`.
+    """
+
+    fn, b = _make_fn('f32_ops')
+    pa, pb, pout, ps = (new_tmp(n, k, fn) for n, k in (('pa', KL), ('pb', KL), ('pout', KL), ('ps', KS)))
+    va, vb = new_tmp('va', KV, fn), new_tmp('vb', KV, fn)
+    vs_reg, vs_z, vs_c = new_tmp('vs_reg', KV, fn), new_tmp('vs_z', KV, fn), new_tmp('vs_c', KV, fn)
+    v_mul, v_add, v_sub, v_div = (new_tmp(n, KV, fn) for n in ('v_mul', 'v_add', 'v_sub', 'v_div'))
+    v_fin = new_tmp('v_fin', KV, fn)
+    res = new_tmp('res', KS, fn)
+    p1 = new_tmp('p1', KL, fn)
+    b.ins = [
+        Ins(O.par, KL, pa, R, R),
+        Ins(O.par, KL, pb, R, R),
+        Ins(O.par, KL, pout, R, R),
+        Ins(O.par, KS, ps, R, R),
+        Ins(O.vload, KV, va, pa, R),
+        Ins(O.vload, KV, vb, pb, R),
+        Ins(O.vsplats, KV, vs_reg, ps, R),
+        Ins(O.vsplats, KV, vs_z, CON_Z, R),
+        Ins(O.vsplats, KV, vs_c, _f32_con(fn, 2.0), R),
+        Ins(O.vmuls, KV, v_mul, va, vb),
+        Ins(O.vadds, KV, v_add, v_mul, vs_reg),
+        Ins(O.vsubs, KV, v_sub, v_add, vs_z),
+        Ins(O.vdivs, KV, v_div, v_sub, vs_c),
+        Ins(O.vsubs, KV, v_fin, vs_c, v_div),
+        Ins(O.vstore, KW, R, v_div, pout),
+        Ins(O.add, KL, p1, pout, get_con(stride, fn)),
+        Ins(O.vstore, KW, R, v_fin, p1),
+        Ins(O.vredadds, KS, res, v_div, R),
+    ]
+    b.jmp.type = J.rets
+    b.jmp.arg = res
+    return fn
+
+
+def _build_i8_ops(strings: StringTable, *, stride: int = 16) -> Fn:
+    """
+    `i8_ops(uint8_t *a, uint8_t *b, uint8_t *out, int32_t s) -> int32_t`
+    Exercises `vsplatb` (reg + const), `vaddb`, `vsubb`, `vredaddb`, `vredandb`, `vredorb`, `vredxorb`.
+    Returns `(r_add & 0xFF) | ((r_and & 0xFF) << 8) | ((r_or & 0xFF) << 16) | ((r_xor & 0xFF) << 24)`.
+    """
+
+    fn, b = _make_fn('i8_ops')
+    pa, pb, pout, ps = (new_tmp(n, k, fn) for n, k in (('pa', KL), ('pb', KL), ('pout', KL), ('ps', KW)))
+    va, vb = new_tmp('va', KV, fn), new_tmp('vb', KV, fn)
+    vs_reg, vs_con = new_tmp('vs_reg', KV, fn), new_tmp('vs_con', KV, fn)
+    v_add, v_sub, v_mix = new_tmp('v_add', KV, fn), new_tmp('v_sub', KV, fn), new_tmp('v_mix', KV, fn)
+    r_add, r_and, r_or, r_xor = (new_tmp(n, KW, fn) for n in ('r_add', 'r_and', 'r_or', 'r_xor'))
+    e_add, e_and, e_or, e_xor = (new_tmp(n, KW, fn) for n in ('e_add', 'e_and', 'e_or', 'e_xor'))
+    s1, s2, s3, o1, o2, res = (new_tmp(n, KW, fn) for n in ('s1', 's2', 's3', 'o1', 'o2', 'res'))
+    p1 = new_tmp('p1', KL, fn)
+    b.ins = [
+        Ins(O.par, KL, pa, R, R),
+        Ins(O.par, KL, pb, R, R),
+        Ins(O.par, KL, pout, R, R),
+        Ins(O.par, KW, ps, R, R),
+        Ins(O.vload, KV, va, pa, R),
+        Ins(O.vload, KV, vb, pb, R),
+        Ins(O.vsplatb, KV, vs_reg, ps, R),
+        Ins(O.vsplatb, KV, vs_con, get_con(5, fn), R),
+        Ins(O.vaddb, KV, v_add, va, vb),
+        Ins(O.vsubb, KV, v_sub, vs_reg, v_add),
+        Ins(O.vxor, KV, v_mix, v_sub, vs_con),
+        Ins(O.vstore, KW, R, v_add, pout),
+        Ins(O.add, KL, p1, pout, get_con(stride, fn)),
+        Ins(O.vstore, KW, R, v_mix, p1),
+        Ins(O.vredaddb, KW, r_add, v_add, R),
+        Ins(O.vredandb, KW, r_and, va, R),
+        Ins(O.vredorb, KW, r_or, vb, R),
+        Ins(O.vredxorb, KW, r_xor, v_mix, R),
+        Ins(O.extub, KW, e_add, r_add, R),
+        Ins(O.extub, KW, e_and, r_and, R),
+        Ins(O.extub, KW, e_or, r_or, R),
+        Ins(O.extub, KW, e_xor, r_xor, R),
+        Ins(O.shl, KW, s1, e_and, get_con(8, fn)),
+        Ins(O.shl, KW, s2, e_or, get_con(16, fn)),
+        Ins(O.shl, KW, s3, e_xor, get_con(24, fn)),
+        Ins(O.or_, KW, o1, e_add, s1),
+        Ins(O.or_, KW, o2, o1, s2),
+        Ins(O.or_, KW, res, o2, s3),
+    ]
+    b.jmp.type = J.retw
+    b.jmp.arg = res
+    return fn
+
+
 ##
 # 1. Foundation, IR, options, and target geometry tests.
 
@@ -659,10 +837,17 @@ def test_kv_class_ops_options_and_targets():
     assert kbase(KW) == 0 and kbase(KL) == 0 and kbase(KS) == 1 and kbase(KD) == 1
 
     vec_ops = (
-        O.vload, O.vstore, O.vsplatl, O.vsplatd,
+        O.vload, O.vstore,
+        O.vsplatl, O.vsplatd, O.vsplatw, O.vsplats, O.vsplatb,
         O.vaddl, O.vsubl, O.vand, O.vor, O.vxor,
         O.vaddd, O.vsubd, O.vmuld, O.vdivd,
+        O.vaddw, O.vsubw, O.vmulw,
+        O.vadds, O.vsubs, O.vmuls, O.vdivs,
+        O.vaddb, O.vsubb,
         O.vredaddl, O.vredandl, O.vredorl, O.vredxorl, O.vredaddd,
+        O.vredaddw, O.vredandw, O.vredorw, O.vredxorw, O.vredadds,
+        O.vredaddb, O.vredandb, O.vredorb, O.vredxorb,
+        O.vget0,
     )
     for op in vec_ops:
         assert is_vec(op)
@@ -670,6 +855,8 @@ def test_kv_class_ops_options_and_targets():
         assert not is_store(op)
         assert len(optab[op].argcls[0]) == 8
         assert len(optab[op].argcls[1]) == 8
+    assert is_vred(O.vredaddl) and is_vred(O.vredxorb)
+    assert not is_vred(O.vdivd) and not is_vred(O.vget0)
     assert not is_vec(O.load)
     assert not is_vec(O.storel)
     assert not is_vec(O.xxorm)
@@ -679,14 +866,27 @@ def test_kv_class_ops_options_and_targets():
     assert storesz(Ins(O.vstore, KW, R, R, R)) == 16
 
     assert amd64_targ.t_amd64_sysv().vbytes == 16
+    assert not amd64_targ.t_amd64_sysv().avx2
+    assert not amd64_targ.t_amd64_sysv().has_vmulw
     assert not amd64_targ.t_amd64_sysv().vsave_full
-    assert amd64_targ.t_amd64_apple().vbytes == 16
+    assert amd64_targ.t_amd64_sysv(avx2=True).vbytes == 32
+    assert amd64_targ.t_amd64_sysv(avx2=True).avx2
+    assert amd64_targ.t_amd64_sysv(avx2=True).has_vmulw
+    assert amd64_targ.t_amd64_apple(avx2=True).vbytes == 32
     assert amd64_targ.t_amd64_win().vbytes == 16
     assert amd64_targ.t_amd64_win().vsave_full
+    assert amd64_targ.t_amd64_win(avx2=True).vbytes == 32
+    assert not amd64_targ.t_amd64_win(avx2=True).vsave_full
     assert arm64_targ.t_arm64().vbytes == 16
+    assert arm64_targ.t_arm64().has_vmulw
     assert not arm64_targ.t_arm64().vsave_full
     assert arm64_targ.t_arm64_apple().vbytes == 16
     assert rv64_targ.t_rv64().vbytes == 0
+
+    assert format_cpu_caps('amd64', CPU_CAP_AMD64_AVX2) == 'avx2'
+    assert format_cpu_caps('amd64', CPU_CAP_AMD64_POPCNT | CPU_CAP_AMD64_AVX2) == 'popcnt+avx2'
+    assert parse_cpu_caps('amd64', 'avx2') == CPU_CAP_AMD64_AVX2
+    assert parse_cpu_caps('amd64', 'popcnt+avx2') == (CPU_CAP_AMD64_POPCNT | CPU_CAP_AMD64_AVX2)
 
     opts = CompileOptions()
     assert not opts.vectorize
@@ -711,37 +911,43 @@ def test_ir_dump_prints_kv_class():
 # 2. Direct amd64 two-address & KV copy/reduction emitter parity tests.
 
 
-@pytest.mark.parametrize('op', [O.vsubl, O.vsubd, O.vdivd])
+@pytest.mark.parametrize('op', [O.vsubl, O.vsubd, O.vdivd, O.vsubw, O.vsubs, O.vdivs, O.vsubb])
 def test_amd64_vec_two_address_preserves_operands_and_matches_text(op):
-    target = amd64_targ.t_amd64_sysv()
-    ins = Ins(op, KV, TMP(XMM0), TMP(XMM1), TMP(XMM0))
-    original = ins.copy()
-    f = io.StringIO()
-    e = Amd64EmitEnv(Fn(), f)
-    _Amd64SysvEmitfn(target, StringTable(), EmitState())._emitins(ins, e)
-    assert ins == original
+    for avx2 in (False, True):
+        target = amd64_targ.t_amd64_sysv(avx2=avx2)
+        ins = Ins(op, KV, TMP(XMM0), TMP(XMM1), TMP(XMM0))
+        original = ins.copy()
+        f = io.StringIO()
+        e = Amd64EmitEnv(Fn(), f)
+        _Amd64SysvEmitfn(target, StringTable(), EmitState())._emitins(ins, e)
+        assert ins == original
+        if avx2:
+            assert '%ymm0' in f.getvalue() and '%ymm15' not in f.getvalue()
 
-    out = AsmOut(Arch.AMD64)
-    _Amd64SysvAsmEmitfn(target, StringTable(), EmitState(), out)._emitins(ins, e)
-    assert ins == original
-    assert out.assembler.finish().data == assemble_text('.text\n' + f.getvalue(), Arch.AMD64).sections[0].data
+        out = AsmOut(Arch.AMD64)
+        _Amd64SysvAsmEmitfn(target, StringTable(), EmitState(), out)._emitins(ins, e)
+        assert ins == original
+        assert out.assembler.finish().data == assemble_text('.text\n' + f.getvalue(), Arch.AMD64).sections[0].data
 
 
-def test_amd64_kv_copy_forms_match_text():
-    target = amd64_targ.t_amd64_sysv()
+@pytest.mark.parametrize('avx2', [False, True])
+def test_amd64_kv_copy_forms_match_text(avx2):
+    target = amd64_targ.t_amd64_sysv(avx2=avx2)
     fn = Fn()
-    fn.slot = 8
+    fn.slot = 16
     cases = [
         Ins(O.copy, KV, TMP(XMM0), TMP(XMM1), R),
         Ins(O.copy, KV, TMP(XMM0), SLOT(0), R),
         Ins(O.copy, KV, SLOT(0), TMP(XMM1), R),
-        Ins(O.copy, KV, SLOT(4), SLOT(0), R),
+        Ins(O.copy, KV, SLOT(8), SLOT(0), R),
     ]
     for ins in cases:
         f = io.StringIO()
         e = Amd64EmitEnv(fn, f)
         e.fp = RBP
         _Amd64SysvEmitfn(target, StringTable(), EmitState())._emitins(ins, e)
+        if avx2:
+            assert '%ymm' in f.getvalue()
         out = AsmOut(Arch.AMD64)
         e2 = Amd64EmitEnv(fn)
         e2.fp = RBP
@@ -857,6 +1063,69 @@ def test_reuse_slots_wide_kv_colors_without_word_straddle(prefer_high):
         assert t.slot + w <= sb or t.slot >= sb + 4
 
 
+@pytest.mark.parametrize('prefer_high', [False, True])
+def test_reuse_slots_narrow_and_wide_kv_32byte(prefer_high):
+    # Narrow path with 32-byte (8-unit) AVX2 KV slots: two disjoint + one interfering + one KL.
+    fn, b = _make_fn('stack_kv32_narrow')
+    fn.slot = 28
+    fn.tmp = [Tmp(cls=KV, slot=0), Tmp(cls=KV, slot=8), Tmp(cls=KV, slot=16), Tmp(cls=KL, slot=24)]
+    b.ins = [
+        Ins(O.vstore, KW, R, TMP(1), SLOT(0)),
+        Ins(O.vstore, KW, R, TMP(2), SLOT(16)),
+        Ins(O.load, KV, TMP(1), SLOT(0), R),
+        Ins(O.vstore, KW, R, TMP(1), SLOT(8)),
+        Ins(O.load, KV, TMP(1), SLOT(8), R),
+        Ins(O.load, KV, TMP(2), SLOT(16), R),
+        Ins(O.storel, KW, R, TMP(3), SLOT(24)),
+        Ins(O.load, KL, TMP(3), SLOT(24), R),
+    ]
+    b.jmp.type = J.ret0
+    cfg.fill_cfg(fn)
+    assert reuse_slots(fn, 0, prefer_high=prefer_high, vbytes=32)
+    assert fn.slot == 16  # 2 live 8-unit KV slots (64B) instead of 28 units (112B)
+    s0, s8, s16, s24 = (t.slot for t in fn.tmp)
+    assert s0 % 2 == 0 and s8 % 2 == 0 and s16 % 2 == 0 and s24 % 2 == 0
+    assert abs(s0 - s16) >= 8
+    assert abs(s8 - s16) >= 8
+
+    # Wide path (> 58 slots) with 32-byte (8-unit) KV slots: 2 live KV + 68 disjoint mixed KV/KL.
+    fn2, b2 = _make_fn('stack_kv32_wide')
+    ins: list[Ins] = []
+    tmps: list[Tmp] = []
+    live_a, live_b = 0, 8
+    tmps.extend([Tmp(cls=KV, slot=live_a), Tmp(cls=KV, slot=live_b)])
+    ins.append(Ins(O.vstore, KW, R, TMP(1), SLOT(live_a)))
+    ins.append(Ins(O.vstore, KW, R, TMP(2), SLOT(live_b)))
+    s = 16
+    for k in range(68):
+        if k % 3 == 0:
+            tmps.append(Tmp(cls=KV, slot=s))
+            ins.append(Ins(O.vstore, KW, R, TMP(3), SLOT(s)))
+            ins.append(Ins(O.load, KV, TMP(3), SLOT(s), R))
+            s += 8
+        else:
+            tmps.append(Tmp(cls=KL, slot=s))
+            ins.append(Ins(O.storel, KW, R, TMP(4), SLOT(s)))
+            ins.append(Ins(O.load, KL, TMP(4), SLOT(s), R))
+            s += 2
+    ins.append(Ins(O.load, KV, TMP(1), SLOT(live_a), R))
+    ins.append(Ins(O.load, KV, TMP(2), SLOT(live_b), R))
+    fn2.slot = s
+    fn2.tmp = tmps
+    b2.ins = ins
+    b2.jmp.type = J.ret0
+    cfg.fill_cfg(fn2)
+    assert reuse_slots(fn2, 0, prefer_high=prefer_high, vbytes=32)
+    assert fn2.slot == 24  # 2 live 8-unit KV (16) + 1 shared scratch 8-unit KV (8)
+    sa, sb = fn2.tmp[0].slot, fn2.tmp[1].slot
+    assert abs(sa - sb) >= 8
+    for t in fn2.tmp[2:]:
+        w = 8 if t.cls == KV else 2
+        assert t.slot % 2 == 0
+        assert t.slot + w <= sa or t.slot >= sa + 8
+        assert t.slot + w <= sb or t.slot >= sb + 8
+
+
 ##
 # 4. Dual-path (text `emitfn` vs direct `asmemitfn`) byte-for-byte parity across targets & modes.
 
@@ -864,6 +1133,9 @@ def test_reuse_slots_wide_kv_colors_without_word_straddle(prefer_high):
 _ALL_BUILDERS: ta.Sequence[tuple[str, ta.Sequence[ta.Callable[[StringTable], Fn]]]] = (
     ('i64_ops', (_build_i64_ops,)),
     ('f64_ops', (_build_f64_ops,)),
+    ('i32_ops', (_build_i32_ops,)),
+    ('f32_ops', (_build_f32_ops,)),
+    ('i8_ops', (_build_i8_ops,)),
     ('dot_f64_loop', (_build_dot_f64_loop,)),
     ('kv_swap_loop', (_build_kv_swap_loop,)),
     ('kv_spill34', (_build_kv_high_pressure_spill,)),
@@ -878,10 +1150,19 @@ _ALL_BUILDERS: ta.Sequence[tuple[str, ta.Sequence[ta.Callable[[StringTable], Fn]
 @pytest.mark.parametrize(('case_name', 'builders'), _ALL_BUILDERS, ids=[c[0] for c in _ALL_BUILDERS])
 def test_dual_path_vec_emit_matches_asmemit(target, textonly, case_name, builders):
     opts = CompileOptions(textonly=textonly)
-    _, img_text, img_direct = _link_both(builders, target, options=opts)
+    asm_text, img_text, img_direct = _link_both(builders, target, options=opts)
+    if target.endswith('_avx2'):
+        assert 'vzeroupper' in asm_text
     assert img_direct.data == img_text.data, f'{case_name} on {target} (textonly={textonly})'
     for name, addr in img_direct.symbols.items():
         assert img_text.symbols.get(name) == addr, name
+
+
+@pytest.mark.parametrize('target', ['amd64_sysv_avx2', 'amd64_apple_avx2', 'arm64', 'arm64_apple'])
+def test_dual_path_vmulw_emit_matches_asmemit(target):
+    asm_text, img_text, img_direct = _link_both((_build_vmulw_ops,), target)
+    assert ('vpmulld' in asm_text) if 'avx2' in target else ('mul\tv' in asm_text)
+    assert img_direct.data == img_text.data
 
 
 def test_amd64_win_saves_xmm15_for_vector_ops():
@@ -890,6 +1171,10 @@ def test_amd64_win_saves_xmm15_for_vector_ops():
     assert 'paddq' in asm
     assert 'addpd' in asm
     assert 'pshufd $238' in asm
+
+    asm_avx2 = _compile_fns_text((_build_i64_ops, _build_i32_ops, _build_vmulw_ops), 'amd64_win_avx2')
+    assert 'vpaddq' in asm_avx2 and 'vpmulld' in asm_avx2 and 'vzeroupper' in asm_avx2
+    assert 'movups %xmm15' in asm_avx2
 
 
 ##
@@ -1275,3 +1560,261 @@ def test_live_qemu_arm64_all_vec_ops():
     mod = assemble_text(start_stub + out.getvalue(), Arch.ARM64, dialect=AsmDialect.ELF)
     rc = link_elf_and_run_arm64(ElfWriter(Arch.ARM64).write(mod))
     assert rc == 42, f'arm64 qemu vector test failed with exit code {rc}'
+
+
+@pytest.mark.skipif(harness.native_target() != 'amd64_sysv', reason='native amd64_sysv JIT test')
+@pytest.mark.parametrize('use_avx2', [False, True])
+def test_live_jit_amd64_narrow_and_avx2_ops(use_avx2):
+    if use_avx2 and not (host_cpu_caps('amd64') & CPU_CAP_AMD64_AVX2):
+        pytest.skip('host CPU does not advertise AVX2')
+    stride = 32 if use_avx2 else 16
+    targ_name = 'amd64_sysv_avx2' if use_avx2 else 'amd64_sysv'
+    builders: list[ta.Callable[[StringTable], Fn]] = [
+        functools.partial(_build_i32_ops, stride=stride),
+        functools.partial(_build_f32_ops, stride=stride),
+        functools.partial(_build_i8_ops, stride=stride),
+    ]
+    if use_avx2:
+        builders.extend([
+            _build_vmulw_ops,
+            _build_kv_high_pressure_spill,
+            _build_clobber_callee,
+            _build_kv_live_across_call,
+        ])
+
+    opts = CompileOptions.for_jit()
+    mod = _compile_fns_asm(builders, targ_name, options=opts)
+    asm_text = _compile_fns_text(builders, targ_name, options=opts)
+    mod_text = assemble_text(asm_text, Arch.AMD64, dialect=AsmDialect.ELF)
+    probe = link_module(Amd64Linker(), mod, base=0)
+    assert probe.data == link_module(Amd64Linker(), mod_text, base=0).data
+
+    exe = map_executable(bytes(len(probe.data)))
+    try:
+        image = link_module(Amd64Linker(), mod, base=exe.address)
+        exe.write(image.data, 0)
+
+        def s32(v: int) -> int:
+            v &= 0xFFFFFFFF
+            return v - 0x100000000 if v >= 0x80000000 else v
+
+        def s64(v: int) -> int:
+            v &= (1 << 64) - 1
+            return v - (1 << 64) if v >= (1 << 63) else v
+
+        # 1. i32_ops (4 lanes SSE2 / 8 lanes AVX2)
+        n32 = stride // 4
+        ai = (ct.c_int32 * n32)(*[s32(i * 1234567 - 50000) for i in range(n32)])
+        bi = (ct.c_int32 * n32)(*[s32(i * 7654321 + 333) for i in range(n32)])
+        oi = (ct.c_int32 * (n32 * 3))()
+        sv = 0x13572468
+        fn_i32 = ct.CFUNCTYPE(ct.c_int32, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_int32)(
+            image.address_of('i32_ops'),
+        )
+        got_i32 = fn_i32(ct.addressof(ai), ct.addressof(bi), ct.addressof(oi), sv)
+        exp_add = [s32(ai[k] + bi[k]) for k in range(n32)]
+        exp_sub = [s32(ai[k] - bi[k]) for k in range(n32)]
+        exp_rsub = [s32(sv - exp_add[k]) for k in range(n32)]
+        exp_or = [(ai[k] & sv) | 7 for k in range(n32)]
+        exp_xor = [s32(exp_sub[k] ^ 7) for k in range(n32)]
+        assert list(oi[:n32]) == exp_add
+        assert list(oi[n32:2 * n32]) == exp_rsub
+        assert list(oi[2 * n32:3 * n32]) == exp_xor
+        r_add = sum(exp_add)
+        r_and = exp_or[0]
+        r_or = exp_sub[0]
+        r_xor = 0
+        for k in range(1, n32):
+            r_and &= exp_or[k]
+            r_or |= exp_sub[k]
+        for k in range(n32):
+            r_xor ^= exp_xor[k]
+        assert got_i32 == s32(s32(r_add + r_and) + (r_or ^ r_xor))
+
+        # 2. f32_ops (4 lanes SSE2 / 8 lanes AVX2)
+        af = (ct.c_float * n32)(*[float(k + 1) * 0.5 for k in range(n32)])
+        bf = (ct.c_float * n32)(*[float(k + 2) * 0.25 for k in range(n32)])
+        of = (ct.c_float * (n32 * 2))()
+        fn_f32 = ct.CFUNCTYPE(ct.c_float, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_float)(
+            image.address_of('f32_ops'),
+        )
+        got_f32 = fn_f32(ct.addressof(af), ct.addressof(bf), ct.addressof(of), 1.5)
+        exp_div = [(af[k] * bf[k] + 1.5) / 2.0 for k in range(n32)]
+        exp_fin = [2.0 - exp_div[k] for k in range(n32)]
+        assert list(of[:n32]) == pytest.approx(exp_div, rel=1e-6)
+        assert list(of[n32:2 * n32]) == pytest.approx(exp_fin, rel=1e-6)
+        assert got_f32 == pytest.approx(sum(exp_div), rel=1e-6)
+
+        # 3. i8_ops (16 lanes SSE2 / 32 lanes AVX2)
+        n8 = stride
+        ab = (ct.c_uint8 * n8)(*[(k * 13 + 7) & 0xFF for k in range(n8)])
+        bb = (ct.c_uint8 * n8)(*[(k * 29 + 3) & 0xFF for k in range(n8)])
+        ob = (ct.c_uint8 * (n8 * 2))()
+        sb = 0x99
+        fn_i8 = ct.CFUNCTYPE(ct.c_uint32, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_int32)(
+            image.address_of('i8_ops'),
+        )
+        got_i8 = fn_i8(ct.addressof(ab), ct.addressof(bb), ct.addressof(ob), sb)
+        exp_badd = [(ab[k] + bb[k]) & 0xFF for k in range(n8)]
+        exp_bmix = [((sb - exp_badd[k]) ^ 5) & 0xFF for k in range(n8)]
+        assert list(ob[:n8]) == exp_badd
+        assert list(ob[n8:2 * n8]) == exp_bmix
+        b_add = sum(exp_badd) & 0xFF
+        b_and = 0xFF
+        b_or = 0
+        b_xor = 0
+        for k in range(n8):
+            b_and &= ab[k]
+            b_or |= bb[k]
+            b_xor ^= exp_bmix[k]
+        assert got_i8 == (b_add | (b_and << 8) | (b_or << 16) | (b_xor << 24))
+
+        if use_avx2:
+            # 4. vmulw (8x i32 vpmulld)
+            om = (ct.c_int32 * n32)()
+            fn_mw = ct.CFUNCTYPE(ct.c_int32, ct.c_void_p, ct.c_void_p, ct.c_void_p)(image.address_of('vmulw_ops'))
+            got_mw = fn_mw(ct.addressof(ai), ct.addressof(bi), ct.addressof(om))
+            exp_mw = [s32(ai[k] * bi[k]) for k in range(n32)]
+            assert list(om) == exp_mw
+            assert got_mw == s32(sum(exp_mw))
+
+            # 5. kv_spill34 with 34 live 256-bit YMM vectors (forces 32-byte spills!)
+            buf34 = (ct.c_int64 * 70)(*[s64(k * 997 - 500) for k in range(70)])
+            fn_sp = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p, ct.c_int32)(image.address_of('kv_spill34'))
+            # Each v[k] loads 4 i64s at offset k*16 bytes (k*2 i64s).
+            acc = [buf34[33 * 2 + j] for j in range(4)]
+            for k in range(32, -1, -1):
+                cur = [buf34[k * 2 + j] for j in range(4)]
+                if (k & 1) == 0:
+                    acc = [s64(acc[j] + cur[j]) for j in range(4)]
+                else:
+                    acc = [s64(acc[j] - cur[j]) for j in range(4)]
+            assert fn_sp(ct.addressof(buf34), -42) == s64(sum(acc) - 42)
+
+            # 6. kv_across_call with 256-bit YMM vectors live across clobbering call + vzeroupper
+            cb = (ct.c_int64 * 6)(10, 20, 30, 40, 50, 60)
+            fn_call = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p)(image.address_of('kv_across_call'))
+            # v0 = cb[0..3], v1 = cb[2..5] (offset 16), clobber sums 20 splats x 4 lanes
+            exp_clob = sum(4 * (0x11110000 + k) for k in range(20))
+            assert fn_call(ct.addressof(cb)) == s64(sum(cb[0:4]) + sum(cb[2:6]) + exp_clob)
+    finally:
+        exe.close()
+
+
+def test_live_qemu_arm64_narrow_vec_ops():
+    if not have_arm64_runner():
+        pytest.skip('aarch64-linux-gnu-ld + qemu-aarch64 not available')
+
+    builders = (_build_i32_ops, _build_vmulw_ops, _build_f32_ops, _build_i8_ops)
+
+    def s32(v: int) -> int:
+        v &= 0xFFFFFFFF
+        return v - 0x100000000 if v >= 0x80000000 else v
+
+    ai = [s32(k * 100003 - 777) for k in range(4)]
+    bi = [s32(k * 7919 + 13) for k in range(4)]
+    sv = 0x13572468
+    exp_add = [s32(ai[k] + bi[k]) for k in range(4)]
+    exp_sub = [s32(ai[k] - bi[k]) for k in range(4)]
+    exp_or = [(ai[k] & sv) | 7 for k in range(4)]
+    exp_xor = [s32(exp_sub[k] ^ 7) for k in range(4)]
+    r_and = exp_or[0] & exp_or[1] & exp_or[2] & exp_or[3]
+    r_or = exp_sub[0] | exp_sub[1] | exp_sub[2] | exp_sub[3]
+    r_xor = exp_xor[0] ^ exp_xor[1] ^ exp_xor[2] ^ exp_xor[3]
+    exp_i32 = s32(s32(sum(exp_add) + r_and) + (r_or ^ r_xor))
+    exp_mw = s32(sum(s32(ai[k] * bi[k]) for k in range(4)))
+
+    ab = [(k * 13 + 7) & 0xFF for k in range(16)]
+    bb = [(k * 29 + 3) & 0xFF for k in range(16)]
+    sb = 0x99
+    exp_badd = [(ab[k] + bb[k]) & 0xFF for k in range(16)]
+    exp_bmix = [((sb - exp_badd[k]) ^ 5) & 0xFF for k in range(16)]
+    b_add = sum(exp_badd) & 0xFF
+    b_and = 0xFF
+    b_or = 0
+    b_xor = 0
+    for k in range(16):
+        b_and &= ab[k]
+        b_or |= bb[k]
+        b_xor ^= exp_bmix[k]
+    exp_i8 = s32(b_add | (b_and << 8) | (b_or << 16) | (b_xor << 24))
+
+    lines = [
+        'export function w $run_arm64_narrow() {',
+        '@start',
+        '  %ai =l alloc16 16',
+        '  %bi =l alloc16 16',
+        '  %oi =l alloc16 48',
+    ]
+    for k in range(4):
+        lines.append(f'  %pa{k} =l add %ai, {k * 4}')
+        lines.append(f'  storew {ai[k]}, %pa{k}')
+        lines.append(f'  %pb{k} =l add %bi, {k * 4}')
+        lines.append(f'  storew {bi[k]}, %pb{k}')
+    lines.extend([
+        f'  %ri =w call $i32_ops(l %ai, l %bi, l %oi, w {sv})',
+        f'  %ci =w ceqw %ri, {exp_i32}',
+        '  jnz %ci, @t2, @f1',
+        '@t2',
+        '  %rm =w call $vmulw_ops(l %ai, l %bi, l %oi)',
+        f'  %cm =w ceqw %rm, {exp_mw}',
+        '  jnz %cm, @t3, @f2',
+        '@t3',
+        '  %af =l alloc16 16',
+        '  %bf =l alloc16 16',
+        '  %of =l alloc16 32',
+    ])
+    for k in range(4):
+        lines.append(f'  %paf{k} =l add %af, {k * 4}')
+        lines.append(f'  stores s_{(k + 1) * 0.5}, %paf{k}')
+        lines.append(f'  %pbf{k} =l add %bf, {k * 4}')
+        lines.append(f'  stores s_{(k + 2) * 0.25}, %pbf{k}')
+    exp_fsum = sum(((k + 1) * 0.5 * (k + 2) * 0.25 + 1.5) / 2.0 for k in range(4))
+    lines.extend([
+        '  %rf =s call $f32_ops(l %af, l %bf, l %of, s s_1.5)',
+        f'  %cf =w ceqs %rf, s_{exp_fsum}',
+        '  jnz %cf, @t4, @f3',
+        '@t4',
+        '  %ab =l alloc16 16',
+        '  %bb =l alloc16 16',
+        '  %ob =l alloc16 32',
+    ])
+    for k in range(16):
+        lines.append(f'  %pab{k} =l add %ab, {k}')
+        lines.append(f'  storeb {ab[k]}, %pab{k}')
+        lines.append(f'  %pbb{k} =l add %bb, {k}')
+        lines.append(f'  storeb {bb[k]}, %pbb{k}')
+    lines.extend([
+        f'  %rb =w call $i8_ops(l %ab, l %bb, l %ob, w {sb})',
+        f'  %cb =w ceqw %rb, {exp_i8}',
+        '  jnz %cb, @ok, @f4',
+        '@ok',
+        '  ret 42',
+        '@f1', '  ret 1',
+        '@f2', '  ret 2',
+        '@f3', '  ret 3',
+        '@f4', '  ret 4',
+        '}',
+    ])
+
+    target = arm64_targ.t_arm64()
+    out = io.StringIO()
+    drv = Driver(target, out)
+    for build in builders:
+        fn = build(drv.strings)
+        typecheck(fn, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+        drv._func(fn)
+    drv.parse(io.StringIO('\n'.join(lines) + '\n'), '-')
+    nn(target.emitfin)(target, drv.emit_state, out)
+
+    start_stub = (
+        '.text\n'
+        '.globl _start\n'
+        '_start:\n'
+        '\tbl run_arm64_narrow\n'
+        '\tmov x8, #93\n'
+        '\t.word 0xd4000001\n'
+    )
+    mod = assemble_text(start_stub + out.getvalue(), Arch.ARM64, dialect=AsmDialect.ELF)
+    rc = link_elf_and_run_arm64(ElfWriter(Arch.ARM64).write(mod))
+    assert rc == 42, f'arm64 qemu narrow vector test failed with exit code {rc}'

@@ -1018,6 +1018,7 @@ class Target:
     cansel: bool = False
     lse: bool = False
     popcnt: bool = False
+    avx2: bool = False
     two_addr: bool = False
     has_scaled_lea: bool = False
     isel_needs_use_lists: bool = True
@@ -1026,3 +1027,4 @@ class Target:
     has_rotate: bool = True
     vbytes: int = 0  # native vector register width in bytes (0 = no vector support)
     vsave_full: bool = False  # whether callee-saved FP regs preserve full vector width across calls
+    has_vmulw: bool = False  # whether 32-bit integer vector multiply (`O.vmulw`) is natively supported

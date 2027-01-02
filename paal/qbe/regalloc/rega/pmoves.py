@@ -75,16 +75,24 @@ def pmcycle(ra: _Rega, path: list[Pm], start: int, used: int) -> None:
         scratch = TMP(r)
     else:
         # Cycles never overlap in the emitted sequence. A single aligned slot per
-        # function suffices (16 bytes already reserved), even if the whole bank is live.
+        # function suffices (16 bytes for scalar/128-bit vector, vbytes for wider vectors),
+        # even if the whole bank is live.
         fn = nn(ra.fn)
-        if ra.pm_slot == R:
-            ra.pm_slot = SLOT(fn.slot)
-            ra.pm_slot_tid = len(fn.tmp)
-            fn.tmp.append(Tmp(cls=KV if k == KV else KL, slot=fn.slot))  # include it in stack coloring
-            fn.slot += 4  # keep the frame 16-byte aligned
-        elif k == KV:
-            fn.tmp[ra.pm_slot_tid].cls = KV
-        scratch = ra.pm_slot
+        if k == KV and ra.target.vbytes > 16:
+            if ra.pm_vslot == R:
+                ra.pm_vslot = SLOT(fn.slot)
+                fn.tmp.append(Tmp(cls=KV, slot=fn.slot))  # include it in stack coloring
+                fn.slot += ra.target.vbytes // 4  # keep the frame 16-byte aligned
+            scratch = ra.pm_vslot
+        else:
+            if ra.pm_slot == R:
+                ra.pm_slot = SLOT(fn.slot)
+                ra.pm_slot_tid = len(fn.tmp)
+                fn.tmp.append(Tmp(cls=KV if k == KV else KL, slot=fn.slot))  # include it in stack coloring
+                fn.slot += 4  # keep the frame 16-byte aligned
+            elif k == KV:
+                fn.tmp[ra.pm_slot_tid].cls = KV
+            scratch = ra.pm_slot
 
     last = path[-1]
     emit(ra.buf, O.copy, last.cls, last.dst, scratch, R)

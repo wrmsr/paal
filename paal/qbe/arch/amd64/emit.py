@@ -23,6 +23,7 @@ from ...ir.emitstate import EmitState
 from ...ir.ops import JJF
 from ...ir.ops import J
 from ...ir.ops import O
+from ...ir.ops import is_vred
 from ...ir.options import DEFAULT_OPTIONS
 from ...ir.options import CompileOptions
 from ...ir.options import StackMapSink
@@ -56,6 +57,7 @@ from ...ir.types import req
 from ...ir.types import rsval
 from ...ir.types import rtype
 from ...ir.util import add_con
+from .emitbase import _VNONCOMM_OPS
 from .emitbase import CTOA
 from .emitbase import FPR_MASK
 from .emitbase import NEGMASK
@@ -64,6 +66,8 @@ from .emitbase import SBYTE
 from .emitbase import SLONG
 from .emitbase import SSHORT
 from .emitbase import SWORD
+from .emitbase import SXMM
+from .emitbase import SYMM
 from .emitbase import Amd64EmitBase
 from .emitbase import Amd64EmitEnv
 from .emitbase import Cm0Key
@@ -107,7 +111,7 @@ class _Amd64TextEmitBase(Amd64EmitBase):
     def _regtoa(self, reg: int, sz: int) -> str:
         check(reg <= XMM15)
         if reg >= XMM0:
-            return f'xmm{reg - XMM0}'
+            return f'ymm{reg - XMM0}' if sz == SYMM else f'xmm{reg - XMM0}'
         return RNAME[reg][sz]
 
     def _emitf(self, s: str, i: Ins, e: Amd64EmitEnv) -> None:  # noqa: C901
@@ -151,8 +155,11 @@ class _Amd64TextEmitBase(Amd64EmitBase):
                 sz = SLONG if kwide(i.cls) else SWORD
                 pc -= 1
 
-            elif c in ('D', 'S'):
-                sz = SLONG  # does not matter for floats
+            elif c in ('D', 'S', 'X'):
+                sz = SXMM
+
+            elif c == 'Y':
+                sz = SYMM
 
             elif c == 'L':
                 sz = SLONG
@@ -330,6 +337,9 @@ class _Amd64SysvEmitfn(_Amd64TextEmitBase):
         elif e.fsz:
             f.write(f'\taddq ${e.fsz}, %rsp\n')
 
+        if e.uses_avx2:
+            f.write('\tvzeroupper\n')
+
         f.write('\tret\n')
 
     def _emit_cold_tramp(self, tr: ColdTramp, cm_lbl: str, e: Amd64EmitEnv) -> None:
@@ -339,6 +349,8 @@ class _Amd64SysvEmitfn(_Amd64TextEmitBase):
         save_sz = (272 if tr.uses_fpr else 144) if tr.is_ret else (280 if tr.uses_fpr else 152)
         f.write(f'{cm_lbl}:\n')
         f.write(f'\tsubq ${save_sz}, %rsp\n')
+        if e.uses_avx2:
+            f.write('\tvzeroupper\n')
         mask = tr.live_regs
         sparse = tr.sparse_regs
         for r in range(1, 16):
@@ -405,6 +417,7 @@ class _Amd64SysvEmitfn(_Amd64TextEmitBase):
 
     def amd64_sysv_emitfn(self, fn: Fn, f: ta.TextIO) -> None:
         e = Amd64EmitEnv(fn, f)
+        e.uses_avx2 = self._fn_uses_avx2(fn)
         emitfnlnk(self._target, fn.name, fn.lnk, f)
         f.write('\tendbr64\n')
         if not fn.leaf or fn.vararg or fn.dynalloc or self._options.no_omit_fp:
@@ -610,17 +623,17 @@ class _Amd64WinabiEmitfn(_Amd64TextEmitBase):
             f += 2
         e.fsz = 4 * f + 8 * o
 
-    @staticmethod
-    def _winabi_uses_xmm15(fn: Fn, textonly: bool) -> bool:
+    def _winabi_uses_xmm15(self, fn: Fn, textonly: bool) -> bool:
+        avx2 = self._target.avx2
         b: Blk | None = fn.start
         while b is not None:
             for i in b.ins:
                 op = i.op
                 if op == O.div and req(i.to, i.arg1):
                     return True
-                if op in (O.vsubl, O.vsubd, O.vdivd) and req(i.to, i.arg1) and not req(i.arg0, i.to):
+                if not avx2 and op in _VNONCOMM_OPS and req(i.to, i.arg1) and not req(i.arg0, i.to):
                     return True
-                if O.vredaddl <= op <= O.vredaddd:
+                if is_vred(op):
                     return True
                 if op == O.sub and textonly and kbase(i.cls) == 1 and req(i.to, i.arg1) and not req(i.arg0, i.to):
                     return True
@@ -638,6 +651,7 @@ class _Amd64WinabiEmitfn(_Amd64TextEmitBase):
         from .winabi import AMD64_WINABI_RCLOB
 
         e = Amd64EmitEnv(fn, f)
+        e.uses_avx2 = self._fn_uses_avx2(fn)
         emitfnlnk(self._target, fn.name, fn.lnk, f)
         f.write('\tendbr64\n')
         if fn.vararg:
@@ -699,6 +713,9 @@ class _Amd64WinabiEmitfn(_Amd64TextEmitBase):
             elif jt == J.ret0:
                 if fn.dynalloc:
                     f.write(f'\tmovq %rbp, %rsp\n\tsubq ${e.fsz + e.nclob * 8}, %rsp\n')
+
+                if e.uses_avx2:
+                    f.write('\tvzeroupper\n')
 
                 if saved_xmms:
                     xbytes = len(saved_xmms) * 16

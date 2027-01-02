@@ -105,6 +105,8 @@ from .emitbase import JZERO
 from .emitbase import LOGICAL_OPS
 from .emitbase import V31
 from .emitbase import VEC_BIN_OPS
+from .emitbase import VEC_RED_BIT8_OPS
+from .emitbase import VEC_RED_BIT32_OPS
 from .emitbase import VEC_RED_INT_OPS
 from .emitbase import Arm64EmitBase
 from .emitbase import Arm64EmitEnv
@@ -167,9 +169,16 @@ _REGISTER_TABLE = frozendict({
 })
 
 _V16B: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.16b'] for n in range(32))
+_V4S: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.4s'] for n in range(32))
+_V2S: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.2s'] for n in range(32))
 _V2D: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.2d'] for n in range(32))
 _VD0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.D, 0) for n in range(32))
 _VD1: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.D, 1) for n in range(32))
+_VS0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.S, 0) for n in range(32))
+_VS1: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.S, 1) for n in range(32))
+_VB0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.B, 0) for n in range(32))
+_S31 = Arm64Registers.S31
+_B31 = Arm64Registers.B31
 
 
 def _reg(r: int, k: int) -> Arm64Register:
@@ -591,8 +600,40 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
             emit('dup', _V2D[vreg_idx(i.to)], _VD0[vreg_idx(i.arg0)])
             return
 
+        if op == O.vsplatw:
+            check(is_reg(i.arg0))
+            emit('dup', _V4S[vreg_idx(i.to)], _reg(ref_val(i.arg0), KW))
+            return
+
+        if op == O.vsplats:
+            emit('dup', _V4S[vreg_idx(i.to)], _VS0[vreg_idx(i.arg0)])
+            return
+
+        if op == O.vsplatb:
+            check(is_reg(i.arg0))
+            emit('dup', _V16B[vreg_idx(i.to)], _reg(ref_val(i.arg0), KW))
+            return
+
         if op == O.vredaddd:
             emit('faddp', _reg(ref_val(i.to), KD), _V2D[vreg_idx(i.arg0)])
+            return
+
+        if op == O.vredadds:
+            s = vreg_idx(i.arg0)
+            emit('faddp', _V4S[31], _V4S[s], _V4S[s])
+            emit('faddp', _reg(ref_val(i.to), KS), _V2S[31])
+            return
+
+        if op == O.vredaddw:
+            check(is_reg(i.to))
+            emit('addv', _S31, _V4S[vreg_idx(i.arg0)])
+            emit('mov', _reg(ref_val(i.to), KW), _VS0[31])
+            return
+
+        if op == O.vredaddb:
+            check(is_reg(i.to))
+            emit('addv', _B31, _V16B[vreg_idx(i.arg0)])
+            emit('umov', _reg(ref_val(i.to), KW), _VB0[31])
             return
 
         if (red_mn := VEC_RED_INT_OPS.get(op)) is not None:
@@ -602,6 +643,33 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
             emit('mov', to, _VD0[s])
             emit('mov', _X17, _VD1[s])
             emit(red_mn, to, to, _X17)
+            return
+
+        if (red_mn := VEC_RED_BIT32_OPS.get(op)) is not None:
+            check(is_reg(i.to))
+            to_w = _reg(ref_val(i.to), KW)
+            s = vreg_idx(i.arg0)
+            emit('ext', _V16B[31], _V16B[s], _V16B[s], 8)
+            emit(red_mn, _V16B[31], _V16B[s], _V16B[31])
+            emit('mov', to_w, _VS0[31])
+            emit('mov', _W17, _VS1[31])
+            emit(red_mn, to_w, to_w, _W17)
+            return
+
+        if (red_mn := VEC_RED_BIT8_OPS.get(op)) is not None:
+            check(is_reg(i.to))
+            to_x = _reg(ref_val(i.to), KL)
+            to_w = _reg(ref_val(i.to), KW)
+            s = vreg_idx(i.arg0)
+            emit('ext', _V16B[31], _V16B[s], _V16B[s], 8)
+            emit(red_mn, _V16B[31], _V16B[s], _V16B[31])
+            emit('mov', to_x, _VD0[31])
+            emit('lsr', _X17, to_x, 32)
+            emit(red_mn, to_w, to_w, _W17)
+            emit('lsr', _W17, to_w, 16)
+            emit(red_mn, to_w, to_w, _W17)
+            emit('lsr', _W17, to_w, 8)
+            emit(red_mn, to_w, to_w, _W17)
             return
 
         if op == O.copy:
@@ -616,7 +684,7 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
             return
 
         mnem, arr = VEC_BIN_OPS[op]
-        regs = _V2D if arr == '2d' else _V16B
+        regs = _V2D if arr == '2d' else (_V4S if arr == '4s' else _V16B)
         emit(mnem, regs[vreg_idx(i.to)], regs[vreg_idx(i.arg0)], regs[vreg_idx(i.arg1)])
 
     def _sp_add(self, mnemonic: str, n: int) -> None:

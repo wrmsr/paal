@@ -11,6 +11,7 @@ import shlex
 import typing as ta
 
 from ...asm.arches import Arch
+from ...targets import CPU_CAP_AMD64_AVX2
 from ...targets import CPU_CAP_AMD64_POPCNT
 from ...targets import host_cpu_caps
 from ...utils import dataclasses as dc
@@ -521,6 +522,7 @@ class _ParseState:
     pic: bool | None = None
     freestanding: bool = False
     popcnt_override: bool | None = None
+    avx2_override: bool | None = None
     march_native: bool = False
 
     # Action / output
@@ -1039,6 +1041,12 @@ class GccArgParser:
         if tok == '-mno-popcnt':
             st.popcnt_override = False
             return True
+        if tok == '-mavx2':
+            st.avx2_override = True
+            return True
+        if tok == '-mno-avx2':
+            st.avx2_override = False
+            return True
         if tok == '-march=native':
             st.march_native = True
             return True
@@ -1368,6 +1376,10 @@ class GccArgParser:
                 cpu_caps |= CPU_CAP_AMD64_POPCNT
             elif st.popcnt_override is False:
                 cpu_caps &= ~CPU_CAP_AMD64_POPCNT
+            if st.avx2_override is True:
+                cpu_caps |= CPU_CAP_AMD64_AVX2
+            elif st.avx2_override is False:
+                cpu_caps &= ~CPU_CAP_AMD64_AVX2
 
         eff_pic = st.pic if st.pic is not None else st.shared
         compile_cfg = CompileConfig(

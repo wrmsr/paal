@@ -15,6 +15,8 @@ from ...ir.emitstate import EmitState
 from ...ir.ops import NOP
 from ...ir.ops import OXSEL
 from ...ir.ops import O
+from ...ir.ops import is_vec
+from ...ir.ops import is_vred
 from ...ir.ops import is_xsel
 from ...ir.ops import optab
 from ...ir.options import DEFAULT_OPTIONS
@@ -83,6 +85,7 @@ class Amd64EmitEnv:
         'fsz',
         'jt0',
         'nclob',
+        'uses_avx2',
     )
 
     def __init__(self, fn: Fn, f: ta.TextIO | None = None) -> None:
@@ -94,6 +97,7 @@ class Amd64EmitEnv:
         self.fsz = 0
         self.nclob = 0
         self.jt0 = 0
+        self.uses_avx2 = False
 
 
 class SysvId0Key(EmitKey[int]):
@@ -132,6 +136,8 @@ SLONG = 0
 SWORD = 1
 SSHORT = 2
 SBYTE = 3
+SYMM = 4
+SXMM = 5
 
 _KI = -1  # matches Kw and Kl
 _KA = -2  # matches all classes
@@ -172,6 +178,9 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.vstore, _KA, 'movups %0, %M1'),
         (O.vsplatl, KV, 'movq %L0, %=\n\tpunpcklqdq %=, %='),
         (O.vsplatd, KV, '-unpcklpd %=, %='),
+        (O.vsplatw, KV, 'movd %W0, %=\n\tpshufd $0, %=, %='),
+        (O.vsplats, KV, '-shufps $0, %=, %='),
+        (O.vsplatb, KV, 'movd %W0, %=\n\tpunpcklbw %=, %=\n\tpunpcklwd %=, %=\n\tpshufd $0, %=, %='),
         (O.vaddl, KV, '+paddq %1, %='),
         (O.vsubl, KV, '-psubq %1, %='),
         (O.vand, KV, '+pand %1, %='),
@@ -181,6 +190,16 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.vsubd, KV, '-subpd %1, %='),
         (O.vmuld, KV, '+mulpd %1, %='),
         (O.vdivd, KV, '-divpd %1, %='),
+        (O.vaddw, KV, '+paddd %1, %='),
+        (O.vsubw, KV, '-psubd %1, %='),
+        (O.vadds, KV, '+addps %1, %='),
+        (O.vsubs, KV, '-subps %1, %='),
+        (O.vmuls, KV, '+mulps %1, %='),
+        (O.vdivs, KV, '-divps %1, %='),
+        (O.vaddb, KV, '+paddb %1, %='),
+        (O.vsubb, KV, '-psubb %1, %='),
+        (O.vget0, KW, 'movd %X0, %W='),
+        (O.vget0, KL, 'movq %X0, %L='),
         (O.ldarl, KL, 'movq %M0, %L='),
         (O.ldarw, _KI, 'movl %M0, %W='),
         (O.ldarh, _KI, 'movzwl %M0, %W='),
@@ -277,11 +296,60 @@ OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
     if (fmt := omap_format(op, cls)) is not None
 })
 
-_VRED_INT_FMT: ta.Mapping[int, str] = frozendict({
-    O.vredaddl: 'paddq %0, %%xmm15',
-    O.vredandl: 'pand %0, %%xmm15',
-    O.vredorl: 'por %0, %%xmm15',
-    O.vredxorl: 'pxor %0, %%xmm15',
+_AVX2_OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
+    (int(O.load), KV): 'vmovups %M0, %Y=',
+    (int(O.vload), KV): 'vmovups %M0, %Y=',
+    (int(O.vstore), KW): 'vmovups %Y0, %M1',
+    (int(O.vsplatl), KV): 'vmovq %L0, %X=\n\tvpbroadcastq %X=, %Y=',
+    (int(O.vsplatd), KV): 'vbroadcastsd %X0, %Y=',
+    (int(O.vsplatw), KV): 'vmovd %W0, %X=\n\tvpbroadcastd %X=, %Y=',
+    (int(O.vsplats), KV): 'vbroadcastss %X0, %Y=',
+    (int(O.vsplatb), KV): 'vmovd %W0, %X=\n\tvpbroadcastb %X=, %Y=',
+    (int(O.vaddl), KV): 'vpaddq %Y1, %Y0, %Y=',
+    (int(O.vsubl), KV): 'vpsubq %Y1, %Y0, %Y=',
+    (int(O.vand), KV): 'vpand %Y1, %Y0, %Y=',
+    (int(O.vor), KV): 'vpor %Y1, %Y0, %Y=',
+    (int(O.vxor), KV): 'vpxor %Y1, %Y0, %Y=',
+    (int(O.vaddd), KV): 'vaddpd %Y1, %Y0, %Y=',
+    (int(O.vsubd), KV): 'vsubpd %Y1, %Y0, %Y=',
+    (int(O.vmuld), KV): 'vmulpd %Y1, %Y0, %Y=',
+    (int(O.vdivd), KV): 'vdivpd %Y1, %Y0, %Y=',
+    (int(O.vaddw), KV): 'vpaddd %Y1, %Y0, %Y=',
+    (int(O.vsubw), KV): 'vpsubd %Y1, %Y0, %Y=',
+    (int(O.vmulw), KV): 'vpmulld %Y1, %Y0, %Y=',
+    (int(O.vadds), KV): 'vaddps %Y1, %Y0, %Y=',
+    (int(O.vsubs), KV): 'vsubps %Y1, %Y0, %Y=',
+    (int(O.vmuls), KV): 'vmulps %Y1, %Y0, %Y=',
+    (int(O.vdivs), KV): 'vdivps %Y1, %Y0, %Y=',
+    (int(O.vaddb), KV): 'vpaddb %Y1, %Y0, %Y=',
+    (int(O.vsubb), KV): 'vpsubb %Y1, %Y0, %Y=',
+    (int(O.vget0), KW): 'vmovd %X0, %W=',
+    (int(O.vget0), KL): 'vmovq %X0, %L=',
+})
+
+_VNONCOMM_OPS: ta.AbstractSet[int] = frozenset((
+    O.vsubl,
+    O.vsubd,
+    O.vdivd,
+    O.vsubw,
+    O.vsubs,
+    O.vdivs,
+    O.vsubb,
+))
+
+_VRED_INT_MNEM: ta.Mapping[int, str] = frozendict({
+    O.vredaddl: 'paddq',
+    O.vredandl: 'pand',
+    O.vredorl: 'por',
+    O.vredxorl: 'pxor',
+    O.vredaddw: 'paddd',
+    O.vredandw: 'pand',
+    O.vredorw: 'por',
+    O.vredxorw: 'pxor',
+    O.vredaddb: 'paddb',
+    O.vredandb: 'pand',
+    O.vredorb: 'por',
+    O.vredxorb: 'pxor',
 })
 
 CMOV: ta.Mapping[int, tuple[str, str]] = frozendict({
@@ -415,6 +483,134 @@ class Amd64EmitBase(Abstract):
         else:
             self._emit_neg_mask(i, e)
 
+    def _fn_uses_avx2(self, fn: Fn) -> bool:
+        if not self._target.avx2:
+            return False
+        b = fn.start
+        while b is not None:
+            for i in b.ins:
+                if i.cls == KV or is_vec(i.op):
+                    return True
+            b = b.link
+        return False
+
+    def _emit_vred(self, i: Ins, e: Amd64EmitEnv) -> None:
+        op = i.op
+        if self._target.avx2:
+            if op == O.vredaddd:
+                self._emitf(
+                    'vextractf128 $1, %Y0, %%xmm15\n'
+                    '\tvaddpd %X0, %%xmm15, %X=\n'
+                    '\tvunpckhpd %X=, %X=, %%xmm15\n'
+                    '\tvaddsd %%xmm15, %X=, %X=',
+                    i,
+                    e,
+                )
+                return
+
+            if op == O.vredadds:
+                self._emitf(
+                    'vextractf128 $1, %Y0, %%xmm15\n'
+                    '\tvaddps %X0, %%xmm15, %X=\n'
+                    '\tvpshufd $238, %X=, %%xmm15\n'
+                    '\tvaddps %%xmm15, %X=, %X=\n'
+                    '\tvpshufd $85, %X=, %%xmm15\n'
+                    '\tvaddss %%xmm15, %X=, %X=',
+                    i,
+                    e,
+                )
+                return
+
+            mn = _VRED_INT_MNEM[op]
+            if O.vredaddl <= op <= O.vredxorl:
+                self._emitf(
+                    f'vextracti128 $1, %Y0, %%xmm15\n'
+                    f'\tv{mn} %X0, %%xmm15, %X=\n'
+                    f'\tvpshufd $238, %X=, %%xmm15\n'
+                    f'\tv{mn} %%xmm15, %X=, %X=',
+                    i,
+                    e,
+                )
+                return
+
+            if O.vredaddw <= op <= O.vredxorw:
+                self._emitf(
+                    f'vextracti128 $1, %Y0, %%xmm15\n'
+                    f'\tv{mn} %X0, %%xmm15, %X=\n'
+                    f'\tvpshufd $238, %X=, %%xmm15\n'
+                    f'\tv{mn} %%xmm15, %X=, %X=\n'
+                    f'\tvpshufd $85, %X=, %%xmm15\n'
+                    f'\tv{mn} %%xmm15, %X=, %X=',
+                    i,
+                    e,
+                )
+                return
+
+            # 32x8-bit byte reduction -> byte 0 of %X=
+            self._emitf(
+                f'vextracti128 $1, %Y0, %%xmm15\n'
+                f'\tv{mn} %X0, %%xmm15, %X=\n'
+                f'\tvpshufd $238, %X=, %%xmm15\n'
+                f'\tv{mn} %%xmm15, %X=, %X=\n'
+                f'\tvpshufd $85, %X=, %%xmm15\n'
+                f'\tv{mn} %%xmm15, %X=, %X=\n'
+                f'\tvpshuflw $1, %X=, %%xmm15\n'
+                f'\tv{mn} %%xmm15, %X=, %X=\n'
+                f'\tvpsrldq $1, %X=, %%xmm15\n'
+                f'\tv{mn} %%xmm15, %X=, %X=',
+                i,
+                e,
+            )
+            return
+
+        if op == O.vredaddd:
+            self._emitcopy(i.to, i.arg0, KV, e)
+            self._emitf('movhlps %=, %%xmm15', i, e)
+            self._emitf('addsd %%xmm15, %=', i, e)
+            return
+
+        if op == O.vredadds:
+            self._emitf(
+                'movhlps %0, %%xmm15\n'
+                '\taddps %0, %%xmm15\n'
+                '\tpshufd $85, %%xmm15, %=\n'
+                '\taddss %%xmm15, %=',
+                i,
+                e,
+            )
+            return
+
+        mn = _VRED_INT_MNEM[op]
+        if O.vredaddl <= op <= O.vredxorl:
+            self._emitf(f'pshufd $238, %0, %%xmm15\n\t{mn} %0, %%xmm15\n\tmovq %%xmm15, %L=', i, e)
+            return
+
+        if O.vredaddw <= op <= O.vredxorw:
+            self._emitf(
+                f'pshufd $238, %0, %%xmm15\n'
+                f'\t{mn} %0, %%xmm15\n'
+                f'\tpshufd $85, %%xmm15, %=\n'
+                f'\t{mn} %%xmm15, %=',
+                i,
+                e,
+            )
+            return
+
+        # 16x8-bit byte reduction -> byte 0 of %=
+        self._emitf(
+            f'pshufd $238, %0, %%xmm15\n'
+            f'\t{mn} %0, %%xmm15\n'
+            f'\tpshufd $85, %%xmm15, %=\n'
+            f'\t{mn} %%xmm15, %=\n'
+            f'\tpshuflw $1, %=, %%xmm15\n'
+            f'\t{mn} %%xmm15, %=\n'
+            f'\tmovaps %=, %%xmm15\n'
+            f'\tpsrldq $1, %%xmm15\n'
+            f'\t{mn} %%xmm15, %=',
+            i,
+            e,
+        )
+
     def _emitins(self, i: Ins, e: Amd64EmitEnv) -> None:  # noqa: C901
         if i.op == O.nop:
             # just do nothing for nops, they are inserted by some passes
@@ -454,23 +650,15 @@ class Amd64EmitBase(Abstract):
             self._emitneg(i, e)
             return
 
-        if i.op in (O.vsubl, O.vsubd, O.vdivd):
-            if req(i.to, i.arg1) and not req(i.to, i.arg0):
+        if i.op in _VNONCOMM_OPS:
+            if not self._target.avx2 and req(i.to, i.arg1) and not req(i.to, i.arg0):
                 self._emitcopy(TMP(XMM15), i.arg1, KV, e)
                 i = Ins(i.op, i.cls, i.to, i.arg0, TMP(XMM15))
             self._emit_table(i, e)
             return
 
-        if i.op == O.vredaddd:
-            self._emitcopy(i.to, i.arg0, KV, e)
-            self._emitf('movhlps %=, %%xmm15', i, e)
-            self._emitf('addsd %%xmm15, %=', i, e)
-            return
-
-        if O.vredaddl <= i.op <= O.vredxorl:
-            self._emitf('pshufd $238, %0, %%xmm15', i, e)
-            self._emitf(_VRED_INT_FMT[i.op], i, e)
-            self._emitf('movq %%xmm15, %L=', i, e)
+        if is_vred(i.op):
+            self._emit_vred(i, e)
             return
 
         if i.op == O.div:
@@ -492,7 +680,15 @@ class Amd64EmitBase(Abstract):
             t0 = rtype(i.arg0)
             if i.cls == KV:
                 # whole-register moves; spill slots are only guaranteed 8-byte alignment
-                if is_reg(i.to) and t0 == RTMP:
+                if self._target.avx2:
+                    if is_reg(i.to) and t0 == RTMP:
+                        self._emitf('vmovaps %Y0, %Y=', i, e)
+                    elif is_reg(i.to) or t0 == RTMP:
+                        self._emitf('vmovups %Y0, %Y=', i, e)
+                    else:
+                        self._emitf('vmovups %0, %%ymm15', i, e)
+                        self._emitf('vmovups %%ymm15, %=', i, e)
+                elif is_reg(i.to) and t0 == RTMP:
                     self._emitf('movaps %0, %=', i, e)
                 elif is_reg(i.to) or t0 == RTMP:
                     self._emitf('movups %0, %=', i, e)
@@ -544,6 +740,8 @@ class Amd64EmitBase(Abstract):
             return
 
         if i.op == O.call:
+            if e.uses_avx2:
+                self._emitf('vzeroupper', i, e)
             # calls simply have a weird syntax in AT&T assembly...
             rt = rtype(i.arg0)
             if rt == RCON:
@@ -631,6 +829,10 @@ class Amd64EmitBase(Abstract):
 
     def _emit_table(self, i: Ins, e: Amd64EmitEnv) -> None:
         # most instructions are just pulled out of the table OMAP
+        if self._target.avx2 and (afmt := _AVX2_OMAP_FORMATS.get((i.op, i.cls))) is not None:
+            self._emitf(afmt, i, e)
+            return
+
         fmt = OMAP_FORMATS.get((i.op, i.cls))
         if fmt is None:
             # (not in the table - or a class that is none of the four, which the search has its own answer for)

@@ -9,6 +9,8 @@ import pytest
 from ....asm.objfmts.macho import consts as mc
 from ....asm.objfmts.macho.structs import HEADER_SIZE
 from ....asm.objfmts.macho.structs import MachHeader
+from ....targets import CPU_CAP_AMD64_AVX2
+from ....targets import CPU_CAP_AMD64_POPCNT
 from ....utils import marshal as msh
 from ..args import DriverAction
 from ..args import GccArgParser
@@ -671,3 +673,24 @@ def test_vectorize_and_fast_math_flags():
     )
     assert inv_off.compile_config.optimize.vectorize is False
     assert inv_off.compile_config.optimize.vectorize_fast_math is False
+
+    inv_avx2 = parse_gcc_args(
+        ['-O2', '-ftree-vectorize', '-mavx2', '-mpopcnt', '-c', 'foo.c'],
+        target=target_linux_amd64(),
+        strict=True,
+    )
+    assert inv_avx2.compile_config.target_cpu_caps == (CPU_CAP_AMD64_POPCNT | CPU_CAP_AMD64_AVX2)
+
+    inv_no_avx2 = parse_gcc_args(
+        ['-O2', '-mavx2', '-mpopcnt', '-mno-avx2', '-c', 'foo.c'],
+        target=target_linux_amd64(),
+        strict=True,
+    )
+    assert inv_no_avx2.compile_config.target_cpu_caps == CPU_CAP_AMD64_POPCNT
+
+    inv_arm = parse_gcc_args(
+        ['-O2', '-mavx2', '-c', 'foo.c'],
+        target=target_linux_arm64(),
+        strict=True,
+    )
+    assert inv_arm.compile_config.target_cpu_caps == 0

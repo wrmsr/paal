@@ -67,6 +67,8 @@ from .emitbase import JZERO
 from .emitbase import LOGICAL_OPS
 from .emitbase import V31
 from .emitbase import VEC_BIN_OPS
+from .emitbase import VEC_RED_BIT8_OPS
+from .emitbase import VEC_RED_BIT32_OPS
 from .emitbase import VEC_RED_INT_OPS
 from .emitbase import Arm64EmitBase
 from .emitbase import Arm64EmitEnv
@@ -492,8 +494,46 @@ class _Arm64Emitfn(Arm64EmitBase):
             f.write(f'\tdup\tv{vreg_idx(i.to)}.2d, v{vreg_idx(i.arg0)}.d[0]\n')
             return
 
+        if op == O.vsplatw:
+            check(is_reg(i.arg0))
+            f.write(f'\tdup\tv{vreg_idx(i.to)}.4s, {rname(ref_val(i.arg0), KW)}\n')
+            return
+
+        if op == O.vsplats:
+            f.write(f'\tdup\tv{vreg_idx(i.to)}.4s, v{vreg_idx(i.arg0)}.s[0]\n')
+            return
+
+        if op == O.vsplatb:
+            check(is_reg(i.arg0))
+            f.write(f'\tdup\tv{vreg_idx(i.to)}.16b, {rname(ref_val(i.arg0), KW)}\n')
+            return
+
         if op == O.vredaddd:
             f.write(f'\tfaddp\td{vreg_idx(i.to)}, v{vreg_idx(i.arg0)}.2d\n')
+            return
+
+        if op == O.vredadds:
+            s = vreg_idx(i.arg0)
+            f.write(
+                f'\tfaddp\tv31.4s, v{s}.4s, v{s}.4s\n'
+                f'\tfaddp\ts{vreg_idx(i.to)}, v31.2s\n',
+            )
+            return
+
+        if op == O.vredaddw:
+            check(is_reg(i.to))
+            f.write(
+                f'\taddv\ts31, v{vreg_idx(i.arg0)}.4s\n'
+                f'\tmov\t{rname(ref_val(i.to), KW)}, v31.s[0]\n',
+            )
+            return
+
+        if op == O.vredaddb:
+            check(is_reg(i.to))
+            f.write(
+                f'\taddv\tb31, v{vreg_idx(i.arg0)}.16b\n'
+                f'\tumov\t{rname(ref_val(i.to), KW)}, v31.b[0]\n',
+            )
             return
 
         if (red_mn := VEC_RED_INT_OPS.get(op)) is not None:
@@ -504,6 +544,37 @@ class _Arm64Emitfn(Arm64EmitBase):
                 f'\tmov\t{to}, v{s}.d[0]\n'
                 f'\tmov\tx17, v{s}.d[1]\n'
                 f'\t{red_mn}\t{to}, {to}, x17\n',
+            )
+            return
+
+        if (red_mn := VEC_RED_BIT32_OPS.get(op)) is not None:
+            check(is_reg(i.to))
+            to_w = rname(ref_val(i.to), KW)
+            s = vreg_idx(i.arg0)
+            f.write(
+                f'\text\tv31.16b, v{s}.16b, v{s}.16b, #8\n'
+                f'\t{red_mn}\tv31.16b, v{s}.16b, v31.16b\n'
+                f'\tmov\t{to_w}, v31.s[0]\n'
+                f'\tmov\tw17, v31.s[1]\n'
+                f'\t{red_mn}\t{to_w}, {to_w}, w17\n',
+            )
+            return
+
+        if (red_mn := VEC_RED_BIT8_OPS.get(op)) is not None:
+            check(is_reg(i.to))
+            to_x = rname(ref_val(i.to), KL)
+            to_w = rname(ref_val(i.to), KW)
+            s = vreg_idx(i.arg0)
+            f.write(
+                f'\text\tv31.16b, v{s}.16b, v{s}.16b, #8\n'
+                f'\t{red_mn}\tv31.16b, v{s}.16b, v31.16b\n'
+                f'\tmov\t{to_x}, v31.d[0]\n'
+                f'\tlsr\tx17, {to_x}, #32\n'
+                f'\t{red_mn}\t{to_w}, {to_w}, w17\n'
+                f'\tlsr\tw17, {to_w}, #16\n'
+                f'\t{red_mn}\t{to_w}, {to_w}, w17\n'
+                f'\tlsr\tw17, {to_w}, #8\n'
+                f'\t{red_mn}\t{to_w}, {to_w}, w17\n',
             )
             return
 

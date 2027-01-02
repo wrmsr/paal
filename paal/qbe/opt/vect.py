@@ -15,7 +15,7 @@ and rewrites each legal loop into:
     @P -> @G      guard: enough iterations? runtime alias/overlap checks?
     @G -> @VP,@L
     @VP           scalar-to-vector splats, vector trip bound
-    @V            widened loop (VF = T.vbytes // 8 lanes per iteration)
+    @V            widened loop (VF = T.vbytes // elem_bytes lanes per iteration; 64/32/8-bit)
     @M            horizontal reductions, resume values for @L
     @L            original scalar loop (runs 1..VF remainder iterations)
 
@@ -43,12 +43,14 @@ from ..ir.types import CIULT
 from ..ir.types import CON_Z
 from ..ir.types import KD
 from ..ir.types import KL
+from ..ir.types import KS
 from ..ir.types import KV
 from ..ir.types import KW
 from ..ir.types import RCON
 from ..ir.types import RTMP
 from ..ir.types import TMP
 from ..ir.types import TMP0
+from ..ir.types import UINS
 from ..ir.types import UPHI
 from ..ir.types import USE_BID_MASK
 from ..ir.types import USE_TY_SHIFT
@@ -82,16 +84,17 @@ _XINS = 2  # instruction of the loop
 _KSKIP = 1   # nop, dbgloc, exit compare
 _KSCAL = 2   # affine in the inductions; stays scalar (addresses)
 _KIVN = 3    # induction increment
-_KLOAD = 4   # consecutive 64-bit load
-_KSTORE = 5  # consecutive 64-bit store
-_KVEC = 6    # widened 64-bit-lane arithmetic
+_KLOAD = 4   # consecutive 64/32/8-bit load
+_KSTORE = 5  # consecutive 64/32/8-bit store
+_KVEC = 6    # widened lane arithmetic
+_KVPASS = 7  # 8-bit extub/extsb pass-through inside an 8-bit vector loop
 
 _MAX_PHIS = 16
 _MAX_CHECKS = 12
 _MAX_SPLATS = 16
 _MAX_LOOP_WEIGHT = 10_000_000
 
-_VEC_OP: ta.Mapping[tuple[int, int], int] = frozendict({
+_VEC_OP_64: ta.Mapping[tuple[int, int], int] = frozendict({
     (O.add, KL): O.vaddl,
     (O.sub, KL): O.vsubl,
     (O.and_, KL): O.vand,
@@ -103,20 +106,92 @@ _VEC_OP: ta.Mapping[tuple[int, int], int] = frozendict({
     (O.div, KD): O.vdivd,
 })
 
-_RED_INT_OP: ta.Mapping[int, int] = frozendict({
+_VEC_OP_32: ta.Mapping[tuple[int, int], int] = frozendict({
+    (O.add, KW): O.vaddw,
+    (O.sub, KW): O.vsubw,
+    (O.and_, KW): O.vand,
+    (O.or_, KW): O.vor,
+    (O.xor, KW): O.vxor,
+    (O.add, KS): O.vadds,
+    (O.sub, KS): O.vsubs,
+    (O.mul, KS): O.vmuls,
+    (O.div, KS): O.vdivs,
+})
+
+_VEC_OP_8: ta.Mapping[tuple[int, int], int] = frozendict({
+    (O.add, KW): O.vaddb,
+    (O.sub, KW): O.vsubb,
+    (O.and_, KW): O.vand,
+    (O.or_, KW): O.vor,
+    (O.xor, KW): O.vxor,
+})
+
+_RED_INT64_OP: ta.Mapping[int, int] = frozendict({
     O.add: O.vredaddl,
     O.and_: O.vredandl,
     O.or_: O.vredorl,
     O.xor: O.vredxorl,
 })
 
+_RED_INT32_OP: ta.Mapping[int, int] = frozendict({
+    O.add: O.vredaddw,
+    O.and_: O.vredandw,
+    O.or_: O.vredorw,
+    O.xor: O.vredxorw,
+})
 
-def _redvop(op: int, k: int, fast_math: bool) -> int:
-    if k == KL:
-        return _RED_INT_OP.get(op, 0)
-    if k == KD and op == O.add and fast_math:
-        return O.vredaddd
+_RED_INT8_OP: ta.Mapping[int, int] = frozendict({
+    O.add: O.vredaddb,
+    O.and_: O.vredandb,
+    O.or_: O.vredorb,
+    O.xor: O.vredxorb,
+})
+
+_STORE_CLS: ta.Mapping[int, int] = frozendict({
+    O.storel: KL,
+    O.stored: KD,
+    O.storew: KW,
+    O.stores: KS,
+    O.storeb: KW,
+})
+
+
+def _vecop(op: int, k: int, elem_bytes: int, has_vmulw: bool) -> int:
+    if elem_bytes == 8:
+        return _VEC_OP_64.get((op, k), 0)
+    if elem_bytes == 4:
+        if op == O.mul and k == KW:
+            return O.vmulw if has_vmulw else 0
+        return _VEC_OP_32.get((op, k), 0)
+    if elem_bytes == 1:
+        return _VEC_OP_8.get((op, k), 0)
     return 0
+
+
+def _redvop(op: int, k: int, elem_bytes: int, fast_math: bool) -> int:
+    if elem_bytes == 8:
+        if k == KL:
+            return _RED_INT64_OP.get(op, 0)
+        if k == KD and op == O.add and fast_math:
+            return O.vredaddd
+        return 0
+    if elem_bytes == 4:
+        if k == KW:
+            return _RED_INT32_OP.get(op, 0)
+        if k == KS and op == O.add and fast_math:
+            return O.vredadds
+        return 0
+    if elem_bytes == 1 and k == KW:
+        return _RED_INT8_OP.get(op, 0)
+    return 0
+
+
+def _splatop(k: int, elem_bytes: int) -> int:
+    if elem_bytes == 8:
+        return O.vsplatl if k == KL else O.vsplatd
+    if elem_bytes == 4:
+        return O.vsplatw if k == KW else O.vsplats
+    return O.vsplatb
 
 
 @dc.dataclass(slots=True)
@@ -124,9 +199,12 @@ class _Pi:
     p: Phi
     init: Ref = R
     next_: Ref = R
+    red_ref: Ref = R
     isiv: bool = False
     step: int = 0
     redop: int = 0
+    red_ext: int = 0
+    red_u8_pre: bool = False
     vphi: Ref = R
     vnext: Ref = R
 
@@ -157,7 +235,7 @@ class _Vectorizer:
         self._fast_math = fast_math
         self._dumper = dumper
         self._check_abort = check_abort
-        self._vf = target.vbytes // 8
+        self._elem_bytes = 8
         self._ntmp0 = fn.ntmp
         self._where = array.array('b', bytes(self._ntmp0))  # 0 == _XOUT
         self._idx = array.array('i', bytes(self._ntmp0 * 4))
@@ -274,16 +352,69 @@ class _Vectorizer:
             return True
         if w == _XPHI:
             q = self._pi[self._idx[ref_val(r)]]
-            return not q.isiv and q.p.cls == k and req(q.next_, i.to)
+            return not q.isiv and q.p.cls == k and req(q.red_ref, i.to)
         if w == _XINS:
             iidx = self._idx[ref_val(r)]
             x = self._ii[iidx]
-            if x.kind not in (_KLOAD, _KVEC):
+            if x.kind not in (_KLOAD, _KVEC, _KVPASS):
                 return False
             return self._loop.ins[iidx].cls == k
         return False
 
-    def _classify_phis(self) -> bool:
+    def _infer_elem_bytes(self) -> int:
+        """Infer a uniform element width in bytes (`8`, `4`, or `1`) across all loads/stores in `@L`, or `0`."""
+
+        eb = 0
+        for i in self._loop.ins:
+            op = i.op
+            cur = 0
+            if is_load(op):
+                if op == O.load and i.cls in (KL, KD):
+                    cur = 8
+                elif (op == O.load and i.cls in (KW, KS)) or (op in (O.loadsw, O.loaduw) and i.cls == KW):
+                    cur = 4
+                elif op in (O.loadub, O.loadsb) and i.cls == KW:
+                    cur = 1
+                else:
+                    self._why = 'load is not a consecutive 64/32/8-bit load'
+                    return 0
+            elif is_store(op):
+                if op in (O.storel, O.stored):
+                    cur = 8
+                elif op in (O.storew, O.stores):
+                    cur = 4
+                elif op == O.storeb:
+                    cur = 1
+                else:
+                    self._why = 'store is not a consecutive 64/32/8-bit store'
+                    return 0
+            if cur:
+                if eb == 0:
+                    eb = cur
+                elif eb != cur:
+                    self._why = 'mixed element widths in loop'
+                    return 0
+        if eb == 0:
+            self._why = 'no memory access to widen'
+        return eb
+
+    def _is_u8(self, r: Ref) -> bool:
+        """Whether `r` is provably an unsigned byte value (upper 24 bits zero)."""
+
+        rt = ref_type(r)
+        if rt == RCON:
+            c = self._fn.con[ref_val(r)]
+            return c.type == CBITS and 0 <= c.bits <= 0xFF
+        w = self._whr(r)
+        if w == _XINS:
+            ins = self._loop.ins[self._idx[ref_val(r)]]
+            if ins.op in (O.loadub, O.extub):
+                return True
+            if ins.op in (O.and_, O.or_, O.xor):
+                return self._is_u8(ins.arg0) and self._is_u8(ins.arg1)
+        return False
+
+    def _classify_phis(self, elem_bytes: int) -> bool:
         fn = self._fn
         blk_l = self._loop
         lid = blk_l.id
@@ -324,9 +455,39 @@ class _Vectorizer:
 
             # Reduction: accumulator feeds only its own update in @L, and the update feeds only `p` in @L
             # (uses outside @L remain valid because @L always runs 1..VF remainder iterations).
-            if ins.cls != p.cls or not _redvop(ins.op, p.cls, self._fast_math):
+            # For 8-bit loops (`elem_bytes == 1`), require either `extub`/`extsb` truncation on the recurrence
+            # (for `add` or bitwise ops), or a GVN-unwrapped `and`/`or`/`xor` with a provably `u8` operand
+            # (since bitwise ops carry no bits out of 0..7 and GVN eliminates the redundant `extub`).
+            red_ext = 0
+            red_u8_pre = False
+            red_ins = ins
+            if elem_bytes == 1:
+                if p.cls != KW or ins.cls != KW:
+                    return False
+                if ins.op in (O.extub, O.extsb):
+                    if self._whr(ins.arg0) != _XINS:
+                        return False
+                    red_ext = ins.op
+                    red_ins = blk_l.ins[self._idx[ref_val(ins.arg0)]]
+                    tr = tmp[ref_val(red_ins.to)]
+                    for uidx in range(tr.use_off, tr.use_off + tr.nuse):
+                        tag = use_tag[uidx]
+                        if (tag & USE_BID_MASK) == lid:
+                            if (tag >> USE_TY_SHIFT) != UINS or use_obj[uidx] is not ins:
+                                return False
+                elif ins.op in (O.and_, O.or_, O.xor):
+                    if req(ins.arg0, p.to) == req(ins.arg1, p.to):
+                        return False
+                    other = ins.arg1 if req(ins.arg0, p.to) else ins.arg0
+                    if not self._is_u8(other):
+                        return False
+                    red_u8_pre = True
+                else:
+                    return False
+
+            if red_ins.cls != p.cls or not _redvop(red_ins.op, p.cls, elem_bytes, self._fast_math):
                 return False
-            if req(ins.arg0, p.to) == req(ins.arg1, p.to):
+            if req(red_ins.arg0, p.to) == req(red_ins.arg1, p.to):
                 return False
             tp = tmp[ref_val(p.to)]
             in_loop_uses = 0
@@ -341,7 +502,10 @@ class _Vectorizer:
                 if (tag & USE_BID_MASK) == lid:
                     if (tag >> USE_TY_SHIFT) != UPHI or use_obj[uidx] is not p:
                         return False
-            q.redop = ins.op
+            q.redop = red_ins.op
+            q.red_ref = red_ins.to
+            q.red_ext = red_ext
+            q.red_u8_pre = red_u8_pre
 
         return True
 
@@ -395,11 +559,12 @@ class _Vectorizer:
         w = self._whr(r)
         if w in (_XPHI, _XINS):
             return self._smap(r)
+        sop = _splatop(k, self._elem_bytes)
         for sr, sk, sv in self._splats:
-            if req(sr, r) and sk == k:
+            if req(sr, r) and sk == sop:
                 return sv
-        v = self._emit_ins(self._vpre, O.vsplatl if k == KL else O.vsplatd, KV, r, R)
-        self._splats.append((r, k, v))
+        v = self._emit_ins(self._vpre, sop, KV, r, R)
+        self._splats.append((r, sop, v))
         return v
 
     def _mkblk(self, sfx: str) -> Blk:
@@ -411,7 +576,6 @@ class _Vectorizer:
     def _try_loop(self) -> bool:  # noqa: C901
         fn = self._fn
         blk_l = self._loop
-        vf = self._vf
         vbytes = self._target.vbytes
 
         # 1. Shape of the loop: single-block rotated loop with one preheader and one self back-edge.
@@ -424,6 +588,13 @@ class _Vectorizer:
         if pred is blk_l:
             return False
 
+        # 1b. Determine uniform element width (8, 4, or 1 bytes) across all memory ops in `@L`.
+        elem_bytes = self._infer_elem_bytes()
+        if not elem_bytes:
+            return False
+        self._elem_bytes = elem_bytes
+        vf = vbytes // elem_bytes
+
         # 2. Classify phis (inductions and reductions).
         self._why = 'phi is neither an induction nor a reduction'
         for n, i in enumerate(blk_l.ins):
@@ -431,7 +602,7 @@ class _Vectorizer:
                 tv = ref_val(i.to)
                 self._where[tv] = _XINS
                 self._idx[tv] = n
-        if not self._classify_phis():
+        if not self._classify_phis(elem_bytes):
             return False
 
         # 3. Exit test: continue while (iv + 1) <, <u, or != invariant bound.
@@ -466,6 +637,7 @@ class _Vectorizer:
 
         # 4. Classify every instruction in the loop body.
         nmem = 0
+        has_vmulw = self._target.has_vmulw
         splat_keys: set[tuple[Ref, int]] = set()
         for n, i in enumerate(blk_l.ins):
             x = self._ii[n]
@@ -474,26 +646,22 @@ class _Vectorizer:
                 x.kind = _KSKIP
                 continue
             if is_store(op):
-                self._why = 'store is not a consecutive l/d store'
-                if op not in (O.storel, O.stored):
-                    return False
-                k = KD if op == O.stored else KL
+                self._why = 'store is not a consecutive 64/32/8-bit store'
+                k = _STORE_CLS[op]
                 ok_aff, st = self._affine(i.arg1)
-                if not ok_aff or st != 8:
+                if not ok_aff or st != elem_bytes:
                     return False
                 if not self._vecarg(i.arg0, k, i):
                     return False
                 if self._whr(i.arg0) == _XOUT:
-                    splat_keys.add((i.arg0, k))
+                    splat_keys.add((i.arg0, _splatop(k, elem_bytes)))
                 x.kind = _KSTORE
                 nmem += 1
                 continue
             if is_load(op):
-                self._why = 'load is not a consecutive l/d load'
-                if op != O.load or i.cls not in (KL, KD):
-                    return False
+                self._why = 'load is not a consecutive 64/32/8-bit load'
                 ok_aff, st = self._affine(i.arg0)
-                if not ok_aff or st != 8:
+                if not ok_aff or st != elem_bytes:
                     return False
                 x.kind = _KLOAD
                 nmem += 1
@@ -510,14 +678,21 @@ class _Vectorizer:
                         break
                 continue
             self._why = 'operation or operand cannot be widened'
-            if (op, i.cls) not in _VEC_OP:
+            if elem_bytes == 1 and op in (O.extub, O.extsb) and i.cls == KW:
+                if not self._vecarg(i.arg0, KW, i):
+                    return False
+                if self._whr(i.arg0) == _XOUT:
+                    splat_keys.add((i.arg0, O.vsplatb))
+                x.kind = _KVPASS
+                continue
+            if not _vecop(op, i.cls, elem_bytes, has_vmulw):
                 return False
             if not self._vecarg(i.arg0, i.cls, i) or not self._vecarg(i.arg1, i.cls, i):
                 return False
             if self._whr(i.arg0) == _XOUT:
-                splat_keys.add((i.arg0, i.cls))
+                splat_keys.add((i.arg0, _splatop(i.cls, elem_bytes)))
             if self._whr(i.arg1) == _XOUT:
-                splat_keys.add((i.arg1, i.cls))
+                splat_keys.add((i.arg1, _splatop(i.cls, elem_bytes)))
             x.kind = _KVEC
 
         self._why = 'no memory access to widen'
@@ -611,12 +786,14 @@ class _Vectorizer:
             elif kind == _KLOAD:
                 x.v = self._emit_ins(blk_v, O.vload, KV, self._smap(i.arg0), R)
             elif kind == _KSTORE:
-                sk = KD if i.op == O.stored else KL
+                sk = _STORE_CLS[i.op]
                 blk_v.ins.append(Ins(O.vstore, KW, R, self._vmap(i.arg0, sk), self._smap(i.arg1)))
+            elif kind == _KVPASS:
+                x.v = self._vmap(i.arg0, i.cls)
             elif kind == _KVEC:
                 x.v = self._emit_ins(
                     blk_v,
-                    _VEC_OP[i.op, i.cls],
+                    _vecop(i.op, i.cls, elem_bytes, has_vmulw),
                     KV,
                     self._vmap(i.arg0, i.cls),
                     self._vmap(i.arg1, i.cls),
@@ -655,8 +832,12 @@ class _Vectorizer:
             cur = q.vnext
             if not q.isiv:
                 rk = p.cls
-                t_red = self._emit_ins(blk_m, _redvop(q.redop, rk, self._fast_math), rk, cur, R)
+                t_red = self._emit_ins(blk_m, _redvop(q.redop, rk, elem_bytes, self._fast_math), rk, cur, R)
+                if q.red_u8_pre:
+                    t_red = self._emit_ins(blk_m, O.extub, rk, t_red, R)
                 cur = self._emit_ins(blk_m, q.redop, rk, q.init, t_red)
+                if q.red_ext:
+                    cur = self._emit_ins(blk_m, q.red_ext, rk, cur, R)
             p.blk = [blk_g, blk_m, blk_l]
             p.arg = [q.init, cur, q.next_]
 

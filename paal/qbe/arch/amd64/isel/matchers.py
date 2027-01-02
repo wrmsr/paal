@@ -11,6 +11,7 @@ from ....ir.ops import is_atomic_store
 from ....ir.ops import is_ext
 from ....ir.ops import is_load
 from ....ir.ops import is_store
+from ....ir.ops import is_vred
 from ....ir.ops import is_xsel
 from ....ir.types import CADDR
 from ....ir.types import CBITS
@@ -191,6 +192,7 @@ SATOMIC_RMW = 13
 SCMPXCHG = 14
 SPOPCNT = 15
 SVSPLAT = 16
+SVRED = 17
 
 
 def _selkind(op: int) -> int:
@@ -218,9 +220,11 @@ def _selkind(op: int) -> int:
         return SSTORE
     if is_load(op) or op == O.vload or is_atomic_load(op):
         return SLOAD
-    if op in (O.vsplatl, O.vsplatd):
+    if O.vsplatl <= op <= O.vsplatb:
         return SVSPLAT
-    if O.vaddl <= op <= O.vredaddd:
+    if is_vred(op):
+        return SVRED
+    if O.vaddl <= op <= O.vsubb or op == O.vget0:
         return SEMIT
 
     if op in (

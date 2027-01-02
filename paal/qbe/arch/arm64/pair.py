@@ -16,6 +16,7 @@ from ...ir.ops import O
 from ...ir.ops import is_atomic_op
 from ...ir.ops import is_load
 from ...ir.ops import is_store
+from ...ir.ops import is_vred
 from ...ir.types import CBITS
 from ...ir.types import KD
 from ...ir.types import KL
@@ -65,10 +66,7 @@ _PURE_STOP_OPS: ta.AbstractSet[int] = frozenset((
     O.jtaddr,
     O.vload,
     O.vstore,
-    O.vredaddl,
-    O.vredandl,
-    O.vredorl,
-    O.vredxorl,
+    *(op for op in range(NOP) if is_vred(op)),
     *(op for op in range(NOP) if is_atomic_op(op)),
 ))
 

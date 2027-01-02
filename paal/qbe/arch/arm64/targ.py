@@ -74,6 +74,7 @@ def _arm64_common() -> dict:
         cansel=True,
         scaled_mem_offsets=True,
         vbytes=16,
+        has_vmulw=True,
     )
 
 

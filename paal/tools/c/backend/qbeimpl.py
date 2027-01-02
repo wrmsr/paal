@@ -23,6 +23,7 @@ from ....qbe.frontend import il
 from ....qbe.ir.check import nn
 from ....qbe.ir.options import CompileOptions
 from ....qbe.ir.types import Target as QbeTarget
+from ....targets import CPU_CAP_AMD64_AVX2
 from ....targets import CPU_CAP_AMD64_POPCNT
 from ..configs import OptimizeConfig
 from ..configs import SymbolVisibility
@@ -129,10 +130,11 @@ def _apply_weak_bindings(asm_module: AsmModule, ir_module: IrModule, qbe_target:
 def _resolve_qbe_target(target: TargetSpec, *, target_cpu_caps: int = 0) -> QbeTarget:
     name = target.qbe_target
     popcnt = bool(target_cpu_caps & CPU_CAP_AMD64_POPCNT)
+    avx2 = bool(target_cpu_caps & CPU_CAP_AMD64_AVX2)
     if name == 'amd64_sysv':
-        return amd64_targ.t_amd64_sysv(popcnt=popcnt)
+        return amd64_targ.t_amd64_sysv(popcnt=popcnt, avx2=avx2)
     if name == 'amd64_apple':
-        return amd64_targ.t_amd64_apple(popcnt=popcnt)
+        return amd64_targ.t_amd64_apple(popcnt=popcnt, avx2=avx2)
     if name == 'arm64':
         return arm64_targ.t_arm64(lse=False)
     if name == 'arm64_apple':

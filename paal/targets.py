@@ -16,6 +16,7 @@ from .utils import dataclasses as dc
 CPU_CAP_BASELINE: int = 0
 CPU_CAP_ARM64_LSE: int = 1 << 0
 CPU_CAP_AMD64_POPCNT: int = 1 << 0
+CPU_CAP_AMD64_AVX2: int = 1 << 1
 
 _ARCH_CPU_CAP_NAMES: dict[str, tuple[tuple[int, str], ...]] = {
     'arm64': (
@@ -23,12 +24,14 @@ _ARCH_CPU_CAP_NAMES: dict[str, tuple[tuple[int, str], ...]] = {
     ),
     'amd64': (
         (CPU_CAP_AMD64_POPCNT, 'popcnt'),
+        (CPU_CAP_AMD64_AVX2, 'avx2'),
     ),
 }
 
 
 _LINUX_ARM64_LSE: bool | None = None
 _AMD64_POPCNT: bool | None = None
+_AMD64_AVX2: bool | None = None
 
 
 def _probe_linux_arm64_lse() -> bool:
@@ -80,6 +83,36 @@ def _probe_amd64_popcnt(plat: str) -> bool:
     return found
 
 
+def _probe_amd64_avx2(plat: str) -> bool:
+    global _AMD64_AVX2  # noqa: PLW0603
+    cached = _AMD64_AVX2
+    if cached is not None:
+        return cached
+    found = False
+    if platform.machine() in ('x86_64', 'AMD64'):
+        if plat == 'darwin':
+            try:
+                out = subprocess.check_output(
+                    ['sysctl', '-n', 'hw.optional.avx2_0'],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                ).strip()
+                found = out == '1'
+            except (OSError, subprocess.SubprocessError):
+                pass
+        else:
+            try:
+                with open('/proc/cpuinfo', encoding='ascii', errors='ignore') as f:
+                    for line in f:
+                        if line.startswith('flags'):
+                            found = 'avx2' in line.split()
+                            break
+            except OSError:
+                pass
+    _AMD64_AVX2 = found
+    return found
+
+
 def baseline_cpu_caps(arch: str, platform_name: str) -> int:
     """
     Lowest-supported portable CPU capability bitmask for distributed wheels on `(arch, platform_name)`.
@@ -104,9 +137,12 @@ def host_cpu_caps(arch: str, platform_name: str | None = None) -> int:
             return CPU_CAP_ARM64_LSE
         return CPU_CAP_BASELINE
     if arch == 'amd64':
+        caps = CPU_CAP_BASELINE
         if _probe_amd64_popcnt(plat):
-            return CPU_CAP_AMD64_POPCNT
-        return CPU_CAP_BASELINE
+            caps |= CPU_CAP_AMD64_POPCNT
+        if _probe_amd64_avx2(plat):
+            caps |= CPU_CAP_AMD64_AVX2
+        return caps
     return CPU_CAP_BASELINE
 
 

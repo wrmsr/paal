@@ -7,6 +7,8 @@ import pytest
 from ....asm.linking import Amd64Linker
 from ....asm.linking import link_module
 from ....asm.tests.tools.jit import map_executable
+from ....targets import CPU_CAP_AMD64_AVX2
+from ....targets import host_cpu_caps
 from ....utils import marshal as msh
 from ..configs import CompileConfig
 from ..configs import OptimizeConfig
@@ -39,6 +41,61 @@ double dot_c(double *a, double *b, long n) {
     double s = 0.0;
     for (long i = 0; i < n; i++) {
         s += a[i] * b[i];
+    }
+    return s;
+}
+"""
+
+_NARROW_C_SRC = """
+typedef unsigned char u8;
+typedef signed char i8;
+
+void add_i32_c(int *a, int *b, int *c, long n) {
+    for (long i = 0; i < n; i++) {
+        c[i] = a[i] + b[i];
+    }
+}
+
+int dot_i32_c(int *a, int *b, long n) {
+    int s = 0;
+    for (long i = 0; i < n; i++) {
+        s += a[i] * b[i];
+    }
+    return s;
+}
+
+void fma_f32_c(float *a, float *b, float *c, long n, float k) {
+    for (long i = 0; i < n; i++) {
+        c[i] = a[i] * b[i] + k;
+    }
+}
+
+float dot_f32_c(float *a, float *b, long n) {
+    float s = 0.0f;
+    for (long i = 0; i < n; i++) {
+        s += a[i] * b[i];
+    }
+    return s;
+}
+
+void add_u8_c(u8 *a, u8 *b, u8 *c, long n, u8 k) {
+    for (long i = 0; i < n; i++) {
+        c[i] = (u8)((a[i] + b[i]) ^ k);
+    }
+}
+
+u8 sum_u8_c(u8 *a, long n) {
+    u8 s = 3;
+    for (long i = 0; i < n; i++) {
+        s = (u8)(s + a[i]);
+    }
+    return s;
+}
+
+i8 sum_i8_c(i8 *a, long n) {
+    i8 s = -5;
+    for (long i = 0; i < n; i++) {
+        s = (i8)(s + a[i]);
     }
     return s;
 }
@@ -141,5 +198,141 @@ def test_c_vectorized_live_execution_disjoint_and_overlapping():
         for i in range(15):
             ov_exp[i + 1] = ov_exp[i] * 2.0 + 0.5
         assert list(ov_got) == ov_exp
+    finally:
+        exe.close()
+
+
+@pytest.mark.parametrize(('label', 'targ_fn', 'caps', 'expect_toks', 'forbid_toks'), [
+    (
+        'amd64_sse2',
+        target_linux_amd64,
+        0,
+        ('paddd', 'mulps', 'paddb', 'psrldq'),
+        ('vpmulld', 'vzeroupper', 'pmulld'),
+    ),
+    (
+        'amd64_avx2',
+        target_linux_amd64,
+        CPU_CAP_AMD64_AVX2,
+        ('vpaddd', 'vpmulld', 'vmulps', 'vpaddb', 'vpsrldq', 'vzeroupper'),
+        (),
+    ),
+    (
+        'arm64_neon',
+        target_linux_arm64,
+        0,
+        ('add\tv', 'mul\tv', 'fmul\tv', 'addv\ts', 'addv\tb', 'faddp\ts'),
+        (),
+    ),
+])
+def test_c_narrow_and_avx2_codegen(label, targ_fn, caps, expect_toks, forbid_toks):
+    drv = CompilerDriver()
+    res = drv.compile_unit(
+        SourceInput('narrow.c', _NARROW_C_SRC),
+        config=CompileConfig(
+            target=targ_fn(),
+            target_cpu_caps=caps,
+            optimize=OptimizeConfig(level=2, vectorize=True, vectorize_fast_math=True),
+            emit_asm_text=True,
+        ),
+    )
+    asm = res.unit.asm_text or ''
+    for tok in expect_toks:
+        assert tok in asm, f'{label} missing {tok!r}'
+    for tok in forbid_toks:
+        assert tok not in asm, f'{label} unexpectedly emitted {tok!r}'
+
+
+@pytest.mark.skipif(host_target().qbe_target != 'amd64_sysv', reason='native amd64_sysv C JIT execution')
+@pytest.mark.parametrize('use_avx2', [False, True])
+def test_c_narrow_and_avx2_live_execution(use_avx2):
+    if use_avx2 and not (host_cpu_caps('amd64') & CPU_CAP_AMD64_AVX2):
+        pytest.skip('host CPU does not advertise AVX2')
+    drv = CompilerDriver()
+    caps = CPU_CAP_AMD64_AVX2 if use_avx2 else 0
+    cfg = CompileConfig(
+        target=target_linux_amd64(),
+        target_cpu_caps=caps,
+        optimize=OptimizeConfig(level=2, vectorize=True, vectorize_fast_math=True),
+    )
+    res = drv.compile_unit(SourceInput('all.c', _VEC_C_SRC + '\n' + _NARROW_C_SRC), config=cfg)
+    mod = res.unit.asm_module
+
+    probe = link_module(Amd64Linker(), mod, base=0)
+    exe = map_executable(bytes(len(probe.data)))
+    try:
+        img = link_module(Amd64Linker(), mod, base=exe.address)
+        exe.write(img.data, 0)
+
+        p = ct.c_void_p
+        fma_c = ct.CFUNCTYPE(None, p, p, p, ct.c_int64, ct.c_double)(img.address_of('fma_c'))
+        add_i32 = ct.CFUNCTYPE(None, p, p, p, ct.c_int64)(img.address_of('add_i32_c'))
+        dot_i32 = ct.CFUNCTYPE(ct.c_int32, p, p, ct.c_int64)(img.address_of('dot_i32_c'))
+        fma_f32 = ct.CFUNCTYPE(None, p, p, p, ct.c_int64, ct.c_float)(img.address_of('fma_f32_c'))
+        dot_f32 = ct.CFUNCTYPE(ct.c_float, p, p, ct.c_int64)(img.address_of('dot_f32_c'))
+        add_u8 = ct.CFUNCTYPE(None, p, p, p, ct.c_int64, ct.c_uint8)(img.address_of('add_u8_c'))
+        sum_u8 = ct.CFUNCTYPE(ct.c_uint8, p, ct.c_int64)(img.address_of('sum_u8_c'))
+        sum_i8 = ct.CFUNCTYPE(ct.c_int8, p, ct.c_int64)(img.address_of('sum_i8_c'))
+
+        def s32(v: int) -> int:
+            v &= 0xFFFFFFFF
+            return v - 0x100000000 if v >= 0x80000000 else v
+
+        def s8(v: int) -> int:
+            v &= 0xFF
+            return v - 256 if v >= 128 else v
+
+        for n in (0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65):
+            # f64
+            da = (ct.c_double * 72)(*[float(i + 1) * 0.25 for i in range(72)])
+            db = (ct.c_double * 72)(*[float((i % 7) - 3) for i in range(72)])
+            dc_buf = (ct.c_double * 72)(*([99.0] * 72))
+            fma_c(ct.addressof(da), ct.addressof(db), ct.addressof(dc_buf), n, 1.5)
+            assert [dc_buf[i] for i in range(n)] == [da[i] * db[i] + 1.5 for i in range(n)]
+            assert all(dc_buf[i] == 99.0 for i in range(n, 72))
+
+            # i32
+            ia = (ct.c_int32 * 72)(*[s32(i * 100003 - 777) for i in range(72)])
+            ib = (ct.c_int32 * 72)(*[s32(i * 7919 + 13) for i in range(72)])
+            ic = (ct.c_int32 * 72)(*([42] * 72))
+            add_i32(ct.addressof(ia), ct.addressof(ib), ct.addressof(ic), n)
+            assert [ic[i] for i in range(n)] == [s32(ia[i] + ib[i]) for i in range(n)]
+            assert all(ic[i] == 42 for i in range(n, 72))
+            exp_di = 0
+            for i in range(n):
+                exp_di = s32(exp_di + s32(ia[i] * ib[i]))
+            assert dot_i32(ct.addressof(ia), ct.addressof(ib), n) == exp_di
+
+            # f32 (exact dyadic quarters)
+            fa = (ct.c_float * 72)(*[float((i % 13) - 6) * 0.5 for i in range(72)])
+            fb = (ct.c_float * 72)(*[float((i % 5) - 2) * 0.25 for i in range(72)])
+            fc = (ct.c_float * 72)(*([77.0] * 72))
+            fma_f32(ct.addressof(fa), ct.addressof(fb), ct.addressof(fc), n, 0.75)
+            assert [fc[i] for i in range(n)] == [float(ct.c_float(fa[i] * fb[i] + 0.75).value) for i in range(n)]
+            assert all(fc[i] == 77.0 for i in range(n, 72))
+            got_df = dot_f32(ct.addressof(fa), ct.addressof(fb), n)
+            exp_df = sum(fa[i] * fb[i] for i in range(n))
+            assert math.isclose(got_df, exp_df, rel_tol=1e-5, abs_tol=1e-5)
+
+            # u8 & i8
+            ua = (ct.c_uint8 * 72)(*[(i * 37 + 11) & 0xFF for i in range(72)])
+            ub = (ct.c_uint8 * 72)(*[(i * 53 + 7) & 0xFF for i in range(72)])
+            uc = (ct.c_uint8 * 72)(*([0xEE] * 72))
+            add_u8(ct.addressof(ua), ct.addressof(ub), ct.addressof(uc), n, 0xA5)
+            assert [uc[i] for i in range(n)] == [((ua[i] + ub[i]) ^ 0xA5) & 0xFF for i in range(n)]
+            assert all(uc[i] == 0xEE for i in range(n, 72))
+            assert sum_u8(ct.addressof(ua), n) == (3 + sum(ua[i] for i in range(n))) & 0xFF
+
+            sa = (ct.c_int8 * 72)(*[s8(i * 41 - 100) for i in range(72)])
+            assert sum_i8(ct.addressof(sa), n) == s8(-5 + sum(sa[i] for i in range(n)))
+
+        # Overlapping u8 c == a + 17 (within 32-byte AVX2 window -> runtime alias guard must fall back!).
+        ov_u = (ct.c_uint8 * 96)(*[(i * 19 + 5) & 0xFF for i in range(96)])
+        ov_exp = list(ov_u)
+        ub2 = (ct.c_uint8 * 96)(*[(i * 7 + 1) & 0xFF for i in range(96)])
+        add_u8(ct.addressof(ov_u), ct.addressof(ub2), ct.addressof(ov_u) + 17, 65, 0x3C)
+        for i in range(65):
+            ov_exp[i + 17] = ((ov_exp[i] + ub2[i]) ^ 0x3C) & 0xFF
+        assert list(ov_u) == ov_exp
     finally:
         exe.close()
