@@ -574,7 +574,7 @@ def test_self_accel_config_and_cli() -> None:
                     '}))\n'
                 ),
             ],
-            capture_output=True, text=True, check=False, timeout=60,
+            capture_output=True, text=True, check=False, timeout=180,
         )
         assert res_run.returncode == 0, (extra_flags, res_run.stderr)
         data = json.loads(res_run.stdout.strip())

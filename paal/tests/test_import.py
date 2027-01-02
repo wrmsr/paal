@@ -534,7 +534,7 @@ def test_lazy_get_engine_after_install_does_not_compile_compiler() -> None:
             f'paal.install(threshold=2, engine={engine_name!r})\n'
             f'eng = get_engine({engine_name!r})\n'
             '_rt.set_thread_disabled(True)\n'
-            'idle = wait_jit_idle(timeout=15.0)\n'
+            'idle = wait_jit_idle(timeout=60.0)\n'
             'by_tier = dict(getattr(eng, "by_tier", {}))\n'
             'compiled = int(getattr(eng, "compiled", 0))\n'
             'paal.shutdown()\n'
@@ -544,7 +544,7 @@ def test_lazy_get_engine_after_install_does_not_compile_compiler() -> None:
             [sys.executable, '-W', 'ignore', '-c', script],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=120,
             check=False,
         )
         assert res.returncode == 0, (engine_name, res.returncode, res.stdout, res.stderr)

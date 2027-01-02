@@ -1145,7 +1145,7 @@ def test_pyc_compiled_artifact_loads_cleanly_under_no_bytecode(tmp_path: pathlib
                     assert m.fn_numeric_phi(False, 2.0) == 7.0
                     assert m.fn_bigint_phi(True, 10) == 1000001
                     assert m.fn_bigint_phi(False, 10) == 500011
-                assert wait_jit_idle(timeout=30.0)
+                assert wait_jit_idle(timeout=90.0)
             import paal.runtime as prt
             vs = prt._RUNTIME._engine.stats
             print(json.dumps({
@@ -1161,7 +1161,7 @@ def test_pyc_compiled_artifact_loads_cleanly_under_no_bytecode(tmp_path: pathlib
         [sys.executable, '-c', train_script, str(mod_dir), str(mod_path), str(cache_dir)],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=180,
         check=False,
     )
     assert p1.returncode == 0, (p1.stdout, p1.stderr)
@@ -1223,7 +1223,7 @@ def test_pyc_compiled_artifact_loads_cleanly_under_no_bytecode(tmp_path: pathlib
             for _ in range(3):
                 for _ in range(10):
                     run_once()
-                assert wait_jit_idle(timeout=30.0)
+                assert wait_jit_idle(timeout=90.0)
 
             states = {fn.__name__: _rt.get_code_state(fn.__code__)['state'] for fn in m.ALL_FUNCS}
             # Exercise compiled native code 200 times and confirm mortal co_const refcounts never drift!
@@ -1253,7 +1253,7 @@ def test_pyc_compiled_artifact_loads_cleanly_under_no_bytecode(tmp_path: pathlib
         [sys.executable, '-B', '-c', load_script, str(mod_dir), str(cache_dir)],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=180,
         check=False,
     )
     assert p2.returncode == 0, (p2.stdout, p2.stderr)

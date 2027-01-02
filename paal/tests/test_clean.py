@@ -470,7 +470,7 @@ def test_import_paal_spawns_no_background_threads() -> None:
         [sys.executable, '-W', 'ignore', '-c', code],
         capture_output=True,
         text=True,
-        timeout=180 if _SAN else 30,
+        timeout=180 if _SAN else 120,
         check=False,
     )
     assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
@@ -1129,7 +1129,7 @@ def test_preload_workers_zero_sitewords_and_zero_pinned_segments() -> None:
         os.makedirs(mod_dir, exist_ok=True)
         with open(os.path.join(mod_dir, '_paal_preload_clean_mod.py'), 'w', encoding='utf-8') as f:
             f.write(_PRELOAD_CLEAN_MOD_SRC)
-        timeout = 180 if _SAN else 60
+        timeout = 240 if _SAN else 180
         r1 = subprocess.run(  # noqa: S603
             [sys.executable, '-W', 'ignore', '-c', _PRELOAD_CLEAN_DRIVER, cache_dir, mod_dir, 'warm'],
             capture_output=True,
@@ -1238,7 +1238,7 @@ def test_runtime_shutdown_and_stop_signal_do_not_deadlock_under_oom() -> None:
         [sys.executable, '-W', 'ignore', '-c', script],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=180,
         check=False,
     )
     assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)

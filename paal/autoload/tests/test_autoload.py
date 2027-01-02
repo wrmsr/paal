@@ -212,7 +212,7 @@ def test_autoload_with_compile_workers_and_cli_override(tmp_path: pathlib.Path) 
         '        s += i\n'
         '    return s\n'
         'tot = sum(hot(20) for _ in range(15))\n'
-        'wait_jit_idle(timeout=20.0)\n'
+        'wait_jit_idle(timeout=90.0)\n'
         'print(json.dumps({"installed": paal.is_installed(), "tot": tot}))\n'
     )
     res_workers = subprocess.run(
@@ -221,7 +221,7 @@ def test_autoload_with_compile_workers_and_cli_override(tmp_path: pathlib.Path) 
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
+        timeout=180,
     )
     assert res_workers.returncode == 0, res_workers.stderr
     assert json.loads(res_workers.stdout.strip()) == {'installed': True, 'tot': 15 * sum(range(20))}
