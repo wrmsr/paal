@@ -90,7 +90,7 @@ class BuiltinLowering:
         super().__init__()
 
         self.arrays = ArrayLowering(mir, assets, locks, guards, callouts)
-        self.bytes = BytesLowering(mir, assets, guards, callouts)
+        self.bytes = BytesLowering(mir, assets, locks, guards, callouts)
         self.contains = ContainsLowering(mir, assets, guards)
         self.dicts = DictLowering(mir, assets, guards, callouts)
         self.guards = GuardLowering(mir, assets, guards)

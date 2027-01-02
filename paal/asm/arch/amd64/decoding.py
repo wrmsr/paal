@@ -926,6 +926,10 @@ def decode_amd64_instruction(data: bytes, pos: int = 0) -> _Decoded:  # noqa: C9
         if suffix_len and data[pos:pos + suffix_len] != suffix:
             continue
         dec = dec_fn(data, start, pos, n, last_op, rex_r, rex_x, rex_b, bool(pfx & 8))
+        if not has_rex:
+            for opnd in dec.inst.operands:
+                if isinstance(opnd, Amd64Register) and opnd.needs_rex:
+                    raise DecodingError(f'legacy high-byte register without REX at offset {start}')
         if pfx & (32 | 64):
             return _attach_segment(dec, pfx)
         return dec

@@ -1423,7 +1423,7 @@ class LoopLowering:
         done_lbls: list[str] = [done0] + [mir.cont(cold=strict) for _ in range(1, k)]
 
         def _needs_fetch_leave(j: int) -> bool:
-            if kinds[j] in (range, array.array):
+            if kinds[j] is range or kinds[j] is array.array:
                 return True
             return (
                 has_raw_locks and

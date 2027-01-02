@@ -2273,13 +2273,13 @@ class BytesItem(Op):
 class ByteArrayItem(Op):
     """
     `args[0][args[1]]` for exact `bytearray` and a machine int: free-threaded inline byte load returning `0..255`
-    as an unboxed machine int, or leaves through `state` (or lands on `landing`) on out-of-bounds.
+    as an unboxed machine int, or leaves through `state` (or lands on `landing`) on out-of-bounds. Optional hoisted
+    args `[2, 3]` carry `(ArrayBuf('ba'), ArrayLen)`.
     """
 
     landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     rep: Rep | None = Rep.INT
 
-    ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
 
     def attrs(self) -> str:
@@ -2291,13 +2291,17 @@ class ByteArrayItem(Op):
 class StoreByteArrayItem(Op):
     """
     `args[0][args[1]] = args[2]` for exact `bytearray`, machine int index, and machine int byte value `0..255`:
-    free-threaded inline byte store, or leaves through `state` on out-of-bounds or out-of-range byte value.
+    free-threaded inline byte store, or leaves through `state` on out-of-bounds or out-of-range byte value. Optional
+    hoisted args `[3, 4]` carry `(ArrayBuf('ba'), ArrayLen)`.
     """
 
+    val_fits: int = 0  # bit 0: 0..255 (from `AnalyzeIntRanges`)
     rep: Rep | None = None
 
-    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
     LEAVES = True
+
+    def attrs(self) -> str:
+        return f'fits={self.val_fits}' if self.val_fits else ''
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

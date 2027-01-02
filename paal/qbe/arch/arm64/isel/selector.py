@@ -24,6 +24,7 @@ from ....ir.ops import is_atomic_op
 from ....ir.ops import is_atomic_store
 from ....ir.ops import is_load
 from ....ir.ops import is_store
+from ....ir.ops import is_vshift
 from ....ir.ops import optab
 from ....ir.options import DEFAULT_OPTIONS
 from ....ir.options import CompileOptions
@@ -527,7 +528,7 @@ class _Arm64Isel:
         elif rt != RTMP or tmp[rv].slot != -1:
             i.arg0 = self._fixarg(r, acls[0][k], False, fn)
 
-        if imm:
+        if imm or is_vshift(i.op):
             return
         r = i.arg1
         rt = ref_type(r)

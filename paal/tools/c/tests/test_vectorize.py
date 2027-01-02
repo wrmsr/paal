@@ -336,3 +336,191 @@ def test_c_narrow_and_avx2_live_execution(use_avx2):
         assert list(ov_u) == ov_exp
     finally:
         exe.close()
+
+
+_EXTENDED_C_SRC = """
+typedef short i16;
+typedef unsigned short u16;
+typedef unsigned char u8;
+
+void mix_i16_c(i16 *a, i16 *b, i16 *c, int n) {
+    for (int i = 0; i < n; i++) {
+        c[i] = (i16)((-(a[i] * b[i] + a[i] - b[i])) << 1);
+    }
+}
+
+void shift_u16_c(u16 *a, u16 *c, unsigned int n) {
+    for (unsigned int i = 0; i < n; i++) {
+        c[i] = (u16)(a[i] >> 5);
+    }
+}
+
+void sar_i16_c(i16 *a, i16 *c, int n) {
+    for (int i = 0; i < n; i++) {
+        c[i] = (i16)(a[i] >> 4);
+    }
+}
+
+i16 sum_i16_c(i16 *a, int n) {
+    i16 s = -7;
+    for (int i = 0; i < n; i++) {
+        s = (i16)(s + a[i]);
+    }
+    return s;
+}
+
+void clamp_i16_c(i16 *a, i16 *c, int n) {
+    for (int i = 0; i < n; i++) {
+        i16 x = a[i];
+        i16 t = x > -100 ? x : -100;
+        c[i] = t < 100 ? t : 100;
+    }
+}
+
+void min_u8_c(u8 *a, u8 *b, u8 *c, int n) {
+    for (int i = 0; i < n; i++) {
+        u8 x = a[i], y = b[i];
+        c[i] = x < y ? x : y;
+    }
+}
+
+void max_i32_c(int *a, int *b, int *c, int n) {
+    for (int i = 0; i < n; i++) {
+        int x = a[i], y = b[i];
+        c[i] = x > y ? x : y;
+    }
+}
+
+void ptr_neg_add_d_c(double *a, double *b, double *c, double *end) {
+    for (; a < end; a++, b++, c++) {
+        *c = -(*a + *b);
+    }
+}
+
+void relu_f32_c(float *a, float *c, int n) {
+    for (int i = 0; i < n; i++) {
+        float x = a[i];
+        c[i] = x > 0.0f ? x : 0.0f;
+    }
+}
+"""
+
+
+@pytest.mark.parametrize(('label', 'targ_fn', 'caps', 'expect_toks'), [
+    (
+        'amd64_sse2',
+        target_linux_amd64,
+        0,
+        ('pmullw', 'psllw', 'psrlw', 'psraw', 'pminsw', 'pmaxsw', 'pminub', 'maxps'),
+    ),
+    (
+        'amd64_avx2',
+        target_linux_amd64,
+        CPU_CAP_AMD64_AVX2,
+        ('vpmullw', 'vpsllw', 'vpsrlw', 'vpsraw', 'vpminsw', 'vpmaxsw', 'vpminub', 'vpmaxsd', 'vmaxps', 'vzeroupper'),
+    ),
+    (
+        'arm64_neon',
+        target_linux_arm64,
+        0,
+        ('mul\tv', 'shl\tv', 'ushr\tv', 'sshr\tv', 'smin\tv', 'smax\tv', 'umin\tv', 'fmax\tv', 'addv\th'),
+    ),
+])
+def test_c_extended_loops_codegen(label, targ_fn, caps, expect_toks):
+    drv = CompilerDriver()
+    res = drv.compile_unit(
+        SourceInput('ext.c', _EXTENDED_C_SRC),
+        config=CompileConfig(
+            target=targ_fn(),
+            target_cpu_caps=caps,
+            optimize=OptimizeConfig(level=2, vectorize=True, vectorize_fast_math=True),
+            emit_asm_text=True,
+        ),
+    )
+    asm = res.unit.asm_text or ''
+    for tok in expect_toks:
+        assert tok in asm, f'{label} missing {tok!r}'
+
+
+@pytest.mark.skipif(host_target().qbe_target != 'amd64_sysv', reason='native amd64_sysv C JIT execution')
+@pytest.mark.parametrize('use_avx2', [False, True])
+def test_c_extended_loops_live_execution(use_avx2):
+    if use_avx2 and not (host_cpu_caps('amd64') & CPU_CAP_AMD64_AVX2):
+        pytest.skip('host CPU does not advertise AVX2')
+    drv = CompilerDriver()
+    cfg = CompileConfig(
+        target=target_linux_amd64(),
+        target_cpu_caps=CPU_CAP_AMD64_AVX2 if use_avx2 else 0,
+        optimize=OptimizeConfig(level=2, vectorize=True, vectorize_fast_math=True),
+    )
+    res = drv.compile_unit(SourceInput('ext.c', _EXTENDED_C_SRC), config=cfg)
+    mod = res.unit.asm_module
+
+    probe = link_module(Amd64Linker(), mod, base=0)
+    exe = map_executable(bytes(len(probe.data)))
+    try:
+        img = link_module(Amd64Linker(), mod, base=exe.address)
+        exe.write(img.data, 0)
+
+        p = ct.c_void_p
+        mix_i16 = ct.CFUNCTYPE(None, p, p, p, ct.c_int32)(img.address_of('mix_i16_c'))
+        sh_u16 = ct.CFUNCTYPE(None, p, p, ct.c_uint32)(img.address_of('shift_u16_c'))
+        sar_i16 = ct.CFUNCTYPE(None, p, p, ct.c_int32)(img.address_of('sar_i16_c'))
+        sum_i16 = ct.CFUNCTYPE(ct.c_int16, p, ct.c_int32)(img.address_of('sum_i16_c'))
+        clamp_i16 = ct.CFUNCTYPE(None, p, p, ct.c_int32)(img.address_of('clamp_i16_c'))
+        min_u8 = ct.CFUNCTYPE(None, p, p, p, ct.c_int32)(img.address_of('min_u8_c'))
+        max_i32 = ct.CFUNCTYPE(None, p, p, p, ct.c_int32)(img.address_of('max_i32_c'))
+        ptr_neg = ct.CFUNCTYPE(None, p, p, p, p)(img.address_of('ptr_neg_add_d_c'))
+        relu_f = ct.CFUNCTYPE(None, p, p, ct.c_int32)(img.address_of('relu_f32_c'))
+
+        def s16(v: int) -> int:
+            v &= 0xFFFF
+            return v - 0x10000 if v >= 0x8000 else v
+
+        for n in (0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65):
+            ha = (ct.c_int16 * 72)(*[s16(i * 1337 - 15000) for i in range(72)])
+            hb = (ct.c_int16 * 72)(*[s16(i * 733 + 5000) for i in range(72)])
+            hc = (ct.c_int16 * 72)(*([999] * 72))
+            mix_i16(ct.addressof(ha), ct.addressof(hb), ct.addressof(hc), n)
+            assert [hc[i] for i in range(n)] == [s16((-(ha[i] * hb[i] + ha[i] - hb[i])) << 1) for i in range(n)]
+            assert all(hc[i] == 999 for i in range(n, 72))
+
+            ua = (ct.c_uint16 * 72)(*[(i * 2111 + 30000) & 0xFFFF for i in range(72)])
+            uc = (ct.c_uint16 * 72)(*([0xBEEF] * 72))
+            sh_u16(ct.addressof(ua), ct.addressof(uc), n)
+            assert [uc[i] for i in range(n)] == [ua[i] >> 5 for i in range(n)]
+
+            sc = (ct.c_int16 * 72)()
+            sar_i16(ct.addressof(ha), ct.addressof(sc), n)
+            assert [sc[i] for i in range(n)] == [ha[i] >> 4 for i in range(n)]
+
+            assert sum_i16(ct.addressof(ha), n) == s16(-7 + sum(ha[i] for i in range(n)))
+
+            cc = (ct.c_int16 * 72)()
+            clamp_i16(ct.addressof(ha), ct.addressof(cc), n)
+            assert [cc[i] for i in range(n)] == [max(-100, min(100, ha[i])) for i in range(n)]
+
+            ba = (ct.c_uint8 * 72)(*[(i * 37 + 11) & 0xFF for i in range(72)])
+            bb = (ct.c_uint8 * 72)(*[(i * 53 + 7) & 0xFF for i in range(72)])
+            bc = (ct.c_uint8 * 72)()
+            min_u8(ct.addressof(ba), ct.addressof(bb), ct.addressof(bc), n)
+            assert [bc[i] for i in range(n)] == [min(ba[i], bb[i]) for i in range(n)]
+
+            ia = (ct.c_int32 * 72)(*[i * 100003 - 2000000 for i in range(72)])
+            ib = (ct.c_int32 * 72)(*[i * 7919 - 500000 for i in range(72)])
+            ic = (ct.c_int32 * 72)()
+            max_i32(ct.addressof(ia), ct.addressof(ib), ct.addressof(ic), n)
+            assert [ic[i] for i in range(n)] == [max(ia[i], ib[i]) for i in range(n)]
+
+            da = (ct.c_double * 72)(*[float((i % 9) - 4) * 0.5 for i in range(72)])
+            db = (ct.c_double * 72)(*[float((i % 5) - 2) * 0.25 for i in range(72)])
+            dc = (ct.c_double * 72)()
+            ptr_neg(ct.addressof(da), ct.addressof(db), ct.addressof(dc), ct.addressof(da) + n * 8)
+            assert [dc[i] for i in range(n)] == [-(da[i] + db[i]) for i in range(n)]
+
+            fa = (ct.c_float * 72)(*[float((i % 11) - 5) * 0.5 for i in range(72)])
+            fc = (ct.c_float * 72)()
+            relu_f(ct.addressof(fa), ct.addressof(fc), n)
+            assert [fc[i] for i in range(n)] == [max(fa[i], 0.0) for i in range(n)]
+    finally:
+        exe.close()

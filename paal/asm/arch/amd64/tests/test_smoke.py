@@ -47,3 +47,14 @@ def test_decode_rejects_register_form_lea():
     for raw in (b'\x8d\xc1', b'\x66\x8d\xc1', b'\x48\x8d\xc1', b'\x4b\x8d\xe4'):
         with pytest.raises(DecodingError):
             dec(raw)
+
+
+def test_decode_rejects_legacy_high_byte_registers_without_rex():
+    # Without a REX prefix, 8-bit register encodings 4..7 address ah/ch/dh/bh (unsupported), not spl/bpl/sil/dil.
+    for raw in (b'\x00\xe0', b'\xb4\x05', b'\xc6\xc6\x9d', b'\x88\xe0'):
+        with pytest.raises(DecodingError):
+            dec(raw)
+    # With a REX prefix (0x40), the same encodings validly address spl/bpl/sil/dil.
+    assert dec(b'\x40\x00\xe0').inst == I('addb', (R.SPL, R.AL))
+    assert dec(b'\x40\xb4\x05').inst == I('movb', (5, R.SPL))
+    assert dec(b'\x40\xc6\xc6\x9d').inst == I('movb', (-99, R.SIL))

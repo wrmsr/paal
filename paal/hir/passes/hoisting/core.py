@@ -29,6 +29,7 @@ from ...ir.ops import BuildList
 from ...ir.ops import BuildTuple
 from ...ir.ops import ByteArrayExtend
 from ...ir.ops import ByteArrayExtendZero
+from ...ir.ops import ByteArrayItem
 from ...ir.ops import ByteArrayNew
 from ...ir.ops import CallC
 from ...ir.ops import Close
@@ -68,6 +69,7 @@ from ...ir.ops import Release
 from ...ir.ops import Resumed
 from ...ir.ops import StoreArrayDouble
 from ...ir.ops import StoreArrayInt
+from ...ir.ops import StoreByteArrayItem
 from ...ir.ops import StoreField
 from ...ir.ops import StoreListInt
 from ...ir.ops import StoreListSlice
@@ -461,7 +463,9 @@ def _hoist_bytearray_views(
         for op in b.ops:
             if not (
                     (isinstance(op, StructUnpackByteArray) and len(op.args) == 2) or
-                    (isinstance(op, StructPackInto) and len(op.args) == 2 + len(op.plan.fields))
+                    (isinstance(op, StructPackInto) and len(op.args) == 2 + len(op.plan.fields)) or
+                    (isinstance(op, ByteArrayItem) and len(op.args) == 2 and op.landing is None) or
+                    (isinstance(op, StoreByteArrayItem) and len(op.args) == 3)
             ):
                 continue
 

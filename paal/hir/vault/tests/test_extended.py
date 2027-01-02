@@ -834,3 +834,67 @@ def test_inline_keys_preseed_and_worker_lease() -> None:
         # Diverging inline key order on SubPlain must fail closed!
         assert sh['sub_preloaded'] is False
         assert sh['tr_preloaded'] is True
+
+
+def test_multiworker_vault_entry_stubs_and_warmup_no_deadlock() -> None:
+    """
+    Regression test for multi-worker Vault AB-BA deadlock: `ensure_cached_entry_stubs` and `warm_vault_loader`/
+    `warm_vault_compiler` must never hold `_STUBS_LOCK` or `_WARM_LOCK` across `run_clean(...)` while another worker
+    dispatches `try_load_clean` (`warm_vault_loader()` + `try_load_cached_entry_stubs()`) onto the clean thread.
+    """
+
+    runner = textwrap.dedent("""
+        import json, sys, threading, time
+        import paal, paal.runtime
+        from paal.hir.vault import CacheConfig, register_engine
+
+        cache_dir = sys.argv[1]
+        cfg = CacheConfig(cache_dir=cache_dir, use_reloc_worker=True)
+        eng = register_engine(cfg, name="hir-mw-deadlock")
+        paal.install(engine="hir-mw-deadlock", threshold=2, compile_workers=4, direct_entries=True)
+        try:
+            fns = []
+            for k in range(16):
+                ns = {}
+                exec(f"def f_{k}(n):\\n s = 0\\n for i in range(n): s += (i * {k + 1}) ^ 7\\n return s\\n", ns)
+                fns.append(ns[f"f_{k}"])
+            # Hammer all 16 functions concurrently so worker threads simultaneously trigger `try_load_clean`
+            # on the clean thread and `ensure_cached_entry_stubs` / `warm_vault_*` on worker threads.
+            errs = []
+            bar = threading.Barrier(4)
+            def _worker(tid):
+                try:
+                    bar.wait(timeout=10.0)
+                    for r in range(6):
+                        for fn in fns[tid::4]:
+                            fn(10 + r)
+                except BaseException as exc:
+                    errs.append(repr(exc))
+            ts = [threading.Thread(target=_worker, args=(i,)) for i in range(4)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join(timeout=20.0)
+                if t.is_alive():
+                    raise RuntimeError("worker thread hung")
+            deadline = time.perf_counter() + 25.0
+            while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+                time.sleep(0.01)
+            idle = paal.runtime.is_runtime_idle()
+            print("JSON_RESULT:" + json.dumps({"idle": idle, "errs": errs, "cache_errors": eng._cache_errors}))
+        finally:
+            paal.shutdown()
+            eng.close()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        phases = Phases()
+        p = phases.run(runner, d, label='mw_deadlock')
+        assert p.returncode == 0, f'rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+        res = None
+        for ln in p.stdout.splitlines():
+            if ln.startswith('JSON_RESULT:'):
+                res = json.loads(ln[len('JSON_RESULT:'):])
+        assert res is not None, p.stdout + p.stderr
+        assert res['idle'] is True, res
+        assert not res['errs'] and not res['cache_errors'], res

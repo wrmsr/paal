@@ -792,11 +792,19 @@ class MirState(MirEmitter):
     def record_direct_phi_edge(self, phi: Phi, pred_label: str, val: MirValue) -> None:
         self._direct_phi_inc[phi].append((pred_label, val))
 
-    def alloc_viter_and_phi_homes(self, order: list[Block], *, entry_blk: Block | None = None) -> None:
+    def alloc_viter_and_phi_homes(
+            self,
+            order: list[Block],
+            *,
+            entry_blk: Block | None = None,
+            no_direct_phis: ta.AbstractSet[Block] | None = None,
+    ) -> None:
         b = self._b
         vi = self._viter
         order_set = set(order)
         non_jump_targets: set[Block] = set(self._handler_entries.values())
+        if no_direct_phis:
+            non_jump_targets.update(no_direct_phis)
         if entry_blk is not None:
             non_jump_targets.add(entry_blk)
         root_term = self._graph.entry.term

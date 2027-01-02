@@ -114,6 +114,7 @@ from .resuming import CalleeResumer
 from .rules import SKIP_OUT
 from .rules import LowerResult
 from .sitewords import SiteWords
+from .stripmining import plan_strip_mining
 from .termrules import TermLowerCtx
 from .termrules import default_term_matcher
 from .typechecks import TypecheckLowering
@@ -972,7 +973,11 @@ class Lowerer:
         )
 
         self._locks.init_for_order(order)
-        mir.alloc_viter_and_phi_homes(order, entry_blk=entry_blk)
+        sm_plan = plan_strip_mining(mir, order, entry_blk=entry_blk)
+        mir.alloc_viter_and_phi_homes(order, entry_blk=entry_blk, no_direct_phis=sm_plan.hdrs)
+        if sm_plan.loops:
+            sm_plan.alloc_homes(mir)
+            self._ctx.stripmining = sm_plan
         mir.alloc_scratch_and_callee_homes(order)
         self._guards.init_leave_off_home(order)
 

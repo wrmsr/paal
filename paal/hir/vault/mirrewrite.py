@@ -39,6 +39,8 @@ from ...mir.nodes import Value as MirValue
 from ...qbe.lite.bits import wrap64
 from ...qbe.lite.types import StackMapLoc
 from ...sites.caches import GlobalCacheCells
+from ...targets import CPU_CAP_AMD64_AVX2
+from ...targets import CPU_CAP_AMD64_POPCNT
 from ...targets import CPU_CAP_ARM64_LSE
 from ...utils import check
 from ...utils import dataclasses as dc
@@ -753,14 +755,30 @@ def _warm_inproc_backend(arch: str) -> None:
     )
     _get_qbe_tables()
     _get_asm_arches()
-    if arch in ('amd64', 'arm64'):
-        _make_qbe_target(arch)
+    if arch == 'arm64':
+        _make_qbe_target('arm64')
+        _make_qbe_target('arm64', cpu_caps=0)
+        _make_qbe_target('arm64', cpu_caps=CPU_CAP_ARM64_LSE)
+    elif arch == 'amd64':
+        _make_qbe_target('amd64')
+        for caps in (
+            0,
+            CPU_CAP_AMD64_POPCNT,
+            CPU_CAP_AMD64_AVX2,
+            CPU_CAP_AMD64_POPCNT | CPU_CAP_AMD64_AVX2,
+        ):
+            _make_qbe_target('amd64', cpu_caps=caps)
 
 
 def _make_qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
     if arch == 'amd64':
         from ...qbe.arch.amd64 import targ as amd64_targ  # noqa: PLC0415
 
+        if cpu_caps is not None:
+            return amd64_targ.t_amd64_sysv(
+                popcnt=bool(cpu_caps & CPU_CAP_AMD64_POPCNT),
+                avx2=bool(cpu_caps & CPU_CAP_AMD64_AVX2),
+            )
         return amd64_targ.t_amd64_sysv()
 
     if arch == 'arm64':
@@ -916,6 +934,7 @@ def _assemble_relocatable(
         worker: ta.Any = None,
         stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
         ins_memos: InsMemos | None = None,
+        vectorize: bool = False,
 ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]]:
     """
     Compile `fn` + `$__pt` through QBE & ASM into `(text_bytes, pt_offset, arm64_relocs)`.
@@ -930,10 +949,20 @@ def _assemble_relocatable(
         cm = worker.lease() if hasattr(worker, 'lease') else contextlib.nullcontext(worker)
         with cm as cli:
             if hasattr(cli, 'run_mir_reloc'):
-                wres = cli.run_mir_reloc(fn, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
+                wres = cli.run_mir_reloc(
+                    fn, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out, vectorize=vectorize,
+                )
             else:
                 records = _render_reloc_records(fn, n_slots)
-                wres = cli.run(records, fn.name, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
+                wres = cli.run(
+                    records,
+                    fn.name,
+                    n_slots,
+                    arch,
+                    cpu_caps=cpu_caps,
+                    stackmaps_out=stackmaps_out,
+                    vectorize=vectorize,
+                )
         if wres is not None:
             return wres
         check_compile_cancelled()
@@ -947,7 +976,7 @@ def _assemble_relocatable(
     ensure_asm_cache_warmer()
     records = _render_reloc_records(fn, n_slots)
     target = _make_qbe_target(arch, cpu_caps=cpu_caps)
-    opts = CompileOptions.for_jit(trusted_ir=True)
+    opts = CompileOptions.for_jit(trusted_ir=True, vectorize=vectorize)
     emit_state = EmitState()
     memos = ins_memos.memos if isinstance(ins_memos, InsMemoCache) else ins_memos
     if memos is not None:

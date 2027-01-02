@@ -20,11 +20,13 @@ def warm_vault_loader(*, run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.An
 
     if _WARMED_LOADER.is_set():
         return
-    with _WARM_LOCK:
-        if _WARMED_LOADER.is_set():
-            return
 
-        def _do_warm_loader() -> None:
+    # Acquire `_WARM_LOCK` inside the clean-thread callback (never across `run_clean`) because `try_load_clean`
+    # calls `warm_vault_loader()` directly on the clean thread.
+    def _do_warm_loader() -> None:
+        with _WARM_LOCK:
+            if _WARMED_LOADER.is_set():
+                return
             from ...llpy import rtconsts as _rtconsts  # noqa: F401, PLC0415
             from . import loader as _loader  # noqa: PLC0415
             from . import profiles as _profiles  # noqa: F401, PLC0415
@@ -40,12 +42,12 @@ def warm_vault_loader(*, run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.An
             _refs._REF_MATCHER = default_ref_resolver_matcher()  # noqa: SLF001
             _validation._VALIDATION_MATCHER = default_validation_matcher()  # noqa: SLF001
             _loader._SLOT_MATCHER = default_patch_slot_matcher()  # noqa: SLF001
+            _WARMED_LOADER.set()
 
-        if run_clean is not None:
-            run_clean(_do_warm_loader)
-        else:
-            _do_warm_loader()
-        _WARMED_LOADER.set()
+    if run_clean is not None:
+        run_clean(_do_warm_loader)
+    else:
+        _do_warm_loader()
 
 
 def warm_vault_compiler(
@@ -61,11 +63,11 @@ def warm_vault_compiler(
     warm_vault_loader(run_clean=run_clean)
     if _WARMED_COMPILER.is_set() and (not include_backend or _WARMED_BACKEND.is_set()):
         return
-    with _WARM_LOCK:
-        if _WARMED_COMPILER.is_set() and (not include_backend or _WARMED_BACKEND.is_set()):
-            return
 
-        def _do_warm_compiler() -> None:
+    def _do_warm_compiler() -> None:
+        with _WARM_LOCK:
+            if _WARMED_COMPILER.is_set() and (not include_backend or _WARMED_BACKEND.is_set()):
+                return
             if not _WARMED_COMPILER.is_set():
                 from ...llpy import compiler as _llpy_compiler  # noqa: F401, PLC0415
                 from ...llpy.lib import typechecks as _llpy_typechecks  # noqa: F401, PLC0415
@@ -84,6 +86,7 @@ def warm_vault_compiler(
                 _ = (_worker.MirFunction, _worker.StageResult, _worker.QbeDieError, _worker.StackMapLoc)
                 default_flow_type_matcher()
                 default_analyze_op_matcher()
+                _WARMED_COMPILER.set()
             if include_backend and not _WARMED_BACKEND.is_set():
                 from ...llpy.preserve import warm_preserve as _warm_preserve  # noqa: PLC0415
                 from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
@@ -96,14 +99,12 @@ def warm_vault_compiler(
                 _warm_inproc_backend(arch)
                 _warm_preserve(arch)
                 _get_resolve_preserve()
+                _WARMED_BACKEND.set()
 
-        if run_clean is not None:
-            run_clean(_do_warm_compiler)
-        else:
-            _do_warm_compiler()
-        _WARMED_COMPILER.set()
-        if include_backend:
-            _WARMED_BACKEND.set()
+    if run_clean is not None:
+        run_clean(_do_warm_compiler)
+    else:
+        _do_warm_compiler()
 
 
 def warm_vault(*, run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None) -> None:

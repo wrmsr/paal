@@ -106,8 +106,11 @@ from .emitbase import LOGICAL_OPS
 from .emitbase import V31
 from .emitbase import VEC_BIN_OPS
 from .emitbase import VEC_RED_BIT8_OPS
+from .emitbase import VEC_RED_BIT16_OPS
 from .emitbase import VEC_RED_BIT32_OPS
 from .emitbase import VEC_RED_INT_OPS
+from .emitbase import VEC_SHIFT_OPS
+from .emitbase import VEC_UNARY_OPS
 from .emitbase import Arm64EmitBase
 from .emitbase import Arm64EmitEnv
 from .emitbase import Id0Key
@@ -169,15 +172,24 @@ _REGISTER_TABLE = frozendict({
 })
 
 _V16B: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.16b'] for n in range(32))
+_V8H: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.8h'] for n in range(32))
 _V4S: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.4s'] for n in range(32))
 _V2S: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.2s'] for n in range(32))
 _V2D: tuple[Arm64Register, ...] = tuple(_REGISTERS[f'v{n}.2d'] for n in range(32))
+_VARR_REGS: ta.Mapping[str, tuple[Arm64Register, ...]] = frozendict({
+    '2d': _V2D,
+    '4s': _V4S,
+    '8h': _V8H,
+    '16b': _V16B,
+})
 _VD0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.D, 0) for n in range(32))
 _VD1: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.D, 1) for n in range(32))
 _VS0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.S, 0) for n in range(32))
 _VS1: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.S, 1) for n in range(32))
+_VH0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.H, 0) for n in range(32))
 _VB0: tuple[Arm64VecElem, ...] = tuple(Arm64VecElem(n, Arm64VecElemKind.B, 0) for n in range(32))
 _S31 = Arm64Registers.S31
+_H31 = Arm64Registers.H31
 _B31 = Arm64Registers.B31
 
 
@@ -609,6 +621,11 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
             emit('dup', _V4S[vreg_idx(i.to)], _VS0[vreg_idx(i.arg0)])
             return
 
+        if op == O.vsplath:
+            check(is_reg(i.arg0))
+            emit('dup', _V8H[vreg_idx(i.to)], _reg(ref_val(i.arg0), KW))
+            return
+
         if op == O.vsplatb:
             check(is_reg(i.arg0))
             emit('dup', _V16B[vreg_idx(i.to)], _reg(ref_val(i.arg0), KW))
@@ -628,6 +645,12 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
             check(is_reg(i.to))
             emit('addv', _S31, _V4S[vreg_idx(i.arg0)])
             emit('mov', _reg(ref_val(i.to), KW), _VS0[31])
+            return
+
+        if op == O.vredaddh:
+            check(is_reg(i.to))
+            emit('addv', _H31, _V8H[vreg_idx(i.arg0)])
+            emit('umov', _reg(ref_val(i.to), KW), _VH0[31])
             return
 
         if op == O.vredaddb:
@@ -656,6 +679,20 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
             emit(red_mn, to_w, to_w, _W17)
             return
 
+        if (red_mn := VEC_RED_BIT16_OPS.get(op)) is not None:
+            check(is_reg(i.to))
+            to_x = _reg(ref_val(i.to), KL)
+            to_w = _reg(ref_val(i.to), KW)
+            s = vreg_idx(i.arg0)
+            emit('ext', _V16B[31], _V16B[s], _V16B[s], 8)
+            emit(red_mn, _V16B[31], _V16B[s], _V16B[31])
+            emit('mov', to_x, _VD0[31])
+            emit('lsr', _X17, to_x, 32)
+            emit(red_mn, to_w, to_w, _W17)
+            emit('lsr', _W17, to_w, 16)
+            emit(red_mn, to_w, to_w, _W17)
+            return
+
         if (red_mn := VEC_RED_BIT8_OPS.get(op)) is not None:
             check(is_reg(i.to))
             to_x = _reg(ref_val(i.to), KL)
@@ -672,6 +709,21 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
             emit(red_mn, to_w, to_w, _W17)
             return
 
+        if (un := VEC_UNARY_OPS.get(op)) is not None:
+            mnem, arr = un
+            regs = _VARR_REGS[arr]
+            emit(mnem, regs[vreg_idx(i.to)], regs[vreg_idx(i.arg0)])
+            return
+
+        if (sh := VEC_SHIFT_OPS.get(op)) is not None:
+            mnem, arr = sh
+            check(rtype(i.arg1) == RCON)
+            c = e.fn.con[ref_val(i.arg1)]
+            check(c.type == CBITS)
+            regs = _VARR_REGS[arr]
+            emit(mnem, regs[vreg_idx(i.to)], regs[vreg_idx(i.arg0)], c.bits)
+            return
+
         if op == O.copy:
             emit('mov', _V16B[vreg_idx(i.to)], _V16B[vreg_idx(i.arg0)])
             return
@@ -684,7 +736,7 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
             return
 
         mnem, arr = VEC_BIN_OPS[op]
-        regs = _V2D if arr == '2d' else (_V4S if arr == '4s' else _V16B)
+        regs = _VARR_REGS[arr]
         emit(mnem, regs[vreg_idx(i.to)], regs[vreg_idx(i.arg0)], regs[vreg_idx(i.arg1)])
 
     def _sp_add(self, mnemonic: str, n: int) -> None:
@@ -1012,19 +1064,19 @@ class _Arm64AsmEmitfn(Arm64EmitBase):
                 cls_i = i.cls
                 if ((to | a0 | a1) >> 6) == 0:
                     key: ta.Hashable = (op_i << 21) | ((cls_i & 7) << 18) | (to << 12) | (a0 << 6) | a1
-                elif a1 == 0 and to < 64 and 0 <= cls_i <= 3:
+                elif a1 == 0 and to < 64 and 0 <= cls_i <= 3 and op_i < 256:
                     k0 = self._ref_key(a0, e)
                     if type(k0) is int and -0x20000000000 <= k0 < 0x20000000000:
                         key = (1 << 58) | (op_i << 50) | (cls_i << 48) | (to << 42) | (k0 & 0x3FFFFFFFFFF)
                     else:
                         key = ((op_i << 4) | (cls_i & 0xF), to << 3, k0, 0)
-                elif to == 0 and a0 < 64 and 0 <= cls_i <= 3:
+                elif to == 0 and a0 < 64 and 0 <= cls_i <= 3 and op_i < 256:
                     k1 = self._ref_key(a1, e)
                     if type(k1) is int and -0x20000000000 <= k1 < 0x20000000000:
                         key = (2 << 58) | (op_i << 50) | (cls_i << 48) | (a0 << 42) | (k1 & 0x3FFFFFFFFFF)
                     else:
                         key = ((op_i << 4) | (cls_i & 0xF), 0, a0 << 3, k1)
-                elif to < 64 and a0 < 64 and 0 <= cls_i <= 3:
+                elif to < 64 and a0 < 64 and 0 <= cls_i <= 3 and op_i < 256:
                     k1 = self._ref_key(a1, e)
                     if type(k1) is int and -0x800000000 <= k1 < 0x800000000:
                         key = (3 << 58) | (op_i << 50) | (cls_i << 48) | (to << 42) | (a0 << 36) | (k1 & 0xFFFFFFFFF)

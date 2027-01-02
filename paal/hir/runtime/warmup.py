@@ -225,23 +225,29 @@ class _CompilerWarmer:
                 from ..lowering import entries as _entries  # noqa: PLC0415
 
                 tgt = get_native_target()
-                with _entries._STUBS_LOCK:  # noqa: SLF001
-                    if not _entries._STUBS:  # noqa: SLF001
-                        lay = _entries.layout()
-                        if run_scratch is not None and lay.code_extra_index < (1 << 63):
-                            def _build() -> _entries.Stubs:
-                                return _entries.build_stubs_uninstalled(SymbolTable(_rt.get_helper_addrs()), tgt)
+                if not _entries._STUBS:  # noqa: SLF001
+                    lay = _entries.layout()
+                    if run_scratch is not None and lay.code_extra_index < (1 << 63):
+                        def _build() -> _entries.Stubs:
+                            return _entries.build_stubs_uninstalled(SymbolTable(_rt.get_helper_addrs()), tgt)
 
-                            def _commit(built: _entries.Stubs) -> _entries.Stubs:
+                        def _commit(built: _entries.Stubs) -> _entries.Stubs:
+                            # Acquire `_STUBS_LOCK` inside the clean-thread commit (never across `run_scratch`/
+                            # `run_clean`) so `try_load_cached_entry_stubs` on the clean thread cannot deadlock.
+                            with _entries._STUBS_LOCK:  # noqa: SLF001
+                                if _entries._STUBS:  # noqa: SLF001
+                                    return _entries._STUBS[0]  # noqa: SLF001
                                 clean_built = clone_clean(built)
                                 _entries._STUBS.append(clean_built)  # noqa: SLF001
                                 return clean_built
 
-                            run_scratch(_build, _commit)
-                        else:
-                            built = _entries.build_stubs_uninstalled(SymbolTable(_rt.get_helper_addrs()), tgt)
-                            if lay.code_extra_index < (1 << 63):
-                                _entries._STUBS.append(built)  # noqa: SLF001
+                        run_scratch(_build, _commit)
+                    else:
+                        with _entries._STUBS_LOCK:  # noqa: SLF001
+                            if not _entries._STUBS:  # noqa: SLF001
+                                built = _entries.build_stubs_uninstalled(SymbolTable(_rt.get_helper_addrs()), tgt)
+                                if lay.code_extra_index < (1 << 63):
+                                    _entries._STUBS.append(built)  # noqa: SLF001
                 self._warmed_stubs = True
 
 

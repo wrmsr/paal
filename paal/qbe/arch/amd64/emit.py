@@ -633,7 +633,7 @@ class _Amd64WinabiEmitfn(_Amd64TextEmitBase):
                     return True
                 if not avx2 and op in _VNONCOMM_OPS and req(i.to, i.arg1) and not req(i.arg0, i.to):
                     return True
-                if is_vred(op):
+                if is_vred(op) or (O.vnegl <= op <= O.vnegs):
                     return True
                 if op == O.sub and textonly and kbase(i.cls) == 1 and req(i.to, i.arg1) and not req(i.arg0, i.to):
                     return True

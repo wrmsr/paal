@@ -25,6 +25,7 @@ from .ops import BuildEmptySet
 from .ops import BuildIntList
 from .ops import BuildList
 from .ops import BuildTuple
+from .ops import ByteArrayItem
 from .ops import BytesConcat
 from .ops import BytesItem
 from .ops import CallBound
@@ -62,6 +63,7 @@ from .ops import SetAdd
 from .ops import SetDiscard
 from .ops import StoreArrayDouble
 from .ops import StoreArrayInt
+from .ops import StoreByteArrayItem
 from .ops import StoreDictItem
 from .ops import StoreField
 from .ops import StoreListInt
@@ -613,6 +615,28 @@ def _v_bytes_item(op: BytesItem) -> None:
         raise VerifyError(f'checked {_what(op)} has no frame state')
     if not op.checked and op.landing is not None:
         raise VerifyError(f'unchecked {_what(op)} cannot carry landing')
+
+
+@_rb.on()
+def _v_bytearray_item(op: ByteArrayItem) -> None:
+    want = (Rep.REF, Rep.INT) if len(op.args) == 2 else (Rep.REF, Rep.INT, Rep.INT, Rep.INT)
+    if len(op.args) not in (2, 4) or any(a.rep is not r for a, r in zip(op.args, want)):
+        raise VerifyError(f'{_what(op)} takes (REF, INT[, INT, INT]), has {[a.rep for a in op.args]}')
+    if len(op.args) == 4 and (
+            op.landing is not None or
+            not isinstance(op.args[2], ArrayBuf) or
+            op.args[2].typecode != 'ba'
+    ):
+        raise VerifyError(f'{_what(op)} has invalid hoisted bytearray args')
+
+
+@_rb.on()
+def _v_store_bytearray_item(op: StoreByteArrayItem) -> None:
+    want = (Rep.REF, Rep.INT, Rep.INT) if len(op.args) == 3 else (Rep.REF, Rep.INT, Rep.INT, Rep.INT, Rep.INT)
+    if len(op.args) not in (3, 5) or any(a.rep is not r for a, r in zip(op.args, want)):
+        raise VerifyError(f'{_what(op)} takes (REF, INT, INT[, INT, INT]), has {[a.rep for a in op.args]}')
+    if len(op.args) == 5 and (not isinstance(op.args[3], ArrayBuf) or op.args[3].typecode != 'ba'):
+        raise VerifyError(f'{_what(op)} has invalid hoisted bytearray args')
 
 
 @_rb.on()

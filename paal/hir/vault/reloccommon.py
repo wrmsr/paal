@@ -151,7 +151,7 @@ def _pure_sort_key(obj: object) -> tuple[int, ta.Any] | None:
 def _is_bounded_int_table(tup: tuple[object, ...]) -> bool:
     # QBE's per-opcode tables (PIN, ISCMP, etc.) have more than 64 entries. Bound both dimensions so the
     # larger limit cannot multiply recursively. Every leaf still goes through normal exact-value validation.
-    if len(tup) > 256:
+    if len(tup) > 512:
         return False
     for item in tup:
         if type(item) is tuple:

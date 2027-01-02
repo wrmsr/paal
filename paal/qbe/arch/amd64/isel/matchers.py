@@ -11,6 +11,7 @@ from ....ir.ops import is_atomic_store
 from ....ir.ops import is_ext
 from ....ir.ops import is_load
 from ....ir.ops import is_store
+from ....ir.ops import is_vec
 from ....ir.ops import is_vred
 from ....ir.ops import is_xsel
 from ....ir.types import CADDR
@@ -224,7 +225,7 @@ def _selkind(op: int) -> int:
         return SVSPLAT
     if is_vred(op):
         return SVRED
-    if O.vaddl <= op <= O.vsubb or op == O.vget0:
+    if is_vec(op):
         return SEMIT
 
     if op in (

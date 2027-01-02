@@ -48,6 +48,7 @@ from ..ir.ops import Op
 from ..ir.ops import Ord
 from ..ir.ops import RangeIdx
 from ..ir.ops import StoreArrayInt
+from ..ir.ops import StoreByteArrayItem
 from ..ir.ops import StoreMember
 from ..ir.ops import StrOrdItem
 from ..ir.ops import StructCheckOffset
@@ -843,6 +844,16 @@ def _range_store_member(
 
 @_stores.on(group='stores')
 def _range_store_array_int(ctx: RangeCtx, op: StoreArrayInt) -> RangeResult | None:
+    vlo, vhi = ctx.range_of(op.args[2])
+    fits = val_fits_mask(vlo, vhi)
+    if fits != op.val_fits:
+        op.val_fits = fits
+        ctx.changed = True
+    return None
+
+
+@_stores.on(group='stores')
+def _range_store_bytearray_item(ctx: RangeCtx, op: StoreByteArrayItem) -> RangeResult | None:
     vlo, vhi = ctx.range_of(op.args[2])
     fits = val_fits_mask(vlo, vhi)
     if fits != op.val_fits:

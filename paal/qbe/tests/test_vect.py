@@ -664,15 +664,15 @@ export function $bad_stride(l %a, l %c, l %n) {
 \tret
 }
 
-export function $narrow_h(l %a, l %c, l %n) {
+export function $bad_i16_shr(l %a, l %c, l %n) {
 @start
 \tjmp @loop
 @loop
 \t%i =l phi @start 0, @loop %i1
 \t%off =l shl %i, 1
 \t%pa =l add %a, %off
-\t%x =w loaduh %pa
-\t%y =w add %x, 1
+\t%x =w loadsh %pa
+\t%y =w shr %x, 3
 \t%pc =l add %c, %off
 \tstoreh %y, %pc
 \t%i1 =l add %i, 1
@@ -736,11 +736,11 @@ export function $non_unit_iv(l %a, l %c, l %n) {
 """
     lines = _vect_debug_lines(il_rejects, amd64_targ.t_amd64_sysv(), options=CompileOptions(vectorize=True))
     assert lines == [
-        'vect: @loop not vectorized: load is not a consecutive 64/32/8-bit load',
-        'vect: @loop not vectorized: load is not a consecutive 64/32/8-bit load',
+        'vect: @loop not vectorized: load is not a consecutive 64/32/16/8-bit load',
+        'vect: @loop not vectorized: operation or operand cannot be widened',
         'vect: @loop not vectorized: mixed element widths in loop',
         'vect: @loop not vectorized: phi is neither an induction nor a reduction',
-        'vect: @loop not vectorized: exit test is not iv+1 <, <u or != invariant',
+        'vect: @loop not vectorized: exit test is not iv+step <, <u or != invariant',
     ]
 
     # rv64 has vbytes == 0 -> no vectorization
@@ -1501,3 +1501,508 @@ export function w $run_narrow_arm64() {
     mod = assemble_text(start_stub + out.getvalue(), Arch.ARM64, dialect=AsmDialect.ELF)
     rc = link_elf_and_run_arm64(ElfWriter(Arch.ARM64).write(mod))
     assert rc == 42, f'arm64 qemu narrow differential failed with exit code {rc}'
+
+
+##
+# 6. Extended loops: 16-bit, neg/sqrtd/shifts, int/unsigned/pointer IVs, integer & FP min/max.
+
+
+EXTENDED_IL = """
+export function $mix_i16(l %a, l %b, l %c, w %n, w %k) {
+@start
+\t%ok =w csltw 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =w phi @start 0, @loop %i1
+\t%ie =l extsw %i
+\t%off =l shl %ie, 1
+\t%pa =l add %a, %off
+\t%pb =l add %b, %off
+\t%x =w loadsh %pa
+\t%y =w loadsh %pb
+\t%m =w mul %x, %y
+\t%d =w sub %x, %y
+\t%s =w add %m, %d
+\t%ng =w neg %s
+\t%sh =w shl %ng, 2
+\t%t =w xor %sh, %k
+\t%pc =l add %c, %off
+\tstoreh %t, %pc
+\t%i1 =w add %i, 1
+\t%cmp =w csltw %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $shift_h(l %a, l %b, l %cu, l %cs, w %n) {
+@start
+\t%ok =w cultw 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =w phi @start 0, @loop %i1
+\t%ie =l extuw %i
+\t%off =l shl %ie, 1
+\t%pa =l add %a, %off
+\t%pb =l add %b, %off
+\t%xu =w loaduh %pa
+\t%xs =w loadsh %pb
+\t%ru =w shr %xu, 5
+\t%rs =w sar %xs, 4
+\t%pcu =l add %cu, %off
+\t%pcs =l add %cs, %off
+\tstoreh %ru, %pcu
+\tstoreh %rs, %pcs
+\t%i1 =w add %i, 1
+\t%cmp =w cultw %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function w $red_i16(l %a, l %b, w %n) {
+@start
+\t%ok =w csltw 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =w phi @start 0, @loop %i1
+\t%sa =w phi @start 3, @loop %sa2
+\t%sx =w phi @start 0, @loop %sx2
+\t%ie =l extsw %i
+\t%off =l shl %ie, 1
+\t%pa =l add %a, %off
+\t%pb =l add %b, %off
+\t%x =w loadsh %pa
+\t%y =w loaduh %pb
+\t%sae =w extsh %sa
+\t%sa1 =w add %sae, %x
+\t%sa2 =w extsh %sa1
+\t%sx2 =w xor %sx, %y
+\t%i1 =w add %i, 1
+\t%cmp =w csltw %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\t%r1 =w phi @start 3, @loop %sa2
+\t%r2 =w phi @start 0, @loop %sx2
+\t%r1u =w extuh %r1
+\t%r2s =w shl %r2, 16
+\t%res =w or %r1u, %r2s
+\tret %res
+}
+
+export function $neg_sqrt_f64(l %a, l %c, l %endp) {
+@start
+\t%ok =w cultl %a, %endp
+\tjnz %ok, @loop, @end
+@loop
+\t%pa =l phi @start %a, @loop %pa1
+\t%pc =l phi @start %c, @loop %pc1
+\t%x =d loadd %pa
+\t%sq =d sqrtd %x
+\t%ng =d neg %sq
+\tstored %ng, %pc
+\t%pa1 =l add %pa, 8
+\t%pc1 =l add %pc, 8
+\t%cmp =w cultl %pa1, %endp
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $shift_neg_i64(l %a, l %c, l %endp) {
+@start
+\t%ok =w cnel %a, %endp
+\tjnz %ok, @loop, @end
+@loop
+\t%pa =l phi @start %a, @loop %pa1
+\t%pc =l phi @start %c, @loop %pc1
+\t%x =l loadl %pa
+\t%l1 =l shl %x, 5
+\t%r1 =l shr %x, 7
+\t%t =l xor %l1, %r1
+\t%ng =l neg %t
+\tstorel %ng, %pc
+\t%pa1 =l add %pa, 8
+\t%pc1 =l add %pc, 8
+\t%cmp =w cnel %pa1, %endp
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $shift_neg_i32(l %a, l %c, w %lo, w %hi) {
+@start
+\t%ok =w csltw %lo, %hi
+\tjnz %ok, @loop, @end
+@loop
+\t%i =w phi @start %lo, @loop %i1
+\t%ie =l extsw %i
+\t%off =l shl %ie, 2
+\t%pa =l add %a, %off
+\t%x =w loadsw %pa
+\t%l1 =w shl %x, 3
+\t%r1 =w shr %x, 5
+\t%r2 =w sar %x, 2
+\t%t1 =w xor %l1, %r1
+\t%t2 =w add %t1, %r2
+\t%ng =w neg %t2
+\t%pc =l add %c, %off
+\tstorew %ng, %pc
+\t%i1 =w add %i, 1
+\t%cmp =w csltw %i1, %hi
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $fmin_f64_diamond(l %a, l %b, l %c, l %n) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =l phi @start 0, @join %i1
+\t%off =l shl %i, 3
+\t%pa =l add %a, %off
+\t%pb =l add %b, %off
+\t%x =d loadd %pa
+\t%y =d loadd %pb
+\t%lt =w cltd %x, %y
+\tjnz %lt, @t, @f
+@t
+\tjmp @join
+@f
+\tjmp @join
+@join
+\t%m =d phi @t %x, @f %y
+\t%pc =l add %c, %off
+\tstored %m, %pc
+\t%i1 =l add %i, 1
+\t%cmp =w csltl %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+
+export function $clamp_i16_sel(l %a, l %c, w %n) {
+@start
+\t%ok =w csltw 0, %n
+\tjnz %ok, @loop, @end
+@loop
+\t%i =w phi @start 0, @j2 %i1
+\t%ie =l extsw %i
+\t%off =l shl %ie, 1
+\t%pa =l add %a, %off
+\t%x =w loadsh %pa
+\t%c1 =w csgtw %x, -100
+\tjnz %c1, @t1, @f1
+@t1
+\tjmp @j1
+@f1
+\tjmp @j1
+@j1
+\t%m1 =w phi @t1 %x, @f1 -100
+\t%c2 =w csltw %m1, 100
+\tjnz %c2, @t2, @f2
+@t2
+\tjmp @j2
+@f2
+\tjmp @j2
+@j2
+\t%m2 =w phi @t2 %m1, @f2 100
+\t%pc =l add %c, %off
+\tstoreh %m2, %pc
+\t%i1 =w add %i, 1
+\t%cmp =w csltw %i1, %n
+\tjnz %cmp, @loop, @end
+@end
+\tret
+}
+"""
+
+
+@pytest.mark.parametrize('target', sorted(_BINARY_TARGETS))
+@pytest.mark.parametrize('fast_math', [False, True])
+@pytest.mark.parametrize('textonly', [False, True])
+def test_dual_path_extended_il_parity(target, fast_math, textonly):
+    _, arch, dialect = _BINARY_TARGETS[target]
+    opts = CompileOptions(vectorize=True, vectorize_fast_math=fast_math, textonly=textonly)
+    asm_text = _compile_il_text(EXTENDED_IL, target, options=opts)
+    mod_text = assemble_text(asm_text, arch, dialect=dialect)
+    mod_direct = _compile_il_asm(EXTENDED_IL, target, options=opts)
+    linker_cls = Amd64Linker if arch is Arch.AMD64 else Arm64Linker
+    img_text = link_module(linker_cls(), mod_text, base=0x400000)
+    img_direct = link_module(linker_cls(), mod_direct, base=0x400000)
+    assert img_direct.data == img_text.data
+    for name, addr in img_direct.symbols.items():
+        assert img_text.symbols.get(name) == addr, name
+
+
+@pytest.mark.skipif(harness.native_target() != 'amd64_sysv', reason='native amd64_sysv JIT test')
+@pytest.mark.parametrize('use_avx2', [False, True])
+def test_live_jit_amd64_extended_differential(use_avx2):
+    if use_avx2 and not (host_cpu_caps('amd64') & CPU_CAP_AMD64_AVX2):
+        pytest.skip('host CPU does not advertise AVX2')
+    vec_opts = CompileOptions.for_jit(vectorize=True, vectorize_fast_math=True)
+    ref_opts = CompileOptions.for_jit(vectorize=False)
+    target = amd64_targ.t_amd64_sysv(avx2=use_avx2)
+
+    asm_out = AsmOut(Arch.AMD64)
+    drv_vec = Driver(target, None, asm=asm_out, options=vec_opts)
+    drv_vec.parse(io.StringIO(EXTENDED_IL), '-')
+    drv_ref = Driver(target, None, asm=asm_out, options=ref_opts, emit_state=drv_vec.emit_state)
+    drv_ref.parse(io.StringIO(_rename_funcs(EXTENDED_IL, '_ref')), '-')
+    mod = asm_out.finish(target, drv_vec.emit_state)
+
+    probe = link_module(Amd64Linker(), mod, base=0)
+    exe = map_executable(bytes(len(probe.data)))
+    try:
+        image = link_module(Amd64Linker(), mod, base=exe.address)
+        exe.write(image.data, 0)
+
+        p, i64, i32 = ct.c_void_p, ct.c_int64, ct.c_int32
+        mix_i16 = ct.CFUNCTYPE(None, p, p, p, i32, i32)(image.address_of('mix_i16'))
+        mix_i16_ref = ct.CFUNCTYPE(None, p, p, p, i32, i32)(image.address_of('mix_i16_ref'))
+        shift_h = ct.CFUNCTYPE(None, p, p, p, p, i32)(image.address_of('shift_h'))
+        shift_h_ref = ct.CFUNCTYPE(None, p, p, p, p, i32)(image.address_of('shift_h_ref'))
+        red_i16 = ct.CFUNCTYPE(i32, p, p, i32)(image.address_of('red_i16'))
+        red_i16_ref = ct.CFUNCTYPE(i32, p, p, i32)(image.address_of('red_i16_ref'))
+        neg_sqrt = ct.CFUNCTYPE(None, p, p, p)(image.address_of('neg_sqrt_f64'))
+        neg_sqrt_ref = ct.CFUNCTYPE(None, p, p, p)(image.address_of('neg_sqrt_f64_ref'))
+        sh_i64 = ct.CFUNCTYPE(None, p, p, p)(image.address_of('shift_neg_i64'))
+        sh_i64_ref = ct.CFUNCTYPE(None, p, p, p)(image.address_of('shift_neg_i64_ref'))
+        sh_i32 = ct.CFUNCTYPE(None, p, p, i32, i32)(image.address_of('shift_neg_i32'))
+        sh_i32_ref = ct.CFUNCTYPE(None, p, p, i32, i32)(image.address_of('shift_neg_i32_ref'))
+        fmin_d = ct.CFUNCTYPE(None, p, p, p, i64)(image.address_of('fmin_f64_diamond'))
+        fmin_d_ref = ct.CFUNCTYPE(None, p, p, p, i64)(image.address_of('fmin_f64_diamond_ref'))
+        clamp_h = ct.CFUNCTYPE(None, p, p, i32)(image.address_of('clamp_i16_sel'))
+        clamp_h_ref = ct.CFUNCTYPE(None, p, p, i32)(image.address_of('clamp_i16_sel_ref'))
+
+        sz = 96
+        h_a = (ct.c_int16 * sz)(*[((k * 1337 - 15000) & 0xFFFF) - 32768 for k in range(sz)])
+        h_b = (ct.c_int16 * sz)(*[((k * 733 + 5000) & 0xFFFF) - 32768 for k in range(sz)])
+        for n in (0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 69):
+            c1, c2 = (ct.c_int16 * sz)(), (ct.c_int16 * sz)()
+            mix_i16(ct.addressof(h_a), ct.addressof(h_b), ct.addressof(c1), n, 0x5A3C)
+            mix_i16_ref(ct.addressof(h_a), ct.addressof(h_b), ct.addressof(c2), n, 0x5A3C)
+            assert list(c1) == list(c2)
+
+            cu1, cu2 = (ct.c_int16 * sz)(), (ct.c_int16 * sz)()
+            cs1, cs2 = (ct.c_int16 * sz)(), (ct.c_int16 * sz)()
+            shift_h(ct.addressof(h_a), ct.addressof(h_b), ct.addressof(cu1), ct.addressof(cs1), n)
+            shift_h_ref(ct.addressof(h_a), ct.addressof(h_b), ct.addressof(cu2), ct.addressof(cs2), n)
+            assert list(cu1) == list(cu2) and list(cs1) == list(cs2)
+
+            assert red_i16(ct.addressof(h_a), ct.addressof(h_b), n) == red_i16_ref(
+                ct.addressof(h_a), ct.addressof(h_b), n,
+            )
+
+            cl1, cl2 = (ct.c_int16 * sz)(), (ct.c_int16 * sz)()
+            clamp_h(ct.addressof(h_a), ct.addressof(cl1), n)
+            clamp_h_ref(ct.addressof(h_a), ct.addressof(cl2), n)
+            assert list(cl1) == list(cl2)
+
+        # Pointer IVs: exact multiples AND unaligned byte endp (e.g. +3 bytes past element boundary!)
+        da = (ct.c_double * sz)(*[float(k * k) * 0.25 + (0.0 if k == 3 else 0.0625) for k in range(sz)])
+        db = (ct.c_double * sz)(*[float((k * 7) % 31) * 0.5 for k in range(sz)])
+        for n in (0, 1, 2, 3, 4, 5, 17, 33):
+            dc1, dc2 = (ct.c_double * sz)(), (ct.c_double * sz)()
+            neg_sqrt(ct.addressof(da), ct.addressof(dc1), ct.addressof(da) + n * 8)
+            neg_sqrt_ref(ct.addressof(da), ct.addressof(dc2), ct.addressof(da) + n * 8)
+            assert bytes(dc1) == bytes(dc2)  # bit-exact including -0.0!
+
+            # Unaligned pointer end (cultl must still match scalar!)
+            if n < sz - 1:
+                dc1, dc2 = (ct.c_double * sz)(), (ct.c_double * sz)()
+                neg_sqrt(ct.addressof(da), ct.addressof(dc1), ct.addressof(da) + n * 8 + 3)
+                neg_sqrt_ref(ct.addressof(da), ct.addressof(dc2), ct.addressof(da) + n * 8 + 3)
+                assert bytes(dc1) == bytes(dc2)
+
+            fm1, fm2 = (ct.c_double * sz)(), (ct.c_double * sz)()
+            fmin_d(ct.addressof(da), ct.addressof(db), ct.addressof(fm1), n)
+            fmin_d_ref(ct.addressof(da), ct.addressof(db), ct.addressof(fm2), n)
+            assert bytes(fm1) == bytes(fm2)
+
+        la = (ct.c_int64 * sz)(*[(k * 0x123456789ABCDEF - (1 << 62)) for k in range(sz)])
+        for n in (0, 1, 2, 3, 4, 5, 17, 33):
+            lc1, lc2 = (ct.c_int64 * sz)(), (ct.c_int64 * sz)()
+            sh_i64(ct.addressof(la), ct.addressof(lc1), ct.addressof(la) + n * 8)
+            sh_i64_ref(ct.addressof(la), ct.addressof(lc2), ct.addressof(la) + n * 8)
+            assert list(lc1) == list(lc2)
+
+        # Signed 32-bit IV with negative starting index (-10..+27)!
+        wa = (ct.c_int32 * sz)(*[(k * 100003 - 5000000) for k in range(sz)])
+        wc1, wc2 = (ct.c_int32 * sz)(), (ct.c_int32 * sz)()
+        base_off = 20 * 4
+        sh_i32(ct.addressof(wa) + base_off, ct.addressof(wc1) + base_off, -10, 27)
+        sh_i32_ref(ct.addressof(wa) + base_off, ct.addressof(wc2) + base_off, -10, 27)
+        assert list(wc1) == list(wc2)
+    finally:
+        exe.close()
+
+
+def test_live_qemu_arm64_extended_differential():
+    if not have_arm64_runner():
+        pytest.skip('aarch64-linux-gnu-ld + qemu-aarch64 not available')
+
+    harness_il = """
+export function w $memeq_b(l %a, l %b, l %n) {
+@start
+\t%ok =w csltl 0, %n
+\tjnz %ok, @loop, @done
+@loop
+\t%i =l phi @start 0, @next %i1
+\t%pa =l add %a, %i
+\t%pb =l add %b, %i
+\t%x =w loadub %pa
+\t%y =w loadub %pb
+\t%eq =w ceqw %x, %y
+\tjnz %eq, @next, @bad
+@next
+\t%i1 =l add %i, 1
+\t%more =w csltl %i1, %n
+\tjnz %more, @loop, @done
+@bad
+\tret 0
+@done
+\tret 1
+}
+
+export function $init_h(l %p, l %q, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 1
+\t%m =l mul %i, 1337
+\t%v =l sub %m, 15000
+\t%ap =l add %p, %off
+\t%aq =l add %q, %off
+\tstoreh %v, %ap
+\tstoreh %v, %aq
+\t%i1 =l add %i, 1
+\t%more =w csltl %i1, %n
+\tjnz %more, @loop, @end
+@end
+\tret
+}
+
+export function $init_d(l %p, l %q, l %n) {
+@start
+\tjmp @loop
+@loop
+\t%i =l phi @start 0, @loop %i1
+\t%off =l shl %i, 3
+\t%d0 =d sltof %i
+\t%d1 =d mul %d0, d_0.25
+\t%ap =l add %p, %off
+\t%aq =l add %q, %off
+\tstored %d1, %ap
+\tstored %d1, %aq
+\t%i1 =l add %i, 1
+\t%more =w csltl %i1, %n
+\tjnz %more, @loop, @end
+@end
+\tret
+}
+
+export function w $run_ext_arm64() {
+@start
+\t%m1 =l alloc16 512
+\t%m2 =l alloc16 512
+\t%b1 =l add %m1, 128
+\t%b2 =l add %m2, 128
+\t%c1 =l add %m1, 256
+\t%c2 =l add %m2, 256
+\t%d1 =l add %m1, 384
+\t%d2 =l add %m2, 384
+
+\tcall $init_h(l %m1, l %m2, l 256)
+\tcall $mix_i16(l %m1, l %b1, l %c1, w 37, w 23100)
+\tcall $mix_i16_ref(l %m2, l %b2, l %c2, w 37, w 23100)
+\t%ok1 =w call $memeq_b(l %m1, l %m2, l 512)
+\tjnz %ok1, @t2, @f1
+@t2
+\tcall $init_h(l %m1, l %m2, l 256)
+\tcall $shift_h(l %m1, l %b1, l %c1, l %d1, w 37)
+\tcall $shift_h_ref(l %m2, l %b2, l %c2, l %d2, w 37)
+\t%ok2 =w call $memeq_b(l %m1, l %m2, l 512)
+\tjnz %ok2, @t3, @f2
+@t3
+\t%r1 =w call $red_i16(l %m1, l %b1, w 37)
+\t%r2 =w call $red_i16_ref(l %m2, l %b2, w 37)
+\t%ok3 =w ceqw %r1, %r2
+\tjnz %ok3, @t4, @f3
+@t4
+\tcall $init_h(l %m1, l %m2, l 256)
+\tcall $clamp_i16_sel(l %m1, l %c1, w 37)
+\tcall $clamp_i16_sel_ref(l %m2, l %c2, w 37)
+\t%ok4 =w call $memeq_b(l %m1, l %m2, l 512)
+\tjnz %ok4, @t5, @f4
+@t5
+\tcall $init_d(l %m1, l %m2, l 64)
+\t%e1 =l add %m1, 139
+\t%e2 =l add %m2, 139
+\tcall $neg_sqrt_f64(l %m1, l %c1, l %e1)
+\tcall $neg_sqrt_f64_ref(l %m2, l %c2, l %e2)
+\t%ok5 =w call $memeq_b(l %m1, l %m2, l 512)
+\tjnz %ok5, @t6, @f5
+@t6
+\tcall $init_d(l %m1, l %m2, l 64)
+\tcall $fmin_f64_diamond(l %m1, l %b1, l %c1, l 15)
+\tcall $fmin_f64_diamond_ref(l %m2, l %b2, l %c2, l 15)
+\t%ok6 =w call $memeq_b(l %m1, l %m2, l 512)
+\tjnz %ok6, @t7, @f6
+@t7
+\tcall $init_h(l %m1, l %m2, l 256)
+\t%pe1 =l add %m1, 120
+\t%pe2 =l add %m2, 120
+\tcall $shift_neg_i64(l %m1, l %c1, l %pe1)
+\tcall $shift_neg_i64_ref(l %m2, l %c2, l %pe2)
+\t%ok7 =w call $memeq_b(l %m1, l %m2, l 512)
+\tjnz %ok7, @t8, @f7
+@t8
+\tcall $init_h(l %m1, l %m2, l 256)
+\tcall $shift_neg_i32(l %b1, l %c1, w -5, w 22)
+\tcall $shift_neg_i32_ref(l %b2, l %c2, w -5, w 22)
+\t%ok8 =w call $memeq_b(l %m1, l %m2, l 512)
+\tjnz %ok8, @ok_all, @f8
+
+@ok_all
+\tret 42
+@f1
+\tret 1
+@f2
+\tret 2
+@f3
+\tret 3
+@f4
+\tret 4
+@f5
+\tret 5
+@f6
+\tret 6
+@f7
+\tret 7
+@f8
+\tret 8
+}
+"""
+    target = arm64_targ.t_arm64()
+    out = io.StringIO()
+    drv_vec = Driver(target, out, options=CompileOptions(vectorize=True, vectorize_fast_math=True))
+    drv_vec.parse(io.StringIO(EXTENDED_IL), '-')
+    drv_ref = Driver(target, out, options=CompileOptions(vectorize=False), emit_state=drv_vec.emit_state)
+    drv_ref.parse(io.StringIO(_rename_funcs(EXTENDED_IL, '_ref') + '\n' + harness_il), '-')
+    nn(target.emitfin)(target, drv_vec.emit_state, out)
+
+    start_stub = (
+        '.text\n'
+        '.globl _start\n'
+        '_start:\n'
+        '\tbl run_ext_arm64\n'
+        '\tmov x8, #93\n'
+        '\t.word 0xd4000001\n'
+    )
+    mod = assemble_text(start_stub + out.getvalue(), Arch.ARM64, dialect=AsmDialect.ELF)
+    rc = link_elf_and_run_arm64(ElfWriter(Arch.ARM64).write(mod))
+    assert rc == 42, f'arm64 qemu extended differential failed with exit code {rc}'

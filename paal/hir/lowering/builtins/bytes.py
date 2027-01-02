@@ -29,11 +29,14 @@ from ...ir.ops import BytesSliceToInt
 from ...ir.ops import BytesToInt
 from ...ir.ops import ConstInt
 from ...ir.ops import StoreByteArrayItem
+from ..arraylocks import ArrayLocks
 from ..assets import RuntimeAssets
 from ..callouts import CallOutCoordinator
 from ..guardsink import GuardDeoptSink
 from ..mirstate import MirEmitter
 from ..rules import lowers
+from .common import BA
+from .common import emit_array_slow_guard
 
 
 if ta.TYPE_CHECKING:
@@ -54,6 +57,7 @@ class BytesLowering:
             self,
             mir: MirEmitter,
             assets: RuntimeAssets,
+            locks: ArrayLocks,
             guards: GuardDeoptSink,
             callouts: CallOutCoordinator,
     ) -> None:
@@ -61,6 +65,7 @@ class BytesLowering:
 
         self._mir = mir
         self._assets = assets
+        self._locks = locks
         self._guards = guards
         self._callouts = callouts
 
@@ -229,6 +234,25 @@ class BytesLowering:
         b = mir.b
         ba, idx = mir.obj(op.args[0]), mir.val(op.args[1])
         state = check.not_none(op.state)
+        if BA.valid and len(op.args) == 4:
+            buf = mir.val(op.args[2])
+            eff_len = mir.val(op.args[3])
+            fast_lbl, slow_lbl, done_lbl = mir.cont(), mir.cont(cold=True), mir.cont()
+            b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), fast_lbl, slow_lbl)
+            b.block(fast_lbl)
+            fval = b.load(b.add(buf, idx), ty=Ty.L, op='loadub')
+            b.jmp(done_lbl)
+            b.block(slow_lbl, cold=True)
+            emit_array_slow_guard(mir, self._locks, guards, self._callouts, state)
+            sval = check.not_none(b.call(assets.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
+            guards.must(b.cmp('csgel', sval, 0, ty=Ty.W), state)
+            slow_end = check.not_none(b.cur_block).label
+            b.jmp(done_lbl)
+            b.block(done_lbl)
+            out_h = b.tmp()
+            b.emit(MirPhi(out_h, Ty.L, ((fast_lbl, fval), (slow_end, sval))))
+            return out_h
+
         use_land = op.landing is not None and bool(_BA_VALID)
         if not mir.inline_fast:
             val = check.not_none(b.call(assets.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
@@ -280,6 +304,32 @@ class BytesLowering:
         b = mir.b
         ba, idx, val = mir.obj(op.args[0]), mir.val(op.args[1]), mir.val(op.args[2])
         state = check.not_none(op.state)
+        if BA.valid and len(op.args) == 5:
+            buf = mir.val(op.args[3])
+            eff_len = mir.val(op.args[4])
+            fast, slow, done = mir.cont(), mir.cont(cold=True), mir.cont()
+            if op.val_fits & 1:
+                b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), fast, slow)
+            else:
+                chk_val = mir.cont()
+                b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), chk_val, slow)
+                b.block(chk_val)
+                b.jnz(b.cmp('cultl', val, 256, ty=Ty.W), fast, slow)
+            b.block(fast)
+            b.store(val, b.add(buf, idx), ty=Ty.W, op='storeb')
+            b.jmp(done)
+            b.block(slow, cold=True)
+            emit_array_slow_guard(mir, self._locks, guards, self._callouts, state)
+            ok = check.not_none(b.call(
+                assets.helper('ll_bytearray_store'),
+                [(Ty.L, ba), (Ty.L, idx), (Ty.L, val)],
+                ty=Ty.W,
+            ))
+            guards.must(ok, state)
+            b.jmp(done)
+            b.block(done)
+            return None
+
         if not mir.inline_fast:
             ok = check.not_none(b.call(
                 assets.helper('ll_bytearray_store'),

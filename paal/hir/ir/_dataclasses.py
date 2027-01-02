@@ -1424,6 +1424,7 @@ def _process_dataclass__c11b2531e2949f1c53eeebd885449c427a6c9f99():
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'ArrayAppendInt'),
+        ('paal.hir.ir.ops', 'StoreByteArrayItem'),
     ),
 )
 def _process_dataclass__2b2dc3c680e78e3aedd560c40d62d9396174d05c():
@@ -2127,7 +2128,6 @@ def _process_dataclass__19ffaec779d0aaece1cf5fd6ae4762bf66b0eeba():
         ('paal.hir.ir.ops', 'SetAndLen'),
         ('paal.hir.ir.ops', 'SetIorSub'),
         ('paal.hir.ir.ops', 'SetIsDisjoint'),
-        ('paal.hir.ir.ops', 'StoreByteArrayItem'),
         ('paal.hir.ir.ops', 'StrConcat'),
         ('paal.hir.ir.ops', 'StrOrdItem'),
         ('paal.hir.ir.ops', 'StrRepeat'),

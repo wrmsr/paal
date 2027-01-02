@@ -508,5 +508,141 @@ behind `CPU_CAP_AMD64_AVX2` (keeping `CPU_CAP_BASELINE = 0` and all upstream QBE
 - `./python -m pytest paal/qbe paal/asm paal/tools/c paal/hir/vault/tests/test_portable_bundle.py -q -n 16`:
   **2,782 passed**, 210 skipped, 7 xfailed, 0 failed.
 
+---
+
+## 7. Phase 4: Extended QBE/C Loop Coverage & Python JIT Auto-Vectorization (Done)
+
+Phase 4 expanded QBE auto-vectorization to cover real-world C and Python loop shapes (16-bit elements, unary `neg`/`sqrtd`,
+constant shifts, integer/FP `min`/`max`/clamp, and 32-bit `KW` / pointer induction variables) and wired end-to-end
+auto-vectorization through the Python JIT (`paal/hir` -> `paal/mir` -> `paal/qbe` + Vault relocation).
+
+### 7.1 QBE Extended Loop Coverage (`paal/qbe/`)
+- **16-bit (`elem_bytes == 2`) SIMD ops & codegen:**
+  - Added `vsplath`, `vaddh`, `vsubh`, `vmulh`, `vshlh`, `vshrh`, `vsarh`, `vredaddh`, `vredandh`, `vredorh`, `vredxorh`,
+    `vsminh`, `vsmaxh`, `vuminh`, `vumaxh` to `paal/qbe/ir/ops.py` (regenerated `paal/qbe/_dataclasses.py`).
+  - Lowered and emitted across `amd64` SSE2 (`paddw`/`psubw`/`pmullw`/`psllw`/`psrlw`/`psraw`/`pminsw`/`pmaxsw`,
+    baseline-safe unsigned min/max via sign-bit bias + `pminsw`/`pmaxsw`, and `pshuflw`/`psrldq` tree reductions),
+    `amd64` AVX2 (`vpbroadcastw`, `vpaddw`, `vpsubw`, `vpmullw`, `vpsllw`, `vpsrlw`, `vpsraw`, `vpminsw`/`vpmaxsw`/
+    `vpminuw`/`vpmaxuw`, `vextracti128` reductions), and `arm64` NEON (`dup v.8h`, `add`/`sub`/`mul`/`shl`/`ushr`/`sshr`/
+    `smin`/`smax`/`umin`/`umax`/`addv h` + `umov`).
+- **Unary `neg` / `sqrtd`, constant shifts, and integer/FP `min`/`max`:**
+  - Added `vnegd`, `vnegs`, `vnegl`, `vnegw`, `vnegh`, `vnegb`, `vsqrtd`, `vshl*`/`vshr*`/`vsar*`, and `vsmin*`/`vsmax*`/
+    `vumin*`/`vumax*`/`vmin*`/`vmax*` across `amd64` SSE2, `amd64` AVX2, and `arm64` NEON (both `emit.py` and
+    `asmemit.py`, preserving exact byte identity and zero SSE4.1 requirements on baseline SSE2).
+  - Updated `paal/qbe/regalloc/rega/state.py` to allocate temporary vector registers cleanly for 3-operand/unary vector
+    sequences and updated `paal/qbe/arch/amd64/isel/matchers.py` and `paal/qbe/arch/arm64/isel/selector.py`.
+- **32-bit `KW` & pointer induction variables (`paal/qbe/opt/vect.py`):**
+  - Generalized IV discovery in `vect.py` to recognize 32-bit `KW` counters (`extsw`/`extuw` address scaling, signed and
+    unsigned bounds) and pointer-increment IVs (`p = phi @P p0, @L p1; p1 = add p, elem_bytes` with pointer comparison
+    or separate trip counter), as well as `sel`-based integer `min`/`max`/clamp idioms and `--vectorize-fast-math` FP
+    min/max diamonds (`_match_fp_diamond`).
+  - Added an O(B) `has_candidate_loop(fn, fast_math=...)` pre-check in `vect.py` / `driver.py` so functions without a
+    self-loop (or fast-math diamond loop) skip `ensure_use_lists('before_vect')` altogether (while keeping `-dv`
+    diagnostics intact when `DebugFlags.vect` is enabled).
+
+### 7.2 Python JIT Auto-Vectorization (`paal/mir/`, `paal/hir/`)
+- **MIR + Worker + Vault + Runtime wiring:**
+  - `paal/mir/backend.py`: wired `CPU_CAP_AMD64_POPCNT` and `CPU_CAP_AMD64_AVX2` in `_qbe_target`, pre-populated all
+    4 cached `amd64` `Target` variants on the clean thread in `_ensure_backend_loaded('amd64')`, and threaded
+    `vectorize: bool = False`, `vectorize_fast_math: bool = False` through all public and internal entrypoints.
+  - `paal/mir/stage.py`, `paal/hir/vault/worker.py`, `paal/hir/vault/mirrewrite.py`, `paal/hir/vault/reloc.py`: threaded
+    `cpu_caps` (POPCNT + AVX2) and `vectorize`/`vectorize_fast_math` through `Stage`, `WorkerStage`, `RelocPoolStage`,
+    subprocess IPC, and relocatable Vault compilation, pre-populating targets in `_warm_inproc_backend`.
+  - `paal/hir/runtime/compiling.py`: enabled `vectorize=tier.speculates` (with `vectorize_fast_math=False` to guarantee
+    100% IEEE-754 bit-exactness) for normal, `_fl` frameless, and `_ub` unboxed Tier-2 variants.
+- **`ByteArrayItem` & `StoreByteArrayItem` hoisting (`paal/hir/`):**
+  - Extended `StoreByteArrayItem` with `val_fits` and optional hoisted `(ArrayBuf('ba'), ArrayLen)` args in
+    `paal/hir/ir/ops.py` and `verifyrules.py`, hoisted `bytearray` views in `paal/hir/passes/hoisting/core.py`
+    (`_hoist_bytearray_views`) and `arraylocks.py`, added `_range_store_bytearray_item` in `passes/rangerules.py`, and
+    lowered hoisted `ByteArrayItem`/`StoreByteArrayItem` to fast `cultl` + `loadub`/`storeb` with `emit_array_slow_guard`
+    in `paal/hir/lowering/builtins/bytes.py`.
+- **HIR Loop Strip-Mining (`paal/hir/lowering/stripmining.py`):**
+  - Added `paal/hir/lowering/stripmining.py` (`STRIP_CHUNK = 4096`), integrated via `no_direct_phis` in `mirstate.py`,
+    `emit_jump` hooks (`by_pre`, `by_backedge`) in `context.py`, and `mirlowering.py`.
+  - Strip-mines eligible 2-block `VirtualRangeIter(start, stop, ConstInt(1))` loops over mutex-locked `array.array`
+    (`'d'`, `'i'`, `'I'`, `'B'`) and `bytearray` while leaving the original `hdr` + `body` + `BackEdge` 100% intact
+    (zero duplicated `BackEdge`/`FrameState`), emitting `sm_guard -> sm_outer -> sm_inner -> sm_after -> hdr -> body ->
+    (sm_ok ? sm_outer : hdr)`.
+  - Tracks exact integer value domains (`_DOM_U8`, `_DOM_U32`, `_DOM_S32`, `_DOM_MOD8`, `_DOM_MOD32`) and supports
+    elementwise ops, `FloatBinary` (`+`, `-`, `*`, `/` with invariant non-zero divisor guard), `FloatNeg`,
+    `IntWideChain(wrap_u64)`, `IntBinary` (`u32_wrap`, bitwise, `min`/`max`/clamp, `rshift`), wrapped 32/8-bit
+    `add_wrap` reductions (emitting `extub` on width-1 recurrences), bitwise `and`/`or`/`xor` reductions with exact
+    outer-fold extension, dead-in-body `last_val` phis (with disjoint-buffer guards), and non-const invariant range
+    guards in `sm_guard`.
+  - Added `paal/hir/tests/test_autovec.py`: verifies real AVX2 (`%ymm`), SSE2, and ARM64 NEON (`.2d`/`.4s`/`.16b`)
+    emission across 15+ Python loop shapes, `via_text=True` (`ssacheck` + dual-path byte identity), edge lengths
+    `0..10000` across `STRIP_CHUNK=4096`, strict IEEE-754 exactness, aliasing, wrong typecodes, exceptions, forced
+    leaves (`check(..., leaves=True)`), Vault relocatable compilation, and free-threaded 3.15t concurrency.
+
+---
+
+## 8. Phase 5: 4-Hour 48-Core Fuzz, Soak, and Bug-Hunt Campaign (Done)
+
+Ran a ~4-hour wall-clock campaign across all 48 cores (`2027-01-02 10:48 UTC` to `14:51 UTC`) covering `paal/asm`,
+`paal/qbe`, `paal/tools/c`, `paal/mir`, `paal/hir`, Vault relocation, free-threaded 3.15t concurrency, all 18
+`paal.tests.fuzz` engine modes, and the full CPython stdlib differential soak.
+
+### 8.1 Campaign Matrix & Verified Results
+| Wave | Workload | Scale / Duration (48 cores) | Result |
+| :--- | :--- | :--- | :--- |
+| 1A | `fuzz_asm_simd.py` (AMD64 VEX/AVX2/FMA3/SSE + ARM64 NEON decode/encode/text round-trip) | 600s, **1,433,802,527** iters (209.9M x64 + 210.5M arm64 decoded) | **0 fails** (after fixing BUG-6) |
+| 1A+ | `fuzz_asm_oracle.py` (strict full-operand cross-check vs `llvm-mc`) | **1,536,000** random SIMD encodings (768K x64 + 768K arm64) | **0 errors** |
+| 1B | `fuzz_qbe_vect.py` (QBE autovec dual-path ELF/Mach-O/Win64/textonly + SSE2/AVX2 native + batched `qemu-aarch64` NEON) | 26m + 5m post-fix: **~1,050,000** QBE IL loops (**~210,000** ARM64 QEMU NEON loops) | **0 fails** |
+| 2A | `paal/tools/c/tests/test_diff_fuzz.py` + `fuzz_c_vect.py` (`-O0`, `-O2 -ftree-vectorize` SSE2/AVX2/`-ffast-math` vs `gcc -O2`) | 20m + 4m post-fix: **51,992** full C programs (~228K+ compiles/links/runs) | **0 fails** |
+| 2B | Core QBE IL differential fuzzer (`paal.qbe.tests.fuzz` `--direct`, `--direct --fast`, + `vectorize=True` SSE2+AVX2) | **14,000** arbitrary random QBE IL programs (6K direct + 3K fast + 5K vect) | **14,000/14,000** |
+| 3 | `fuzz_hir_vect.py` (Python JIT strip-mining/autovec diff + `via_text` `ssacheck` + Vault reloc + 3.15t MT stress) | 20m + 5m post-fix: **93,145** Python JIT cases (~1.2M calls, ~70K `via_text`, ~15K reloc) | **0 fails** |
+| 4A/4B | `paal.tests.fuzz` `run --all-modes` (18 modes), `session` (`--threads --forcing`), `emi`, `dumpling`, `stateful`, `oom`, `test_combined_stress.py` | 48m `run`, 10.5m `session` (200 steps, 19K deopts), 80 EMI, 144 DUMPLING, 2,250 stateful steps, 100 OOM probes | **0 logic/crash findings** (found & fixed BUG-7) |
+| 5 | CPython stdlib differential soak (`paal.tools.soak`) | `--full --direct-entries` (**111/111**), cold+warm Vault (**24/24** x2), `--hookless` (**10/10**) | **0 differing** |
+
+### 8.2 Bugs Found & Fixed During Full-Repo Verification and Soak
+1. **BUG-1 (autovec):** `paal/hir/vault/reloccommon.py` `_is_bounded_int_table` capped constant tables at 256 entries,
+   rejecting QBE's `PIN`/`ISCMP` tables after `O` grew past 256 ops. Raised the bound to 512 and updated
+   `paal/hir/vault/tests/test_prepack_refs.py`.
+2. **BUG-2 (pre-existing on `master`):** `paal/hir/passes/escape/iters/zips.py`, `paal/hir/lowering/loops.py`, and
+   `paal/hir/lowering/termrules.py` checked builtin type membership via `in (...)` instead of identity (`is`), breaking
+   metaclass `__eq__` protocols and failing `test_all_eq_and_unhashable_metaclass_protocols` + the AST membership guard.
+   Switched all checks to identity (`is`).
+3. **BUG-3 (pre-existing on `master`):** `paal/hir/matching/tests/test_tree.py` expected 67 root specs for `lower_core`
+   instead of 68 after `FloatIterVal` was added. Updated expected count to 68.
+4. **BUG-4 (pre-existing on `master`):** `paal/hir/matching/tests/test_jit.py` left the `'and'` branch of
+   `_range_int_binary` unwarmed, leaving 17 `Generic` ops. Added `'and'` warming samples to `RangeCtx`.
+5. **BUG-5 (pre-existing on `master`):** `paal/hir/tests/test_zip_rawlist_u32.py` and
+   `paal/hir/tests/test_extended_tables_zip_lists.py` invoked offline cross-arch compilation inside live `hir_session`,
+   flooding the JIT worker thread and causing 600s timeouts/OOMs. Wrapped offline cross-arch helpers with
+   `_rt.set_thread_disabled(True)` / `finally: _rt.set_thread_disabled(False)`.
+6. **BUG-6 (pre-existing, found by Wave 1A `fuzz_asm_simd.py`):** `paal/asm/arch/amd64/decoding.py` never checked
+   `has_rex` when decoding 8-bit GPR operands 4..7, silently mis-decoding legacy high-byte instructions without REX
+   (`%ah`/`%ch`/`%dh`/`%bh`, e.g. `00 e0`, `b4 05`, `c6 c6 9d`, `88 e0`) as `%spl`/`%bpl`/`%sil`/`%dil`. Fixed
+   `decode_amd64_instruction` to raise `DecodingError` when `not has_rex` and any decoded register has `needs_rex=True`,
+   and added regression test `test_decode_rejects_legacy_high_byte_registers_without_rex` in
+   `paal/asm/arch/amd64/tests/test_smoke.py`.
+7. **BUG-7 (pre-existing, found by Wave 4A `paal.tests.fuzz --all-modes`):** Multi-worker (`compile_workers >= 2`)
+   AB-BA lock-inversion deadlocks with `CleanThreadRunner`:
+   - `paal/hir/vault/stubs_cache.py`: `ensure_cached_entry_stubs` held `_STUBS_LOCK` across `run_clean(_load_hit)` and
+     `run_clean(_install_miss)` while `try_load_cached_entry_stubs` ran on the clean thread (holding
+     `CleanThreadRunner._call_lock`) and blocked on `_STUBS_LOCK`. Fixed by introducing `_STUBS_BUILD_LOCK` outside
+     `run_clean` and acquiring `_STUBS_LOCK` strictly inside clean-thread callbacks.
+   - `paal/hir/vault/warmup.py`: `warm_vault_loader` and `warm_vault_compiler` held `_WARM_LOCK` across `run_clean(...)`
+     while `try_load_clean` called `warm_vault_loader()` directly on the clean thread. Moved `with _WARM_LOCK:` inside
+     the clean-thread callbacks.
+   - `paal/hir/runtime/warmup.py`: `warm_compiler` held `_entries._STUBS_LOCK` across `run_scratch(_build, _commit)`
+     (whose `_commit` runs via `run_clean`). Moved `with _entries._STUBS_LOCK:` inside `_commit`.
+   - Verified the previously hanging `hir-reloc-worker` and `hir-reloc-relaxed` reproducers dropped from >45s deadlock
+     to ~1.5s, and added permanent regression test `test_multiworker_vault_entry_stubs_and_warmup_no_deadlock` in
+     `paal/hir/vault/tests/test_extended.py`.
+8. **Upstream CPython 3.15.3t note (found by Wave 3):** Concurrent `array.array` `extend`/`del` resizing + subscript
+   access segfaults plain CPython 3.15.3t (`_mi_page_free_collect` <- `PyThreadState_Clear`, 16/16 processes without
+   importing `paal`) because `Modules/arraymodule.c` lacks critical-section guards on resize, whereas `bytearray` is
+   critical-section guarded (0/16 crashes). Updated `paal/hir/tests/test_autovec.py` to test concurrent `extend`/`del`
+   resize on `bytearray` and concurrent fixed-size multi-threaded reads/writes on `array.array`.
+
+### 8.3 Final Verification
+- `make fgc`: exit 0 (`fixdocstrings`, `ruff`, all 50 generated files `[unchanged]`, `flake8` 0, `mypy` 0 across 1,562+
+  source files, all 7 `precheck`s clean).
+- Full repo test suite (`./python -m pytest paal -q -n 48 --dist worksteal`): **6,103 passed**, 216 skipped, 8 xfailed,
+  **0 failed** (verified 6,102 passed + 1 `-dv` diagnostic regression fixed in `paal/qbe/driver.py`, followed by
+  re-verifying `paal/qbe/tests/test_vect.py` 65/65 passed and final `make fgc` + targeted verification).
+
+
 
 

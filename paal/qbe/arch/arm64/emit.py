@@ -68,8 +68,11 @@ from .emitbase import LOGICAL_OPS
 from .emitbase import V31
 from .emitbase import VEC_BIN_OPS
 from .emitbase import VEC_RED_BIT8_OPS
+from .emitbase import VEC_RED_BIT16_OPS
 from .emitbase import VEC_RED_BIT32_OPS
 from .emitbase import VEC_RED_INT_OPS
+from .emitbase import VEC_SHIFT_OPS
+from .emitbase import VEC_UNARY_OPS
 from .emitbase import Arm64EmitBase
 from .emitbase import Arm64EmitEnv
 from .emitbase import Cas0Key
@@ -503,6 +506,11 @@ class _Arm64Emitfn(Arm64EmitBase):
             f.write(f'\tdup\tv{vreg_idx(i.to)}.4s, v{vreg_idx(i.arg0)}.s[0]\n')
             return
 
+        if op == O.vsplath:
+            check(is_reg(i.arg0))
+            f.write(f'\tdup\tv{vreg_idx(i.to)}.8h, {rname(ref_val(i.arg0), KW)}\n')
+            return
+
         if op == O.vsplatb:
             check(is_reg(i.arg0))
             f.write(f'\tdup\tv{vreg_idx(i.to)}.16b, {rname(ref_val(i.arg0), KW)}\n')
@@ -525,6 +533,14 @@ class _Arm64Emitfn(Arm64EmitBase):
             f.write(
                 f'\taddv\ts31, v{vreg_idx(i.arg0)}.4s\n'
                 f'\tmov\t{rname(ref_val(i.to), KW)}, v31.s[0]\n',
+            )
+            return
+
+        if op == O.vredaddh:
+            check(is_reg(i.to))
+            f.write(
+                f'\taddv\th31, v{vreg_idx(i.arg0)}.8h\n'
+                f'\tumov\t{rname(ref_val(i.to), KW)}, v31.h[0]\n',
             )
             return
 
@@ -560,6 +576,22 @@ class _Arm64Emitfn(Arm64EmitBase):
             )
             return
 
+        if (red_mn := VEC_RED_BIT16_OPS.get(op)) is not None:
+            check(is_reg(i.to))
+            to_x = rname(ref_val(i.to), KL)
+            to_w = rname(ref_val(i.to), KW)
+            s = vreg_idx(i.arg0)
+            f.write(
+                f'\text\tv31.16b, v{s}.16b, v{s}.16b, #8\n'
+                f'\t{red_mn}\tv31.16b, v{s}.16b, v31.16b\n'
+                f'\tmov\t{to_x}, v31.d[0]\n'
+                f'\tlsr\tx17, {to_x}, #32\n'
+                f'\t{red_mn}\t{to_w}, {to_w}, w17\n'
+                f'\tlsr\tw17, {to_w}, #16\n'
+                f'\t{red_mn}\t{to_w}, {to_w}, w17\n',
+            )
+            return
+
         if (red_mn := VEC_RED_BIT8_OPS.get(op)) is not None:
             check(is_reg(i.to))
             to_x = rname(ref_val(i.to), KL)
@@ -576,6 +608,19 @@ class _Arm64Emitfn(Arm64EmitBase):
                 f'\tlsr\tw17, {to_w}, #8\n'
                 f'\t{red_mn}\t{to_w}, {to_w}, w17\n',
             )
+            return
+
+        if (un := VEC_UNARY_OPS.get(op)) is not None:
+            mnem, arr = un
+            f.write(f'\t{mnem}\tv{vreg_idx(i.to)}.{arr}, v{vreg_idx(i.arg0)}.{arr}\n')
+            return
+
+        if (sh := VEC_SHIFT_OPS.get(op)) is not None:
+            mnem, arr = sh
+            check(rtype(i.arg1) == RCON)
+            c = e.fn.con[ref_val(i.arg1)]
+            check(c.type == CBITS)
+            f.write(f'\t{mnem}\tv{vreg_idx(i.to)}.{arr}, v{vreg_idx(i.arg0)}.{arr}, #{c.bits}\n')
             return
 
         if op == O.copy:

@@ -45,12 +45,14 @@ from ..frontend.typecheck import typecheck
 from ..ir import dump
 from ..ir.check import nn
 from ..ir.emitstate import EmitState
+from ..ir.ops import NOP
 from ..ir.ops import J
 from ..ir.ops import O
 from ..ir.ops import is_load
 from ..ir.ops import is_store
 from ..ir.ops import is_vec
 from ..ir.ops import is_vred
+from ..ir.ops import is_vshift
 from ..ir.ops import optab
 from ..ir.options import CompileOptions
 from ..ir.options import DebugFlags
@@ -836,16 +838,21 @@ def test_kv_class_ops_options_and_targets():
     assert (KD | KV) == KV
     assert kbase(KW) == 0 and kbase(KL) == 0 and kbase(KS) == 1 and kbase(KD) == 1
 
+    assert NOP > 256
     vec_ops = (
         O.vload, O.vstore,
-        O.vsplatl, O.vsplatd, O.vsplatw, O.vsplats, O.vsplatb,
+        O.vsplatl, O.vsplatd, O.vsplatw, O.vsplats, O.vsplath, O.vsplatb,
         O.vaddl, O.vsubl, O.vand, O.vor, O.vxor,
-        O.vaddd, O.vsubd, O.vmuld, O.vdivd,
-        O.vaddw, O.vsubw, O.vmulw,
-        O.vadds, O.vsubs, O.vmuls, O.vdivs,
-        O.vaddb, O.vsubb,
+        O.vaddd, O.vsubd, O.vmuld, O.vdivd, O.vmind, O.vmaxd,
+        O.vaddw, O.vsubw, O.vmulw, O.vminsw, O.vmaxsw, O.vminuw, O.vmaxuw,
+        O.vadds, O.vsubs, O.vmuls, O.vdivs, O.vmins, O.vmaxs,
+        O.vaddh, O.vsubh, O.vmulh, O.vminsh, O.vmaxsh, O.vminuh, O.vmaxuh,
+        O.vaddb, O.vsubb, O.vminsb, O.vmaxsb, O.vminub, O.vmaxub,
+        O.vnegl, O.vnegw, O.vnegh, O.vnegb, O.vnegd, O.vnegs, O.vsqrtd,
+        O.vshll, O.vshrl, O.vshlw, O.vshrw, O.vsarw, O.vshlh, O.vshrh, O.vsarh,
         O.vredaddl, O.vredandl, O.vredorl, O.vredxorl, O.vredaddd,
         O.vredaddw, O.vredandw, O.vredorw, O.vredxorw, O.vredadds,
+        O.vredaddh, O.vredandh, O.vredorh, O.vredxorh,
         O.vredaddb, O.vredandb, O.vredorb, O.vredxorb,
         O.vget0,
     )
@@ -855,7 +862,8 @@ def test_kv_class_ops_options_and_targets():
         assert not is_store(op)
         assert len(optab[op].argcls[0]) == 8
         assert len(optab[op].argcls[1]) == 8
-    assert is_vred(O.vredaddl) and is_vred(O.vredxorb)
+    assert is_vred(O.vredaddl) and is_vred(O.vredaddh) and is_vred(O.vredxorb)
+    assert is_vshift(O.vshll) and is_vshift(O.vsarh) and not is_vshift(O.vsqrtd)
     assert not is_vred(O.vdivd) and not is_vred(O.vget0)
     assert not is_vec(O.load)
     assert not is_vec(O.storel)
@@ -1818,3 +1826,86 @@ def test_live_qemu_arm64_narrow_vec_ops():
     mod = assemble_text(start_stub + out.getvalue(), Arch.ARM64, dialect=AsmDialect.ELF)
     rc = link_elf_and_run_arm64(ElfWriter(Arch.ARM64).write(mod))
     assert rc == 42, f'arm64 qemu narrow vector test failed with exit code {rc}'
+
+
+def _build_i16_ext_ops(strings: StringTable, *, has_ext_minmax: bool = False) -> Fn:
+    """
+    Exercises `vsplath`, `vaddh`, `vsubh`, `vmulh`, `vnegh`, `vshlh`, `vshrh`, `vsarh`, `vminsh`, `vmaxsh`,
+    and all 4 16-bit horizontal reductions (plus `vminuh`/`vmaxuh`/`vminsw`/`vmaxsw`/`vminsb`/`vmaxsb` when enabled).
+    """
+
+    fn, b = _make_fn('i16_ext_ops')
+    pa, pb, ps = new_tmp('pa', KL, fn), new_tmp('pb', KL, fn), new_tmp('ps', KW, fn)
+    va, vb, vs = new_tmp('va', KV, fn), new_tmp('vb', KV, fn), new_tmp('vs', KV, fn)
+    v1, v2, v3, v4 = (new_tmp(f'v{k}', KV, fn) for k in range(4))
+    v5, v6, v7, v8 = (new_tmp(f'u{k}', KV, fn) for k in range(4))
+    r1, r2, r3, r4 = (new_tmp(f'r{k}', KW, fn) for k in range(4))
+    t1, t2, res = new_tmp('t1', KW, fn), new_tmp('t2', KW, fn), new_tmp('res', KW, fn)
+    ins: list[Ins] = [
+        Ins(O.par, KL, pa, R, R),
+        Ins(O.par, KL, pb, R, R),
+        Ins(O.par, KW, ps, R, R),
+        Ins(O.vload, KV, va, pa, R),
+        Ins(O.vload, KV, vb, pb, R),
+        Ins(O.vsplath, KV, vs, ps, R),
+        Ins(O.vaddh, KV, v1, va, vb),
+        Ins(O.vsubh, KV, v2, vs, v1),
+        Ins(O.vmulh, KV, v3, v2, vb),
+        Ins(O.vnegh, KV, v4, v3, R),
+        Ins(O.vshlh, KV, v5, v4, get_con(2, fn)),
+        Ins(O.vshrh, KV, v6, v5, get_con(3, fn)),
+        Ins(O.vsarh, KV, v7, v3, get_con(4, fn)),
+        Ins(O.vminsh, KV, v8, v6, v7),
+    ]
+    cur = v8
+    if has_ext_minmax:
+        for op in (O.vmaxsh, O.vminuh, O.vmaxuh, O.vminsw, O.vmaxsw, O.vminuw, O.vmaxuw, O.vminsb, O.vmaxsb):
+            nxt = new_tmp('mm', KV, fn)
+            ins.append(Ins(op, KV, nxt, cur, va))
+            cur = nxt
+    ins.extend([
+        Ins(O.vredaddh, KW, r1, cur, R),
+        Ins(O.vredandh, KW, r2, va, R),
+        Ins(O.vredorh, KW, r3, vb, R),
+        Ins(O.vredxorh, KW, r4, v8, R),
+        Ins(O.add, KW, t1, r1, r2),
+        Ins(O.xor, KW, t2, r3, r4),
+        Ins(O.add, KW, res, t1, t2),
+    ])
+    b.ins = ins
+    b.jmp.type = J.retw
+    b.jmp.arg = res
+    return fn
+
+
+@pytest.mark.parametrize(('target_name', 'targ_fn', 'arch', 'dialect', 'has_ext'), [
+    ('amd64_sysv', amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF, False),
+    ('amd64_sysv_avx2', functools.partial(amd64_targ.t_amd64_sysv, avx2=True), Arch.AMD64, AsmDialect.ELF, True),
+    ('amd64_apple', amd64_targ.t_amd64_apple, Arch.AMD64, AsmDialect.MACHO, False),
+    ('arm64', arm64_targ.t_arm64, Arch.ARM64, AsmDialect.ELF, True),
+    ('arm64_apple', arm64_targ.t_arm64_apple, Arch.ARM64, AsmDialect.MACHO, True),
+])
+@pytest.mark.parametrize('textonly', [False, True])
+def test_dual_path_extended_vec_ops_parity(target_name, targ_fn, arch, dialect, has_ext, textonly):
+    target = targ_fn()
+    opts = CompileOptions(textonly=textonly)
+    st1 = StringTable()
+    fn1 = _build_i16_ext_ops(st1, has_ext_minmax=has_ext)
+    typecheck(fn1, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+    out = io.StringIO()
+    drv1 = Driver(target, out, options=opts, strings=st1)
+    drv1._func(fn1)
+    nn(target.emitfin)(target, drv1.emit_state, out)
+    mod_text = assemble_text(out.getvalue(), arch, dialect=dialect)
+
+    st2 = StringTable()
+    fn2 = _build_i16_ext_ops(st2, has_ext_minmax=has_ext)
+    asm_out = AsmOut(arch)
+    drv2 = Driver(target, None, asm=asm_out, options=opts, strings=st2)
+    drv2._func(fn2)
+    mod_direct = asm_out.finish(target, drv2.emit_state)
+
+    linker_cls = Amd64Linker if arch is Arch.AMD64 else Arm64Linker
+    img_text = link_module(linker_cls(), mod_text, base=0x400000)
+    img_direct = link_module(linker_cls(), mod_direct, base=0x400000)
+    assert img_direct.data == img_text.data, target_name

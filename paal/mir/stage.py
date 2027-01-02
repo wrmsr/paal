@@ -78,6 +78,8 @@ def run_stage_in_process(
         fast: bool = False,
         cpu_caps: int | None = None,
         ins_memos: InsMemos | None = None,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> StageResult:
     """
     QBE IL records in, machine code out. With `want_asm` the compile goes through the asm text, which comes back with
@@ -98,6 +100,8 @@ def run_stage_in_process(
                 cpu_caps=cpu_caps,
                 stackmaps_out=smaps,
                 ins_memos=ins_memos,
+                vectorize=vectorize,
+                vectorize_fast_math=vectorize_fast_math,
             ),
             arch,
             want_asm=True,
@@ -112,6 +116,8 @@ def run_stage_in_process(
         cpu_caps=cpu_caps,
         stackmaps_out=smaps,
         ins_memos=ins_memos,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     )
     packed = {sid: tuple((l.kind, l.val, l.cls) for l in locs) for sid, locs in smaps.items()} if smaps else None
     return StageResult(data, None, packed)
@@ -127,6 +133,8 @@ class Stage(ta.Protocol):
         want_asm: bool,
         fast: bool = False,
         cpu_caps: int | None = None,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
     ) -> StageResult: ...
 
     def close(self) -> None: ...
@@ -142,9 +150,18 @@ class InProcessStage:
         want_asm: bool,
         fast: bool = False,
         cpu_caps: int | None = None,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
     ) -> StageResult:
         return run_stage_in_process(
-            records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
+            records,
+            arch,
+            comments=comments,
+            want_asm=want_asm,
+            fast=fast,
+            cpu_caps=cpu_caps,
+            vectorize=vectorize,
+            vectorize_fast_math=vectorize_fast_math,
         )
 
     def close(self) -> None:
@@ -206,9 +223,13 @@ class WorkerStage:
         want_asm: bool,
         fast: bool = False,
         cpu_caps: int | None = None,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
     ) -> StageResult:
         try:
-            reply = self._client.call((records, arch, comments, want_asm, fast, cpu_caps))
+            reply = self._client.call(
+                (records, arch, comments, want_asm, fast, cpu_caps, vectorize, vectorize_fast_math),
+            )
         except CompileCancelled:
             raise
         except WorkerError:
@@ -218,13 +239,27 @@ class WorkerStage:
             self.fallbacks += 1
             self._client.reset()
             return run_stage_in_process(
-                records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
+                records,
+                arch,
+                comments=comments,
+                want_asm=want_asm,
+                fast=fast,
+                cpu_caps=cpu_caps,
+                vectorize=vectorize,
+                vectorize_fast_math=vectorize_fast_math,
             )
         if not isinstance(reply, tuple) or not reply or reply[0] not in ('ok', 'error'):
             self.fallbacks += 1
             self._client.reset()
             return run_stage_in_process(
-                records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
+                records,
+                arch,
+                comments=comments,
+                want_asm=want_asm,
+                fast=fast,
+                cpu_caps=cpu_caps,
+                vectorize=vectorize,
+                vectorize_fast_math=vectorize_fast_math,
             )
         if reply[0] == 'error':
             # the stage itself refused this IL (the same error the in-process stage would raise): raise it here, in the
@@ -256,10 +291,15 @@ def handle_worker_request(
 ) -> tuple[ta.Any, ...]:
     """Process one MIR backend worker request tuple and return the reply tuple."""
 
-    records, arch, comments, want_asm, fast, cpu_caps = ta.cast(
-        'tuple[ta.Sequence[_qbe_il.Record], str, bool, bool, bool, int | None]',
-        req,
-    )
+    req_t = ta.cast('tuple[ta.Any, ...]', req)
+    records = ta.cast('ta.Sequence[_qbe_il.Record]', req_t[0])
+    arch = ta.cast(str, req_t[1])
+    comments = bool(req_t[2])
+    want_asm = bool(req_t[3])
+    fast = bool(req_t[4])
+    cpu_caps = ta.cast('int | None', req_t[5])
+    vectorize = bool(req_t[6]) if len(req_t) >= 7 else False
+    vectorize_fast_math = bool(req_t[7]) if len(req_t) >= 8 else False
     try:
         res = run_stage_in_process(
             records,
@@ -269,6 +309,8 @@ def handle_worker_request(
             fast=fast,
             cpu_caps=cpu_caps,
             ins_memos=ins_memos,
+            vectorize=vectorize,
+            vectorize_fast_math=vectorize_fast_math,
         )
         return ('ok', res.data, res.asm, res.stackmaps) if res.stackmaps else ('ok', res.data, res.asm)
     except Exception as e:  # noqa: BLE001

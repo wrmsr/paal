@@ -627,6 +627,7 @@ def _lower_and_assemble_variant(
             stage=stage,
             ins_memos=ins_memos,
             diagnostics=diagnostics,
+            vectorize=tier.speculates,
         )
     except QbeDieError:
         var_machine = None
@@ -800,6 +801,7 @@ def generate(
                 stage=stage,
                 ins_memos=eff_ins_memos,
                 diagnostics=eff_diag,
+                vectorize=tier.speculates,
             )
             if lowerer.deopt_table.has_sites:
                 lowerer.deopt_table.patch_locs(normal_smaps)

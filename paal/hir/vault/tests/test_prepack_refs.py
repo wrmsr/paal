@@ -145,5 +145,5 @@ def test_large_opcode_table(table: tuple[object, ...]) -> None:
 
 def test_large_table_bounds() -> None:
     sym = RefSymbolizer(fill_alias.__code__)
-    for value in ((0,) * 257, ((0,) * 5,) * 65, ('x',) * 65, ((0,) * 65,)):
+    for value in ((0,) * 513, ((0,) * 5,) * 65, ('x',) * 65, ((0,) * 65,)):
         assert _encode_const_value(value, sym) is None

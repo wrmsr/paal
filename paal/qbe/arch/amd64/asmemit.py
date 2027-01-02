@@ -797,19 +797,19 @@ class _Amd64SysvAsmEmitfn(Amd64EmitBase):
                 cls_i = i.cls
                 if ((to | a0 | a1) >> 6) == 0:
                     key: ta.Hashable = (op_i << 21) | ((cls_i & 7) << 18) | (to << 12) | (a0 << 6) | a1
-                elif a1 == 0 and to < 64 and 0 <= cls_i <= 3:
+                elif a1 == 0 and to < 64 and 0 <= cls_i <= 3 and op_i < 256:
                     k0 = self._ref_key(a0, e)
                     if type(k0) is int and -0x20000000000 <= k0 < 0x20000000000:
                         key = (1 << 58) | (op_i << 50) | (cls_i << 48) | (to << 42) | (k0 & 0x3FFFFFFFFFF)
                     else:
                         key = ((op_i << 4) | (cls_i & 0xF), to << 3, k0, 0)
-                elif to == 0 and a0 < 64 and 0 <= cls_i <= 3:
+                elif to == 0 and a0 < 64 and 0 <= cls_i <= 3 and op_i < 256:
                     k1 = self._ref_key(a1, e)
                     if type(k1) is int and -0x20000000000 <= k1 < 0x20000000000:
                         key = (2 << 58) | (op_i << 50) | (cls_i << 48) | (a0 << 42) | (k1 & 0x3FFFFFFFFFF)
                     else:
                         key = ((op_i << 4) | (cls_i & 0xF), 0, a0 << 3, k1)
-                elif to < 64 and a0 < 64 and 0 <= cls_i <= 3:
+                elif to < 64 and a0 < 64 and 0 <= cls_i <= 3 and op_i < 256:
                     k1 = self._ref_key(a1, e)
                     if type(k1) is int and -0x800000000 <= k1 < 0x800000000:
                         key = (3 << 58) | (op_i << 50) | (cls_i << 48) | (to << 42) | (a0 << 36) | (k1 & 0xFFFFFFFFF)

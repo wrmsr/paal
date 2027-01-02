@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=964e4cae554c710d)."""
+"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=7e9a53597affe102)."""
 import typing as ta
 
 from ..ir.ops import ArrayAppendInt as _T_ArrayAppendInt
@@ -35,6 +35,7 @@ from ..ir.ops import MaterializeLocal as _T_MaterializeLocal
 from ..ir.ops import Ord as _T_Ord
 from ..ir.ops import RangeIdx as _T_RangeIdx
 from ..ir.ops import StoreArrayInt as _T_StoreArrayInt
+from ..ir.ops import StoreByteArrayItem as _T_StoreByteArrayItem
 from ..ir.ops import StoreMember as _T_StoreMember
 from ..ir.ops import StrOrdItem as _T_StrOrdItem
 from ..ir.ops import StructCheckOffset as _T_StructCheckOffset
@@ -70,6 +71,7 @@ from .rangerules import _range_nonneg_s59 as _h__range_nonneg_s59
 from .rangerules import _range_ord as _h__range_ord
 from .rangerules import _range_range_idx as _h__range_range_idx
 from .rangerules import _range_store_array_int as _h__range_store_array_int
+from .rangerules import _range_store_bytearray_item as _h__range_store_bytearray_item
 from .rangerules import _range_store_member as _h__range_store_member
 from .rangerules import _range_str_ord_item as _h__range_str_ord_item
 from .rangerules import _range_struct_check_offset as _h__range_struct_check_offset
@@ -91,7 +93,7 @@ _E_Rep_INT = _Q_Rep.INT
 
 MATCHER_NAME: str = 'analyze_int_ranges'
 IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
-FINGERPRINT: str = '964e4cae554c710d630328b6b1586785ed12c0d1e663266cefb9ebea4b30b7e7'
+FINGERPRINT: str = '7e9a53597affe102cbeeaf78a5be653fde062346973d76d4cb23ac3f7cec902b'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_range_const_int',
@@ -128,6 +130,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_range_int_compare',
     '_range_store_member',
     '_range_store_array_int',
+    '_range_store_bytearray_item',
     '_range_array_append_int',
 )
 
@@ -227,6 +230,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IntCompare: _h__range_int_compare,
     _T_StoreMember: _match_StoreMember,
     _T_StoreArrayInt: _h__range_store_array_int,
+    _T_StoreByteArrayItem: _h__range_store_bytearray_item,
     _T_ArrayAppendInt: _h__range_array_append_int,
 })
 FALLBACK = None

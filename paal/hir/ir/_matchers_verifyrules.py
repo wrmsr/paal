@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=af713581830b455a)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=956d8b5f785f1bb8)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -18,6 +18,7 @@ from .ops import BuildEmptySet as _T_BuildEmptySet
 from .ops import BuildIntList as _T_BuildIntList
 from .ops import BuildList as _T_BuildList
 from .ops import BuildTuple as _T_BuildTuple
+from .ops import ByteArrayItem as _T_ByteArrayItem
 from .ops import BytesConcat as _T_BytesConcat
 from .ops import BytesItem as _T_BytesItem
 from .ops import CallGetter as _T_CallGetter
@@ -50,6 +51,7 @@ from .ops import SetAdd as _T_SetAdd
 from .ops import SetDiscard as _T_SetDiscard
 from .ops import StoreArrayDouble as _T_StoreArrayDouble
 from .ops import StoreArrayInt as _T_StoreArrayInt
+from .ops import StoreByteArrayItem as _T_StoreByteArrayItem
 from .ops import StoreDictItem as _T_StoreDictItem
 from .ops import StoreField as _T_StoreField
 from .ops import StoreListInt as _T_StoreListInt
@@ -81,6 +83,7 @@ from .verifyrules import _v_build_dict as _h__v_build_dict
 from .verifyrules import _v_build_empty as _h__v_build_empty
 from .verifyrules import _v_build_int_list as _h__v_build_int_list
 from .verifyrules import _v_build_seq as _h__v_build_seq
+from .verifyrules import _v_bytearray_item as _h__v_bytearray_item
 from .verifyrules import _v_bytes_item as _h__v_bytes_item
 from .verifyrules import _v_call_getter as _h__v_call_getter
 from .verifyrules import _v_compare as _h__v_compare
@@ -108,6 +111,7 @@ from .verifyrules import _v_ref_key_3 as _h__v_ref_key_3
 from .verifyrules import _v_release as _h__v_release
 from .verifyrules import _v_store_array_double as _h__v_store_array_double
 from .verifyrules import _v_store_array_int as _h__v_store_array_int
+from .verifyrules import _v_store_bytearray_item as _h__v_store_bytearray_item
 from .verifyrules import _v_store_field as _h__v_store_field
 from .verifyrules import _v_store_list_int as _h__v_store_list_int
 from .verifyrules import _v_store_member as _h__v_store_member
@@ -131,7 +135,7 @@ from .verifyrules import _v_zip_val as _h__v_zip_val
 
 MATCHER_NAME: str = 'verify_ops'
 IMPLEMENTATION_KEY: str = '660640e4643c3499a90f6e7d156efc01b61e7ad5e62b80abc1cae76dc17a6bb8'
-FINGERPRINT: str = 'af713581830b455ac88e3739384a876076411456ff18080fb4ef0f08bcef3009'
+FINGERPRINT: str = '956d8b5f785f1bb8c261ef822a710c1d913ee7c70e7a0140a115a528fd7e3c01'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',
@@ -177,6 +181,8 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_array_cache_suspend',
     '_v_tuple_int_item',
     '_v_bytes_item',
+    '_v_bytearray_item',
+    '_v_store_bytearray_item',
     '_v_item',
     '_v_store_list_int',
     '_v_array_item',
@@ -246,6 +252,8 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_TupleIntItem: _h__v_tuple_int_item,
     _T_TupleFloatItem: _h__v_tuple_int_item,
     _T_BytesItem: _h__v_bytes_item,
+    _T_ByteArrayItem: _h__v_bytearray_item,
+    _T_StoreByteArrayItem: _h__v_store_bytearray_item,
     _T_Item: _h__v_item,
     _T_StoreListInt: _h__v_store_list_int,
     _T_ArrayDoubleItem: _h__v_array_item,

@@ -9460,7 +9460,102 @@ def _process_dataclass__f0551890b71b764818a7f91ae4958db9ea4ffbc4():
 
 
 @_register(
-    installer_sha1='b0df190a20e284df1c27f296788733515a328bc8',
+    installer_sha1='01677c0d505477f4819137704018c87dc729b656',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False, False), ((('p', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ", (('vop', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('a0', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('a1', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'missing', False), (('v', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), "
+            "False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.qbe.opt.vect', '_FpSel'),
+    ),
+)
+def _process_dataclass__01677c0d505477f4819137704018c87dc729b656():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__v__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.p == other.p and
+                    self.vop == other.vop and
+                    self.a0 == other.a0 and
+                    self.a1 == other.a1 and
+                    self.v == other.v
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
+
+        def __init__(
+            self,
+            p,
+            vop,
+            a0,
+            a1,
+            v=__dc_gen__init__default__v__,
+        ):
+            self.p = p
+            self.vop = vop
+            self.a0 = a0
+            self.a1 = a1
+            self.v = v
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'p',
+                'vop',
+                'a0',
+                'a1',
+                'v',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"p={self.p!r}, "
+                f"vop={self.vop!r}, "
+                f"a0={self.a0!r}, "
+                f"a1={self.a1!r}, "
+                f"v={self.v!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='76a93aebf5e57f1974b0ccc2709b1f13bb3068e0',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -9468,15 +9563,18 @@ def _process_dataclass__f0551890b71b764818a7f91ae4958db9ea4ffbc4():
             "), (('aff', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('step', True"
             ", True, None, True, False, None, False, None), 'instance', 'value', False), (('v', True, True, None, True,"
             " False, None, False, None), 'instance', 'value', False), (('v0', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), Fal"
-            "se, False), (), (False,), (False,), (None,), (None,)))"
+            "e, None), 'instance', 'value', False), (('vop', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', False), (('shift_n', True, True, None, True, False, None, False, None), 'instance', 'value',"
+            " False), (('va0', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('va1',"
+            " True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ("
+            "'set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.opt.vect', '_Ii'),
     ),
 )
-def _process_dataclass__b0df190a20e284df1c27f296788733515a328bc8():
+def _process_dataclass__76a93aebf5e57f1974b0ccc2709b1f13bb3068e0():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9485,9 +9583,13 @@ def _process_dataclass__b0df190a20e284df1c27f296788733515a328bc8():
     ):
         __dc_gen__init__default__aff__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__shift_n__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__step__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__v__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__default__v0__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__va0__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__va1__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__vop__ = __dc_gen__spec__.fields[5].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
@@ -9503,7 +9605,11 @@ def _process_dataclass__b0df190a20e284df1c27f296788733515a328bc8():
                     self.aff == other.aff and
                     self.step == other.step and
                     self.v == other.v and
-                    self.v0 == other.v0
+                    self.v0 == other.v0 and
+                    self.vop == other.vop and
+                    self.shift_n == other.shift_n and
+                    self.va0 == other.va0 and
+                    self.va1 == other.va1
                 )
             return NotImplemented
 
@@ -9518,12 +9624,20 @@ def _process_dataclass__b0df190a20e284df1c27f296788733515a328bc8():
             step=__dc_gen__init__default__step__,
             v=__dc_gen__init__default__v__,
             v0=__dc_gen__init__default__v0__,
+            vop=__dc_gen__init__default__vop__,
+            shift_n=__dc_gen__init__default__shift_n__,
+            va0=__dc_gen__init__default__va0__,
+            va1=__dc_gen__init__default__va1__,
         ):
             self.kind = kind
             self.aff = aff
             self.step = step
             self.v = v
             self.v0 = v0
+            self.vop = vop
+            self.shift_n = shift_n
+            self.va0 = va0
+            self.va1 = va1
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -9537,6 +9651,10 @@ def _process_dataclass__b0df190a20e284df1c27f296788733515a328bc8():
                 'step',
                 'v',
                 'v0',
+                'vop',
+                'shift_n',
+                'va0',
+                'va1',
             ),
             return_type=None,
         )
@@ -9549,7 +9667,11 @@ def _process_dataclass__b0df190a20e284df1c27f296788733515a328bc8():
                 f"aff={self.aff!r}, "
                 f"step={self.step!r}, "
                 f"v={self.v!r}, "
-                f"v0={self.v0!r}"
+                f"v0={self.v0!r}, "
+                f"vop={self.vop!r}, "
+                f"shift_n={self.shift_n!r}, "
+                f"va0={self.va0!r}, "
+                f"va1={self.va1!r}"
                 ")"
             )
 
@@ -9559,28 +9681,29 @@ def _process_dataclass__b0df190a20e284df1c27f296788733515a328bc8():
 
 
 @_register(
-    installer_sha1='8d70181c6b9b9fecfbf3a7bb106e6fd372aaa0fb',
+    installer_sha1='d0182a1898fb08508a159eb0c80bd1448e89c03a',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
             "e, False, False), ((('p', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
             ", (('init', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('next_', Tru"
             "e, True, None, True, False, None, False, None), 'instance', 'value', False), (('red_ref', True, True, None"
-            ", True, False, None, False, None), 'instance', 'value', False), (('isiv', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'value', False), (('step', True, True, None, True, False, None, False, None"
-            "), 'instance', 'value', False), (('redop', True, True, None, True, False, None, False, None), 'instance', "
-            "'value', False), (('red_ext', True, True, None, True, False, None, False, None), 'instance', 'value', Fals"
-            "e), (('red_u8_pre', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('vph"
-            "i', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('vnext', True, True,"
-            " None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',)"
-            ", (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", True, False, None, False, None), 'instance', 'value', False), (('red_in_ref', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'value', False), (('isiv', True, True, None, True, False, None, False"
+            ", None), 'instance', 'value', False), (('step', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', False), (('redop', True, True, None, True, False, None, False, None), 'instance', 'value', F"
+            "alse), (('red_ext', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('red"
+            "_pre_ext', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('vphi', True,"
+            " True, None, True, False, None, False, None), 'instance', 'value', False), (('vnext', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False,"
+            " False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.opt.vect', '_Pi'),
     ),
 )
-def _process_dataclass__8d70181c6b9b9fecfbf3a7bb106e6fd372aaa0fb():
+def _process_dataclass__d0182a1898fb08508a159eb0c80bd1448e89c03a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9588,15 +9711,16 @@ def _process_dataclass__8d70181c6b9b9fecfbf3a7bb106e6fd372aaa0fb():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__init__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__isiv__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__isiv__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__next___ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__red_ext__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__red_ext__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__red_in_ref__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__red_pre_ext__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__red_ref__ = __dc_gen__spec__.fields[3].default
-        __dc_gen__init__default__red_u8_pre__ = __dc_gen__spec__.fields[8].default
-        __dc_gen__init__default__redop__ = __dc_gen__spec__.fields[6].default
-        __dc_gen__init__default__step__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__default__vnext__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__vphi__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__redop__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__step__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__vnext__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__vphi__ = __dc_gen__spec__.fields[10].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
@@ -9612,11 +9736,12 @@ def _process_dataclass__8d70181c6b9b9fecfbf3a7bb106e6fd372aaa0fb():
                     self.init == other.init and
                     self.next_ == other.next_ and
                     self.red_ref == other.red_ref and
+                    self.red_in_ref == other.red_in_ref and
                     self.isiv == other.isiv and
                     self.step == other.step and
                     self.redop == other.redop and
                     self.red_ext == other.red_ext and
-                    self.red_u8_pre == other.red_u8_pre and
+                    self.red_pre_ext == other.red_pre_ext and
                     self.vphi == other.vphi and
                     self.vnext == other.vnext
                 )
@@ -9632,11 +9757,12 @@ def _process_dataclass__8d70181c6b9b9fecfbf3a7bb106e6fd372aaa0fb():
             init=__dc_gen__init__default__init__,
             next_=__dc_gen__init__default__next___,
             red_ref=__dc_gen__init__default__red_ref__,
+            red_in_ref=__dc_gen__init__default__red_in_ref__,
             isiv=__dc_gen__init__default__isiv__,
             step=__dc_gen__init__default__step__,
             redop=__dc_gen__init__default__redop__,
             red_ext=__dc_gen__init__default__red_ext__,
-            red_u8_pre=__dc_gen__init__default__red_u8_pre__,
+            red_pre_ext=__dc_gen__init__default__red_pre_ext__,
             vphi=__dc_gen__init__default__vphi__,
             vnext=__dc_gen__init__default__vnext__,
         ):
@@ -9644,11 +9770,12 @@ def _process_dataclass__8d70181c6b9b9fecfbf3a7bb106e6fd372aaa0fb():
             self.init = init
             self.next_ = next_
             self.red_ref = red_ref
+            self.red_in_ref = red_in_ref
             self.isiv = isiv
             self.step = step
             self.redop = redop
             self.red_ext = red_ext
-            self.red_u8_pre = red_u8_pre
+            self.red_pre_ext = red_pre_ext
             self.vphi = vphi
             self.vnext = vnext
 
@@ -9663,11 +9790,12 @@ def _process_dataclass__8d70181c6b9b9fecfbf3a7bb106e6fd372aaa0fb():
                 'init',
                 'next_',
                 'red_ref',
+                'red_in_ref',
                 'isiv',
                 'step',
                 'redop',
                 'red_ext',
-                'red_u8_pre',
+                'red_pre_ext',
                 'vphi',
                 'vnext',
             ),
@@ -9682,11 +9810,12 @@ def _process_dataclass__8d70181c6b9b9fecfbf3a7bb106e6fd372aaa0fb():
                 f"init={self.init!r}, "
                 f"next_={self.next_!r}, "
                 f"red_ref={self.red_ref!r}, "
+                f"red_in_ref={self.red_in_ref!r}, "
                 f"isiv={self.isiv!r}, "
                 f"step={self.step!r}, "
                 f"redop={self.redop!r}, "
                 f"red_ext={self.red_ext!r}, "
-                f"red_u8_pre={self.red_u8_pre!r}, "
+                f"red_pre_ext={self.red_pre_ext!r}, "
                 f"vphi={self.vphi!r}, "
                 f"vnext={self.vnext!r}"
                 ")"

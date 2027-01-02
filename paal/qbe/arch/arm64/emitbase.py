@@ -326,15 +326,55 @@ VEC_BIN_OPS: ta.Mapping[int, tuple[str, str]] = frozendict({
     O.vsubd: ('fsub', '2d'),
     O.vmuld: ('fmul', '2d'),
     O.vdivd: ('fdiv', '2d'),
+    O.vmind: ('fmin', '2d'),
+    O.vmaxd: ('fmax', '2d'),
     O.vaddw: ('add', '4s'),
     O.vsubw: ('sub', '4s'),
     O.vmulw: ('mul', '4s'),
+    O.vminsw: ('smin', '4s'),
+    O.vmaxsw: ('smax', '4s'),
+    O.vminuw: ('umin', '4s'),
+    O.vmaxuw: ('umax', '4s'),
     O.vadds: ('fadd', '4s'),
     O.vsubs: ('fsub', '4s'),
     O.vmuls: ('fmul', '4s'),
     O.vdivs: ('fdiv', '4s'),
+    O.vmins: ('fmin', '4s'),
+    O.vmaxs: ('fmax', '4s'),
+    O.vaddh: ('add', '8h'),
+    O.vsubh: ('sub', '8h'),
+    O.vmulh: ('mul', '8h'),
+    O.vminsh: ('smin', '8h'),
+    O.vmaxsh: ('smax', '8h'),
+    O.vminuh: ('umin', '8h'),
+    O.vmaxuh: ('umax', '8h'),
     O.vaddb: ('add', '16b'),
     O.vsubb: ('sub', '16b'),
+    O.vminsb: ('smin', '16b'),
+    O.vmaxsb: ('smax', '16b'),
+    O.vminub: ('umin', '16b'),
+    O.vmaxub: ('umax', '16b'),
+})
+
+VEC_UNARY_OPS: ta.Mapping[int, tuple[str, str]] = frozendict({
+    O.vnegl: ('neg', '2d'),
+    O.vnegw: ('neg', '4s'),
+    O.vnegh: ('neg', '8h'),
+    O.vnegb: ('neg', '16b'),
+    O.vnegd: ('fneg', '2d'),
+    O.vnegs: ('fneg', '4s'),
+    O.vsqrtd: ('fsqrt', '2d'),
+})
+
+VEC_SHIFT_OPS: ta.Mapping[int, tuple[str, str]] = frozendict({
+    O.vshll: ('shl', '2d'),
+    O.vshrl: ('ushr', '2d'),
+    O.vshlw: ('shl', '4s'),
+    O.vshrw: ('ushr', '4s'),
+    O.vsarw: ('sshr', '4s'),
+    O.vshlh: ('shl', '8h'),
+    O.vshrh: ('ushr', '8h'),
+    O.vsarh: ('sshr', '8h'),
 })
 
 VEC_RED_INT_OPS: ta.Mapping[int, str] = frozendict({
@@ -348,6 +388,12 @@ VEC_RED_BIT32_OPS: ta.Mapping[int, str] = frozendict({
     O.vredandw: 'and',
     O.vredorw: 'orr',
     O.vredxorw: 'eor',
+})
+
+VEC_RED_BIT16_OPS: ta.Mapping[int, str] = frozendict({
+    O.vredandh: 'and',
+    O.vredorh: 'orr',
+    O.vredxorh: 'eor',
 })
 
 VEC_RED_BIT8_OPS: ta.Mapping[int, str] = frozendict({

@@ -35,8 +35,12 @@ U32_MASK = 0xFFFFFFFF
 TWO_ADDR: ta.Sequence[bool] = tuple(
     op in (
         O.add, O.sub, O.and_, O.or_, O.xor, O.mul, O.shl, O.shr, O.sar, O.neg,
-        O.vaddl, O.vsubl, O.vand, O.vor, O.vxor, O.vaddd, O.vsubd, O.vmuld, O.vdivd,
-        O.vaddw, O.vsubw, O.vmulw, O.vadds, O.vsubs, O.vmuls, O.vdivs, O.vaddb, O.vsubb,
+        O.vaddl, O.vsubl, O.vand, O.vor, O.vxor, O.vaddd, O.vsubd, O.vmuld, O.vdivd, O.vmind, O.vmaxd,
+        O.vaddw, O.vsubw, O.vmulw, O.vminsw, O.vmaxsw, O.vminuw, O.vmaxuw,
+        O.vadds, O.vsubs, O.vmuls, O.vdivs, O.vmins, O.vmaxs,
+        O.vaddh, O.vsubh, O.vmulh, O.vminsh, O.vmaxsh, O.vminuh, O.vmaxuh,
+        O.vaddb, O.vsubb, O.vminsb, O.vmaxsb, O.vminub, O.vmaxub,
+        O.vshll, O.vshrl, O.vshlw, O.vshrw, O.vsarw, O.vshlh, O.vshrh, O.vsarh,
     )
     for op in range(NOP)
 )

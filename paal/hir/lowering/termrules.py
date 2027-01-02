@@ -186,7 +186,7 @@ def _vi_zip(ctx: VirtualIterLowerCtx, vzi: VirtualZipIter) -> None:
         (k is list or k is None) and not is_raw_int_list_val(a)
         for k, a in zip(vzi.kinds, vzi.args)
     )
-    need_kind_leave = any(k in (range, array.array) for k in vzi.kinds)
+    need_kind_leave = any(k is range or k is array.array for k in vzi.kinds)
     leave_lbl = lo.guards.leave(term.state) if (need_raw_leave or need_kind_leave or vzi.strict) else None
     range_homes = [vi.zip_range.get((vzi, j)) for j in range(len(vzi.args))]
     lo.loops.for_iter_virtual_zip(

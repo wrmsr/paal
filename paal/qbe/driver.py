@@ -286,7 +286,15 @@ class Driver:
                     analyses.ensure_dom('after_ifconvert')
                 ssa.ssacheck(fn)
 
-        if not fast and self.options.vectorize and t_.vbytes:
+        if (
+            not fast and
+            self.options.vectorize and
+            t_.vbytes and
+            (
+                (self._dumper is not None and self._dumper.flags.vect) or
+                vect.has_candidate_loop(fn, fast_math=self.options.vectorize_fast_math)
+            )
+        ):
             analyses.ensure_use_lists('before_vect')
             if vect.vectorize(
                     fn,

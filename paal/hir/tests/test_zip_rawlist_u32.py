@@ -51,11 +51,15 @@ from ..testing import hir_session
 def _assert_cross_arch(fn: ta.Any) -> None:
     md = api.get_compiled_metadata(fn.__code__)
     assert md is not None
-    made = made_from(md)
-    made = dc.replace(made, site_plans=plan_sites(fn.__code__, made.profile))
-    for arch in ('arm64', 'amd64'):
-        gen = generate(fn.__code__, made, target=Target(arch, 'linux'))
-        assert len(gen.machine) > 0
+    _rt.set_thread_disabled(True)
+    try:
+        made = made_from(md)
+        made = dc.replace(made, site_plans=plan_sites(fn.__code__, made.profile))
+        for arch in ('arm64', 'amd64'):
+            gen = generate(fn.__code__, made, target=Target(arch, 'linux'))
+            assert len(gen.machine) > 0
+    finally:
+        _rt.set_thread_disabled(False)
 
 
 def test_virtual_zip_bytes_str_range_array() -> None:
@@ -713,35 +717,39 @@ def test_demanded_u32_narrowing_and_hardware_rotates() -> None:
         # Confirm QBE emits hardware rotate instructions (`rorl` on amd64, `ror` on arm64) for all 3 rotates.
         md = api.get_compiled_metadata(f_stmt_wide.__code__)
         assert md is not None
-        made = made_from(md)
-        made = dc.replace(made, site_plans=plan_sites(f_stmt_wide.__code__, made.profile))
-        helpers = SymbolTable(_rt.get_helper_addrs())
-        gen_amd64 = generate(f_stmt_wide.__code__, made, target=Target('amd64', 'linux'))
-        assert len(gen_amd64.machine) > 0
-        lo_x64 = Lowerer(
-            LowerTarget(
-                graph=gen_amd64.graph,
-                code=f_stmt_wide.__code__,
-                helpers=helpers,
-                name='test_rot_x64',
-            ),
-            options=LowerOptions(arch='amd64'),
-        )
-        asm_amd64 = function_to_asm(legalize(lo_x64.lower(), helpers), arch='amd64')
-        assert asm_amd64.count('rorl') + asm_amd64.count('roll') >= 3, asm_amd64
-        gen_arm64 = generate(f_stmt_wide.__code__, made, target=Target('arm64', 'linux'))
-        assert len(gen_arm64.machine) > 0
-        lo_a64 = Lowerer(
-            LowerTarget(
-                graph=gen_arm64.graph,
-                code=f_stmt_wide.__code__,
-                helpers=helpers,
-                name='test_rot_a64',
-            ),
-            options=LowerOptions(arch='arm64'),
-        )
-        asm_arm64 = function_to_asm(legalize(lo_a64.lower(), helpers), arch='arm64')
-        assert asm_arm64.count('ror\t') + asm_arm64.count('ror ') >= 3, asm_arm64
+        _rt.set_thread_disabled(True)
+        try:
+            made = made_from(md)
+            made = dc.replace(made, site_plans=plan_sites(f_stmt_wide.__code__, made.profile))
+            helpers = SymbolTable(_rt.get_helper_addrs())
+            gen_amd64 = generate(f_stmt_wide.__code__, made, target=Target('amd64', 'linux'))
+            assert len(gen_amd64.machine) > 0
+            lo_x64 = Lowerer(
+                LowerTarget(
+                    graph=gen_amd64.graph,
+                    code=f_stmt_wide.__code__,
+                    helpers=helpers,
+                    name='test_rot_x64',
+                ),
+                options=LowerOptions(arch='amd64'),
+            )
+            asm_amd64 = function_to_asm(legalize(lo_x64.lower(), helpers), arch='amd64')
+            assert asm_amd64.count('rorl') + asm_amd64.count('roll') >= 3, asm_amd64
+            gen_arm64 = generate(f_stmt_wide.__code__, made, target=Target('arm64', 'linux'))
+            assert len(gen_arm64.machine) > 0
+            lo_a64 = Lowerer(
+                LowerTarget(
+                    graph=gen_arm64.graph,
+                    code=f_stmt_wide.__code__,
+                    helpers=helpers,
+                    name='test_rot_a64',
+                ),
+                options=LowerOptions(arch='arm64'),
+            )
+            asm_arm64 = function_to_asm(legalize(lo_a64.lower(), helpers), arch='arm64')
+            assert asm_arm64.count('ror\t') + asm_arm64.count('ror ') >= 3, asm_arm64
+        finally:
+            _rt.set_thread_disabled(False)
 
         drive(f_expr_tree, [(0x6A09E667,), (0xBB67AE85,)])
         g_ex = graph_of(f_expr_tree)

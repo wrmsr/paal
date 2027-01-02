@@ -683,6 +683,12 @@ def test_hoisted_bytearray_arraybuf_loop_and_edges() -> None:
             acc += _UNPACK_I32_FROM(buf, i * 4)[0] + buf[i * 4]
         return acc
 
+    def with_ba_slice(buf: bytearray, n: int) -> int:
+        acc = 0
+        for i in range(n):
+            acc += _UNPACK_I32_FROM(buf, i * 4)[0] + len(buf[i:i + 1])
+        return acc
+
     def with_ba_extend(buf: bytearray, n: int) -> int:
         acc = 0
         for i in range(n):
@@ -722,10 +728,15 @@ def test_hoisted_bytearray_arraybuf_loop_and_edges() -> None:
         with pytest.raises(struct.error):
             exact_unpack_sum(bytearray(12), 1)
 
-        # `ByteArrayItem` inside loop must suppress `ArrayUnlock` (no self-deadlock on aliasing mutex).
+        # Hoisted `ByteArrayItem` shares the locked `ArrayBuf 'ba'` cleanly with `ArrayUnlock` (no self-deadlock).
         drive(with_ba_item, [(ba16, 4)])
-        assert 'ArrayUnlock' not in graph_of(with_ba_item), graph_of(with_ba_item)
+        assert 'ArrayUnlock' in graph_of(with_ba_item), graph_of(with_ba_item)
         assert with_ba_item(ba16, 4) == (10 + 20 + 30 + 40) * 2
+
+        # `ByteArraySlice` inside loop must suppress `ArrayUnlock` (no self-deadlock on aliasing mutex).
+        drive(with_ba_slice, [(ba16, 4)])
+        assert 'ArrayUnlock' not in graph_of(with_ba_slice), graph_of(with_ba_slice)
+        assert with_ba_slice(ba16, 4) == (10 + 20 + 30 + 40) + 4
 
         # `ByteArrayExtend` inside loop must suppress `ArrayBuf 'ba'` hoisting completely.
         drive(with_ba_extend, [(bytearray(), 4)])

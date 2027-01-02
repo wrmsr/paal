@@ -206,6 +206,8 @@ def test_production_fold_and_range_matchers_self_accelerate() -> None:
     ib_mul1 = IntBinary(op='mul', args=[u_box, c1])
     ib_miss = IntBinary(op='add', args=[u_box, u_const])
     ib_rsh = IntBinary(op='rshift', args=[c7, c32], checked=False)
+    ib_and_r = IntBinary(op='and', args=[c1, c7], checked=False)
+    ib_and_l = IntBinary(op='and', args=[c7, u_box], checked=False)
     same_hit = IsSame(args=[c_str, c_str])
     same_miss = IsSame(args=[u_box, c_str])
     truth_c = Truth(args=[c_str])
@@ -214,7 +216,7 @@ def test_production_fold_and_range_matchers_self_accelerate() -> None:
     lf_miss = LoadField(offset=16, valid_offset=0, args=[c_str])
 
     fctx = FoldCtx(g, [], {})
-    rctx = RangeCtx(g, b, {}, {}, [], {}, {}, {}, {}, {})
+    rctx = RangeCtx(g, b, {u_box: (0, 3)}, {}, [], {}, {}, {}, {}, {})
     pa = _Analyzer(g)
     pctx = PeaStepCtx(pa.step, pa.cfg, pa.vtable, pa.tracker, pa.effects, b, VirtualState())
 
@@ -226,7 +228,13 @@ def test_production_fold_and_range_matchers_self_accelerate() -> None:
         ('fold.GuardType', fm.table[GuardType], [(fctx, gt_hit)], False, True),
         ('range.ConstInt', rm.table[ConstInt], [(rctx, c0), (rctx, c7)], True, True),
         ('range.UnboxInt', rm.table[UnboxInt], [(rctx, u_box), (rctx, u_const)], True, True),
-        ('range.IntBinary', rm.table[IntBinary], [(rctx, ib_add0), (rctx, ib_miss), (rctx, ib_rsh)], True, False),
+        (
+            'range.IntBinary',
+            rm.table[IntBinary],
+            [(rctx, ib_add0), (rctx, ib_miss), (rctx, ib_rsh), (rctx, ib_and_r), (rctx, ib_and_l)],
+            True,
+            False,
+        ),
         ('pea.IsNone', pm.table[IsNone], [(pctx, is_none_c)], False, True),
         ('pea.LoadField', pm.table[LoadField], [(pctx, lf_miss)], False, True),
         ('pea.GuardType', pm.table[GuardType], [(pctx, gt_hit)], False, True),

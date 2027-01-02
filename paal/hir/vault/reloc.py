@@ -291,6 +291,7 @@ def _compile_secondary_part(
             worker=reloc_worker,
             stackmaps_out=part_smaps,
             ins_memos=ins_memos,
+            vectorize=made.tier.speculates,
         )
         part_deopt_spec = _build_deopt_table_spec(part_lowerer.deopt_table, part_analysis.addr_map, part_smaps)
         return FramelessPart(
@@ -520,6 +521,7 @@ def compile_relocatable(
                 worker=reloc_worker,
                 stackmaps_out=normal_smaps,
                 ins_memos=eff_ins_memos,
+                vectorize=made.tier.speculates,
             )
             deopt_table_spec = _build_deopt_table_spec(lowerer.deopt_table, analysis.addr_map, normal_smaps)
         finally:

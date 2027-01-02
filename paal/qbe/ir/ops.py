@@ -247,6 +247,7 @@ class O(enum.IntEnum):
     vsplatd = enum.auto()
     vsplatw = enum.auto()
     vsplats = enum.auto()
+    vsplath = enum.auto()
     vsplatb = enum.auto()
     vaddl = enum.auto()
     vsubl = enum.auto()
@@ -257,15 +258,49 @@ class O(enum.IntEnum):
     vsubd = enum.auto()
     vmuld = enum.auto()
     vdivd = enum.auto()
+    vmind = enum.auto()
+    vmaxd = enum.auto()
     vaddw = enum.auto()
     vsubw = enum.auto()
     vmulw = enum.auto()
+    vminsw = enum.auto()
+    vmaxsw = enum.auto()
+    vminuw = enum.auto()
+    vmaxuw = enum.auto()
     vadds = enum.auto()
     vsubs = enum.auto()
     vmuls = enum.auto()
     vdivs = enum.auto()
+    vmins = enum.auto()
+    vmaxs = enum.auto()
+    vaddh = enum.auto()
+    vsubh = enum.auto()
+    vmulh = enum.auto()
+    vminsh = enum.auto()
+    vmaxsh = enum.auto()
+    vminuh = enum.auto()
+    vmaxuh = enum.auto()
     vaddb = enum.auto()
     vsubb = enum.auto()
+    vminsb = enum.auto()
+    vmaxsb = enum.auto()
+    vminub = enum.auto()
+    vmaxub = enum.auto()
+    vnegl = enum.auto()
+    vnegw = enum.auto()
+    vnegh = enum.auto()
+    vnegb = enum.auto()
+    vnegd = enum.auto()
+    vnegs = enum.auto()
+    vsqrtd = enum.auto()
+    vshll = enum.auto()
+    vshrl = enum.auto()
+    vshlw = enum.auto()
+    vshrw = enum.auto()
+    vsarw = enum.auto()
+    vshlh = enum.auto()
+    vshrh = enum.auto()
+    vsarh = enum.auto()
     vredaddl = enum.auto()
     vredandl = enum.auto()
     vredorl = enum.auto()
@@ -276,6 +311,10 @@ class O(enum.IntEnum):
     vredorw = enum.auto()
     vredxorw = enum.auto()
     vredadds = enum.auto()
+    vredaddh = enum.auto()
+    vredandh = enum.auto()
+    vredorh = enum.auto()
+    vredxorh = enum.auto()
     vredaddb = enum.auto()
     vredandb = enum.auto()
     vredorb = enum.auto()
@@ -596,6 +635,7 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('vsplatd', _tv(KV, 'd', 'x'), '0000000000', (0, 0, 1), 0),
     ('vsplatw', _tv(KV, 'w', 'x'), '0000000000', (0, 0, 1), 0),
     ('vsplats', _tv(KV, 's', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vsplath', _tv(KV, 'w', 'x'), '0000000000', (0, 0, 1), 0),
     ('vsplatb', _tv(KV, 'w', 'x'), '0000000000', (0, 0, 1), 0),
     ('vaddl', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
     ('vsubl', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
@@ -606,15 +646,49 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('vsubd', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
     ('vmuld', _tv(KV, 'v', 'v'), '0001000000', (0, 0, 1), 0),
     ('vdivd', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vmind', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vmaxd', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
     ('vaddw', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
     ('vsubw', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
     ('vmulw', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
+    ('vminsw', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vmaxsw', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vminuw', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vmaxuw', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
     ('vadds', _tv(KV, 'v', 'v'), '0001000000', (0, 0, 1), 0),
     ('vsubs', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
     ('vmuls', _tv(KV, 'v', 'v'), '0001000000', (0, 0, 1), 0),
     ('vdivs', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vmins', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vmaxs', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vaddh', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
+    ('vsubh', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vmulh', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
+    ('vminsh', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vmaxsh', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vminuh', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vmaxuh', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
     ('vaddb', _tv(KV, 'v', 'v'), '0001100000', (0, 0, 1), 0),
     ('vsubb', _tv(KV, 'v', 'v'), '0000000000', (0, 0, 1), 0),
+    ('vminsb', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vmaxsb', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vminub', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vmaxub', _tv(KV, 'v', 'v'), '0001110000', (0, 0, 1), 0),
+    ('vnegl', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vnegw', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vnegh', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vnegb', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vnegd', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vnegs', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vsqrtd', _tv(KV, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vshll', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
+    ('vshrl', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
+    ('vshlw', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
+    ('vshrw', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
+    ('vsarw', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
+    ('vshlh', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
+    ('vshrh', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
+    ('vsarh', _tv(KV, 'v', 'w'), '0000000000', (0, 0, 1), 0),
     ('vredaddl', _tv((KL, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vredandl', _tv((KL, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vredorl', _tv((KL, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
@@ -625,6 +699,10 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('vredorw', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vredxorw', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vredadds', _tv(KS, 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredaddh', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredandh', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredorh', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
+    ('vredxorh', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vredaddb', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vredandb', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
     ('vredorb', _tv((KW, KV), 'v', 'x'), '0000000000', (0, 0, 1), 0),
@@ -724,6 +802,10 @@ def is_vec(o: int) -> bool:
 
 def is_vred(o: int) -> bool:
     return O.vredaddl <= o <= O.vredxorb
+
+
+def is_vshift(o: int) -> bool:
+    return O.vshll <= o <= O.vsarh
 
 
 def is_alloc(o: int) -> bool:

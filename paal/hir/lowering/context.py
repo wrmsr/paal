@@ -54,6 +54,7 @@ if ta.TYPE_CHECKING:
     from .mirstate import MirEmitter
     from .releases import ReleaseLowering
     from .resuming import CalleeResumer
+    from .stripmining import StripMiningPlan
     from .typechecks import TypecheckLowering
 
 
@@ -101,6 +102,7 @@ class LowerRuleCtx:
         'calls',
         'callc',
         'builtins',
+        'stripmining',
         '__weakref__',
     )
 
@@ -133,6 +135,7 @@ class LowerRuleCtx:
             calls: CallLowering,
             callc: CallCLowering,
             builtins: BuiltinLowering,
+            stripmining: StripMiningPlan | None = None,
     ) -> None:
         super().__init__()
 
@@ -162,6 +165,7 @@ class LowerRuleCtx:
         self.calls = calls
         self.callc = callc
         self.builtins = builtins
+        self.stripmining: StripMiningPlan | None = stripmining
 
     def emit_jump(self, block: Block, target: Block) -> None:
         mir = self.mir
@@ -174,6 +178,22 @@ class LowerRuleCtx:
             else:
                 for phi in target.phis:
                     mir.b.store(mir.val(phi.incoming[at]), mir.homes[phi], ty=_TY[check.not_none(phi.rep)])
+
+        sm_plan = self.stripmining
+        if sm_plan is not None:
+            if (sm := sm_plan.by_pre.get((block, target))) is not None:
+                from .stripmining import emit_strip_mined_loop  # noqa: PLC0415
+
+                mir.b.jmp(sm.guard_lbl)
+                emit_strip_mined_loop(mir, sm)
+                return
+            if (sm := sm_plan.by_backedge.get((block, target))) is not None:
+                mir.b.jnz(
+                    mir.b.load(check.not_none(sm.ok_home), ty=Ty.W),
+                    sm.outer_lbl,
+                    mir.label(target),
+                )
+                return
 
         mir.b.jmp(mir.label(target))
 

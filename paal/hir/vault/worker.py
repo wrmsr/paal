@@ -15,6 +15,8 @@ import sys
 import typing as ta
 
 from ...config import DebugConfig
+from ...targets import CPU_CAP_AMD64_AVX2
+from ...targets import CPU_CAP_AMD64_POPCNT
 from ...targets import CPU_CAP_ARM64_LSE
 from ...workers.base import CompileCancelled
 from ...workers.base import WorkerError
@@ -56,6 +58,11 @@ def _make_qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
     if arch == 'amd64':
         from ...qbe.arch.amd64 import targ as amd64_targ  # noqa: PLC0415
 
+        if cpu_caps is not None:
+            return amd64_targ.t_amd64_sysv(
+                popcnt=bool(cpu_caps & CPU_CAP_AMD64_POPCNT),
+                avx2=bool(cpu_caps & CPU_CAP_AMD64_AVX2),
+            )
         return amd64_targ.t_amd64_sysv()
 
     if arch == 'arm64':
@@ -133,6 +140,7 @@ def assemble_records_relocatable(
         *,
         cpu_caps: int | None = None,
         ins_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
+        vectorize: bool = False,
 ) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
     """
     Build QBE IR directly from binary IL records + `.rodata` `$__pt`, compile through QBE+ASM, and return
@@ -149,7 +157,7 @@ def assemble_records_relocatable(
     ensure_asm_cache_warmer()
 
     target = _make_qbe_target(arch, cpu_caps=cpu_caps)
-    opts = CompileOptions.for_jit(trusted_ir=True)
+    opts = CompileOptions.for_jit(trusted_ir=True, vectorize=vectorize)
     emit_state = EmitState()
     if ins_memos is not None:
         set_ins_memos(emit_state, ins_memos)
@@ -172,6 +180,7 @@ def assemble_mir_relocatable(
         *,
         cpu_caps: int | None = None,
         ins_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
+        vectorize: bool = False,
 ) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
     """
     Render rewritten relocatable `MirFunction` to QBE IL records and compile through QBE+ASM inside the worker,
@@ -182,7 +191,7 @@ def assemble_mir_relocatable(
 
     records = _render_reloc_records(fn, n_slots)
     return assemble_records_relocatable(
-        records, fn.name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=ins_memos,
+        records, fn.name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=ins_memos, vectorize=vectorize,
     )
 
 
@@ -195,6 +204,8 @@ def assemble_mir_plain(
         fast: bool = False,
         cpu_caps: int | None = None,
         ins_memos: dict[ta.Hashable, dict[ta.Hashable, bytes]] | None = None,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> tuple[bytes, str | None, _SmapTuple]:
     """Compile a non-relocatable `MirFunction` directly through QBE+ASM inside the worker."""
 
@@ -212,6 +223,8 @@ def assemble_mir_plain(
             cpu_caps=cpu_caps,
             stackmaps_out=smaps,
             ins_memos=ins_memos,
+            vectorize=vectorize,
+            vectorize_fast_math=vectorize_fast_math,
         )
         res = assemble_asm(asm_text, arch, want_asm=True)
         return res.data, res.asm, _pack_stackmaps(smaps)
@@ -223,6 +236,8 @@ def assemble_mir_plain(
         cpu_caps=cpu_caps,
         stackmaps_out=smaps,
         ins_memos=ins_memos,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     )
     return data, None, _pack_stackmaps(smaps)
 
@@ -340,13 +355,17 @@ class RelocWorkerClient:
             *,
             cpu_caps: int | None = None,
             stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
+            vectorize: bool = False,
     ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
         """
         Send binary QBE IL `records` directly to the worker subprocess.
         Returns `None` if the worker pipe failed (caller should fall back in-process).
         """
 
-        return self._exchange(('records', records, fn_name, n_slots, arch, cpu_caps), stackmaps_out=stackmaps_out)
+        return self._exchange(
+            ('records', records, fn_name, n_slots, arch, cpu_caps, vectorize),
+            stackmaps_out=stackmaps_out,
+        )
 
     def run_mir_reloc(
             self,
@@ -356,6 +375,7 @@ class RelocWorkerClient:
             *,
             cpu_caps: int | None = None,
             stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
+            vectorize: bool = False,
     ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
         """
         Send a rewritten relocatable `MirFunction` payload `(name, ret, params, blocks)` directly to the worker
@@ -363,7 +383,10 @@ class RelocWorkerClient:
         """
 
         payload = (fn.name, fn.ret, fn.params, fn.blocks)
-        return self._exchange(('reloc_mir', payload, n_slots, arch, cpu_caps), stackmaps_out=stackmaps_out)
+        return self._exchange(
+            ('reloc_mir', payload, n_slots, arch, cpu_caps, vectorize),
+            stackmaps_out=stackmaps_out,
+        )
 
     def run_mir_plain(
             self,
@@ -374,6 +397,8 @@ class RelocWorkerClient:
             want_asm: bool = False,
             fast: bool = False,
             cpu_caps: int | None = None,
+            vectorize: bool = False,
+            vectorize_fast_math: bool = False,
     ) -> StageResult | None:
         """
         Send a non-relocatable `MirFunction` payload `(name, ret, params, blocks)` directly to the worker subprocess
@@ -382,7 +407,9 @@ class RelocWorkerClient:
 
         syms = dict(fn.meta['symbols']) if comments and fn.meta.get('symbols') else None
         payload = (fn.name, fn.ret, fn.params, fn.blocks, syms)
-        reply = self._raw_exchange(('plain_mir', payload, arch, comments, want_asm, fast, cpu_caps))
+        reply = self._raw_exchange(
+            ('plain_mir', payload, arch, comments, want_asm, fast, cpu_caps, vectorize, vectorize_fast_math),
+        )
         if reply is None or reply[0] != 'ok_plain':
             if reply is not None:
                 self.fallbacks += 1
@@ -404,10 +431,14 @@ class RelocWorkerClient:
             want_asm: bool = False,
             fast: bool = False,
             cpu_caps: int | None = None,
+            vectorize: bool = False,
+            vectorize_fast_math: bool = False,
     ) -> StageResult | None:
         """Send non-relocatable binary QBE IL `records` to the worker subprocess."""
 
-        reply = self._raw_exchange(('plain_records', records, arch, comments, want_asm, fast, cpu_caps))
+        reply = self._raw_exchange(
+            ('plain_records', records, arch, comments, want_asm, fast, cpu_caps, vectorize, vectorize_fast_math),
+        )
         if reply is None or reply[0] != 'ok_plain':
             if reply is not None:
                 self.fallbacks += 1
@@ -522,6 +553,8 @@ class RelocPoolStage:
             want_asm: bool = False,
             fast: bool = False,
             cpu_caps: int | None = None,
+            vectorize: bool = False,
+            vectorize_fast_math: bool = False,
     ) -> StageResult | None:
         with self._pool.lease() as cli:
             res = cli.run_mir_plain(
@@ -531,6 +564,8 @@ class RelocPoolStage:
                 want_asm=want_asm,
                 fast=fast,
                 cpu_caps=cpu_caps,
+                vectorize=vectorize,
+                vectorize_fast_math=vectorize_fast_math,
             )
         if res is not None:
             return res
@@ -547,6 +582,8 @@ class RelocPoolStage:
             want_asm: bool = False,
             fast: bool = False,
             cpu_caps: int | None = None,
+            vectorize: bool = False,
+            vectorize_fast_math: bool = False,
     ) -> StageResult:
         with self._pool.lease() as cli:
             res = cli.run_records_plain(
@@ -556,6 +593,8 @@ class RelocPoolStage:
                 want_asm=want_asm,
                 fast=fast,
                 cpu_caps=cpu_caps,
+                vectorize=vectorize,
+                vectorize_fast_math=vectorize_fast_math,
             )
         if res is not None:
             return res
@@ -564,7 +603,14 @@ class RelocPoolStage:
         from ...mir.stage import run_stage_in_process  # noqa: PLC0415
 
         return run_stage_in_process(
-            records, arch, comments=comments, want_asm=want_asm, fast=fast, cpu_caps=cpu_caps,
+            records,
+            arch,
+            comments=comments,
+            want_asm=want_asm,
+            fast=fast,
+            cpu_caps=cpu_caps,
+            vectorize=vectorize,
+            vectorize_fast_math=vectorize_fast_math,
         )
 
     def close(self) -> None:
@@ -658,10 +704,11 @@ def _handle_reloc_request(
             n_slots = ta.cast(int, req[2])
             arch = ta.cast(str, req[3])
             cpu_caps = ta.cast('int | None', req[4]) if len(req) >= 5 else None
+            vectorize = bool(req[5]) if len(req) >= 6 else False
             mir_fn = MirFunction(name, ret, params, blocks)
             try:
                 text_bytes, pt_off, relocs, smaps = assemble_mir_relocatable(
-                    mir_fn, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
+                    mir_fn, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos, vectorize=vectorize,
                 )
             finally:
                 mir_fn.dispose()
@@ -673,6 +720,8 @@ def _handle_reloc_request(
             want_asm = bool(req[4])
             fast = bool(req[5])
             cpu_caps = ta.cast('int | None', req[6]) if len(req) >= 7 else None
+            vectorize = bool(req[7]) if len(req) >= 8 else False
+            vectorize_fast_math = bool(req[8]) if len(req) >= 9 else False
             meta: dict[str, ta.Any] = {}
             if comments:
                 meta['comments'] = True
@@ -688,6 +737,8 @@ def _handle_reloc_request(
                     fast=fast,
                     cpu_caps=cpu_caps,
                     ins_memos=worker_memos,
+                    vectorize=vectorize,
+                    vectorize_fast_math=vectorize_fast_math,
                 )
             finally:
                 mir_fn.dispose()
@@ -701,6 +752,8 @@ def _handle_reloc_request(
             want_asm = bool(req[4])
             fast = bool(req[5])
             cpu_caps = ta.cast('int | None', req[6]) if len(req) >= 7 else None
+            vectorize = bool(req[7]) if len(req) >= 8 else False
+            vectorize_fast_math = bool(req[8]) if len(req) >= 9 else False
             res = run_stage_in_process(
                 records,
                 arch,
@@ -709,6 +762,8 @@ def _handle_reloc_request(
                 fast=fast,
                 cpu_caps=cpu_caps,
                 ins_memos=worker_memos,
+                vectorize=vectorize,
+                vectorize_fast_math=vectorize_fast_math,
             )
             smaps_t: _SmapTuple = tuple(res.stackmaps.items()) if res.stackmaps else ()
             return ('ok_plain', res.data, res.asm, smaps_t)
@@ -728,14 +783,15 @@ def _handle_reloc_request(
                 has_fp_ret=has_fp_ret,
             )
             return ('ok_preserve', text_bytes, pt_off)
-        if isinstance(req, tuple) and len(req) in (5, 6) and req[0] == 'records':
+        if isinstance(req, tuple) and len(req) in (5, 6, 7) and req[0] == 'records':
             records = ta.cast('ta.Sequence[_qbe_il.Record]', req[1])
             fn_name = ta.cast(str, req[2])
             n_slots = ta.cast(int, req[3])
             arch = ta.cast(str, req[4])
-            cpu_caps = ta.cast('int | None', req[5]) if len(req) == 6 else None
+            cpu_caps = ta.cast('int | None', req[5]) if len(req) >= 6 else None
+            vectorize = bool(req[6]) if len(req) >= 7 else False
             text_bytes, pt_off, relocs, smaps = assemble_records_relocatable(
-                records, fn_name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos,
+                records, fn_name, n_slots, arch, cpu_caps=cpu_caps, ins_memos=worker_memos, vectorize=vectorize,
             )
             return ('ok', text_bytes, pt_off, relocs, smaps)
         raise ValueError(f'unknown reloc worker request: {req!r}')

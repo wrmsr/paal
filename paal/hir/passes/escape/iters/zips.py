@@ -117,6 +117,10 @@ def virtualize_zip_iters(graph: Graph, order: list[Block]) -> bool:
     return changed
 
 
+def _is_zip_seq_type(cls: object) -> bool:
+    return any(cls is t for t in _ZIP_SEQ_TYPES)
+
+
 def _infer_seq_cls(
         order: list[Block],
         idom: dict[Block, Block | None],
@@ -124,9 +128,9 @@ def _infer_seq_cls(
         call_op: Call,
         seq: Value,
 ) -> type | None:
-    if seq.type in _ZIP_SEQ_TYPES:
+    if _is_zip_seq_type(seq.type):
         return seq.type
-    if isinstance(seq, Const) and type(seq.obj) in _ZIP_SEQ_TYPES:
+    if isinstance(seq, Const) and _is_zip_seq_type(type(seq.obj)):
         return type(seq.obj)
     if (
         isinstance(seq, (Call, CallC)) and
@@ -142,7 +146,7 @@ def _infer_seq_cls(
         for o_gt in b_gt.ops:
             if b_gt is def_block and o_gt is call_op:
                 break
-            if isinstance(o_gt, GuardType) and o_gt.args[0] is seq and o_gt.cls in _ZIP_SEQ_TYPES:
+            if isinstance(o_gt, GuardType) and o_gt.args[0] is seq and _is_zip_seq_type(o_gt.cls):
                 return o_gt.cls
     return None
 
@@ -292,7 +296,7 @@ def _try_virtualize_zip_iter(
             seq_owns.append(dup_s)
             insert_ops.append(dup_s)
 
-    ur_list: list[Rep | None] = [Rep.INT if cls in (bytes, range) else None for cls in clss]
+    ur_list: list[Rep | None] = [Rep.INT if (cls is bytes or cls is range) else None for cls in clss]
     vzi_ur: tuple[Rep | None, ...] = tuple(ur_list) if any(r is not None for r in ur_list) else ()
     vzi = ta.cast(Op, graph.add(VirtualZipIter(
         kinds=tuple(clss),

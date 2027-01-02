@@ -17,6 +17,8 @@ import threading
 import typing as ta
 
 from .. import diag
+from ..targets import CPU_CAP_AMD64_AVX2
+from ..targets import CPU_CAP_AMD64_POPCNT
 from ..targets import CPU_CAP_ARM64_LSE
 from ..utils import check
 from .asan import asan_addrs
@@ -79,6 +81,11 @@ def _unwrap_ins_memos(ins_memos: InsMemos | None) -> InsMemoMap | None:
 def _qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
     if arch == 'amd64':
         from ..qbe.arch.amd64 import targ as _amd64_targ  # noqa: PLC0415
+        if cpu_caps is not None:
+            return _amd64_targ.t_amd64_sysv(
+                popcnt=bool(cpu_caps & CPU_CAP_AMD64_POPCNT),
+                avx2=bool(cpu_caps & CPU_CAP_AMD64_AVX2),
+            )
         return _amd64_targ.t_amd64_sysv()
     if arch == 'arm64':
         from ..qbe.arch.arm64 import targ as _arm64_targ  # noqa: PLC0415
@@ -112,6 +119,8 @@ def qbe_to_asm(
         stackmaps_out: StackMapsOut | None = None,
         ins_memos: InsMemos | None = None,
         verify_analyses: bool = False,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> str:
     """
     Drive qbe (text in, asm text out) in-process. `comments` carries the IL's comments into the asm beside their
@@ -128,6 +137,8 @@ def qbe_to_asm(
         stackmaps_out=stackmaps_out,
         ins_memos=ins_memos,
         verify_analyses=verify_analyses,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     )
 
 
@@ -142,6 +153,8 @@ def records_to_asm(
         ins_memos: InsMemos | None = None,
         trusted_ir: bool = True,
         verify_analyses: bool = False,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> str:
     """`qbe_to_asm` without the IL text: qbe IL records (`render_records`) straight to qbe's Builder (docs/56)."""
 
@@ -155,6 +168,8 @@ def records_to_asm(
         stackmaps_out=stackmaps_out,
         ins_memos=ins_memos,
         verify_analyses=verify_analyses,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     )
 
 
@@ -167,6 +182,8 @@ def qbe_to_code(
         stackmaps_out: StackMapsOut | None = None,
         ins_memos: InsMemos | None = None,
         verify_analyses: bool = False,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> bytes:
     """IL text in, machine code out, with no asm text: qbe assembles with asm itself (its asm emitters, docs/57)."""
 
@@ -179,6 +196,8 @@ def qbe_to_code(
         stackmaps_out=stackmaps_out,
         ins_memos=ins_memos,
         verify_analyses=verify_analyses,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     ))
 
 
@@ -193,6 +212,8 @@ def records_to_code(
         ins_memos: InsMemos | None = None,
         trusted_ir: bool = True,
         verify_analyses: bool = False,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> bytes:
     """IL records in, machine code out: no text anywhere (docs/56, docs/57)."""
 
@@ -206,6 +227,8 @@ def records_to_code(
         stackmaps_out=stackmaps_out,
         ins_memos=ins_memos,
         verify_analyses=verify_analyses,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     ))
 
 
@@ -220,6 +243,8 @@ def function_to_asm(
         ins_memos: InsMemos | None = None,
         trusted_ir: bool = True,
         verify_analyses: bool = False,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> str:
     """MIR Function straight to asm text via `build_qbe_fn`, skipping IL records and Builder."""
 
@@ -233,6 +258,8 @@ def function_to_asm(
         stackmaps_out=stackmaps_out,
         ins_memos=ins_memos,
         verify_analyses=verify_analyses,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     )
 
 
@@ -247,6 +274,8 @@ def function_to_code(
         ins_memos: InsMemos | None = None,
         trusted_ir: bool = True,
         verify_analyses: bool = False,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> bytes:
     """MIR Function straight to machine code via `build_qbe_fn`, skipping IL records and Builder - the normal path."""
 
@@ -260,6 +289,8 @@ def function_to_code(
         stackmaps_out=stackmaps_out,
         ins_memos=ins_memos,
         verify_analyses=verify_analyses,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     ))
 
 
@@ -291,6 +322,15 @@ def _ensure_backend_loaded(arch: str) -> None:
             _qbe_target('arm64', cpu_caps=CPU_CAP_ARM64_LSE)
         if arch == 'amd64':
             from ..qbe.arch.amd64 import targ as _amd64_targ  # noqa: PLC0415
+            # Pre-populate all cached amd64 Target variants on the clean thread so scratch compiles with explicit
+            # `cpu_caps` never allocate persistent Target/cache entries on `paal-scratch`.
+            for caps in (
+                0,
+                CPU_CAP_AMD64_POPCNT,
+                CPU_CAP_AMD64_AVX2,
+                CPU_CAP_AMD64_POPCNT | CPU_CAP_AMD64_AVX2,
+            ):
+                _qbe_target('amd64', cpu_caps=caps)
             _amd64_targ.amd64_op()
         AsmOut(Arch.ARM64 if arch == 'arm64' else Arch.AMD64)
         _LOADED_BACKEND_ARCHES.add(arch)
@@ -305,6 +345,8 @@ def _compile_env(
         cpu_caps: int | None = None,
         ins_memos: InsMemos | None = None,
         verify_analyses: bool = False,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> tuple[_qbe_types.Target, _qbe_options.CompileOptions, _qbe_emitstate.EmitState]:
     _ensure_backend_loaded(arch)
     from ..qbe.emit.asm import set_ins_memos  # noqa: PLC0415
@@ -317,6 +359,8 @@ def _compile_env(
         trusted_ir=trusted_ir,
         fast=fast,
         verify_analyses=verify_analyses,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     )
     emit_state = EmitState()
     memos = _unwrap_ins_memos(ins_memos)
@@ -336,6 +380,8 @@ def _qbe_to_asm(
         stackmaps_out: StackMapsOut | None = None,
         ins_memos: InsMemos | None = None,
         verify_analyses: bool = False,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> str:
     from ..qbe import driver as _qbe_driver  # noqa: PLC0415
 
@@ -347,6 +393,8 @@ def _qbe_to_asm(
         cpu_caps=cpu_caps,
         ins_memos=ins_memos,
         verify_analyses=verify_analyses,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     )
     sink = (lambda _fn, sid, locs: stackmaps_out.__setitem__(sid, locs)) if stackmaps_out is not None else None
     out = io.StringIO()
@@ -373,6 +421,8 @@ def _qbe_to_module(
         stackmaps_out: StackMapsOut | None = None,
         ins_memos: InsMemos | None = None,
         verify_analyses: bool = False,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> Module:
     from ..qbe import driver as _qbe_driver  # noqa: PLC0415
     from ..qbe.emit.asm import AsmOut  # noqa: PLC0415
@@ -385,6 +435,8 @@ def _qbe_to_module(
         cpu_caps=cpu_caps,
         ins_memos=ins_memos,
         verify_analyses=verify_analyses,
+        vectorize=vectorize,
+        vectorize_fast_math=vectorize_fast_math,
     )  # (comments are text only)
     sink = (lambda _fn, sid, locs: stackmaps_out.__setitem__(sid, locs)) if stackmaps_out is not None else None
     out = AsmOut(_asm_arch(arch))
@@ -435,6 +487,8 @@ def assemble(
         diagnostics: diag.Diagnostics | None = None,
         trusted_ir: bool = True,
         verify_analyses: bool = False,
+        vectorize: bool = False,
+        vectorize_fast_math: bool = False,
 ) -> bytes:
     """
     A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, qbe is
@@ -481,6 +535,8 @@ def assemble(
             want_asm=asm_text,
             fast=fast,
             cpu_caps=cpu_caps,
+            vectorize=vectorize,
+            vectorize_fast_math=vectorize_fast_math,
         )
         if res_mir is not None:
             if stackmaps_out is not None and res_mir.stackmaps:
@@ -507,6 +563,8 @@ def assemble(
                     stackmaps_out=stackmaps_out,
                     ins_memos=ins_memos,
                     verify_analyses=verify_analyses,
+                    vectorize=vectorize,
+                    vectorize_fast_math=vectorize_fast_math,
                 ),
                 arch,
                 want_asm=True,
@@ -521,6 +579,8 @@ def assemble(
                     stackmaps_out=stackmaps_out,
                     ins_memos=ins_memos,
                     verify_analyses=verify_analyses,
+                    vectorize=vectorize,
+                    vectorize_fast_math=vectorize_fast_math,
                 ),
                 None,
             )
@@ -530,7 +590,16 @@ def assemble(
         if dump_level & PAAL_DUMP_IL:
             from ..qbe.frontend import il as _qbe_il  # noqa: PLC0415
             dump(_qbe_il.render(records))
-        res = eff_stage.run(records, arch, comments=comments, want_asm=asm_text, fast=fast, cpu_caps=cpu_caps)
+        res = eff_stage.run(
+            records,
+            arch,
+            comments=comments,
+            want_asm=asm_text,
+            fast=fast,
+            cpu_caps=cpu_caps,
+            vectorize=vectorize,
+            vectorize_fast_math=vectorize_fast_math,
+        )
         if stackmaps_out is not None and res.stackmaps:
             from ..qbe.lite.types import StackMapLoc  # noqa: PLC0415
             for sid, locs_t in res.stackmaps.items():
@@ -553,6 +622,8 @@ def assemble(
                     ins_memos=ins_memos,
                     trusted_ir=trusted_ir,
                     verify_analyses=verify_analyses,
+                    vectorize=vectorize,
+                    vectorize_fast_math=vectorize_fast_math,
                 ),
                 arch,
                 want_asm=True,
@@ -569,6 +640,8 @@ def assemble(
                     ins_memos=ins_memos,
                     trusted_ir=trusted_ir,
                     verify_analyses=verify_analyses,
+                    vectorize=vectorize,
+                    vectorize_fast_math=vectorize_fast_math,
                 ),
                 None,
             )
@@ -585,6 +658,8 @@ def assemble(
                 ins_memos=ins_memos,
                 trusted_ir=trusted_ir,
                 verify_analyses=verify_analyses,
+                vectorize=vectorize,
+                vectorize_fast_math=vectorize_fast_math,
             ),
             arch,
             want_asm=True,
@@ -602,6 +677,8 @@ def assemble(
                 ins_memos=ins_memos,
                 trusted_ir=trusted_ir,
                 verify_analyses=verify_analyses,
+                vectorize=vectorize,
+                vectorize_fast_math=vectorize_fast_math,
             ),
             None,
         )

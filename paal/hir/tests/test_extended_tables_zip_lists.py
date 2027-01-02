@@ -65,11 +65,15 @@ _FLOAT_TABLE: tuple[float, ...] = (
 def _assert_cross_arch(fn: ta.Any) -> None:
     md = api.get_compiled_metadata(fn.__code__)
     assert md is not None
-    made = made_from(md)
-    made = dc.replace(made, site_plans=plan_sites(fn.__code__, made.profile))
-    for arch in ('arm64', 'amd64'):
-        gen = generate(fn.__code__, made, target=Target(arch, 'linux'))
-        assert len(gen.machine) > 0
+    _rt.set_thread_disabled(True)
+    try:
+        made = made_from(md)
+        made = dc.replace(made, site_plans=plan_sites(fn.__code__, made.profile))
+        for arch in ('arm64', 'amd64'):
+            gen = generate(fn.__code__, made, target=Target(arch, 'linux'))
+            assert len(gen.machine) > 0
+    finally:
+        _rt.set_thread_disabled(False)
 
 
 def test_guard_global_bytes_frozenset_and_unchecked_bytes_item() -> None:

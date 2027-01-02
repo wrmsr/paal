@@ -355,6 +355,9 @@ def try_load_cached_entry_stubs(
         return st_hit
 
 
+_STUBS_BUILD_LOCK = threading.Lock()
+
+
 def ensure_cached_entry_stubs(
         store: PackStore | VaultRouter | None,
         *,
@@ -398,7 +401,7 @@ def ensure_cached_entry_stubs(
 
             st_fb = run_clean(_fallback_stubs) if run_clean is not None else _fallback_stubs()
             return st_fb, False
-        with _STUBS_LOCK:
+        with _STUBS_BUILD_LOCK:
             if _STUBS:
                 return _STUBS[0], False
 
@@ -407,19 +410,27 @@ def ensure_cached_entry_stubs(
                 _rt.get_helper_addrs(), store=ps, target=tgt, read_only=eff_ro, worker=worker,
             )
 
-            raw = ps.load_entry_stubs(lay.code_extra_index, cpu_caps=eff_caps)
-            if raw is not None:
-                try:
-                    def _load_hit() -> Stubs:
+            # Never hold `_STUBS_LOCK` across `run_clean(...)`: `try_load_cached_entry_stubs` runs on the clean thread
+            # and acquires `_STUBS_LOCK`, so holding `_STUBS_LOCK` before entering `run_clean` causes an AB-BA deadlock
+            # with `CleanThreadRunner._call_lock` when `compile_workers >= 2`.
+            def _try_load_hit() -> tuple[Stubs | None, bool]:
+                with _STUBS_LOCK:
+                    if _STUBS:
+                        return _STUBS[0], False
+                    raw = ps.load_entry_stubs(lay.code_extra_index, cpu_caps=eff_caps)
+                    if raw is None:
+                        return None, False
+                    try:
                         bundle = decode_stub_bundle(raw)
                         st_hit = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
                         _STUBS.append(st_hit)
-                        return st_hit
+                        return st_hit, True
+                    except LoadError:
+                        return None, False
 
-                    st = run_clean(_load_hit) if run_clean is not None else _load_hit()
-                    return st, True
-                except LoadError:
-                    pass
+            st_loaded, from_disk = run_clean(_try_load_hit) if run_clean is not None else _try_load_hit()
+            if st_loaded is not None:
+                return st_loaded, from_disk
 
             # Cache miss: build relocatable stubs once (on scratch if available), buffer into pack store, and install!
             if run_scratch is not None:
@@ -435,13 +446,16 @@ def ensure_cached_entry_stubs(
                 )
 
             def _install_miss() -> Stubs:
-                bundle = decode_stub_bundle(encoded_raw)
-                st_miss = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
-                _STUBS.append(st_miss)
-                if not eff_ro:
-                    clean_raw = bytes(bytearray(encoded_raw)) if run_scratch is not None else encoded_raw
-                    ps.save_entry_stubs(lay.code_extra_index, clean_raw, cpu_caps=eff_caps)
-                return st_miss
+                with _STUBS_LOCK:
+                    if _STUBS:
+                        return _STUBS[0]
+                    bundle = decode_stub_bundle(encoded_raw)
+                    st_miss = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
+                    _STUBS.append(st_miss)
+                    if not eff_ro:
+                        clean_raw = bytes(bytearray(encoded_raw)) if run_scratch is not None else encoded_raw
+                        ps.save_entry_stubs(lay.code_extra_index, clean_raw, cpu_caps=eff_caps)
+                    return st_miss
 
             st = run_clean(_install_miss) if run_clean is not None else _install_miss()
             return st, False

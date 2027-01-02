@@ -290,9 +290,7 @@ def find_cond_array_field_uses(
 _ARRAY_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
     ByteArrayExtend,
     ByteArrayExtendZero,
-    ByteArrayItem,
     ByteArraySlice,
-    StoreByteArrayItem,
     Compare,
     Contains,
     CallC,
@@ -395,6 +393,10 @@ def is_object_lock_safe_body(body: set[Block]) -> bool:
                 return False
             if isinstance(op, StructPackInto) and len(op.args) != 4 + len(op.plan.fields):
                 return False
+            if isinstance(op, ByteArrayItem) and len(op.args) != 4:
+                return False
+            if isinstance(op, StoreByteArrayItem) and len(op.args) != 5:
+                return False
     return True
 
 
@@ -449,6 +451,12 @@ def _is_array_lock_unsafe_op(op: Op, *, has_list_buf: bool = False) -> bool:
 
     if isinstance(op, StructPackInto):
         return len(op.args) != 4 + len(op.plan.fields)
+
+    if isinstance(op, ByteArrayItem):
+        return len(op.args) != 4
+
+    if isinstance(op, StoreByteArrayItem):
+        return len(op.args) != 5
 
     if has_list_buf and isinstance(op, StoreListInt) and len(op.args) != 5:
         return True
@@ -547,11 +555,14 @@ def _can_lock_all_bufs(
 
         # Every use of `arr` inside `body` must be a safe non-locking array/list op (never escaping or calling C).
         is_list_buf = op.typecode == 'list'
+        is_ba_buf = op.typecode == 'ba'
         for ub, uop in uses_by_val.get(arr, ()):
             if ub in body and not (
                     isinstance(uop, _SAFE_LOCKED_ARRAY_USERS) or
                     (is_list_buf and isinstance(uop, Item) and uop.kind is list and len(uop.args) == 4) or
                     (is_list_buf and isinstance(uop, StoreListInt) and len(uop.args) == 5) or
+                    (is_ba_buf and isinstance(uop, ByteArrayItem) and len(uop.args) == 4) or
+                    (is_ba_buf and isinstance(uop, StoreByteArrayItem) and len(uop.args) == 5) or
                     (isinstance(uop, VirtualRecord) and not uop.owned_mask)
             ):
                 return False
@@ -617,6 +628,10 @@ def _block_span_op_safe(op: Op, lst: Value) -> bool:
     if isinstance(op, StructUnpackByteArray) and len(op.args) != 4:
         return False
     if isinstance(op, StructPackInto) and len(op.args) != 4 + len(op.plan.fields):
+        return False
+    if isinstance(op, ByteArrayItem) and len(op.args) != 4:
+        return False
+    if isinstance(op, StoreByteArrayItem) and len(op.args) != 5:
         return False
     if isinstance(op, (Close, Release)) and any(a is lst for a in op.args):
         return False
