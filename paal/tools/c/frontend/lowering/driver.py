@@ -94,6 +94,8 @@ class AstLowerer:
             else:
                 raise LowerError(f'unsupported top-level AST node: {type(decl).__name__}')
 
+        self._decls.finalize_tentative_globals()
+
         externs = frozenset(self._s.declared_externs - self._s.defined_symbols)
         weak_externs = frozenset(self._s.weak_externs - self._s.defined_symbols)
         return IrModule(

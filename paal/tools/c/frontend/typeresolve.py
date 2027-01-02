@@ -56,6 +56,7 @@ from ..types import make_atomic
 from ..types import make_const
 from ..types import make_volatile
 from ..types import strip_quals
+from .scopes import Scope
 from .scopes import ScopeStack
 from .scopes import SymbolEntry
 from .scopes import SymKind
@@ -91,12 +92,18 @@ class TypeResolver:
         base = self.resolve_specs(tname.specs)
         return self.apply_declarator(base, tname.declarator)
 
-    def resolve_decl(self, specs: DeclSpecs, declarator: DeclaratorNode | None) -> CType:
+    def resolve_decl(
+            self,
+            specs: DeclSpecs,
+            declarator: DeclaratorNode | None,
+            *,
+            out_param_scope: list[Scope] | None = None,
+    ) -> CType:
         base = self.resolve_specs(specs)
-        return self.apply_declarator(base, declarator)
+        return self.apply_declarator(base, declarator, out_param_scope=out_param_scope)
 
-    def resolve_specs(self, specs: DeclSpecs) -> CType:
-        ty = self._resolve_specs_inner(specs)
+    def resolve_specs(self, specs: DeclSpecs, *, standalone_decl: bool = False) -> CType:
+        ty = self._resolve_specs_inner(specs, standalone_decl=standalone_decl)
 
         if 'const' in specs.quals:
             ty = make_const(ty)
@@ -109,7 +116,7 @@ class TypeResolver:
 
         return ty
 
-    def _resolve_specs_inner(self, specs: DeclSpecs) -> CType:
+    def _resolve_specs_inner(self, specs: DeclSpecs, *, standalone_decl: bool = False) -> CType:
         if not specs.type_specs:
             return C_INT
 
@@ -121,10 +128,10 @@ class TypeResolver:
                 return self._lookup_typedef(ts)
 
             if isinstance(ts, RecordSpec):
-                return self._resolve_record(ts, extra_attrs=specs.attrs)
+                return self._resolve_record(ts, extra_attrs=specs.attrs, standalone_decl=standalone_decl)
 
             if isinstance(ts, EnumSpec):
-                return self._resolve_enum(ts)
+                return self._resolve_enum(ts, standalone_decl=standalone_decl)
 
             if isinstance(ts, AtomicTypeSpec):
                 return make_atomic(self.resolve_type_name(ts.type_name))
@@ -142,10 +149,10 @@ class TypeResolver:
                 return self._lookup_typedef(ts)
 
             elif isinstance(ts, RecordSpec):
-                return self._resolve_record(ts, extra_attrs=specs.attrs)
+                return self._resolve_record(ts, extra_attrs=specs.attrs, standalone_decl=standalone_decl)
 
             elif isinstance(ts, EnumSpec):
-                return self._resolve_enum(ts)
+                return self._resolve_enum(ts, standalone_decl=standalone_decl)
 
             elif isinstance(ts, AtomicTypeSpec):
                 return make_atomic(self.resolve_type_name(ts.type_name))
@@ -197,7 +204,13 @@ class TypeResolver:
 
         raise TypeCheckError(f'unrecognized C type specifiers: {specs.type_specs!r}', location=specs.span.to_location())
 
-    def apply_declarator(self, base_ty: CType, decl: DeclaratorNode | None) -> CType:
+    def apply_declarator(
+            self,
+            base_ty: CType,
+            decl: DeclaratorNode | None,
+            *,
+            out_param_scope: list[Scope] | None = None,
+    ) -> CType:
         """Apply a root-to-leaf declarator chain to `base_ty`."""
 
         cur = base_ty
@@ -226,7 +239,7 @@ class TypeResolver:
                 node = node.inner
 
             elif isinstance(node, FuncDeclarator):
-                cur = self._build_func_type(cur, node)
+                cur = self._build_func_type(cur, node, out_param_scope=out_param_scope)
                 node = node.inner
 
             else:
@@ -301,34 +314,60 @@ class TypeResolver:
             )
         return strip_quals(ty) if ts.unqual else ty
 
-    def _build_func_type(self, ret_ty: CType, fdecl: FuncDeclarator) -> FuncType:
+    def _build_func_type(
+            self,
+            ret_ty: CType,
+            fdecl: FuncDeclarator,
+            *,
+            out_param_scope: list[Scope] | None = None,
+    ) -> FuncType:
         if fdecl.unprototyped:
             return FuncType(ret=ret_ty, params=(), vararg=False, unprototyped=True)
 
         if not fdecl.params:
             return FuncType(ret=ret_ty, params=(), vararg=fdecl.vararg, unprototyped=False)
 
-        if (
-            len(fdecl.params) == 1 and
-            declarator_name(fdecl.params[0].declarator) is None and
-            isinstance(self.resolve_decl(fdecl.params[0].specs, fdecl.params[0].declarator), VoidType)
-        ):
-            return FuncType(ret=ret_ty, params=(), vararg=False, unprototyped=False)
+        # C11 §6.2.1 ¶4: parameter lists introduce function prototype scope so tags and enumerators
+        # declared inside a prototype do not leak into the enclosing scope.
+        param_scope = self._scopes.push()
+        try:
+            if (
+                len(fdecl.params) == 1 and
+                declarator_name(fdecl.params[0].declarator) is None and
+                isinstance(self.resolve_decl(fdecl.params[0].specs, fdecl.params[0].declarator), VoidType)
+            ):
+                return FuncType(ret=ret_ty, params=(), vararg=False, unprototyped=False)
 
-        params: list[FuncParamType] = []
-        for p in fdecl.params:
-            pty = decay_type(self.resolve_decl(p.specs, p.declarator))
-            pname = declarator_name(p.declarator)
-            params.append(FuncParamType(name=pname, ty=pty))
-        return FuncType(ret=ret_ty, params=tuple(params), vararg=fdecl.vararg, unprototyped=False)
+            params: list[FuncParamType] = []
+            for p in fdecl.params:
+                pty = decay_type(self.resolve_decl(p.specs, p.declarator))
+                pname = declarator_name(p.declarator)
+                params.append(FuncParamType(name=pname, ty=pty))
+            return FuncType(ret=ret_ty, params=tuple(params), vararg=fdecl.vararg, unprototyped=False)
+        finally:
+            self._scopes.pop()
+            if out_param_scope is not None:
+                out_param_scope[:] = [param_scope]
 
-    def _resolve_record(self, node: RecordSpec, *, extra_attrs: ta.Sequence[GnuAttr] = ()) -> RecordRefType:
+    def _resolve_record(
+            self,
+            node: RecordSpec,
+            *,
+            extra_attrs: ta.Sequence[GnuAttr] = (),
+            standalone_decl: bool = False,
+    ) -> RecordRefType:
         tag = node.tag
         has_body = node.members is not None
 
         ref: RecordRefType | None = None
         if tag is not None:
-            existing = self._scopes.lookup_tag_local(tag) if has_body else self._scopes.lookup_tag(tag)
+            # C11 §6.7.2.3 ¶7-8: `struct tag { ... };` and standalone `struct tag;` declare a tag
+            # in the current scope (shadowing any outer declaration of the same tag).
+            existing = (
+                self._scopes.lookup_tag_local(tag)
+                if (has_body or standalone_decl)
+                else self._scopes.lookup_tag(tag)
+            )
             if isinstance(existing, RecordRefType):
                 if existing.is_union != node.is_union:
                     raise TypeCheckError(
@@ -336,6 +375,11 @@ class TypeResolver:
                         location=node.span.to_location(),
                     )
                 ref = existing
+            elif isinstance(existing, EnumType):
+                raise TypeCheckError(
+                    f'tag {tag!r} redeclared as different kind of tag',
+                    location=node.span.to_location(),
+                )
 
         if ref is None:
             ref = self._records.declare(tag, is_union=node.is_union)
@@ -390,7 +434,7 @@ class TypeResolver:
 
         return ref
 
-    def _resolve_enum(self, node: EnumSpec) -> EnumType:
+    def _resolve_enum(self, node: EnumSpec, *, standalone_decl: bool = False) -> EnumType:
         fixed_underlying: IntType | None = None
         if node.underlying is not None:
             raw_u = strip_quals(self.resolve_type_name(node.underlying))
@@ -405,7 +449,11 @@ class TypeResolver:
                 )
 
         if node.enumerators is None and node.tag is not None:
-            existing = self._scopes.lookup_tag(node.tag)
+            existing = (
+                self._scopes.lookup_tag_local(node.tag)
+                if standalone_decl
+                else self._scopes.lookup_tag(node.tag)
+            )
             if isinstance(existing, EnumType):
                 return existing
             ety = EnumType(tag=node.tag, underlying=fixed_underlying if fixed_underlying is not None else C_INT)

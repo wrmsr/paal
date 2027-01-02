@@ -261,6 +261,15 @@ def _stdalign_header() -> str:
     )
 
 
+def _stdnoreturn_header() -> str:
+    return (
+        '#ifndef _PAAL_C_STDNORETURN_H\n'
+        '#define _PAAL_C_STDNORETURN_H\n'
+        '#define noreturn _Noreturn\n'
+        '#endif\n'
+    )
+
+
 def _stdckdint_header() -> str:
     return (
         '#ifndef _PAAL_C_STDCKDINT_H\n'
@@ -427,6 +436,7 @@ def build_builtin_headers_fs(target: TargetSpec) -> DictFs:
         'limits.h': _limits_header(target),
         'float.h': _float_header(),
         'stdalign.h': _stdalign_header(),
+        'stdnoreturn.h': _stdnoreturn_header(),
         'stdckdint.h': _stdckdint_header(),
         'inttypes.h': _inttypes_header(),
         'stdatomic.h': _stdatomic_header(),

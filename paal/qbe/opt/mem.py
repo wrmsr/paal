@@ -9,7 +9,6 @@ from ..analysis.cfg import uniq_blks
 from ..ir.bits import MASK64
 from ..ir.check import check
 from ..ir.check import die
-from ..ir.check import err
 from ..ir.check import nn
 from ..ir.dump import IrDumper
 from ..ir.ops import NOP
@@ -56,6 +55,51 @@ from .load import storesz
 
 
 ##
+
+
+def _slot_may_read_before_store(fn: Fn, uoff: int, nuse: int) -> bool:
+    """True iff some CFG path from `fn.start` reaches a load of the slot before any store to it."""
+
+    use_tag = fn.use_tag
+    use_obj = fn.use_obj
+    blk_first: dict[int, tuple[int, bool]] = {}
+    has_load_first = False
+    for uidx in range(uoff, uoff + nuse):
+        bid = use_tag[uidx] & USE_BID_MASK
+        ins = ta.cast(Ins, nn(use_obj[uidx]))
+        iid = ins.iid
+        prev = blk_first.get(bid)
+        if prev is None or iid < prev[0]:
+            blk_first[bid] = (iid, is_load(ins.op))
+
+    start = nn(fn.start)
+    start_first = blk_first.get(start.id)
+    if start_first is not None:
+        return start_first[1]
+
+    for _, first_is_load in blk_first.values():
+        if first_is_load:
+            has_load_first = True
+            break
+    if not has_load_first:
+        return False
+
+    visited = {start.id}
+    wl = [start]
+    while wl:
+        cur = wl.pop()
+        succ = uniq_blks(cur.targets) if cur.targets is not None else (cur.s1, cur.s2)
+        for s in succ:
+            if s is None or s.id in visited:
+                continue
+            visited.add(s.id)
+            s_first = blk_first.get(s.id)
+            if s_first is not None:
+                if s_first[1]:
+                    return True
+                continue
+            wl.append(s)
+    return False
 
 
 def promote_ex(fn: Fn, *, dumper: IrDumper | None = None) -> tuple[bool, bool]:
@@ -126,9 +170,9 @@ def promote_ex(fn: Fn, *, dumper: IrDumper | None = None) -> tuple[bool, bool]:
         )
         # get rid of the alloc and replace uses
         changed = True
-        nopify(i)
-        t.ndef -= 1
         if dead_repairable:
+            nopify(i)
+            t.ndef -= 1
             check(t.ndef == 0 and t.nuse == 0 and t.phi == 0)
             t.def_ = None
             t.bid = -1
@@ -137,6 +181,29 @@ def promote_ex(fn: Fn, *, dumper: IrDumper | None = None) -> tuple[bool, bool]:
             continue
 
         uses_preserved = False
+        if k == -1:
+            # Slot is read (possibly on an untaken path) but never stored to: replace loads with UNDEF.
+            nopify(i)
+            t.ndef -= 1
+            for uidx in range(uoff, uoff + nuse):
+                l = ta.cast(Ins, nn(use_obj[uidx]))
+                l.op = O.copy
+                l.arg0 = UNDEF
+                l.arg1 = R
+                t.nuse -= 1
+            continue
+
+        if _slot_may_read_before_store(fn, uoff, nuse):
+            # Seed the promoted SSA temporary with UNDEF in the entry block so reads preceding a store
+            # (e.g. untaken short-circuit branches or bitfield read-modify-write) stay valid SSA.
+            i.op = O.copy
+            i.cls = k
+            i.arg0 = UNDEF
+            i.arg1 = R
+        else:
+            nopify(i)
+            t.ndef -= 1
+
         for uidx in range(uoff, uoff + nuse):
             l = ta.cast(Ins, nn(use_obj[uidx]))
             if is_store(l.op):
@@ -147,9 +214,6 @@ def promote_ex(fn: Fn, *, dumper: IrDumper | None = None) -> tuple[bool, bool]:
                 t.nuse -= 1
                 t.ndef += 1
             else:
-                if k == -1:
-                    err(f'slot %{fn.tmp[ref_val(l.arg0)].name} is read but never stored to')
-
                 # try to turn loads into copies so we can eliminate them later
                 if l.op in (O.loadsw, O.loaduw) and l.cls == KL:
                     l.op = O.extsb + (l.op - O.loadsb)

@@ -63,6 +63,7 @@ _LIBC_NORETURN_FUNCS: frozenset[str] = frozenset({
 class TypedVal:
     val: IrValue
     ty: CType
+    bit_width: int | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -80,6 +81,17 @@ class SwitchCtx:
     cases: list[tuple[int, str]]
     default_label: str | None = None
     case_node_labels: dict[int, str] = dc.field(default_factory=dict)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class TentativeGlobal:
+    ir_name: str
+    ty: CType
+    align_override: int | None
+    is_static: bool
+    is_weak: bool
+    is_tls: bool
+    section: str | None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -138,6 +150,7 @@ class LoweringState:
         )
 
         self.globals_list: list[IrGlobal] = []
+        self.tentative_globals: list[TentativeGlobal] = []
         self.functions: list[IrFunction] = []
         self.defined_symbols: set[str] = set()
         self.declared_externs: set[str] = set()

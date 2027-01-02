@@ -169,6 +169,43 @@ class TypeConverter:
             if fl.bit_width is None or fl.bit_width > 0:
                 check_ty(fl.ty)
 
+    def classify_sysv_amd64_record(self, record_id: int) -> tuple[str, ...]:
+        """
+        Return the SysV AMD64 eightbyte classes (`'INTEGER'`/`'SSE'`) for `record_id`, or `()` if passed in MEMORY.
+        """
+
+        rlayout = self._layout.record_layout(record_id)
+        sz = rlayout.size
+        if sz <= 0 or sz > 16:
+            return ()
+
+        cls = ['NO_CLASS', 'NO_CLASS']
+        if not self._classify_record_sysv_amd64(record_id, 0, cls):
+            return ()
+
+        c0, c1 = cls
+        if c0 == 'NO_CLASS':
+            return ()
+        if c1 == 'NO_CLASS':
+            return (c0,)
+        return (c0, c1)
+
+    def classify_arm64_record_hfa(self, record_id: int) -> tuple[FloatKind, int] | None:
+        """Return `(FloatKind, count)` if `record_id` is a 1..4-element AAPCS64 HFA, else `None`."""
+
+        rlayout = self._layout.record_layout(record_id)
+        sz = rlayout.size
+        if sz <= 0 or sz > 32:
+            return None
+
+        hfa = self._classify_record_arm64_hfa(record_id)
+        if hfa is None or hfa[0] is None or not (1 <= hfa[1] <= 4):
+            return None
+        elem_sz = 4 if hfa[0] is FloatKind.FLOAT else 8
+        if hfa[1] * elem_sz != sz:
+            return None
+        return (hfa[0], hfa[1])
+
     def _abi_fields_amd64(self, record_id: int, sz: int, align: int) -> tuple[IrTypeField, ...]:
         """
         Synthesize canonical SysV AMD64 ABI-equivalent QBE fields (exact eightbyte classes, no padding corruption).

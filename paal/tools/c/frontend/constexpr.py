@@ -11,6 +11,7 @@ from ..parsing import CastExpr
 from ..parsing import CharLitExpr
 from ..parsing import CommaExpr
 from ..parsing import ExprNode
+from ..parsing import FloatLitExpr
 from ..parsing import GenericExpr
 from ..parsing import IdentExpr
 from ..parsing import IndexExpr
@@ -28,6 +29,8 @@ from ..types import C_ULLONG
 from ..types import C_USHORT
 from ..types import ArrayType
 from ..types import CType
+from ..types import FloatKind
+from ..types import FloatType
 from ..types import IntType
 from ..types import LayoutCalculator
 from ..types import PtrType
@@ -36,8 +39,10 @@ from ..types import as_int_type
 from ..types import strip_quals
 from ..types import types_compatible
 from .literals import parse_char_literal
+from .literals import parse_float_literal
 from .literals import parse_int_literal
 from .literals import parse_string_parts_typed
+from .literals import trunc_f32
 from .scopes import ScopeStack
 from .scopes import SymKind
 
@@ -165,10 +170,10 @@ class ConstExprEvaluator:
 
         if isinstance(node, UnaryExpr):
             if node.op == '&':
-                off = self._eval_zero_member_offset(node.operand)
-                if off is not None:
+                res = self._eval_const_lvalue_addr(node.operand)
+                if res is not None:
                     st = self._layout.size_t()
-                    return self._wrap_int(off, st), st
+                    return self._wrap_int(res[0], st), st
             val, ty = self.eval_int_typed(node.operand, allow_comma=allow_comma)
             if node.op == '!':
                 return (0 if val else 1), C_INT
@@ -293,13 +298,17 @@ class ConstExprEvaluator:
         if isinstance(node, CastExpr):
             dst_ty = self._resolve_type_name(node.type_name)
             dst_it = as_int_type(dst_ty)
-            if isinstance(node.expr, UnaryExpr) and node.expr.op == '&':
-                off = self._eval_zero_member_offset(node.expr.operand)
-                if off is not None:
-                    if dst_it is not None:
-                        return self._wrap_int(off, dst_it), dst_it
-                    st = self._layout.size_t()
-                    return self._wrap_int(off, st), st
+            ptr_res = self._eval_const_ptr_addr(node.expr)
+            if ptr_res is not None:
+                if dst_it is not None:
+                    return self._wrap_int(ptr_res[0], dst_it), dst_it
+                st = self._layout.size_t()
+                return self._wrap_int(ptr_res[0], st), st
+            if dst_it is not None:
+                fval = self._try_eval_const_float(node.expr)
+                if fval is not None:
+                    ival = (1 if fval != 0.0 else 0) if dst_it.is_bool else int(fval)
+                    return self._wrap_int(ival, dst_it), dst_it
             val, vty = self.eval_int_typed(node.expr, allow_comma=allow_comma)
             if dst_it is not None:
                 return self._wrap_int(val, dst_it), dst_it
@@ -412,52 +421,97 @@ class ConstExprEvaluator:
                 cur_ty = cur_ty.elem
         return offset
 
-    def _eval_zero_member_offset(self, node: ExprNode) -> int | None:
+    def _try_eval_const_float(self, node: ExprNode) -> float | None:
+        """Evaluate a floating constant expression when cast directly to an integer (C11 §6.6 ¶6)."""
+
+        if isinstance(node, FloatLitExpr):
+            val, fty = parse_float_literal(node.raw)
+            return trunc_f32(val) if (isinstance(fty, FloatType) and fty.kind is FloatKind.FLOAT) else val
+
+        if isinstance(node, UnaryExpr) and node.op in ('+', '-'):
+            inner = self._try_eval_const_float(node.operand)
+            if inner is not None:
+                return -inner if node.op == '-' else inner
+
+        return None
+
+    def _eval_const_ptr_addr(self, node: ExprNode) -> tuple[int, PtrType] | None:
+        """Evaluate a constant integer-based pointer expression (e.g. `(T *)0x8`, `&((T *)0)->f`, ptr +/- idx)."""
+
+        if isinstance(node, CastExpr):
+            ty = self._resolve_type_name(node.type_name)
+            if isinstance(ty, PtrType):
+                inner_ptr = self._eval_const_ptr_addr(node.expr)
+                if inner_ptr is not None:
+                    return inner_ptr[0], ty
+                try:
+                    return self.eval_int(node.expr), ty
+                except TypeCheckError:
+                    return None
+            return None
+
+        if isinstance(node, UnaryExpr) and node.op == '&':
+            lv = self._eval_const_lvalue_addr(node.operand)
+            if lv is not None:
+                return lv[0], PtrType(lv[1])
+            return None
+
+        if isinstance(node, BinaryExpr) and node.op in ('+', '-'):
+            lp = self._eval_const_ptr_addr(node.left)
+            if lp is not None:
+                try:
+                    idx = self.eval_int(node.right)
+                except TypeCheckError:
+                    return None
+                if node.op == '-':
+                    idx = -idx
+                return lp[0] + idx * self._layout.size_of(lp[1].pointee), lp[1]
+            if node.op == '+':
+                rp = self._eval_const_ptr_addr(node.right)
+                if rp is not None:
+                    try:
+                        idx = self.eval_int(node.left)
+                    except TypeCheckError:
+                        return None
+                    return rp[0] + idx * self._layout.size_of(rp[1].pointee), rp[1]
+            return None
+
+        lv = self._eval_const_lvalue_addr(node)
+        if lv is not None and isinstance(lv[1], ArrayType):
+            return lv[0], PtrType(lv[1].elem)
+        return None
+
+    def _eval_const_lvalue_addr(self, node: ExprNode) -> tuple[int, CType] | None:
+        """Evaluate the constant byte address and type of a constant-based lvalue (`((T *)base)->f[i]`)."""
+
+        if isinstance(node, UnaryExpr) and node.op == '*':
+            p = self._eval_const_ptr_addr(node.operand)
+            if p is not None:
+                return p[0], p[1].pointee
+            return None
+
         if isinstance(node, IndexExpr):
-            base_off = self._eval_zero_member_offset(node.base)
-            if base_off is not None:
-                base_ty = self._zero_member_type(node.base)
-                if isinstance(base_ty, ArrayType):
-                    return base_off + self.eval_int(node.index) * self._layout.size_of(base_ty.elem)
-                if isinstance(base_ty, PtrType):
-                    return base_off + self.eval_int(node.index) * self._layout.size_of(base_ty.pointee)
+            p = self._eval_const_ptr_addr(node.base)
+            if p is not None:
+                idx = self.eval_int(node.index)
+                return p[0] + idx * self._layout.size_of(p[1].pointee), p[1].pointee
+            p = self._eval_const_ptr_addr(node.index)
+            if p is not None:
+                idx = self.eval_int(node.base)
+                return p[0] + idx * self._layout.size_of(p[1].pointee), p[1].pointee
             return None
 
         if isinstance(node, MemberExpr):
             if node.via_ptr:
-                if isinstance(node.base, CastExpr):
-                    ptr_ty = self._resolve_type_name(node.base.type_name)
-                    if isinstance(ptr_ty, PtrType) and isinstance(ptr_ty.pointee, RecordRefType):
-                        fl = self._layout.record_layout(ptr_ty.pointee.record_id).by_name.get(node.member)
-                        if fl is not None:
-                            return fl.offset
+                p = self._eval_const_ptr_addr(node.base)
+                if p is not None and isinstance(p[1].pointee, RecordRefType):
+                    fl = self._layout.record_layout(p[1].pointee.record_id).by_name.get(node.member)
+                    if fl is not None:
+                        return p[0] + fl.offset, fl.ty
             else:
-                base_off = self._eval_zero_member_offset(node.base)
-                if base_off is not None:
-                    inner_ty = self._zero_member_type(node.base)
-                    if isinstance(inner_ty, RecordRefType):
-                        fl = self._layout.record_layout(inner_ty.record_id).by_name.get(node.member)
-                        if fl is not None:
-                            return base_off + fl.offset
-        return None
-
-    def _zero_member_type(self, node: ExprNode) -> CType | None:
-        if isinstance(node, IndexExpr):
-            base_ty = self._zero_member_type(node.base)
-            if isinstance(base_ty, ArrayType):
-                return base_ty.elem
-            if isinstance(base_ty, PtrType):
-                return base_ty.pointee
-            return None
-
-        if isinstance(node, MemberExpr):
-            if node.via_ptr and isinstance(node.base, CastExpr):
-                ptr_ty = self._resolve_type_name(node.base.type_name)
-                if isinstance(ptr_ty, PtrType) and isinstance(ptr_ty.pointee, RecordRefType):
-                    fl = self._layout.record_layout(ptr_ty.pointee.record_id).by_name.get(node.member)
-                    return fl.ty if fl is not None else None
-            base_ty = self._zero_member_type(node.base)
-            if isinstance(base_ty, RecordRefType):
-                fl = self._layout.record_layout(base_ty.record_id).by_name.get(node.member)
-                return fl.ty if fl is not None else None
+                b = self._eval_const_lvalue_addr(node.base)
+                if b is not None and isinstance(b[1], RecordRefType):
+                    fl = self._layout.record_layout(b[1].record_id).by_name.get(node.member)
+                    if fl is not None:
+                        return b[0] + fl.offset, fl.ty
         return None

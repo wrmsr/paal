@@ -56,6 +56,7 @@ from ...types import is_atomic_type
 from ...types import is_volatile_type
 from ..literals import parse_float_literal
 from ..literals import parse_string_parts_typed
+from ..literals import trunc_f32
 from ..scopes import SymKind
 from .state import LoweringState
 from .state import LValue
@@ -382,8 +383,17 @@ class InitLowerer:
                 img.put_reloc(base_off, sym_ref)
                 return
 
-        ival = self._s.const_eval.eval_int(init)
+        ival = self._eval_static_int(init, is_bool=isinstance(ty, IntType) and ty.is_bool)
         img.put_int(base_off, sz, ival)
+
+    def _eval_static_int(self, node: ExprNode, *, is_bool: bool = False) -> int:
+        inferred = self._infer_static_expr_type(node)
+        if isinstance(inferred, FloatType):
+            fval = self._eval_static_float(node)
+            return (1 if fval != 0.0 else 0) if is_bool else int(fval)
+
+        ival = self._s.const_eval.eval_int(node)
+        return (1 if ival != 0 else 0) if is_bool else ival
 
     def _fill_static_array(
             self,
@@ -454,6 +464,26 @@ class InitLowerer:
                 pos += 1
             idx += 1
 
+    def _find_field_step(self, rl: ta.Any, fname: str) -> tuple[int, ta.Any, bool] | None:
+        """
+        Resolve `fname` against `rl.fields`.
+
+        Returns `(field_index, field_layout, is_direct)`. When `is_direct` is False, `field_layout` is the
+        enclosing anonymous sub-record containing promoted member `fname`.
+        """
+
+        for k, cand in enumerate(rl.fields):
+            if cand.name == fname:
+                return k, cand, True
+
+        for k, cand in enumerate(rl.fields):
+            if cand.name is None and isinstance(cand.ty, RecordRefType):
+                sub_rl = self._s.layout.record_layout(cand.ty.record_id)
+                if fname in sub_rl.by_name:
+                    return k, cand, False
+
+        return None
+
     def _fill_static_record(
             self,
             img: _StaticImage,
@@ -467,30 +497,27 @@ class InitLowerer:
         if not init.items:
             return
 
-        if self._s.records.get(ty.record_id).is_union:
-            for item in init.items:
-                if item.designators and isinstance(item.designators[0], FieldDesignator):
-                    fl = rl.by_name[item.designators[0].name]
-                    self._fill_static_field(img, base_off, fl, item.designators[1:], item.value)
-                elif rl.fields:
-                    fl = rl.fields[0]
-                    if self._needs_brace_elision(fl.ty, item):
-                        self._fill_static_brace_elided(img, base_off + fl.offset, fl.ty, [item], 0)
-                    else:
-                        self._fill_static_field(img, base_off, fl, (), item.value)
-            return
-
+        is_union = self._s.records.get(ty.record_id).is_union
         items = init.items
         fidx = 0
         pos = 0
         while pos < len(items):
             item = items[pos]
             if item.designators and isinstance(item.designators[0], FieldDesignator):
-                fname = item.designators[0].name
-                fl = rl.by_name[fname]
-                self._fill_static_field(img, base_off, fl, item.designators[1:], item.value)
-                fidx = self._next_field_index_after(rl, fname, fl.offset)
-                pos += 1
+                pos = self._fill_static_record_desig(img, base_off, ty, item.designators, items, pos)
+                fidx = len(rl.fields)
+                continue
+
+            if is_union:
+                if rl.fields:
+                    fl = rl.fields[0]
+                    if self._needs_brace_elision(fl.ty, item):
+                        pos = self._fill_static_brace_elided(img, base_off + fl.offset, fl.ty, items, pos)
+                    else:
+                        self._fill_static_field(img, base_off, fl, (), item.value)
+                        pos += 1
+                else:
+                    pos += 1
                 continue
 
             while fidx < len(rl.fields) and rl.fields[fidx].name is None and rl.fields[fidx].bit_width is not None:
@@ -505,19 +532,55 @@ class InitLowerer:
                 pos += 1
             fidx += 1
 
-    def _next_field_index_after(self, rl: ta.Any, fname: str, fl_offset: int) -> int:
-        for k, cand in enumerate(rl.fields):
-            if cand.name == fname:
-                return k + 1
+    def _fill_static_record_desig(
+            self,
+            img: _StaticImage,
+            base_off: int,
+            ty: RecordRefType,
+            desigs: ta.Sequence[ta.Any],
+            items: ta.Sequence[InitItem],
+            pos: int,
+    ) -> int:
+        rl = self._s.layout.record_layout(ty.record_id)
+        is_union = self._s.records.get(ty.record_id).is_union
+        head = desigs[0]
+        if not isinstance(head, FieldDesignator):
+            raise LowerError(f'expected field designator for record {ty!r}, got {head!r}')
 
-        # Promoted anonymous record field: advance past its enclosing anonymous member.
-        for k, cand in enumerate(rl.fields):
-            if cand.name is None and isinstance(cand.ty, RecordRefType):
-                sz = self._s.layout.size_of(cand.ty)
-                if cand.offset <= fl_offset < cand.offset + sz:
-                    return k + 1
+        step = self._find_field_step(rl, head.name)
+        if step is None:
+            raise LowerError(f'unknown designated field {head.name!r} in record {ty!r}')
+        k, fl, is_direct = step
 
-        return len(rl.fields)
+        if not is_direct:
+            pos = self._fill_static_record_desig(img, base_off + fl.offset, fl.ty, desigs, items, pos)
+        elif len(desigs) > 1:
+            if isinstance(fl.ty, RecordRefType) and isinstance(desigs[1], FieldDesignator):
+                pos = self._fill_static_record_desig(img, base_off + fl.offset, fl.ty, desigs[1:], items, pos)
+            else:
+                self._fill_static_field(img, base_off, fl, desigs[1:], items[pos].value)
+                pos += 1
+        else:
+            self._fill_static_field(img, base_off, fl, (), items[pos].value)
+            pos += 1
+
+        # C11 §6.7.9 ¶17: subsequent undesignated items continue sequentially inside this struct.
+        if not is_union:
+            fidx = k + 1
+            while pos < len(items) and not items[pos].designators:
+                while fidx < len(rl.fields) and rl.fields[fidx].name is None and rl.fields[fidx].bit_width is not None:
+                    fidx += 1
+                if fidx >= len(rl.fields):
+                    break
+                nfl = rl.fields[fidx]
+                if self._needs_brace_elision(nfl.ty, items[pos]):
+                    pos = self._fill_static_brace_elided(img, base_off + nfl.offset, nfl.ty, items, pos)
+                else:
+                    self._fill_static_field(img, base_off, nfl, (), items[pos].value)
+                    pos += 1
+                fidx += 1
+
+        return pos
 
     def _fill_static_field(
             self,
@@ -539,7 +602,7 @@ class InitLowerer:
                 raw_val = raw_val.items[0].value
             if not isinstance(raw_val, ExprNode):
                 raise LowerError('bitfield static initializer must be an integer constant expression')
-            ival = self._s.const_eval.eval_int(raw_val)
+            ival = self._eval_static_int(raw_val, is_bool=isinstance(fl.ty, IntType) and fl.ty.is_bool)
             img.put_bitfield(
                 rec_base + fl.offset,
                 fl.bit_storage_bytes or self._s.layout.size_of(fl.ty),
@@ -640,8 +703,8 @@ class InitLowerer:
             return self._eval_static_float(self._unwrap_generic(node))
 
         if isinstance(node, FloatLitExpr):
-            val, _ = parse_float_literal(node.raw)
-            return val
+            val, fty = parse_float_literal(node.raw)
+            return trunc_f32(val) if (isinstance(fty, FloatType) and fty.kind is FloatKind.FLOAT) else val
 
         if isinstance(node, CallExpr) and isinstance(node.callee, IdentExpr):
             nm = node.callee.name
@@ -737,6 +800,13 @@ class InitLowerer:
         if isinstance(node, UnaryExpr) and node.op == '&':
             return self._try_eval_static_lvalue_addr(node.operand)
 
+        if isinstance(node, UnaryExpr) and node.op == '*':
+            inner = self._try_eval_static_addr(node.operand)
+            if inner is not None:
+                ity = self._infer_static_expr_type(node.operand)
+                if isinstance(ity, FuncType) or (isinstance(ity, PtrType) and isinstance(ity.pointee, FuncType)):
+                    return inner
+
         if isinstance(node, (MemberExpr, IndexExpr)):
             lv_ty = self._static_lvalue_type(node)
             if isinstance(lv_ty, ArrayType):
@@ -751,6 +821,13 @@ class InitLowerer:
                 if node.op == '-':
                     off = -off
                 return DataSymRef(base.symbol, base.offset + off * stride)
+
+            if node.op == '+':
+                base = self._try_eval_static_addr(node.right)
+                if base is not None:
+                    off = self._s.const_eval.eval_int(node.left)
+                    stride = self._static_ptr_stride(node.right)
+                    return DataSymRef(base.symbol, base.offset + off * stride)
 
         return None
 
@@ -778,6 +855,9 @@ class InitLowerer:
             if sym is not None and sym.kind in (SymKind.GLOBAL, SymKind.FUNC, SymKind.STATIC_LOCAL):
                 return DataSymRef(sym.ir_name, 0)
             return None
+
+        if isinstance(node, StringLitExpr):
+            return self._try_eval_static_addr(node)
 
         if isinstance(node, CompoundLitExpr):
             return self._try_eval_static_addr(node)
@@ -931,6 +1011,7 @@ class InitLowerer:
         if isinstance(ty, RecordRefType):
             if isinstance(init, InitList):
                 rl = self._s.layout.record_layout(ty.record_id)
+                is_union = self._s.records.get(ty.record_id).is_union
                 fb.emit(ZeroMem(addr, rl.size))
                 items = init.items
                 fidx = 0
@@ -938,23 +1019,26 @@ class InitLowerer:
                 while pos < len(items):
                     item = items[pos]
                     if item.designators and isinstance(item.designators[0], FieldDesignator):
-                        fname = item.designators[0].name
-                        fl = rl.by_name[fname]
-                        fidx = self._next_field_index_after(rl, fname, fl.offset)
-                        sub_addr = self._s.ptr_add_const(addr, fl.offset)
-                        if len(item.designators) > 1:
-                            self._emit_designated_tail(sub_addr, fl.ty, item.designators[1:], item.value)
-                        elif fl.bit_width is not None:
-                            raw_val = item.value if isinstance(item.value, ExprNode) else item.value.items[0].value
-                            if not isinstance(raw_val, ExprNode):
-                                raise LowerError('nested init list not supported for bitfield')
-                            self._store_lvalue(
-                                LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width, fl.bit_storage_bytes),
-                                self._lower_expr(raw_val),
-                            )
+                        pos = self._emit_local_record_desig(addr, ty, item.designators, items, pos)
+                        fidx = len(rl.fields)
+                        continue
+                    if is_union:
+                        if rl.fields:
+                            fl = rl.fields[0]
+                            sub_addr = self._s.ptr_add_const(addr, fl.offset)
+                            if fl.bit_width is not None and isinstance(item.value, ExprNode):
+                                self._store_lvalue(
+                                    LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width, fl.bit_storage_bytes),
+                                    self._lower_expr(item.value),
+                                )
+                                pos += 1
+                            elif self._needs_brace_elision(fl.ty, item):
+                                pos = self._emit_local_brace_elided(sub_addr, fl.ty, items, pos)
+                            else:
+                                self.emit_local_init(sub_addr, fl.ty, item.value)
+                                pos += 1
                         else:
-                            self.emit_local_init(sub_addr, fl.ty, item.value)
-                        pos += 1
+                            pos += 1
                         continue
                     while (
                         fidx < len(rl.fields)
@@ -1059,6 +1143,73 @@ class InitLowerer:
 
         self.emit_local_init(addr, ty, items[pos].value)
         return pos + 1
+
+    def _emit_local_record_desig(
+            self,
+            addr: IrValue,
+            ty: RecordRefType,
+            desigs: ta.Sequence[ta.Any],
+            items: ta.Sequence[InitItem],
+            pos: int,
+    ) -> int:
+        rl = self._s.layout.record_layout(ty.record_id)
+        is_union = self._s.records.get(ty.record_id).is_union
+        head = desigs[0]
+        if not isinstance(head, FieldDesignator):
+            raise LowerError(f'expected field designator for record {ty!r}, got {head!r}')
+
+        step = self._find_field_step(rl, head.name)
+        if step is None:
+            raise LowerError(f'unknown designated field {head.name!r} in record {ty!r}')
+        k, fl, is_direct = step
+        sub_addr = self._s.ptr_add_const(addr, fl.offset)
+
+        if not is_direct:
+            pos = self._emit_local_record_desig(sub_addr, fl.ty, desigs, items, pos)
+        elif len(desigs) > 1:
+            if isinstance(fl.ty, RecordRefType) and isinstance(desigs[1], FieldDesignator):
+                pos = self._emit_local_record_desig(sub_addr, fl.ty, desigs[1:], items, pos)
+            else:
+                self._emit_designated_tail(sub_addr, fl.ty, desigs[1:], items[pos].value)
+                pos += 1
+        else:
+            val_node = items[pos].value
+            if fl.bit_width is not None:
+                raw_val = val_node if isinstance(val_node, ExprNode) else val_node.items[0].value
+                if not isinstance(raw_val, ExprNode):
+                    raise LowerError('nested init list not supported for bitfield')
+                self._store_lvalue(
+                    LValue(sub_addr, fl.ty, fl.bit_offset, fl.bit_width, fl.bit_storage_bytes),
+                    self._lower_expr(raw_val),
+                )
+            else:
+                self.emit_local_init(sub_addr, fl.ty, val_node)
+            pos += 1
+
+        if not is_union:
+            fidx = k + 1
+            while pos < len(items) and not items[pos].designators:
+                while fidx < len(rl.fields) and rl.fields[fidx].name is None and rl.fields[fidx].bit_width is not None:
+                    fidx += 1
+                if fidx >= len(rl.fields):
+                    break
+                nfl = rl.fields[fidx]
+                nsub = self._s.ptr_add_const(addr, nfl.offset)
+                val_node = items[pos].value
+                if nfl.bit_width is not None and isinstance(val_node, ExprNode):
+                    self._store_lvalue(
+                        LValue(nsub, nfl.ty, nfl.bit_offset, nfl.bit_width, nfl.bit_storage_bytes),
+                        self._lower_expr(val_node),
+                    )
+                    pos += 1
+                elif self._needs_brace_elision(nfl.ty, items[pos]):
+                    pos = self._emit_local_brace_elided(nsub, nfl.ty, items, pos)
+                else:
+                    self.emit_local_init(nsub, nfl.ty, val_node)
+                    pos += 1
+                fidx += 1
+
+        return pos
 
     def _emit_designated_tail(
             self,

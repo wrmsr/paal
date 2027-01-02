@@ -58,6 +58,7 @@ class MacroExpander:
             macros: dict[str, MacroDef],
             *,
             cur_file: ta.Callable[[], str],
+            line_offset: ta.Callable[[], int] | None = None,
             is_defined: ta.Callable[[str], bool] | None = None,
             has_builtin: ta.Callable[[str], bool] | None = None,
             has_attribute: ta.Callable[[str], bool] | None = None,
@@ -67,6 +68,7 @@ class MacroExpander:
 
         self._macros = macros
         self._cur_file = cur_file
+        self._line_offset = line_offset
         self._is_defined = is_defined
         self._has_builtin = has_builtin
         self._has_attribute = has_attribute
@@ -102,7 +104,8 @@ class MacroExpander:
 
             # Dynamic built-in macros.
             if name == '__LINE__':
-                out.append(PpTok(PpKind.NUMBER, str(tok.line), tok.line, space=tok.space))
+                eff_line = tok.line + (self._line_offset() if self._line_offset is not None else 0)
+                out.append(PpTok(PpKind.NUMBER, str(eff_line), tok.line, space=tok.space))
                 continue
             if name == '__FILE__':
                 fn = self._cur_file().replace('\\', '\\\\').replace('"', '\\"')

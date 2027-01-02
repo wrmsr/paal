@@ -1,6 +1,8 @@
 """C11 + GNU C expression, lvalue, call, `_Generic`, and C11 atomic builtin lowering."""
 import typing as ta
 
+from .....asm.arches import Arch
+from .....utils import check
 from ...errors import LowerError
 from ...errors import TypeCheckError
 from ...ir import IR_I32
@@ -31,6 +33,7 @@ from ...ir import Jump
 from ...ir import Load
 from ...ir import MemoryOrder
 from ...ir import Phi
+from ...ir import PtrAdd
 from ...ir import ScalarType
 from ...ir import Store
 from ...ir import SymAddr
@@ -67,6 +70,7 @@ from ...parsing import StringLitExpr
 from ...parsing import TernaryExpr
 from ...parsing import UnaryExpr
 from ...parsing import declarator_name
+from ...targets import TargetOs
 from ...types import C_INT
 from ...types import C_LONG
 from ...types import C_USHORT
@@ -86,6 +90,7 @@ from ...types import is_atomic_type
 from ...types import is_const_type
 from ...types import is_integer_type
 from ...types import is_volatile_type
+from ...types import make_atomic
 from ...types import make_const
 from ...types import make_volatile
 from ...types import strip_atomic
@@ -192,6 +197,112 @@ class ExprLowerer:
     ##
     # Pure expression type inference (for `sizeof(expr)`, `typeof(expr)`, `_Generic`).
 
+    def _expr_bit_width(self, node: ExprNode) -> int | None:
+        """Return the bit-field width of `node` when it directly denotes a bit-field lvalue, else `None`."""
+
+        if isinstance(node, MemberExpr):
+            base = self.infer_expr_type(node.base)
+            if node.via_ptr:
+                base = decay_type(base)
+                if not isinstance(base, PtrType):
+                    return None
+                base = base.pointee
+            if not isinstance(base, RecordRefType):
+                return None
+            fl = self._s.layout.record_layout(base.record_id).by_name.get(node.member)
+            return fl.bit_width if fl is not None else None
+
+        if isinstance(node, AssignExpr):
+            return self._expr_bit_width(node.target)
+
+        if isinstance(node, CommaExpr):
+            return self._expr_bit_width(node.exprs[-1])
+
+        if isinstance(node, GenericExpr):
+            return self._expr_bit_width(self.select_generic(node))
+
+        return None
+
+    def _is_null_pointer_constant(self, node: ExprNode) -> bool:
+        """C11 §6.3.2.3 ¶3: integer constant expression with value 0, or such an expression cast to `(void *)`."""
+
+        if isinstance(node, CastExpr):
+            cty = self._s.type_resolver.resolve_type_name(node.type_name)
+            if (
+                isinstance(cty, PtrType) and
+                isinstance(cty.pointee, VoidType) and
+                not is_const_type(cty.pointee) and
+                not is_volatile_type(cty.pointee) and
+                not is_atomic_type(cty.pointee)
+            ):
+                return (
+                    is_integer_type(self.infer_expr_type(node.expr)) and
+                    self._s.const_eval.try_eval_pure_int(node.expr) == 0
+                )
+            if is_integer_type(cty):
+                return self._s.const_eval.try_eval_pure_int(node) == 0
+            return False
+
+        return (
+            is_integer_type(self.infer_expr_type(node)) and
+            self._s.const_eval.try_eval_pure_int(node) == 0
+        )
+
+    def _merge_ternary_types(
+            self,
+            t_node: ExprNode,
+            f_node: ExprNode,
+            lt: CType,
+            rt: CType,
+            *,
+            l_bw: int | None = None,
+            r_bw: int | None = None,
+    ) -> CType:
+        """Compute the result type of `cond ? t_node : f_node` per C11 §6.5.15."""
+
+        lt = strip_quals(decay_type(lt))
+        rt = strip_quals(decay_type(rt))
+        if isinstance(lt, VoidType) or isinstance(rt, VoidType):
+            return C_VOID
+
+        if is_arithmetic_type(lt) and is_arithmetic_type(rt):
+            return self._s.layout.usual_arith_type(lt, rt, lhs_bit_width=l_bw, rhs_bit_width=r_bw)
+
+        if isinstance(lt, PtrType) and self._is_null_pointer_constant(f_node):
+            return lt
+
+        if isinstance(rt, PtrType) and self._is_null_pointer_constant(t_node):
+            return rt
+
+        if isinstance(lt, PtrType) and isinstance(rt, PtrType):
+            # C11 §6.5.15 ¶6: pointer + `void *` yields `void *`; otherwise composite pointee type;
+            # pointee qualifiers are the union of both pointees' qualifiers.
+            l_raw = strip_quals(lt.pointee)
+            r_raw = strip_quals(rt.pointee)
+            if isinstance(l_raw, VoidType) or isinstance(r_raw, VoidType):
+                pt: CType = C_VOID
+            elif (
+                isinstance(l_raw, ArrayType) and
+                isinstance(r_raw, ArrayType) and
+                l_raw.length is None and
+                r_raw.length is not None
+            ):
+                pt = r_raw
+            else:
+                pt = l_raw
+            if is_const_type(lt.pointee) or is_const_type(rt.pointee):
+                pt = make_const(pt)
+            if is_volatile_type(lt.pointee) or is_volatile_type(rt.pointee):
+                pt = make_volatile(pt)
+            if is_atomic_type(lt.pointee) or is_atomic_type(rt.pointee):
+                pt = make_atomic(pt)
+            return PtrType(pt)
+
+        if isinstance(rt, PtrType) and is_integer_type(lt):
+            return rt
+
+        return lt
+
     def infer_expr_type(self, node: ExprNode) -> CType:
         if isinstance(node, IntLitExpr):
             _, ity = parse_int_literal(node.raw, self._s.target)
@@ -260,7 +371,7 @@ class ExprLowerer:
                 return C_INT
             op_ty = self.infer_expr_type(node.operand)
             if node.op in ('+', '-', '~') and is_integer_type(op_ty):
-                return self._s.layout.promote_int(op_ty)
+                return self._s.layout.promote_int(op_ty, bit_width=self._expr_bit_width(node.operand))
             return op_ty
 
         if isinstance(node, (SizeofExpr, AlignofExpr, BuiltinOffsetofExpr)):
@@ -303,32 +414,29 @@ class ExprLowerer:
             if isinstance(rt, PtrType):
                 return rt
             if node.op in ('<<', '>>'):
-                return self._s.layout.promote_int(lt)
-            return self._s.layout.usual_arith_type(lt, rt)
+                return self._s.layout.promote_int(lt, bit_width=self._expr_bit_width(node.left))
+            return self._s.layout.usual_arith_type(
+                lt,
+                rt,
+                lhs_bit_width=self._expr_bit_width(node.left),
+                rhs_bit_width=self._expr_bit_width(node.right),
+            )
 
         if isinstance(node, AssignExpr):
             return strip_quals(self.infer_expr_type(node.target))
 
         if isinstance(node, TernaryExpr):
-            lt = strip_quals(decay_type(self.infer_expr_type(node.if_true if node.if_true is not None else node.cond)))
-            rt = strip_quals(decay_type(self.infer_expr_type(node.if_false)))
-            if isinstance(lt, VoidType) or isinstance(rt, VoidType):
-                return C_VOID
-            if is_arithmetic_type(lt) and is_arithmetic_type(rt):
-                return self._s.layout.usual_arith_type(lt, rt)
-            if isinstance(lt, PtrType) and isinstance(rt, PtrType):
-                # Merge pointee qualifiers per C11 6.5.15p6.
-                pt = lt.pointee
-                if isinstance(strip_quals(pt), VoidType):
-                    pt = rt.pointee
-                if is_const_type(lt.pointee) or is_const_type(rt.pointee):
-                    pt = make_const(pt)
-                if is_volatile_type(lt.pointee) or is_volatile_type(rt.pointee):
-                    pt = make_volatile(pt)
-                return PtrType(pt)
-            if isinstance(rt, PtrType) and is_integer_type(lt):
-                return rt
-            return lt
+            t_node = node.if_true if node.if_true is not None else node.cond
+            lt = self.infer_expr_type(t_node)
+            rt = self.infer_expr_type(node.if_false)
+            return self._merge_ternary_types(
+                t_node,
+                node.if_false,
+                lt,
+                rt,
+                l_bw=self._expr_bit_width(t_node),
+                r_bw=self._expr_bit_width(node.if_false),
+            )
 
         if isinstance(node, CommaExpr):
             return self.infer_expr_type(node.exprs[-1])
@@ -459,6 +567,8 @@ class ExprLowerer:
         if isinstance(node, BuiltinVaArgExpr):
             ap_val = self._lower_va_list_ptr(node.ap)
             arg_cty = self._s.type_resolver.resolve_type_name(node.type_name)
+            if isinstance(arg_cty, RecordRefType):
+                return self._lower_va_arg_record(ap_val, arg_cty)
             ir_ty = self._s.typeconv.to_ir_scalar(arg_cty)
             res = self._s.cur_fb().fresh_reg(ir_ty)
             self._s.cur_fb().emit(VaArg(res, ap_val, ir_ty))
@@ -685,6 +795,13 @@ class ExprLowerer:
         if isinstance(node, GenericExpr):
             return self.lower_lvalue(self.select_generic(node))
 
+        if isinstance(node, StringLitExpr):
+            raw, esz = parse_string_parts_typed(node.parts)
+            str_sym = self._s.intern_string(raw, elem_size=esz)
+            elem_ty = C_INT if esz == 4 else (C_USHORT if esz == 2 else self._s.layout.char_type())
+            arr_ty = ArrayType(elem_ty, len(raw) // esz + 1)
+            return LValue(SymAddr(str_sym, extern=False), arr_ty)
+
         if isinstance(node, CompoundLitExpr):
             return self._lower_compound_lit_lvalue(node)
 
@@ -724,7 +841,7 @@ class ExprLowerer:
                 if ir_ty != wide_ty:
                     out_val = fb.fresh_reg(ir_ty)
                     fb.emit(Cast(out_val, t2, ir_ty))
-                return TypedVal(out_val, strip_atomic(lv.ty))
+                return TypedVal(out_val, strip_atomic(lv.ty), bit_width=lv.bit_width)
             uwide_ty = IR_U64 if reg_bits == 64 else IR_U32
             uval: IrValue = raw
             if stor_ty != uwide_ty:
@@ -741,7 +858,7 @@ class ExprLowerer:
             if ir_ty != uwide_ty:
                 out_uval = fb.fresh_reg(ir_ty)
                 fb.emit(Cast(out_uval, masked, ir_ty))
-            return TypedVal(out_uval, strip_atomic(lv.ty))
+            return TypedVal(out_uval, strip_atomic(lv.ty), bit_width=lv.bit_width)
 
         res = fb.fresh_reg(ir_ty)
         is_vol = is_volatile_type(lv.ty)
@@ -795,7 +912,7 @@ class ExprLowerer:
                 fb.emit(Cast(store_val, combined, stor_ty))
             fb.emit(Store(lv.addr, store_val, stor_ty, volatile=is_volatile_type(lv.ty)))
             if lv.bit_width >= ir_ty.bit_width:
-                return conv
+                return TypedVal(conv.val, conv.ty, bit_width=lv.bit_width)
             reg_bits = 64 if (ir_ty.bit_width == 64 or stor_bytes == 8) else 32
             if ir_ty.is_signed:
                 swide_ty = IR_I64 if reg_bits == 64 else IR_I32
@@ -812,12 +929,12 @@ class ExprLowerer:
                 if ir_ty != swide_ty:
                     out_sval = fb.fresh_reg(ir_ty)
                     fb.emit(Cast(out_sval, t2, ir_ty))
-                return TypedVal(out_sval, conv.ty)
+                return TypedVal(out_sval, conv.ty, bit_width=lv.bit_width)
             out_uval: IrValue = masked_new
             if uwide_ty != ir_ty:
                 out_uval = fb.fresh_reg(ir_ty)
                 fb.emit(Cast(out_uval, masked_new, ir_ty))
-            return TypedVal(out_uval, conv.ty)
+            return TypedVal(out_uval, conv.ty, bit_width=lv.bit_width)
 
         fb.emit(Store(lv.addr, conv.val, ir_ty, volatile=is_volatile_type(lv.ty)))
         return conv
@@ -876,19 +993,19 @@ class ExprLowerer:
 
         if op == '+':
             if is_integer_type(val.ty):
-                return self._s.convert(val, self._s.layout.promote_int(val.ty))
+                return self._s.convert(val, self._s.layout.promote_int(val.ty, bit_width=val.bit_width))
             return val
 
         if op == '-':
             if is_integer_type(val.ty):
-                val = self._s.convert(val, self._s.layout.promote_int(val.ty))
+                val = self._s.convert(val, self._s.layout.promote_int(val.ty, bit_width=val.bit_width))
             ir_ty = self._s.typeconv.to_ir_scalar(val.ty)
             res = self._s.cur_fb().fresh_reg(ir_ty)
             self._s.cur_fb().emit(UnaryOp(res, UnaryOpKind.NEG, val.val))
             return TypedVal(res, val.ty)
 
         if op == '~':
-            val = self._s.convert(val, self._s.layout.promote_int(val.ty))
+            val = self._s.convert(val, self._s.layout.promote_int(val.ty, bit_width=val.bit_width))
             ir_ty = self._s.typeconv.to_ir_scalar(val.ty)
             res = self._s.cur_fb().fresh_reg(ir_ty)
             self._s.cur_fb().emit(UnaryOp(res, UnaryOpKind.BITNOT, val.val))
@@ -909,7 +1026,7 @@ class ExprLowerer:
             fb.emit(BinOp(res, BinOpKind.ADD, val.val, FloatConst(float(delta), ir_ty)))
             return TypedVal(res, val.ty)
 
-        promoted = self._s.layout.promote_int(val.ty)
+        promoted = self._s.layout.promote_int(val.ty, bit_width=val.bit_width)
         pv = self._s.convert(val, promoted)
         ir_ty = self._s.typeconv.to_ir_scalar(promoted)
         res = fb.fresh_reg(ir_ty)
@@ -986,7 +1103,12 @@ class ExprLowerer:
                 lv_val = self._s.convert(left, C_VOID_PTR).val
                 rv_val = self._s.convert(right, C_VOID_PTR).val
             else:
-                common = self._s.layout.usual_arith_type(lt, rt)
+                common = self._s.layout.usual_arith_type(
+                    lt,
+                    rt,
+                    lhs_bit_width=left.bit_width,
+                    rhs_bit_width=right.bit_width,
+                )
                 lv_val = self._s.convert(left, common).val
                 rv_val = self._s.convert(right, common).val
             res = fb.fresh_reg(IR_I32)
@@ -994,7 +1116,7 @@ class ExprLowerer:
             return TypedVal(res, C_INT)
 
         if op in ('<<', '>>'):
-            l_prom = self._s.layout.promote_int(lt)
+            l_prom = self._s.layout.promote_int(lt, bit_width=left.bit_width)
             lconv = self._s.convert(left, l_prom)
             rconv = self._s.convert(right, l_prom)
             ir_ty = self._s.typeconv.to_ir_scalar(l_prom)
@@ -1003,7 +1125,12 @@ class ExprLowerer:
             return TypedVal(res, l_prom)
 
         if op in _BINOP_MAP:
-            common = self._s.layout.usual_arith_type(lt, rt)
+            common = self._s.layout.usual_arith_type(
+                lt,
+                rt,
+                lhs_bit_width=left.bit_width,
+                rhs_bit_width=right.bit_width,
+            )
             lconv = self._s.convert(left, common)
             rconv = self._s.convert(right, common)
             ir_ty = self._s.typeconv.to_ir_scalar(common)
@@ -1093,14 +1220,15 @@ class ExprLowerer:
                 fb.terminate(Unreachable())
             return TypedVal(IntConst(0, IR_I32), C_VOID)
 
-        if is_arithmetic_type(tt) and is_arithmetic_type(ft):
-            res_ty = self._s.layout.usual_arith_type(tt, ft)
-        elif isinstance(tt, PtrType):
-            res_ty = tt
-        elif isinstance(ft, PtrType):
-            res_ty = ft
-        else:
-            res_ty = tt
+        t_node = node.if_true if node.if_true is not None else node.cond
+        res_ty = self._merge_ternary_types(
+            t_node,
+            node.if_false,
+            tt,
+            ft,
+            l_bw=tval.bit_width,
+            r_bw=fval.bit_width,
+        )
 
         incoming: list[tuple[str, IrValue]] = []
         if not t_term:
@@ -1219,7 +1347,7 @@ class ExprLowerer:
                     call_args.append(CallArg(cv.val, self._s.typeconv.to_ir_type(param_ty)))
             else:
                 av = self.lower_expr(arg_node)
-                promo_ty = self._s.layout.default_vararg_promote(decay_type(av.ty))
+                promo_ty = self._s.layout.default_vararg_promote(decay_type(av.ty), bit_width=av.bit_width)
                 if isinstance(promo_ty, RecordRefType):
                     call_args.append(CallArg(av.val, self._s.typeconv.to_ir_type(promo_ty)))
                 else:
@@ -1243,6 +1371,220 @@ class ExprLowerer:
             fb.emit(Blit(dst=slot, src=res, size=self._s.layout.size_of(ftype.ret)))
             return TypedVal(slot, ftype.ret)
         return TypedVal(res, ftype.ret)
+
+    def _emit_va_stack_read(
+            self,
+            stk_slot: IrValue,
+            dst: IrValue,
+            size: int,
+            align: int,
+    ) -> None:
+        """
+        Read a `size`-byte aggregate from a `va_list` stack pointer slot and advance the slot by `align_up(size, 8)`.
+        """
+
+        fb = self._s.cur_fb()
+        stk = fb.fresh_reg(IR_PTR)
+        fb.emit(Load(stk, stk_slot, IR_PTR))
+        if align > 8:
+            stk_i = fb.fresh_reg(IR_I64)
+            fb.emit(Cast(stk_i, stk, IR_I64))
+            add_i = fb.fresh_reg(IR_I64)
+            fb.emit(BinOp(add_i, BinOpKind.ADD, stk_i, IntConst(align - 1, IR_I64)))
+            aln_i = fb.fresh_reg(IR_I64)
+            fb.emit(BinOp(aln_i, BinOpKind.AND, add_i, IntConst(-align, IR_I64)))
+            stk = fb.fresh_reg(IR_PTR)
+            fb.emit(Cast(stk, aln_i, IR_PTR))
+        fb.emit(Blit(dst=dst, src=stk, size=size))
+        step = (size + 7) & ~7
+        next_stk = self._s.ptr_add_const(stk, step)
+        fb.emit(Store(stk_slot, next_stk, IR_PTR))
+
+    def _lower_va_arg_record(self, ap_val: IrValue, arg_cty: RecordRefType) -> TypedVal:
+        """Lower `va_arg(ap, struct/union T)` per SysV AMD64 / AAPCS64 / Apple ARM64 ABI."""
+
+        # Validate that all aggregate fields are supported by the target ABI (e.g. fail closed on 16B long double).
+        self._s.typeconv.ensure_typedef(arg_cty.record_id)
+        rl = self._s.layout.record_layout(arg_cty.record_id)
+        size = rl.size
+        align = rl.align
+        fb = self._s.cur_fb()
+        dst = fb.alloca(max(1, size), max(8, align), prefix='va_agg_')
+        if size == 0:
+            return TypedVal(dst, arg_cty)
+
+        if self._s.target.arch is Arch.AMD64:
+            classes = self._s.typeconv.classify_sysv_amd64_record(arg_cty.record_id)
+            stk_slot = self._s.ptr_add_const(ap_val, 8)
+            if not classes:
+                self._emit_va_stack_read(stk_slot, dst, size, align)
+                return TypedVal(dst, arg_cty)
+
+            need_gp = sum(1 for c in classes if c == 'INTEGER')
+            need_fp = sum(1 for c in classes if c == 'SSE')
+            gp_slot = ap_val
+            fp_slot = self._s.ptr_add_const(ap_val, 4)
+
+            gp_off: IrValue | None = None
+            fp_off: IrValue | None = None
+            fits: IrValue | None = None
+
+            if need_gp > 0:
+                gp_off = fb.fresh_reg(IR_U32)
+                fb.emit(Load(gp_off, gp_slot, IR_U32))
+                gp_ok = fb.fresh_reg(IR_I32)
+                fb.emit(CmpOp(gp_ok, CmpPred.LE, gp_off, IntConst(48 - need_gp * 8, IR_U32)))
+                fits = gp_ok
+
+            if need_fp > 0:
+                fp_off = fb.fresh_reg(IR_U32)
+                fb.emit(Load(fp_off, fp_slot, IR_U32))
+                fp_ok = fb.fresh_reg(IR_I32)
+                fb.emit(CmpOp(fp_ok, CmpPred.LE, fp_off, IntConst(176 - need_fp * 16, IR_U32)))
+                if fits is None:
+                    fits = fp_ok
+                else:
+                    both = fb.fresh_reg(IR_I32)
+                    fb.emit(BinOp(both, BinOpKind.AND, fits, fp_ok))
+                    fits = both
+
+            reg_lbl = fb.fresh_label('va_reg_')
+            stk_lbl = fb.fresh_label('va_stk_')
+            done_lbl = fb.fresh_label('va_done_')
+            fb.terminate(Branch(check.not_none(fits), reg_lbl, stk_lbl))
+
+            fb.switch_to(reg_lbl)
+            reg_save = fb.fresh_reg(IR_PTR)
+            fb.emit(Load(reg_save, self._s.ptr_add_const(ap_val, 16), IR_PTR))
+            cur_gp = gp_off
+            cur_fp = fp_off
+            for idx, cls in enumerate(classes):
+                chunk = min(8, size - idx * 8)
+                dst_p = self._s.ptr_add_const(dst, idx * 8)
+                if cls == 'INTEGER':
+                    cur_gp_v = check.not_none(cur_gp)
+                    off64 = fb.fresh_reg(IR_I64)
+                    fb.emit(Cast(off64, cur_gp_v, IR_I64))
+                    src_p = fb.fresh_reg(IR_PTR)
+                    fb.emit(PtrAdd(src_p, reg_save, off64))
+                    fb.emit(Blit(dst=dst_p, src=src_p, size=chunk))
+                    nxt_gp = fb.fresh_reg(IR_U32)
+                    fb.emit(BinOp(nxt_gp, BinOpKind.ADD, cur_gp_v, IntConst(8, IR_U32)))
+                    cur_gp = nxt_gp
+                else:
+                    cur_fp_v = check.not_none(cur_fp)
+                    off64 = fb.fresh_reg(IR_I64)
+                    fb.emit(Cast(off64, cur_fp_v, IR_I64))
+                    src_p = fb.fresh_reg(IR_PTR)
+                    fb.emit(PtrAdd(src_p, reg_save, off64))
+                    fb.emit(Blit(dst=dst_p, src=src_p, size=chunk))
+                    nxt_fp = fb.fresh_reg(IR_U32)
+                    fb.emit(BinOp(nxt_fp, BinOpKind.ADD, cur_fp_v, IntConst(16, IR_U32)))
+                    cur_fp = nxt_fp
+
+            if need_gp > 0 and cur_gp is not None:
+                fb.emit(Store(gp_slot, cur_gp, IR_U32))
+            if need_fp > 0 and cur_fp is not None:
+                fb.emit(Store(fp_slot, cur_fp, IR_U32))
+            fb.terminate(Jump(done_lbl))
+
+            fb.switch_to(stk_lbl)
+            self._emit_va_stack_read(stk_slot, dst, size, align)
+            fb.terminate(Jump(done_lbl))
+
+            fb.switch_to(done_lbl)
+            return TypedVal(dst, arg_cty)
+
+        # ARM64 (AAPCS64 Linux & Apple ARM64).
+        hfa = self._s.typeconv.classify_arm64_record_hfa(arg_cty.record_id)
+        if hfa is None and size > 16:
+            # Passed indirectly via a hidden pointer argument.
+            ptr = fb.fresh_reg(IR_PTR)
+            fb.emit(VaArg(ptr, ap_val, IR_PTR))
+            fb.emit(Blit(dst=dst, src=ptr, size=size))
+            return TypedVal(dst, arg_cty)
+
+        if self._s.target.os is TargetOs.DARWIN:
+            self._emit_va_stack_read(ap_val, dst, size, max(8, align))
+            return TypedVal(dst, arg_cty)
+
+        # Linux AAPCS64 `struct __va_list`:
+        # `__stack (+0), __gr_top (+8), __vr_top (+16), __gr_offs (+24), __vr_offs (+28)`.
+        reg_lbl = fb.fresh_label('va_reg_')
+        stk_lbl = fb.fresh_label('va_stk_')
+        done_lbl = fb.fresh_label('va_done_')
+
+        if hfa is not None:
+            base_kind, count = hfa
+            elem_sz = 4 if base_kind is FloatKind.FLOAT else 8
+            offs_slot = self._s.ptr_add_const(ap_val, 28)
+            vr_offs = fb.fresh_reg(IR_I32)
+            fb.emit(Load(vr_offs, offs_slot, IR_I32))
+            next_vr = fb.fresh_reg(IR_I32)
+            fb.emit(BinOp(next_vr, BinOpKind.ADD, vr_offs, IntConst(count * 16, IR_I32)))
+            fits = fb.fresh_reg(IR_I32)
+            fb.emit(CmpOp(fits, CmpPred.LE, next_vr, IntConst(0, IR_I32)))
+            fb.terminate(Branch(fits, reg_lbl, stk_lbl))
+
+            fb.switch_to(reg_lbl)
+            vr_top = fb.fresh_reg(IR_PTR)
+            fb.emit(Load(vr_top, self._s.ptr_add_const(ap_val, 16), IR_PTR))
+            off64 = fb.fresh_reg(IR_I64)
+            fb.emit(Cast(off64, vr_offs, IR_I64))
+            base_p = fb.fresh_reg(IR_PTR)
+            fb.emit(PtrAdd(base_p, vr_top, off64))
+            fb.emit(Store(offs_slot, next_vr, IR_I32))
+            for k in range(count):
+                fb.emit(Blit(
+                    dst=self._s.ptr_add_const(dst, k * elem_sz),
+                    src=self._s.ptr_add_const(base_p, k * 16),
+                    size=elem_sz,
+                ))
+            fb.terminate(Jump(done_lbl))
+
+            fb.switch_to(stk_lbl)
+            fb.emit(Store(offs_slot, IntConst(0, IR_I32), IR_I32))
+            self._emit_va_stack_read(ap_val, dst, size, align)
+            fb.terminate(Jump(done_lbl))
+
+            fb.switch_to(done_lbl)
+            return TypedVal(dst, arg_cty)
+
+        # Non-HFA <= 16B composite passed in 1-2 GP registers (or stack).
+        nreg = ((size + 7) & ~7) // 8
+        offs_slot = self._s.ptr_add_const(ap_val, 24)
+        gr_offs = fb.fresh_reg(IR_I32)
+        fb.emit(Load(gr_offs, offs_slot, IR_I32))
+        if align == 16:
+            add_o = fb.fresh_reg(IR_I32)
+            fb.emit(BinOp(add_o, BinOpKind.ADD, gr_offs, IntConst(15, IR_I32)))
+            aln_o = fb.fresh_reg(IR_I32)
+            fb.emit(BinOp(aln_o, BinOpKind.AND, add_o, IntConst(-16, IR_I32)))
+            gr_offs = aln_o
+        next_gr = fb.fresh_reg(IR_I32)
+        fb.emit(BinOp(next_gr, BinOpKind.ADD, gr_offs, IntConst(nreg * 8, IR_I32)))
+        fits = fb.fresh_reg(IR_I32)
+        fb.emit(CmpOp(fits, CmpPred.LE, next_gr, IntConst(0, IR_I32)))
+        fb.terminate(Branch(fits, reg_lbl, stk_lbl))
+
+        fb.switch_to(reg_lbl)
+        gr_top = fb.fresh_reg(IR_PTR)
+        fb.emit(Load(gr_top, self._s.ptr_add_const(ap_val, 8), IR_PTR))
+        off64 = fb.fresh_reg(IR_I64)
+        fb.emit(Cast(off64, gr_offs, IR_I64))
+        src_p = fb.fresh_reg(IR_PTR)
+        fb.emit(PtrAdd(src_p, gr_top, off64))
+        fb.emit(Store(offs_slot, next_gr, IR_I32))
+        fb.emit(Blit(dst=dst, src=src_p, size=size))
+        fb.terminate(Jump(done_lbl))
+
+        fb.switch_to(stk_lbl)
+        fb.emit(Store(offs_slot, IntConst(0, IR_I32), IR_I32))
+        self._emit_va_stack_read(ap_val, dst, size, align)
+        fb.terminate(Jump(done_lbl))
+
+        fb.switch_to(done_lbl)
+        return TypedVal(dst, arg_cty)
 
     def _lower_va_list_ptr(self, node: ExprNode) -> IrValue:
         lv = self.lower_lvalue(node)

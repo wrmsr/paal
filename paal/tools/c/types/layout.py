@@ -10,6 +10,7 @@ from .model import C_DOUBLE
 from .model import C_FLOAT
 from .model import C_INT
 from .model import C_LDOUBLE
+from .model import C_UINT
 from .model import ArrayType
 from .model import CType
 from .model import EnumType
@@ -223,6 +224,20 @@ class LayoutCalculator:
 
         raise TypeCheckError(f'cannot compute alignof for {ty!r}')
 
+    def object_align_of(self, ty: CType) -> int:
+        """
+        Alignment of a standalone variable or object of type `ty`.
+
+        Includes the SysV AMD64 psABI §3.1.2 rule that array variables of at least 16 bytes (and VLAs) are
+        at least 16-byte aligned, without altering `alignof(T)` inside structs.
+        """
+
+        align = self.align_of(ty)
+        if self._target.arch is Arch.AMD64 and isinstance(ty, ArrayType):
+            if ty.length is None or self.size_of(ty) >= 16:
+                align = max(align, 16)
+        return align
+
     def record_layout(self, record_id: int) -> RecordLayout:
         cached = self._cache.get(record_id)
         if cached is not None:
@@ -357,15 +372,32 @@ class LayoutCalculator:
 
     # C11 integer promotions and usual arithmetic conversions.
 
-    def promote_int(self, ty: CType) -> IntType:
+    def promote_int(self, ty: CType, *, bit_width: int | None = None) -> IntType:
         it = as_int_type(strip_quals(ty))
         if it is None:
             raise TypeCheckError(f'expected integer type for promotion, got {ty!r}')
+        if bit_width is not None:
+            # C11 §6.3.1.1 ¶2: a bit-field whose values all fit in `int` promotes to `int`;
+            # otherwise an unsigned int-width bit-field promotes to `unsigned int`.
+            int_bits = self.int_size(C_INT) * 8
+            if it.signed and bit_width <= int_bits:
+                return C_INT
+            if not it.signed and bit_width < int_bits:
+                return C_INT
+            if not it.signed and bit_width == int_bits and it.rank <= IntRank.INT:
+                return C_UINT
         if it.rank < IntRank.INT:
             return C_INT
         return it
 
-    def usual_arith_type(self, lhs: CType, rhs: CType) -> CType:
+    def usual_arith_type(
+            self,
+            lhs: CType,
+            rhs: CType,
+            *,
+            lhs_bit_width: int | None = None,
+            rhs_bit_width: int | None = None,
+    ) -> CType:
         lhs = strip_quals(lhs)
         rhs = strip_quals(rhs)
         if isinstance(lhs, FloatType) or isinstance(rhs, FloatType):
@@ -375,8 +407,8 @@ class LayoutCalculator:
                 return C_DOUBLE
             return C_FLOAT
 
-        li = self.promote_int(lhs)
-        ri = self.promote_int(rhs)
+        li = self.promote_int(lhs, bit_width=lhs_bit_width)
+        ri = self.promote_int(rhs, bit_width=rhs_bit_width)
         if li == ri:
             return li
         if li.signed == ri.signed:
@@ -388,11 +420,11 @@ class LayoutCalculator:
             return signed_t
         return IntType(signed_t.rank, False)
 
-    def default_vararg_promote(self, ty: CType) -> CType:
+    def default_vararg_promote(self, ty: CType, *, bit_width: int | None = None) -> CType:
         if isinstance(ty, FloatType) and ty.kind is FloatKind.FLOAT:
             return C_DOUBLE
         if as_int_type(ty) is not None:
-            return self.promote_int(ty)
+            return self.promote_int(ty, bit_width=bit_width)
         return ty
 
     def is_signed_int(self, ty: CType) -> bool:

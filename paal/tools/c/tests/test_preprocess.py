@@ -181,3 +181,38 @@ def test_native_pp_empty_placemarker_pasting_and_stringify_c11():
     assert 'int EMPTYraw_name = 1;' in out
     # BUG-66: C11 6.10.3.2/2 only escapes `\` and `"` inside string/char literals, not bare `\n` tokens.
     assert r'"hello \"world\" \n ' + r"'a' '\\\\' 123" + '"' in out
+
+
+def test_native_pp_line_directive_and_stdnoreturn():
+    src = (
+        'int a = __LINE__;\n'
+        '#line __LINE__\n'
+        'int b = __LINE__;\n'
+        '#line 100 "fake_file.c"\n'
+        'int c = __LINE__;\n'
+        '#if __LINE__ != 101\n'
+        '#error "expected logical line 101"\n'
+        '#endif\n'
+        'const char *f1 = __FILE__;\n'
+        '#line 200\n'
+        'int d = __LINE__;\n'
+        'const char *f2 = __FILE__;\n'
+    )
+    out = _pp(src)
+    assert 'int a = 1;' in out
+    assert 'int b = 2;' in out
+    assert 'int c = 100;' in out
+    assert 'const char *f1 = "fake_file.c";' in out
+    assert 'int d = 200;' in out
+    assert 'const char *f2 = "fake_file.c";' in out
+
+    # Builtin `<stdnoreturn.h>` defines `noreturn` to `_Noreturn`.
+    cfg = PreprocessConfig(include_builtin_headers=True)
+    res = NativePreprocessor().preprocess(
+        '#include <stdnoreturn.h>\nnoreturn void die(void);\n',
+        filename='/src/nr.c',
+        target=target_linux_amd64(),
+        config=cfg,
+        vfs=DictFs({}),
+    )
+    assert '_Noreturn void die(void);' in res.source

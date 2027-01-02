@@ -19,6 +19,7 @@ import sys
 import pytest
 
 from ....asm.arch.amd64.relocationkinds import Amd64RelocationKind
+from ....asm.arches import Arch
 from ....asm.objfmts.ar import read_ar_archive
 from ....asm.objfmts.macho import consts as mc
 from ....asm.objfmts.macho.reading import MachoReader
@@ -842,7 +843,8 @@ def test_darwin_sdk_predefines_and_common_symbols_link(target_fn) -> None:
     assert syms1['_PyFPE_counter'].common_align == 4
     assert '_PyFPE_jbuf' in syms1
     assert syms1['_PyFPE_jbuf'].value == 128
-    assert syms1['_PyFPE_jbuf'].common_align == 8
+    # SysV AMD64 psABI §3.1.2 aligns >=16-byte array variables to 16 bytes; ARM64 keeps element align (8).
+    assert syms1['_PyFPE_jbuf'].common_align == (16 if target.arch is Arch.AMD64 else 8)
 
     # Link both raw Mach-O `.o` objects through MachoLinker (merges duplicate common `_PyFPE_counter`).
     exe = drv.link_units(

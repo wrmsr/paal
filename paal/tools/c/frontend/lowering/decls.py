@@ -55,6 +55,7 @@ from ...types import CType
 from ...types import FuncParamType
 from ...types import FuncType
 from ...types import PtrType
+from ...types import RecordRefType
 from ...types import decay_type
 from ...types import is_atomic_type
 from ...types import is_const_type
@@ -64,10 +65,12 @@ from ...types import make_const
 from ...types import make_volatile
 from ...types import strip_quals
 from ..builder import FunctionIrBuilder
+from ..scopes import Scope
 from ..scopes import SymbolEntry
 from ..scopes import SymKind
 from .inits import InitLowerer
 from .state import LoweringState
+from .state import TentativeGlobal
 from .state import TypedVal
 
 
@@ -227,7 +230,11 @@ class DeclLowerer:
     def lower_global_decl_group(self, group: DeclGroup) -> None:
         specs = group.specs
         is_auto_type = self._is_auto_type_specs(specs)
-        base_ty: CType | None = None if is_auto_type else self._s.type_resolver.resolve_specs(specs)
+        base_ty: CType | None = (
+            None
+            if is_auto_type
+            else self._s.type_resolver.resolve_specs(specs, standalone_decl=not group.declarators)
+        )
         if not group.declarators:
             return
 
@@ -260,6 +267,10 @@ class DeclLowerer:
             )
 
             if isinstance(ty, FuncType):
+                existing_fn = self._s.scopes.lookup_symbol(c_name)
+                eff_static = is_static or (existing_fn is not None and existing_fn.is_static)
+                if not item.asm_label and existing_fn is not None and existing_fn.ir_name:
+                    ir_name = existing_fn.ir_name
                 if explicit_vis is not None:
                     self._record_visibility(ir_name, explicit_vis)
                 is_ctor, ctor_prio, is_dtor, dtor_prio = self._extract_ctor_dtor(all_attrs)
@@ -276,12 +287,12 @@ class DeclLowerer:
                     self._record_func_flag(self._s.func_noreturn, ir_name, is_noreturn=True)
                 if is_cold:
                     self._record_func_flag(self._s.func_cold, ir_name, is_cold=True)
-                existing_fn = self._s.scopes.lookup_symbol(c_name)
                 if (
                     existing_fn is None or
                     item.asm_label or
                     (is_noreturn and not existing_fn.is_noreturn) or
-                    (is_cold and not existing_fn.is_cold)
+                    (is_cold and not existing_fn.is_cold) or
+                    (isinstance(existing_fn.ty, FuncType) and existing_fn.ty.unprototyped and not ty.unprototyped)
                 ):
                     eff_nr = is_noreturn or (existing_fn is not None and existing_fn.is_noreturn)
                     eff_cold = is_cold or (existing_fn is not None and existing_fn.is_cold)
@@ -290,13 +301,13 @@ class DeclLowerer:
                         ty=ty,
                         kind=SymKind.FUNC,
                         ir_name=ir_name,
-                        is_extern=not is_static,
-                        is_static=is_static,
+                        is_extern=not eff_static,
+                        is_static=eff_static,
                         is_inline=is_inline,
                         is_noreturn=eff_nr,
                         is_cold=eff_cold,
                     ))
-                if not is_static:
+                if not eff_static:
                     self._s.declared_externs.add(ir_name)
                     if is_weak:
                         self._s.weak_externs.add(ir_name)
@@ -306,6 +317,9 @@ class DeclLowerer:
                 ty = self._inits.infer_array_length(ty, item.init)
 
             existing = self._s.scopes.lookup_symbol(c_name)
+            eff_static = is_static or (existing is not None and existing.is_static)
+            if not item.asm_label and existing is not None and existing.ir_name:
+                ir_name = existing.ir_name
             if (
                 existing is not None
                 and isinstance(ty, ArrayType)
@@ -319,17 +333,18 @@ class DeclLowerer:
                 ty=ty,
                 kind=SymKind.GLOBAL,
                 ir_name=ir_name,
-                is_extern=is_extern and item.init is None,
-                is_static=is_static,
-                is_thread_local=is_tls,
+                is_extern=(is_extern and item.init is None and not eff_static),
+                is_static=eff_static,
+                is_thread_local=is_tls or (existing is not None and existing.is_thread_local),
             ))
 
             if is_extern and item.init is None:
                 if explicit_vis is not None:
                     self._record_visibility(ir_name, explicit_vis)
-                self._s.declared_externs.add(ir_name)
-                if is_weak:
-                    self._s.weak_externs.add(ir_name)
+                if not eff_static:
+                    self._s.declared_externs.add(ir_name)
+                    if is_weak:
+                        self._s.weak_externs.add(ir_name)
                 continue
 
             if ir_name in self._s.defined_symbols and item.init is None:
@@ -343,8 +358,24 @@ class DeclLowerer:
             if item.init is not None and ir_name in self._s.defined_symbols:
                 self._s.globals_list = [g for g in self._s.globals_list if g.name != ir_name]
 
-            align = self._s.layout.align_of(ty)
             align_ov = self._s.type_resolver.extract_align_override(specs, item.attrs)
+
+            if item.init is None and self._has_incomplete_record(ty):
+                # C11 §6.9.2 ¶2-3: defer tentative definitions of incomplete struct/union types until
+                # end of translation unit, by which point the record type may be completed.
+                if not any(tg.ir_name == ir_name for tg in self._s.tentative_globals):
+                    self._s.tentative_globals.append(TentativeGlobal(
+                        ir_name=ir_name,
+                        ty=ty,
+                        align_override=align_ov,
+                        is_static=eff_static,
+                        is_weak=is_weak,
+                        is_tls=is_tls,
+                        section=section,
+                    ))
+                continue
+
+            align = self._s.layout.object_align_of(ty)
             if align_ov is not None:
                 align = max(align, align_ov)
             is_const = _is_readonly_object(ty, specs.quals, is_tls=is_tls)
@@ -355,7 +386,7 @@ class DeclLowerer:
                     size = self._s.layout.size_of(ty.elem)
                 else:
                     size = self._s.layout.size_of(ty)
-                if is_static:
+                if eff_static:
                     linkage = Linkage.INTERNAL
                 elif is_weak:
                     linkage = Linkage.WEAK
@@ -376,7 +407,7 @@ class DeclLowerer:
                 ))
             else:
                 data_items = self._inits.build_static_init(ty, item.init)
-                if is_static:
+                if eff_static:
                     linkage = Linkage.INTERNAL
                 elif is_weak:
                     linkage = Linkage.WEAK
@@ -397,6 +428,47 @@ class DeclLowerer:
             self._s.defined_symbols.add(ir_name)
             if existing is not None and existing.is_extern:
                 self._s.declared_externs.discard(ir_name)
+
+    def _has_incomplete_record(self, ty: CType) -> bool:
+        cur: CType = ty
+        while isinstance(cur, ArrayType):
+            cur = cur.elem
+        return isinstance(cur, RecordRefType) and not self._s.records.get(cur.record_id).is_complete
+
+    def finalize_tentative_globals(self) -> None:
+        """Emit deferred C11 §6.9.2 tentative definitions whose record types were completed later in the TU."""
+
+        for tg in self._s.tentative_globals:
+            if tg.ir_name in self._s.defined_symbols:
+                continue
+            align = self._s.layout.object_align_of(tg.ty)
+            if tg.align_override is not None:
+                align = max(align, tg.align_override)
+            if isinstance(tg.ty, ArrayType) and tg.ty.length is None:
+                size = self._s.layout.size_of(tg.ty.elem)
+            else:
+                size = self._s.layout.size_of(tg.ty)
+            if tg.is_static:
+                linkage = Linkage.INTERNAL
+            elif tg.is_weak:
+                linkage = Linkage.WEAK
+            elif tg.is_tls:
+                linkage = Linkage.EXTERNAL
+            else:
+                linkage = Linkage.COMMON
+            vis = self._resolve_visibility(tg.ir_name, linkage)
+            self._s.globals_list.append(IrGlobal(
+                name=tg.ir_name,
+                align=align,
+                linkage=linkage,
+                visibility=vis,
+                readonly=False,
+                thread_local=tg.is_tls,
+                section=tg.section,
+                items=(DataZero(size),),
+            ))
+            self._s.defined_symbols.add(tg.ir_name)
+            self._s.declared_externs.discard(tg.ir_name)
 
     def _extract_ctor_dtor(
             self,
@@ -517,7 +589,8 @@ class DeclLowerer:
         if not c_name:
             raise TypeCheckError('function definition missing name', location=node.span.to_location())
 
-        ftype = self._s.type_resolver.resolve_decl(specs, node.declarator)
+        param_scopes: list[Scope] = []
+        ftype = self._s.type_resolver.resolve_decl(specs, node.declarator, out_param_scope=param_scopes)
         if not isinstance(ftype, FuncType):
             raise TypeCheckError(f'expected function type for {c_name!r}', location=node.span.to_location())
 
@@ -560,13 +633,14 @@ class DeclLowerer:
         elif is_cold:
             self._s.func_cold.add(ir_name)
 
-        # Inline linkage rules (C11 §6.7.4 + GNU `__attribute__((gnu_inline))`):
-        # - `static [inline]` -> INTERNAL
+        # Inline and inherited linkage rules (C11 §6.2.2 ¶4-5, §6.7.4 + GNU `__attribute__((gnu_inline))`):
+        # - `static [inline]` or prior visible file-scope `static` declaration -> INTERNAL
         # - `extern inline __attribute__((gnu_inline))` -> INTERNAL (GNU inline-only, used by Apple/glibc headers)
         # - bare `inline __attribute__((gnu_inline))` -> EXTERNAL/WEAK (GNU out-of-line definition)
         # - C11 bare `inline` (without `extern` or `gnu_inline`) -> INTERNAL (inline-only)
         # - C11 `extern inline` (without `gnu_inline`) -> EXTERNAL/WEAK
-        if is_static:
+        eff_static = is_static or (prev is not None and prev.is_static)
+        if eff_static:
             linkage = Linkage.INTERNAL
         elif is_inline and is_gnu_inline:
             if 'extern' in storage:
@@ -644,7 +718,10 @@ class DeclLowerer:
         _prescan_labels(node.body, (), self._s.label_scope_paths)
         self._s.last_dbg_line = 0
 
-        self._s.scopes.push()
+        if param_scopes:
+            self._s.scopes.push_existing(param_scopes[0])
+        else:
+            self._s.scopes.push()
         try:
             for idx, (pn, pty, ir_pname) in enumerate(param_meta):
                 ir_p = ir_params[idx]
@@ -696,7 +773,11 @@ class DeclLowerer:
     def lower_local_decl_group(self, group: DeclGroup) -> None:
         specs = group.specs
         is_auto_type = self._is_auto_type_specs(specs)
-        base_ty: CType | None = None if is_auto_type else self._s.type_resolver.resolve_specs(specs)
+        base_ty: CType | None = (
+            None
+            if is_auto_type
+            else self._s.type_resolver.resolve_specs(specs, standalone_decl=not group.declarators)
+        )
         if not group.declarators:
             return
 
@@ -729,13 +810,13 @@ class DeclLowerer:
                         fb.emit(BinOp(byte_sz, BinOpKind.ADD, cnt_tv.val, IntConst(0, IR_I64)))
                     else:
                         fb.emit(BinOp(byte_sz, BinOpKind.MUL, cnt_tv.val, IntConst(elem_sz, IR_I64)))
-                    align = max(8, self._s.layout.align_of(elem_ty))
+                    vla_ty = ArrayType(elem_ty, None)
+                    align = max(8, self._s.layout.object_align_of(vla_ty))
                     align_ov = self._s.type_resolver.extract_align_override(specs, item.attrs)
                     if align_ov is not None:
                         align = max(align, align_ov)
                     slot = fb.fresh_reg(IR_PTR, prefix=f'vla_{c_name}_')
                     fb.emit(DynAlloca(slot, byte_sz, align))
-                    vla_ty = ArrayType(elem_ty, None)
                     self._s.scopes.define_symbol(SymbolEntry(
                         name=c_name,
                         ty=vla_ty,
@@ -758,12 +839,48 @@ class DeclLowerer:
                 ty = self._inits.infer_array_length(ty, item.init)
 
             if is_extern or isinstance(ty, FuncType):
-                ir_name = (
-                    _resolve_asm_label(item.asm_label, self._s.target.symbol_prefix)
-                    if item.asm_label
-                    else c_name
-                )
                 is_fn = isinstance(ty, FuncType)
+                visible = self._s.scopes.lookup_symbol(c_name)
+                local_existing = self._s.scopes.lookup_symbol_local(c_name)
+                global_sym = self._s.scopes.global_scope.lookup_symbol_local(c_name)
+
+                # C11 §6.2.2 ¶4-5: inherit linkage from a prior visible declaration only if that
+                # declaration itself has linkage; locals and static locals have no linkage.
+                visible_has_linkage = visible is not None and visible.kind in (SymKind.FUNC, SymKind.GLOBAL)
+                inherited_static = (
+                    visible is not None and
+                    visible.kind in (SymKind.FUNC, SymKind.GLOBAL) and
+                    visible.is_static
+                )
+
+                if visible_has_linkage:
+                    prior = visible
+                elif (
+                    global_sym is not None and
+                    global_sym.kind in (SymKind.FUNC, SymKind.GLOBAL) and
+                    not global_sym.is_static
+                ):
+                    prior = global_sym
+                else:
+                    prior = None
+
+                if item.asm_label:
+                    ir_name = _resolve_asm_label(item.asm_label, self._s.target.symbol_prefix)
+                elif prior is not None and prior.ir_name:
+                    ir_name = prior.ir_name
+                else:
+                    ir_name = c_name
+
+                eff_ty = ty
+                if (
+                    prior is not None and
+                    isinstance(eff_ty, ArrayType) and
+                    eff_ty.length is None and
+                    isinstance(prior.ty, ArrayType) and
+                    prior.ty.length is not None
+                ):
+                    eff_ty = prior.ty
+
                 is_nr = is_fn and (
                     '_Noreturn' in specs.func_specs or
                     any(a.name in ('noreturn', '__noreturn__') for a in item_all_attrs)
@@ -773,21 +890,38 @@ class DeclLowerer:
                     self._record_func_flag(self._s.func_noreturn, ir_name, is_noreturn=True)
                 if is_cd:
                     self._record_func_flag(self._s.func_cold, ir_name, is_cold=True)
-                if self._s.scopes.lookup_symbol(c_name) is None:
+
+                eff_nr = is_nr or (prior is not None and prior.is_noreturn) or (
+                    local_existing is not None and local_existing.is_noreturn
+                )
+                eff_cd = is_cd or (prior is not None and prior.is_cold) or (
+                    local_existing is not None and local_existing.is_cold
+                )
+                eff_tls = is_tls or (prior is not None and prior.is_thread_local)
+
+                if (
+                    local_existing is None or
+                    item.asm_label or
+                    (eff_nr and not local_existing.is_noreturn) or
+                    (eff_cd and not local_existing.is_cold)
+                ):
                     self._s.scopes.define_symbol(SymbolEntry(
                         name=c_name,
-                        ty=ty,
+                        ty=eff_ty,
                         kind=SymKind.FUNC if is_fn else SymKind.GLOBAL,
                         ir_name=ir_name,
-                        is_extern=True,
-                        is_thread_local=is_tls,
-                        is_noreturn=is_nr,
-                        is_cold=is_cd,
+                        is_extern=not inherited_static,
+                        is_static=inherited_static,
+                        is_thread_local=eff_tls,
+                        is_noreturn=eff_nr,
+                        is_cold=eff_cd,
                     ))
-                self._s.declared_externs.add(ir_name)
+
+                if not inherited_static:
+                    self._s.declared_externs.add(ir_name)
                 continue
 
-            align = self._s.layout.align_of(ty)
+            align = self._s.layout.object_align_of(ty)
             align_ov = self._s.type_resolver.extract_align_override(specs, item.attrs)
             if align_ov is not None:
                 align = max(align, align_ov)

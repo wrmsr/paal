@@ -4,7 +4,10 @@ import typing as ta
 from ..configs import SymbolVisibility
 from ..ir import IR_PTR
 from ..ir import IR_VOID
+from ..ir import AggType
 from ..ir import Alloca
+from ..ir import FloatConst
+from ..ir import IntConst
 from ..ir import IrBlock
 from ..ir import IrFunction
 from ..ir import IrInst
@@ -14,7 +17,9 @@ from ..ir import IrType
 from ..ir import Linkage
 from ..ir import Reg
 from ..ir import Return
+from ..ir import ScalarType
 from ..ir import Unreachable
+from ..ir import ZeroMem
 
 
 ##
@@ -128,25 +133,39 @@ class FunctionIrBuilder:
             self._cur.term = term
 
     def finish(self, *, implicit_zero_return: bool = False) -> IrFunction:
+        # C11 §6.9.1 ¶12: falling off the closing `}` of a non-void function is well-defined when
+        # the caller does not use the return value (and `main` implicitly returns 0). Only `_Noreturn`
+        # functions trap via `Unreachable()` on fallthrough.
+        agg_ret_slot: Reg | None = None
+        for bb in self._blocks:
+            if bb.term is not None:
+                continue
+            if self._ret_ty == IR_VOID:
+                bb.term = Return(None)
+            elif self._is_noreturn and not implicit_zero_return:
+                bb.term = Unreachable()
+            elif isinstance(self._ret_ty, ScalarType):
+                if self._ret_ty.is_int or self._ret_ty == IR_PTR:
+                    bb.term = Return(IntConst(0, self._ret_ty))
+                elif self._ret_ty.is_float:
+                    bb.term = Return(FloatConst(0.0, self._ret_ty))
+                else:
+                    bb.term = Unreachable()
+            elif isinstance(self._ret_ty, AggType):
+                if agg_ret_slot is None:
+                    agg_ret_slot = self.alloca(self._ret_ty.size, self._ret_ty.align, prefix='ret_undef_')
+                bb.insts.append(ZeroMem(dst=agg_ret_slot, size=self._ret_ty.size))
+                bb.term = Return(agg_ret_slot)
+            else:
+                bb.term = Unreachable()
+
         # Prepend all hoisted entry-block allocas to the entry block.
         self._entry.insts = [*self._entry_allocas, *self._entry.insts]
 
-        out_blocks: list[IrBlock] = []
-        for bb in self._blocks:
-            term = bb.term
-            if term is None:
-                if self._ret_ty == IR_VOID:
-                    term = Return(None)
-                elif implicit_zero_return:
-                    from ..ir import IntConst  # noqa: PLC0415
-                    from ..ir import ScalarType  # noqa: PLC0415
-                    if isinstance(self._ret_ty, ScalarType) and self._ret_ty.is_int:
-                        term = Return(IntConst(0, self._ret_ty))
-                    else:
-                        term = Unreachable()
-                else:
-                    term = Unreachable()
-            out_blocks.append(IrBlock(bb.label, tuple(bb.insts), term))
+        out_blocks: list[IrBlock] = [
+            IrBlock(bb.label, tuple(bb.insts), bb.term)  # type: ignore[arg-type]
+            for bb in self._blocks
+        ]
 
         return IrFunction(
             name=self._name,

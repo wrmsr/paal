@@ -210,10 +210,12 @@ class _PpSession:
         self._out: list[str] = []
         self._file_stack: list[tuple[str, int]] = []  # (path, search_dir_index)
         self._cur_file = '<stdin>'
+        self._line_offset = 0
 
         self._expander = MacroExpander(
             self._macros,
             cur_file=lambda: self._cur_file,
+            line_offset=lambda: self._line_offset,
             is_defined=self._is_macro_defined,
             has_builtin=lambda nm: nm in _SUPPORTED_BUILTINS,
             has_attribute=lambda nm: (
@@ -258,7 +260,9 @@ class _PpSession:
                 location=SourceLocation(self._cur_file, 1),
             )
         prev_file = self._cur_file
+        prev_line_offset = self._line_offset
         self._cur_file = filename
+        self._line_offset = 0
         self._file_stack.append((filename, dir_index))
         try:
             lines = self._tok_cache.get(filename)
@@ -273,6 +277,7 @@ class _PpSession:
         finally:
             self._file_stack.pop()
             self._cur_file = prev_file
+            self._line_offset = prev_line_offset
 
     def _emit_line_marker(self, line: int, filename: str) -> None:
         esc = filename.replace('\\', '\\\\').replace('"', '\\"')
@@ -283,6 +288,7 @@ class _PpSession:
         n = len(lines)
         idx = 0
         emitted_line = 1
+        logical_file = filename
 
         while idx < n:
             ln = lines[idx]
@@ -303,10 +309,11 @@ class _PpSession:
                     continue
                 dname = ln[1].text
                 dline = ln[0].line
+                dline_end = ln[-1].line
                 rest = ln[2:]
 
                 if dname in ('if', 'ifdef', 'ifndef', 'elif', 'elifdef', 'elifndef', 'else', 'endif'):
-                    self._handle_conditional(dname, rest, dline, if_stack)
+                    self._handle_conditional(dname, rest, dline + self._line_offset, if_stack)
                     if active:
                         self._out.append('\n')
                         emitted_line += 1
@@ -316,7 +323,7 @@ class _PpSession:
                     continue
 
                 if dname == 'define':
-                    self._handle_define(rest, dline)
+                    self._handle_define(rest, dline + self._line_offset)
                     self._out.append('\n')
                     emitted_line += 1
                 elif dname == 'undef':
@@ -325,9 +332,10 @@ class _PpSession:
                     self._out.append('\n')
                     emitted_line += 1
                 elif dname in ('include', 'include_next'):
-                    self._handle_include(rest, dline, is_next=(dname == 'include_next'))
-                    self._emit_line_marker(dline + 1, filename)
-                    emitted_line = dline + 1
+                    self._handle_include(rest, dline + self._line_offset, is_next=(dname == 'include_next'))
+                    after_line = dline_end + 1 + self._line_offset
+                    self._emit_line_marker(after_line, logical_file)
+                    emitted_line = after_line
                 elif dname == 'pragma':
                     if rest and rest[0].text == 'once':
                         self._pragma_once.add(filename)
@@ -340,7 +348,10 @@ class _PpSession:
                     emitted_line += 1
                 elif dname == 'error':
                     msg = render_pp_tokens(rest)
-                    raise PreprocessError(f'#error {msg}', location=SourceLocation(filename, dline))
+                    raise PreprocessError(
+                        f'#error {msg}',
+                        location=SourceLocation(logical_file, dline + self._line_offset),
+                    )
                 elif dname == 'line':
                     exp = self._expander.expand(rest)
                     if exp and exp[0].kind is PpKind.NUMBER:
@@ -349,10 +360,13 @@ class _PpSession:
                         except ValueError as exc:
                             raise PreprocessError(
                                 f'invalid #line number: {exp[0].text!r}',
-                                location=SourceLocation(filename, dline),
+                                location=SourceLocation(logical_file, dline + self._line_offset),
                             ) from exc
-                        new_fn = exp[1].text[1:-1] if len(exp) > 1 and exp[1].kind is PpKind.STRING else filename
-                        self._emit_line_marker(new_ln, new_fn)
+                        if len(exp) > 1 and exp[1].kind is PpKind.STRING:
+                            logical_file = exp[1].text[1:-1]
+                            self._cur_file = logical_file
+                        self._line_offset = new_ln - (dline_end + 1)
+                        self._emit_line_marker(new_ln, logical_file)
                         emitted_line = new_ln
                 else:
                     # `#warning`, `#ident`, etc.
@@ -363,9 +377,9 @@ class _PpSession:
             if not active:
                 continue
 
-            cur_line = ln[0].line
+            cur_line = ln[0].line + self._line_offset
             if cur_line != emitted_line:
-                self._emit_line_marker(cur_line, filename)
+                self._emit_line_marker(cur_line, logical_file)
                 emitted_line = cur_line
 
             # Provide a refill callback so multi-line function-like macro invocations can consume following lines.

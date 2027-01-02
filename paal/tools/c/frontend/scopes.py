@@ -115,6 +115,10 @@ class ScopeStack:
         self._current = Scope(self._current)
         return self._current
 
+    def push_existing(self, scope: Scope) -> Scope:
+        self._current = scope
+        return self._current
+
     def pop(self) -> None:
         if self._current.parent is not None:
             self._current = self._current.parent
@@ -130,6 +134,9 @@ class ScopeStack:
 
     def lookup_symbol(self, name: str) -> SymbolEntry | None:
         return self._current.lookup_symbol(name)
+
+    def lookup_symbol_local(self, name: str) -> SymbolEntry | None:
+        return self._current.lookup_symbol_local(name)
 
     def lookup_typedef(self, name: str) -> CType | None:
         return self._current.lookup_typedef(name)

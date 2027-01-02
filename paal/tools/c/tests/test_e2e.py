@@ -1896,3 +1896,311 @@ def test_e2e_constexpr_c11_unsigned_and_promotions(tmp_path) -> None:
     proc = _run_linked_exe(tmp_path, 'ce_uac', linked.data)
     assert proc.returncode == 0, f'rc={proc.returncode} stderr={proc.stderr!r}'
     assert proc.stdout == '1 2147483647 0 1 1 0 1 1 1 1 1 1 1 1 1 1 7 5 9\n'
+
+
+@pytest.mark.skipif(not _IS_LINUX_AMD64, reason='native execution test requires Linux amd64')
+@pytest.mark.parametrize('opt_level', [0, 1])
+def test_e2e_c11_scoping_inits_bitfields_ternary_and_missing_returns(tmp_path, opt_level) -> None:
+    """
+    Regression coverage for C11 scoping/linkage, static initializers, tentative incomplete globals,
+    designated anon-struct union continuation, missing return values, uninitialized SSA promotion,
+    SysV AMD64 >=16B array alignment, bitfield integer promotions, and ternary pointer type merging.
+    """
+
+    src = r"""
+    #include <stddef.h>
+    #include <stdint.h>
+    #include <stdnoreturn.h>
+
+    // 1. Block-scope extern shadowing local/static-local, internal linkage preservation, prototype enum scope.
+    int g_ext = 5;
+    static int g_internal_fn(void);
+    extern int g_internal_fn(void);
+    int g_internal_fn(void) {
+        static int n = 0;
+        return ++n;
+    }
+
+    enum { PROTO_E = 1 };
+    extern int proto_fn(enum { PROTO_E = 4 } p, int arr[][PROTO_E]);
+
+    static int test_scoping(void) {
+        int g_ext = 3;
+        {
+            extern int g_ext;
+            if (g_ext != 5) return 1;
+            g_ext = 4;
+        }
+        if (g_ext != 3) return 2;
+
+        static int sl = 10;
+        {
+            extern int g_ext;
+            if (g_ext != 4) return 3;
+        }
+        if (sl != 10) return 4;
+
+        // Tag shadowing across nested blocks.
+        struct stag;
+        struct stag *sp = 0;
+        {
+            union stag;
+            union stag *up = 0;
+            if (sp || up) return 5;
+        }
+
+        // Prototype-scope enum must not overwrite file-scope PROTO_E.
+        if (PROTO_E != 1) return 6;
+        if (g_internal_fn() != 1 || g_internal_fn() != 2) return 7;
+        return 0;
+    }
+
+    // 2. Static initializers: float-to-int, string addr & arithmetic, *func, constant address index/offset.
+    static int si_from_flt = 4.9;
+    static unsigned long sul_from_flt = 18446744073709549568.;
+    static char sc_from_flt = 15.6;
+    static char (*s_str_ptr)[] = &"Hello";
+    static long long s_str_off = 43 + (long long)"What" - 1;
+    static int helper_fn(void) { return 77; }
+    static int (*s_fn_deref)(void) = *helper_fn;
+
+    struct Pt { long long x, y; };
+    typedef float Vec3[3];
+    typedef struct { Vec3 loc; } PtVec;
+    static long long s_non_zero_off = (long long)&((struct Pt *)0x8)->y;
+    static void *s_idx_p = (void *)&((char *)50)[2];
+    static void *s_idx_q = (void *)&((char *)50)[-2];
+    static int s_vec_offs[] = {
+        (unsigned long)&((PtVec *)0)->loc[0],
+        (unsigned long)&((PtVec *)0)->loc[2],
+        (unsigned long)&((Vec3 *)0)[1],
+    };
+
+    // 3. Tentative incomplete global completed later in the TU.
+    struct LateComplete late_g;
+    struct LateComplete { int v; };
+
+    // 4. Designated anon-struct inside union and struct with positional continuation.
+    union AnonU {
+        int a;
+        struct { int b; int c; };
+        int d;
+    };
+    static union AnonU g_au = { .b = 1, 2 };
+
+    struct AnonS {
+        int x;
+        struct { int b; int c; };
+        int y;
+    };
+    static struct AnonS g_as = { .b = 10, 20, 30 };
+
+    // 5. Falling off non-void scalar & large aggregate functions (caller discards return value).
+    struct BigRet { long a, b, c, d; };
+    __attribute__((noinline)) static int no_ret_int(int *p) {
+        *p = 11;
+    }
+    __attribute__((noinline)) static struct BigRet no_ret_big(int *p) {
+        *p = 22;
+    }
+
+    // 6. Uninitialized local SSA promotion (short-circuit self-init & bitfield RMW).
+    struct Bf1 { signed b : 3; };
+    __attribute__((noinline)) static int test_uninit_ssa(void) {
+        int a = 0 && a;
+        struct Bf1 e;
+        int c = 5;
+        int r = e.b = c;
+        if (a != 0 || r != -3) return 1;
+        return 0;
+    }
+
+    // 7. SysV AMD64 >= 16-byte array alignment (static and auto), struct member remains align 1.
+    static char static_arr16[16] = "x";
+    struct UnalignedArr { char pad; char inner[20]; };
+    _Static_assert(_Alignof(struct UnalignedArr) == 1, "embedded array must not force 16B struct align");
+
+    // 8. Bitfield integer promotion & ternary pointer type merging.
+    struct BfPromo {
+        unsigned int u1 : 1;
+        unsigned int u23 : 23;
+        unsigned int u31 : 31;
+        unsigned int u32 : 32;
+        signed int s1 : 1;
+    };
+
+    static int test_bitfield_and_ternary(void) {
+        struct BfPromo bf = {0};
+        if (!(bf.u23 > -1)) return 1;
+        if (!_Generic(+bf.u1, int: 1, default: 0)) return 2;
+        if (!_Generic(+bf.u31, int: 1, default: 0)) return 3;
+        if (!_Generic(+bf.u32, unsigned int: 1, default: 0)) return 4;
+        if (!_Generic(+bf.s1, int: 1, default: 0)) return 5;
+        if (!_Generic(bf.u1 + bf.u31, int: 1, default: 0)) return 6;
+        if (!_Generic(bf.u1 + bf.u32, unsigned int: 1, default: 0)) return 7;
+
+        int x = 1;
+        int *p = &x;
+        const int *cp = &x;
+        const volatile int *cvp = &x;
+        void *v = &x;
+        if (!_Generic(1 ? p : v, void *: 1, default: 0)) return 8;
+        if (!_Generic(0 ? v : p, void *: 1, default: 0)) return 9;
+        if (!_Generic(1 ? p : cp, const int *: 1, default: 0)) return 10;
+        if (!_Generic(1 ? p : NULL, int *: 1, default: 0)) return 11;
+        if (!_Generic(1 ? NULL : p, int *: 1, default: 0)) return 12;
+        if (!_Generic(1 ? p : 0, int *: 1, default: 0)) return 13;
+        if (!_Generic(1 ? cp : cvp, const volatile int *: 1, default: 0)) return 14;
+        return 0;
+    }
+
+    int main(void) {
+        int rc = test_scoping();
+        if (rc != 0) return 10 + rc;
+
+        if (si_from_flt != 4) return 21;
+        if (sul_from_flt != 18446744073709549568UL) return 22;
+        if (sc_from_flt != 15) return 23;
+        if ((*s_str_ptr)[0] != 'H' || (*s_str_ptr)[5] != 0) return 24;
+        if (((const char *)s_str_off - 42)[0] != 'W') return 25;
+        if (s_fn_deref() != 77) return 26;
+        if (s_non_zero_off != 16) return 27;
+        if ((unsigned long)s_idx_p + (unsigned long)s_idx_q != 100) return 28;
+        if (s_vec_offs[0] != 0 || s_vec_offs[1] != 8 || s_vec_offs[2] != 12) return 29;
+
+        char (*lstr)[4] = &"abc";
+        if ((*lstr)[2] != 'c' || *((char *)(lstr + 1) - 1) != 0) return 30;
+
+        late_g.v = 99;
+        if (late_g.v != 99) return 31;
+
+        if (g_au.a != 1 || g_au.b != 1 || g_au.c != 2 || g_au.d != 1) return 32;
+        union AnonU l_au = { .b = 3, 4 };
+        if (l_au.a != 3 || l_au.b != 3 || l_au.c != 4) return 33;
+        if (g_as.x != 0 || g_as.b != 10 || g_as.c != 20 || g_as.y != 30) return 34;
+        struct AnonS l_as = { .b = 5, 6, 7 };
+        if (l_as.x != 0 || l_as.b != 5 || l_as.c != 6 || l_as.y != 7) return 35;
+
+        int out = 0;
+        no_ret_int(&out);
+        if (out != 11) return 36;
+        no_ret_big(&out);
+        if (out != 22) return 37;
+
+        if (test_uninit_ssa() != 0) return 38;
+
+        char auto_arr[22];
+        int auto_iarr[5] = {0};
+        if (((uintptr_t)static_arr16 & 15u) != 0) return 39;
+        if (((uintptr_t)auto_arr & 15u) != 0) return 40;
+        if (((uintptr_t)auto_iarr & 15u) != 0) return 41;
+
+        rc = test_bitfield_and_ternary();
+        if (rc != 0) return 50 + rc;
+
+        return 0;
+    }
+    """
+    bundle = HostToolchainProber().probe()
+    drv = CompilerDriver(verify_ir=True)
+    _, linked = drv.build_with_bundle(
+        [SourceInput('c11_ctests_reg.c', src)],
+        bundle=bundle,
+        optimize=OptimizeConfig(level=opt_level),
+    )
+    proc = _run_linked_exe(tmp_path, f'c11_ctests_reg_O{opt_level}', linked.data)
+    assert proc.returncode == 0, f'O{opt_level} rc={proc.returncode} stderr={proc.stderr!r}'
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_e2e_aggregate_va_arg_cross_arch(tmp_path, arch) -> None:
+    """Verify aggregate `va_arg` (small, 2-reg spill, HFA, mixed int+double, large >16B) on amd64 and arm64."""
+
+    qemu = shutil.which('qemu-aarch64')
+    if arch == 'amd64' and not _IS_LINUX_AMD64:
+        pytest.skip('native amd64 execution requires Linux amd64')
+    if arch == 'arm64' and not (_IS_LINUX_AMD64 and qemu is not None):
+        pytest.skip('arm64 execution requires Linux amd64 host with qemu-aarch64')
+
+    src = r"""
+    #include <stdarg.h>
+    #include <stdint.h>
+
+    struct Small3 { char a, b, c; };
+    struct TwoReg { char tag; int x, y; };
+    struct HfaD2 { double x, y; };
+    struct HfaF3 { float a, b, c; };
+    struct Mixed { long k; double d; };
+    struct Big48 { char u; long a, b, c, d; short v; };
+
+    __attribute__((noinline)) static int va_small(int n, ...) {
+        va_list ap;
+        va_start(ap, n);
+        struct Small3 s = va_arg(ap, struct Small3);
+        va_end(ap);
+        return n + s.a + s.b + s.c;
+    }
+
+    __attribute__((noinline)) static int va_hfa_and_mixed(int n, ...) {
+        va_list ap;
+        va_start(ap, n);
+        struct HfaD2 d2 = va_arg(ap, struct HfaD2);
+        struct HfaF3 f3 = va_arg(ap, struct HfaF3);
+        struct Mixed mx = va_arg(ap, struct Mixed);
+        va_end(ap);
+        return n + (int)(d2.x + d2.y) + (int)(f3.a + f3.b + f3.c) + (int)(mx.k + mx.d);
+    }
+
+    __attribute__((noinline)) static struct Big48 va_big_and_spill(int n, struct Big48 obj, ...) {
+        va_list ap;
+        va_start(ap, obj);
+        int acc = 0;
+        for (int i = 0; i < n; i++) {
+            if (i == 2) {
+                struct Big48 b = va_arg(ap, struct Big48);
+                obj.c = b.u + b.a + b.b + b.c + b.d + b.v;
+            } else if (i == 3 || i == 4) {
+                struct TwoReg p = va_arg(ap, struct TwoReg);
+                acc += p.tag + p.x + p.y;
+            } else {
+                acc += va_arg(ap, int);
+            }
+        }
+        va_end(ap);
+        obj.d += acc;
+        return obj;
+    }
+
+    int main(void) {
+        struct Small3 s3 = { 1, 2, 3 };
+        if (va_small(10, s3) != 16) return 1;
+
+        struct HfaD2 d2 = { 1.0, 2.0 };
+        struct HfaF3 f3 = { 3.0f, 4.0f, 5.0f };
+        struct Mixed mx = { 6, 7.0 };
+        if (va_hfa_and_mixed(100, d2, f3, mx) != 128) return 2;
+
+        struct Big48 obj = { 1, 2, 3, 4, 5, 6 };
+        struct Big48 arg = { 10, 20, 30, 40, 50, 60 };
+        struct TwoReg p1 = { 1, 2, 3 };
+        struct TwoReg p2 = { 4, 5, 6 };
+        struct Big48 res = va_big_and_spill(7, obj, 10, 20, arg, p1, p2, 30, 40);
+        if (res.c != 210) return 3;
+        if (res.d != 5 + 10 + 20 + (1 + 2 + 3) + (4 + 5 + 6) + 30 + 40) return 4;
+        return 0;
+    }
+    """
+    target = target_linux_amd64() if arch == 'amd64' else target_linux_arm64()
+    drv = CompilerDriver(verify_ir=True)
+    _, linked = drv.build_executable(
+        [SourceInput('va_agg.c', src)],
+        compile_config=CompileConfig(target=target, optimize=OptimizeConfig(level=1)),
+        link_config=LinkConfig(target=target, libraries=(), crt_mode=CrtMode.BUILTIN_SYSCALL),
+    )
+    exe = os.path.join(str(tmp_path), f'va_agg_{arch}')
+    with open(exe, 'wb') as f:
+        f.write(linked.data)
+    os.chmod(exe, os.stat(exe).st_mode | stat.S_IXUSR)
+    cmd = [exe] if arch == 'amd64' else [str(qemu), exe]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=10)
+    assert proc.returncode == 0, f'{arch} rc={proc.returncode} stderr={proc.stderr!r}'
