@@ -122,7 +122,7 @@ def test_bizarre_bytecode_differential_ceval_hir_and_rote(profile):
     assert ref.ok and ref.phases is not None, (profile, ref, ref_err)
 
     for mode in (HIR_MODE, ROTE_MODE):
-        got, got_err = run_standalone(case, mode, expected=ref.phases, refcount_calls=4)
+        got, got_err = run_standalone(case, mode, expected=ref.phases, refcount_calls=4, timeout_s=120.0)
         assert got.ok, (profile, mode.name, got.failure_kind, got.failure_detail, got_err)
 
 

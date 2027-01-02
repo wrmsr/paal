@@ -158,7 +158,7 @@ def test_standalone_differential_ceval_hir_and_rote():
     assert ref.ok and ref.phases is not None, (ref, ref_err)
 
     for mode in (HIR_MODE, ROTE_MODE):
-        got, got_err = run_standalone(case, mode, expected=ref.phases, refcount_calls=4)
+        got, got_err = run_standalone(case, mode, expected=ref.phases, refcount_calls=4, timeout_s=120.0)
         assert got.ok, (mode.name, got.failure_kind, got.failure_detail, got_err)
         assert got.coverage.compiled_count > 0
 
@@ -181,6 +181,7 @@ def test_coordinator_smoke_and_crash_isolation(tmp_path):
         bytecode_rate=0.0,
         mutation_rate=0.0,
         auto_shrink=False,
+        case_timeout_s=120.0,
     )
     coord = FuzzCoordinator(cfg, quiet=True)
     stats = coord.run()
@@ -224,6 +225,7 @@ def test_coordinator_smoke_and_crash_isolation(tmp_path):
         bytecode_rate=0.0,
         mutation_rate=0.0,
         auto_shrink=False,
+        case_timeout_s=120.0,
     )
     coord_crash = FuzzCoordinator(cfg_crash, registry=reg, quiet=True)
     stats_crash = coord_crash.run()

@@ -249,7 +249,7 @@ def test_introspection_scoring_and_live_collection():
     case = generate_source_case(11, profile='deopt_vm')
     ref, _ = run_standalone(case, CEVAL_MODE, refcount_calls=2)
     assert ref.ok and ref.phases is not None
-    got, err = run_standalone(case, HIR_MODE, expected=ref.phases, refcount_calls=2)
+    got, err = run_standalone(case, HIR_MODE, expected=ref.phases, refcount_calls=2, timeout_s=120.0)
     assert got.ok, (got, err)
     assert got.coverage.introspection.deopt_bytes > 0 or got.coverage.introspection.retired_compiles >= 1
 

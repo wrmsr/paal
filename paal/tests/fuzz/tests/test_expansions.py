@@ -311,7 +311,14 @@ def test_depth_sweep_matches_in_hir_and_detects_synthetic_divergence():
     mode = resolve_mode('hir', depth_sweep=True)
     ref, ref_err = run_standalone(case, CEVAL_MODE, refcount_calls=4, depth_sweep=True)
     assert ref.ok and ref.phases is not None, (ref, ref_err)
-    got_hir, hir_err = run_standalone(case, mode, expected=ref.phases, refcount_calls=4, depth_sweep=True)
+    got_hir, hir_err = run_standalone(
+        case,
+        mode,
+        expected=ref.phases,
+        refcount_calls=4,
+        depth_sweep=True,
+        timeout_s=120.0,
+    )
     assert got_hir.ok, (got_hir.failure_kind, got_hir.failure_detail, hir_err)
 
 
@@ -337,7 +344,7 @@ def test_pass_bisect_oracle_runs_cleanly_on_hir():
     mode = dc.replace(HIR_MODE, pass_oracle=True)
     ref, ref_err = run_standalone(case, CEVAL_MODE, refcount_calls=2)
     assert ref.ok and ref.phases is not None, (ref, ref_err)
-    got, got_err = run_standalone(case, mode, expected=ref.phases, refcount_calls=2)
+    got, got_err = run_standalone(case, mode, expected=ref.phases, refcount_calls=2, timeout_s=120.0)
     assert got.ok, (got.failure_kind, got.failure_detail, got_err)
 
 

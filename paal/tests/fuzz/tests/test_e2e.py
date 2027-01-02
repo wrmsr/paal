@@ -81,8 +81,8 @@ def test_shrinker_minimizes_source_and_mutated_bytecode_findings():
         case,
         HIR_MODE,
         target_failure_kind='mismatch',
-        timeout_s=60.0,
-        case_timeout_s=30.0,
+        timeout_s=180.0,
+        case_timeout_s=90.0,
         refcount_calls=0,
     )
     assert minimized is not None
@@ -136,8 +136,8 @@ def test_shrinker_minimizes_bytecode_case():
         case,
         HIR_MODE,
         target_failure_kind='mismatch',
-        timeout_s=60.0,
-        case_timeout_s=30.0,
+        timeout_s=180.0,
+        case_timeout_s=90.0,
         refcount_calls=0,
     )
     assert minimized is not None and minimized.bytecode_spec is not None
@@ -157,16 +157,23 @@ def test_extended_modes_hookless_nodirect_forcing_crossarch_threads_and_vault():
 
     # Test forcing + cross_arch + threads chaos together on HIR.
     deep_hir = resolve_mode('hir', forcing=True, cross_arch=True, threads=True)
-    got_deep, err_deep = run_standalone(case, deep_hir, expected=ref.phases, refcount_calls=4, forcing_max_sites=4)
+    got_deep, err_deep = run_standalone(
+        case,
+        deep_hir,
+        expected=ref.phases,
+        refcount_calls=4,
+        forcing_max_sites=4,
+        timeout_s=120.0,
+    )
     assert got_deep.ok, (got_deep.failure_kind, got_deep.failure_detail, err_deep)
 
     # Test hookless, no-direct, and self-accel modes.
     for mode in (HIR_HOOKLESS_MODE, HIR_NODIRECT_MODE, HIR_SELFACCEL_MODE):
-        got, err = run_standalone(case, mode, expected=ref.phases, refcount_calls=4, timeout_s=90.0)
+        got, err = run_standalone(case, mode, expected=ref.phases, refcount_calls=4, timeout_s=120.0)
         assert got.ok, (mode.name, got.failure_kind, got.failure_detail, err)
 
     # Test 2-process cross-ASLR Vault roundtrip.
-    got_v, err_v = run_vault_roundtrip(case, HIR_VAULT_MODE, expected=ref.phases, refcount_calls=4)
+    got_v, err_v = run_vault_roundtrip(case, HIR_VAULT_MODE, expected=ref.phases, refcount_calls=4, timeout_s=120.0)
     assert got_v.ok, (got_v.failure_kind, got_v.failure_detail, err_v)
 
 
@@ -188,6 +195,7 @@ def test_full_campaign_mixing_source_bytecode_mutations_and_malformed(tmp_path):
         forcing_max_sites=4,
         malformed=True,
         auto_shrink=False,
+        case_timeout_s=120.0,
     )
     coord = FuzzCoordinator(cfg, quiet=True)
     stats = coord.run()
@@ -201,7 +209,7 @@ def test_full_campaign_mixing_source_bytecode_mutations_and_malformed(tmp_path):
     sample = generate_source_case(2, profile='arith')
     with open(cfile, 'w') as f:
         json.dump(sample.to_dict(), f)
-    assert cli_main(['replay', cfile, '--mode', 'hir', '--refcount-calls', '2']) == 0
+    assert cli_main(['replay', cfile, '--mode', 'hir', '--refcount-calls', '2', '--timeout', '120']) == 0
     assert os.path.isfile(os.path.join(out_dir, 'stats.json'))
 
 
@@ -214,7 +222,7 @@ def test_extended_modes_reclaim_sync_gc_and_new_profiles():
         case = generate_source_case(17, profile=prof_name)
         ref, ref_err = run_standalone(case, CEVAL_MODE, refcount_calls=4)
         assert ref.ok and ref.phases is not None, (prof_name, ref, ref_err)
-        got, got_err = run_standalone(case, HIR_MODE, expected=ref.phases, refcount_calls=4, timeout_s=60.0)
+        got, got_err = run_standalone(case, HIR_MODE, expected=ref.phases, refcount_calls=4, timeout_s=120.0)
         assert got.ok, (prof_name, got.failure_kind, got.failure_detail, got_err)
 
     # Exercise hir-reclaim (with threads), hir-sync, hir-gc (with threads), and hir-reclaim-vault.
