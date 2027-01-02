@@ -7,3 +7,15 @@
 [submodule "ref/pyperformance"]
 	path = ref/pyperformance
 	url = https://github.com/python/pyperformance
+[submodule "ref/ctests/wacc"]
+	path = ref/ctests/wacc
+	url = https://github.com/nlsandler/writing-a-c-compiler-tests
+[submodule "ref/ctests/chambers"]
+	path = ref/ctests/chambers
+	url = https://github.com/andrewchambers/c
+[submodule "ref/ctests/mir"]
+	path = ref/ctests/mir
+	url = https://github.com/vnmakarov/mir
+[submodule "ref/ctests/cendol"]
+	path = ref/ctests/cendol
+	url = https://github.com/bungcip/cendol-c-testsuite
