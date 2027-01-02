@@ -2,7 +2,7 @@
 Generic borrowed fat-pointer `Slice[T]` for `x.llpy2`.
 
 Marked `@struct(borrow=True)` so every `Slice[T]` automatically carries the lexical region & owner provenance of the
-`Vec[T]`, `Arena`, or stack array it borrows from — preventing dangling slices and invalidating mutations statically.
+`Vec[T]`, `Arena`, or stack array it borrows from, preventing dangling slices and invalidating mutations statically.
 """
 from ..decls import borrows
 from ..types import MutRef

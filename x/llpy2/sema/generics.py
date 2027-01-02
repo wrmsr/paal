@@ -1,20 +1,16 @@
 """
-Generic type-parameter extraction, AST caching, and type-argument unification/inference for `x.llpy2.sema`.
+Generic type-parameter extraction and type-argument unification/inference for `x.llpy2.sema`.
 
 Supports both Python 3.15 PEP 695 generics (`class Vec[T]:`, `def swap[T](...):`) and classic `ta.TypeVar` /
 `ta.Generic[T]`, plus compile-time `type[T]` parameters (`def alloc[T](self: Ref[Arena], ty: type[T]) -> MutRef[T]:`).
 """
 import ast
-import inspect
-import textwrap
-import types
 import typing as ta
 
 from paal.utils import dataclasses as dc
 
 from ..errors import SemaError
 from ..types import StructSpec
-from .nodes import SourceSpan
 from .types import ArraySType
 from .types import AtomicSType
 from .types import FnPtrSType
@@ -23,47 +19,6 @@ from .types import RefSType
 from .types import StructSType
 from .types import SType
 from .types import TypeParamSType
-
-
-##
-# Cached AST parsing (shared by AOT, MIR fast-path, and Simulator).
-
-
-_AST_CACHE: dict[types.FunctionType, tuple[ast.FunctionDef, str]] = {}
-
-
-def get_cached_ast(fn: types.FunctionType) -> tuple[ast.FunctionDef, str]:
-    """Parse and cache `(ast.FunctionDef, filename)` for a Python function object."""
-
-    attached = getattr(fn, '__llpy2_ast__', None)
-    if attached is not None:
-        return attached
-
-    cached = _AST_CACHE.get(fn)
-    if cached is not None:
-        return cached
-
-    src = textwrap.dedent(inspect.getsource(fn))
-    filename = inspect.getsourcefile(fn) or '<llpy2>'
-    _, start_line = inspect.getsourcelines(fn)
-    tree = ast.parse(src, filename=filename)
-    ast.increment_lineno(tree, start_line - 1)
-
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef):
-            res = (node, filename)
-            _AST_CACHE[fn] = res
-            return res
-
-    raise SemaError(f'could not locate FunctionDef AST for {fn.__qualname__}')
-
-
-def span_of(node: ast.AST, filename: str) -> SourceSpan:
-    return SourceSpan(
-        filename=filename,
-        lineno=getattr(node, 'lineno', 0),
-        col_offset=getattr(node, 'col_offset', 0),
-    )
 
 
 ##

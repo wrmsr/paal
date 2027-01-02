@@ -1,7 +1,7 @@
 """
-Compile-time static safety tests for `x.llpy2.sema.OwnershipChecker`:
-  1. Affine ownership (`OwnershipError`): double-consume (`PyRef.steal()`), use-after-move, conditional move,
-     unconsumed resource leaks (bare `PyRef` / `Vec` / `Arena`), moving outer affine vars inside loops, overwriting
+Compile-time static safety tests for `x.llpy2.sema.OwnershipChecker` (strictly CPython-agnostic core):
+  1. Affine ownership (`OwnershipError`): double-consume (`consumes_self=True`), use-after-move, conditional move,
+     unconsumed resource leaks (`OwnedToken` / `Vec` / `Arena`), moving outer affine vars inside loops, overwriting
      unconsumed affine vars, plus valid `move()`, `drop()`, factory returns, and early-return inside loops.
   2. Lexical regions (`RegionError`): returning `Ref`/`MutRef`/`Slice` from local stack vars, `Vec`, or `Arena`;
      storing inner-region borrows into outer variables; plus valid caller-derived `Slice.sub()` and coexisting
@@ -11,28 +11,27 @@ Compile-time static safety tests for `x.llpy2.sema.OwnershipChecker`:
 """
 import pytest
 
-from ..cpy import PyLong_FromLongLong
-from ..cpy import PyObj
-from ..cpy import PyRef
-from ..decls import addr_of
-from ..decls import cast
-from ..decls import drop
-from ..decls import fn
-from ..decls import move
-from ..driver import Llpy2Compiler
-from ..errors import BorrowError
-from ..errors import OwnershipError
-from ..errors import RegionError
-from ..std import Arena
-from ..std import Slice
-from ..std import Vec
-from ..types import MutRef
-from ..types import Ptr
-from ..types import Ref
-from ..types import bool_
-from ..types import i64
-from ..types import struct
-from ..types import u64
+from ...decls import addr_of
+from ...decls import cast
+from ...decls import consume
+from ...decls import drop
+from ...decls import fn
+from ...decls import move
+from ...driver import Llpy2Compiler
+from ...errors import BorrowError
+from ...errors import OwnershipError
+from ...errors import RegionError
+from ...std import Arena
+from ...std import Slice
+from ...std import Vec
+from ...types import MutRef
+from ...types import Ptr
+from ...types import Ref
+from ...types import bool_
+from ...types import i64
+from ...types import struct
+from ...types import u64
+from ...types import void
 
 
 ##
@@ -44,6 +43,23 @@ class Pair:
     b: i64
 
 
+@struct(affine=True)
+class OwnedToken:
+    raw: u64
+
+    def __enter__(self: Ref[OwnedToken]) -> Ref[OwnedToken]:
+        return self
+
+    @consume
+    def steal(self: Ref[OwnedToken]) -> u64:
+        val = self.raw
+        self.raw = 0
+        return val
+
+    def __exit__(self: Ref[OwnedToken], *exc: object) -> void:
+        self.raw = 0
+
+
 def _check_fn(func, *, structs=()) -> None:
     Llpy2Compiler(check_ownership=True).build_sema(
         module_name='ownership_test',
@@ -53,30 +69,30 @@ def _check_fn(func, *, structs=()) -> None:
 
 
 ##
-# 1. Affine ownership tests (`PyRef`, `Vec[T]`, `Arena`).
+# 1. Affine ownership tests (`OwnedToken`, `Vec[T]`, `Arena`).
 
 
 @fn(export=False)
-def _bad_pyref_double_steal(x: i64) -> PyObj:
-    with PyRef(PyLong_FromLongLong(x)) as r:
-        first = r.steal()
-        second = r.steal()
-        return second if cast(u64, first) == 0 else first
+def _bad_token_double_steal(x: u64) -> u64:
+    with OwnedToken(x) as tok:
+        first = tok.steal()
+        second = tok.steal()
+        return second if first == 0 else first
 
 
 @fn(export=False)
-def _bad_pyref_use_after_steal(x: i64) -> u64:
-    with PyRef(PyLong_FromLongLong(x)) as r:
-        _ = r.steal()
-        return cast(u64, r.ptr)
+def _bad_token_use_after_steal(x: u64) -> u64:
+    with OwnedToken(x) as tok:
+        _ = tok.steal()
+        return tok.raw
 
 
 @fn(export=False)
-def _bad_pyref_conditional_steal(x: i64, cond: bool_) -> PyObj:
-    with PyRef(PyLong_FromLongLong(x)) as r:
+def _bad_token_conditional_steal(x: u64, cond: bool_) -> u64:
+    with OwnedToken(x) as tok:
         if cond:
-            _ = r.steal()
-        return r.steal()
+            _ = tok.steal()
+        return tok.steal()
 
 
 @fn(export=False)
@@ -145,13 +161,13 @@ def _ok_vec_passed_to_with() -> i64:
 
 def test_affine_ownership_errors_and_valid_moves() -> None:
     with pytest.raises(OwnershipError, match='consumed'):
-        _check_fn(_bad_pyref_double_steal, structs=(PyRef,))
+        _check_fn(_bad_token_double_steal, structs=(OwnedToken,))
 
     with pytest.raises(OwnershipError, match='moved/consumed'):
-        _check_fn(_bad_pyref_use_after_steal, structs=(PyRef,))
+        _check_fn(_bad_token_use_after_steal, structs=(OwnedToken,))
 
     with pytest.raises(OwnershipError, match='conditionally moved'):
-        _check_fn(_bad_pyref_conditional_steal, structs=(PyRef,))
+        _check_fn(_bad_token_conditional_steal, structs=(OwnedToken,))
 
     with pytest.raises(OwnershipError, match='leaves scope'):
         _check_fn(_bad_vec_leak)

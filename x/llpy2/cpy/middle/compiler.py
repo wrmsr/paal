@@ -13,6 +13,7 @@ from ...decls import ExternFn
 from ...decls import GlobalVar
 from ...decls import global_var
 from ...driver import Llpy2CompileResult
+from ...sema.astcache import AstSourceCache
 from ..glue import PyExtensionCompiler
 from ..types import PyObj
 from .capi import CapiCatalog
@@ -40,12 +41,14 @@ class MiddleExtensionCompiler:
             ext_compiler: PyExtensionCompiler | None = None,
             capi: CapiCatalog | None = None,
             config: MiddleConfig | None = None,
+            ast_cache: AstSourceCache | None = None,
     ) -> None:
         super().__init__()
 
         self._ext_compiler = ext_compiler if ext_compiler is not None else PyExtensionCompiler()
         self._capi = capi if capi is not None else default_capi_catalog()
         self._cfg = config if config is not None else MiddleConfig()
+        self._ast_cache = ast_cache if ast_cache is not None else AstSourceCache()
 
     def build_extension(
             self,
@@ -77,6 +80,7 @@ class MiddleExtensionCompiler:
             type_resolver=resolver,
             capi=self._capi,
             config=self._cfg,
+            ast_cache=self._ast_cache,
         )
 
         # Pre-allocate shared internal global handles for `@cpy.pyclass` heap types populated in `Py_mod_exec`.

@@ -314,6 +314,23 @@ def _extract_class_annotations(target_cls: type) -> dict[str, ta.Any]:
         return dict(inspect.get_annotations(target_cls, format=annotationlib.Format.STRING))
 
 
+_STRUCT_DUNDER_METHODS: ta.Final[frozenset[str]] = frozenset((
+    '__enter__',
+    '__exit__',
+    '__init__',
+    '__del__',
+    '__repr__',
+    '__call__',
+    '__len__',
+    '__getitem__',
+    '__setitem__',
+    '__iter__',
+    '__next__',
+    '__traverse__',
+    '__clear__',
+))
+
+
 @ta.overload
 @ta.dataclass_transform()
 def struct(cls: type[T]) -> type[T]: ...
@@ -361,7 +378,7 @@ def struct(
                 static_methods[attr_name] = attr_val.__func__
             elif callable(attr_val) and not attr_name.startswith('__'):
                 methods[attr_name] = attr_val
-            elif attr_name in ('__enter__', '__exit__', '__init__', '__del__') and callable(attr_val):
+            elif attr_name in _STRUCT_DUNDER_METHODS and callable(attr_val):
                 methods[attr_name] = attr_val
 
         spec = StructSpec(

@@ -17,7 +17,7 @@ from ...decls import cast
 from ...decls import cstr
 from ...decls import global_var
 from ...decls import zero_init
-from ...sema.generics import get_cached_ast
+from ...sema.astcache import AstSourceCache
 from ...types import Array
 from ...types import Ptr
 from ...types import bool_
@@ -81,12 +81,14 @@ class MiddleAstLowerer:
             capi: CapiCatalog,
             expr_lowerer: MiddleExprLowerer | None = None,
             config: MiddleConfig | None = None,
+            ast_cache: AstSourceCache | None = None,
     ) -> None:
         super().__init__()
 
         self._types = type_resolver
         self._capi = capi
         self._cfg = config if config is not None else MiddleConfig()
+        self._ast_cache = ast_cache if ast_cache is not None else AstSourceCache()
         self._exprs = (
             expr_lowerer
             if expr_lowerer is not None
@@ -99,7 +101,7 @@ class MiddleAstLowerer:
             *,
             cls_type_globals: ta.Mapping[str, GlobalVar],
     ) -> LoweredMiddleFn:
-        fdef, filename = get_cached_ast(meta.fn)
+        fdef, filename = self._ast_cache.get(meta.fn)
         fn_ns = self._build_fn_ns(meta.fn)
 
         ret_mt = self._types.resolve_annotation(fdef.returns, fn_ns)

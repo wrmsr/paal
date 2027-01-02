@@ -1,101 +1,121 @@
 """Unified typed semantic IR, generic monomorphization, and ownership/borrow/region analysis for `x.llpy2`."""
-from .builder import SemaBuilder
-from .builder import SIntrinsicSpec
-from .checker import OwnershipChecker
-from .enums import EnumInstantiator
-from .enums import EnumMatchValidator
-from .enums import InstantiatedEnum
-from .enums import InstantiatedVariant
-from .generics import TypeArgParamInfo
-from .generics import extract_fn_type_params
-from .generics import get_cached_ast
-from .generics import span_of
-from .generics import unify_stype
-from .nodes import SAddrOf
-from .nodes import SAssign
-from .nodes import SAtomicKind
-from .nodes import SAtomicOp
-from .nodes import SAugAssign
-from .nodes import SBinOp
-from .nodes import SBinOpKind
-from .nodes import SBoolOp
-from .nodes import SBreak
-from .nodes import SCall
-from .nodes import SCast
-from .nodes import SCmpOp
-from .nodes import SCompare
-from .nodes import SConst
-from .nodes import SContinue
-from .nodes import SCStr
-from .nodes import SDeref
-from .nodes import SDrop
-from .nodes import SEnumMatch
-from .nodes import SEnumMatchArm
-from .nodes import SExpr
-from .nodes import SExprStmt
-from .nodes import SField
-from .nodes import SFieldInit
-from .nodes import SFn
-from .nodes import SForRange
-from .nodes import SGlobal
-from .nodes import SGlobalRef
-from .nodes import SIf
-from .nodes import SIfExp
-from .nodes import SIndex
-from .nodes import SIndirectCall
-from .nodes import SIntrinsicCall
-from .nodes import SMatch
-from .nodes import SMatchCase
-from .nodes import SModule
-from .nodes import SMove
-from .nodes import SourceSpan
-from .nodes import SParam
-from .nodes import SReturn
-from .nodes import SStackAlloc
-from .nodes import SStmt
-from .nodes import SStruct
-from .nodes import SStructField
-from .nodes import SStructInit
-from .nodes import SUnary
-from .nodes import SUnaryOp
-from .nodes import SVar
-from .nodes import SVarDecl
-from .nodes import SWhile
-from .nodes import SWith
-from .nodes import SWithItem
-from .nodes import SZeroInit
-from .types import S_BOOL
-from .types import S_CSTR
-from .types import S_F32
-from .types import S_F64
-from .types import S_I8
-from .types import S_I64
-from .types import S_U32
-from .types import S_U64
-from .types import S_VOID
-from .types import S_VOID_PTR
-from .types import ArraySType
-from .types import AtomicSType
-from .types import FnPtrSType
-from .types import InstantiatedStruct
-from .types import PtrSType
-from .types import RefSType
-from .types import ScalarSType
-from .types import SemaTypeSystem
-from .types import SFuncSig
-from .types import StructSType
-from .types import SType
-from .types import TypeParamSType
-from .types import VoidSType
-from .types import decay_st
-from .types import is_affine_st
-from .types import is_bool_st
-from .types import is_borrow_carrying_st
-from .types import is_float_st
-from .types import is_int_st
-from .types import is_ptr_like_st
-from .types import is_region_st
-from .types import mangle_generic
-from .types import mangle_type
-from .types import pointee_st
-from .types import strip_atomic_st
+from .astcache import (
+    AstSourceCache,
+    parse_function_ast,
+    span_of,
+)
+from .build import (
+    SemaBuilder,
+)
+from .check import (
+    OwnershipChecker,
+)
+from .enums import (
+    EnumInstantiator,
+    EnumMatchValidator,
+    InstantiatedEnum,
+    InstantiatedVariant,
+)
+from .generics import (
+    TypeArgParamInfo,
+    extract_fn_type_params,
+    unify_stype,
+)
+from .modcache import (
+    SModuleCache,
+    SModuleCacheKey,
+    make_smodule_cache_key,
+)
+from .nodes import (
+    SAddrOf,
+    SAssign,
+    SAtomicKind,
+    SAtomicOp,
+    SAugAssign,
+    SBinOp,
+    SBinOpKind,
+    SBoolOp,
+    SBreak,
+    SCall,
+    SCast,
+    SCmpOp,
+    SCompare,
+    SConst,
+    SContinue,
+    SCStr,
+    SDeref,
+    SDrop,
+    SEnumMatch,
+    SEnumMatchArm,
+    SExpr,
+    SExprStmt,
+    SField,
+    SFieldInit,
+    SFn,
+    SForRange,
+    SGlobal,
+    SGlobalRef,
+    SIf,
+    SIfExp,
+    SIndex,
+    SIndirectCall,
+    SIntrinsicCall,
+    SIntrinsicSpec,
+    SMatch,
+    SMatchCase,
+    SModule,
+    SMove,
+    SourceSpan,
+    SParam,
+    SReturn,
+    SStackAlloc,
+    SStmt,
+    SStruct,
+    SStructField,
+    SStructInit,
+    SUnary,
+    SUnaryOp,
+    SVar,
+    SVarDecl,
+    SWhile,
+    SWith,
+    SWithItem,
+    SZeroInit,
+)
+from .types import (
+    S_BOOL,
+    S_CSTR,
+    S_F32,
+    S_F64,
+    S_I8,
+    S_I64,
+    S_U32,
+    S_U64,
+    S_VOID,
+    S_VOID_PTR,
+    ArraySType,
+    AtomicSType,
+    FnPtrSType,
+    InstantiatedStruct,
+    PtrSType,
+    RefSType,
+    ScalarSType,
+    SemaTypeSystem,
+    SFuncSig,
+    StructSType,
+    SType,
+    TypeParamSType,
+    VoidSType,
+    decay_st,
+    is_affine_st,
+    is_bool_st,
+    is_borrow_carrying_st,
+    is_float_st,
+    is_int_st,
+    is_ptr_like_st,
+    is_region_st,
+    mangle_generic,
+    mangle_type,
+    pointee_st,
+    strip_atomic_st,
+)

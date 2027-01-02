@@ -1,97 +1,122 @@
 """
-`x.llpy2` — Unified low-level typed Python compiler (strictly CPython-agnostic core).
+`x.llpy2` - Unified low-level typed Python compiler (strictly CPython-agnostic core).
 CPython extension glue and JIT MIR intrinsics live strictly as a separate layer in `x.llpy2.cpy`.
 """
-from .backends import CirEmitter
-from .backends import IrToMirEmitter
-from .backends import Llpy2Simulator
-from .backends import MirEmitter
-from .backends import MirIntrinsicHook
-from .backends import SimMemoryError
-from .backends import SimPtr
-from .cimport import CHeaderImporter
-from .cimport import CHeaderModule
-from .decls import ExternFn
-from .decls import FnMeta
-from .decls import GlobalVar
-from .decls import acq_rel
-from .decls import acquire
-from .decls import addr_of
-from .decls import alignof
-from .decls import atomic_cas
-from .decls import atomic_exchange
-from .decls import atomic_fence
-from .decls import atomic_fetch_add
-from .decls import atomic_fetch_sub
-from .decls import atomic_load
-from .decls import atomic_store
-from .decls import borrows
-from .decls import cast
-from .decls import consume
-from .decls import cstr
-from .decls import deref
-from .decls import drop
-from .decls import extern_fn
-from .decls import extern_var
-from .decls import fn
-from .decls import global_var
-from .decls import likely
-from .decls import method
-from .decls import move
-from .decls import offsetof
-from .decls import relaxed
-from .decls import release
-from .decls import seq_cst
-from .decls import sizeof
-from .decls import stack_alloc
-from .decls import thread_local
-from .decls import unlikely
-from .decls import zero_init
-from .driver import Llpy2Compiler
-from .driver import Llpy2CompileResult
-from .enums import EnumSpec
-from .enums import EnumVariantSpec
-from .enums import UnitVariant
-from .enums import Variant
-from .enums import enum
-from .enums import get_enum_spec
-from .enums import variant
-from .errors import BorrowError
-from .errors import CImportError
-from .errors import GlueError
-from .errors import Llpy2Error
-from .errors import LowerError
-from .errors import OwnershipError
-from .errors import RegionError
-from .errors import SemaError
-from .errors import TypeAnnotationError
-from .sema import OwnershipChecker
-from .sema import SemaBuilder
-from .sema import SIntrinsicSpec
-from .sema import SModule
-from .types import NULL
-from .types import Array
-from .types import Atomic
-from .types import ConstPtr
-from .types import FnPtr
-from .types import MutRef
-from .types import Ptr
-from .types import Ref
-from .types import StructFieldSpec
-from .types import StructSpec
-from .types import bool_
-from .types import c_char
-from .types import f32
-from .types import f64
-from .types import i8
-from .types import i16
-from .types import i32
-from .types import i64
-from .types import isize
-from .types import struct
-from .types import u8
-from .types import u16
-from .types import u32
-from .types import u64
-from .types import usize
-from .types import void
+from .backends import (
+    CirEmitter,
+    IrToMirEmitter,
+    Llpy2Simulator,
+    MirEmitter,
+    MirIntrinsicHook,
+    PreserveSpec,
+    PreserveWrapperCache,
+    SimMemoryError,
+    SimPtr,
+)
+from .cimport import (
+    AbiFingerprint,
+    CHeaderImporter,
+    CHeaderModule,
+    host_runtime_fingerprint,
+)
+from .decls import (
+    CALL_CC_DEFAULT,
+    CALL_CC_PRESERVE_ALL,
+    CALL_CC_PRESERVE_GPR,
+    ExternFn,
+    FnMeta,
+    GlobalVar,
+    acq_rel,
+    acquire,
+    addr_of,
+    alignof,
+    atomic_cas,
+    atomic_exchange,
+    atomic_fence,
+    atomic_fetch_add,
+    atomic_fetch_sub,
+    atomic_load,
+    atomic_store,
+    borrows,
+    cast,
+    consume,
+    cstr,
+    deref,
+    drop,
+    extern_fn,
+    extern_var,
+    fn,
+    global_var,
+    likely,
+    method,
+    move,
+    offsetof,
+    relaxed,
+    release,
+    seq_cst,
+    sizeof,
+    stack_alloc,
+    thread_local,
+    unlikely,
+    zero_init,
+)
+from .driver import (
+    Llpy2Compiler,
+    Llpy2CompileResult,
+)
+from .enums import (
+    EnumSpec,
+    EnumVariantSpec,
+    UnitVariant,
+    Variant,
+    enum,
+    get_enum_spec,
+    variant,
+)
+from .errors import (
+    BorrowError,
+    CImportError,
+    GlueError,
+    Llpy2Error,
+    LowerError,
+    OwnershipError,
+    RegionError,
+    SemaError,
+    TypeAnnotationError,
+)
+from .sema import (
+    AstSourceCache,
+    OwnershipChecker,
+    SemaBuilder,
+    SIntrinsicSpec,
+    SModule,
+    SModuleCache,
+)
+from .types import (
+    NULL,
+    Array,
+    Atomic,
+    ConstPtr,
+    FnPtr,
+    MutRef,
+    Ptr,
+    Ref,
+    StructFieldSpec,
+    StructSpec,
+    bool_,
+    c_char,
+    f32,
+    f64,
+    i8,
+    i16,
+    i32,
+    i64,
+    isize,
+    struct,
+    u8,
+    u16,
+    u32,
+    u64,
+    usize,
+    void,
+)

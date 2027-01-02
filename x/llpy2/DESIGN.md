@@ -93,7 +93,7 @@ mypy nor PyCharm checks field types or catches typos on pointer dereferences.
     - **Let's discuss Option 1 vs Option 2!** Having BOTH `Ptr[T]` (nullable, indexable, pointer arithmetic) and
       `Ref[T]` (non-null single-object pointer that aliases `T` under `TYPE_CHECKING` so `ref.field` is 100%
       mypy+PyCharm checked!) feels *extremely* sweet — especially for `self: Ref[MyStruct]` and CPython `PyList` views!
-  - **Live-validated Python 3.15 + mypy ergonomics (proven in `x/llpy2/tests/test_llpy2.py`):**
+  - **Live-validated Python 3.15 + mypy ergonomics (proven in `x/llpy2/backends/tests/test_backends.py`):**
     - `@ta.dataclass_transform()` on `@ll.struct` makes mypy/PyCharm synthesize typed `__init__` constructors automatically.
     - `Array[T, ta.Literal[N]]` (and `Array[T, N]` at runtime) passes strict mypy with zero `# type: ignore`.
     - `void: ta.TypeAlias = None` lets `-> void` pass mypy cleanly without missing-return complaints.
@@ -237,7 +237,7 @@ Worth brainstorming carefully:
 1. **Unified typed semantic IR (`x/llpy2/sema/`):**
    - Replaced the three duplicated raw-AST walkers (`lowering.py`, `mir_fast.py`, `sim.py`) with a single `SemaBuilder` -> monomorphized `SModule` -> `OwnershipChecker` pipeline feeding four thin backends in `x/llpy2/backends/` (`CirEmitter`, `MirEmitter`, `IrToMirEmitter`, `Llpy2Simulator`).
    - Added compile-time generics & monomorphization supporting both Python 3.15 PEP 695 (`class Vec[T]:`, `def swap[T](...):`) and classic `ta.TypeVar`/`ta.Generic`, callsite type-argument inference, explicit specialization (`clamp_val[i64](...)`), generic static methods (`Vec[T].new()`, `HashMap[K, V].new(...)`), and compile-time `ty: type[T]` parameters (`arena.alloc(Point)` -> zero runtime `type` argument!).
-2. **Zero-annotation Ownership, Regions & NLL Borrow Checking (`x/llpy2/sema/checker.py`):**
+2. **Zero-annotation Ownership, Regions & NLL Borrow Checking (`x/llpy2/sema/check/`):**
    - **Affine ownership (`@struct(affine=True)`, `@consume`, `move()`, `drop()`):** catches double-consume (`PyRef.steal()`), use-after-move, conditional move, unconsumed resource leaks, overwriting live affine vars, and moving outer affine vars across loop iterations.
    - **Lexical regions (`@struct(region=True)`, `@struct(borrow=True)`, `@borrows('self')`):** tracks scope depth and pointer/borrow provenance through `addr_of`, `cast`, struct fields, and method returns — statically rejecting returning or escaping `Ref`/`MutRef`/`Slice`/`Arena` pointers past their owner's scope, while allowing multiple coexisting allocations inside a monotonic `Arena`.
    - **NLL borrow exclusivity:** backward liveness analysis ends borrows at their last use, rejecting container mutation (`Vec.push`) or `drop()` while a derived `Slice` is still live (including loop-carried uses), while allowing mutation immediately after the slice's last use.
@@ -246,25 +246,34 @@ Worth brainstorming carefully:
    - Pure-Python `Llpy2Simulator` extended with Mini-Miri heap tracking (`malloc`/`calloc`/`realloc`/`free`/`memcpy`/`memset`) catching UAF, double-free, invalid-free, OOB, NULL, and use-after-scope dynamically.
 4. **Measured across all three Path A proving grounds (`x/llpy2/tests/`):**
    - **Standalone Go-like native ELF64 binary (zero CPython):** `Arena` + `Vec[i64]` + `HashMap[u64, i64]` + `Slice[i64]` + generics + `match` + atomics links to **5,936 bytes (5.8 KB)** and matches `Llpy2Simulator` bit-for-bit.
-   - **`paal/llpy` JIT parity:** `CpyMirIntrinsicHook` in `x/llpy2/cpy/mir_intrinsics.py` emits `paal.cpy.ops.*` MIR macros (`Incref`, `Decref`, `SrNew`, `SrClose`, `SrBorrow`, `SrAsObjBorrow`, `SrDup`, `SrTryNewCompare`) + `exact=` `ob_type` constant folding -> `paal.cpy.pipeline.legalize` -> `CodeMemory` with exact refcounts, while keeping core `x/llpy2` 100% CPython-free. Warm `mir_fib` compile latency: **~326 us/fn** (`build_sema`) + **~184 us/fn** (cached `SModule` -> `MirEmitter`), **~600 us/fn** uncached vs **~847 us/fn** via `CirEmitter -> passes -> IrToMirEmitter` (~1.41x uncached, ~4.6x with cached `SModule`).
+   - **`paal/llpy` JIT parity:** `CpyMirIntrinsicHook` in `x/llpy2/cpy/mirintrinsics.py` emits `paal.cpy.ops.*` MIR macros (`Incref`, `Decref`, `SrNew`, `SrClose`, `SrBorrow`, `SrAsObjBorrow`, `SrDup`, `SrTryNewCompare`) + `exact=` `ob_type` constant folding -> `paal.cpy.pipeline.legalize` -> `CodeMemory` with exact refcounts, while keeping core `x/llpy2` 100% CPython-free. Warm `mir_fib` compile latency: **~326 us/fn** (`build_sema`) + **~184 us/fn** (cached `SModule` -> `MirEmitter`), **~600 us/fn** uncached vs **~847 us/fn** via `CirEmitter -> passes -> IrToMirEmitter` (~1.41x uncached, ~4.6x with cached `SModule`).
    - **Free-threaded CPython 3.15.3t `.so` extension:** combines generic `Vec`/`HashMap`/`Arena`, affine `PyRef`, AND real per-thread Initial-Exec `thread_local` (`GOTTPOFF` + `DF_STATIC_TLS` via `pic=True`) across 4 concurrent threads with GIL disabled.
 
 ---
 
 ## 6. Architectural & Code Style Principles (Guice-Style Decomposition)
 
-As `x/llpy2` grows from prototype toward production infrastructure, all new code (and ongoing refactors of the
-initial `sema/builder.py`, `sema/checker.py`, and `backends/*.py`) follows `CODESTYLE.md`'s hexagonal,
-constructor-DI-ready design:
+All of `x/llpy2` follows `CODESTYLE.md`'s hexagonal, constructor-DI-ready design with downward-only acyclic
+collaborator DAGs:
 
-- **Small, focused modules and classes:** Target <= 300 lines per class, <= 150 lines per method, and <= ~600 lines
-  per module before splitting into a subpackage (e.g. `sema/enums.py`, `cpy/middle/{spec,types,capi,refscope,lowering,
-  compiler}.py`).
-- **Explicit constructor injection, zero god objects:** Collaborators are passed as explicit keyword-only constructor
-  kwargs (with sensible defaults or `| None = None`). Never thread a single giant `Context`/`Config` bag through every
-  layer, and never reach through one dependency to grab another (no transitive dependencies).
-- **Zero mutable global state:** Avoid module-level mutable caches, registries, or thread-locals (especially critical
-  under free-threaded 3.15t where accidental cross-thread allocation causes permanent heap fragmentation).
+- **Decomposed subpackages:**
+  - `x/llpy2/cimport/` (`fingerprint`, `importer`, `module`, `snapshot`, `__main__`)
+  - `x/llpy2/sema/` (`astcache`, `modcache`, `enums`, `generics`, `nodes`, `types`) + `sema/build/` (`builder`,
+    `calls`, `exprs`, `intrinsics`, `patch`, `registry`, `stmts`, `typeann`) + `sema/check/` (`checker`, `exprs`,
+    `liveness`, `rules`, `state`)
+  - `x/llpy2/backends/cir/` (`emitter`, `exprs`, `state`), `backends/mir/` (`emitter`, `exprs`, `hooks`, `preserve`,
+    `state`, `types`), `backends/sim/` (`simulator`, `eval`, `memory`)
+  - `x/llpy2/cpy/glue/` (`abi`, `boxing`, `builder`, `compiler`, `kwargs`, `pyclass`, `slots`), `cpy/__main__.py`,
+    and `x/llpy2/cpy/middle/` (`capi`, `compiler`, `exprs`, `lowering`, `refscope`, `spec`, `types`)
+  - Tests colocated nearest to the code they exercise: `sema/tests/`, `backends/tests/`, `std/tests/`, `cpy/tests/`,
+    `cpy/middle/tests/`, and cross-cutting integration/hygiene tests in `x/llpy2/tests/`.
+- **Explicit constructor injection, zero god objects:** Collaborators (including `AstSourceCache`) are passed as
+  explicit keyword-only constructor kwargs (with sensible defaults or `| None = None`). Never thread a single giant
+  `Context`/`Config` bag through every layer, and never reach through one dependency to grab another (no transitive
+  dependencies).
+- **Zero mutable global state:** Enforced by `x/llpy2/tests/test_hygiene.py` (AST check guaranteeing zero module-level
+  mutable `dict`/`list`/`set` globals, zero `cpy` imports in core `x/llpy2`, zero underscore non-test module names,
+  and explicit `AstSourceCache` isolation).
 - **Readable spacing:** Always separate logical paragraphs and symmetric `if`/`elif` branches with blank lines.
 
 ---

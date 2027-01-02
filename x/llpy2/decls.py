@@ -186,12 +186,24 @@ def thread_local(
     return GlobalVar(name=name, type_expr=type_expr, init=init, thread_local=True, export=export, align=align)
 
 
+CALL_CC_DEFAULT: ta.Final[str] = 'default'
+CALL_CC_PRESERVE_GPR: ta.Final[str] = 'preserve_gpr'
+CALL_CC_PRESERVE_ALL: ta.Final[str] = 'preserve_all'
+
+_VALID_CALL_CCS: ta.Final[frozenset[str]] = frozenset((
+    CALL_CC_DEFAULT,
+    CALL_CC_PRESERVE_GPR,
+    CALL_CC_PRESERVE_ALL,
+))
+
+
 @dc.dataclass(frozen=True, slots=True)
 class ExternFn:
     name: str
     params: tuple[ta.Any, ...]
     ret: ta.Any
     vararg: bool = False
+    cc: str = CALL_CC_DEFAULT
 
     def __call__(self, *args: ta.Any) -> ta.Any:  # pragma: no cover - AST call marker
         raise RuntimeError(f'extern C function {self.name!r} cannot be called from interpreted Python')
@@ -203,10 +215,14 @@ def extern_fn(
         ret: ta.Any,
         *,
         vararg: bool = False,
+        cc: str = CALL_CC_DEFAULT,
 ) -> ExternFn:
     """Explicitly declare an external C symbol signature (or pull it automatically via `cimport`)."""
 
-    return ExternFn(name=name, params=tuple(params), ret=ret, vararg=vararg)
+    if cc not in _VALID_CALL_CCS:
+        raise ValueError(f'unsupported calling convention {cc!r}; expected one of {sorted(_VALID_CALL_CCS)}')
+
+    return ExternFn(name=name, params=tuple(params), ret=ret, vararg=vararg, cc=cc)
 
 
 ##

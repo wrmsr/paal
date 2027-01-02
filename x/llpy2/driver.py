@@ -43,15 +43,21 @@ from paal.utils import dataclasses as dc
 
 from .backends.cir import CirEmitter
 from .backends.ir2mir import IrToMirEmitter
+from .backends.mir import MirCStrPinner
 from .backends.mir import MirEmitter
 from .backends.mir import MirIntrinsicHook
+from .backends.mir import MirSymResolver
+from .backends.mir import MirSymValue
 from .cimport import CHeaderModule
 from .decls import ExternFn
 from .decls import GlobalVar
 from .decls import get_fn_meta
-from .sema.builder import SemaBuilder
-from .sema.builder import SIntrinsicSpec
-from .sema.checker import OwnershipChecker
+from .sema.astcache import AstSourceCache
+from .sema.build import SemaBuilder
+from .sema.check import OwnershipChecker
+from .sema.modcache import SModuleCache
+from .sema.modcache import make_smodule_cache_key
+from .sema.nodes import SIntrinsicSpec
 from .sema.nodes import SModule
 from .sema.types import SemaTypeSystem
 
@@ -77,6 +83,8 @@ class Llpy2Compiler:
             mir_emitter: IrToMirEmitter | None = None,
             elf_linker: ObjectLinker | None = None,
             macho_linker: ObjectLinker | None = None,
+            ast_cache: AstSourceCache | None = None,
+            smodule_cache: SModuleCache | None = None,
             check_ownership: bool = True,
             strict_raw_ptrs: bool = False,
     ) -> None:
@@ -87,8 +95,18 @@ class Llpy2Compiler:
         self._mir = mir_emitter if mir_emitter is not None else IrToMirEmitter()
         self._elf_linker = elf_linker if elf_linker is not None else ElfLinker()
         self._macho_linker = macho_linker if macho_linker is not None else MachoLinker()
+        self._ast_cache = ast_cache if ast_cache is not None else AstSourceCache()
+        self._smodule_cache = smodule_cache if smodule_cache is not None else SModuleCache()
         self._check_ownership = check_ownership
         self._strict_raw_ptrs = strict_raw_ptrs
+
+    @property
+    def ast_cache(self) -> AstSourceCache:
+        return self._ast_cache
+
+    @property
+    def smodule_cache(self) -> SModuleCache:
+        return self._smodule_cache
 
     def build_sema(
             self,
@@ -104,14 +122,43 @@ class Llpy2Compiler:
             hooks: ta.Sequence[MirIntrinsicHook] = (),
             check_ownership: bool | None = None,
             strict_raw_ptrs: bool | None = None,
+            use_cache: bool = False,
     ) -> tuple[SModule, SemaTypeSystem]:
         """Build and statically verify a typed, monomorphized `SModule`."""
 
+        eff_target = target if target is not None else host_target()
         intr_specs: dict[str, SIntrinsicSpec] = {}
         for h in hooks:
             intr_specs.update(h.specs())
 
-        builder = SemaBuilder(target=target, cheaders=cheaders, intrinsics=intr_specs)
+        do_check = self._check_ownership if check_ownership is None else check_ownership
+        strict_raw = self._strict_raw_ptrs if strict_raw_ptrs is None else strict_raw_ptrs
+
+        cache_key = None
+        if use_cache:
+            cache_key = make_smodule_cache_key(
+                module_name=module_name,
+                target=eff_target,
+                structs=structs,
+                globals_=globals_,
+                externs=externs,
+                functions=functions,
+                cheaders=cheaders,
+                specs=specs,
+                intrinsics=intr_specs,
+                check_ownership=do_check,
+                strict_raw_ptrs=strict_raw,
+            )
+            hit = self._smodule_cache.get(cache_key)
+            if hit is not None:
+                return hit
+
+        builder = SemaBuilder(
+            target=eff_target,
+            cheaders=cheaders,
+            intrinsics=intr_specs,
+            ast_cache=self._ast_cache,
+        )
         smod = builder.build_module(
             module_name=module_name,
             structs=structs,
@@ -121,10 +168,11 @@ class Llpy2Compiler:
             specs=specs,
         )
 
-        do_check = self._check_ownership if check_ownership is None else check_ownership
         if do_check:
-            strict_raw = self._strict_raw_ptrs if strict_raw_ptrs is None else strict_raw_ptrs
             OwnershipChecker(strict_raw_ptrs=strict_raw).check_module(smod)
+
+        if cache_key is not None:
+            self._smodule_cache.put(cache_key, smod, builder.types, cheaders=cheaders)
 
         return smod, builder.types
 
@@ -274,11 +322,14 @@ class Llpy2Compiler:
             cheaders: ta.Sequence[CHeaderModule] = (),
             externs: ta.Sequence[ExternFn] = (),
             spec: ta.Mapping[str, int | float | bool] | None = None,
-            syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
+            syms: ta.Mapping[str, MirSymValue] | None = None,
+            sym_resolver: MirSymResolver | None = None,
+            cstr_pinner: MirCStrPinner | None = None,
             exact: ta.Mapping[str, int] | None = None,
             hooks: ta.Sequence[MirIntrinsicHook] = (),
             target: TargetSpec | None = None,
             check_ownership: bool | None = None,
+            use_cache: bool = True,
     ) -> MirFunction:
         """Direct `sema` -> `paal.mir.Function` fast-path (skips `paal.tools.c.ir` construction + passes)."""
 
@@ -296,8 +347,15 @@ class Llpy2Compiler:
             specs=specs,
             hooks=hooks,
             check_ownership=check_ownership,
+            use_cache=use_cache,
         )
-        return MirEmitter(type_sys, syms=syms, hooks=hooks).emit_function(smod, fname, exact=exact)
+        return MirEmitter(
+            type_sys,
+            syms=syms,
+            sym_resolver=sym_resolver,
+            cstr_pinner=cstr_pinner,
+            hooks=hooks,
+        ).emit_function(smod, fname, exact=exact)
 
     def emit_mir_inline(
             self,
@@ -309,12 +367,15 @@ class Llpy2Compiler:
             cheaders: ta.Sequence[CHeaderModule] = (),
             externs: ta.Sequence[ExternFn] = (),
             spec: ta.Mapping[str, int | float | bool] | None = None,
-            syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
+            syms: ta.Mapping[str, MirSymValue] | None = None,
+            sym_resolver: MirSymResolver | None = None,
+            cstr_pinner: MirCStrPinner | None = None,
             exact: ta.Mapping[str, int] | None = None,
             hooks: ta.Sequence[MirIntrinsicHook] = (),
             label_prefix: str = 'll2_',
             target: TargetSpec | None = None,
             check_ownership: bool | None = None,
+            use_cache: bool = True,
     ) -> Temp | None:
         """Emit `fn_obj` inline directly into an active `paal.mir.FunctionBuilder` via `sema` -> `MirEmitter`."""
 
@@ -332,8 +393,15 @@ class Llpy2Compiler:
             specs=specs,
             hooks=hooks,
             check_ownership=check_ownership,
+            use_cache=use_cache,
         )
-        return MirEmitter(type_sys, syms=syms, hooks=hooks).emit_inline(
+        return MirEmitter(
+            type_sys,
+            syms=syms,
+            sym_resolver=sym_resolver,
+            cstr_pinner=cstr_pinner,
+            hooks=hooks,
+        ).emit_inline(
             smod,
             fname,
             b,
@@ -350,10 +418,13 @@ class Llpy2Compiler:
             cheaders: ta.Sequence[CHeaderModule] = (),
             externs: ta.Sequence[ExternFn] = (),
             spec: ta.Mapping[str, int | float | bool] | None = None,
-            syms: ta.Mapping[str, int] = (),  # type: ignore[assignment]
+            syms: ta.Mapping[str, MirSymValue] | None = None,
+            sym_resolver: MirSymResolver | None = None,
+            cstr_pinner: MirCStrPinner | None = None,
             exact: ta.Mapping[str, int] | None = None,
             hooks: ta.Sequence[MirIntrinsicHook] = (),
             arch: str | None = None,
+            use_cache: bool = True,
     ) -> bytes:
         mir_fn = self.compile_to_mir_fast(
             fn_obj,
@@ -362,8 +433,11 @@ class Llpy2Compiler:
             externs=externs,
             spec=spec,
             syms=syms,
+            sym_resolver=sym_resolver,
+            cstr_pinner=cstr_pinner,
             exact=exact,
             hooks=hooks,
+            use_cache=use_cache,
         )
         eff_arch = arch if arch is not None else host_target().arch.value
         return mir_assemble(mir_fn, arch=eff_arch)

@@ -6,29 +6,24 @@ import ctypes
 import subprocess
 from pathlib import Path
 
-import pytest
-
 from paal import _rt
 from paal.tools.c.probe import HostToolchainProber
 from paal.tools.c.targets import host_target
 
-from ..backends import Llpy2Simulator
-from ..backends import SimMemoryError
-from ..decls import addr_of
-from ..decls import cast
-from ..decls import extern_fn
-from ..decls import fn
-from ..driver import Llpy2Compiler
-from ..std import Arena
-from ..std import HashMap
-from ..std import Slice
-from ..std import Vec
-from ..types import Ptr
-from ..types import i32
-from ..types import i64
-from ..types import struct
-from ..types import u64
-from ..types import void
+from ...backends import Llpy2Simulator
+from ...decls import addr_of
+from ...decls import fn
+from ...driver import Llpy2Compiler
+from ...std import Arena
+from ...std import HashMap
+from ...std import Slice
+from ...std import Vec
+from ...types import Ptr
+from ...types import i32
+from ...types import i64
+from ...types import struct
+from ...types import u64
+from ...types import void
 
 
 ##
@@ -225,36 +220,3 @@ def test_generics_on_mir_fast_path() -> None:
     sim = Llpy2Simulator(functions=(mir_clamp_and_swap,))
     for x, y in ((-5, 200), (12, 34), (99, 1)):
         assert c_fn(x, y) == sim.call(mir_clamp_and_swap, x, y)
-
-
-##
-# Verify Mini-Miri heap safety catches raw use-after-free and double-free dynamically!
-
-
-_c_malloc = extern_fn('malloc', (u64,), Ptr[void])
-_c_free = extern_fn('free', (Ptr[void],), void)
-
-
-@fn(export=False)
-def _raw_uaf() -> u64:
-    p = cast(Ptr[u64], _c_malloc(8))
-    p[0] = 42
-    _c_free(cast(Ptr[void], p))
-    return p[0]
-
-
-@fn(export=False)
-def _raw_double_free() -> void:
-    p = _c_malloc(8)
-    _c_free(p)
-    _c_free(p)
-
-
-def test_simulator_heap_uaf_and_double_free_detection() -> None:
-    sim = Llpy2Simulator(functions=(_raw_uaf, _raw_double_free))
-
-    with pytest.raises(SimMemoryError, match='use-after-free'):
-        sim.call(_raw_uaf)
-
-    with pytest.raises(SimMemoryError, match='double-free'):
-        sim.call(_raw_double_free)

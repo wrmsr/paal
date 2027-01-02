@@ -1,78 +1,106 @@
 # `x.llpy2` - Next Directions, Ideas & Roadmap
 
 > **Context:** Living roadmap for `x/llpy2` after Path A (unified `sema/` IR, generics, ownership/region/NLL checker,
-> `std/`, `CpyMirIntrinsicHook`, shared-lib Initial-Exec TLS, and standalone ELF64 binary) and heading into Track A
-> (tagged `@enum` + Go-like stdlib) and Track B (middle-language Cython/mypyc hybrid in `x/llpy2/cpy/middle/`).
+> `std/`, `CpyMirIntrinsicHook`, shared-lib Initial-Exec TLS, standalone ELF64 binary), Round 4 (tagged `@enum` +
+> Go-like stdlib + `@middle` Cython/mypyc hybrid), Round 5 (Guicey decomposition, injectable `AstSourceCache`, zero
+> mutable globals, colocated test suites), and Round 6 (`paal/llpy` drop-in readiness & `paal/_rt` wave-1 shadow
+> readiness, zero modifications to `paal/llpy` or `paal/_rt`).
 > See [DESIGN.md](./DESIGN.md) for architecture and measured baselines.
 
 ## Current Baseline
 
-- **Strictly layered:** Core `x/llpy2` (`types`, `decls`, `errors`, `cimport`, `sema/`, `backends/`, `std/`, `driver`)
-  is 100% CPython-agnostic; `x/llpy2/cpy/` sits cleanly on top.
-- **Single typed semantic IR (`x/llpy2/sema/`):** `SemaBuilder` (PEP 695 + classic generics, type inference,
-  `ty: type[T]` compile-time params, `spec=` dead-arm pruning, `with` RAII) -> `OwnershipChecker` (affine moves,
-  lexical regions, backward-liveness NLL borrow exclusivity) -> `SModule`.
-- **Four backends (`x/llpy2/backends/`):** `CirEmitter` (AOT ELF64 / Mach-O + `pic=True` Initial-Exec `GOTTPOFF` TLS),
-  `MirEmitter` (direct `paal.mir` with `MirIntrinsicHook` + `exact=` folding), `IrToMirEmitter`, and `Llpy2Simulator`
-  (Mini-Miri heap + scope + bounds checks).
-- **Verified baselines (14/14 tests, 0 `mypy`/`ruff`/`flake8` issues):**
+- **Strictly layered & Guice-decomposed:** Core `x/llpy2` (`types`, `decls`, `enums`, `errors`, `cimport/`,
+  `sema/{astcache,modcache,enums,generics,nodes,types,build/,check/}`, `backends/{cir/,mir/,sim/,ir2mir}`, `std/`,
+  `driver`) is 100% CPython-agnostic with zero mutable module-level globals;
+  `x/llpy2/cpy/{types,mirintrinsics,glue/,middle/}` sits cleanly on top.
+- **Single typed semantic IR (`x/llpy2/sema/`):** `SemaBuilder` (`sema/build/`, injectable `AstSourceCache` +
+  `SModuleCache`, PEP 695 + classic generics, type inference, `ty: type[T]` compile-time params, `spec=` dead-arm
+  pruning, `with` RAII, tagged `@enum`) -> `OwnershipChecker` (`sema/check/`: affine moves, lexical regions,
+  backward-liveness NLL borrow exclusivity) -> `SModule`.
+- **Four backends (`x/llpy2/backends/`):** `CirEmitter` (`backends/cir/`, AOT ELF64 / Mach-O + `pic=True`
+  Initial-Exec `GOTTPOFF` TLS), `MirEmitter` (`backends/mir/`, direct `paal.mir` with `MirIntrinsicHook`, `exact=`
+  folding, `CALL_CC_PRESERVE_{GPR,ALL}`, `PreserveWrapperCache`, and Vault `GlobalSym` / `sym_resolver` operands),
+  `IrToMirEmitter`, and `Llpy2Simulator` (`backends/sim/`, Mini-Miri heap + scope + bounds checks).
+- **Verified baselines (35/35 tests across colocated `tests/` subpackages, 0 `mypy`/`ruff`/`flake8` issues):**
   - 5.8 KB (5,936 B) standalone native ELF64 binary (`Arena` + `Vec` + `HashMap` + `Slice` + generics + `match` +
     atomics, zero CPython) matching `Llpy2Simulator` bit-for-bit.
-  - `CpyMirIntrinsicHook` emitting `paal.cpy.ops.*` MIR macros + `exact=` `ob_type` folding -> `legalize` ->
-    `CodeMemory` (~184 us/fn cached `SModule -> MirEmitter`, ~326 us/fn `build_sema`).
-  - Free-threaded 3.15.3t `.so` combining `Vec`/`HashMap`/`Arena`, affine `PyRef`, and 4-thread isolated
-    `thread_local`, built from a 42.6 KB JSON ABI snapshot (~2.9 ms reload vs ~2.5 s live `<Python.h>` parse).
+  - Tagged `@enum` + exhaustive `match` + Go-like stdlib (`Option`, `Result`, `Str`/`StrBuf`, `File`, `SpinMutex`,
+    `OsThread`) verified across Simulator, AOT ELF64, and MIR fast-path.
+  - `@middle` hybrid static/dynamic Python extension compiler (`x/llpy2/cpy/middle/`) with refcount-exact unwinding
+    and `list`/`dict`/`@pyclass` fast paths.
+  - **`paal/llpy` drop-in readiness (`x/llpy2/cpy/tests/test_llpy_parity.py`):** injectable `SModuleCache`, full
+    `CpyMirIntrinsicHook` (`paal.cpy.ops.*` stackrefs + `cpy_casb` + `cpy_mutex_{trylock,unlock}` + `cpy_f64_bits`),
+    `PreserveWrapperCache` (amd64 + arm64 + relocatable PC-relative), Vault `GlobalSym('$__pt')` passthrough, and
+    side-by-side live parity ports of `list_item_fast_inline` and `try_int64` against real `paal/llpy`.
+  - **`paal/_rt` drop-in readiness (`x/llpy2/cpy/tests/test_rt_readiness.py`):** fingerprinted `.abi.json` + `.pyi`
+    CLIs (`python -m x.llpy2.cimport` and `python -m x.llpy2.cpy --profile glue|rt|middle`), `METH_FASTCALL |
+    METH_KEYWORDS` + defaults + `PyCStr`, affine `PyBufferGuard`, writable `@pyprop.setter`, `@pyclass` protocol &
+    GC slots (`__repr__`/`__call__`/`__len__`/`__getitem__`/`__setitem__`/`__iter__`/`__next__`/`__traverse__`/
+    `__clear__`), PEP-3121 per-module state (`PyModule_GetState`, `m_size`/`m_traverse`/`m_clear`/`m_free`/
+    `module_exec`), and live Wave-1 shadow ports (`ShadowRawWords`, `ShadowCodeMemory`, `ShadowVirtPool`).
+  - Automated architectural hygiene suite (`x/llpy2/tests/test_hygiene.py`) enforcing zero mutable module globals,
+    zero `cpy` imports in core `x/llpy2`, `AstSourceCache` isolation, and constructor-DI collaborator wiring.
 
 ---
 
-## Active Now (Round 4)
+## Completed Milestones (Rounds 4-6)
 
-### 1. Tagged Unions (`@enum`), Exhaustive `match` & Go-Like Native Stdlib
+### 1. [DONE] Tagged Unions (`@enum`), Exhaustive `match` & Go-Like Native Stdlib
 - `@enum` with unit & payload variants, generic `@enum` (`Option[T]`, `Result[T, E]`), automatic affine/borrow
   propagation from variant payloads, C-ABI `{u32 _tag; union { ... } _payload}` layout across `CirEmitter`,
   `MirEmitter`, and `Llpy2Simulator`, and compile-time exhaustive `match` with payload destructuring + affine move.
 - Go-like native stdlib in `x/llpy2/std/`: `Option[T]`, `Result[T, E]`, `Str` + `StrBuf`, `File` (POSIX fd with RAII
   `close` + `Result`), `SpinMutex` + `SpinGuard`, and `OsThread` (`pthread_create`/`pthread_join`).
 
-### 2. Middle-Language Layer (`x/llpy2/cpy/middle/`)
+### 2. [DONE] Middle-Language Layer (`x/llpy2/cpy/middle/`)
 - `@middle` hybrid static/dynamic Python compiler in a Guicey, decomposed subpackage (`spec`, `types`, `capi`,
-  `refscope`, `lowering`, `compiler`).
+  `refscope`, `exprs`, `lowering`, `compiler`).
 - Automatic owned `PyRef` lifecycle + deterministic zero-leak `Py_DecRef` unwinding on exceptions and reassignments,
   automatic `i64`/`f64`/`bool_` <-> `object` boxing/unboxing, `list`/`dict`/`@pyclass` direct-offset fast paths with
   dynamic fallbacks, `raise` translation, and exact `sys.getrefcount` verification on happy and throwing paths.
+
+### 3. [DONE] Decompose Early Monoliths into Guicey Ctor-DI Collaborators
+- Decomposed `sema/builder.py` -> `sema/build/` (`builder`, `calls`, `exprs`, `intrinsics`, `patch`, `registry`,
+  `stmts`, `typeann`), `sema/checker.py` -> `sema/check/` (`checker`, `exprs`, `liveness`, `rules`, `state`),
+  `backends/{cir,mir,sim}.py` -> `backends/{cir,mir,sim}/`, and `cpy/glue.py` -> `cpy/glue/` (`abi`, `boxing`,
+  `builder`, `compiler`, `pyclass`).
+- Eliminated module-global `_AST_CACHE` in `sema/generics.py` via constructor-injected `AstSourceCache`
+  (`sema/astcache.py`) wired through `Llpy2Compiler`, `SemaBuilder`, `Llpy2Simulator`, and `MiddleExtensionCompiler`.
+- Decoupled `SIntrinsicSpec` into `sema/nodes.py`, renamed `cpy/mir_intrinsics.py` -> `cpy/mirintrinsics.py`,
+  relocated tests nearest to code (`sema/tests/`, `backends/tests/`, `std/tests/`, `cpy/tests/`, `cpy/middle/tests/`,
+  `tests/`), and added `x/llpy2/tests/test_hygiene.py`.
 
 ---
 
 ## Near-Term Engineering Directions
 
-### 3. Decompose Early Monoliths into Guicey Ctor-DI Collaborators
-Apply the same small-module, explicit-DI discipline used in `x/llpy2/cpy/middle/` back onto the Round-3 core files:
-- Split `x/llpy2/sema/builder.py` (~2370 LOC) into a `sema/build/` subpackage: `stmts.py`, `exprs.py`, `calls.py`,
-  `monomorph.py`, `patch.py`, and thin orchestrator `builder.py` (each <= 450 LOC, explicit ctor-injected deps).
-- Split `x/llpy2/sema/checker.py` (~1137 LOC) into `sema/check/`: `affine.py` (move/consume/leak), `regions.py`
-  (lexical depth + pointer provenance), `borrows.py` (backward-liveness NLL), and `checker.py` facade.
-- Eliminate the module-global `_AST_CACHE` in `sema/generics.py` by injecting an explicit `AstSourceCache` collaborator
-  (optional instance passed through `Llpy2Compiler` — zero process-global mutable state!).
-- Split `backends/sim.py` into `sim/memory.py` (Mini-Miri allocator + bounds/UAF/scope regions) and `sim/eval.py`.
-- Move backend/sema/cpy tests into `tests/` subpackages nearest to their code (`sema/tests/`, `backends/tests/`,
-  `std/tests/`, `cpy/tests/`).
+### 4. [READY FOR SWITCHOVER] Drop-In `paal/llpy` Replacement & `SModule` Caching
+Built and verified side-by-side inside `x/llpy2` (without switching `paal/llpy` yet):
+- Constructor-injected `SModuleCache` (`x/llpy2/sema/modcache.py`) wired into `Llpy2Compiler` so warm MIR fast-path
+  compilation and `emit_mir_inline` skip AST parsing, monomorphization, and ownership checking.
+- Preserve-CC calls (`CALL_CC_PRESERVE_GPR`, `CALL_CC_PRESERVE_ALL` on `extern_fn`), constructor-DI
+  `PreserveWrapperCache` (`x/llpy2/backends/mir/preserve.py`, amd64 + arm64 + PC-relative relocatable), `sym_resolver`
+  / `cstr_pinner`, and Vault `GlobalSym` / `Value` target passthrough in `MirEmitter`.
+- Full `paal.cpy.ops.*` + `cpy_casb` + `cpy_mutex_{trylock,unlock}` + `cpy_f64_bits` in `CpyMirIntrinsicHook`,
+  verified via live differential parity ports of `list_item_fast_inline` and `try_int64` in
+  `x/llpy2/cpy/tests/test_llpy_parity.py`.
+- **Remaining for actual switchover:** port remaining `paal/llpy/lib/*.py` helpers + add a `StubRegistry` /
+  `ExactTypeMap` adapter facade matching `paal/llpy/compiler.py` when ready to flip `paal/hir` & `paal/rote`.
 
-### 4. Drop-In `paal/llpy` Replacement & `SModule` Caching
-- Inject an explicit `SModuleCache` into `Llpy2Compiler` so JIT inline emission skips AST parsing, monomorphization,
-  and ownership checking (~184 us/fn re-emit on cached `SModule`).
-- Add preserve-CC native stub lowering (matching `paal/llpy/preserve.py`) and Vault symbol-relocation operands in
-  `MirEmitter`.
-- Port 2-3 hot `paal/llpy` helpers (`PyList` fast path, `PyDict` lookup, rich comparisons) side-by-side onto
-  `x/llpy2` + `CpyMirIntrinsicHook`, diffing emitted machine code and JIT compile time.
-
-### 5. First Real `paal/_rt` Module Ports & ABI Snapshot CLI
-Because `x/llpy2` emits standard C-ABI `.o` objects, `_rt` can migrate one translation unit at a time:
-- **Wave 1:** Replace `layout.cc` (~800 LOC) with a stamped `python -m x.llpy2.cimport` CLI emitting `.abi.json` +
-  `.pyi` stubs (fingerprinted by Python version, `Py_GIL_DISABLED`, `sizeof(PyObject)`, target triple); port
-  `words.cc`, `codememory.cc`, `virtpool.cc`, and `reclaim.cc` (now unblocked by Initial-Exec TLS!).
-- **Richer `x/llpy2/cpy` glue:** default args & keyword args (`METH_FASTCALL | METH_KEYWORDS`), `bytes`/`str`/
-  `Py_buffer` with affine `PyBufferGuard`, writable `@pyprop.setter`, sequence/mapping/call/repr/iter slots,
-  `Py_tp_traverse`/`Py_tp_clear` GC protocol, and PEP-3121 per-module state (`PyModule_GetState`).
+### 5. [READY FOR WAVE-1 SWITCHOVER] `paal/_rt` TU Readiness & ABI Snapshot CLI
+Built and verified side-by-side inside `x/llpy2` (without touching `paal/_rt` yet):
+- `x/llpy2/cimport/` subpackage with `AbiFingerprint` (`target`, `python_version`, `py_version_hex`,
+  `py_gil_disabled`, `sizeof_pyobject`, `struct_sizes`), fail-closed verification, and both `python -m x.llpy2.cimport`
+  and `python -m x.llpy2.cpy --profile glue|rt|middle` CLIs emitting `.abi.json` + `.pyi` stubs.
+- Full `x/llpy2/cpy/glue/` surface for real `_rt` extensions: `METH_FASTCALL | METH_KEYWORDS`, default args,
+  `PyCStr` C-string marshaling, affine `PyBufferGuard` (`Py_buffer`), writable `@pyprop.setter` / `@pysetter`,
+  `@pyclass` protocol slots (`__repr__`, `__call__`, `__len__`, `__getitem__`, `__setitem__`, `__iter__`, `__next__`),
+  GC protocol (`@pyclass(gc=True)`, `__traverse__`, `__clear__`, `PyObject_GC_UnTrack`), and PEP-3121 per-module state
+  (`state_struct`, `m_size`, `m_traverse`, `m_clear`, `m_free`, `module_exec`, `Py_mod_multiple_interpreters`).
+- Verified Wave-1 shadow ports (`ShadowRawWords`, `ShadowCodeMemory`, `ShadowVirtPool`) against live `paal._rt` in
+  `x/llpy2/cpy/tests/test_rt_readiness.py`.
+- **Remaining for actual switchover:** multi-TU `.o` linking with shared internal headers/symbols for `_rt` + wiring
+  the build script (`setup.py` / `Makefile`) whenever ready to swap a real `_rt` TU.
 
 ---
 

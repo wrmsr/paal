@@ -1,8 +1,8 @@
 """
 Generic affine RAII open-addressed hash table `HashMap[K, V]` for `x.llpy2` (replacing `paal/_rt/htab.h`).
 
-Uses an explicit `u8` states array (`0 = EMPTY`, `1 = OCCUPIED`, `2 = TOMBSTONE`) so EVERY key value — including `0`
-and `-1` — is valid without reserved sentinels, paired with SplitMix64 mixing and automatic power-of-2 growth.
+Uses an explicit `u8` states array (`0 = EMPTY`, `1 = OCCUPIED`, `2 = TOMBSTONE`) so EVERY key value (including `0`
+and `-1`) is valid without reserved sentinels, paired with SplitMix64 mixing and automatic power-of-2 growth.
 """
 from ..decls import cast
 from ..decls import extern_fn

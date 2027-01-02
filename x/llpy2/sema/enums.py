@@ -100,11 +100,16 @@ class EnumInstantiator:
         self._layout = layout
         self._to_ctype = to_ctype
         self._field_stypes_of = field_stypes_of
-        self._on_instantiated = on_instantiated
+        self._on_instantiated: list[ta.Callable[[InstantiatedEnum], None]] = []
+        if on_instantiated is not None:
+            self._on_instantiated.append(on_instantiated)
 
         self._inst_enums: dict[str, InstantiatedEnum] = {}
         self._templates: dict[str, EnumSpec] = {}
         self._order: list[InstantiatedEnum] = []
+
+    def add_instantiation_callback(self, cb: ta.Callable[[InstantiatedEnum], None]) -> None:
+        self._on_instantiated.append(cb)
 
     @property
     def instantiated_enums(self) -> ta.Sequence[InstantiatedEnum]:
@@ -251,8 +256,8 @@ class EnumInstantiator:
         self._inst_enums[inst_name] = final_inst
         self._order.append(final_inst)
 
-        if self._on_instantiated is not None:
-            self._on_instantiated(final_inst)
+        for cb in self._on_instantiated:
+            cb(final_inst)
 
         return final_inst
 

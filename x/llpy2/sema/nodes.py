@@ -220,6 +220,7 @@ class SCall(SExpr):
     consumes_self: bool = False
     mutates_self: bool = False
     borrows_from: tuple[int, ...] = ()
+    cc: str = 'default'
     cval: int | float | bool | None = None
 
 
@@ -294,6 +295,15 @@ class SMove(SExpr):
     span: SourceSpan
     target: SExpr
     cval: int | float | bool | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SIntrinsicSpec:
+    """Declares a backend-handled custom intrinsic (e.g. CPython MIR macros registered by `x.llpy2.cpy`)."""
+
+    name: str
+    ret_ty: SType
+    num_const_args: int = 0
 
 
 @dc.dataclass(frozen=True, slots=True)
