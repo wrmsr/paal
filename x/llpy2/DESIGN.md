@@ -263,8 +263,9 @@ collaborator DAGs:
     `liveness`, `rules`, `state`)
   - `x/llpy2/backends/cir/` (`emitter`, `exprs`, `state`), `backends/mir/` (`emitter`, `exprs`, `hooks`, `preserve`,
     `state`, `types`), `backends/sim/` (`simulator`, `eval`, `memory`)
-  - `x/llpy2/cpy/glue/` (`abi`, `boxing`, `builder`, `compiler`, `kwargs`, `pyclass`, `slots`), `cpy/__main__.py`,
-    and `x/llpy2/cpy/middle/` (`capi`, `compiler`, `exprs`, `lowering`, `refscope`, `spec`, `types`)
+  - `x/llpy2/cpy/glue/` (`abi`, `boxing`, `builder`, `compiler`, `kwargs`, `pyclass`, `slots`, `tu`),
+    `x/llpy2/cpy/jit/` (`adapter`, `cstrpool`, `exact`, `stubreg`), `cpy/__main__.py`, and
+    `x/llpy2/cpy/middle/` (`capi`, `compiler`, `exprs`, `lowering`, `refscope`, `spec`, `types`)
   - Tests colocated nearest to the code they exercise: `sema/tests/`, `backends/tests/`, `std/tests/`, `cpy/tests/`,
     `cpy/middle/tests/`, and cross-cutting integration/hygiene tests in `x/llpy2/tests/`.
 - **Explicit constructor injection, zero god objects:** Collaborators (including `AstSourceCache`) are passed as

@@ -159,6 +159,7 @@ _PYCLASS_ATTR = '__llpy2_pyclass__'
 _PYMETHOD_ATTR = '__llpy2_pymethod__'
 _PYPROP_ATTR = '__llpy2_pyprop__'
 _PYSETTER_ATTR = '__llpy2_pysetter__'
+_RTHELPER_ATTR = '__llpy2_rthelper__'
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -228,11 +229,19 @@ class PySetterMeta:
 
 
 @dc.dataclass(frozen=True, slots=True)
+class RtHelperMeta:
+    fn: types.FunctionType
+    helper_name: str
+    c_sym: str
+
+
+@dc.dataclass(frozen=True, slots=True)
 class PyClassMeta:
     cls: type
     py_name: str
     doc: str = ''
     gc: bool = False
+    spec_name: str | None = None
     methods: tuple[PyMethodMeta, ...] = ()
     props: tuple[PyPropMeta, ...] = ()
     init_fn: types.FunctionType | None = None
@@ -308,6 +317,32 @@ def pymethod(
     return _wrap(func) if func is not None else _wrap
 
 
+def rt_helper(
+        func: F | None = None,
+        *,
+        name: str | None = None,
+        symbol: str | None = None,
+) -> ta.Any:
+    """
+    Mark a native C-ABI helper function for multi-TU `RT_HELPER(name, sym)` registration (`rt_helper_reg_<sym>`),
+    matching `paal/_rt/registry.h` while keeping the underlying function directly callable from sibling C/llpy2 TUs.
+    """
+
+    def _wrap(f: F) -> F:
+        if not isinstance(f, types.FunctionType):
+            raise TypeError(f'@cpy.rt_helper requires a Python function, got {type(f).__name__}')
+        c_sym = symbol or f.__name__
+        fn(export=True, name=c_sym)(f)
+        setattr(f, _RTHELPER_ATTR, RtHelperMeta(
+            fn=f,
+            helper_name=name or c_sym,
+            c_sym=c_sym,
+        ))
+        return f
+
+    return _wrap(func) if func is not None else _wrap
+
+
 def pysetter(
         name: str,
 ) -> ta.Callable[[F], F]:
@@ -364,6 +399,7 @@ def pyclass(
         name: str | None = None,
         doc: str = '',
         gc: bool = False,
+        spec_name: str | None = None,
 ) -> ta.Callable[[type[T]], type[T]]:
     ...
 
@@ -375,6 +411,7 @@ def pyclass(
         name: str | None = None,
         doc: str = '',
         gc: bool = False,
+        spec_name: str | None = None,
 ) -> ta.Any:
     """
     Decorate a Python class to become a native CPython extension type (`PyType_FromModuleAndSpec` + `PyObject_HEAD`
@@ -452,6 +489,7 @@ def pyclass(
             py_name=name or target_cls.__name__,
             doc=doc or (target_cls.__doc__ or '').strip(),
             gc=eff_gc,
+            spec_name=spec_name,
             methods=tuple(methods),
             props=tuple(props),
             init_fn=init_fn,
@@ -479,3 +517,7 @@ def get_pyfunc_meta(obj: ta.Any) -> PyFuncMeta | None:
 
 def get_pyclass_meta(obj: ta.Any) -> PyClassMeta | None:
     return getattr(obj, _PYCLASS_ATTR, None)
+
+
+def get_rt_helper_meta(obj: ta.Any) -> RtHelperMeta | None:
+    return getattr(obj, _RTHELPER_ATTR, None)

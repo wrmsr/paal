@@ -27,3 +27,7 @@ from .pyclass import (  # noqa: F401
 from .slots import (  # noqa: F401
     PyClassSlotEmitter,
 )
+from .tu import (  # noqa: F401
+    CompiledTu,
+    PyTuGlueBuilder,
+)

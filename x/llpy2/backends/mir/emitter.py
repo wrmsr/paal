@@ -160,6 +160,7 @@ class MirEmitter:
             caller_st: MirEmitState,
             args: ta.Sequence[Value],
             label_prefix: str,
+            exact: ta.Mapping[str, int] | None = None,
     ) -> Temp | None:
         return self._emit_inline_sfn(
             fn,
@@ -167,7 +168,7 @@ class MirEmitter:
             mod_fns=caller_st.mod_fns,
             args=args,
             label_prefix=label_prefix,
-            exact=None,
+            exact=exact,
             caller_state=caller_st,
         )
 

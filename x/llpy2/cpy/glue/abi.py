@@ -206,10 +206,11 @@ class StructImage:
 class GlueStringPool:
     """Deduplicating `.rodata` NUL-terminated C-string interner for extension glue tables."""
 
-    def __init__(self, extra_globals: list[IrGlobal]) -> None:
+    def __init__(self, extra_globals: list[IrGlobal], *, prefix: str = '.Lpyglue_str_') -> None:
         super().__init__()
 
         self._extra_globals = extra_globals
+        self._prefix = prefix
         self._pool: dict[bytes, str] = {}
 
     def intern(self, text: str) -> str:
@@ -218,7 +219,7 @@ class GlueStringPool:
         if existing is not None:
             return existing
 
-        sym = f'.Lpyglue_str_{len(self._pool)}'
+        sym = f'{self._prefix}{len(self._pool)}'
         self._pool[raw] = sym
         self._extra_globals.append(IrGlobal(
             name=sym,

@@ -21,23 +21,26 @@
   Initial-Exec `GOTTPOFF` TLS), `MirEmitter` (`backends/mir/`, direct `paal.mir` with `MirIntrinsicHook`, `exact=`
   folding, `CALL_CC_PRESERVE_{GPR,ALL}`, `PreserveWrapperCache`, and Vault `GlobalSym` / `sym_resolver` operands),
   `IrToMirEmitter`, and `Llpy2Simulator` (`backends/sim/`, Mini-Miri heap + scope + bounds checks).
-- **Verified baselines (35/35 tests across colocated `tests/` subpackages, 0 `mypy`/`ruff`/`flake8` issues):**
+- **Verified baselines (39/39 tests across colocated `tests/` subpackages, 0 `mypy`/`ruff`/`flake8` issues):**
   - 5.8 KB (5,936 B) standalone native ELF64 binary (`Arena` + `Vec` + `HashMap` + `Slice` + generics + `match` +
     atomics, zero CPython) matching `Llpy2Simulator` bit-for-bit.
   - Tagged `@enum` + exhaustive `match` + Go-like stdlib (`Option`, `Result`, `Str`/`StrBuf`, `File`, `SpinMutex`,
     `OsThread`) verified across Simulator, AOT ELF64, and MIR fast-path.
   - `@middle` hybrid static/dynamic Python extension compiler (`x/llpy2/cpy/middle/`) with refcount-exact unwinding
     and `list`/`dict`/`@pyclass` fast paths.
-  - **`paal/llpy` drop-in readiness (`x/llpy2/cpy/tests/test_llpy_parity.py`):** injectable `SModuleCache`, full
+  - **`paal/llpy` drop-in readiness (`test_llpy_parity.py`, `test_jit_adapter.py`):** injectable `SModuleCache`, full
     `CpyMirIntrinsicHook` (`paal.cpy.ops.*` stackrefs + `cpy_casb` + `cpy_mutex_{trylock,unlock}` + `cpy_f64_bits`),
-    `PreserveWrapperCache` (amd64 + arm64 + relocatable PC-relative), Vault `GlobalSym('$__pt')` passthrough, and
-    side-by-side live parity ports of `list_item_fast_inline` and `try_int64` against real `paal/llpy`.
-  - **`paal/_rt` drop-in readiness (`x/llpy2/cpy/tests/test_rt_readiness.py`):** fingerprinted `.abi.json` + `.pyi`
+    `PreserveWrapperCache` (amd64 + arm64 + relocatable PC-relative), Vault `GlobalSym('$__pt')` passthrough,
+    `Llpy2JitAdapter` (`exact_type_addr` + transitive nested `exact=` folding + `ScalarConst` arg specialization +
+    `CStrPinPool`), single-flight `Llpy2StubRegistry` (sharing `StubMemoryStore`), and side-by-side live parity ports
+    of `list_item_fast_inline` and `try_int64` against real `paal/llpy`.
+  - **`paal/_rt` drop-in readiness (`test_rt_readiness.py`, `test_multi_tu.py`):** fingerprinted `.abi.json` + `.pyi`
     CLIs (`python -m x.llpy2.cimport` and `python -m x.llpy2.cpy --profile glue|rt|middle`), `METH_FASTCALL |
     METH_KEYWORDS` + defaults + `PyCStr`, affine `PyBufferGuard`, writable `@pyprop.setter`, `@pyclass` protocol &
     GC slots (`__repr__`/`__call__`/`__len__`/`__getitem__`/`__setitem__`/`__iter__`/`__next__`/`__traverse__`/
-    `__clear__`), PEP-3121 per-module state (`PyModule_GetState`, `m_size`/`m_traverse`/`m_clear`/`m_free`/
-    `module_exec`), and live Wave-1 shadow ports (`ShadowRawWords`, `ShadowCodeMemory`, `ShadowVirtPool`).
+    `__clear__`), PEP-3121 per-module state, live Wave-1 shadow ports (`ShadowRawWords`, `ShadowCodeMemory`,
+    `ShadowVirtPool`), and full 4-way multi-TU `.o` linking (`@rt_helper`, `compile_tu`, `compile_registry_tu`,
+    `link_tus`) verified across `{paal.tools.c, host cc} x {ElfLinker, host cc -shared}`.
   - Automated architectural hygiene suite (`x/llpy2/tests/test_hygiene.py`) enforcing zero mutable module globals,
     zero `cpy` imports in core `x/llpy2`, `AstSourceCache` isolation, and constructor-DI collaborator wiring.
 
@@ -84,8 +87,12 @@ Built and verified side-by-side inside `x/llpy2` (without switching `paal/llpy` 
 - Full `paal.cpy.ops.*` + `cpy_casb` + `cpy_mutex_{trylock,unlock}` + `cpy_f64_bits` in `CpyMirIntrinsicHook`,
   verified via live differential parity ports of `list_item_fast_inline` and `try_int64` in
   `x/llpy2/cpy/tests/test_llpy_parity.py`.
-- **Remaining for actual switchover:** port remaining `paal/llpy/lib/*.py` helpers + add a `StubRegistry` /
-  `ExactTypeMap` adapter facade matching `paal/llpy/compiler.py` when ready to flip `paal/hir` & `paal/rote`.
+- **`x/llpy2/cpy/jit/` drop-in adapter (`test_jit_adapter.py`):** `Llpy2JitAdapter` (`compile_ast` + `emit_inline`
+  accepting `(Value, MType)` tuples, `ScalarConst` arg folding into `spec=`, `exact_type_addr` validation + transitive
+  nested `exact=` propagation, `CStrPinPool`) and `Llpy2StubRegistry` (single-flight `StubMemoryStore` coordination,
+  recursive sub-stubs, preserve-CC integration, cycle detection).
+- **Remaining for actual switchover:** port remaining `paal/llpy/lib/*.py` helpers when ready to flip `paal/hir` &
+  `paal/rote`.
 
 ### 5. [READY FOR WAVE-1 SWITCHOVER] `paal/_rt` TU Readiness & ABI Snapshot CLI
 Built and verified side-by-side inside `x/llpy2` (without touching `paal/_rt` yet):
@@ -99,8 +106,12 @@ Built and verified side-by-side inside `x/llpy2` (without touching `paal/_rt` ye
   (`state_struct`, `m_size`, `m_traverse`, `m_clear`, `m_free`, `module_exec`, `Py_mod_multiple_interpreters`).
 - Verified Wave-1 shadow ports (`ShadowRawWords`, `ShadowCodeMemory`, `ShadowVirtPool`) against live `paal._rt` in
   `x/llpy2/cpy/tests/test_rt_readiness.py`.
-- **Remaining for actual switchover:** multi-TU `.o` linking with shared internal headers/symbols for `_rt` + wiring
-  the build script (`setup.py` / `Makefile`) whenever ready to swap a real `_rt` TU.
+- **Multi-TU `.o` bridge (`x/llpy2/cpy/glue/tu.py`, `test_multi_tu.py`):** `@cpy.rt_helper`, `@cpy.pyclass(spec_name=...)`,
+  `PyExtensionCompiler.compile_tu()`, `compile_registry_tu()` (exact `paal/_rt/_registry.c` ABI), `link_tus()`, and
+  `CompiledTu.emit_c_header()`, verified across all 4 hybrid compiler x linker combinations (`paal.tools.c` & host
+  `cc -c -fPIC` paired with both `ElfLinker` and host `cc -shared`).
+- **Remaining for actual switchover:** wire the build script (`setup.py` / `Makefile`) whenever ready to swap a real
+  `_rt` TU.
 
 ---
 

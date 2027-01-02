@@ -79,13 +79,17 @@ class PyClassGlueEmitter:
             extra_globals: list[IrGlobal],
             extra_funcs: list[IrFunction],
             extra_externs: set[str],
+            export_spec: bool = False,
+            spec_sym_override: str | None = None,
+            sym_prefix: str = '',
     ) -> str:
         cname = cls_meta.cls.__name__
+        pfx = f'{sym_prefix}_' if sym_prefix else ''
         slots: list[tuple[int, str]] = []
 
         init_ir = fn_by_name.get(f'{cname}____init__') if cls_meta.init_fn is not None else None
         init_cstr = param_anns_is_cstr(cls_meta.init_fn, skip_first=True) if cls_meta.init_fn is not None else ()
-        tp_new_sym = f'__llpy2_tp_new_{cname}'
+        tp_new_sym = f'__llpy2_{pfx}tp_new_{cname}'
         extra_funcs.append(self.build_tp_new(
             wrapper_name=tp_new_sym,
             cls_py_name=cls_meta.py_name,
@@ -98,7 +102,7 @@ class PyClassGlueEmitter:
         slots.append((py_header.const('Py_tp_new'), tp_new_sym))
 
         del_ir = fn_by_name.get(f'{cname}____del__') if cls_meta.del_fn is not None else None
-        tp_dealloc_sym = f'__llpy2_tp_dealloc_{cname}'
+        tp_dealloc_sym = f'__llpy2_{pfx}tp_dealloc_{cname}'
         extra_funcs.append(self.build_tp_dealloc(
             wrapper_name=tp_dealloc_sym,
             del_ir=del_ir,
@@ -128,8 +132,8 @@ class PyClassGlueEmitter:
                     param_is_cstr=param_anns_is_cstr(mm.fn, skip_first=True),
                 ))
             cls_meth_sym = self._boxing.emit_method_table(
-                table_sym=f'__llpy2_cls_methods_{cname}',
-                wrapper_prefix=f'__llpy2_mwrap_{cname}_',
+                table_sym=f'__llpy2_{pfx}cls_methods_{cname}',
+                wrapper_prefix=f'__llpy2_{pfx}mwrap_{cname}_',
                 specs=m_specs,
                 py_header=py_header,
                 strings=strings,
@@ -150,6 +154,7 @@ class PyClassGlueEmitter:
                 extra_globals=extra_globals,
                 extra_funcs=extra_funcs,
                 extra_externs=extra_externs,
+                pfx=pfx,
             )
             slots.append((py_header.const('Py_tp_getset'), gs_sym))
 
@@ -162,6 +167,7 @@ class PyClassGlueEmitter:
             slots=slots,
             extra_funcs=extra_funcs,
             extra_externs=extra_externs,
+            pfx=pfx,
         )
 
         if cls_meta.doc:
@@ -181,6 +187,9 @@ class PyClassGlueEmitter:
             py_header=py_header,
             strings=strings,
             extra_globals=extra_globals,
+            export_spec=export_spec,
+            spec_sym_override=spec_sym_override,
+            pfx=pfx,
         )
 
     def _append_protocol_slots(
@@ -194,11 +203,12 @@ class PyClassGlueEmitter:
             slots: list[tuple[int, str]],
             extra_funcs: list[IrFunction],
             extra_externs: set[str],
+            pfx: str = '',
     ) -> None:
         if cls_meta.repr_fn is not None:
             ir_name = f'{cname}____repr__'
             ir_fn = fn_by_name[ir_name]
-            wsym = f'__llpy2_tp_repr_{cname}'
+            wsym = f'__llpy2_{pfx}tp_repr_{cname}'
             extra_funcs.append(self._slots.build_tp_repr(
                 wrapper_name=wsym,
                 ir_name=ir_name,
@@ -211,7 +221,7 @@ class PyClassGlueEmitter:
         if cls_meta.call_fn is not None:
             ir_name = f'{cname}____call__'
             ir_fn = fn_by_name[ir_name]
-            wsym = f'__llpy2_tp_call_{cname}'
+            wsym = f'__llpy2_{pfx}tp_call_{cname}'
             extra_funcs.append(self._slots.build_tp_call(
                 wrapper_name=wsym,
                 cls_py_name=cls_meta.py_name,
@@ -228,7 +238,7 @@ class PyClassGlueEmitter:
         if cls_meta.len_fn is not None:
             ir_name = f'{cname}____len__'
             ir_fn = fn_by_name[ir_name]
-            wsym = f'__llpy2_sq_len_{cname}'
+            wsym = f'__llpy2_{pfx}sq_len_{cname}'
             extra_funcs.append(self._slots.build_sq_length(
                 wrapper_name=wsym,
                 ir_name=ir_name,
@@ -240,7 +250,7 @@ class PyClassGlueEmitter:
         if cls_meta.getitem_fn is not None:
             ir_name = f'{cname}____getitem__'
             ir_fn = fn_by_name[ir_name]
-            wsym = f'__llpy2_mp_sub_{cname}'
+            wsym = f'__llpy2_{pfx}mp_sub_{cname}'
             g_cstr = param_anns_is_cstr(cls_meta.getitem_fn, skip_first=True)
             extra_funcs.append(self._slots.build_mp_subscript(
                 wrapper_name=wsym,
@@ -256,7 +266,7 @@ class PyClassGlueEmitter:
         if cls_meta.setitem_fn is not None:
             ir_name = f'{cname}____setitem__'
             ir_fn = fn_by_name[ir_name]
-            wsym = f'__llpy2_mp_ass_{cname}'
+            wsym = f'__llpy2_{pfx}mp_ass_{cname}'
             s_cstr = param_anns_is_cstr(cls_meta.setitem_fn, skip_first=True)
             extra_funcs.append(self._slots.build_mp_ass_subscript(
                 wrapper_name=wsym,
@@ -272,7 +282,7 @@ class PyClassGlueEmitter:
         if cls_meta.iter_fn is not None:
             ir_name = f'{cname}____iter__'
             ir_fn = fn_by_name[ir_name]
-            wsym = f'__llpy2_tp_iter_{cname}'
+            wsym = f'__llpy2_{pfx}tp_iter_{cname}'
             extra_funcs.append(self._slots.build_tp_iter_or_next(
                 wrapper_name=wsym,
                 ir_name=ir_name,
@@ -286,7 +296,7 @@ class PyClassGlueEmitter:
         if cls_meta.next_fn is not None:
             ir_name = f'{cname}____next__'
             ir_fn = fn_by_name[ir_name]
-            wsym = f'__llpy2_tp_iternext_{cname}'
+            wsym = f'__llpy2_{pfx}tp_iternext_{cname}'
             extra_funcs.append(self._slots.build_tp_iter_or_next(
                 wrapper_name=wsym,
                 ir_name=ir_name,
@@ -320,6 +330,7 @@ class PyClassGlueEmitter:
             extra_globals: list[IrGlobal],
             extra_funcs: list[IrFunction],
             extra_externs: set[str],
+            pfx: str = '',
     ) -> str:
         gs_sz = py_header.sizeof('PyGetSetDef')
         gs_al = py_header.alignof('PyGetSetDef')
@@ -335,7 +346,7 @@ class PyClassGlueEmitter:
             if ir_fn is None:
                 raise GlueError(f'@cpy.pyprop {ir_name!r} not found in lowered IrModule')
 
-            gsym = f'__llpy2_get_{cname}_{pp.py_name}'
+            gsym = f'__llpy2_{pfx}get_{cname}_{pp.py_name}'
             extra_funcs.append(self.build_prop_getter(
                 wrapper_name=gsym,
                 ir_name=ir_name,
@@ -353,7 +364,7 @@ class PyClassGlueEmitter:
                 sir_fn = fn_by_name.get(sir_name)
                 if sir_fn is None:
                     raise GlueError(f'@cpy.pysetter {sir_name!r} not found in lowered IrModule')
-                ssym = f'__llpy2_set_{cname}_{pp.py_name}'
+                ssym = f'__llpy2_{pfx}set_{cname}_{pp.py_name}'
                 s_cstr = param_anns_is_cstr(pp.setter_fn, skip_first=True)
                 extra_funcs.append(self._slots.build_prop_setter(
                     wrapper_name=ssym,
@@ -369,7 +380,7 @@ class PyClassGlueEmitter:
             if pp.doc:
                 gs_img.put_sym(base + off_doc, strings.intern(pp.doc))
 
-        gs_sym = f'__llpy2_cls_getset_{cname}'
+        gs_sym = f'__llpy2_{pfx}cls_getset_{cname}'
         extra_globals.append(IrGlobal(
             name=gs_sym,
             align=gs_al,
@@ -391,6 +402,9 @@ class PyClassGlueEmitter:
             py_header: CHeaderModule,
             strings: GlueStringPool,
             extra_globals: list[IrGlobal],
+            export_spec: bool = False,
+            spec_sym_override: str | None = None,
+            pfx: str = '',
     ) -> str:
         ts_sz = py_header.sizeof('PyType_Slot')
         ts_al = py_header.alignof('PyType_Slot')
@@ -403,7 +417,7 @@ class PyClassGlueEmitter:
             ts_img.put_int(base + off_ts_slot, 4, sid)
             ts_img.put_sym(base + off_ts_pfunc, ssym)
 
-        ts_sym = f'__llpy2_cls_slots_{cname}'
+        ts_sym = f'__llpy2_{pfx}cls_slots_{cname}'
         extra_globals.append(IrGlobal(
             name=ts_sym,
             align=ts_al,
@@ -421,11 +435,11 @@ class PyClassGlueEmitter:
         sp_img.put_int(py_header.offsetof('PyType_Spec', 'flags'), 4, flags)
         sp_img.put_sym(py_header.offsetof('PyType_Spec', 'slots'), ts_sym)
 
-        spec_sym = f'__llpy2_cls_spec_{cname}'
+        spec_sym = spec_sym_override if spec_sym_override is not None else f'__llpy2_{pfx}cls_spec_{cname}'
         extra_globals.append(IrGlobal(
             name=spec_sym,
             align=sp_al,
-            linkage=Linkage.INTERNAL,
+            linkage=Linkage.EXTERNAL if export_spec else Linkage.INTERNAL,
             readonly=False,
             items=sp_img.build(),
         ))

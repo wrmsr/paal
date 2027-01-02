@@ -9,10 +9,20 @@ from .glue import (  # noqa: F401
     CPYTHON_GLUE_FUNCTIONS,
     CPYTHON_GLUE_MACROS,
     CPYTHON_GLUE_STRUCTS,
+    CompiledTu,
     PyExtensionCompiler,
     PyExtensionGlueBuilder,
     PyModuleStateSpec,
+    PyTuGlueBuilder,
     probe_cpython_header,
+)
+from .jit import (  # noqa: F401
+    CompiledStub,
+    CStrPinPool,
+    Llpy2JitAdapter,
+    Llpy2StubRegistry,
+    exact_type_addr,
+    resolve_exact_map,
 )
 from .middle import (  # noqa: F401
     MIDDLE_CPYTHON_FUNCTIONS,
@@ -77,9 +87,12 @@ from .types import (  # noqa: F401
     PySetterMeta,
     PyThreadState_GetDict,
     PyUnicode_FromString,
+    RtHelperMeta,
+    get_rt_helper_meta,
     pyclass,
     pyfunc,
     pymethod,
     pyprop,
     pysetter,
+    rt_helper,
 )

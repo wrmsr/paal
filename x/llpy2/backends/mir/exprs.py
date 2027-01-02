@@ -62,10 +62,26 @@ from .types import pack_f32_bits
 from .types import pack_f64_bits
 
 
-InlineCalleeFn: ta.TypeAlias = ta.Callable[[SFn, MirEmitState, ta.Sequence[Value], str], Temp | None]
+InlineCalleeFn: ta.TypeAlias = ta.Callable[
+    [SFn, MirEmitState, ta.Sequence[Value], str, ta.Mapping[str, int] | None],
+    Temp | None,
+]
 MirSymValue: ta.TypeAlias = int | Value
 MirSymResolver: ta.TypeAlias = ta.Callable[[str], MirSymValue | None]
 MirCStrPinner: ta.TypeAlias = ta.Callable[[str], MirSymValue]
+
+
+def _extract_exact_addr(expr: SExpr, st: MirEmitState) -> int | None:
+    """Return the exact `ob_type` address if `expr` (unwrapping casts/moves) names an exact-typed var."""
+
+    cur: SExpr = expr
+    while isinstance(cur, (SCast, SMove)):
+        cur = cur.value if isinstance(cur, SCast) else cur.target
+
+    if isinstance(cur, SVar):
+        return st.exact_types.get(cur.name)
+
+    return None
 
 
 def _to_mir_cc(cc: str) -> int:
@@ -234,10 +250,9 @@ class MirExprEmitter:
         if (
             isinstance(expr, SField) and
             expr.field == 'ob_type' and
-            isinstance(expr.base, SVar) and
-            expr.base.name in st.exact_types
+            (exact_addr := _extract_exact_addr(expr.base, st)) is not None
         ):
-            return Const(st.exact_types[expr.base.name])
+            return Const(exact_addr)
 
         if isinstance(expr, (SVar, SField, SIndex, SDeref)):
             addr, ty = self.emit_lval_addr(expr, st, inline_fn)
@@ -400,16 +415,24 @@ class MirExprEmitter:
     def _emit_call(self, expr: SCall, st: MirEmitState, inline_fn: InlineCalleeFn) -> Value:
         b = st.b
         if not expr.is_extern and expr.callee_name in st.mod_fns:
+            callee_fn = st.mod_fns[expr.callee_name]
             arg_vs = [
                 self._mir_types.convert(b, self.emit_expr(a, st, inline_fn), a.ty, expr.callee_sig.params[i][1])
                 if i < len(expr.callee_sig.params) else self.emit_expr(a, st, inline_fn)
                 for i, a in enumerate(expr.args)
             ]
+            child_exact: dict[str, int] = {}
+            if st.exact_types:
+                for p, arg_expr in zip(callee_fn.params, expr.args):
+                    if (ea := _extract_exact_addr(arg_expr, st)) is not None:
+                        child_exact[p.name] = ea
+
             res = inline_fn(
-                st.mod_fns[expr.callee_name],
+                callee_fn,
                 st,
                 arg_vs,
                 st.fresh_lbl(f'in_{expr.callee_name}_'),
+                child_exact or None,
             )
             return res if res is not None else ScalarConst(0)
 
