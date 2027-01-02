@@ -8,9 +8,9 @@ build-backend = 'setuptools.build_meta'
 [project]
 name = 'paal-autoload'
 
-version = '0.0.3'
+version = '0.0.4'
 
-dependencies = ['paal==0.0.3']
+dependencies = ['paal==0.0.4']
 
 authors = [
     {name = 'wrmsr'},
