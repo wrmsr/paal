@@ -177,7 +177,7 @@ def test_hir_pass_pipeline_permutations_ablations_and_idempotence() -> None:
             shutdown_runtime()
             hir_eng = get_engine('hir')
             code = fn.__code__
-            dicts = (fn.__globals__, fn.__builtins__)  # type: ignore[attr-defined]
+            dicts = (fn.__globals__, fn.__builtins__)  # type: ignore[attr-defined,unused-ignore]
             made = made_from(
                 md,
                 dicts=dicts,
