@@ -30,6 +30,7 @@ from ..nodes import SStruct
 from ..nodes import SStructField
 from ..types import S_U32
 from ..types import SemaTypeSystem
+from ..unions import SumTypeRegistry
 from .calls import CallBuilder
 from .exprs import ExprBuilder
 from .intrinsics import IntrinsicBuilder
@@ -76,15 +77,27 @@ class SemaBuilder:
             to_ctype=self._types.to_ctype,
             field_stypes_of=self._types.field_stypes_of,
         )
+        self._sums = SumTypeRegistry(
+            records=self._records,
+            layout=self._layout,
+            to_ctype=self._types.to_ctype,
+            field_stypes_of=self._types.field_stypes_of,
+            is_empty_struct=lambda sname: (
+                (inst := self._types.get_instantiated(sname)) is not None and len(inst.fields) == 0
+            ),
+        )
         self._type_ann = TypeAnnotationResolver(
             types=self._types,
             enums=self._enums,
+            sums=self._sums,
             c_consts=c_consts,
         )
         self._types.set_enum_descriptor_resolver(self._type_ann.resolve_enum_descriptor)
+        self._types.set_sum_descriptor_resolver(self._sums.make_union)
 
         self._registry = ModuleRegistry(
             types=self._types,
+            sums=self._sums,
             type_ann=self._type_ann,
             ast_cache=self._ast_cache,
             c_funcs=c_funcs,
@@ -93,6 +106,7 @@ class SemaBuilder:
         )
         self._types.add_instantiation_callback(self._registry.on_struct_instantiated)
         self._enums.add_instantiation_callback(self._registry.on_enum_instantiated)
+        self._sums.add_instantiation_callback(self._registry.on_sum_instantiated)
 
         self._intrinsic_builder = IntrinsicBuilder(
             types=self._types,
@@ -101,6 +115,7 @@ class SemaBuilder:
         self._calls = CallBuilder(
             types=self._types,
             enums=self._enums,
+            sums=self._sums,
             registry=self._registry,
             type_ann=self._type_ann,
             ast_cache=self._ast_cache,
@@ -108,17 +123,21 @@ class SemaBuilder:
         )
         self._exprs = ExprBuilder(
             types=self._types,
+            sums=self._sums,
             registry=self._registry,
+            type_ann=self._type_ann,
             ast_cache=self._ast_cache,
             calls=self._calls,
         )
         self._stmts = StmtBuilder(
             types=self._types,
             enums=self._enums,
+            sums=self._sums,
             match_validator=match_validator if match_validator is not None else EnumMatchValidator(),
             registry=self._registry,
             type_ann=self._type_ann,
             exprs=self._exprs,
+            calls=self._calls,
         )
 
     @property
@@ -128,6 +147,14 @@ class SemaBuilder:
     @property
     def types(self) -> SemaTypeSystem:
         return self._types
+
+    @property
+    def sums(self) -> SumTypeRegistry:
+        return self._sums
+
+    @property
+    def enums(self) -> EnumInstantiator:
+        return self._enums
 
     @property
     def layout(self) -> LayoutCalculator:
@@ -253,6 +280,7 @@ class SemaBuilder:
             mutates_self=item.self_is_mut,
             locals=locals_map,
             const_locals=dict(item.fn_spec),
+            raises=item.sig.raises,
         )
 
         body = self._stmts.build_stmt_list(item.fdef.body, scope)
@@ -263,7 +291,7 @@ class SemaBuilder:
             ret_ty=item.sig.ret,
             body=body,
             span=span_of(item.fdef, item.filename),
-            export=item.meta.export,
+            export=item.meta.export and not item.sig.raises,
             inline=item.meta.inline,
             constructor=item.meta.constructor,
             constructor_priority=item.meta.constructor_priority,
@@ -273,6 +301,7 @@ class SemaBuilder:
             consumes_self=item.meta.consumes_self,
             mutates_self=scope.mutates_self,
             borrows_from=item.borrows_from,
+            raises=item.sig.raises,
         )
 
     def _collect_structs(self) -> tuple[SStruct, ...]:
@@ -298,4 +327,15 @@ class SemaBuilder:
             for einst in self._enums.instantiated_enums
         )
 
-        return struct_entries + enum_entries
+        sum_entries = tuple(
+            SStruct(
+                name=sinst.name,
+                stype=sinst.stype,
+                size=sinst.size,
+                align=sinst.align,
+                fields=(SStructField(name='_tag', offset=0, ty=S_U32),),
+            )
+            for sinst in self._sums.instantiated_sums
+        )
+
+        return struct_entries + enum_entries + sum_entries

@@ -17,11 +17,13 @@ from ...types import StructSpec
 from ...types import get_struct_spec
 from ..enums import EnumInstantiator
 from ..enums import InstantiatedEnum
+from ..types import S_NONE
 from ..types import S_VOID
 from ..types import ArraySType
 from ..types import AtomicSType
 from ..types import FnPtrSType
 from ..types import InstantiatedStruct
+from ..types import NullableSType
 from ..types import PtrSType
 from ..types import RefSType
 from ..types import SemaTypeSystem
@@ -30,6 +32,7 @@ from ..types import StructSType
 from ..types import SType
 from ..types import TypeParamSType
 from ..types import scalar_name_to_stype
+from ..unions import SumTypeRegistry
 
 
 ##
@@ -76,7 +79,7 @@ def contains_tparam(ty: SType) -> bool:
     if isinstance(ty, TypeParamSType):
         return True
 
-    if isinstance(ty, (PtrSType, RefSType, ArraySType, AtomicSType)):
+    if isinstance(ty, (PtrSType, RefSType, ArraySType, AtomicSType, NullableSType)):
         return contains_tparam(ty.elem)
 
     if isinstance(ty, StructSType):
@@ -97,12 +100,14 @@ class TypeAnnotationResolver:
             *,
             types: SemaTypeSystem,
             enums: EnumInstantiator,
+            sums: SumTypeRegistry,
             c_consts: ta.Mapping[str, int] = (),  # type: ignore[assignment]
     ) -> None:
         super().__init__()
 
         self._types = types
         self._enums = enums
+        self._sums = sums
         self._c_consts: ta.Mapping[str, int] = c_consts or {}
 
     def instantiate_struct(
@@ -215,6 +220,16 @@ class TypeAnnotationResolver:
         if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
             return self.resolve_type_str(ann.value, ns, type_env, const_locals=const_locals)
 
+        if isinstance(ann, ast.BinOp) and isinstance(ann.op, ast.BitOr):
+            variants = self._collect_bitor_ann_variants(
+                ann,
+                ns,
+                type_env,
+                allow_unresolved_tparams=allow_unresolved_tparams,
+                const_locals=const_locals,
+            )
+            return self._sums.make_union(variants)
+
         if isinstance(ann, ast.Name):
             return self._resolve_name_ann(
                 ann.id,
@@ -245,6 +260,46 @@ class TypeAnnotationResolver:
             return self.resolve_descriptor(desc, ns, type_env)
         except Exception as exc:
             raise SemaError(f'cannot resolve annotation {ast.dump(ann)}: {exc}') from exc
+
+    def _collect_bitor_ann_variants(
+            self,
+            node: ast.expr,
+            ns: ta.Mapping[str, ta.Any],
+            type_env: ta.Mapping[str, SType],
+            *,
+            allow_unresolved_tparams: bool,
+            const_locals: ta.Mapping[str, int | float | bool],
+    ) -> list[SType]:
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            left = self._collect_bitor_ann_variants(
+                node.left,
+                ns,
+                type_env,
+                allow_unresolved_tparams=allow_unresolved_tparams,
+                const_locals=const_locals,
+            )
+            right = self._collect_bitor_ann_variants(
+                node.right,
+                ns,
+                type_env,
+                allow_unresolved_tparams=allow_unresolved_tparams,
+                const_locals=const_locals,
+            )
+            return left + right
+
+        if (
+            (isinstance(node, ast.Constant) and node.value is None) or
+            (isinstance(node, ast.Name) and node.id == 'None')
+        ):
+            return [S_NONE]
+
+        return [self.resolve_ann(
+            node,
+            ns,
+            type_env,
+            allow_unresolved_tparams=allow_unresolved_tparams,
+            const_locals=const_locals,
+        )]
 
     def _resolve_name_ann(
             self,
@@ -308,6 +363,32 @@ class TypeAnnotationResolver:
             ann.value.id if isinstance(ann.value, ast.Name)
             else (ann.value.attr if isinstance(ann.value, ast.Attribute) else None)
         )
+
+        if head == 'Optional':
+            inner = self.resolve_ann(
+                ann.slice,
+                ns,
+                type_env,
+                allow_unresolved_tparams=allow_unresolved_tparams,
+                const_locals=const_locals,
+            )
+            return self._sums.make_union((S_NONE, inner))
+
+        if head == 'Union':
+            slice_elts = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else [ann.slice]
+            variants = [
+                S_NONE
+                if (isinstance(el, ast.Constant) and el.value is None) or (isinstance(el, ast.Name) and el.id == 'None')
+                else self.resolve_ann(
+                    el,
+                    ns,
+                    type_env,
+                    allow_unresolved_tparams=allow_unresolved_tparams,
+                    const_locals=const_locals,
+                )
+                for el in slice_elts
+            ]
+            return self._sums.make_union(variants)
 
         if head in ('Ptr', 'ConstPtr'):
             inner = self.resolve_ann(

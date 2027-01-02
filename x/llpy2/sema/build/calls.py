@@ -2,9 +2,11 @@
 Call resolution, method dispatch, struct/enum construction, and generic call monomorphization for `x.llpy2.sema`.
 """
 import ast
+import enum as py_enum
 import types as pytypes
 import typing as ta
 
+from paal.tools.c.types import C_INT
 from paal.utils import check
 from paal.utils import dataclasses as dc
 
@@ -12,6 +14,7 @@ from ...decls import ExternFn
 from ...decls import FnMeta
 from ...decls import get_borrows_from
 from ...decls import get_fn_meta
+from ...decls import get_raises
 from ...decls import is_consume_method
 from ...errors import SemaError
 from ...types import StructSpec
@@ -32,23 +35,29 @@ from ..nodes import SIndirectCall
 from ..nodes import SIntrinsicCall
 from ..nodes import SourceSpan
 from ..nodes import SStructInit
+from ..types import S_NONE
 from ..types import S_U32
 from ..types import FnPtrSType
 from ..types import InstantiatedStruct
 from ..types import PtrSType
 from ..types import RefSType
+from ..types import ScalarSType
 from ..types import SemaTypeSystem
+from ..types import SFuncSig
 from ..types import StructSType
 from ..types import SType
 from ..types import VoidSType
 from ..types import mangle_generic
 from ..types import scalar_name_to_stype
 from ..types import strip_atomic_st
+from ..unions import SumTypeRegistry
 from .intrinsics import ExprLowering
 from .intrinsics import IntrinsicBuilder
 from .registry import FunctionScope
 from .registry import ModuleRegistry
 from .registry import root_var_name
+from .sumops import build_isinstance_expr
+from .sumops import coerce_to_expected
 from .typeann import TypeAnnotationResolver
 from .typeann import build_fn_ns
 from .typeann import struct_module_ns
@@ -65,6 +74,7 @@ class CallBuilder:
             *,
             types: SemaTypeSystem,
             enums: EnumInstantiator,
+            sums: SumTypeRegistry,
             registry: ModuleRegistry,
             type_ann: TypeAnnotationResolver,
             ast_cache: AstSourceCache,
@@ -74,10 +84,40 @@ class CallBuilder:
 
         self._types = types
         self._enums = enums
+        self._sums = sums
         self._registry = registry
         self._type_ann = type_ann
         self._ast_cache = ast_cache
         self._intrinsics = intrinsics
+
+    def _coerce_call_args(
+            self,
+            args: ta.Sequence[SExpr],
+            sig: SFuncSig,
+            sp: SourceSpan,
+    ) -> tuple[SExpr, ...]:
+        out: list[SExpr] = []
+        for idx, arg in enumerate(args):
+            if idx < len(sig.params):
+                _, pty = sig.params[idx]
+                out.append(coerce_to_expected(arg, pty, sp, self._sums))
+            else:
+                out.append(arg)
+        return tuple(out)
+
+    def _check_call_raises(
+            self,
+            callee_name: str,
+            raises: tuple[SType, ...],
+            scope: FunctionScope,
+            sp: SourceSpan,
+    ) -> None:
+        for ety in raises:
+            if not scope.can_raise(ety):
+                raise SemaError(
+                    f'{sp.fmt()}: unhandled error {ety!r} from call to {callee_name!r}; '
+                    f'catch it with `try/except` or declare `@raises(...)` on the caller',
+                )
 
     def build_call(
             self,
@@ -368,6 +408,7 @@ class CallBuilder:
                 export=False,
                 inline=True,
                 borrows_from=get_borrows_from(mfn),
+                raises=get_raises(mfn),
             ),
             fn_spec={},
             is_method=False,
@@ -377,15 +418,17 @@ class CallBuilder:
             type_param_aliases=tv_aliases,
         )
         entry = self._registry.fn_sigs[ir_name]
+        self._check_call_raises(ir_name, entry.sig.raises, scope, sp)
         return SCall(
             ty=sig.ret,
             span=sp,
             callee_name=ir_name,
-            args=tuple(rt_args),
+            args=self._coerce_call_args(rt_args, sig, sp),
             callee_sig=sig,
             is_extern=False,
             is_method=False,
             borrows_from=entry.borrows_from,
+            raises=entry.sig.raises,
         )
 
     def _build_instance_method_call(
@@ -462,6 +505,7 @@ class CallBuilder:
                     inline=True,
                     borrows_from=get_borrows_from(mfn),
                     consumes_self=is_consume_method(mfn),
+                    raises=get_raises(mfn),
                 ),
                 fn_spec={},
                 is_method=True,
@@ -487,6 +531,7 @@ class CallBuilder:
                         inline=True,
                         borrows_from=get_borrows_from(mfn),
                         consumes_self=is_consume_method(mfn),
+                        raises=get_raises(mfn),
                     ),
                     fn_spec={},
                     is_method=True,
@@ -499,17 +544,19 @@ class CallBuilder:
         if entry.mutates_self and scope.is_method and root_var_name(obj_expr) == 'self':
             scope.mutates_self = True
 
+        self._check_call_raises(entry.ir_name, entry.sig.raises, scope, sp)
         return SCall(
             ty=entry.sig.ret,
             span=sp,
             callee_name=entry.ir_name,
-            args=all_args,
+            args=self._coerce_call_args(all_args, entry.sig, sp),
             callee_sig=entry.sig,
             is_extern=entry.is_extern,
             is_method=True,
             consumes_self=entry.consumes_self,
             mutates_self=entry.mutates_self,
             borrows_from=entry.borrows_from,
+            raises=entry.sig.raises,
         )
 
     def _lookup_generic_fn_expr(self, node: ast.expr, scope: FunctionScope) -> pytypes.FunctionType | None:
@@ -569,14 +616,16 @@ class CallBuilder:
             type_param_aliases=tv_aliases,
         )
         entry = self._registry.fn_sigs[ir_name]
+        self._check_call_raises(ir_name, entry.sig.raises, scope, sp)
         return SCall(
             ty=sig.ret,
             span=sp,
             callee_name=ir_name,
-            args=tuple(rt_args),
+            args=self._coerce_call_args(rt_args, sig, sp),
             callee_sig=sig,
             is_extern=False,
             borrows_from=entry.borrows_from,
+            raises=entry.sig.raises,
         )
 
     def _bind_call_generics(
@@ -650,6 +699,35 @@ class CallBuilder:
             mod: pytypes.ModuleType | None = None,
             callee_node: ast.expr | None = None,
     ) -> SExpr:
+        if name == 'isinstance' and mod is None:
+            if len(args) != 2:
+                raise SemaError(f'{sp.fmt()}: isinstance(val, Type) expects 2 arguments')
+            subj = exprs.build_expr(args[0], scope)
+            t_node = args[1]
+            t_elts = t_node.elts if isinstance(t_node, ast.Tuple) else [t_node]
+            target_tys: list[SType] = []
+            for te in t_elts:
+                if (
+                    (isinstance(te, ast.Constant) and te.value is None) or
+                    (isinstance(te, ast.Name) and te.id == 'None')
+                ):
+                    target_tys.append(S_NONE)
+                elif (
+                    (sp_spec := self._type_ann.lookup_struct_spec_expr(te, scope.ns)) is not None and
+                    sp_spec.type_params
+                ):
+                    from .sumops import sum_variants_of
+                    sv = sum_variants_of(subj.ty, self._sums) or (subj.ty,)
+                    for cv in sv:
+                        inner_cv = cv.elem if isinstance(cv, (RefSType, PtrSType)) else cv
+                        if isinstance(inner_cv, StructSType) and inner_cv.origin_name == sp_spec.name:
+                            target_tys.append(cv)
+                else:
+                    target_tys.append(
+                        self._type_ann.resolve_ann(te, scope.ns, scope.type_env, const_locals=scope.const_locals),
+                    )
+            return build_isinstance_expr(subj, target_tys, sp, self._sums)
+
         if (sc := scalar_name_to_stype(name)) is not None and not isinstance(sc, VoidSType):
             return self._intrinsics.make_cast(exprs.build_expr(args[0], scope), sc, sp)
 
@@ -673,6 +751,11 @@ class CallBuilder:
             return intr
 
         obj = getattr(mod, name, None) if mod is not None else scope.ns.get(name)
+        if isinstance(obj, type) and issubclass(obj, py_enum.IntEnum) and len(args) == 1:
+            members = tuple((m.name, int(m.value)) for m in obj)
+            ety = ScalarSType(obj.__name__, C_INT, enum_members=members)
+            return self._intrinsics.make_cast(exprs.build_expr(args[0], scope), ety, sp)
+
         if (st_spec := get_struct_spec(obj)) is not None:
             if st_spec.type_params:
                 inst = self._infer_generic_struct_ctor(st_spec, args, keywords, sp, scope, exprs)
@@ -687,16 +770,19 @@ class CallBuilder:
             entry = self._registry.fn_sigs[name]
             if entry.is_extern:
                 self._registry.mark_extern_symbol(entry.ir_name)
+            self._check_call_raises(entry.ir_name, entry.sig.raises, scope, sp)
+            built_args = tuple(exprs.build_expr(a, scope) for a in args)
             return SCall(
                 ty=entry.sig.ret,
                 span=sp,
                 callee_name=entry.ir_name,
-                args=tuple(exprs.build_expr(a, scope) for a in args),
+                args=self._coerce_call_args(built_args, entry.sig, sp),
                 callee_sig=entry.sig,
                 is_extern=entry.is_extern,
                 consumes_self=entry.consumes_self,
                 mutates_self=entry.mutates_self,
                 borrows_from=entry.borrows_from,
+                raises=entry.sig.raises,
                 cc=entry.cc,
             )
 
@@ -722,26 +808,30 @@ class CallBuilder:
                 default_self_ty=None,
             )
             entry = self._registry.fn_sigs[ir_name]
+            self._check_call_raises(entry.ir_name, entry.sig.raises, scope, sp)
+            built_args = tuple(exprs.build_expr(a, scope) for a in args)
             return SCall(
                 ty=entry.sig.ret,
                 span=sp,
                 callee_name=entry.ir_name,
-                args=tuple(exprs.build_expr(a, scope) for a in args),
+                args=self._coerce_call_args(built_args, entry.sig, sp),
                 callee_sig=entry.sig,
                 is_extern=entry.is_extern,
                 consumes_self=entry.consumes_self,
                 mutates_self=entry.mutates_self,
                 borrows_from=entry.borrows_from,
+                raises=entry.sig.raises,
             )
 
         if isinstance(obj, ExternFn):
             sig = self._registry.register_extern_fn(obj, scope.ns)
             self._registry.mark_extern_symbol(obj.name)
+            built_args = tuple(exprs.build_expr(a, scope) for a in args)
             return SCall(
                 ty=sig.ret,
                 span=sp,
                 callee_name=obj.name,
-                args=tuple(exprs.build_expr(a, scope) for a in args),
+                args=self._coerce_call_args(built_args, sig, sp),
                 callee_sig=sig,
                 is_extern=True,
                 cc=obj.cc,
@@ -750,11 +840,12 @@ class CallBuilder:
         if name in self._registry.c_funcs:
             sig = self._registry.c_funcs[name]
             self._registry.mark_extern_symbol(name, sig=sig)
+            built_args = tuple(exprs.build_expr(a, scope) for a in args)
             return SCall(
                 ty=sig.ret,
                 span=sp,
                 callee_name=name,
-                args=tuple(exprs.build_expr(a, scope) for a in args),
+                args=self._coerce_call_args(built_args, sig, sp),
                 callee_sig=sig,
                 is_extern=True,
             )
@@ -763,11 +854,12 @@ class CallBuilder:
             fn_val = exprs.build_lval(callee_node, scope)
             fty = strip_atomic_st(fn_val.ty)
             if isinstance(fty, FnPtrSType):
+                built_args = tuple(exprs.build_expr(a, scope) for a in args)
                 return SIndirectCall(
                     ty=fty.sig.ret,
                     span=sp,
                     callee=fn_val,
-                    args=tuple(exprs.build_expr(a, scope) for a in args),
+                    args=self._coerce_call_args(built_args, fty.sig, sp),
                     callee_sig=fty.sig,
                 )
 
@@ -830,13 +922,15 @@ class CallBuilder:
                 raise SemaError(f'{sp.fmt()}: too many positional args to {inst.name}()')
             fname = inst.spec.fields[idx].name
             off, fty = fields_by_name[fname]
-            inits.append(SFieldInit(name=fname, offset=off, ty=fty, value=exprs.build_expr(arg, scope)))
+            val = coerce_to_expected(exprs.build_expr(arg, scope), fty, sp, self._sums)
+            inits.append(SFieldInit(name=fname, offset=off, ty=fty, value=val))
 
         for kw in keywords:
             if kw.arg is None or kw.arg not in fields_by_name:
                 raise SemaError(f'{sp.fmt()}: unknown field {kw.arg!r} in {inst.name}()')
             off, fty = fields_by_name[kw.arg]
-            inits.append(SFieldInit(name=kw.arg, offset=off, ty=fty, value=exprs.build_expr(kw.value, scope)))
+            val = coerce_to_expected(exprs.build_expr(kw.value, scope), fty, sp, self._sums)
+            inits.append(SFieldInit(name=kw.arg, offset=off, ty=fty, value=val))
 
         return SStructInit(
             ty=inst.stype,

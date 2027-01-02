@@ -6,12 +6,15 @@ from ..nodes import SAssign
 from ..nodes import SAtomicOp
 from ..nodes import SAugAssign
 from ..nodes import SBinOp
+from ..nodes import SBlock
 from ..nodes import SBoolOp
 from ..nodes import SBreak
+from ..nodes import SBreakBlock
 from ..nodes import SCall
 from ..nodes import SCast
 from ..nodes import SCompare
 from ..nodes import SContinue
+from ..nodes import SDefer
 from ..nodes import SDeref
 from ..nodes import SDrop
 from ..nodes import SEnumMatch
@@ -26,9 +29,11 @@ from ..nodes import SIndirectCall
 from ..nodes import SIntrinsicCall
 from ..nodes import SMatch
 from ..nodes import SMove
+from ..nodes import SRaise
 from ..nodes import SReturn
 from ..nodes import SStmt
 from ..nodes import SStructInit
+from ..nodes import STry
 from ..nodes import SUnary
 from ..nodes import SVar
 from ..nodes import SVarDecl
@@ -189,9 +194,14 @@ def stmt_live_in(
     if isinstance(stmt, SMatch):
         merged: set[str] = set()
         for c in stmt.cases:
-            merged.update(stmts_live_in(c.body, live_out, loop_break_live, loop_cont_live))
+            c_in = set(stmts_live_in(c.body, live_out, loop_break_live, loop_cont_live))
+            expr_reads(c.guard, c_in)
+            merged.update(c_in)
         if stmt.default_body is not None:
-            merged.update(stmts_live_in(stmt.default_body, live_out, loop_break_live, loop_cont_live))
+            d_in = set(stmts_live_in(stmt.default_body, live_out, loop_break_live, loop_cont_live))
+            if stmt.default_binding_name is not None:
+                d_in.discard(stmt.default_binding_name)
+            merged.update(d_in)
         else:
             merged.update(live_out)
         expr_reads(stmt.subject, merged)
@@ -201,8 +211,11 @@ def stmt_live_in(
         merged = set()
         for arm in stmt.arms:
             arm_in = set(stmts_live_in(arm.body, live_out, loop_break_live, loop_cont_live))
+            expr_reads(arm.guard, arm_in)
             if arm.binding_name is not None:
                 arm_in.discard(arm.binding_name)
+            for sname, _, _ in arm.sub_bindings:
+                arm_in.discard(sname)
             merged.update(arm_in)
         if stmt.default_body is not None:
             merged.update(stmts_live_in(stmt.default_body, live_out, loop_break_live, loop_cont_live))
@@ -216,6 +229,34 @@ def stmt_live_in(
                 w_in.discard(it.var_name)
             expr_reads(it.guard_expr, w_in)
         return frozenset(w_in)
+
+    if isinstance(stmt, SBlock):
+        return stmts_live_in(stmt.body, live_out, loop_break_live, loop_cont_live)
+
+    if isinstance(stmt, SBreakBlock):
+        return live_out
+
+    if isinstance(stmt, SDefer):
+        reads = set(live_out)
+        expr_reads(stmt.call, reads)
+        return frozenset(reads)
+
+    if isinstance(stmt, SRaise):
+        reads = set()
+        expr_reads(stmt.value, reads)
+        return frozenset(reads)
+
+    if isinstance(stmt, STry):
+        fin_in = stmts_live_in(stmt.finalbody, live_out, loop_break_live, loop_cont_live)
+        orelse_in = stmts_live_in(stmt.orelse, fin_in, loop_break_live, loop_cont_live)
+        handler_union: set[str] = set()
+        for h in stmt.handlers:
+            h_in = set(stmts_live_in(h.body, fin_in, loop_break_live, loop_cont_live))
+            if h.var_name is not None:
+                h_in.discard(h.var_name)
+            handler_union.update(h_in)
+        body_out = frozenset(orelse_in | handler_union)
+        return stmts_live_in(stmt.body, body_out, loop_break_live, loop_cont_live)
 
     return live_out
 

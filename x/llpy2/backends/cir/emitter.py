@@ -1,8 +1,6 @@
 """
 `SModule` -> `paal.tools.c.ir.IrModule` backend (`CirEmitter`) composing `TypeConverter` and `CirExprEmitter`.
 """
-import typing as ta
-
 from paal.tools.c.frontend.builder import FunctionIrBuilder
 from paal.tools.c.frontend.typeconv import TypeConverter
 from paal.tools.c.ir import IR_I32
@@ -44,10 +42,13 @@ from paal.utils import check
 from ...errors import LowerError
 from ...sema.nodes import SAssign
 from ...sema.nodes import SAugAssign
+from ...sema.nodes import SBlock
 from ...sema.nodes import SBreak
+from ...sema.nodes import SBreakBlock
 from ...sema.nodes import SContinue
 from ...sema.nodes import SDrop
 from ...sema.nodes import SEnumMatch
+from ...sema.nodes import SEnumMatchArm
 from ...sema.nodes import SExprStmt
 from ...sema.nodes import SFn
 from ...sema.nodes import SForRange
@@ -309,6 +310,18 @@ class CirEmitter:
             self._emit_with(stmt, fn_st, mod_st)
             return
 
+        if isinstance(stmt, SBlock):
+            self._emit_block(stmt, fn_st, mod_st)
+            return
+
+        if isinstance(stmt, SBreakBlock):
+            for lbl_name, end_lbl, depth in reversed(fn_st.block_stack):
+                if lbl_name == stmt.label:
+                    self._emit_raii_down_to(depth, fn_st)
+                    fb.terminate(Jump(end_lbl))
+                    return
+            raise LowerError(f'unknown SBlock label in CirEmitter: {stmt.label!r}')
+
         if isinstance(stmt, SBreak):
             lbl, depth = fn_st.break_stack[-1]
             self._emit_raii_down_to(depth, fn_st)
@@ -465,95 +478,256 @@ class CirEmitter:
         fb.terminate(Jump(cond_lbl))
         fb.switch_to(end_lbl)
 
-    def _emit_match(self, stmt: SMatch, fn_st: CirFnState, mod_st: CirModuleState) -> None:
+    def _emit_block(self, stmt: SBlock, fn_st: CirFnState, mod_st: CirModuleState) -> None:
         fb = fn_st.fb
-        subj = self._exprs.convert(self._exprs.emit_expr(stmt.subject, fn_st, mod_st), stmt.subject.ty, S_I64, fn_st)
-        end_lbl = fb.fresh_label('m_end_')
-        default_lbl = fb.fresh_label('m_def_') if stmt.default_body is not None else end_lbl
-        cases: list[tuple[int, str]] = []
-        arm_labels: list[tuple[str, tuple[SStmt, ...]]] = []
-
-        for c in stmt.cases:
-            lbl = fb.fresh_label('m_case_')
-            for cv in c.values:
-                cases.append((cv, lbl))
-            arm_labels.append((lbl, c.body))
-
-        if stmt.default_body is not None:
-            arm_labels.append((default_lbl, stmt.default_body))
-
-        fb.terminate(Switch(subj, tuple(cases), default_lbl))
-        for lbl, body in arm_labels:
-            fb.switch_to(lbl)
-            for s in body:
+        end_lbl = fb.fresh_label(f'blk_{stmt.label}_end_')
+        fn_st.block_stack.append((stmt.label, end_lbl, len(fn_st.raii_scopes)))
+        try:
+            for s in stmt.body:
                 if fb.is_terminated:
                     break
                 self._emit_stmt(s, fn_st, mod_st)
             if not fb.is_terminated:
                 fb.terminate(Jump(end_lbl))
+        finally:
+            fn_st.block_stack.pop()
+        fb.switch_to(end_lbl)
+
+    def _emit_match(self, stmt: SMatch, fn_st: CirFnState, mod_st: CirModuleState) -> None:
+        fb = fn_st.fb
+        raw_subj = self._exprs.emit_expr(stmt.subject, fn_st, mod_st)
+        subj = self._exprs.convert(raw_subj, stmt.subject.ty, S_I64, fn_st)
+        end_lbl = fb.fresh_label('m_end_')
+        has_guards = any(c.guard is not None for c in stmt.cases)
+
+        if not has_guards:
+            default_lbl = fb.fresh_label('m_def_') if stmt.default_body is not None else end_lbl
+            cases: list[tuple[int, str]] = []
+            arm_labels: list[tuple[str, tuple[SStmt, ...]]] = []
+
+            for c in stmt.cases:
+                lbl = fb.fresh_label('m_case_')
+                for cv in c.values:
+                    cases.append((cv, lbl))
+                arm_labels.append((lbl, c.body))
+
+            fb.terminate(Switch(subj, tuple(cases), default_lbl))
+            for lbl, body in arm_labels:
+                fb.switch_to(lbl)
+                for s in body:
+                    if fb.is_terminated:
+                        break
+                    self._emit_stmt(s, fn_st, mod_st)
+                if not fb.is_terminated:
+                    fb.terminate(Jump(end_lbl))
+
+            if stmt.default_body is not None:
+                fb.switch_to(default_lbl)
+                self._emit_match_default(stmt, raw_subj, fn_st, mod_st, end_lbl)
+            fb.switch_to(end_lbl)
+            return
+
+        for c in stmt.cases:
+            body_lbl = fb.fresh_label('m_case_')
+            next_lbl = fb.fresh_label('m_next_')
+            for vi, cv in enumerate(c.values):
+                cm = fb.fresh_reg(IR_I32)
+                fb.emit(CmpOp(cm, CmpPred.EQ, subj, IntConst(cv, IR_I64)))
+                if vi + 1 < len(c.values):
+                    sub_next = fb.fresh_label('m_or_')
+                    fb.terminate(Branch(cm, body_lbl, sub_next))
+                    fb.switch_to(sub_next)
+                else:
+                    fb.terminate(Branch(cm, body_lbl, next_lbl))
+
+            fb.switch_to(body_lbl)
+            if c.guard is not None:
+                gv = self._exprs.to_cond_i32(self._exprs.emit_expr(c.guard, fn_st, mod_st), c.guard.ty, fn_st)
+                ok_lbl = fb.fresh_label('m_gok_')
+                fb.terminate(Branch(gv, ok_lbl, next_lbl))
+                fb.switch_to(ok_lbl)
+            for s in c.body:
+                if fb.is_terminated:
+                    break
+                self._emit_stmt(s, fn_st, mod_st)
+            if not fb.is_terminated:
+                fb.terminate(Jump(end_lbl))
+            fb.switch_to(next_lbl)
+
+        if stmt.default_body is not None:
+            self._emit_match_default(stmt, raw_subj, fn_st, mod_st, end_lbl)
+        elif not fb.is_terminated:
+            fb.terminate(Jump(end_lbl))
 
         fb.switch_to(end_lbl)
+
+    def _emit_match_default(
+            self,
+            stmt: SMatch,
+            raw_subj: IrValue,
+            fn_st: CirFnState,
+            mod_st: CirModuleState,
+            end_lbl: str,
+    ) -> None:
+        fb = fn_st.fb
+        saved: tuple[Reg, SType] | None = None
+        if stmt.default_binding_name is not None:
+            saved = fn_st.locals.get(stmt.default_binding_name)
+            bty = stmt.subject.ty
+            b_cty = self._types.to_ctype(bty)
+            bslot = fb.alloca(self._layout.size_of(b_cty), self._layout.align_of(b_cty), prefix=f'v_{stmt.default_binding_name}_')  # noqa: E501
+            self._exprs.store_to_addr(bslot, bty, raw_subj, bty, fn_st)
+            fn_st.locals[stmt.default_binding_name] = (bslot, bty)
+        try:
+            for s in check.not_none(stmt.default_body):
+                if fb.is_terminated:
+                    break
+                self._emit_stmt(s, fn_st, mod_st)
+        finally:
+            if stmt.default_binding_name is not None:
+                if saved is None:
+                    fn_st.locals.pop(stmt.default_binding_name, None)
+                else:
+                    fn_st.locals[stmt.default_binding_name] = saved
+        if not fb.is_terminated:
+            fb.terminate(Jump(end_lbl))
+
+    def _bind_enum_arm(
+            self,
+            arm: SEnumMatchArm,
+            subj_ptr: IrValue,
+            fn_st: CirFnState,
+    ) -> dict[str, tuple[Reg, SType] | None]:
+        fb = fn_st.fb
+        saved: dict[str, tuple[Reg, SType] | None] = {}
+
+        if arm.binding_name is not None and arm.binding_ty is not None:
+            saved[arm.binding_name] = fn_st.locals.get(arm.binding_name)
+            b_cty = self._types.to_ctype(arm.binding_ty)
+            bslot = fb.alloca(
+                self._layout.size_of(b_cty),
+                self._layout.align_of(b_cty),
+                prefix=f'v_{arm.binding_name}_',
+            )
+            if arm.payload_offset == 0:
+                paddr: IrValue = subj_ptr
+            else:
+                paddr = fb.fresh_reg(IR_PTR)
+                fb.emit(PtrAdd(paddr, subj_ptr, IntConst(arm.payload_offset, IR_I64)))
+            if arm.by_ref:
+                fb.emit(Store(bslot, paddr, IR_PTR))
+            else:
+                pval = self._exprs.load_from_addr(paddr, arm.binding_ty, fn_st)
+                self._exprs.store_to_addr(bslot, arm.binding_ty, pval, arm.binding_ty, fn_st)
+            fn_st.locals[arm.binding_name] = (bslot, arm.binding_ty)
+
+        for sname, sty_, foff in arm.sub_bindings:
+            saved.setdefault(sname, fn_st.locals.get(sname))
+            s_cty = self._types.to_ctype(sty_)
+            sslot = fb.alloca(self._layout.size_of(s_cty), self._layout.align_of(s_cty), prefix=f'v_{sname}_')
+            if foff == 0:
+                faddr: IrValue = subj_ptr
+            else:
+                faddr = fb.fresh_reg(IR_PTR)
+                fb.emit(PtrAdd(faddr, subj_ptr, IntConst(foff, IR_I64)))
+            fval = self._exprs.load_from_addr(faddr, sty_, fn_st)
+            self._exprs.store_to_addr(sslot, sty_, fval, sty_, fn_st)
+            fn_st.locals[sname] = (sslot, sty_)
+
+        return saved
+
+    def _restore_enum_arm(self, saved: dict[str, tuple[Reg, SType] | None], fn_st: CirFnState) -> None:
+        for bname, prev in saved.items():
+            if prev is None:
+                fn_st.locals.pop(bname, None)
+            else:
+                fn_st.locals[bname] = prev
 
     def _emit_enum_match(self, stmt: SEnumMatch, fn_st: CirFnState, mod_st: CirModuleState) -> None:
         fb = fn_st.fb
         subj_ptr = self._exprs.emit_expr(stmt.subject, fn_st, mod_st)
         tag_val = self._exprs.convert(self._exprs.load_from_addr(subj_ptr, S_U32, fn_st), S_U32, S_I64, fn_st)
-
         end_lbl = fb.fresh_label('em_end_')
-        default_lbl = fb.fresh_label('em_def_') if stmt.default_body is not None else end_lbl
-        cases: list[tuple[int, str]] = []
-        arm_labels: list[tuple[str, ta.Any]] = []
+        has_guards = any(arm.guard is not None for arm in stmt.arms)
+
+        if not has_guards:
+            default_lbl = fb.fresh_label('em_def_') if stmt.default_body is not None else end_lbl
+            cases: list[tuple[int, str]] = []
+            arm_labels: list[tuple[str, SEnumMatchArm]] = []
+
+            for arm in stmt.arms:
+                lbl = fb.fresh_label(f'em_{arm.variant_name}_')
+                cases.append((arm.tag, lbl))
+                for etg in arm.extra_tags:
+                    cases.append((etg, lbl))
+                arm_labels.append((lbl, arm))
+
+            fb.terminate(Switch(tag_val, tuple(cases), default_lbl))
+
+            for lbl, arm in arm_labels:
+                fb.switch_to(lbl)
+                saved = self._bind_enum_arm(arm, subj_ptr, fn_st)
+                try:
+                    for s in arm.body:
+                        if fb.is_terminated:
+                            break
+                        self._emit_stmt(s, fn_st, mod_st)
+                finally:
+                    self._restore_enum_arm(saved, fn_st)
+                if not fb.is_terminated:
+                    fb.terminate(Jump(end_lbl))
+
+            if stmt.default_body is not None:
+                fb.switch_to(default_lbl)
+                for s in stmt.default_body:
+                    if fb.is_terminated:
+                        break
+                    self._emit_stmt(s, fn_st, mod_st)
+                if not fb.is_terminated:
+                    fb.terminate(Jump(end_lbl))
+
+            fb.switch_to(end_lbl)
+            return
 
         for arm in stmt.arms:
-            lbl = fb.fresh_label(f'em_{arm.variant_name}_')
-            cases.append((arm.tag, lbl))
-            arm_labels.append((lbl, arm))
-
-        fb.terminate(Switch(tag_val, tuple(cases), default_lbl))
-
-        for lbl, arm in arm_labels:
-            fb.switch_to(lbl)
-            saved_binding: tuple[Reg, SType] | None = None
-
-            if arm.binding_name is not None and arm.binding_ty is not None:
-                saved_binding = fn_st.locals.get(arm.binding_name)
-                b_cty = self._types.to_ctype(arm.binding_ty)
-                bslot = fb.alloca(
-                    self._layout.size_of(b_cty),
-                    self._layout.align_of(b_cty),
-                    prefix=f'v_{arm.binding_name}_',
-                )
-                if arm.payload_offset == 0:
-                    paddr: IrValue = subj_ptr
+            all_tags = (arm.tag, *arm.extra_tags)
+            arm_lbl = fb.fresh_label(f'em_{arm.variant_name}_')
+            next_lbl = fb.fresh_label('em_next_')
+            for ti, tg in enumerate(all_tags):
+                cm = fb.fresh_reg(IR_I32)
+                fb.emit(CmpOp(cm, CmpPred.EQ, tag_val, IntConst(tg, IR_I64)))
+                if ti + 1 < len(all_tags):
+                    sub_next = fb.fresh_label('em_or_')
+                    fb.terminate(Branch(cm, arm_lbl, sub_next))
+                    fb.switch_to(sub_next)
                 else:
-                    paddr = fb.fresh_reg(IR_PTR)
-                    fb.emit(PtrAdd(paddr, subj_ptr, IntConst(arm.payload_offset, IR_I64)))
-                pval = self._exprs.load_from_addr(paddr, arm.binding_ty, fn_st)
-                self._exprs.store_to_addr(bslot, arm.binding_ty, pval, arm.binding_ty, fn_st)
-                fn_st.locals[arm.binding_name] = (bslot, arm.binding_ty)
+                    fb.terminate(Branch(cm, arm_lbl, next_lbl))
 
-            for s in arm.body:
-                if fb.is_terminated:
-                    break
-                self._emit_stmt(s, fn_st, mod_st)
-
-            if arm.binding_name is not None:
-                if saved_binding is None:
-                    fn_st.locals.pop(arm.binding_name, None)
-                else:
-                    fn_st.locals[arm.binding_name] = saved_binding
-
+            fb.switch_to(arm_lbl)
+            saved = self._bind_enum_arm(arm, subj_ptr, fn_st)
+            try:
+                if arm.guard is not None:
+                    gv = self._exprs.to_cond_i32(self._exprs.emit_expr(arm.guard, fn_st, mod_st), arm.guard.ty, fn_st)
+                    ok_lbl = fb.fresh_label('em_gok_')
+                    fb.terminate(Branch(gv, ok_lbl, next_lbl))
+                    fb.switch_to(ok_lbl)
+                for s in arm.body:
+                    if fb.is_terminated:
+                        break
+                    self._emit_stmt(s, fn_st, mod_st)
+            finally:
+                self._restore_enum_arm(saved, fn_st)
             if not fb.is_terminated:
                 fb.terminate(Jump(end_lbl))
+            fb.switch_to(next_lbl)
 
         if stmt.default_body is not None:
-            fb.switch_to(default_lbl)
             for s in stmt.default_body:
                 if fb.is_terminated:
                     break
                 self._emit_stmt(s, fn_st, mod_st)
-            if not fb.is_terminated:
-                fb.terminate(Jump(end_lbl))
+        if not fb.is_terminated:
+            fb.terminate(Jump(end_lbl))
 
         fb.switch_to(end_lbl)
 

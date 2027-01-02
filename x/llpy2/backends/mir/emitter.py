@@ -6,6 +6,7 @@ Composes `MirTypeHelper`, `MirExprEmitter`, and explicit `MirEmitState` frames (
 import typing as ta
 
 from paal.mir.builder import FunctionBuilder
+from paal.mir.nodes import Const
 from paal.mir.nodes import Function as MirFunction
 from paal.mir.nodes import Phi as MirPhi
 from paal.mir.nodes import ScalarConst
@@ -17,10 +18,13 @@ from paal.utils import check
 from ...errors import LowerError
 from ...sema.nodes import SAssign
 from ...sema.nodes import SAugAssign
+from ...sema.nodes import SBlock
 from ...sema.nodes import SBreak
+from ...sema.nodes import SBreakBlock
 from ...sema.nodes import SContinue
 from ...sema.nodes import SDrop
 from ...sema.nodes import SEnumMatch
+from ...sema.nodes import SEnumMatchArm
 from ...sema.nodes import SExprStmt
 from ...sema.nodes import SFn
 from ...sema.nodes import SForRange
@@ -210,6 +214,14 @@ class MirEmitter:
 
         if not st.terminated:
             self._emit_raii_down_to(0, st)
+            ret_mty_fall = self._mir_types.mir_ty(fn.ret_ty)
+            if ret_mty_fall is not None and st.inline_rets:
+                zero_v: Value = (
+                    b.from_bits(Const(0))
+                    if ret_mty_fall in (Ty.S, Ty.D)
+                    else ScalarConst(0)
+                )
+                st.inline_rets.append((st.cur_lbl, zero_v))
             b.jmp(exit_lbl)
 
         b.block(exit_lbl)
@@ -328,6 +340,19 @@ class MirEmitter:
         if isinstance(stmt, SWith):
             self._emit_with(stmt, st)
             return
+
+        if isinstance(stmt, SBlock):
+            self._emit_block(stmt, st)
+            return
+
+        if isinstance(stmt, SBreakBlock):
+            for lbl_name, end_lbl, depth in reversed(st.block_stack):
+                if lbl_name == stmt.label:
+                    self._emit_raii_down_to(depth, st)
+                    b.jmp(end_lbl)
+                    st.terminated = True
+                    return
+            raise LowerError(f'unknown SBlock label in MirEmitter: {stmt.label!r}')
 
         if isinstance(stmt, SBreak):
             lbl, depth = st.break_stack[-1]
@@ -457,107 +482,248 @@ class MirEmitter:
         b.jmp(cond_lbl)
         st.switch(end_lbl)
 
+    def _emit_block(self, stmt: SBlock, st: MirEmitState) -> None:
+        end_lbl = st.fresh_lbl(f'blk_{stmt.label}_e_')
+        st.block_stack.append((stmt.label, end_lbl, len(st.raii_scopes)))
+        try:
+            for s in stmt.body:
+                if st.terminated:
+                    break
+                self._emit_stmt(s, st)
+            if not st.terminated:
+                st.b.jmp(end_lbl)
+        finally:
+            st.block_stack.pop()
+        st.switch(end_lbl)
+
     def _emit_match(self, stmt: SMatch, st: MirEmitState) -> None:
         b = st.b
-        subj = self._mir_types.convert(b, self._exprs.emit_expr(stmt.subject, st, self._inline_nested), stmt.subject.ty, S_I64)  # noqa: E501
+        raw_subj = self._exprs.emit_expr(stmt.subject, st, self._inline_nested)
+        subj = self._mir_types.convert(b, raw_subj, stmt.subject.ty, S_I64)
         end_lbl = st.fresh_lbl('m_end_')
-        def_lbl = st.fresh_lbl('m_def_') if stmt.default_body is not None else end_lbl
-        arms: list[tuple[str, tuple[SStmt, ...]]] = []
-        checks: list[tuple[int, str]] = []
+        has_guards = any(c.guard is not None for c in stmt.cases)
+
+        if not has_guards:
+            def_lbl = st.fresh_lbl('m_def_') if stmt.default_body is not None else end_lbl
+            arms: list[tuple[str, tuple[SStmt, ...]]] = []
+            checks: list[tuple[int, str]] = []
+
+            for c in stmt.cases:
+                lbl = st.fresh_lbl('m_c_')
+                arms.append((lbl, c.body))
+                for cv in c.values:
+                    checks.append((cv, lbl))
+
+            if not checks:
+                b.jmp(def_lbl)
+            else:
+                for ci, (cv, tgt_lbl) in enumerate(checks):
+                    nxt_lbl = def_lbl if ci + 1 == len(checks) else st.fresh_lbl('m_sw_')
+                    cm = b.cmp('ceql', subj, ScalarConst(cv), ty=Ty.W)
+                    b.jnz(cm, tgt_lbl, nxt_lbl)
+                    if ci + 1 < len(checks):
+                        st.switch(nxt_lbl)
+
+            for lbl, body in arms:
+                st.switch(lbl)
+                for s in body:
+                    if st.terminated:
+                        break
+                    self._emit_stmt(s, st)
+                if not st.terminated:
+                    b.jmp(end_lbl)
+
+            if stmt.default_body is not None:
+                st.switch(def_lbl)
+                self._emit_match_default(stmt, raw_subj, st, end_lbl)
+            st.switch(end_lbl)
+            return
 
         for c in stmt.cases:
-            lbl = st.fresh_lbl('m_c_')
-            arms.append((lbl, c.body))
-            for cv in c.values:
-                checks.append((cv, lbl))
-
-        if stmt.default_body is not None:
-            arms.append((def_lbl, stmt.default_body))
-
-        if not checks:
-            b.jmp(def_lbl)
-        else:
-            for ci, (cv, tgt_lbl) in enumerate(checks):
-                nxt_lbl = def_lbl if ci + 1 == len(checks) else st.fresh_lbl('m_sw_')
+            body_lbl = st.fresh_lbl('m_c_')
+            next_lbl = st.fresh_lbl('m_nxt_')
+            for vi, cv in enumerate(c.values):
                 cm = b.cmp('ceql', subj, ScalarConst(cv), ty=Ty.W)
-                b.jnz(cm, tgt_lbl, nxt_lbl)
-                if ci + 1 < len(checks):
-                    st.switch(nxt_lbl)
+                if vi + 1 < len(c.values):
+                    sub_next = st.fresh_lbl('m_or_')
+                    b.jnz(cm, body_lbl, sub_next)
+                    st.switch(sub_next)
+                else:
+                    b.jnz(cm, body_lbl, next_lbl)
 
-        for lbl, body in arms:
-            st.switch(lbl)
-            for s in body:
+            st.switch(body_lbl)
+            if c.guard is not None:
+                gv = self._mir_types.to_cond(b, self._exprs.emit_expr(c.guard, st, self._inline_nested), c.guard.ty)
+                ok_lbl = st.fresh_lbl('m_gok_')
+                b.jnz(gv, ok_lbl, next_lbl)
+                st.switch(ok_lbl)
+            for s in c.body:
                 if st.terminated:
                     break
                 self._emit_stmt(s, st)
             if not st.terminated:
                 b.jmp(end_lbl)
+            st.switch(next_lbl)
 
+        if stmt.default_body is not None:
+            self._emit_match_default(stmt, raw_subj, st, end_lbl)
+        elif not st.terminated:
+            b.jmp(end_lbl)
         st.switch(end_lbl)
+
+    def _emit_match_default(self, stmt: SMatch, raw_subj: Value, st: MirEmitState, end_lbl: str) -> None:
+        saved: tuple[Temp, SType] | None = None
+        if stmt.default_binding_name is not None:
+            saved = st.locals.get(stmt.default_binding_name)
+            bty = stmt.subject.ty
+            bslot = st.alloc_entry(self._types.size_of(bty))
+            self._exprs.store_to_addr(bslot, bty, raw_subj, bty, st)
+            st.locals[stmt.default_binding_name] = (bslot, bty)
+        try:
+            for s in check.not_none(stmt.default_body):
+                if st.terminated:
+                    break
+                self._emit_stmt(s, st)
+        finally:
+            if stmt.default_binding_name is not None:
+                if saved is None:
+                    st.locals.pop(stmt.default_binding_name, None)
+                else:
+                    st.locals[stmt.default_binding_name] = saved
+        if not st.terminated:
+            st.b.jmp(end_lbl)
+
+    def _bind_enum_arm(
+            self,
+            arm: SEnumMatchArm,
+            subj_ptr: Value,
+            st: MirEmitState,
+    ) -> dict[str, tuple[Temp, SType] | None]:
+        b = st.b
+        saved: dict[str, tuple[Temp, SType] | None] = {}
+
+        if arm.binding_name is not None and arm.binding_ty is not None:
+            saved[arm.binding_name] = st.locals.get(arm.binding_name)
+            bslot = st.alloc_entry(self._types.size_of(arm.binding_ty))
+            paddr = (
+                subj_ptr if arm.payload_offset == 0
+                else b.add(subj_ptr, ScalarConst(arm.payload_offset), ty=Ty.L)
+            )
+            if arm.by_ref:
+                b.store(paddr, bslot, ty=Ty.L)
+            else:
+                pval = self._exprs.load_from_addr(paddr, arm.binding_ty, st)
+                self._exprs.store_to_addr(bslot, arm.binding_ty, pval, arm.binding_ty, st)
+            st.locals[arm.binding_name] = (bslot, arm.binding_ty)
+
+        for sname, sty_, foff in arm.sub_bindings:
+            saved.setdefault(sname, st.locals.get(sname))
+            sslot = st.alloc_entry(self._types.size_of(sty_))
+            faddr = subj_ptr if foff == 0 else b.add(subj_ptr, ScalarConst(foff), ty=Ty.L)
+            fval = self._exprs.load_from_addr(faddr, sty_, st)
+            self._exprs.store_to_addr(sslot, sty_, fval, sty_, st)
+            st.locals[sname] = (sslot, sty_)
+
+        return saved
+
+    def _restore_enum_arm(self, saved: dict[str, tuple[Temp, SType] | None], st: MirEmitState) -> None:
+        for bname, prev in saved.items():
+            if prev is None:
+                st.locals.pop(bname, None)
+            else:
+                st.locals[bname] = prev
 
     def _emit_enum_match(self, stmt: SEnumMatch, st: MirEmitState) -> None:
         b = st.b
         subj_ptr = self._exprs.emit_expr(stmt.subject, st, self._inline_nested)
         tag_val = self._mir_types.convert(b, self._exprs.load_from_addr(subj_ptr, S_U32, st), S_U32, S_I64)
-
         end_lbl = st.fresh_lbl('em_end_')
-        def_lbl = st.fresh_lbl('em_def_') if stmt.default_body is not None else end_lbl
+        has_guards = any(arm.guard is not None for arm in stmt.arms)
 
-        arm_entries: list[tuple[str, ta.Any]] = []
-        checks: list[tuple[int, str]] = []
+        if not has_guards:
+            def_lbl = st.fresh_lbl('em_def_') if stmt.default_body is not None else end_lbl
+            arm_entries: list[tuple[str, SEnumMatchArm]] = []
+            checks: list[tuple[int, str]] = []
+            for arm in stmt.arms:
+                lbl = st.fresh_lbl(f'em_{arm.variant_name}_')
+                arm_entries.append((lbl, arm))
+                checks.append((arm.tag, lbl))
+                for etg in arm.extra_tags:
+                    checks.append((etg, lbl))
+
+            if not checks:
+                b.jmp(def_lbl)
+            else:
+                for ci, (tv, tgt_lbl) in enumerate(checks):
+                    nxt_lbl = def_lbl if ci + 1 == len(checks) else st.fresh_lbl('em_sw_')
+                    cm = b.cmp('ceql', tag_val, ScalarConst(tv), ty=Ty.W)
+                    b.jnz(cm, tgt_lbl, nxt_lbl)
+                    if ci + 1 < len(checks):
+                        st.switch(nxt_lbl)
+
+            for lbl, arm in arm_entries:
+                st.switch(lbl)
+                saved = self._bind_enum_arm(arm, subj_ptr, st)
+                try:
+                    for s in arm.body:
+                        if st.terminated:
+                            break
+                        self._emit_stmt(s, st)
+                finally:
+                    self._restore_enum_arm(saved, st)
+                if not st.terminated:
+                    b.jmp(end_lbl)
+
+            if stmt.default_body is not None:
+                st.switch(def_lbl)
+                for s in stmt.default_body:
+                    if st.terminated:
+                        break
+                    self._emit_stmt(s, st)
+                if not st.terminated:
+                    b.jmp(end_lbl)
+
+            st.switch(end_lbl)
+            return
+
         for arm in stmt.arms:
-            lbl = st.fresh_lbl(f'em_{arm.variant_name}_')
-            arm_entries.append((lbl, arm))
-            checks.append((arm.tag, lbl))
-
-        if not checks:
-            b.jmp(def_lbl)
-        else:
-            for ci, (tv, tgt_lbl) in enumerate(checks):
-                nxt_lbl = def_lbl if ci + 1 == len(checks) else st.fresh_lbl('em_sw_')
-                cm = b.cmp('ceql', tag_val, ScalarConst(tv), ty=Ty.W)
-                b.jnz(cm, tgt_lbl, nxt_lbl)
-                if ci + 1 < len(checks):
-                    st.switch(nxt_lbl)
-
-        for lbl, arm in arm_entries:
-            st.switch(lbl)
-            saved_binding: tuple[Temp, SType] | None = None
-
-            if arm.binding_name is not None and arm.binding_ty is not None:
-                saved_binding = st.locals.get(arm.binding_name)
-                bslot = st.alloc_entry(self._types.size_of(arm.binding_ty))
-                paddr = (
-                    subj_ptr if arm.payload_offset == 0
-                    else b.add(subj_ptr, ScalarConst(arm.payload_offset), ty=Ty.L)
-                )
-                pval = self._exprs.load_from_addr(paddr, arm.binding_ty, st)
-                self._exprs.store_to_addr(bslot, arm.binding_ty, pval, arm.binding_ty, st)
-                st.locals[arm.binding_name] = (bslot, arm.binding_ty)
-
-            for s in arm.body:
-                if st.terminated:
-                    break
-                self._emit_stmt(s, st)
-
-            if arm.binding_name is not None:
-                if saved_binding is None:
-                    st.locals.pop(arm.binding_name, None)
+            all_tags = (arm.tag, *arm.extra_tags)
+            arm_lbl = st.fresh_lbl(f'em_{arm.variant_name}_')
+            next_lbl = st.fresh_lbl('em_nxt_')
+            for ti, tg in enumerate(all_tags):
+                cm = b.cmp('ceql', tag_val, ScalarConst(tg), ty=Ty.W)
+                if ti + 1 < len(all_tags):
+                    sub_next = st.fresh_lbl('em_or_')
+                    b.jnz(cm, arm_lbl, sub_next)
+                    st.switch(sub_next)
                 else:
-                    st.locals[arm.binding_name] = saved_binding
+                    b.jnz(cm, arm_lbl, next_lbl)
 
+            st.switch(arm_lbl)
+            saved = self._bind_enum_arm(arm, subj_ptr, st)
+            try:
+                if arm.guard is not None:
+                    gv = self._mir_types.to_cond(b, self._exprs.emit_expr(arm.guard, st, self._inline_nested), arm.guard.ty)  # noqa: E501
+                    ok_lbl = st.fresh_lbl('em_gok_')
+                    b.jnz(gv, ok_lbl, next_lbl)
+                    st.switch(ok_lbl)
+                for s in arm.body:
+                    if st.terminated:
+                        break
+                    self._emit_stmt(s, st)
+            finally:
+                self._restore_enum_arm(saved, st)
             if not st.terminated:
                 b.jmp(end_lbl)
+            st.switch(next_lbl)
 
         if stmt.default_body is not None:
-            st.switch(def_lbl)
             for s in stmt.default_body:
                 if st.terminated:
                     break
                 self._emit_stmt(s, st)
-            if not st.terminated:
-                b.jmp(end_lbl)
-
+        if not st.terminated:
+            b.jmp(end_lbl)
         st.switch(end_lbl)
 
     def _emit_with(self, stmt: SWith, st: MirEmitState) -> None:

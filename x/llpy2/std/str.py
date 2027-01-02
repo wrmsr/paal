@@ -23,7 +23,6 @@ from ..types import struct
 from ..types import u8
 from ..types import u64
 from ..types import void
-from .option import Option
 from .slice import Slice
 
 
@@ -85,12 +84,12 @@ class Str:
 
         return True
 
-    def find_byte(self: Ref[Str], needle: u8) -> Option[i64]:
+    def find_byte(self: Ref[Str], needle: u8) -> i64 | None:
         for i in range(self._len):
             if self._data[i] == needle:
-                return Option[i64].some(i)
+                return i
 
-        return Option[i64].none()
+        return None
 
     @borrows('self')
     def sub(self: Ref[Str], start: i64, end: i64) -> Str:

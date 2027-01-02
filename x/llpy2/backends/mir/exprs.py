@@ -146,7 +146,7 @@ class MirExprEmitter:
             return slot, ty
 
         if isinstance(expr, SField):
-            if expr.via_ptr:
+            if expr.via_ptr or not isinstance(expr.base, (SVar, SField, SIndex, SDeref)):
                 base_addr = self.emit_expr(expr.base, st, inline_fn)
             else:
                 base_addr, _ = self.emit_lval_addr(expr.base, st, inline_fn)

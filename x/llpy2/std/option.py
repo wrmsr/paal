@@ -4,6 +4,7 @@ Generic tagged-union `Option[T]` for `x.llpy2`.
 Automatically inherits affine ownership when `T` is affine (e.g. `Option[Vec[u64]]`) and borrow/region tracking when
 `T` carries a borrow (e.g. `Option[Slice[u64]]`).
 """
+from ..decls import move
 from ..enums import UnitVariant
 from ..enums import Variant
 from ..enums import enum
@@ -32,7 +33,7 @@ class Option[T]:
 
     @staticmethod
     def some(val: T) -> Option[T]:
-        return Option.SOME(val)
+        return Option.SOME(move(val))
 
     def is_some(self: Ref[Option[T]]) -> bool_:
         out: bool_ = False

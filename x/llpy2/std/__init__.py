@@ -11,6 +11,7 @@ from .hashmap import (  # noqa: F401
 )
 from .io import (  # noqa: F401
     File,
+    OsError,
 )
 from .option import (  # noqa: F401
     Option,

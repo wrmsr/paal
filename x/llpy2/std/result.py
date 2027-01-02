@@ -4,6 +4,7 @@ Generic tagged-union `Result[T, E]` for `x.llpy2`.
 Automatically inherits affine ownership when `T` or `E` is affine (e.g. `Result[File, i32]`, `Result[Vec[u64], i32]`),
 enforcing at compile time that callers extract and dispose of owned payloads via `match move(res):`.
 """
+from ..decls import move
 from ..enums import Variant
 from ..enums import enum
 from ..enums import variant
@@ -28,11 +29,11 @@ class Result[T, E]:
 
     @staticmethod
     def ok(val: T) -> Result[T, E]:
-        return Result.OK(val)
+        return Result.OK(move(val))
 
     @staticmethod
     def err(error: E) -> Result[T, E]:
-        return Result.ERR(error)
+        return Result.ERR(move(error))
 
     def is_ok(self: Ref[Result[T, E]]) -> bool_:
         out: bool_ = False

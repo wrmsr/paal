@@ -220,6 +220,7 @@ class SCall(SExpr):
     consumes_self: bool = False
     mutates_self: bool = False
     borrows_from: tuple[int, ...] = ()
+    raises: tuple[SType, ...] = ()
     cc: str = 'default'
     cval: int | float | bool | None = None
 
@@ -405,6 +406,7 @@ class SForRange(SStmt):
 class SMatchCase:
     values: tuple[int, ...]
     body: tuple[SStmt, ...]
+    guard: SExpr | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -413,6 +415,7 @@ class SMatch(SStmt):
     subject: SExpr
     cases: tuple[SMatchCase, ...]
     default_body: tuple[SStmt, ...] | None
+    default_binding_name: str | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -423,6 +426,10 @@ class SEnumMatchArm:
     binding_ty: SType | None
     payload_offset: int
     body: tuple[SStmt, ...]
+    extra_tags: tuple[int, ...] = ()
+    guard: SExpr | None = None
+    by_ref: bool = False
+    sub_bindings: tuple[tuple[str, SType, int], ...] = ()
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -462,6 +469,69 @@ class SBreak(SStmt):
 @dc.dataclass(frozen=True, slots=True)
 class SContinue(SStmt):
     span: SourceSpan
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SBlock(SStmt):
+    """Labeled lexical block; `SBreakBlock(label)` jumps cleanly to its end."""
+
+    span: SourceSpan
+    label: str
+    body: tuple[SStmt, ...]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SBreakBlock(SStmt):
+    """Jump to the end of the enclosing `SBlock` with matching `label`."""
+
+    span: SourceSpan
+    label: str
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SDefer(SStmt):
+    """Deferred cleanup call executed in LIFO order on every exit from the enclosing scope."""
+
+    span: SourceSpan
+    call: SExpr
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SDeferStmts(SStmt):
+    """Internal lowered cleanup block (from `try ... finally`) executed in LIFO order on enclosing scope exit."""
+
+    span: SourceSpan
+    stmts: tuple[SStmt, ...]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SRaise(SStmt):
+    """Typed zero-cost `raise expr` (or bare `raise` inside an `except` handler)."""
+
+    span: SourceSpan
+    value: SExpr | None
+    error_ty: SType | None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SExceptHandler:
+    span: SourceSpan
+    error_tys: tuple[SType, ...]
+    catch_all: bool
+    var_name: str | None
+    var_ty: SType | None
+    body: tuple[SStmt, ...]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class STry(SStmt):
+    """Structured `try / except / else / finally` lowered into zero-cost tagged returns & `SBlock` jumps."""
+
+    span: SourceSpan
+    body: tuple[SStmt, ...]
+    handlers: tuple[SExceptHandler, ...]
+    orelse: tuple[SStmt, ...] = ()
+    finalbody: tuple[SStmt, ...] = ()
 
 
 ##
@@ -519,6 +589,7 @@ class SFn:
     consumes_self: bool = False
     mutates_self: bool = False
     borrows_from: tuple[int, ...] = ()
+    raises: tuple[SType, ...] = ()
 
     @property
     def sig(self) -> SFuncSig:
@@ -526,6 +597,7 @@ class SFn:
             params=tuple((p.name, p.ty) for p in self.params),
             ret=self.ret_ty,
             vararg=False,
+            raises=self.raises,
         )
 
 

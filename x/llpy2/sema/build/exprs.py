@@ -2,8 +2,10 @@
 Expression and lvalue lowering (`ExprBuilder`) + constant-folding helpers for `x.llpy2.sema.build`.
 """
 import ast
+import enum as py_enum
 import types as pytypes
 
+from paal.tools.c.types import C_INT
 from paal.utils import check
 
 from ...decls import ExternFn
@@ -33,10 +35,13 @@ from ..types import S_BOOL
 from ..types import S_CSTR
 from ..types import S_F64
 from ..types import S_I64
-from ..types import S_VOID_PTR
+from ..types import S_NONE
 from ..types import FnPtrSType
+from ..types import NoneSType
+from ..types import NullableSType
 from ..types import PtrSType
 from ..types import RefSType
+from ..types import ScalarSType
 from ..types import SemaTypeSystem
 from ..types import StructSType
 from ..types import SType
@@ -45,10 +50,16 @@ from ..types import decay_st
 from ..types import is_int_st
 from ..types import pointee_st
 from ..types import strip_atomic_st
+from ..unions import SumTypeRegistry
 from .calls import CallBuilder
 from .intrinsics import ExprLowering
 from .registry import FunctionScope
 from .registry import ModuleRegistry
+from .sumops import build_is_none_expr
+from .sumops import coerce_to_expected
+from .sumops import extract_narrowing
+from .sumops import narrow_variant_lval
+from .typeann import TypeAnnotationResolver
 from .typeann import build_fn_ns
 
 
@@ -108,6 +119,12 @@ def cmp_op(op: ast.cmpop) -> SCmpOp:
 
     if isinstance(op, ast.GtE):
         return SCmpOp.GE
+
+    if isinstance(op, ast.Is):
+        return SCmpOp.EQ
+
+    if isinstance(op, ast.IsNot):
+        return SCmpOp.NE
 
     raise SemaError(f'unsupported comparison operator: {type(op).__name__}')
 
@@ -172,14 +189,18 @@ class ExprBuilder(ExprLowering):
             self,
             *,
             types: SemaTypeSystem,
+            sums: SumTypeRegistry,
             registry: ModuleRegistry,
+            type_ann: TypeAnnotationResolver,
             ast_cache: AstSourceCache,
             calls: CallBuilder,
     ) -> None:
         super().__init__()
 
         self._types = types
+        self._sums = sums
         self._registry = registry
+        self._type_ann = type_ann
         self._ast_cache = ast_cache
         self._calls = calls
 
@@ -188,7 +209,12 @@ class ExprBuilder(ExprLowering):
 
         if isinstance(node, ast.Name):
             if node.id in scope.locals:
-                return SVar(ty=scope.locals[node.id], span=sp, name=node.id)
+                orig_ty = scope.locals[node.id]
+                raw_var = SVar(ty=orig_ty, span=sp, name=node.id)
+                rem = scope.narrowed.get(node.id)
+                if rem is not None and len(rem) == 1:
+                    return narrow_variant_lval(raw_var, orig_ty, rem[0], sp, self._sums)
+                return raw_var
 
             if node.id in self._registry.globals_map:
                 sg = self._registry.globals_map[node.id]
@@ -269,6 +295,17 @@ class ExprBuilder(ExprLowering):
                 node.value.id not in self._registry.globals_map
             ):
                 mod_obj = scope.ns.get(node.value.id)
+                if (
+                    isinstance(mod_obj, type) and
+                    issubclass(mod_obj, py_enum.IntEnum) and
+                    hasattr(mod_obj, node.attr)
+                ):
+                    member = getattr(mod_obj, node.attr)
+                    if isinstance(member, py_enum.IntEnum):
+                        members = tuple((m.name, int(m.value)) for m in mod_obj)
+                        ety = ScalarSType(mod_obj.__name__, C_INT, enum_members=members)
+                        return SConst(ty=ety, span=sp, value=int(member.value), cval=int(member.value))
+
                 if isinstance(mod_obj, pytypes.ModuleType) and hasattr(mod_obj, node.attr):
                     attr_val = getattr(mod_obj, node.attr)
                     if isinstance(attr_val, GlobalVar):
@@ -299,8 +336,19 @@ class ExprBuilder(ExprLowering):
             return self._build_binop(node, sp, scope)
 
         if isinstance(node, ast.BoolOp):
-            vals = tuple(self.build_expr(v, scope) for v in node.values)
-            return SBoolOp(ty=S_BOOL, span=sp, is_and=isinstance(node.op, ast.And), values=vals)
+            is_and = isinstance(node.op, ast.And)
+            saved_narrow = dict(scope.narrowed)
+            vals_list: list[SExpr] = []
+            try:
+                for v in node.values:
+                    vals_list.append(self.build_expr(v, scope))
+                    t_upd, f_upd = extract_narrowing(v, scope, self._sums, self._type_ann)
+                    step_upd = t_upd if is_and else f_upd
+                    if step_upd:
+                        scope.narrowed = {**scope.narrowed, **step_upd}
+            finally:
+                scope.narrowed = saved_narrow
+            return SBoolOp(ty=S_BOOL, span=sp, is_and=is_and, values=tuple(vals_list))
 
         if isinstance(node, ast.Compare):
             return self._build_compare(node, sp, scope)
@@ -324,7 +372,7 @@ class ExprBuilder(ExprLowering):
             return SConst(ty=S_F64, span=sp, value=node.value, cval=node.value)
 
         if node.value is None:
-            return SConst(ty=S_VOID_PTR, span=sp, value=0, cval=0)
+            return SConst(ty=S_NONE, span=sp, value=0, cval=0)
 
         if isinstance(node.value, str):
             return SCStr(ty=S_CSTR, span=sp, text=node.value)
@@ -439,6 +487,15 @@ class ExprBuilder(ExprLowering):
         return SBinOp(ty=common_ty, span=sp, op=op, lhs=lhs, rhs=rhs)
 
     def _build_compare(self, node: ast.Compare, sp: SourceSpan, scope: FunctionScope) -> SExpr:
+        if len(node.ops) == 1 and isinstance(node.ops[0], (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
+            left_e = self.build_expr(node.left, scope)
+            right_e = self.build_expr(node.comparators[0], scope)
+            negated = isinstance(node.ops[0], (ast.IsNot, ast.NotEq))
+            if isinstance(right_e.ty, NoneSType):
+                return build_is_none_expr(left_e, negated=negated, sp=sp, sums=self._sums)
+            if isinstance(left_e.ty, NoneSType):
+                return build_is_none_expr(right_e, negated=negated, sp=sp, sums=self._sums)
+
         operands: list[SExpr] = [self.build_expr(node.left, scope)]
         ops: list[SCmpOp] = []
         common_tys: list[SType] = []
@@ -452,8 +509,9 @@ class ExprBuilder(ExprLowering):
             left = operands[-1]
             lty = decay_st(left.ty)
             rty = decay_st(right.ty)
-            if isinstance(lty, (PtrSType, RefSType)) or isinstance(rty, (PtrSType, RefSType)):
-                cty: SType = lty if isinstance(lty, (PtrSType, RefSType)) else rty
+            ptr_like_types = (PtrSType, RefSType, NullableSType)
+            if isinstance(lty, ptr_like_types) or isinstance(rty, ptr_like_types):
+                cty: SType = lty if isinstance(lty, ptr_like_types) else rty
             else:
                 cty = self._types.common_arith_type(lty, rty)
 
@@ -483,16 +541,32 @@ class ExprBuilder(ExprLowering):
         if cond.cval is not None:
             return self.build_expr(node.body if bool(cond.cval) else node.orelse, scope)
 
-        tv = self.build_expr(node.body, scope)
-        fv = self.build_expr(node.orelse, scope)
+        t_upd, f_upd = extract_narrowing(node.test, scope, self._sums, self._type_ann)
+        saved_narrow = dict(scope.narrowed)
+        try:
+            scope.narrowed = {**saved_narrow, **t_upd}
+            tv = self.build_expr(node.body, scope)
+            scope.narrowed = {**saved_narrow, **f_upd}
+            fv = self.build_expr(node.orelse, scope)
+        finally:
+            scope.narrowed = saved_narrow
         res_ty = tv.ty
 
-        if tv.ty != fv.ty and not isinstance(tv.ty, StructSType):
-            if isinstance(tv.ty, (PtrSType, RefSType)):
-                res_ty = tv.ty
-            elif isinstance(fv.ty, (PtrSType, RefSType)):
-                res_ty = fv.ty
-            else:
-                res_ty = self._types.common_arith_type(tv.ty, fv.ty)
+        if tv.ty != fv.ty:
+            if (
+                isinstance(tv.ty, NoneSType) or
+                isinstance(fv.ty, NoneSType) or
+                (isinstance(tv.ty, StructSType) and isinstance(fv.ty, StructSType))
+            ):
+                res_ty = self._sums.make_union((tv.ty, fv.ty))
+                tv = coerce_to_expected(tv, res_ty, sp, self._sums)
+                fv = coerce_to_expected(fv, res_ty, sp, self._sums)
+            elif not isinstance(tv.ty, StructSType):
+                if isinstance(tv.ty, (PtrSType, RefSType)):
+                    res_ty = tv.ty
+                elif isinstance(fv.ty, (PtrSType, RefSType)):
+                    res_ty = fv.ty
+                else:
+                    res_ty = self._types.common_arith_type(tv.ty, fv.ty)
 
         return SIfExp(ty=res_ty, span=sp, cond=cond, if_true=tv, if_false=fv)

@@ -14,6 +14,7 @@ from ..types import StructSpec
 from .types import ArraySType
 from .types import AtomicSType
 from .types import FnPtrSType
+from .types import NullableSType
 from .types import PtrSType
 from .types import RefSType
 from .types import StructSType
@@ -137,6 +138,10 @@ def unify_stype(
             return
         # Value argument passed to a `Ref[T]` parameter (e.g. struct method or borrowed arg).
         unify_stype(pattern.elem, concrete, bindings, allow_ptr_ref_coerce=allow_ptr_ref_coerce)
+        return
+
+    if isinstance(pattern, NullableSType) and isinstance(concrete, NullableSType):
+        unify_stype(pattern.elem, concrete.elem, bindings, allow_ptr_ref_coerce=allow_ptr_ref_coerce)
         return
 
     if isinstance(pattern, ArraySType) and isinstance(concrete, ArraySType):

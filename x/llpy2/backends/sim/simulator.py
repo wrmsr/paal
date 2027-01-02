@@ -14,6 +14,7 @@ from ...decls import get_fn_meta
 from ...sema.astcache import AstSourceCache
 from ...sema.build import SemaBuilder
 from ...sema.check import OwnershipChecker
+from ...sema.lower import SemaLowerer
 from ...sema.nodes import SFn
 from ...sema.nodes import SModule
 from .eval import SimEvaluator
@@ -62,7 +63,23 @@ class Llpy2Simulator:
             specs=specs,
         )
         if check_ownership:
-            OwnershipChecker().check_module(self._mod)
+            OwnershipChecker().check_module(
+                self._mod,
+                sum_variants={
+                    si.name: tuple(v.ty for v in si.variants)
+                    for si in self._builder.sums.instantiated_sums
+                },
+                enum_payloads={
+                    ei.name: tuple(v.payload_ty for v in ei.variants if v.payload_ty is not None)
+                    for ei in self._builder.enums.instantiated_enums
+                },
+            )
+
+        self._mod = SemaLowerer(
+            types=self._builder.types,
+            sums=self._builder.sums,
+            enums=self._builder.enums,
+        ).lower_module(self._mod)
 
         self._types = self._builder.types
         self._fns: dict[str, SFn] = {f.name: f for f in self._mod.functions}

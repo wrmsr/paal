@@ -138,6 +138,19 @@ class HashMap[K, V]:
                 return True
             slot = i64(u64(slot + 1) & mask)
 
+    def get(self: Ref[HashMap[K, V]], key: K) -> V | None:
+        if self._cap == 0 or self._len == 0:
+            return None
+        mask: u64 = u64(self._cap - 1)
+        slot: i64 = i64(_hash_u64(cast(u64, key)) & mask)
+        while True:
+            st = self._states[slot]
+            if st == _SLOT_EMPTY:
+                return None
+            if st == _SLOT_OCCUPIED and self._keys[slot] == key:
+                return self._vals[slot]
+            slot = i64(u64(slot + 1) & mask)
+
     def get_or(self: Ref[HashMap[K, V]], key: K, default: V) -> V:
         if self._cap == 0 or self._len == 0:
             return default

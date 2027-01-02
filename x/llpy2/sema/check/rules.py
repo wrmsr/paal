@@ -8,7 +8,9 @@ from ...errors import OwnershipError
 from ...errors import RegionError
 from ..nodes import SExpr
 from ..nodes import SourceSpan
+from ..types import ArraySType
 from ..types import PtrSType
+from ..types import StructSType
 from ..types import SType
 from ..types import is_affine_st
 from ..types import is_borrow_carrying_st
@@ -29,17 +31,28 @@ class OwnershipRules:
             *,
             strict_raw_ptrs: bool = False,
             struct_fields: ta.Mapping[str, tuple[SType, ...]] = (),  # type: ignore[assignment]
+            destructible_structs: ta.AbstractSet[str] = frozenset(),
     ) -> None:
         super().__init__()
 
         self._strict_raw_ptrs = strict_raw_ptrs
         self._struct_fields: dict[str, tuple[SType, ...]] = dict(struct_fields) if struct_fields else {}
+        self._destructible_structs: frozenset[str] = frozenset(destructible_structs)
 
     def fields_of(self, struct_name: str) -> tuple[SType, ...]:
         return self._struct_fields.get(struct_name, ())
 
     def is_affine(self, ty: SType) -> bool:
         return is_affine_st(ty, self.fields_of)
+
+    def has_destructor(self, ty: SType) -> bool:
+        if not self.is_affine(ty):
+            return True
+        if isinstance(ty, StructSType):
+            return ty.name in self._destructible_structs
+        if isinstance(ty, ArraySType):
+            return self.has_destructor(ty.elem)
+        return False
 
     def is_borrow_carrying(self, ty: SType) -> bool:
         if self._strict_raw_ptrs and isinstance(ty, PtrSType):
@@ -78,9 +91,11 @@ class OwnershipRules:
                 continue
 
             if info.move.kind is not MoveKind.MOVED:
+                if self.has_destructor(info.ty):
+                    continue
                 raise OwnershipError(
-                    f'{self.loc(fn_name, span)}: affine value {name!r} of type {info.ty!r} leaves scope without being '
-                    f'moved, returned, dropped, or managed by `with`',
+                    f'{self.loc(fn_name, span)}: linear affine value {name!r} of type {info.ty!r} has no destructor '
+                    f'and leaves scope without being moved, returned, or dropped',
                 )
 
     def check_region_fit(

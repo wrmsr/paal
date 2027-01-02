@@ -28,6 +28,15 @@ seq_cst: ta.Final[MemoryOrder] = MemoryOrder.SEQ_CST
 _FN_META_ATTR = '__llpy2_fn__'
 _CONSUME_ATTR = '__llpy2_consume__'
 _BORROWS_ATTR = '__llpy2_borrows__'
+_RAISES_ATTR = '__llpy2_raises__'
+
+
+def _normalize_raises_arg(err_spec: ta.Any) -> tuple[ta.Any, ...]:
+    if err_spec is None:
+        return ()
+    if isinstance(err_spec, (tuple, list)):
+        return tuple(err_spec)
+    return (err_spec,)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -42,6 +51,7 @@ class FnMeta:
     symbol_name: str | None = None
     borrows_from: tuple[str, ...] | None = None
     consumes_self: bool = False
+    raises: tuple[ta.Any, ...] = ()
 
 
 def fn(
@@ -55,6 +65,7 @@ def fn(
         destructor_priority: int | None = None,
         name: str | None = None,
         borrows_from: ta.Sequence[str] | None = None,
+        raises: ta.Any = None,
 ) -> ta.Any:
     """Mark a typed Python function for direct AST -> semantic IR -> backend compilation."""
 
@@ -64,6 +75,8 @@ def fn(
 
         existing_borrows = getattr(f, _BORROWS_ATTR, None)
         eff_borrows = tuple(borrows_from) if borrows_from is not None else existing_borrows
+        existing_raises = getattr(f, _RAISES_ATTR, ())
+        eff_raises = _normalize_raises_arg(raises) if raises is not None else tuple(existing_raises)
 
         meta = FnMeta(
             fn=f,
@@ -76,6 +89,7 @@ def fn(
             symbol_name=name,
             borrows_from=eff_borrows,
             consumes_self=bool(getattr(f, _CONSUME_ATTR, False)),
+            raises=eff_raises,
         )
         setattr(f, _FN_META_ATTR, meta)
         return f
@@ -113,6 +127,21 @@ def borrows(*param_names: str) -> ta.Callable[[F], F]:
     return _wrap
 
 
+def raises(*error_types: ta.Any) -> ta.Callable[[F], F]:
+    """Declare typed zero-cost error struct(s) a function or struct method may `raise`."""
+
+    errs = tuple(error_types)
+
+    def _wrap(f: F) -> F:
+        setattr(f, _RAISES_ATTR, errs)
+        existing = getattr(f, _FN_META_ATTR, None)
+        if isinstance(existing, FnMeta):
+            setattr(f, _FN_META_ATTR, dc.replace(existing, raises=errs))
+        return f
+
+    return _wrap
+
+
 def get_fn_meta(obj: ta.Any) -> FnMeta | None:
     return getattr(obj, _FN_META_ATTR, None)
 
@@ -130,6 +159,14 @@ def get_borrows_from(obj: ta.Any) -> tuple[str, ...] | None:
         return tuple(attr)
     meta = get_fn_meta(obj)
     return meta.borrows_from if meta is not None else None
+
+
+def get_raises(obj: ta.Any) -> tuple[ta.Any, ...]:
+    attr = getattr(obj, _RAISES_ATTR, None)
+    if attr:
+        return tuple(attr)
+    meta = get_fn_meta(obj)
+    return meta.raises if meta is not None else ()
 
 
 ##
@@ -236,8 +273,15 @@ def move(x: T) -> T:  # pragma: no cover
 
 
 def drop(x: ta.Any) -> None:  # pragma: no cover
-    """Explicitly destroy an affine value early (running `__exit__` if defined) and mark it moved."""
+    """Explicitly destroy an affine value early (running `__del__`/`__exit__` if defined) and mark it moved."""
 
+    raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
+
+
+def defer(func: ta.Callable[..., ta.Any], *args: ta.Any) -> None:  # pragma: no cover
+    """Schedule `func(*args)` to run in LIFO order on every exit from the enclosing block (normal, return, raise)."""
+
+    del func, args
     raise RuntimeError('llpy2 intrinsic cannot be executed in Python')
 
 

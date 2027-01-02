@@ -21,6 +21,8 @@ from paal.utils import check
 
 from ...errors import LowerError
 from ...sema.nodes import SCmpOp
+from ...sema.types import NoneSType
+from ...sema.types import NullableSType
 from ...sema.types import PtrSType
 from ...sema.types import RefSType
 from ...sema.types import ScalarSType
@@ -63,10 +65,10 @@ class MirTypeHelper:
     def mir_ty(self, ty: SType) -> Ty | None:
         raw = strip_atomic_st(decay_st(ty))
 
-        if isinstance(raw, VoidSType):
+        if isinstance(raw, (VoidSType, NoneSType)):
             return None
 
-        if isinstance(raw, (PtrSType, RefSType)):
+        if isinstance(raw, (PtrSType, RefSType, NullableSType)):
             return Ty.L
 
         if isinstance(raw, ScalarSType):
@@ -174,7 +176,7 @@ class MirTypeHelper:
         clean_src = strip_atomic_st(decay_st(src_ty))
         clean_dst = strip_atomic_st(dst_ty)
 
-        if isinstance(clean_dst, (StructSType, VoidSType)):
+        if isinstance(clean_dst, (StructSType, VoidSType, NoneSType)):
             return val
 
         if is_bool_st(clean_dst):

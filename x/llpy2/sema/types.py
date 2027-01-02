@@ -6,13 +6,17 @@ Unlike `paal.tools.c.types.CType`, `SType` preserves high-level semantic distinc
 - `StructSType` carrying affine ownership, borrow-view, and lexical-region flags + generic type-argument bindings
 - `TypeParamSType` for uninstantiated generic templates before monomorphization
 """
+import enum as py_enum
+import types as py_types
 import typing as ta
 
 from paal.tools.c.types import C_BOOL
 from paal.tools.c.types import C_DOUBLE
 from paal.tools.c.types import C_FLOAT
+from paal.tools.c.types import C_INT
 from paal.tools.c.types import C_LONG
 from paal.tools.c.types import C_SCHAR
+from paal.tools.c.types import C_UCHAR
 from paal.tools.c.types import C_UINT
 from paal.tools.c.types import C_ULONG
 from paal.tools.c.types import C_VOID
@@ -65,9 +69,15 @@ class VoidSType(SType):
 
 
 @dc.dataclass(frozen=True, slots=True)
+class NoneSType(SType):
+    """Unit type for Python `None` (used in `T | None` sum types and nullable pointers)."""
+
+
+@dc.dataclass(frozen=True, slots=True)
 class ScalarSType(SType):
     name: str
     ctype: CType
+    enum_members: tuple[tuple[str, int], ...] = ()
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -84,6 +94,13 @@ class RefSType(SType):
 
     elem: SType
     is_mut: bool = False
+
+
+@dc.dataclass(frozen=True, slots=True)
+class NullableSType(SType):
+    """Zero-overhead pointer-niche representation for `Ptr[T] | None` and `Ref[T] | None` (`NULL` = `None`)."""
+
+    elem: PtrSType | RefSType
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -104,6 +121,7 @@ class SFuncSig:
     params: tuple[tuple[str | None, SType], ...]
     ret: SType
     vararg: bool = False
+    raises: tuple[SType, ...] = ()
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -113,7 +131,7 @@ class FnPtrSType(SType):
 
 @dc.dataclass(frozen=True, slots=True)
 class StructSType(SType):
-    """Concrete (monomorphized or non-generic) struct/union type backed by a `RecordRefType`."""
+    """Concrete (monomorphized or non-generic) struct/union/sum type backed by a `RecordRefType`."""
 
     name: str
     record_ref: RecordRefType
@@ -122,6 +140,7 @@ class StructSType(SType):
     region: bool = False
     is_union: bool = False
     is_enum: bool = False
+    is_sum: bool = False
     type_args: tuple[SType, ...] = ()
     origin_name: str | None = None
 
@@ -138,6 +157,7 @@ class TypeParamSType(SType):
 
 
 S_VOID = VoidSType()
+S_NONE = NoneSType()
 S_BOOL = ScalarSType('bool_', C_BOOL)
 S_I8 = ScalarSType('i8', C_SCHAR)
 S_U32 = ScalarSType('u32', C_UINT)
@@ -166,7 +186,7 @@ def decay_st(ty: SType) -> SType:
 
 def is_ptr_like_st(ty: SType) -> bool:
     raw = decay_st(ty)
-    return isinstance(raw, (PtrSType, RefSType))
+    return isinstance(raw, (PtrSType, RefSType, NullableSType))
 
 
 def pointee_st(ty: SType) -> SType | None:
@@ -199,6 +219,9 @@ def is_borrow_carrying_st(ty: SType, struct_fields_fn: ta.Callable[[str], ta.Seq
 
     if isinstance(ty, RefSType):
         return True
+
+    if isinstance(ty, NullableSType):
+        return isinstance(ty.elem, RefSType)
 
     if isinstance(ty, ArraySType):
         return is_borrow_carrying_st(ty.elem, struct_fields_fn)
@@ -243,6 +266,9 @@ def mangle_type(ty: SType) -> str:
     if isinstance(ty, VoidSType):
         return 'void'
 
+    if isinstance(ty, NoneSType):
+        return 'None'
+
     if isinstance(ty, ScalarSType):
         return ty.name
 
@@ -253,6 +279,9 @@ def mangle_type(ty: SType) -> str:
     if isinstance(ty, RefSType):
         pref = 'MutRef_' if ty.is_mut else 'Ref_'
         return f'{pref}{mangle_type(ty.elem)}'
+
+    if isinstance(ty, NullableSType):
+        return f'Opt_{mangle_type(ty.elem)}'
 
     if isinstance(ty, ArraySType):
         return f'Arr{ty.length}_{mangle_type(ty.elem)}'
@@ -314,9 +343,15 @@ class SemaTypeSystem:
         self._new_inst_callbacks: list[ta.Callable[[InstantiatedStruct], None]] = []
         self._enum_stypes: dict[str, StructSType] = {}
         self._enum_payload_stypes: dict[str, tuple[SType, ...]] = {}
+        self._sum_stypes: dict[str, StructSType] = {}
+        self._sum_variant_stypes: dict[str, tuple[SType, ...]] = {}
         self._enum_descriptor_resolver: ta.Callable[
             [ta.Any, ta.Mapping[str, ta.Any], ta.Mapping[str, SType]],
             SType | None,
+        ] | None = None
+        self._sum_descriptor_resolver: ta.Callable[
+            [ta.Sequence[SType]],
+            SType,
         ] | None = None
 
     def set_enum_descriptor_resolver(
@@ -325,9 +360,19 @@ class SemaTypeSystem:
     ) -> None:
         self._enum_descriptor_resolver = fn
 
+    def set_sum_descriptor_resolver(
+            self,
+            fn: ta.Callable[[ta.Sequence[SType]], SType],
+    ) -> None:
+        self._sum_descriptor_resolver = fn
+
     def register_enum_stype(self, stype: StructSType, payload_stypes: ta.Sequence[SType]) -> None:
         self._enum_stypes[stype.name] = stype
         self._enum_payload_stypes[stype.name] = tuple(payload_stypes)
+
+    def register_sum_stype(self, stype: StructSType, variant_stypes: ta.Sequence[SType]) -> None:
+        self._sum_stypes[stype.name] = stype
+        self._sum_variant_stypes[stype.name] = tuple(variant_stypes)
 
     @property
     def records(self) -> RecordRegistry:
@@ -353,6 +398,9 @@ class SemaTypeSystem:
 
         if (est := self._enum_stypes.get(name)) is not None:
             return est
+
+        if (sst := self._sum_stypes.get(name)) is not None:
+            return sst
 
         return self._c_records.get(name)
 
@@ -384,6 +432,10 @@ class SemaTypeSystem:
         ep = self._enum_payload_stypes.get(struct_name)
         if ep is not None:
             return ep
+
+        sp = self._sum_variant_stypes.get(struct_name)
+        if sp is not None:
+            return sp
 
         return ()
 
@@ -455,6 +507,9 @@ class SemaTypeSystem:
             field_stypes.append((f.name, fty))
             c_fields.append(FieldDecl(name=f.name, ty=self.to_ctype(fty)))
 
+        if not c_fields:
+            c_fields.append(FieldDecl(name='_empty', ty=C_UCHAR))
+
         self._records.define(ref.record_id, c_fields, align_override=spec.align, is_packed=spec.packed)
         rl = self._layout.record_layout(ref.record_id)
 
@@ -488,7 +543,7 @@ class SemaTypeSystem:
         return final_inst
 
     def to_ctype(self, ty: SType) -> CType:
-        if isinstance(ty, VoidSType):
+        if isinstance(ty, (VoidSType, NoneSType)):
             return C_VOID
 
         if isinstance(ty, ScalarSType):
@@ -499,6 +554,9 @@ class SemaTypeSystem:
 
         if isinstance(ty, RefSType):
             return PtrType(self.to_ctype(ty.elem), is_const=not ty.is_mut)
+
+        if isinstance(ty, NullableSType):
+            return self.to_ctype(ty.elem)
 
         if isinstance(ty, ArraySType):
             return ArrayType(self.to_ctype(ty.elem), ty.length)
@@ -575,9 +633,13 @@ class SemaTypeSystem:
         )
 
     def size_of(self, ty: SType) -> int:
+        if isinstance(ty, NoneSType):
+            return 0
         return self._layout.size_of(self.to_ctype(ty))
 
     def align_of(self, ty: SType) -> int:
+        if isinstance(ty, NoneSType):
+            return 1
         return self._layout.align_of(self.to_ctype(ty))
 
     def common_arith_type(self, a: SType, b: SType) -> SType:
@@ -614,8 +676,26 @@ class SemaTypeSystem:
     ) -> SType:
         """Convert a runtime type descriptor (`LlScalarType`, `LlPtrType`, `LlGenericAlias`, etc.) to `SType`."""
 
-        if desc is None:
+        if desc is None or desc is type(None):
             return S_VOID
+
+        if isinstance(desc, ta.TypeAliasType):
+            return self.descriptor_to_stype(desc.__value__, ns, type_env, resolve_str_fn)
+
+        if isinstance(desc, type) and issubclass(desc, py_enum.IntEnum):
+            members = tuple((m.name, int(m.value)) for m in desc)
+            return ScalarSType(desc.__name__, C_INT, enum_members=members)
+
+        if isinstance(desc, py_types.UnionType) or ta.get_origin(desc) is ta.Union:
+            if self._sum_descriptor_resolver is None:
+                raise SemaError(f'union type {desc!r} requires SumTypeRegistry')
+            variants: list[SType] = []
+            for a in ta.get_args(desc):
+                if a is None or a is type(None):
+                    variants.append(S_NONE)
+                else:
+                    variants.append(self.descriptor_to_stype(a, ns, type_env, resolve_str_fn))
+            return self._sum_descriptor_resolver(variants)
 
         if isinstance(desc, SType):
             return desc

@@ -3,8 +3,8 @@ Zero-dependency synchronization (`SpinMutex` + affine RAII `SpinGuard`) and POSI
 
 - `SpinMutex` uses C11 `Atomic[u32]` CAS + acquire/release ordering, so it works identically in standalone AOT ELF64
   binaries, free-threaded CPython `.so` extensions, and `Llpy2Simulator`.
-- `OsThread` wraps `pthread_create` / `pthread_join` as an affine handle whose `@consume def join` prevents double-join
-  and whose RAII `__exit__` guarantees threads are never silently leaked.
+- `OsThread` wraps `pthread_create` / `pthread_join` with `@raises(OsError)`, `@consume def join`, and automatic
+  scope-exit join so threads are never silently leaked even on exception unwind!
 """
 from ..decls import acquire
 from ..decls import addr_of
@@ -14,7 +14,7 @@ from ..decls import atomic_store
 from ..decls import cast
 from ..decls import consume
 from ..decls import extern_fn
-from ..decls import move
+from ..decls import raises
 from ..decls import relaxed
 from ..decls import release
 from ..decls import zero_init
@@ -29,7 +29,7 @@ from ..types import struct
 from ..types import u32
 from ..types import u64
 from ..types import void
-from .result import Result
+from .io import OsError
 
 
 ##
@@ -88,33 +88,34 @@ class SpinMutex:
 
 @struct(affine=True)
 class OsThread:
-    """Affine POSIX thread handle (`pthread_create` / `pthread_join`)."""
+    """Affine POSIX thread handle (`pthread_create` / `pthread_join`) with `@raises(OsError)` & auto-join."""
 
     _handle: u64
     _joined: bool_
 
     @staticmethod
-    def spawn(entry: FnPtr[[Ptr[void]], Ptr[void]], arg: Ptr[void]) -> Result[OsThread, i32]:
+    @raises(OsError)
+    def spawn(entry: FnPtr[[Ptr[void]], Ptr[void]], arg: Ptr[void]) -> OsThread:
         tid: u64 = 0
         rc: i32 = _c_pthread_create(addr_of(tid), cast(Ptr[void], 0), cast(Ptr[void], entry), arg)
         if rc != 0:
-            return Result[OsThread, i32].err(rc)
+            raise OsError(rc)
 
-        th = OsThread(tid, False)
-        return Result[OsThread, i32].ok(move(th))
+        return OsThread(tid, False)
 
     @consume
-    def join(self: MutRef[OsThread]) -> Result[Ptr[void], i32]:
+    @raises(OsError)
+    def join(self: MutRef[OsThread]) -> Ptr[void]:
         ret_val: Ptr[void] = cast(Ptr[void], 0)
         if self._joined:
-            return Result[Ptr[void], i32].ok(ret_val)
+            return ret_val
 
         rc: i32 = _c_pthread_join(self._handle, addr_of(ret_val))
         self._joined = True
         if rc != 0:
-            return Result[Ptr[void], i32].err(rc)
+            raise OsError(rc)
 
-        return Result[Ptr[void], i32].ok(ret_val)
+        return ret_val
 
     def __enter__(self: Ref[OsThread]) -> Ref[OsThread]:
         return self

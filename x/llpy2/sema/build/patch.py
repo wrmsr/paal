@@ -10,10 +10,12 @@ from ..nodes import SAssign
 from ..nodes import SAtomicOp
 from ..nodes import SAugAssign
 from ..nodes import SBinOp
+from ..nodes import SBlock
 from ..nodes import SBoolOp
 from ..nodes import SCall
 from ..nodes import SCast
 from ..nodes import SCompare
+from ..nodes import SDefer
 from ..nodes import SDeref
 from ..nodes import SEnumMatch
 from ..nodes import SExpr
@@ -28,9 +30,11 @@ from ..nodes import SIndirectCall
 from ..nodes import SIntrinsicCall
 from ..nodes import SMatch
 from ..nodes import SMove
+from ..nodes import SRaise
 from ..nodes import SReturn
 from ..nodes import SStmt
 from ..nodes import SStructInit
+from ..nodes import STry
 from ..nodes import SUnary
 from ..nodes import SVarDecl
 from ..nodes import SWhile
@@ -100,7 +104,14 @@ def _patch_stmt(s: SStmt, defined_fns: ta.Mapping[str, SFn]) -> SStmt:
         return dc.replace(
             s,
             subject=_patch_expr(s.subject, defined_fns),
-            cases=tuple(dc.replace(c, body=_patch_stmts(c.body, defined_fns)) for c in s.cases),
+            cases=tuple(
+                dc.replace(
+                    c,
+                    guard=_patch_expr(c.guard, defined_fns) if c.guard is not None else None,
+                    body=_patch_stmts(c.body, defined_fns),
+                )
+                for c in s.cases
+            ),
             default_body=_patch_stmts(s.default_body, defined_fns) if s.default_body is not None else None,
         )
 
@@ -108,7 +119,14 @@ def _patch_stmt(s: SStmt, defined_fns: ta.Mapping[str, SFn]) -> SStmt:
         return dc.replace(
             s,
             subject=_patch_expr(s.subject, defined_fns),
-            arms=tuple(dc.replace(a, body=_patch_stmts(a.body, defined_fns)) for a in s.arms),
+            arms=tuple(
+                dc.replace(
+                    a,
+                    guard=_patch_expr(a.guard, defined_fns) if a.guard is not None else None,
+                    body=_patch_stmts(a.body, defined_fns),
+                )
+                for a in s.arms
+            ),
             default_body=_patch_stmts(s.default_body, defined_fns) if s.default_body is not None else None,
         )
 
@@ -117,6 +135,24 @@ def _patch_stmt(s: SStmt, defined_fns: ta.Mapping[str, SFn]) -> SStmt:
             s,
             items=tuple(dc.replace(it, guard_expr=_patch_expr(it.guard_expr, defined_fns)) for it in s.items),
             body=_patch_stmts(s.body, defined_fns),
+        )
+
+    if isinstance(s, SBlock):
+        return dc.replace(s, body=_patch_stmts(s.body, defined_fns))
+
+    if isinstance(s, SDefer):
+        return dc.replace(s, call=_patch_expr(s.call, defined_fns))
+
+    if isinstance(s, SRaise):
+        return dc.replace(s, value=_patch_expr(s.value, defined_fns) if s.value is not None else None)
+
+    if isinstance(s, STry):
+        return dc.replace(
+            s,
+            body=_patch_stmts(s.body, defined_fns),
+            handlers=tuple(dc.replace(h, body=_patch_stmts(h.body, defined_fns)) for h in s.handlers),
+            orelse=_patch_stmts(s.orelse, defined_fns),
+            finalbody=_patch_stmts(s.finalbody, defined_fns),
         )
 
     return s

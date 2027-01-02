@@ -76,6 +76,7 @@ from ...sema.nodes import SZeroInit
 from ...sema.types import S_I64
 from ...sema.types import ArraySType
 from ...sema.types import AtomicSType
+from ...sema.types import NoneSType
 from ...sema.types import PtrSType
 from ...sema.types import RefSType
 from ...sema.types import SemaTypeSystem
@@ -143,7 +144,7 @@ class CirExprEmitter:
             return SymAddr(expr.name, extern=expr.extern, thread_local=expr.thread_local), expr.ty
 
         if isinstance(expr, SField):
-            if expr.via_ptr:
+            if expr.via_ptr or not isinstance(expr.base, (SVar, SGlobalRef, SField, SIndex, SDeref)):
                 base_addr = self.emit_expr(expr.base, fn_st, mod_st)
             else:
                 base_addr, _ = self.emit_lval_addr(expr.base, fn_st, mod_st)
@@ -216,6 +217,8 @@ class CirExprEmitter:
         fb = fn_st.fb
 
         if isinstance(expr, SConst):
+            if isinstance(expr.ty, (VoidSType, NoneSType)):
+                return IntConst(0, IR_PTR)
             ir_ty = self._typeconv.to_ir_scalar(self._ctype(expr.ty))
             if isinstance(expr.value, float):
                 return FloatConst(expr.value, ir_ty)

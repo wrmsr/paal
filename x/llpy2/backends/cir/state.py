@@ -52,6 +52,7 @@ class CirFnState:
     break_stack: list[tuple[str, int]]
     continue_stack: list[tuple[str, int]]
     raii_scopes: list[list[CirRaiiExit]]
+    block_stack: list[tuple[str, str, int]] = dc.field(default_factory=list)
 
     def has_active_raii(self) -> bool:
         return any(self.raii_scopes)

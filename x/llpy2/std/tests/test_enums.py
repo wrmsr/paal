@@ -293,13 +293,26 @@ def _bad_affine_match_without_move() -> i64:
     return out
 
 
+@struct(affine=True)
+class LinearReceipt:
+    code: i64
+
+
+@fn(export=False)
+def _make_receipt_res(ok: i64) -> Result[LinearReceipt, i32]:
+    if ok == 0:
+        return Result[LinearReceipt, i32].err(i32(-1))
+    r = LinearReceipt(ok)
+    return Result[LinearReceipt, i32].ok(move(r))
+
+
 @fn(export=False)
 def _bad_affine_payload_leaked_in_arm() -> i64:
-    res = _make_vec_res(3)
+    res = _make_receipt_res(3)
     out: i64 = 0
     match move(res):
-        case Result.OK(v):
-            out = v.len()
+        case Result.OK(r):
+            out = r.code
 
         case Result.ERR(c):
             out = i64(c)
@@ -352,7 +365,7 @@ def test_enum_exhaustiveness_and_ownership_checks() -> None:
         compiler.build_sema(module_name='t3', functions=(_bad_affine_match_without_move,))
 
     with pytest.raises(OwnershipError, match='leaves scope'):
-        compiler.build_sema(module_name='t4', functions=(_bad_affine_payload_leaked_in_arm,))
+        compiler.build_sema(module_name='t4', structs=(LinearReceipt,), functions=(_bad_affine_payload_leaked_in_arm,))
 
     with pytest.raises(RegionError, match='cannot return borrowed value'):
         compiler.build_sema(module_name='t5', functions=(_bad_escape_slice_through_option,))

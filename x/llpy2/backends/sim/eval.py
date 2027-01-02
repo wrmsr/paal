@@ -14,8 +14,10 @@ from ...sema.nodes import SAtomicOp
 from ...sema.nodes import SAugAssign
 from ...sema.nodes import SBinOp
 from ...sema.nodes import SBinOpKind
+from ...sema.nodes import SBlock
 from ...sema.nodes import SBoolOp
 from ...sema.nodes import SBreak
+from ...sema.nodes import SBreakBlock
 from ...sema.nodes import SCall
 from ...sema.nodes import SCast
 from ...sema.nodes import SCmpOp
@@ -52,6 +54,8 @@ from ...sema.nodes import SZeroInit
 from ...sema.types import S_U32
 from ...sema.types import S_VOID
 from ...sema.types import ArraySType
+from ...sema.types import NoneSType
+from ...sema.types import NullableSType
 from ...sema.types import PtrSType
 from ...sema.types import RefSType
 from ...sema.types import SemaTypeSystem
@@ -86,6 +90,12 @@ class _BreakSignal(BaseException):
 
 class _ContinueSignal(BaseException):
     pass
+
+
+class _BlockBreakSignal(BaseException):
+    def __init__(self, label: str) -> None:
+        super().__init__()
+        self.label = label
 
 
 @dc.dataclass(slots=True)
@@ -228,6 +238,17 @@ class SimEvaluator:
             self._exec_with(stmt, frame)
             return
 
+        if isinstance(stmt, SBlock):
+            try:
+                self._exec_stmts(stmt.body, frame)
+            except _BlockBreakSignal as sig:
+                if sig.label != stmt.label:
+                    raise
+            return
+
+        if isinstance(stmt, SBreakBlock):
+            raise _BlockBreakSignal(stmt.label)
+
         if isinstance(stmt, SBreak):
             raise _BreakSignal
 
@@ -262,17 +283,33 @@ class SimEvaluator:
             self._mem.write_value(islot, ity, nxt)
 
     def _exec_match(self, stmt: SMatch, frame: _SimFrame) -> None:
-        subj = int(self._eval_expr(stmt.subject, frame))
+        raw_subj = self._eval_expr(stmt.subject, frame)
+        subj = int(raw_subj)
         matched = False
 
         for c in stmt.cases:
             if subj in c.values:
+                if c.guard is not None and not is_truthy(self._eval_expr(c.guard, frame)):
+                    continue
                 self._exec_stmts(c.body, frame)
                 matched = True
                 break
 
         if not matched and stmt.default_body is not None:
-            self._exec_stmts(stmt.default_body, frame)
+            saved: tuple[SimPtr, SType] | None = None
+            if stmt.default_binding_name is not None:
+                saved = frame.locals_map.get(stmt.default_binding_name)
+                bslot = self._alloc_local(frame, stmt.default_binding_name, stmt.subject.ty)
+                self._mem.write_value(bslot, stmt.subject.ty, raw_subj)
+                frame.locals_map[stmt.default_binding_name] = (bslot, stmt.subject.ty)
+            try:
+                self._exec_stmts(stmt.default_body, frame)
+            finally:
+                if stmt.default_binding_name is not None:
+                    if saved is None:
+                        frame.locals_map.pop(stmt.default_binding_name, None)
+                    else:
+                        frame.locals_map[stmt.default_binding_name] = saved
 
     def _exec_enum_match(self, stmt: SEnumMatch, frame: _SimFrame) -> None:
         subj_p = check.isinstance(self._eval_expr(stmt.subject, frame), SimPtr)
@@ -280,14 +317,13 @@ class SimEvaluator:
         matched = False
 
         for arm in stmt.arms:
-            if arm.tag != tag_val:
+            if tag_val != arm.tag and tag_val not in arm.extra_tags:
                 continue
 
-            matched = True
-            saved_binding: tuple[SimPtr, SType] | None = None
+            saved_bindings: dict[str, tuple[SimPtr, SType] | None] = {}
             try:
                 if arm.binding_name is not None and arm.binding_ty is not None:
-                    saved_binding = frame.locals_map.get(arm.binding_name)
+                    saved_bindings[arm.binding_name] = frame.locals_map.get(arm.binding_name)
                     pptr = SimPtr(
                         subj_p.region,
                         subj_p.offset + arm.payload_offset,
@@ -295,20 +331,42 @@ class SimEvaluator:
                         bound_lo=subj_p.bound_lo,
                         bound_hi=subj_p.bound_hi,
                     )
-                    pval = self._mem.read_value(pptr, arm.binding_ty)
                     bslot = self._alloc_local(frame, arm.binding_name, arm.binding_ty)
-                    self._mem.write_value(bslot, arm.binding_ty, pval)
+                    if arm.by_ref:
+                        self._mem.write_value(bslot, arm.binding_ty, pptr)
+                    else:
+                        pval = self._mem.read_value(pptr, arm.binding_ty)
+                        self._mem.write_value(bslot, arm.binding_ty, pval)
                     frame.locals_map[arm.binding_name] = (bslot, arm.binding_ty)
 
+                for sname, sty_, foff in arm.sub_bindings:
+                    saved_bindings.setdefault(sname, frame.locals_map.get(sname))
+                    fptr = SimPtr(
+                        subj_p.region,
+                        subj_p.offset + foff,
+                        sty_,
+                        bound_lo=subj_p.bound_lo,
+                        bound_hi=subj_p.bound_hi,
+                    )
+                    fval = self._mem.read_value(fptr, sty_)
+                    sslot = self._alloc_local(frame, sname, sty_)
+                    self._mem.write_value(sslot, sty_, fval)
+                    frame.locals_map[sname] = (sslot, sty_)
+
+                if arm.guard is not None and not is_truthy(self._eval_expr(arm.guard, frame)):
+                    continue
+
+                matched = True
                 self._exec_stmts(arm.body, frame)
             finally:
-                if arm.binding_name is not None:
-                    if saved_binding is None:
-                        frame.locals_map.pop(arm.binding_name, None)
+                for bname, prev in saved_bindings.items():
+                    if prev is None:
+                        frame.locals_map.pop(bname, None)
                     else:
-                        frame.locals_map[arm.binding_name] = saved_binding
+                        frame.locals_map[bname] = prev
 
-            break
+            if matched:
+                break
 
         if not matched and stmt.default_body is not None:
             self._exec_stmts(stmt.default_body, frame)
@@ -361,7 +419,7 @@ class SimEvaluator:
             return SimPtr(reg, 0, expr.ty), expr.ty
 
         if isinstance(expr, SField):
-            if expr.via_ptr:
+            if expr.via_ptr or not isinstance(expr.base, (SVar, SGlobalRef, SField, SIndex, SDeref)):
                 base_p = check.isinstance(self._eval_expr(expr.base, frame), SimPtr)
             else:
                 base_p, _ = self._eval_lval(expr.base, frame)
@@ -401,6 +459,10 @@ class SimEvaluator:
 
     def _eval_expr(self, expr: SExpr, frame: _SimFrame) -> ta.Any:
         if isinstance(expr, SConst):
+            if isinstance(expr.ty, NoneSType):
+                return None
+            if isinstance(expr.ty, NullableSType):
+                return self._mem.int_to_ptr(int(expr.value or 0), expr.ty.elem.elem)
             if isinstance(expr.ty, (PtrSType, RefSType)):
                 return self._mem.int_to_ptr(int(expr.value or 0), expr.ty.elem)
             return expr.value

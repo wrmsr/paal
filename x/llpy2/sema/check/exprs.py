@@ -1,6 +1,7 @@
 """
 Expression ownership, borrow-origin propagation, and lvalue-write checking (`ExprOwnershipChecker`).
 """
+from ...errors import OwnershipError
 from ..nodes import SAddrOf
 from ..nodes import SAtomicOp
 from ..nodes import SBinOp
@@ -59,17 +60,10 @@ class ExprOwnershipChecker:
                 return frozenset()
             self._rules.ensure_live(info, expr.span, fn_name, action='use')
             if expect_move and info.is_affine:
-                self._rules.check_not_borrowed(
-                    info.name,
-                    env,
-                    live_after,
-                    expr.span,
-                    fn_name,
-                    action='move',
-                    is_destroy=True,
+                raise OwnershipError(
+                    f'{self._rules.loc(fn_name, expr.span)}: moving affine variable {info.name!r} '
+                    f'requires explicit `move({info.name})`',
                 )
-                info.move = MoveState(MoveKind.MOVED, span=expr.span, reason='moved')
-                return frozenset()
             return info.origins
 
         if isinstance(expr, SMove):
@@ -97,6 +91,13 @@ class ExprOwnershipChecker:
             return self.check_addr_of(expr.target, env, fn_name, live_after=live_after, span=expr.span)
 
         if isinstance(expr, SField):
+            if expect_move and self._rules.is_affine(expr.ty):
+                root = root_var(expr.base)
+                if root is not None and root in env and env[root].is_affine:
+                    raise OwnershipError(
+                        f'{self._rules.loc(fn_name, expr.span)}: moving affine value from {root!r} '
+                        f'requires explicit `move({root})`',
+                    )
             return self.check_expr(expr.base, env, fn_name, live_after=live_after)
 
         if isinstance(expr, SIndex):
@@ -219,6 +220,21 @@ class ExprOwnershipChecker:
             move_arg = self._rules.is_affine(param_ty)
             ao = self.check_expr(arg, env, fn_name, live_after=live_after, expect_move=move_arg)
             arg_origins.append(ao)
+            if (
+                not (expr.is_method and idx == 0) and
+                isinstance(param_ty, RefSType) and
+                param_ty.is_mut
+            ):
+                aroot = root_var(arg)
+                if aroot is not None and aroot in env and not env[aroot].is_region:
+                    self._rules.check_not_borrowed(
+                        aroot,
+                        env,
+                        live_after,
+                        expr.span,
+                        fn_name,
+                        action=f'mutably borrow for {expr.callee_name}()',
+                    )
 
         if expr.is_method and expr.args:
             recv_root = root_var(expr.args[0])

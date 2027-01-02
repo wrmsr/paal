@@ -13,6 +13,7 @@ from ...decls import ExternFn
 from ...decls import FnMeta
 from ...decls import GlobalVar
 from ...decls import get_borrows_from
+from ...decls import get_raises
 from ...decls import is_consume_method
 from ...errors import SemaError
 from ..astcache import AstSourceCache
@@ -34,6 +35,8 @@ from ..types import SFuncSig
 from ..types import SType
 from ..types import is_borrow_carrying_st
 from ..types import is_region_st
+from ..unions import InstantiatedSum
+from ..unions import SumTypeRegistry
 from .typeann import TypeAnnotationResolver
 from .typeann import build_fn_ns
 
@@ -97,6 +100,10 @@ class FunctionScope:
     mutates_self: bool
     locals: dict[str, SType]
     const_locals: dict[str, int | float | bool]
+    raises: tuple[SType, ...] = ()
+    caught_errors: list[frozenset[SType] | None] = dc.field(default_factory=list)
+    active_except_ty: SType | None = None
+    narrowed: dict[str, tuple[SType, ...]] = dc.field(default_factory=dict)
 
     def note_mutation(self, lval: SExpr) -> None:
         if not self.is_method:
@@ -104,6 +111,12 @@ class FunctionScope:
 
         if root_var_name(lval) == 'self':
             self.mutates_self = True
+
+    def can_raise(self, err_ty: SType) -> bool:
+        for caught in self.caught_errors:
+            if caught is None or err_ty in caught:
+                return True
+        return err_ty in self.raises
 
 
 ##
@@ -149,6 +162,7 @@ class ModuleRegistry:
             self,
             *,
             types: SemaTypeSystem,
+            sums: SumTypeRegistry,
             type_ann: TypeAnnotationResolver,
             ast_cache: AstSourceCache,
             c_funcs: ta.Mapping[str, SFuncSig] = (),  # type: ignore[assignment]
@@ -158,6 +172,7 @@ class ModuleRegistry:
         super().__init__()
 
         self._types = types
+        self._sums = sums
         self._type_ann = type_ann
         self._ast_cache = ast_cache
         self._c_funcs: dict[str, SFuncSig] = dict(c_funcs) if c_funcs else {}
@@ -313,7 +328,15 @@ class ModuleRegistry:
 
             params.append((arg.arg, pty))
 
-        sig = SFuncSig(params=tuple(params), ret=ret_ty, vararg=False)
+        raw_raises = meta.raises or get_raises(fn_obj)
+        resolved_raises: tuple[SType, ...] = ()
+        if raw_raises:
+            r_tys = [self._type_ann.resolve_descriptor(r, ns, type_env) for r in raw_raises]
+            resolved_raises = self._sums.canonicalize_error_types(r_tys)
+            if ir_name == 'main':
+                raise SemaError('main() cannot declare `raises`; catch errors with `try/except` inside main()')
+
+        sig = SFuncSig(params=tuple(params), ret=ret_ty, vararg=False, raises=resolved_raises)
         borrows_from = self.compute_borrows_from(
             sig=sig,
             explicit=meta.borrows_from or get_borrows_from(fn_obj),
@@ -386,6 +409,12 @@ class ModuleRegistry:
         ]
         return tuple(inferred)
 
+    def on_sum_instantiated(self, inst: InstantiatedSum) -> None:
+        """Register structural sum type in `SemaTypeSystem` so fields & ownership queries recognize it."""
+
+        variant_tys = tuple(v.ty for v in inst.variants)
+        self._types.register_sum_stype(inst.stype, variant_tys)
+
     def on_enum_instantiated(self, inst: InstantiatedEnum) -> None:
         """Register enum stype and auto-enqueue RAII hooks on a freshly instantiated enum."""
 
@@ -415,6 +444,7 @@ class ModuleRegistry:
                     inline=True,
                     borrows_from=get_borrows_from(mfn),
                     consumes_self=is_consume_method(mfn),
+                    raises=get_raises(mfn),
                 ),
                 fn_spec={},
                 is_method=True,
@@ -451,6 +481,7 @@ class ModuleRegistry:
                     inline=True,
                     borrows_from=get_borrows_from(mfn),
                     consumes_self=is_consume_method(mfn),
+                    raises=get_raises(mfn),
                 ),
                 fn_spec={},
                 is_method=True,

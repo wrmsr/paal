@@ -44,6 +44,13 @@ class Pair:
 
 
 @struct(affine=True)
+class LinearTicket:
+    """Destructor-less strictly linear affine value (must be explicitly moved or dropped)."""
+
+    ticket_id: u64
+
+
+@struct(affine=True)
 class OwnedToken:
     raw: u64
 
@@ -96,10 +103,16 @@ def _bad_token_conditional_steal(x: u64, cond: bool_) -> u64:
 
 
 @fn(export=False)
-def _bad_vec_leak() -> i64:
+def _bad_linear_leak() -> u64:
+    t = LinearTicket(99)
+    return t.ticket_id
+
+
+@fn(export=False)
+def _bad_implicit_move_without_move_call() -> Vec[u64]:
     v = Vec[u64].new()
-    v.push(1)
-    return v.len()
+    w = v
+    return move(w)
 
 
 @fn(export=False)
@@ -122,12 +135,20 @@ def _bad_vec_move_in_loop() -> i64:
 
 
 @fn(export=False)
-def _bad_vec_overwrite_live() -> i64:
+def _bad_linear_overwrite_live() -> u64:
+    t = LinearTicket(1)
+    t = LinearTicket(2)
+    return t.ticket_id
+
+
+@fn(export=False)
+def _ok_vec_auto_drop_and_overwrite() -> i64:
     v = Vec[u64].new()
+    v.push(1)
     v = Vec[u64].new()
-    n = v.len()
-    drop(v)
-    return n
+    v.push(2)
+    v.push(3)
+    return v.len()
 
 
 @fn(export=False)
@@ -170,7 +191,10 @@ def test_affine_ownership_errors_and_valid_moves() -> None:
         _check_fn(_bad_token_conditional_steal, structs=(OwnedToken,))
 
     with pytest.raises(OwnershipError, match='leaves scope'):
-        _check_fn(_bad_vec_leak)
+        _check_fn(_bad_linear_leak, structs=(LinearTicket,))
+
+    with pytest.raises(OwnershipError, match='requires explicit `move'):
+        _check_fn(_bad_implicit_move_without_move_call)
 
     with pytest.raises(OwnershipError, match='moved'):
         _check_fn(_bad_vec_double_move)
@@ -178,10 +202,11 @@ def test_affine_ownership_errors_and_valid_moves() -> None:
     with pytest.raises(OwnershipError, match='inside a loop'):
         _check_fn(_bad_vec_move_in_loop)
 
-    with pytest.raises(OwnershipError, match='overwrite unconsumed affine'):
-        _check_fn(_bad_vec_overwrite_live)
+    with pytest.raises(OwnershipError, match='overwrite unconsumed linear affine'):
+        _check_fn(_bad_linear_overwrite_live, structs=(LinearTicket,))
 
-    # All valid patterns pass cleanly!
+    # Destructible affine types automatically clean up on scope exit and overwrite!
+    _check_fn(_ok_vec_auto_drop_and_overwrite)
     _check_fn(_ok_vec_factory_and_drop)
     _check_fn(_ok_vec_early_return_in_loop)
     _check_fn(_ok_vec_passed_to_with)

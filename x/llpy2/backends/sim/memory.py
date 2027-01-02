@@ -22,6 +22,8 @@ from ...errors import Llpy2Error
 from ...sema.nodes import SGlobal
 from ...sema.types import S_VOID
 from ...sema.types import ArraySType
+from ...sema.types import NoneSType
+from ...sema.types import NullableSType
 from ...sema.types import PtrSType
 from ...sema.types import RefSType
 from ...sema.types import ScalarSType
@@ -281,10 +283,11 @@ class SimMemory:
 
     def read_scalar(self, ptr: SimPtr, ty: SType) -> ta.Any:
         raw = strip_atomic_st(ty)
-        if isinstance(raw, (PtrSType, RefSType)):
+        if isinstance(raw, (PtrSType, RefSType, NullableSType)):
             reg = self.check_access(ptr, 8, 'load(ptr)')
             addr = struct.unpack_from('<Q', reg.buf, ptr.offset)[0]
-            return self.int_to_ptr(addr, raw.elem)
+            elem = raw.elem.elem if isinstance(raw, NullableSType) else raw.elem
+            return self.int_to_ptr(addr, elem)
 
         fmt, sz, _ = scalar_fmt(raw, self._types)
         reg = self.check_access(ptr, sz, 'load')
@@ -295,7 +298,7 @@ class SimMemory:
 
     def write_scalar(self, ptr: SimPtr, ty: SType, val: ta.Any) -> None:
         raw = strip_atomic_st(ty)
-        if isinstance(raw, (PtrSType, RefSType)):
+        if isinstance(raw, (PtrSType, RefSType, NullableSType)):
             reg = self.check_access(ptr, 8, 'store(ptr)')
             addr = self.ptr_to_int(val) if isinstance(val, SimPtr) else int(val)
             struct.pack_into('<Q', reg.buf, ptr.offset, addr & 0xFFFFFFFFFFFFFFFF)
@@ -337,16 +340,17 @@ class SimMemory:
         del src_ty
         clean_dst = strip_atomic_st(dst_ty)
 
-        if isinstance(clean_dst, (StructSType, VoidSType)):
+        if isinstance(clean_dst, (StructSType, VoidSType, NoneSType)):
             return val
 
         if is_bool_st(clean_dst):
             return is_truthy(val)
 
-        if isinstance(clean_dst, (PtrSType, RefSType)):
+        if isinstance(clean_dst, (PtrSType, RefSType, NullableSType)):
+            elem = clean_dst.elem.elem if isinstance(clean_dst, NullableSType) else clean_dst.elem
             if isinstance(val, SimPtr):
-                return SimPtr(val.region, val.offset, clean_dst.elem, bound_lo=val.bound_lo, bound_hi=val.bound_hi)
-            return self.int_to_ptr(int(val), clean_dst.elem)
+                return SimPtr(val.region, val.offset, elem, bound_lo=val.bound_lo, bound_hi=val.bound_hi)
+            return self.int_to_ptr(int(val), elem)
 
         if is_float_st(clean_dst):
             return float(val)

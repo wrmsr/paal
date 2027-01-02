@@ -55,6 +55,7 @@ from .decls import get_fn_meta
 from .sema.astcache import AstSourceCache
 from .sema.build import SemaBuilder
 from .sema.check import OwnershipChecker
+from .sema.lower import SemaLowerer
 from .sema.modcache import SModuleCache
 from .sema.modcache import make_smodule_cache_key
 from .sema.nodes import SIntrinsicSpec
@@ -169,7 +170,23 @@ class Llpy2Compiler:
         )
 
         if do_check:
-            OwnershipChecker(strict_raw_ptrs=strict_raw).check_module(smod)
+            OwnershipChecker(strict_raw_ptrs=strict_raw).check_module(
+                smod,
+                sum_variants={
+                    si.name: tuple(v.ty for v in si.variants)
+                    for si in builder.sums.instantiated_sums
+                },
+                enum_payloads={
+                    ei.name: tuple(v.payload_ty for v in ei.variants if v.payload_ty is not None)
+                    for ei in builder.enums.instantiated_enums
+                },
+            )
+
+        smod = SemaLowerer(
+            types=builder.types,
+            sums=builder.sums,
+            enums=builder.enums,
+        ).lower_module(smod)
 
         if cache_key is not None:
             self._smodule_cache.put(cache_key, smod, builder.types, cheaders=cheaders)

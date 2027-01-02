@@ -286,6 +286,10 @@ else:
 NULL: ta.Final[int] = 0
 
 
+class Error(Exception):
+    """Base class for zero-cost value-based `@struct` error types used with `raise` / `try` / `except`."""
+
+
 ##
 # `@struct` class decorator (zero-cost C-ABI aggregate definition, with optional generics & ownership markers).
 
@@ -464,6 +468,9 @@ class LlTypeBridge:
         for f in (*spec.prefix_fields, *spec.fields):
             fty = self.to_ctype(f.type_expr, local_ns)
             c_fields.append(FieldDecl(name=f.name, ty=fty))
+
+        if not c_fields:
+            c_fields.append(FieldDecl(name='_empty', ty=C_UCHAR))
 
         self._records.define(ref.record_id, c_fields, align_override=spec.align, is_packed=spec.packed)
         return ref

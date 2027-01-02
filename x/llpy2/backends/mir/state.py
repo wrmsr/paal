@@ -39,6 +39,7 @@ class MirEmitState:
     break_stack: list[tuple[str, int]] = dc.field(default_factory=list)
     continue_stack: list[tuple[str, int]] = dc.field(default_factory=list)
     raii_scopes: list[list[MirRaiiEntry]] = dc.field(default_factory=lambda: [[]])
+    block_stack: list[tuple[str, str, int]] = dc.field(default_factory=list)
 
     def fresh_lbl(self, base: str) -> str:
         idx = self.lbl_seq
