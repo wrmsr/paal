@@ -2006,3 +2006,102 @@ export function w $run_ext_arm64() {
     mod = assemble_text(start_stub + out.getvalue(), Arch.ARM64, dialect=AsmDialect.ELF)
     rc = link_elf_and_run_arm64(ElfWriter(Arch.ARM64).write(mod))
     assert rc == 42, f'arm64 qemu extended differential failed with exit code {rc}'
+
+
+def test_vect_constant_guard_true_and_false():
+    """Constant trip counts folding the vector guard to 1 (always true) or 0 (always false) must emit valid IR."""
+
+    il = """
+export function $scale_const4(l %a) {
+@start
+\tjmp @loop
+@loop
+\t%i =w phi @start 0, @loop %i1
+\t%il =l extsw %i
+\t%off =l shl %il, 3
+\t%p =l add %a, %off
+\t%x =l loadl %p
+\t%y =l shl %x, 1
+\tstorel %y, %p
+\t%i1 =w add %i, 1
+\t%c =w csltw %i1, 4
+\tjnz %c, @loop, @end
+@end
+\tret
+}
+
+export function $scale_const2(l %a) {
+@start
+\tjmp @loop
+@loop
+\t%i =w phi @start 0, @loop %i1
+\t%il =l extsw %i
+\t%off =l shl %il, 3
+\t%p =l add %a, %off
+\t%x =l loadl %p
+\t%y =l shl %x, 1
+\tstorel %y, %p
+\t%i1 =w add %i, 1
+\t%c =w csltw %i1, 2
+\tjnz %c, @loop, @end
+@end
+\tret
+}
+
+export function $scale_const8(l %a) {
+@start
+\tjmp @loop
+@loop
+\t%i =w phi @start 0, @loop %i1
+\t%il =l extsw %i
+\t%off =l shl %il, 3
+\t%p =l add %a, %off
+\t%x =l loadl %p
+\t%y =l shl %x, 1
+\tstorel %y, %p
+\t%i1 =w add %i, 1
+\t%c =w csltw %i1, 8
+\tjnz %c, @loop, @end
+@end
+\tret
+}
+"""
+    # Compile cleanly for every vector target (covers guard==1 and guard==0 on both 16B and 32B vector widths).
+    for tfactory, arch, _dialect in _BINARY_TARGETS.values():
+        target = tfactory()
+        asm_out = AsmOut(arch)
+        drv = Driver(target, None, asm=asm_out, options=CompileOptions(vectorize=True))
+        drv.parse(io.StringIO(il), '-')
+        mod = asm_out.finish(target, drv.emit_state)
+
+        text_out = io.StringIO()
+        drv_t = Driver(target, text_out, options=CompileOptions(vectorize=True))
+        drv_t.parse(io.StringIO(il), '-')
+        nn(target.emitfin)(target, drv_t.emit_state, text_out)
+        assert mod.sections
+        assert 'scale_const4' in text_out.getvalue()
+
+    # Execute live on native amd64 (SSE2 and AVX2 when supported) and verify exact results.
+    if harness.native_target() == 'amd64_sysv':
+        variants = [amd64_targ.t_amd64_sysv()]
+        if host_cpu_caps('amd64') & CPU_CAP_AMD64_AVX2:
+            variants.append(amd64_targ.t_amd64_sysv(avx2=True))
+        for target in variants:
+            asm_out = AsmOut(Arch.AMD64)
+            drv = Driver(target, None, asm=asm_out, options=CompileOptions(vectorize=True))
+            drv.parse(io.StringIO(il), '-')
+            mod = asm_out.finish(target, drv.emit_state)
+            probe = link_module(Amd64Linker(), mod, base=0)
+            exe = map_executable(bytes(len(probe.data)))
+            try:
+                image = link_module(Amd64Linker(), mod, base=exe.address)
+                exe.write(image.data, 0)
+                for fn_name, count in (('scale_const2', 2), ('scale_const4', 4), ('scale_const8', 8)):
+                    fn_ptr = ct.CFUNCTYPE(None, ct.c_void_p)(image.address_of(fn_name))
+                    buf = (ct.c_int64 * 10)(*range(1, 11))
+                    fn_ptr(ct.addressof(buf))
+                    got = list(buf)
+                    exp = [v * 2 if idx < count else v for idx, v in enumerate(range(1, 11))]
+                    assert got == exp, f'{fn_name} mismatch: got={got} exp={exp}'
+            finally:
+                exe.close()

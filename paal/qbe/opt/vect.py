@@ -1235,6 +1235,8 @@ class _Vectorizer:
                 chk.append(pair)
 
         # Loop is legal: build guard (@G), vector preheader (@VP), vector loop (@V), and middle block (@M).
+        saved_nblks = len(fn.blks)
+        saved_ntmp = fn.ntmp
         blk_g = self._mkblk('vguard')
         blk_vp = self._mkblk('vpre')
         blk_v = self._mkblk('vloop')
@@ -1272,10 +1274,28 @@ class _Vectorizer:
             diff = self._emit_ins(blk_g, O.add, KL, diff, get_con(vbytes - 1, fn))
             t_ok = self._emit_ins(blk_g, O.cugel, KW, diff, get_con(2 * vbytes - 1, fn))
             g = self._emit_ins(blk_g, O.and_, KW, g, t_ok)
-        blk_g.jmp.type = J.jnz
-        blk_g.jmp.arg = g
-        blk_g.s1 = blk_vp
-        blk_g.s2 = blk_l
+
+        guard_always_true = False
+        if ref_type(g) == RCON:
+            gcon = fn.con[ref_val(g)]
+            check(gcon.type == CBITS)
+            if (gcon.bits & 0xFFFFFFFF) == 0:
+                del fn.blks[saved_nblks:]
+                del fn.tmp[saved_ntmp:]
+                self._why = 'constant trip count or alias guard is always false'
+                return False
+            guard_always_true = True
+
+        if guard_always_true:
+            blk_g.jmp.type = J.jmp
+            blk_g.jmp.arg = R
+            blk_g.s1 = blk_vp
+            blk_g.s2 = None
+        else:
+            blk_g.jmp.type = J.jnz
+            blk_g.jmp.arg = g
+            blk_g.s1 = blk_vp
+            blk_g.s2 = blk_l
 
         # Vector preheader: compute vector trip limit leaving 1..VF remainder iterations for @L.
         t_cnt = self._emit_ins(blk_vp, O.sub, KL, rem, get_con(1, fn))
@@ -1374,8 +1394,12 @@ class _Vectorizer:
                 cur = self._emit_ins(blk_m, q.redop, rk, q.init, t_red)
                 if q.red_ext:
                     cur = self._emit_ins(blk_m, q.red_ext, rk, cur, R)
-            p.blk = [blk_g, blk_m, tail]
-            p.arg = [q.init, cur, q.next_]
+            if guard_always_true:
+                p.blk = [blk_m, tail]
+                p.arg = [cur, q.next_]
+            else:
+                p.blk = [blk_g, blk_m, tail]
+                p.arg = [q.init, cur, q.next_]
 
         # Stitch CFG: redirect preheader edges @P -> @G and splice @G -> @VP -> @V -> @M -> @L.
         if pred.s1 is blk_l:

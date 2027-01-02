@@ -465,6 +465,10 @@ class _Arm64Abi:
             elif i.op in (O.parc, O.argc):
                 t = self._types[ref_val(i.arg0)]
                 self._typclass(c, t, _GPREG[gpi:], _FPREG[fpi:])
+                if va:
+                    # Apple ARM64 passes all variadic arguments (including composites and indirect pointers) on stack.
+                    c.class_ |= _CSTK
+                    continue
                 # AAPCS64 C.8 (standard ELF, not Apple ABI): a 16-byte-aligned non-HFA composite <= 16B
                 # aligns NGRN to the next even GPR (x0:x1, x2:x3, x4:x5, x6:x7) or goes wholly on the stack.
                 pad_gp = (

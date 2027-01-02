@@ -216,3 +216,23 @@ def test_native_pp_line_directive_and_stdnoreturn():
         vfs=DictFs({}),
     )
     assert '_Noreturn void die(void);' in res.source
+
+
+def test_native_pp_pasted_hash_hash_not_repasted():
+    """C11 6.10.3.3: `##` tokens arriving via macro arguments or prior pasting are not paste operators on rescan."""
+
+    src = (
+        '#define MAKE_STR(x) #x\n'
+        '#define EVAL_STR(x) MAKE_STR(x)\n'
+        '#define HASH_OP # ## #\n'
+        '#define EMPTY\n'
+        '#define HASH_OP_SPACED EMPTY # ## # EMPTY\n'
+        '#define CAT(a, b) a ## b\n'
+        'const char *s1 = EVAL_STR(left HASH_OP right);\n'
+        'const char *s2 = EVAL_STR(foo HASH_OP_SPACED bar);\n'
+        'const char *s3 = EVAL_STR(CAT(x ## y, z));\n'
+    )
+    out = _pp(src)
+    assert 'const char *s1 = "left ## right";' in out
+    assert 'const char *s2 = "foo ## bar";' in out
+    assert 'const char *s3 = "x ## yz";' in out

@@ -256,7 +256,9 @@ class MacroExpander:
 
     def _substitute_object(self, mdef: MacroDef, call_tok: PpTok) -> list[PpTok]:
         new_hide = call_tok.hide | {mdef.name}
-        res = self._apply_pasting(list(mdef.body), call_tok.line, new_hide)
+        body = list(mdef.body)
+        paste_indices = {idx for idx, tok in enumerate(body) if tok.text == '##'}
+        res = self._apply_pasting(body, paste_indices, call_tok.line, new_hide)
         if res:
             res[0] = PpTok(res[0].kind, res[0].text, res[0].line, space=call_tok.space, hide=res[0].hide)
         return res
@@ -298,7 +300,7 @@ class MacroExpander:
             return exp_cache[pname]
 
         # Substitution pass (handling `#param`, `##`, GNU `, ## __VA_ARGS__`, and C23 `__VA_OPT__`).
-        sub = self._substitute_body(
+        sub, paste_indices = self._substitute_body(
             mdef.body,
             arg_map=arg_map,
             get_expanded=get_expanded,
@@ -308,7 +310,7 @@ class MacroExpander:
         )
 
         new_hide = (call_tok.hide & close_tok.hide) | {mdef.name}
-        res = self._apply_pasting(sub, call_tok.line, new_hide)
+        res = self._apply_pasting(sub, paste_indices, call_tok.line, new_hide)
         if res:
             res[0] = PpTok(res[0].kind, res[0].text, res[0].line, space=call_tok.space, hide=res[0].hide)
         return res
@@ -322,9 +324,10 @@ class MacroExpander:
             mdef: MacroDef,
             va_present: bool,
             call_line: int,
-    ) -> list[PpTok]:
+    ) -> tuple[list[PpTok], set[int]]:
         blen = len(body)
         sub: list[PpTok] = []
+        paste_indices: set[int] = set()
         i = 0
         while i < blen:
             t = body[i]
@@ -352,7 +355,7 @@ class MacroExpander:
                 next_is_paste = j + 1 < blen and body[j + 1].text == '##'
                 va_exp = get_expanded(mdef.va_name)
                 if va_exp:
-                    inner_sub = self._substitute_body(
+                    inner_sub, inner_paste = self._substitute_body(
                         body[i + 2:j],
                         arg_map=arg_map,
                         get_expanded=get_expanded,
@@ -361,6 +364,7 @@ class MacroExpander:
                         call_line=call_line,
                     )
                     if inner_sub:
+                        base_idx = len(sub)
                         inner_sub[0] = PpTok(
                             inner_sub[0].kind,
                             inner_sub[0].text,
@@ -369,6 +373,8 @@ class MacroExpander:
                             hide=inner_sub[0].hide,
                         )
                         sub.extend(inner_sub)
+                        for p_idx in inner_paste:
+                            paste_indices.add(base_idx + p_idx)
                     elif prev_is_paste or next_is_paste:
                         sub.append(PpTok(PpKind.OTHER, '', call_line, space=t.space))
                 elif prev_is_paste or next_is_paste:
@@ -429,18 +435,27 @@ class MacroExpander:
                 i += 1
                 continue
 
+            # Only `##` tokens originally present in the macro replacement list act as paste operators (C11 §6.10.3.3).
+            if t.text == '##':
+                paste_indices.add(len(sub))
             sub.append(PpTok(t.kind, t.text, call_line, space=t.space, hide=t.hide))
             i += 1
 
-        return sub
+        return sub, paste_indices
 
-    def _apply_pasting(self, toks: list[PpTok], line: int, hide_add: frozenset[str]) -> list[PpTok]:
+    def _apply_pasting(
+            self,
+            toks: list[PpTok],
+            paste_indices: ta.AbstractSet[int],
+            line: int,
+            hide_add: frozenset[str],
+    ) -> list[PpTok]:
         out: list[PpTok] = []
         i = 0
         n = len(toks)
         while i < n:
             t = toks[i]
-            if t.text == '##' and out and i + 1 < n:
+            if i in paste_indices and t.text == '##' and out and i + 1 < n:
                 lhs = out.pop()
                 rhs = toks[i + 1]
                 lhs_empty = lhs.kind is PpKind.OTHER and not lhs.text

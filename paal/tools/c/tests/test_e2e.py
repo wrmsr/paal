@@ -2204,3 +2204,51 @@ def test_e2e_aggregate_va_arg_cross_arch(tmp_path, arch) -> None:
     cmd = [exe] if arch == 'amd64' else [str(qemu), exe]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=10)
     assert proc.returncode == 0, f'{arch} rc={proc.returncode} stderr={proc.stderr!r}'
+
+
+def test_e2e_darwin_arm64_variadic_aggregate_stack_abi():
+    """Apple ARM64 passes all variadic arguments (including composites and >16B indirect pointers) on the stack."""
+
+    src = """
+    #include <stdarg.h>
+
+    struct Small { int a; int b; };
+    struct Hfa { double x; double y; };
+    struct Big { long a; long b; long c; };
+
+    void sink(int n, ...);
+
+    void caller(struct Small s, struct Hfa h, struct Big b) {
+        sink(3, s, h, b);
+    }
+
+    int receiver(int n, ...) {
+        va_list ap;
+        va_start(ap, n);
+        struct Small s = va_arg(ap, struct Small);
+        struct Hfa h = va_arg(ap, struct Hfa);
+        struct Big b = va_arg(ap, struct Big);
+        va_end(ap);
+        return n + s.a + s.b + (int)(h.x + h.y) + (int)(b.a + b.b + b.c);
+    }
+    """
+    target = target_darwin_arm64()
+    drv = CompilerDriver(verify_ir=True)
+    res = drv.compile_unit(
+        SourceInput('va_darwin.c', src),
+        config=CompileConfig(target=target, optimize=OptimizeConfig(level=1), emit_asm_text=True),
+    )
+    asm_text = res.unit.asm_text or ''
+    # Extract `_caller` body and verify that it reserves stack space for all 3 variadic aggregates
+    # (8B Small + 16B Hfa + 8B Big* = 32B) and calls `_sink` with only fixed arg `w0 = 3` (no `x1`/`d0` args).
+    caller_start = asm_text.index('_caller:')
+    caller_end = asm_text.index('_receiver:', caller_start)
+    caller_asm = asm_text[caller_start:caller_end]
+    assert 'bl\t_sink' in caller_asm
+    assert 'sub\tsp, sp, #32' in caller_asm
+    # Ensure `_caller` never copies variadic aggregate args into x1/d0 right before calling `_sink`.
+    call_idx = caller_asm.index('bl\t_sink')
+    pre_call = caller_asm[:call_idx]
+    assert '\tmov\tw0, #3' in pre_call or '\tmov\tx0, #3' in pre_call
+    assert '\tldr\td0,' not in pre_call.splitlines()[-6:]
+    assert '\tmov\tx1,' not in pre_call.splitlines()[-6:]

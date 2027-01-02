@@ -33,7 +33,7 @@ C Source + Headers (VirtualFs: HostFs / DictFs / ZipFs / OverlayFs)
 | `paal/tools/c/configs.py` | Decomposed, JSON/zip-serializable `PreprocessConfig`, `OptimizeConfig`, `CompileConfig`, `LinkConfig`, `PlatformBundle` |
 | `paal/tools/c/vfs.py` | `VirtualFs` ABC + `HostFs`, `DictFs`, `ZipFs`, `OverlayFs` |
 | `paal/tools/c/probe.py` | Opt-in host toolchain prober producing a `PlatformBundle` |
-| `paal/tools/c/builtins/headers.py` | Freestanding C11 headers (`<stdarg.h>`, `<stddef.h>`, `<stdbool.h>`, `<stdint.h>`, `<limits.h>`, `<float.h>`, `<stdatomic.h>`) |
+| `paal/tools/c/builtins/headers.py` | Freestanding C11 headers (`<stdarg.h>`, `<stddef.h>`, `<stdbool.h>`, `<stdint.h>`, `<limits.h>`, `<float.h>`, `<stdalign.h>`, `<stdnoreturn.h>`, `<stdckdint.h>`, `<inttypes.h>`, `<stdatomic.h>`) |
 | `paal/tools/c/preprocess/` | `Preprocessor` ABC + in-house pure-Python C11+GNU `NativePreprocessor` (`native/{pptok,ppexpr,expand,driver}`) |
 | `paal/tools/c/parsing/` | Native C11+GNU lexer, spans, AST dataclasses, and decomposed `decls`/`stmts`/`exprs` recursive-descent parser |
 | `paal/tools/c/types/` | Canonical `CType` hierarchy (incl. `_Atomic`/`volatile` qualifiers) and SysV/AAPCS64 `LayoutCalculator` |
@@ -95,6 +95,29 @@ python -m paal.tools.c dump-qbe --bundle host.json --asm main.c
     `MachoReader`-based `.o` loading, `__stubs`/`__got`, `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_EXPORTS_TRIE`,
     `__mod_init_func`/`__mod_term_func`, `__thread_vars`/`__thread_data`/`__thread_bss` TLV sections, and ad-hoc
     SHA-256 `LC_CODE_SIGNATURE` hashing every 4 KiB page.
+
+## Known Limitations & Unsupported Features
+
+- **VLAs beyond 1D locals (`__STDC_NO_VLA__=1`):** C11 §6.10.8.3 optional feature. Local single-dynamic-dimension arrays
+  (`T a[n]`, `T a[n][K]`) and `sizeof(vla_var)` work, while VLA function-prototype parameters (`void f(int n, int a[n])`),
+  multi-dimensional runtime VLAs (`T a[n][m]`), `sizeof` on arbitrary VLA type names (`sizeof(int[n++])`), and VLA
+  `typedef`s are not yet supported.
+- **Complex numbers (`_Complex` / `<complex.h>`, `__STDC_NO_COMPLEX__=1`):** C11 §6.10.8.3 optional feature. Complex
+  types, imaginary floating-point literals (`1.0iF`), `<complex.h>`, and complex arithmetic/ABI lowering are not
+  implemented.
+- **16-byte `long double` & `__int128`:** `paal.qbe` has no 80-bit x87, IEEE binary128, or 128-bit integer value types:
+  - `long double` lowers to IEEE binary64 on `arm64-darwin` (`sizeof(long double) == 8`), and compile-time `long double`
+    literals converted directly to `float`/`double` (e.g. `Py_MATH_TAU`) are folded at compile time. On 16-byte
+    `long double` targets (`amd64-linux`, `arm64-linux`, `amd64-darwin`), runtime value lowering, static initializers,
+    and by-value aggregates fail closed (`LowerError`).
+  - `__int128` / `unsigned __int128` has accurate 16-byte layout/alignment (so system headers parse), while runtime value
+    lowering and by-value aggregates fail closed (`LowerError`).
+- **Trigraphs (C11 translation phase 1):** Not implemented (`-trigraphs` is accepted and ignored by `args.py`; removed
+  in C23 and disabled by default in GCC `-std=gnu11`).
+- **General inline assembly:** Only specific recognized `asm` templates (memory barriers, TLS `%fs:`/`%gs:` accesses,
+  `bswap`, x87 `fnstcw`/`fldcw`) are lowered; arbitrary inline assembly fails closed (`LowerError`).
+- **Darwin execution:** `MachoLinker` outputs have only been validated structurally (not yet executed on live macOS
+  hardware).
 
 ## Verified Milestones & Future Roadmap
 
